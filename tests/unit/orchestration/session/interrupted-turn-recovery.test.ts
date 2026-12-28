@@ -23,6 +23,8 @@ import {
   recoverFinalizedToolResultCheckpoints,
 } from "../../../../src/orchestration/agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint";
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../helpers/directories.js";
 
 // An interrupted turn is reported from the facts its actions already wrote, not
 // from a durable copy of its unfinished prose. A process attaching after the
@@ -43,7 +45,7 @@ afterEach(async () => {
 async function reopenContextStore(): Promise<ConversationTree> {
   await ctx.tree.dispose();
   ctx.store.close();
-  ctx.store = createSqliteEventStore(resolveEventStoreDbFile(ctx.baseDir));
+  ctx.store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(ctx.baseDir)));
   const reopened = await tryOpenConversationTree({ conversationId: ctx.conversationId, sessionId: ctx.sessionId, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store) });
   if (!reopened) throw new Error(`expected conversation tree ${ctx.conversationId}`);
   ctx.tree = reopened;
@@ -317,6 +319,7 @@ describe("a turn a dead process left unfinished", () => {
     const resumed = await attachingProcess(ctx);
     await recoverFinalizedToolResultCheckpoints({
       conversationId: ctx.conversationId,
+      ...projectFolders(ctx.baseDir),
       sessionId: ctx.sessionId,
       store: asAsyncEventReadSurface(ctx.store),
       writer: asAsyncEventWriter(ctx.store),
@@ -368,6 +371,7 @@ describe("a turn a dead process left unfinished", () => {
     const resumed = await attachingProcess(ctx);
     await recoverFinalizedToolResultCheckpoints({
       conversationId: ctx.conversationId,
+      ...projectFolders(ctx.baseDir),
       sessionId: ctx.sessionId,
       store: asAsyncEventReadSurface(ctx.store),
       writer: asAsyncEventWriter(ctx.store),
@@ -415,6 +419,7 @@ describe("a turn a dead process left unfinished", () => {
     const resumed = await attachingProcess(ctx);
     await recoverFinalizedToolResultCheckpoints({
       conversationId: ctx.conversationId,
+      ...projectFolders(ctx.baseDir),
       sessionId: ctx.sessionId,
       store: asAsyncEventReadSurface(ctx.store),
       writer: asAsyncEventWriter(ctx.store),
@@ -451,6 +456,7 @@ describe("a turn a dead process left unfinished", () => {
     const resumed = await attachingProcess(ctx);
     await recoverFinalizedToolResultCheckpoints({
       conversationId: ctx.conversationId,
+      ...projectFolders(ctx.baseDir),
       sessionId: ctx.sessionId,
       store: asAsyncEventReadSurface(ctx.store),
       writer: asAsyncEventWriter(ctx.store),
@@ -580,7 +586,7 @@ describe("a background notification queued mid-turn", () => {
     await writer.commitUserTurn(userMessage("inspect concurrently"));
     await holdQueuedBackgroundNotification(asAsyncEventWriter(ctx.store), ctx.sessionId, ctx.conversationId, "completed once");
 
-    const otherStore = createSqliteEventStore(resolveEventStoreDbFile(ctx.baseDir));
+    const otherStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(ctx.baseDir)));
     const otherTree = await tryOpenConversationTree({ conversationId: ctx.conversationId, sessionId: ctx.sessionId, store: asAsyncEventReadSurface(otherStore), writer: asAsyncEventWriter(otherStore) });
     if (!otherTree) throw new Error("expected second conversation reader");
     try {

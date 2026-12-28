@@ -17,6 +17,7 @@
  *  rather than failing on a provider's own refusal. */
 
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
+import { projectSkillsDir } from "../../../../infra/platform/files/paths.js"
 import { createKeyResolver, createOwnedCredentialCommandRunner } from "../../../../infra/providers/auth/resolve-key.js"
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -79,7 +80,7 @@ export async function runSkillMaintenanceForProject(
   input: SkillMaintenanceHostInput,
 ): Promise<SkillMaintenanceHostResult> {
   const { directories } = input
-  const { projectRoot, executionCwd, userDataRoot, accountHome } = directories
+  const { projectRoot, stateDir, executionCwd, userDataRoot, accountHome } = directories
   return await runHeadlessBootstrap<SkillMaintenanceHostResult>({ directories, launcher: input.launcher }, async ({ capabilityPolicy, moduleSelection, definitions, runtimeConfig, eventWriter }) => {
     const admission = await capabilityPolicy.policy.admit({
       operation: "skills:maintain survey",
@@ -100,7 +101,7 @@ export async function runSkillMaintenanceForProject(
     try {
       const survey = packSkillMaintenanceSurvey(candidates, MAX_CANDIDATE_REQUEST_BYTES)
       const config = runtimeConfig.snapshot().config
-      const authProfile = await resolveHeadlessAuthProfile(new AuthProfileManager({ userDataRoot, projectRoot, config: () => config }))
+      const authProfile = await resolveHeadlessAuthProfile(new AuthProfileManager({ ...directories, config: () => config }))
       const requestConfig = captureRuntimeConfigRequest(runtimeConfig.snapshot(), authProfile.id)
       const resolveKey = createKeyResolver(createOwnedCredentialCommandRunner(input.launcher))
       return await withHeadlessProfileRuntime({
@@ -115,7 +116,7 @@ export async function runSkillMaintenanceForProject(
         const execution = createLearningReviewExecution({
           model: input.model,
           effort: input.effort,
-          projectRoot, userDataRoot, accountHome, executionCwd,
+          projectRoot, stateDir, userDataRoot, accountHome, executionCwd,
           moduleSelection: moduleSelection(),
           // Two audits per unit at most: the receiving package, and one support
           // file write. Units are bounded by the survey, so the budget is too.
@@ -154,14 +155,14 @@ export async function runSkillMaintenanceForProject(
         for (const finding of findings) findingsBySkill.set(finding.skill, [...findingsBySkill.get(finding.skill) ?? [], finding.kind])
         const preparedById = () => new Map(eligibleLearnedSkills({
           revision: definitions.skills(),
-          projectRoot: `${projectRoot}/.flywheel/skills`,
+          projectStore: projectSkillsDir(stateDir),
           reach: "project",
         }).map(({ definition, package: prepared }) => [definition.id, prepared] as const))
 
         const writer = createSessionFactWriter({ sessionId: "skill-maintenance", writer: eventWriter })
         try {
           const maintenance = await runSkillMaintenance({
-            config: { projectRoot, userDataRoot, registry: definitions.skills },
+            config: { projectRoot, stateDir, userDataRoot, registry: definitions.skills },
             units,
             packagesFor: (unit) => {
               const ids = unit.kind === "merge" ? [unit.into, ...unit.absorb] : [unit.skill]

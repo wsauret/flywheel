@@ -13,6 +13,7 @@ import { guardianCommand } from "../../../src/infra/process-supervisor.js"
 import { EXECUTABLE_ROLES, internalExecutableRole } from "../../../src/infra/platform/executable-roles.js"
 import type { OwnedProcess } from "../../../src/infra/supervision/launch/owned-subprocess.js"
 import { temporaryDirectories, testDirectories } from "../../helpers/directories.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 const { createCliLauncher } = runtimeLaunch
 const temporaryDirectory = temporaryDirectories()
@@ -176,11 +177,11 @@ describe("the log of a command that owns no exit code", () => {
     const { supervisor } = fakeSupervisor()
     const launcher = await createCliLauncher({ ...supervisor, dispose: async () => { Log.Default.info("launcher disposed") } })
     using _launcher = spyOn(runtimeLaunch, "createCliLauncher").mockResolvedValue(launcher)
-    await Log.init({ dir })
+    await Log.init({ stateDir: projectStateDir(dir) })
     Log.Default.info("command started")
     await runCliCommand({
       action: { kind: "run", args: [...args] }, directories: testDirectories(dir), subcommand, allowPersistentProcesses: false,
-      output: undefined, withdrawLiveBuild: () => {}, attach: undefined, attached: undefined, handoff: undefined, launchState: undefined,
+      output: undefined, withdrawLiveBuild: () => {}, project: undefined, attach: undefined, attached: undefined, handoff: undefined, launchState: undefined,
     })
   }
 

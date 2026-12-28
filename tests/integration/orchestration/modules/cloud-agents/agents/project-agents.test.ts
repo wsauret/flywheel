@@ -1,190 +1,48 @@
-import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
-import { createCliLauncher } from "../../../../../../src/cli/account-service/runtime-launch.js"
-import { ownedCommandRunner, type OwnedCommandRunner } from "../../../../../../src/infra/owned-command.js"
-import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../src/infra/substrate/store/event-store-types.js"
-import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
-import { abortableSleep } from "../../../../../../src/infra/timing/abort.js"
-import type { ExecutionEnvironment } from "../../../../../../src/orchestration/agent-runtime/tools/environment/execution-environment.js"
-import { createRuntimeConfigOwner } from "../../../../../../src/orchestration/config/runtime-config-owner.js"
-import { createCloudEnvironments } from "../../../../../../src/orchestration/modules/cloud-agents/agents/contribution.js"
-import { startFilesOf } from "../../../../../../src/orchestration/modules/cloud-agents/landing/start-files.js"
-import { createAwsClient } from "../../../../../../src/orchestration/modules/cloud-agents/aws/aws-client.js"
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { runMachine, terminateMachine } from "../../../../../../src/orchestration/modules/cloud-agents/aws/machines.js"
 import { changeCloudAgentsProject } from "../../../../../../src/orchestration/modules/cloud-agents/config.js"
 import { createLiveStore } from "../../../../../../src/orchestration/modules/cloud-agents/agents/live/live-store.js"
-import { CLOUD_BASE, imageInputsOf } from "../../../../../../src/orchestration/modules/cloud-agents/image/image-archive.js"
 import { createImageStore } from "../../../../../../src/orchestration/modules/cloud-agents/image/image-store.js"
-import { createHostWork } from "../../../../../../src/orchestration/modules/cloud-agents/tool-host/files/host-work.js"
-import { hostDirectories } from "../../../../../../src/orchestration/modules/cloud-agents/tool-host/files/host-directories.js"
-import type { ToolHost } from "../../../../../../src/orchestration/modules/cloud-agents/tool-host/tool-host.js"
-import type { ExecutionEnvironmentLaunch } from "../../../../../../src/orchestration/module-contract/module-execution-environments.js"
-import { buildSubagentCompleted } from "../../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { readConversationBackgroundNotifications } from "../../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
-import { buildSessionMetadataAppend } from "../../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
-import { buildSessionCreatedFact } from "../../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
-import { createSessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js"
+import { withLine } from "../landing/_landing-harness.js"
+import { agentOf, cloudProjects, PARENT, until } from "./_cloud-project.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
-import { ACCOUNT, fakeAws, REGION, signIn } from "../../../../../unit/orchestration/modules/cloud-agents/_fake-aws.js"
-import { inMemorySockets, toolHost } from "../../../../../unit/orchestration/modules/cloud-agents/_in-memory-machine.js"
-import { addSubagentChild } from "../../../../../unit/orchestration/session/_child-session-reconciliation-fixtures.js"
+import { ACCOUNT, REGION } from "../../../../../unit/orchestration/modules/cloud-agents/_fake-aws.js"
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js"
 import { noAccountRequests } from "../../../../../helpers/account-requests.js"
 import { repoDefinitions } from "../../../../../helpers/project-definitions.js"
 import { withExecutionEnvironments } from "../../../../../helpers/work-copy.js"
 import { makeContext, TEST_RATIONALE } from "../../../../../unit/orchestration/agent-runtime/subagent/_fixtures.js"
 import { createRoot, heldRunner, subagentChildHarnesses, waitForSettled } from "../../../../../unit/orchestration/modules/subagents/_subagent-child-fixtures.js"
-import { landingHarness, withLine } from "../landing/_landing-harness.js"
 
-/** The machines of a project across its runtimes, with real Git, real landings, the real store, and a real tool host for
- *  each machine, whose files are a second directory here. A machine runs Linux, so none of this runs on Windows. */
+/** The machines of a project across its runtimes. A machine runs Linux, so none of this runs on Windows. */
 
 setDefaultTimeout(60_000)
-const project = landingHarness()
 const directory = temporaryDirectories()
-let launcher: Awaited<ReturnType<typeof createCliLauncher>>
-let run: OwnedCommandRunner
-beforeAll(async () => {
-  launcher = await createCliLauncher()
-  run = ownedCommandRunner(launcher.scope)
-})
-afterAll(async () => { await launcher.dispose() })
-const closers: (() => Promise<void> | void)[] = []
-afterEach(async () => { for (const close of closers.splice(0).toReversed()) await close() })
+const cloudProject = cloudProjects()
+type CloudProject = Awaited<ReturnType<typeof cloudProject>>
 
-const PARENT = { sessionId: "chat", conversationId: "chat-conversation" }
-const agentOf = (index: number): string => `child-${index}`
-
-async function cloudProject() {
-  const home = await project()
-  const userDataRoot = directory("cloud-user-data-")
-  const store = createSqliteEventStore(join(directory("cloud-store-"), "store.sqlite"))
-  store.append(buildSessionMetadataAppend(PARENT.sessionId, buildSessionCreatedFact({
-    kind: "chat", command: "chat", label: "Chat", lifecycleState: "active", executionCwd: home.root, conversationId: PARENT.conversationId, lastUpdated: "2026-01-01T00:00:00.000Z",
-  })))
-  const reader = asAsyncEventReadSurface(store)
-  const writer = asAsyncEventWriter(store)
-  const stop = new AbortController()
-  const cloud = fakeAws()
-  const aws = createAwsClient({ region: REGION, signal: stop.signal, credentials: signIn(), openBucket: cloud.openBucket, sleep: async () => {}, fetch: cloud.fetch })
-  closers.push(() => {
-    stop.abort()
-    store.close()
-  })
-
-  const bundle = { digest: "0123456789abcdef", sha256: "0".repeat(64), bytes: 1, runtime: CLOUD_BASE.runtime, path: "/bundle" }
-  const image = await home.capture("image")
-  const packs = directory("cloud-image-")
-  await home.landings.packInto(packs, image.directory, image.commit)
-  const arn = cloud.arnOf("flywheel-project")
-  await createImageStore(userDataRoot, "installed").update(arn, () => ({
-    projectRoot: home.root, active: { version: "1.0", builtAt: 1, inputs: imageInputsOf(image, bundle) },
-  }))
-  const config = await createRuntimeConfigOwner({ userDataRoot, watch: false })
-  closers.push(async () => { await config.dispose() })
-  await changeCloudAgentsProject(config, home.root, () => ({ profile: "work", region: REGION, account: ACCOUNT, agents: "cloud-machines", environment_files: [] }))
-
-  interface TestMachine { readonly root: string; readonly sockets: ReturnType<typeof inMemorySockets>; readonly ready: Promise<ToolHost> }
-  const machines = new Map<string, TestMachine>()
-  /** The machine at an address, which boots from the image at its first socket. */
-  const machineAt = (id: string): TestMachine => {
-    const known = machines.get(id)
-    if (known) return known
-    const top = directory("cloud-machine-")
-    const root = join(top, "project")
-    let host: ToolHost | undefined
-    const boot = async (): Promise<ToolHost> => {
-      const work = createHostWork({ home: top, run, path: () => process.env.PATH, setupRan: async () => {} })
-      await work.start(startFilesOf(image, { workTree: root, runsSetup: false }), { directory: packs })
-      host = toolHost({ directories: hostDirectories, work: { ...work, start: (files, objects) => work.start({ ...files, workTree: root }, objects) } })
-      return host
-    }
-    const made: TestMachine = { root, ready: boot(), sockets: inMemorySockets(() => {
-      if (!host) throw new Error("the machine boots")
-      return host
-    }) }
-    machines.set(id, made)
-    return made
-  }
-
-  const machineOf = async (sessionId: string): Promise<string | undefined> => {
-    for (const { payload } of await reader.readInFlight(sessionId, "cloud-machine.hold")) {
-      if (typeof payload === "object" && payload !== null && "machineId" in payload && !("ending" in payload)) return String(payload.machineId)
-    }
-    return undefined
-  }
-
-  /** One runtime of Flywheel. Its `leave` is a planned exit. */
-  const runtime = (managed = false) => {
-    const told: string[] = []
-    const environments = createCloudEnvironments("installed", {
-      managedHost: async () => managed, aws: () => aws, bundle: async () => bundle,
-      sleep: async (ms, signal) => { await abortableSleep(ms > 60_000 ? ms : 5, signal) },
-      connection: {
-        openSocket: (address, events) => machineAt(new URL(address.url).hostname.split(".")[0] ?? "").sockets.openSocket(address, events),
-        timings: { tickMs: 5, reopenMs: 60_000, askMs: 60_000, retryMs: 5, longestRetryMs: 5, firstRetryMs: 5 },
-      },
-    })
-    const served = environments.serve({
-      directories: { projectRoot: home.root, userDataRoot }, projectionReader: reader, eventWriter: writer, launcher: launcher.scope,
-      config, skillPackages: () => [], deliverNotification: async (_parent, { text }) => { told.push(text); return true },
-    })
-    let left: Promise<void> | undefined
-    const leave = (): Promise<void> => {
-      left ??= served.dispose()
-      return left
-    }
-    closers.push(leave)
-    const open = async (index: number, options: Partial<ExecutionEnvironmentLaunch> = {}): Promise<ExecutionEnvironment> => {
-      const environment = await environments.open({
-        sessionId: agentOf(index), projectRoot: home.root, executionCwd: home.root, publishes: false, needsThisComputer: false, continued: false, headless: false,
-        repeatsMeasurement: async () => false, onWait: () => {}, ...options,
-      })
-      if (!environment) throw new Error("the agent works on the project's computer")
-      return environment
-    }
-    return { told, leave, open, environments }
-  }
-
-  return {
-    home, userDataRoot, store, reader, cloud, aws, arn, runtime, machineOf, machineAt, config,
-    running: (): string[] => cloud.machines.filter(({ state }) => state === "RUNNING").map(({ microvmId }) => microvmId),
-    /** Starts an agent whose machine has its files, and answers the environment and the folder of its files there. */
-    async started(from: ReturnType<typeof runtime>, index: number, options: Partial<ExecutionEnvironmentLaunch> = {}) {
-      if (!options.continued) await addSubagentChild(store, writer, home.root, PARENT.sessionId, PARENT.conversationId, index, "created")
-      const environment = await from.open(index, options)
-      await environment.mutationPath(join(options.executionCwd ?? home.root, "lines.txt"))
-      const id = await machineOf(agentOf(index)) ?? ""
-      const { root } = machineAt(id)
-      return {
-        environment, id,
-        write: (path: string, text: string): void => { writeFileSync(join(root, path), text) },
-        text: (path: string): string => readFileSync(join(root, path), "utf8"),
-      }
-    },
-    /** The run of an agent ends while no runtime hears of it. */
-    async completes(index: number): Promise<void> {
-      const child = createSessionFactWriter({ sessionId: agentOf(index), writer })
-      await child.record(buildSubagentCompleted({ childRunId: `run-${index}`, status: "completed", isError: false, content: "Done.", durationMs: 1 }))
-      child.dispose()
-    },
-    left: async (index: number): Promise<readonly unknown[]> => (await reader.readInFlight(agentOf(index), "cloud-machine.agent")).map(({ payload }) => payload),
-  }
-}
-
-async function until(what: string, holds: () => Promise<boolean> | boolean): Promise<void> {
-  for (let turn = 0; turn < 1_000; turn += 1) {
-    if (await holds()) return
-    await Bun.sleep(10)
-  }
-  throw new Error(`never: ${what}`)
+/** An agent whose capture stayed here, because its last landing met a line that the person changed and now took back. */
+async function keptOf({ root, runtime, started }: CloudProject): Promise<string> {
+  const first = runtime()
+  const { id, write, environment } = await started(first, 1)
+  const lines = join(root, "lines.txt")
+  const text = readFileSync(lines, "utf8")
+  write("lines.txt", withLine(2, "agent"))
+  writeFileSync(lines, withLine(2, "person"))
+  expect(await environment.workCopy?.land("pause")).toMatchObject({ kind: "unlanded" })
+  writeFileSync(lines, text)
+  await first.leave()
+  return id
 }
 
 const dispatchHarness = subagentChildHarnesses()
 
 test.skipIf(process.platform === "win32")("a managed chat dispatches two separate machines from its edit and reads both returns on its original machine", async () => {
-  const { home, runtime, running, machineOf, machineAt, config } = await cloudProject()
+  const { home, runtime, running, machineOf, machineAt, own: { config } } = await cloudProject()
   const place = (agents: "this-computer" | "cloud-machines") => changeCloudAgentsProject(config, home.root, () => ({ profile: "work", region: REGION, account: ACCOUNT, agents, environment_files: [] }))
   await place("this-computer")
   const { environments } = runtime(true)
@@ -282,23 +140,9 @@ describe.skipIf(process.platform === "win32")("an agent that ended while no runt
 })
 
 describe.skipIf(process.platform === "win32")("the kept changes of an agent", () => {
-  /** An agent whose capture stayed here, because its last landing met a line that the person changed and now took back. */
-  const keptOf = async (of: Awaited<ReturnType<typeof cloudProject>>): Promise<string> => {
-    const { home, runtime, started } = of
-    const first = runtime()
-    const { id, write, environment } = await started(first, 1)
-    const text = home.text("lines.txt")
-    write("lines.txt", withLine(2, "agent"))
-    home.write("lines.txt", withLine(2, "person"))
-    expect(await environment.workCopy?.land("pause")).toMatchObject({ kind: "unlanded" })
-    home.write("lines.txt", text)
-    await first.leave()
-    return id
-  }
-
   test("land when the project opens although its machine, its hold, and the project's image are gone", async () => {
     const made = await cloudProject()
-    const { home, store, reader, userDataRoot, arn, aws, runtime, completes, left } = made
+    const { home, own: { userDataRoot }, store, reader, arn, aws, runtime, completes, left } = made
     await terminateMachine(aws, await keptOf(made))
     await completes(1)
     for (const { key } of await reader.readInFlight(agentOf(1), "cloud-machine.hold")) store.dropInFlight(agentOf(1), "cloud-machine.hold", key)
@@ -308,19 +152,23 @@ describe.skipIf(process.platform === "win32")("the kept changes of an agent", ()
     expect(home.text("lines.txt")).toBe(withLine(2, "agent"))
   })
 
-  test("stay out of the project's directory when a copy of the project opens", async () => {
+  test("stay with the project when a copy of its folder opens, which drops them there", async () => {
     const made = await cloudProject()
-    const { home, store, reader, runtime, completes, left } = made
+    const { home, runtime, reopen, completes, left } = made
     await keptOf(made)
     await completes(1)
-    for (const kind of ["cloud-machine.agent", "cloud-machine.hold"]) {
-      for (const { key, payload } of await reader.readInFlight(agentOf(1), kind)) store.putInFlight(agentOf(1), kind, key, { ...payload, owner: { installation: "here", lane: "installed", projectRoot: "/source" } })
-    }
     const text = home.text("lines.txt")
-    const copy = runtime()
+    const copy = join(dirname(home.root), "copy")
+    await reopen(copy, { change: () => { cpSync(home.root, copy, { recursive: true }) } })
+    const there = runtime()
     await until("the state goes", async () => (await left(1)).length === 0)
-    await copy.leave()
-    expect([home.text("lines.txt"), copy.told]).toEqual([text, []])
+    await there.leave()
+    expect([readFileSync(join(copy, "lines.txt"), "utf8"), home.text("lines.txt"), there.told]).toEqual([text, text, []])
+
+    await reopen(home.root)
+    runtime()
+    await until("the state goes", async () => (await left(1)).length === 0)
+    expect([readFileSync(join(copy, "lines.txt"), "utf8"), home.text("lines.txt")]).toEqual([text, withLine(2, "agent")])
   })
 
   test("land before a Resume that comes while the project opens gets its files", async () => {
@@ -411,7 +259,7 @@ describe.skipIf(process.platform === "win32")("work that did not land", () => {
 })
 
 test.skipIf(process.platform === "win32")("agents that start together share one reading of the directory, and a later one sees what changed since", async () => {
-  const { home, runtime, started, userDataRoot } = await cloudProject()
+  const { home, runtime, started, own: { userDataRoot } } = await cloudProject()
   const only = runtime()
   home.write("first.txt", "first\n")
   const together = await Promise.all([started(only, 1), started(only, 2), started(only, 3)])
@@ -425,7 +273,7 @@ test.skipIf(process.platform === "win32")("agents that start together share one 
 })
 
 test.skipIf(process.platform === "win32")("only the project's own setup changes its image, but another checkout runs its own script", async () => {
-  const { home, runtime, started, userDataRoot } = await cloudProject()
+  const { home, runtime, started, own: { userDataRoot } } = await cloudProject()
   const store = createLiveStore(userDataRoot, "installed")
   const other = directory("cloud-checkout-")
   await home.git("worktree", "add", "--detach", other)
@@ -442,4 +290,144 @@ test.skipIf(process.platform === "win32")("only the project's own setup changes 
   expect((await started(next, 2)).text("installed.txt")).toBe("main\n")
   await next.leave()
   expect(store.read().get(home.root)?.outdated?.reasons).toEqual(["setup-script"])
+})
+
+describe.skipIf(process.platform === "win32").each(["folder", "entry"] as const)("a project whose folder was renamed while its data is in its %s", (data) => {
+  /** Renames the folder of the closed project, and answers its new path. */
+  const rename = async ({ home, reopen }: CloudProject): Promise<string> => {
+    const renamed = join(dirname(home.root), "renamed")
+    await reopen(renamed, { change: () => { renameSync(home.root, renamed) } })
+    return renamed
+  }
+
+  test("gets the work that did not land, in the renamed folder", async () => {
+    const made = await cloudProject({ data })
+    const { home, runtime, completes, running, left } = made
+    await keptOf(made)
+    await completes(1)
+    const renamed = await rename(made)
+    const next = runtime()
+    await until("the state goes", async () => (await left(1)).length === 0)
+    expect([readFileSync(join(renamed, "lines.txt"), "utf8"), next.told, existsSync(home.root)]).toEqual([withLine(2, "agent"), [], false])
+    await until("the machine ends", () => running().length === 0)
+  })
+
+  test("brings the files of the machine that still runs to one with the new paths, and starts new agents on its image", async () => {
+    const made = await cloudProject({ data })
+    const { runtime, started, running } = made
+    const first = runtime()
+    const { id, write } = await started(first, 1)
+    write("lines.txt", withLine(2, "agent"))
+    await first.leave()
+    const renamed = await rename(made)
+    const later = runtime()
+    const next = await started(later, 1, { continued: true })
+    expect(next.id).not.toBe(id)
+    expect(running()).toEqual([next.id])
+    expect(next.text("lines.txt")).toBe(withLine(2, "agent"))
+    // The agent first hears of the other machine.
+    expect(await next.environment.workCopy?.land("handoff")).toMatchObject({ kind: "refused" })
+    expect(await next.environment.workCopy?.land("handoff")).toEqual({ kind: "landed" })
+    expect(readFileSync(join(renamed, "lines.txt"), "utf8")).toBe(withLine(2, "agent"))
+    expect((await started(later, 2)).text("lines.txt")).toBe(withLine(2, "agent"))
+  })
+
+  test("keeps the machine while a command runs there, and brings its scratch files before the machine ends", async () => {
+    const made = await cloudProject({ data })
+    const { runtime, started, running, runsCommand, directories: before } = made
+    const first = runtime()
+    const { environment, id, write, endCommands } = await started(first, 1)
+    write("lines.txt", withLine(2, "agent"))
+    await runsCommand(environment, 1, createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }), { command: "make", summary: "Build the app" })
+    await first.leave()
+    const renamed = await rename(made)
+
+    const notices: string[] = []
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { notices.push(text) } })
+    const again = await runtime().open(1, { continued: true, commands: () => registry })
+    const call = () => again.mutationPath(join(renamed, "lines.txt"))
+    expect([...registry.liveCommands().values()].map(({ meta }) => meta.summary)).toEqual(["Build the app"])
+    expect(await call().catch(String)).toContain("- Build the app")
+    expect(running()).toEqual([id])
+
+    // The disk of the machine has the former paths, and this computer has the project's folder nowhere there.
+    const scratch = join("sessions", agentOf(1), "scratch")
+    mkdirSync(join(before.stateDir, scratch), { recursive: true })
+    writeFileSync(join(before.stateDir, scratch, "note.md"), "from the machine\n")
+    endCommands()
+    await until("the command ends", () => registry.liveCommands().size === 0)
+    await call()
+    expect(notices).toHaveLength(1)
+    expect(running()).toHaveLength(1)
+    expect(running()).not.toContain(id)
+    expect(readFileSync(join(made.directories.stateDir, scratch, "note.md"), "utf8")).toBe("from the machine\n")
+    expect(await again.workCopy?.land("end")).toEqual({ kind: "landed" })
+    expect(readFileSync(join(renamed, "lines.txt"), "utf8")).toBe(withLine(2, "agent"))
+  })
+
+  test("goes on with its kept changes on another machine when the first one is gone", async () => {
+    const made = await cloudProject({ data })
+    const { aws, runtime, started } = made
+    await terminateMachine(aws, await keptOf(made))
+    const renamed = await rename(made)
+    writeFileSync(join(renamed, "later.txt"), "later\n")
+    const next = await started(runtime(), 1, { continued: true })
+    expect(next.text("lines.txt")).toBe(withLine(2, "agent"))
+    expect(await next.environment.workCopy?.land("handoff")).toMatchObject({ kind: "refused" })
+    expect(await next.environment.workCopy?.land("end")).toEqual({ kind: "landed" })
+    expect(readFileSync(join(renamed, "lines.txt"), "utf8")).toBe(withLine(2, "agent"))
+  })
+})
+
+test.skipIf(process.platform === "win32")("a folder that is copied to the first path of a renamed project takes over nothing of it", async () => {
+  const made = await cloudProject()
+  const { home, runtime, reopen, completes, left } = made
+  await keptOf(made)
+  await completes(1)
+  const text = home.text("lines.txt")
+  const renamed = join(dirname(home.root), "renamed")
+  await reopen(renamed, { change: () => { renameSync(home.root, renamed) } })
+  await reopen(home.root, { change: () => { cpSync(renamed, home.root, { recursive: true }) } })
+  const there = runtime()
+  await until("the state goes", async () => (await left(1)).length === 0)
+  await there.leave()
+  expect([home.text("lines.txt"), there.told]).toEqual([text, []])
+  await reopen(renamed)
+  runtime()
+  await until("the state goes", async () => (await left(1)).length === 0)
+  expect(readFileSync(join(renamed, "lines.txt"), "utf8")).toBe(withLine(2, "agent"))
+})
+
+describe.skipIf(process.platform === "win32").each([
+  ["the same path", true], ["another path", true], ["another path", false],
+] as const)("a second store of a container that had the project at %s, where the person's Flywheel has cloud agents: %p", (path, isSetUp) => {
+  test("brings the work of its agents that did not land", async () => {
+    const made = await cloudProject({ data: "entry", isSetUp })
+    const { home, own, flywheel, runtime, started, reopen, completes, left, running } = made
+    if (isSetUp) {
+      // The person's Flywheel has a private Git directory of the same work tree.
+      const only = runtime()
+      const { environment } = await started(only, 2)
+      expect(await environment.workCopy?.land("end")).toEqual({ kind: "landed" })
+      environment.workCopy?.release("settled")
+      await only.leave()
+    }
+    const container = await flywheel("folder")
+    const there = path === "the same path" ? home.root : join(dirname(home.root), "in-container")
+    await container.setUp(there)
+    await reopen(there, { by: container, change: () => { if (there !== home.root) cpSync(home.root, there, { recursive: true }) } })
+    const id = await keptOf(made)
+    await completes(1)
+    await reopen(home.root, { by: own, change: () => { if (there !== home.root) renameSync(join(there, ".flywheel"), join(home.root, ".flywheel")) } })
+    expect(await left(1)).toHaveLength(1)
+
+    const next = runtime()
+    await until("the state goes", async () => (await left(1)).length === 0)
+    expect([home.text("lines.txt"), next.told]).toEqual([withLine(2, "agent"), []])
+    // Only the identity that started the machine can end it, so AWS ends it for its silence. Until then the project knows it.
+    expect(running()).toEqual([id])
+    expect((await made.reader.readInFlight(agentOf(1), "cloud-machine.hold")).map(({ payload }) => payload)).toMatchObject([{ machineId: id, owner: { lane: "installed", projectRoot: home.root } }])
+    expect(existsSync(join(home.root, ".flywheel", "cloud-agents"))).toBe(false)
+    expect(readdirSync(join(made.directories.stateDir, "cloud-agents", "git")).filter((name) => name.includes("joined"))).toEqual([])
+  })
 })

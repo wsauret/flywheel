@@ -9,7 +9,7 @@ import { createToolConcurrencyGate } from "../../../src/orchestration/agent-runt
 import { prepareToolCall } from "../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js";
 import { admitEveryTool } from "../../helpers/request-tool-surface.js";
 import { quotePowerShell } from "../../../src/orchestration/agent-runtime/tools/bash/bash-script.js";
-import { temporaryDirectories } from "../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../helpers/directories.js";
 import { dispatchedToolContext } from "../../helpers/dispatched-tool-context.js";
 import { bashExecution } from "../../unit/orchestration/agent-runtime/tools/bash/_bash-fixtures.js";
 
@@ -24,7 +24,7 @@ test("the real bash tool refuses an outside delete before any command runs", asy
   const launcher = await createCliLauncher();
   const generation = launcher.scope.open();
   const context = dispatchedToolContext({
-    executionCwd: projectRoot, projectRoot,
+    executionCwd: projectRoot, ...projectFolders(projectRoot),
     userDataRoot: join(base, "account", ".flywheel"),
     scratchDir: join(projectRoot, ".flywheel", "scratch"),
     artifactScopeId: "outside-write", retrievalSessionId: "outside-write",

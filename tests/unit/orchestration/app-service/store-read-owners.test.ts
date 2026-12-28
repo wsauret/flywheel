@@ -57,8 +57,8 @@ async function openedProject() {
   return {
     projectRoot, records, state,
     openHistory(placement: { readonly rebuildsSummaries: boolean; readonly countsReads?: boolean }) {
-      const client = cleanup.adopt(createProcessBackgroundClient({ workerUrl: "worker.ts", logBase: projectRoot, ...placement }), (owner) => owner.dispose())
-      return cleanup.adopt(client.acquire(projectRoot), (project) => project.close())
+      const client = cleanup.adopt(createProcessBackgroundClient({ workerUrl: "worker.ts", logHome: { stateDir: directories.stateDir }, ...placement }), (owner) => owner.dispose())
+      return cleanup.adopt(client.acquire(directories), (project) => project.close())
     },
     [Symbol.asyncDispose]: () => cleanup.disposeAsync(),
   }

@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { OwnedCommandOptions, OwnedCommandResult, OwnedCommandRunner } from "../../../../infra/owned-command.js"
-import { FLYWHEEL_DIR_NAME } from "../../../../infra/platform/files/directory-authorities.js"
+import { FLYWHEEL_DIR_NAME } from "../../../../infra/platform/files/project-state-directory.js"
 import { gitExcludesFile } from "../../../agent-runtime/tools/bash/git/git-excludes-file.js"
 import { parentPaths } from "../../../agent-runtime/tools/file-edits/project-changes.js"
 import { cleanEnvironment, createGitDir, GIT_TIMEOUT_MS, GitDirectory, MAX_ANSWER_BYTES, firstLine, parseNames, privateGit, removeStaleLocks, writeShallow, type TreeChange, type TreeEntry, type UnreadEntries } from "./git-directory.js"
@@ -108,6 +108,43 @@ export class PrivateRepository extends GitDirectory {
   /** Why the work tree can be neither read nor changed, or undefined when it can. */
   get unavailable(): Error | undefined {
     return this.#project instanceof Error ? this.#project : undefined
+  }
+
+  /** Takes in what `joined` keeps for agents that this directory does not know, and removes it. It is the private Git
+   *  directory of the same work tree that came with a second store of the project, so it borrowed the project's objects by
+   *  another path. A cut one is taken in again. */
+  async takeIn(joined: string): Promise<void> {
+    if (this.#project instanceof Error) throw this.#project
+    const head = join(joined, "HEAD")
+    if (existsSync(head)) await this.#takeRefs(joined)
+    // Its end can be cut too, and a directory without this file holds nothing any more.
+    await rm(head, { force: true })
+    await rm(joined, { recursive: true, force: true, maxRetries: 3 })
+  }
+
+  async #takeRefs(joined: string): Promise<void> {
+    if (this.#project instanceof Error) throw this.#project
+    await removeStaleLocks(joined)
+    await writeFile(join(joined, "objects", "info", "alternates"), `${this.#project.objects}\n`)
+    await writeShallow(joined, this.#project.shallow)
+    const own = await this.#agentRefs(this.gitDir)
+    const agents = new Set(own.map(({ agent }) => agent))
+    const held = new Map(own.map(({ ref, commit }) => [ref, commit]))
+    // A cut one left refs here that are the same, whose copies can still be missing.
+    const refs = (await this.#agentRefs(joined)).filter(({ agent, ref, commit }) => !agents.has(agent) || held.get(ref) === commit)
+    if (refs.length > 0) {
+      await this.git(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--stdin", joined], { stdin: refs.map(({ ref }) => `${ref}:${ref}\n`).join("") })
+      // A fetch leaves out what the project holds, and copies that were kept hold that too.
+      if ((await readdir(join(joined, "objects", "pack"))).some(name => name.endsWith(KEPT))) await this.keep(refs.map(({ commit }) => commit))
+    }
+  }
+
+  async #agentRefs(gitDir: string): Promise<{ readonly ref: string; readonly agent: string; readonly commit: string }[]> {
+    const { stdout } = await privateGit(this.run, gitDir, undefined, ["for-each-ref", "--format=%(objectname) %(refname)", REFS])
+    return stdout.split("\n").filter(row => row !== "").map(row => {
+      const [commit = "", ref = ""] = row.split(" ")
+      return { ref, commit, agent: ref.slice(REFS.length).split("/")[0] ?? "" }
+    })
   }
 
   /** The ignore rules that apply to the directory beside its own `.gitignore` files. */
@@ -331,7 +368,8 @@ export const blobId = (bytes: Uint8Array, like: string): string =>
  *  files that its last conflict was stated against, which become its base when it takes them. */
 export type AgentRef = "base" | "work" | "state"
 
-const refName = (agent: string, name: AgentRef): string => `refs/flywheel/${agent}/${name}`
+const REFS = "refs/flywheel/"
+const refName = (agent: string, name: AgentRef): string => `${REFS}${agent}/${name}`
 
 /** The suffix of the file that tells Git to leave the pack of the same name as it is. */
 const KEPT = ".keep"

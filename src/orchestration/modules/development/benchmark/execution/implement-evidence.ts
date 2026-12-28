@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { cp, mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { projectStateDir } from "../../../../../infra/platform/files/project-state-directory.js";
 
 /** The candidate's durable runtime events, one JSON object per line, under the sandbox's `.flywheel`. */
 export const IMPLEMENT_TRANSCRIPT_FILE = "benchmark-transcript.jsonl";
@@ -21,9 +22,9 @@ async function retainEvidence(directory: string, write: () => Promise<void>): Pr
 
 /** Copy settled sandbox state when present. Retention failures never reject. */
 export async function retainImplementStore(sandbox: string, directory: string): Promise<void> {
-  const source = join(sandbox, ".flywheel");
+  const source = projectStateDir(sandbox);
   if (!existsSync(source)) return;
-  await retainEvidence(directory, () => cp(source, join(directory, ".flywheel"), { recursive: true }));
+  await retainEvidence(directory, () => cp(source, join(directory, basename(source)), { recursive: true }));
 }
 
 /** Keep the captured patch that a failed native grade received. Retention failures never reject. */

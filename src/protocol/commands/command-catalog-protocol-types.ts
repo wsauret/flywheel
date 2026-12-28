@@ -25,6 +25,7 @@ type BuiltInCommandId = string
  *  - `restart`: restart the service through this client's host.
  *  - `exit`: detach this client without ending the session.
  *  - `sessions`: Sessions.
+ *  - `projects`: Projects, every project of this machine with its data.
  *  - `resume`: the chat in front, continued from where it stopped.
  *  - `attach-files`: this computer's file chooser, which attaches to the prompt.
  *  - `find`: Find in transcripts; the argument is the query.
@@ -36,6 +37,11 @@ export type KernelSurface =
   | "background" | "models" | "provider-models" | "settings" | "auth-profiles" | "status" | "doctor" | "keyboard-shortcuts" | "commands"
   | "new-chat" | "sessions" | "resume" | "attach-files" | "find" | "copy" | "close-chat"
   | "theme" | "header" | "font" | "clear" | "restart" | "exit"
+  | TerminalSurface
+
+/** The kernel surfaces that only a terminal has. A web client offers no
+ *  command that opens one, and answers its token as an unknown command. */
+export type TerminalSurface = "projects"
 
 /** A place inside a surface that a command opens at. */
 export type SurfacePlace = "authentication"

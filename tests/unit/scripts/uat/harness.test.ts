@@ -98,7 +98,7 @@ describe("TUI UAT sandbox", () => {
 
   it("gives its own account service a hub of its own, never the operator's fixed hub", () => {
     const env = sandboxEnvironment({ root: temporary("uat-sandbox-") })
-    const hub = releaseHarnessRuntimeOptions(env).startHub!({ lane: "installed", listProjects: async () => [], openProject: async () => "", forgetProject: async () => {}, key: createHubKey("/scratch/hub.web-token") })
+    const hub = releaseHarnessRuntimeOptions(env).startHub!({ lane: "installed", listProjects: async () => [], openProject: async () => "", forgetProject: async () => "removed", key: createHubKey("/scratch/hub.web-token") })
     hub.stop()
     expect(hub.origin).not.toBe("http://127.0.0.1:41000")
     expect(readFileSync(env.FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD, "utf8")).toBe(`${hub.origin}\n`)

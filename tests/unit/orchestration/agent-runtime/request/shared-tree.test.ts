@@ -21,7 +21,7 @@ import type { FirstPartyModuleComposition } from "../../../../../src/orchestrati
 import { noAccountRequests } from "../../../../helpers/account-requests.js"
 import { unusedSessionMessaging } from "../../../../helpers/child-session-control.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
-import { testDirectories } from "../../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js"
 import { testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js"
 import { makeContext } from "../tools/_fixtures.js"
@@ -126,7 +126,7 @@ async function treeAgent(root: string, sessionId: string, purpose: AgentOptions[
   const refusesOutsideWrite = async () => {
     const bash = surface.tools.get("bash")
     if (!bash?.executionPolicy) throw new Error("expected the shell's execution policy")
-    const context = makeContext({ executionCwd: "/proj", projectRoot: "/proj", scratchDir: "/proj/.flywheel/scratch" })
+    const context = makeContext({ executionCwd: "/proj", ...projectFolders("/proj"), scratchDir: "/proj/.flywheel/scratch" })
     return await bash.executionPolicy({ command: "cat > /elsewhere/probe.ts <<'EOF'\nx\nEOF" }, context) !== undefined
   }
   const advertised = [...surface.tools.keys()]

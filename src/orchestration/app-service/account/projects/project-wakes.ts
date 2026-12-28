@@ -1,4 +1,5 @@
 import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
+import { ProjectFolderGoneError, type ProjectId } from "../../../../infra/projects/project-records.js"
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -24,8 +25,10 @@ export interface ProjectWakesOptions {
   readonly store: CapacityWakeStore
   /** Opens the project if needed and repairs an ended executor. Asks for
    *  execution if there is saved work or `capacityAt` is due. A wake that
-   *  rejects or leaves work owed is tried again. */
-  readonly wake: (projectRoot: string, capacityAt: number | null) => Promise<ProjectWakeResult>
+   *  rejects or leaves work owed is tried again, except with
+   *  `ProjectFolderGoneError`: no attempt can start the work before the
+   *  folder opens again, which wakes the project itself. */
+  readonly wake: (project: ProjectId, capacityAt: number | null) => Promise<ProjectWakeResult>
   readonly clock?: WallClock
   /** The wait before the next attempt after `failures` failed wakes in a
    *  row. Defaults to the executor restart backoff. */
@@ -40,15 +43,15 @@ export interface ProjectWakes {
    *  its executor or its close ended with work to continue. A wake that runs
    *  already is followed by another one, after the backoff when it failed or
    *  left work owed. */
-  wake(projectRoot: string): void
+  wake(project: ProjectId): void
   /** Records the project's capacity time as its executor reported it, or
    *  retires it for null, and arms it. Resolves once the account store holds
    *  it, which the executor awaits before it writes the row of a wait;
    *  rejects when the store refused it, and then nothing is armed. */
-  report(projectRoot: string, at: number | null): Promise<void>
+  report(project: ProjectId, at: number | null): Promise<void>
   /** Arms the project's recorded capacity time again, at once when it is
    *  due: the executor that held its waits live has ended. */
-  rearm(projectRoot: string): void
+  rearm(project: ProjectId): void
   /** Ends every armed wake. What each project owes stays in its store and
    *  in the account's for the next service. */
   dispose(): void
@@ -82,39 +85,39 @@ export function createProjectWakes(options: ProjectWakesOptions): ProjectWakes {
   const clock = options.clock ?? systemWallClock
   const retryDelayMs = options.retryDelayMs ?? restartBackoffMs
   const disposal = new AbortController()
-  const wakes = new Map<string, ProjectWake>()
-  const recorded = new Map<string, number>()
+  const wakes = new Map<ProjectId, ProjectWake>()
+  const recorded = new Map<ProjectId, number>()
   // Row writes are one at a time, in the order the reports arrived.
   const writes = createOrderedLane()
 
   /** Changes when the project wakes next. A wake that runs reads the change
    *  as it ends. */
-  const arm = (projectRoot: string, change: Partial<Pick<ProjectWake, "at" | "retryAt">>): void => {
-    const wake = wakes.get(projectRoot) ?? { at: null, retryAt: null, failures: 0, waking: false, reported: false, sleep: new AbortController() }
-    wakes.set(projectRoot, wake)
+  const arm = (project: ProjectId, change: Partial<Pick<ProjectWake, "at" | "retryAt">>): void => {
+    const wake = wakes.get(project) ?? { at: null, retryAt: null, failures: 0, waking: false, reported: false, sleep: new AbortController() }
+    wakes.set(project, wake)
     Object.assign(wake, change)
-    if (!wake.waking) schedule(projectRoot, wake)
+    if (!wake.waking) schedule(project, wake)
   }
 
-  const schedule = (projectRoot: string, wake: ProjectWake): void => {
+  const schedule = (project: ProjectId, wake: ProjectWake): void => {
     wake.sleep.abort()
     wake.sleep = new AbortController()
     const signal = AbortSignal.any([wake.sleep.signal, disposal.signal])
     const due = earliest(wake.at, wake.retryAt)
     if (due === null) {
-      wakes.delete(projectRoot)
+      wakes.delete(project)
       return
     }
     void sleepUntil(due, signal, clock).then(async () => {
       if (signal.aborted) return
-      await attempt(projectRoot, wake)
-      if (!disposal.signal.aborted) schedule(projectRoot, wake)
+      await attempt(project, wake)
+      if (!disposal.signal.aborted) schedule(project, wake)
     })
   }
 
-  const attempt = async (projectRoot: string, wake: ProjectWake): Promise<void> => {
+  const attempt = async (project: ProjectId, wake: ProjectWake): Promise<void> => {
     if (wake.at !== null && wake.at <= clock.now()) {
-      if (wake.failures === 0) recordCapacityWait("fired", { projectRoot, continuesAt: wake.at })
+      if (wake.failures === 0) recordCapacityWait("fired", { projectId: project, continuesAt: wake.at })
       wake.at = null
     }
     wake.retryAt = null
@@ -122,13 +125,19 @@ export function createProjectWakes(options: ProjectWakesOptions): ProjectWakes {
     wake.reported = false
     let left: ProjectWakeResult | undefined
     try {
-      const answer = await options.wake(projectRoot, recorded.get(projectRoot) ?? null)
+      const answer = await options.wake(project, recorded.get(project) ?? null)
       await writes.run(async () => {
-        if (!wake.reported) await record(projectRoot, answer.at)
+        if (!wake.reported) await record(project, answer.at)
       })
       left = answer
     } catch (error) {
-      if (wake.failures === 0 && !disposal.signal.aborted) log.warn("a project's saved work could not be continued; it is tried again", { projectRoot, error: errorMessage(error) })
+      if (error instanceof ProjectFolderGoneError) {
+        log.info("a project's saved work waits until its folder opens again", { projectId: project })
+        wake.waking = false
+        wake.failures = 0
+        return
+      }
+      if (wake.failures === 0 && !disposal.signal.aborted) log.warn("a project's saved work could not be continued; it is tried again", { projectId: project, error: errorMessage(error) })
     }
     wake.waking = false
     if (left && !wake.reported) wake.at = earliest(wake.at, left.next)
@@ -137,46 +146,49 @@ export function createProjectWakes(options: ProjectWakesOptions): ProjectWakes {
       wake.retryAt = clock.now() + retryDelayMs(wake.failures)
       return
     }
-    if (wake.failures > 1) log.info("a project's saved work continued after attempts that failed", { projectRoot, failedAttempts: wake.failures })
+    if (wake.failures > 1) log.info("a project's saved work continued after attempts that failed", { projectId: project, failedAttempts: wake.failures })
     wake.failures = 0
   }
 
   /** Stores the project's capacity time, and answers whether it changed. */
-  const record = async (projectRoot: string, at: number | null): Promise<boolean> => {
-    if ((recorded.get(projectRoot) ?? null) === at) return false
+  const record = async (project: ProjectId, at: number | null): Promise<boolean> => {
+    if ((recorded.get(project) ?? null) === at) return false
     try {
-      await store.recordCapacityWake(lane, projectRoot, at)
+      await store.recordCapacityWake(lane, project, at)
     } catch (error) {
-      log.warn("a project's capacity time could not be recorded", { projectRoot, error: errorMessage(error) })
+      log.warn("a project's capacity time could not be recorded", { projectId: project, error: errorMessage(error) })
       throw error
     }
-    if (at === null) recorded.delete(projectRoot)
-    else recorded.set(projectRoot, at)
+    if (at === null) recorded.delete(project)
+    else recorded.set(project, at)
     return true
   }
 
   return {
     start() {
-      for (const { projectRoot, at } of store.capacityWakes(lane)) {
-        recorded.set(projectRoot, at)
-        recordCapacityWait("rearmed", { projectRoot, continuesAt: at })
-        arm(projectRoot, { at })
-      }
+      // In turn with the reports, so a report that arrives meanwhile stands.
+      void writes.run(async () => {
+        for (const { project, at } of await store.capacityWakes(lane)) {
+          recorded.set(project, at)
+          recordCapacityWait("rearmed", { projectId: project, continuesAt: at })
+          if (!disposal.signal.aborted) arm(project, { at })
+        }
+      }).catch((error: unknown) => { log.warn("the recorded capacity times could not be read; each project's next open continues its waits", { error: errorMessage(error) }) })
     },
-    wake(projectRoot) { arm(projectRoot, { retryAt: clock.now() }) },
-    async report(projectRoot, at) {
+    wake(project) { arm(project, { retryAt: clock.now() }) },
+    async report(project, at) {
       await writes.run(async () => {
-        const changed = await record(projectRoot, at)
-        const wake = wakes.get(projectRoot)
+        const changed = await record(project, at)
+        const wake = wakes.get(project)
         if (wake?.waking) wake.reported = true
-        if (changed || wake?.waking) arm(projectRoot, { at })
+        if (changed || wake?.waking) arm(project, { at })
       })
     },
-    rearm(projectRoot) {
-      const at = recorded.get(projectRoot)
+    rearm(project) {
+      const at = recorded.get(project)
       if (at === undefined) return
-      recordCapacityWait("rearmed", { projectRoot, continuesAt: at })
-      arm(projectRoot, { at })
+      recordCapacityWait("rearmed", { projectId: project, continuesAt: at })
+      arm(project, { at })
     },
     dispose() { disposal.abort() },
   }

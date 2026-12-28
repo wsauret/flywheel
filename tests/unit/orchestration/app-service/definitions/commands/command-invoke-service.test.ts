@@ -21,7 +21,7 @@ import { MODULE_IDS, moduleDisabledReason, type ModuleId } from "../../../../../
 import { assembleSkillInvocation } from "../../../../../../src/workflows/skills/skill-invocation.js"
 import { agentCapabilityCheck, contributedToolIdentities } from "../../../../../../src/orchestration/agent-runtime/request/prompt/capability-checks.js"
 import { experimentToolOmissions } from "../../../../../../src/orchestration/modules/experiments/guards/tool-execution-gate.js"
-import { testDirectories } from "../../../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../../../helpers/directories.js"
 import { repoDefinitions, repoModules, sourceRunDefinitions } from "../../../../../helpers/project-definitions.js"
 import { workflowParentBinding } from "../../../../../helpers/workflow-parent.js"
 import { publishTestWorkflow, startTestWorkflowMember } from "../../../session/_session-manager-fixtures.js"
@@ -211,7 +211,7 @@ describe("command invocation", () => {
     // chat's own start, which refuses the removed directory.
     const worktree = join(realpathSync(ctx.baseDir), "worktree")
     mkdirSync(worktree)
-    const sessionId = await createSessionManager({ projectRoot: ctx.baseDir, executionCwd: worktree, store: ctx.store }).createChat({ name: "Removed worktree" })
+    const sessionId = await createSessionManager({ ...projectFolders(ctx.baseDir), executionCwd: worktree, store: ctx.store }).createChat({ name: "Removed worktree" })
     rmSync(worktree, { recursive: true })
     const { invoke } = service()
 

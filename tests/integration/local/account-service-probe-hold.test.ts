@@ -7,7 +7,7 @@ import { readRuntimeIdentity } from "../../../src/cli/account-service/runtime-id
 import { serveLaneFor } from "../../../src/infra/platform/cli-subprocess.js"
 import { accountServeRecordPath, accountServeSocketPath } from "../../../src/infra/platform/files/paths.js"
 import { createIsolatedAccountRuntimeAttach, joinIsolatedAccountService } from "./_account-service.js"
-import { socketTemporaryRoot } from "../../helpers/directories.js"
+import { socketTemporaryRoot, projectFolders } from "../../helpers/directories.js"
 
 // The isolated account service is started through this process's bun, so it serves this process's lane.
 const LANE = serveLaneFor(process.execPath)
@@ -45,7 +45,7 @@ describe("account service holds", () => {
     fs.mkdirSync(userDataRoot, { recursive: true })
     const project = path.join(TMP, "project")
     fs.mkdirSync(path.join(project, ".git"), { recursive: true })
-    const attach = createIsolatedAccountRuntimeAttach({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+    const attach = createIsolatedAccountRuntimeAttach({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
     // `ensure` starts the service and then probes it exactly the way a
     // terminal's launcher does before the terminal process attaches.
     await attach.ensure(() => {})

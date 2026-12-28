@@ -21,7 +21,7 @@ import { extractContent } from "../../../src/infra/substrate/runtime-facts/tool-
 import { projectExecutorChannelLimits } from "../../../src/orchestration/app-service/executor/project-executor-protocol.js"
 import { serveProjectStateChannel } from "../../../src/orchestration/app-service/project-state/project-state-channel.js"
 import { spawnProjectStateWorker } from "../../../src/orchestration/app-service/project-state/project-state-worker-spawner.js"
-import { temporaryDirectories } from "../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../helpers/directories.js"
 
 const temporaryDirectory = temporaryDirectories()
 
@@ -53,7 +53,7 @@ interface ProbeResult {
 test("an executor process keeps its 5 ms timer while a large read through its state port is outstanding, and reads the exact facts and content", async () => {
   const root = temporaryDirectory("executor-state-read-")
   const cwd = process.cwd()
-  const directories = { projectRoot: root, executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
+  const directories = { ...projectFolders(root), executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
   await mkdir(join(root, ".git"))
   await mkdir(directories.userDataRoot, { recursive: true })
   const state = spawnProjectStateWorker(directories, root, runtimeWorkerUrl()).acquire()

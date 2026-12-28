@@ -73,7 +73,7 @@ const listed = (programs: readonly ShellSearchProgram[]): string => new Intl.Lis
 /** The search rules of the shell route (ARCH-TOOLS-052, PI-AGENT-053). */
 const SEARCH = `On macOS and Linux, ${listed(SHELL_SEARCH_PROGRAMS)} stop after ${SEARCH_CPU_LIMIT_SECONDS}s of processing time with exit status 2 and advice to narrow the search, except ${listed(SHELL_SEARCH_PROGRAMS.filter((program) => SHELL_SEARCH_RULES[program].cpuLimitExemptWith.length > 0))} calls that run a command for each result. They skip artifact and ignored directories unless a path names one, but ${listed(SHELL_SEARCH_PROGRAMS.filter((program) => !SHELL_SEARCH_RULES[program].prunes))} skips nothing.`;
 const WINDOWS_SEARCH = "On Windows, search file contents with the search tool, not with Get-ChildItem -Recurse piped to Select-String.";
-const WRITE_ROOTS = "Keep writes inside the project, the .flywheel folders, and registered worktrees; the shell refuses the writes elsewhere that it recognizes.";
+const WRITE_ROOTS = "Keep writes inside the project, Flywheel's own folders, and registered worktrees, but never in the data of another project; the shell refuses the writes elsewhere that it recognizes.";
 /** The file edit tool a request offers: `edit` for most models, `apply_patch`
  *  for the models whose contract is the freeform patch envelope. */
 export type FileEditToolName = "edit" | "apply_patch";

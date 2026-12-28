@@ -24,6 +24,8 @@ import { releaseOneSharedText } from "../../../../../../src/infra/substrate/runt
 import { createSqliteEventInserter } from "../../../../../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { promptFixed, section, sharedTextOf } from "../../../../../helpers/shared-prompt-facts.js"
 import { countStatementWork } from "../../../../../helpers/statement-work.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../../../helpers/directories.js"
 
 afterEach(cleanupTmpRoot)
 
@@ -39,7 +41,7 @@ interface Row {
  *  subagent owns another. An independent fork of the deleted chat stays too. */
 async function project() {
   const root = makeTmpDir()
-  const dbPath = resolveEventStoreDbFile(root)
+  const dbPath = resolveEventStoreDbFile(projectStateDir(root))
   const { deps, store } = makeDepsWithStore(root)
   const manager = createSessionManager(deps)
   const runs = workflowRunWriter(deps.projectionReader, manager.commitWorkflow)
@@ -96,7 +98,7 @@ const heldBySessions = (dbPath: string, table: "tool_content" | "in_flight", ids
  *  a projection is held for its read surface, so every call makes a new one. */
 async function readers(store: LocalSqliteEventStore, root: string, chat: string, fork: string) {
   const reader = { ...asAsyncEventReadSurface(store) }
-  const catalog = await createSessionManager({ projectRoot: root, executionCwd: root, store, projectionReader: reader }).listMetadata()
+  const catalog = await createSessionManager({ ...projectFolders(root), executionCwd: root, store, projectionReader: reader }).listMetadata()
   const runs = createWorkflowRunReader(reader)
   return {
     sessions: catalog.sessions.map(({ id }) => id).sort(),
@@ -124,7 +126,7 @@ describe("the erase of deleted chats", () => {
     expect(before.read.fork).toHaveLength(1)
 
     let steps = 0
-    const result = await eraseDeletedSessions(p.root, async (ids) => {
+    const result = await eraseDeletedSessions(projectFolders(p.root), async (ids) => {
       const erased = eraseDeletedSessionsStep(p.dbPath, ids, 0)
       steps++
       expect(await readers(p.store, p.root, p.kept.chat, p.fork)).toEqual(before.read)
@@ -142,7 +144,7 @@ describe("the erase of deleted chats", () => {
     // The one more row is the content row.
     expect(result).toEqual({ sessionsErased: p.doomedIds.length, rowsErased: before.rows.length - after.length + 1 })
     expect(steps).toBeGreaterThan(p.doomedIds.length * 2)
-    expect(await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))).toEqual({ sessionsErased: 0, rowsErased: 0 })
+    expect(await eraseDeletedSessions(projectFolders(p.root), (ids) => eraseDeletedSessionsStep(p.dbPath, ids))).toEqual({ sessionsErased: 0, rowsErased: 0 })
   })
 
   test("only a surviving parent needs its deleted child's historical result and usage", async () => {
@@ -169,7 +171,7 @@ describe("the erase of deleted chats", () => {
     const before = rows(p.dbPath)
     const counted = await readers(p.store, p.root, p.doomed.chat, p.fork)
 
-    expect(planDeletedSessionErase(p.root)).toEqual([])
+    expect(planDeletedSessionErase(projectFolders(p.root))).toEqual([])
     for (const id of [p.doomed.subagent, p.doomed.nested, p.doomed.workflow, p.doomed.member]) {
       expect(() => eraseDeletedSessionsStep(p.dbPath, [id])).toThrow("not deleted with its owning chat")
     }
@@ -178,7 +180,7 @@ describe("the erase of deleted chats", () => {
     expect(counted.subtree).toEqual(expect.arrayContaining([p.doomed.chat, p.doomed.subagent, p.doomed.nested]))
 
     await finalizeTestSessionDeletion(p.manager, p.doomed.chat)
-    expect(new Set(planDeletedSessionErase(p.root))).toEqual(new Set(p.doomedIds))
+    expect(new Set(planDeletedSessionErase(projectFolders(p.root)))).toEqual(new Set(p.doomedIds))
   })
 
   test("an adopted subagent and an adopted workflow follow the chat that adopted them, not the one that launched them", async () => {
@@ -198,13 +200,13 @@ describe("the erase of deleted chats", () => {
     ])
     for (const id of [workflow, subagent, chat]) await finalizeTestSessionDeletion(p.manager, id)
 
-    expect(planDeletedSessionErase(p.root)).toEqual([chat])
+    expect(planDeletedSessionErase(projectFolders(p.root))).toEqual([chat])
     for (const id of [subagent, nested, workflow, member]) {
       expect(() => eraseDeletedSessionsStep(p.dbPath, [id])).toThrow(`Session ${id} is not deleted with its owning chat`)
     }
 
     await finalizeTestSessionDeletion(p.manager, p.kept.chat)
-    expect(new Set(planDeletedSessionErase(p.root))).toEqual(new Set([...p.doomedIds, ...Object.values(p.kept)]))
+    expect(new Set(planDeletedSessionErase(projectFolders(p.root)))).toEqual(new Set([...p.doomedIds, ...Object.values(p.kept)]))
   })
 
   test("a step refuses a living session that its caller names beside a deleted one, and changes nothing", async () => {
@@ -224,7 +226,7 @@ describe("the erase of deleted chats", () => {
     const before = rows(p.dbPath)
     const withdrawal = new AbortController()
     let steps = 0
-    await expect(eraseDeletedSessions(p.root, (ids) => {
+    await expect(eraseDeletedSessions(projectFolders(p.root), (ids) => {
       if (++steps === 3) withdrawal.abort(new Error("work started"))
       return eraseDeletedSessionsStep(p.dbPath, ids, 0)
     }, withdrawal.signal)).rejects.toThrow("work started")
@@ -237,8 +239,8 @@ describe("the erase of deleted chats", () => {
     const rest = left.filter(({ sessionId, type }) => sessionId === gone[0]?.sessionId && type !== "session.deleted")
     expect(Math.max(...rest.map(({ position }) => position))).toBeLessThan(gone[0]?.position ?? 0)
 
-    await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
-    expect(planDeletedSessionErase(p.root)).toEqual([])
+    await eraseDeletedSessions(projectFolders(p.root), (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
+    expect(planDeletedSessionErase(projectFolders(p.root))).toEqual([])
     expect(rows(p.dbPath).some((row) => row.type === "session.created" && p.doomedIds.includes(row.sessionId))).toBe(false)
   })
 
@@ -250,13 +252,13 @@ describe("the erase of deleted chats", () => {
     const p = await project()
     await finalizeTestSessionDeletion(p.manager, p.doomed.chat)
     writeFileSync(join(p.root, "package.json"), packageFile)
-    expect(planDeletedSessionErase(p.root).length === 0).toBe(keeps)
+    expect(planDeletedSessionErase(projectFolders(p.root)).length === 0).toBe(keeps)
   })
 
   test("the store's newest row stays until another write follows it, so the store's position never moves back", async () => {
     // A write that settles after the deletion follows the deletion marker.
     const root = makeTmpDir()
-    const dbPath = resolveEventStoreDbFile(root)
+    const dbPath = resolveEventStoreDbFile(projectStateDir(root))
     const { deps, store } = makeDepsWithStore(root)
     const manager = createSessionManager(deps)
     await manager.createChat({ id: "old", name: "old" })
@@ -264,12 +266,12 @@ describe("the erase of deleted chats", () => {
     store.append({ aggregateId: "session:old", sessionId: "old", timestamp: 1, type: "session.duration.recorded", version: 1, actor: "flywheel", payload: { accumulatedActiveMs: 1 } })
     expect(rows(dbPath).at(-1)?.type).toBe("session.duration.recorded")
 
-    expect(planDeletedSessionErase(root)).toEqual([])
+    expect(planDeletedSessionErase(projectFolders(root))).toEqual([])
     expect(eraseDeletedSessionsStep(dbPath, ["old"])).toBe(0)
 
     await manager.createChat({ id: "next", name: "next" })
-    expect(planDeletedSessionErase(root)).toEqual(["old"])
-    await eraseDeletedSessions(root, (ids) => eraseDeletedSessionsStep(dbPath, ids))
+    expect(planDeletedSessionErase(projectFolders(root))).toEqual(["old"])
+    await eraseDeletedSessions(projectFolders(root), (ids) => eraseDeletedSessionsStep(dbPath, ids))
     expect(rows(dbPath).filter(({ sessionId }) => sessionId === "old").map(({ type }) => type)).toEqual(["session.deleted"])
   })
 
@@ -298,7 +300,7 @@ describe("the erase of deleted chats", () => {
       expect(named(p.dbPath)).toEqual(before)
 
       let steps = 0
-      await eraseDeletedSessions(p.root, (ids) => {
+      await eraseDeletedSessions(projectFolders(p.root), (ids) => {
         steps += 1
         const erased = eraseDeletedSessionsStep(p.dbPath, ids, 0)
         // A reader between two steps finds each text that a fact still names.
@@ -312,12 +314,12 @@ describe("the erase of deleted chats", () => {
       expect(fixedTexts(p.store, p.kept.chat)).toEqual([shared, section(p.kept.chat)])
 
       await finalizeTestSessionDeletion(p.manager, fork)
-      await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
+      await eraseDeletedSessions(projectFolders(p.root), (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
       expect(named(p.dbPath)).toEqual({ texts: [shared, section(p.kept.chat)], names: before.names.filter(([id]) => id === p.kept.chat), unnamed: 0 })
 
       await finalizeTestSessionDeletion(p.manager, p.kept.chat)
       p.store.append({ aggregateId: "project:papercuts", sessionId: "later", timestamp: 1, type: "test.later", version: 1, actor: "agent", payload: {} })
-      await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
+      await eraseDeletedSessions(projectFolders(p.root), (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
       expect(named(p.dbPath)).toEqual({ texts: [], names: [], unnamed: 0 })
     })
 
@@ -326,7 +328,7 @@ describe("the erase of deleted chats", () => {
       p.store.append(promptFixed(p.doomed.chat, [shared]))
       await finalizeTestSessionDeletion(p.manager, p.doomed.chat)
       p.store.append({ aggregateId: "project:papercuts", sessionId: "later", timestamp: 1, type: "test.later", version: 1, actor: "agent", payload: {} })
-      await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
+      await eraseDeletedSessions(projectFolders(p.root), (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
       // A write that settled after the erase, and the run that took its one fact and no name.
       p.store.append(promptFixed(p.doomed.chat, [shared]))
       p.store.append({ aggregateId: "project:papercuts", sessionId: "later", timestamp: 1, type: "test.later", version: 1, actor: "agent", payload: {} })
@@ -334,8 +336,8 @@ describe("the erase of deleted chats", () => {
       expect(p.store.read({ sessionId: p.doomed.chat, types: ["conversation.prompt.fixed"] })).toEqual([])
       expect(named(p.dbPath).names).toEqual([[p.doomed.chat, shared]])
 
-      expect(planDeletedSessionErase(p.root)).toEqual([p.doomed.chat])
-      await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
+      expect(planDeletedSessionErase(projectFolders(p.root))).toEqual([p.doomed.chat])
+      await eraseDeletedSessions(projectFolders(p.root), (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
       expect(named(p.dbPath)).toEqual({ texts: [], names: [], unnamed: 0 })
     })
 
@@ -364,7 +366,7 @@ describe("the erase of deleted chats", () => {
     await finalizeTestSessionDeletion(p.manager, p.doomed.chat)
     const planned = () => {
       using queries = spyOn(Database.prototype, "query")
-      planDeletedSessionErase(p.root)
+      planDeletedSessionErase(projectFolders(p.root))
       return queries.mock.calls.map(([sql]) => String(sql))
     }
     const small = planned()

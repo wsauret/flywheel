@@ -21,6 +21,7 @@ describe("ProjectRuntime idle ownership", () => {
     })
     await checking.promise
     const release = runtime.holdIfOpen()
+    runtime.holdIfOpen()?.()
     checked.resolve([])
     await tick(10)
     expect(closes).toBe(0)
@@ -33,5 +34,43 @@ describe("ProjectRuntime idle ownership", () => {
     expect(runtime.holdIfOpen()).toBeUndefined()
     expect(runtime.held()).toBe(false)
     await disposal
+  })
+
+  test("a client that leaves while the service holds the project for its return leaves it held and unattended at once", async () => {
+    let closes = 0
+    const runtime = createProjectRuntime({
+      projectRoot: "/project",
+      idleGraceMs: 5,
+      blockers: async () => [],
+      onIdle: async () => { closes += 1 },
+      closeEndpoint: async () => {},
+      closeTransports: async () => {},
+      runShutdownBarrier: async () => {},
+    })
+    const changes: boolean[] = []
+    const stopWatching = runtime.watchAttended(() => { changes.push(runtime.attended()) })
+    const leave = runtime.holdClient()
+    // A second client that came and went changes nothing.
+    const leaveSecond = runtime.holdClient()
+    leaveSecond()
+    leaveSecond()
+    expect(changes).toEqual([true])
+
+    const endGrace = runtime.holdIfOpen()
+    leave()
+    expect(changes).toEqual([true, false])
+    expect(runtime.held()).toBe(true)
+    await tick(10)
+    expect(closes).toBe(0)
+
+    endGrace?.()
+    expect(runtime.held()).toBe(false)
+    expect(changes).toHaveLength(2)
+    await tick(10)
+    expect(closes).toBe(1)
+    stopWatching()
+    runtime.holdClient()()
+    expect(changes).toHaveLength(2)
+    await runtime.dispose()
   })
 })

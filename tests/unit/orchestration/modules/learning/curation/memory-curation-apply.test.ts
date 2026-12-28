@@ -11,6 +11,7 @@ import { applyMemoryCuration, type MemoryCurationApplyDeps } from "../../../../.
 import type { AgentInstructionSet } from "../../../../../../src/orchestration/agent-runtime/request/prompt/instructions/project-instructions.js"
 import { testSkillRevision } from "../../../../../helpers/skill-fixtures.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const tempDir = temporaryDirectories()
 let store: LocalSqliteEventStore
@@ -32,7 +33,7 @@ beforeEach(() => {
     { content: "Prefers short replies.", protected: false },
     { content: "Release notes come from commits.", protected: false },
   ] }))
-  config = createMemoryStoreConfig(project, home)
+  config = createMemoryStoreConfig(projectStateDir(project), home)
 })
 
 afterEach(() => {

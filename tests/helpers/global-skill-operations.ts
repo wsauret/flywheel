@@ -18,6 +18,7 @@ import type { SkillMutation, SkillMutationPlan, SkillStoreConfig, SkillStoreResu
 import { createSessionFactWriter, type SessionFactWriter } from "../../src/orchestration/session/persistence/session-fact-writer.js";
 import { publishSkillRevision } from "../../src/workflows/skills/skill-schema.js";
 import { loadSkillDefinitions, ownedSkillStoreDirs } from "../../src/workflows/skills/skills.js";
+import { projectFolders } from "./directories.js";
 
 type InterruptedOperationState = "claimed" | "staged" | "hidden" | "published";
 
@@ -68,7 +69,7 @@ export function createGlobalSkillHarness(input: GlobalSkillHarnessInput): Global
     });
     return publishSkillRevision(1, load.skills);
   };
-  const config: SkillStoreConfig = { projectRoot: input.directories.projectRoot, userDataRoot: input.directories.userDataRoot, registry };
+  const config: SkillStoreConfig = { ...projectFolders(input.directories.projectRoot), userDataRoot: input.directories.userDataRoot, registry };
   const origin: SkillWriteOrigin = { kind: "agent", sessionId: input.sessionId };
   const store = createSqliteEventStore(input.dbPath);
   const writer = createSessionFactWriter({ sessionId: input.sessionId, writer: asAsyncEventWriter(store) });

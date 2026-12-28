@@ -1,3 +1,5 @@
+import { resolveDebugLogDirectory } from "../../../infra/diagnostics/debug-log.js"
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import { open, readdir, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
@@ -13,11 +15,11 @@ interface DiagnosticMetadata { [key: string]: string | number | boolean | null }
 interface DiagnosticStreams { tui: BugReportDiagnostic[]; executor: BugReportDiagnostic[]; account: BugReportDiagnostic[] }
 
 /** Read bounded tails asynchronously. Rotation, missing logs, and partial JSONL writes omit only the unavailable records. */
-export async function collectReportDiagnostics(input: { readonly userDataRoot: string; readonly projectRoot?: string }): Promise<AssembledBugReport["diagnostics"]> {
+export async function collectReportDiagnostics(input: { readonly userDataRoot: string; readonly stateDir?: ProjectStateDir }): Promise<AssembledBugReport["diagnostics"]> {
   const diagnostics: DiagnosticStreams = { tui: [], executor: [], account: [] }
   const roots = [
-    ...(input.projectRoot === undefined ? [] : [{ directory: join(input.projectRoot, ".flywheel", "log"), account: false }]),
-    { directory: join(input.userDataRoot, "log"), account: true },
+    ...(input.stateDir === undefined ? [] : [{ directory: resolveDebugLogDirectory({ stateDir: input.stateDir }), account: false }]),
+    { directory: resolveDebugLogDirectory({ userDataRoot: input.userDataRoot }), account: true },
   ]
   const bytes = { tui: 0, executor: 0, account: 0 }
   for (const root of roots) {

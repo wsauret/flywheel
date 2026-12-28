@@ -1,3 +1,4 @@
+import type { ProjectFolders } from "../../../../infra/platform/files/directory-authorities.js"
 import type { CompleteOverrideContent, DefinitionOverrideOperations, OverrideResolutionAction, PreparedOverrideResolution } from "../../../../workflows/definitions/override-staleness.js"
 import { claimAnsweredDecision } from "../../../session/agent-input/agent-input-decision.js"
 import { packagePathRefusal } from "../../../../workflows/skills/skill-package-path.js"
@@ -73,7 +74,7 @@ export function createDefinitionOverridesTool(options: DefinitionOverridesToolDe
       // A skill package publishes through the managed package writer. Its
       // refusal is known before the person is asked, so an approval is never
       // spent on a change that cannot apply.
-      const publication = prepared.target.kind === "skill-package" ? skillPublication(prepared, prepared.target.reach, deps.packages, context.projectRoot) : undefined
+      const publication = prepared.target.kind === "skill-package" ? skillPublication(prepared, prepared.target.reach, deps.packages, context) : undefined
       if (publication?.kind === "refused") return { content: publication.error, outcome: "error" }
       const confirmationId = typeof input.confirmation_id === "string" ? input.confirmation_id : ""
       if (!confirmationId) return { content: `${JSON.stringify(prepared)}\n\nAsk with ask_user decision { definition_override: { preparation_id: "${prepared.preparationId}" } } plus a context paragraph for the user, then repeat this call with confirmation_id.`, outcome: "error" }
@@ -94,8 +95,8 @@ export function createDefinitionOverridesTool(options: DefinitionOverridesToolDe
       if (publication) {
         const { packages, mutation } = publication
         const result = publication.reach === "global" && toolUseId
-          ? await packages.applyGlobal({ projectRoot: context.projectRoot, mutation, toolUseId, writer })
-          : await packages.applyProject({ projectRoot: context.projectRoot, mutation, writer })
+          ? await packages.applyGlobal({ project: context, mutation, toolUseId, writer })
+          : await packages.applyProject({ project: context, mutation, writer })
         if (result.kind === "refused") return { content: result.error, outcome: "error" }
         await service.finalizeSkillPublication(prepared)
         if (result.auditPending) return { content: `${action} applied to ${path}. Reach: ${publication.reach}. Its skill.written audit record is pending recovery. Do not repeat the publication.`, outcome: "error" }
@@ -111,11 +112,11 @@ type SkillPublication =
   | { readonly kind: "ready"; readonly packages: ManagedPackageWrites; readonly mutation: ManagedPackageMutation; readonly reach: ManagedPackageReach }
   | { readonly kind: "refused"; readonly error: string }
 
-function skillPublication(prepared: PreparedOverrideResolution, reach: ManagedPackageReach, packages: ManagedPackageWrites | undefined, projectRoot: string): SkillPublication {
+function skillPublication(prepared: PreparedOverrideResolution, reach: ManagedPackageReach, packages: ManagedPackageWrites | undefined, project: ProjectFolders): SkillPublication {
   if (!packages) return { kind: "refused", error: "This session has no project skill publication authority." }
   const mutation = skillMutation(prepared)
   if (!mutation) return { kind: "refused", error: "The prepared project skill result is incomplete." }
-  const refusal = packages.check({ projectRoot, mutation, reach })
+  const refusal = packages.check({ project, mutation, reach })
   return refusal ? { kind: "refused", error: refusal } : { kind: "ready", packages, mutation, reach }
 }
 

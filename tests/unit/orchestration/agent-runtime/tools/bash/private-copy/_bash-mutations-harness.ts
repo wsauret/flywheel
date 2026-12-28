@@ -24,6 +24,8 @@ import { fakeContainer, handoverAuthority } from "../../../_command-handover-fix
 import { createPrivateCopyPool, type PrivateCopyPool } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-pool.js";
 import { createShellRuntime } from "../../../../../../../src/orchestration/agent-runtime/background-execution/shell-runtime.js";
 import type { ContainerProbe } from "../../../../../../../src/infra/process/container/process-container.js";
+import { projectStateDir } from "../../../../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../../../../helpers/directories.js";
 
 /** A call's context overrides. `shell` is the session shell runtime that runs
  *  the call; without one, the call runs on a runtime of its own. */
@@ -65,7 +67,7 @@ export function bashMutationHarness(createDirectory: (prefix: string) => string)
       async writeScript(_path, content) { scripts.push(content); return content.length; },
     }) });
     const result = await def.execute({ command: "reshape", mutates: true, ...input }, makeContext({
-      projectRoot: root, executionCwd: root, scratchDir: path.join(root, ".flywheel", "sessions", "session-1", "scratch"),
+      ...projectFolders(root), executionCwd: root, scratchDir: path.join(root, ".flywheel", "sessions", "session-1", "scratch"),
       spawnOwned: spawn.spawnOwned, toolUseId: "bash-1", sessionEventWriter: store.writer, ...context,
     }));
     return { result, scripts, store, launches: spawn.launches };
@@ -100,7 +102,7 @@ export function bashMutationHarness(createDirectory: (prefix: string) => string)
       }),
     });
     const result = await def.execute({ command: "reshape", mutates: true, ...input }, makeContext({
-      projectRoot: root, executionCwd: root, scratchDir: path.join(root, ".flywheel", "sessions", "session-1", "scratch"),
+      ...projectFolders(root), executionCwd: root, scratchDir: path.join(root, ".flywheel", "sessions", "session-1", "scratch"),
       spawnOwned: spawn.spawnOwned, toolUseId: "bash-1", sessionEventWriter: store.writer,
       capabilityAccess: capabilityAccessHolding(["background-commands"]),
       ...context,
@@ -118,7 +120,7 @@ export function bashMutationHarness(createDirectory: (prefix: string) => string)
    *  recorded and published. */
   async function runHandedOverMutation(root: string, mutate: (cwd: string) => void, options: { readonly mergeFile?: MergeFileFake; readonly crossing?: (home: string) => void; readonly endedBetween?: Exclude<OutcomeRecordRead, { readonly kind: "unreadable" }> } = {}) {
     const { mergeFile } = options;
-    const store = createSqliteEventStore(resolveEventStoreDbFile(createDirectory("agent-bash-mutations-store-")));
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(createDirectory("agent-bash-mutations-store-"))));
     const writer = asAsyncEventWriter(store);
     const conversation = { sessionId: "session-1", conversationId: "conversation-1" };
     const launched = fakeContainer([], "handed_over");
@@ -139,7 +141,7 @@ export function bashMutationHarness(createDirectory: (prefix: string) => string)
         },
       }),
     }).execute({ command: "reshape", mutates: true, background: true }, makeContext({
-      projectRoot: root, executionCwd: root, scratchDir: path.join(root, ".flywheel", "sessions", "session-1", "scratch"), toolUseId: "bash-1", sessionId: conversation.sessionId,
+      ...projectFolders(root), executionCwd: root, scratchDir: path.join(root, ".flywheel", "sessions", "session-1", "scratch"), toolUseId: "bash-1", sessionId: conversation.sessionId,
       // The mutation guard's probe names no working directory and ends at once; the command's launch is the container handed over.
       spawnOwned: (cmd, spawnOptions) => spawnOptions?.cwd === undefined && cmd[0] !== "git" ? Promise.resolve(makeMockOwnedProcess()) : launch.spawnOwned(cmd, spawnOptions),
       capabilityAccess: capabilityAccessHolding(["background-commands"]),

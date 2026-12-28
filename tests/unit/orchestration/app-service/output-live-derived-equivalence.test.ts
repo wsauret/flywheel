@@ -27,6 +27,7 @@ import { assertOutputBlocksEquivalent } from "../session-store/_output-session-f
 import { buildMutationDiffEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
 import { tailRequest } from "./_output-projection-fixtures.js"
 import { testSessionDetailProjection } from "../../../helpers/session-detail-projection.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 // Edit diffs reach the live stream in the tool result `details` and the durable
 // side in the matching `tool.result.recorded` fact. Kept under the 20-hunk-line
@@ -394,7 +395,7 @@ describe("live/derived output equivalence", () => {
     const fullParts = [{ type: "text" as const, text: canonicalContent }]
     const replacements = await enforceTurnBudget([
       { toolUseId: "search-1", toolName: "search", exempt: false, content: fullParts },
-    ], { budgetChars: turnBudgetChars(4_000), executionCwd: tmpDir, projectRoot: tmpDir, artifactScopeId: sessionId })
+    ], { budgetChars: turnBudgetChars(4_000), executionCwd: tmpDir, stateDir: projectStateDir(tmpDir), artifactScopeId: sessionId })
     const budgetedParts = replacements[0]?.content
     if (!budgetedParts) throw new Error("expected aggregate budget replacement")
     const manager = { read: async () => ({ label: "Budget", lastUpdated: "2026-01-01T00:00:00.000Z", lifecycleState: "inactive" as const, name: "Budget", kind: "chat" as const, command: "chat" as const, conversationId, executionCwd: tmpDir }) }

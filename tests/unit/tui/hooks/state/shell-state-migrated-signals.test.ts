@@ -20,6 +20,7 @@ import { capabilitiesCursor } from "../../../../../src/protocol/runtime/module-p
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import { configView, modulesView } from "../../../../helpers/runtime-views.js"
 import { countStateRequests, type StateRequestCounter } from "../../../../helpers/state-requests.js"
+import { onePlace } from "../../../../helpers/terminal-places.js"
 import { tmpdir } from "node:os"
 
 const directory = temporaryDirectories()
@@ -221,7 +222,7 @@ describe("whole-view workspace domains are held views", () => {
         const runtimeConfig = createRuntimeConfigCache({ appService: counter.reader })
         const { services } = createShellState({
           appService: counter.reader, runtimeConfig, now: () => 0, projectRoot: "/scratch/project",
-          setTerminalTitle() {}, showToast() {},
+          place: onePlace().place, showToast() {},
         })
         await settle()
         expect(writes()).toEqual([])
@@ -257,7 +258,7 @@ describe("whole-view workspace domains are held views", () => {
         const runtimeConfig = createRuntimeConfigCache({ appService: counter.reader })
         const { signals } = createShellState({
           appService: counter.reader, runtimeConfig, now: () => 0, projectRoot: "/scratch/project",
-          setTerminalTitle: () => {}, showToast: () => {},
+          place: onePlace().place, showToast: () => {},
         })
         await settle()
         expect(reads().filter((type) => heldQueries.includes(type)).sort()).toEqual(heldQueries)

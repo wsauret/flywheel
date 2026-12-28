@@ -6,7 +6,7 @@ import type { Agent, AgentOptions, AgentRunResult } from "../../../../../src/orc
 import { createConversationTreeWriterController } from "../../../../../src/orchestration/chat/tree-writer.js"
 import { makeContext, makeDeps, TEST_RATIONALE } from "./_fixtures.js"
 import { createDurableHarness, notificationRegistry, completed, childId } from "./_durable-harness.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 
 const temporaryDirectory = temporaryDirectories()
 
@@ -16,7 +16,7 @@ describe("subagent durable conversation fork", () => {
     const parent = createConversationTreeWriterController({
       conversationId: "parent-conversation",
       sessionId: harness.sessionId,
-      projectRoot: harness.projectRoot,
+      ...projectFolders(harness.projectRoot),
       store: asAsyncEventReadSurface(harness.store),
       projectionReader: asAsyncEventReadSurface(harness.store),
       writer: asAsyncEventWriter(harness.store),
@@ -29,7 +29,7 @@ describe("subagent durable conversation fork", () => {
     const external = createConversationTreeWriterController({
       conversationId: "parent-conversation",
       sessionId: harness.sessionId,
-      projectRoot: harness.projectRoot,
+      ...projectFolders(harness.projectRoot),
       store: asAsyncEventReadSurface(harness.store),
       projectionReader: asAsyncEventReadSurface(harness.store),
       writer: asAsyncEventWriter(harness.store),
@@ -89,7 +89,7 @@ describe("subagent durable conversation fork", () => {
     const launch = await tool.execute(
       { persona: "explorer", rationale: TEST_RATIONALE, prompt: "finish the cutover", fork: true },
       makeContext({
-        projectRoot: harness.projectRoot,
+        ...projectFolders(harness.projectRoot),
         executionCwd: harness.projectRoot,
         snapshotConversation: () => parent.captureCommittedForkMessages(),
       }),
@@ -141,7 +141,7 @@ describe("subagent durable conversation fork", () => {
     const acknowledgement = await tool.execute(
       { persona: "explorer", rationale: TEST_RATIONALE, prompt: "continue", fork: true },
       makeContext({
-        projectRoot: harness.projectRoot,
+        ...projectFolders(harness.projectRoot),
         executionCwd: harness.projectRoot,
         snapshotConversation: async () => [{ kind: "user", content: "parent fork seed" }],
       }),

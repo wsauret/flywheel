@@ -2,7 +2,7 @@ import { afterEach, describe, it, expect, mock, spyOn } from "bun:test"
 import { DebugLog } from "../../../../src/infra/diagnostics/debug-log"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { createDefinitionAvailability } from "../../../../src/orchestration/config/policy/definition-availability.js"
-import { fileTemporaryDirectory, testDirectories } from "../../../helpers/directories.js"
+import { fileTemporaryDirectory, testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { fullAuthority } from "../../../helpers/launch-authority.js"
 import { repoModules } from "../../../helpers/project-definitions.js"
 import { tmpdir } from "node:os"
@@ -41,7 +41,7 @@ afterEach(() => {
 })
 
 function promptAssembly(root: string): PromptAssembly {
-  const definitions = createProjectDefinitionRegistry({ projectRoot: root, userDataRoot: root, accountHome: root, skillRoots: [], bundles: installedDefinitionBundles(), personaToolEntries: installedPersonaToolEntries() }).captureRevision()
+  const definitions = createProjectDefinitionRegistry({ ...projectFolders(root), userDataRoot: root, accountHome: root, skillRoots: [], bundles: installedDefinitionBundles(), personaToolEntries: installedPersonaToolEntries() }).captureRevision()
   const loaded = loadConfig(undefined, {}, root)
   const modules = composeFirstPartyModules()
   return {
@@ -195,7 +195,7 @@ describe("WorkflowController", () => {
         purpose: { kind: "workflow-follow-up" },
         accountHome: workflowDeps.accountHome,
         userDataRoot: workflowDeps.userDataRoot,
-        projectRoot: controllerDeps.projectRoot,
+        ...projectFolders(controllerDeps.projectRoot),
         executionCwd: tmpdir(),
         onEvent: () => {},
         conversation: { kind: "stateless" },

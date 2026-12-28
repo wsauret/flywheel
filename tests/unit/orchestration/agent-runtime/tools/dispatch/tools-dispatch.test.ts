@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { Effect } from "effect";
 import * as fs from "node:fs";
-import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import * as path from "node:path";
 
 import { createBashDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
@@ -43,7 +43,7 @@ function toolCall(name: string, input: { [key: string]: unknown }) {
 const runnerOptions = (toolActions: AgentOptions["toolActions"]): AgentOptions => ({
   model: "test",
   executionCwd: "/scratch",
-  projectRoot: "/scratch",
+  ...projectFolders("/scratch"),
   userDataRoot: "/scratch/.test-account",
   accountHome: "/scratch",
   onEvent: () => {},

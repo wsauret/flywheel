@@ -1,7 +1,7 @@
 /**
- * S3: session modal populate latency over the generated large store. Pane
+ * S3: session list populate latency over the generated large store. Pane
  * polling at 20 Hz gives about 50 ms resolution, which is adequate against
- * human-scale budgets. Two moments are measured separately: the modal chrome
+ * human-scale budgets. Two moments are measured separately: the list's chrome
  * appearing (the whole UI hitching would delay this) and the fixture rows
  * being visible (rows streaming in slowly would delay only this).
  */
@@ -31,13 +31,13 @@ export async function runSessionModalScenario(context: ScenarioContext): Promise
     await timeline.time("ready", () => app.pollPane("ready prompt", (pane) => pane.includes(READY_MARKER), READY_TIMEOUT_MS, 50))
     await timeline.time("dismiss-modals", () => dismissFirstRunModals(app, context.measurementRole))
     // Let post-boot background warming settle so the measurement is the
-    // modal's own cost, not contention with startup work.
+    // list's own cost, not contention with startup work.
     await timeline.time("settle", () => sleep(1500))
     app.sendKeys("C-s")
-    const chrome = await timeline.time("modal-chrome", () => app.pollPane("modal chrome", (pane) => pane.includes("Sessions"), MODAL_TIMEOUT_MS, 50))
+    const chrome = await timeline.time("modal-chrome", () => app.pollPane("list chrome", (pane) => pane.includes("esc close"), MODAL_TIMEOUT_MS, 50))
     metrics["modal.chromeMs"] = chrome.elapsedMs
     const populated = await timeline.time("modal-rows", () => app.pollPane(
-      "modal rows",
+      "list rows",
       (pane) => RESULTS_LINE.test(pane) && pane.includes(LIGHT_SESSION_NAME_PREFIX),
       MODAL_TIMEOUT_MS,
       50,

@@ -8,7 +8,7 @@ import { applyMemoryOperation, createMemoryStoreConfig, readMemoryStore, type Me
 import { auditedMemoryWrite } from "../../../../../../src/orchestration/modules/learning/memory-write.js";
 import { prepareWorkspaceState } from "../../../../../../src/orchestration/workspace-state/workspace-state.js";
 import { heldDirectoryPrototype } from "../../../../../helpers/contained-directory-spies.js";
-import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { POSIX_FAILURE_STAGING } from "../../../../../helpers/posix-failure-staging.js";
 
 const temporaryDirectory = temporaryDirectories();
@@ -18,7 +18,7 @@ let account: string;
 
 beforeEach(() => {
   const root = temporaryDirectory("markdown-memory-");
-  directories = { projectRoot: join(root, "project"), accountHome: join(root, "home"), userDataRoot: join(root, "home", ".flywheel") };
+  directories = { ...projectFolders(join(root, "project")), accountHome: join(root, "home"), userDataRoot: join(root, "home", ".flywheel") };
   project = join(directories.projectRoot, ".flywheel", "memory");
   account = join(directories.userDataRoot, "memory");
   for (const directory of [project, account]) mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -71,7 +71,7 @@ describe("Markdown memory files of v0.0.8", () => {
 
     expect(warning.mock.calls.map(([, fields]) => [fields?.code, fields?.["reach"]])).toEqual([["memory-markdown-unconverted", "project"]]);
     expect(readFileSync(join(project, "MEMORY.md"), "utf8")).toBe("Kept.");
-    const config = createMemoryStoreConfig(directories.projectRoot, directories.accountHome);
+    const config = createMemoryStoreConfig(directories.stateDir, directories.accountHome);
     expect(readMemoryStore(config, "global")).toMatchObject({ ok: true, entries: [{ content: "Global.", protected: false }] });
 
     chmodSync(project, 0o700);
@@ -94,7 +94,7 @@ describe("Markdown memory files of v0.0.8", () => {
   test("a memory write is refused while the Markdown file cannot be converted, and lands beside its entries once it can", async () => {
     const undecodable = Buffer.from([0xff, 0xfe, 0x41]);
     writeFileSync(join(project, "MEMORY.md"), undecodable);
-    const config = createMemoryStoreConfig(directories.projectRoot, directories.accountHome);
+    const config = createMemoryStoreConfig(directories.stateDir, directories.accountHome);
     const write = auditedMemoryWrite({ config, origin: { kind: "agent", sessionId: "s1" }, projectRoot: directories.projectRoot, writer: undefined, reader: undefined });
     const add = () => write("project", "add", (beforePublish) => applyMemoryOperation(config, "project", { action: "add", content: "New." }, beforePublish));
 

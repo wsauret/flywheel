@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -67,10 +67,10 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true })
 })
 
-async function runEntry(args: readonly string[], entry = ENTRY): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+async function runEntry(args: readonly string[], entry = ENTRY, env: { readonly [name: string]: string } = {}): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   const child = Bun.spawn([process.execPath, "--conditions=browser", entry, ...args], {
     cwd: projectRoot,
-    env: { PATH: Bun.env.PATH, HOME: home, FLYWHEEL_PROJECT_ROOT: projectRoot, FLYWHEEL_AUTH_PROFILE: "default", FLYWHEEL_DISABLE_UPDATE_CHECK: "1" },
+    env: { PATH: Bun.env.PATH, HOME: home, FLYWHEEL_PROJECT_ROOT: projectRoot, FLYWHEEL_AUTH_PROFILE: "default", FLYWHEEL_DISABLE_UPDATE_CHECK: "1", ...env },
     stdout: "pipe",
     stderr: "pipe",
     windowsHide: true,
@@ -116,6 +116,29 @@ describe("headless process output contracts", () => {
     expect(result.exitCode).toBe(0)
     expect(terminal).toMatchObject({ completed: true, finalMessage: TASK_MESSAGE, projectRoot })
   })
+
+  it("keeps the data of a project only in the folder that the run names, and a second run goes on with it", async () => {
+    const data = join(home, "evidence", "run")
+    const task = ["--headless", "--task", "complete fixture", "--jsonl"]
+    expect((await runEntry(task, ENTRY, { FLYWHEEL_PROJECT_DATA: data })).exitCode).toBe(0)
+    expect((await runEntry([...task, "--project-data", data])).exitCode).toBe(0)
+
+    const counted = await runEntry(["events", "search", "--type", "session.created", "--count", "--json", "--project-data", data])
+    expect(JSON.parse(counted.stdout)).toEqual({ count: 2 })
+    expect(readdirSync(projectRoot)).toEqual([])
+    expect(existsSync(join(home, ".flywheel", "projects"))).toBe(false)
+
+    const git = (...args: string[]) => { expect(Bun.spawnSync(["git", "-C", data, ...args], { stdout: "ignore", stderr: "inherit", windowsHide: true }).exitCode).toBe(0) }
+    git("init", "-q")
+    git("add", "-f", "flywheel.sqlite")
+    const store = readFileSync(join(data, "flywheel.sqlite"))
+    for (const args of [task, ["events", "search", "--count"]]) {
+      const refused = await runEntry([...args, "--project-data", data])
+      expect(refused.exitCode).not.toBe(0)
+      expect(refused.stderr).toContain("came with the repository")
+    }
+    expect(readFileSync(join(data, "flywheel.sqlite"))).toEqual(store)
+  }, 60_000)
 
   it("keeps task provider failure diagnostics off JSONL stdout", async () => {
     await expectProviderFailure(["--headless", "--task", "fail fixture", "--jsonl"])

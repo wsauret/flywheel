@@ -76,13 +76,15 @@ export function acquireLockIn(
  *  run as one step on the calling thread. Throws acquisition and callback
  *  failures to the caller. `use` must not return asynchronous work: a
  *  synchronous sibling would block the event loop needed to finish that work
- *  and release the lock. */
+ *  and release the lock. With `waitMs`, a lock that stays held is retried for
+ *  that long instead of only through the ladder, for a holder whose work can
+ *  outlast the ladder. */
 export function withLockIn<T>(
   directory: LockDirectory,
   name: string,
   use: () => T,
   baseDelayMs: number = BASE_DELAY_MS,
-  options: TryLockOptions = {},
+  { waitMs, ...options }: TryLockOptions & { readonly waitMs?: number } = {},
 ): Promise<T> {
   const record = ownRecord();
   return climbLadder(name, baseDelayMs, () => {
@@ -93,7 +95,7 @@ export function withLockIn<T>(
     } finally {
       releaseLockSyncIn(directory, { name, owner: record.owner });
     }
-  });
+  }, waitMs === undefined ? {} : { retryUntil: Date.now() + waitMs });
 }
 
 /** What one attempt of a ladder gave: what the caller waited for, or why it is not there yet. */

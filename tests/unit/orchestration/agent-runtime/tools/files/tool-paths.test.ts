@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { healMissingPathInput, missingPathHint, prepareReadOnlyPathInput, prepareSessionPathInput, resolveToolPath, sessionPathInput, toolPathOf } from "../../../../../../src/orchestration/agent-runtime/tools/files/tool-paths.js";
+import { healMissingPathInput, missingPathHint, prepareReadOnlyPathInput, placedPathInput, prepareSessionPathInput, resolveToolPath, toolPathOf } from "../../../../../../src/orchestration/agent-runtime/tools/files/tool-paths.js";
 import * as ripgrep from "../../../../../../src/orchestration/agent-runtime/tools/files/ripgrep.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import type { ToolAdmissionContext } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
@@ -131,7 +131,7 @@ describe("healMissingPathInput", () => {
     const missing = await healMissingPathInput({ path: `~/${path.basename(root)}/flywheel.toml` }, scope, "file");
     expect(missing.repair?.input.path).toBe(path.join(os.homedir(), path.basename(root), "flywheel.toml"));
     expect(await healMissingPathInput({ path: "~somebody/flywheel.toml" }, scope, "file")).toEqual({});
-    expect(sessionPathInput({ path: "~/new.txt" }, scope, "new-file").repair?.input.path).toBe(path.join(os.homedir(), "new.txt"));
+    expect(placedPathInput({ path: "~/new.txt" }, scope).repair?.input.path).toBe(path.join(os.homedir(), "new.txt"));
   });
 
   it("leaves existing and wrong-kind paths alone and names both ambiguous directory matches", async () => {
@@ -334,23 +334,20 @@ describe("session-relative paths", () => {
     expect(await healMissingPathInput({ path: "scratch/notes/plan.md" }, { executionCwd: project }, "file")).toEqual({});
   });
 
-  it.each([
-    ["sessionPathInput", async (...call: Parameters<typeof sessionPathInput>) => sessionPathInput(...call)],
-    ["prepareSessionPathInput", (...call: Parameters<typeof sessionPathInput>) => prepareSessionPathInput(...call)],
-  ])("%s places a new file in session scratch only when the project has no scratch entry", async (_name, prepare) => {
-    const repaired = await prepare({ path: "scratch/workflows/draft.workflow.yaml", content: "x" }, scope, "new-file");
+  it("places a new file in session scratch only when the project has no scratch entry", async () => {
+    const repaired = await prepareSessionPathInput({ path: "scratch/workflows/draft.workflow.yaml", content: "x" }, scope, "new-file");
     expect(repaired.repair?.input).toEqual({ path: path.join(sessionDir, "scratch", "workflows", "draft.workflow.yaml"), content: "x" });
 
     fs.mkdirSync(path.join(project, "scratch"));
-    expect(await prepare({ path: "scratch/workflows/draft.workflow.yaml", content: "x" }, scope, "new-file")).toEqual({});
+    expect(await prepareSessionPathInput({ path: "scratch/workflows/draft.workflow.yaml", content: "x" }, scope, "new-file")).toEqual({});
   });
 
-  it("leaves absolute paths and paths outside scratch alone", () => {
+  it("leaves absolute paths and paths outside scratch alone", async () => {
     file(sessionDir, "scratch/a.txt");
     file(sessionDir, "notes.txt");
 
-    expect(sessionPathInput({ path: path.join(sessionDir, "scratch", "a.txt") }, scope, "file")).toEqual({});
-    expect(sessionPathInput({ path: "notes.txt" }, scope, "file")).toEqual({});
-    expect(sessionPathInput({ path: "scratch/../notes.txt" }, scope, "file")).toEqual({});
+    expect(await prepareSessionPathInput({ path: path.join(sessionDir, "scratch", "a.txt") }, scope, "file")).toEqual({});
+    expect(await prepareSessionPathInput({ path: "notes.txt" }, scope, "file")).toEqual({});
+    expect(await prepareSessionPathInput({ path: "scratch/../notes.txt" }, scope, "file")).toEqual({});
   });
 });

@@ -11,7 +11,8 @@ import { describe, expect, it } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { selectStartupDirectories, type ProjectDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
+import { selectStartupDirectories } from "../../../../src/infra/projects/startup-selection.js"
+import type { ProjectDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
 import { toFileUri } from "../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types.js"
@@ -28,6 +29,7 @@ import { createRecordingFileMutationStore } from "../agent-runtime/tools/_fixtur
 import { publishTestWorkflow, startTestWorkflowMember } from "./_session-manager-fixtures.js"
 import { testSessionDetailProjection } from "../../../helpers/session-detail-projection.js"
 import { dispatchedToolContext } from "../../../helpers/dispatched-tool-context.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 interface Repo {
   readonly root: string
@@ -56,7 +58,7 @@ function toolContext(executionCwd: string, projectRoot: string): DispatchedToolC
   return dispatchedToolContext({
     executionCwd,
     userDataRoot: `${projectRoot}/.test-account`,
-    projectRoot,
+    ...projectFolders(projectRoot),
     toolUseId: "tool_write_1",
     artifactScopeId: "project-directory-semantics",
     retrievalSessionId: "project-directory-semantics",
@@ -149,7 +151,7 @@ describe("a session created inside a nested package", () => {
       const first = openProjectStore(launch)
       let sessionId: string
       try {
-        const manager = createSessionManager({ projectRoot: launch.projectRoot, executionCwd: launch.executionCwd, store: first })
+        const manager = createSessionManager({ ...projectFolders(launch.projectRoot), executionCwd: launch.executionCwd, store: first })
         sessionId = await manager.createChat({ name: "Nested", conversationId })
         expect(await manager.read(sessionId)).toMatchObject({ executionCwd: repo.pkg })
         expect((await manager.listMetadata()).sessions[0]?.executionCwd).toBe(repo.pkg)
@@ -171,7 +173,7 @@ describe("a session created inside a nested package", () => {
 
       const reopened = openProjectStore(restart)
       try {
-        const manager = createSessionManager({ projectRoot: restart.projectRoot, executionCwd: restart.executionCwd, store: reopened })
+        const manager = createSessionManager({ ...projectFolders(restart.projectRoot), executionCwd: restart.executionCwd, store: reopened })
         expect(await requireSessionExecutionCwd(manager, sessionId, restart.projectRoot)).toBe(repo.pkg)
 
         // History reads the same before and after its directory is removed
@@ -207,7 +209,7 @@ describe("an agent of a workflow launched in a package directory", () => {
     const repo = repository("flywheel-workflow-agent-history-")
     const store = openProjectStore(selectStartupDirectories({ env: {}, cwd: repo.root, home: repo.home }))
     try {
-      const manager = createSessionManager({ projectRoot: repo.root, executionCwd: repo.root, store })
+      const manager = createSessionManager({ ...projectFolders(repo.root), executionCwd: repo.root, store })
       const workflowId = await publishTestWorkflow(manager, { executionCwd: repo.pkg })
       const agentId = await startTestWorkflowMember(manager, store, workflowId)
       await recordRelativeToolCall(store, agentId, `${workflowId}-conversation`, "notes.txt")
@@ -237,7 +239,7 @@ describe("an explicit project root inside an enclosing repository", () => {
       const outerDbFile = join(outer.root, ".flywheel", "flywheel.sqlite")
       let outerSessionId: string
       try {
-        const manager = createSessionManager({ projectRoot: outer.root, executionCwd: outer.root, store: outerStore })
+        const manager = createSessionManager({ ...projectFolders(outer.root), executionCwd: outer.root, store: outerStore })
         outerSessionId = await manager.createChat({ name: "Enclosing" })
       } finally {
         outerStore.close()
@@ -257,7 +259,7 @@ describe("an explicit project root inside an enclosing repository", () => {
 
       const store = openProjectStore(directories)
       try {
-        const manager = createSessionManager({ projectRoot: directories.projectRoot, executionCwd: directories.executionCwd, store })
+        const manager = createSessionManager({ ...projectFolders(directories.projectRoot), executionCwd: directories.executionCwd, store })
         const sessionId = await manager.createChat({ name: "Sandboxed" })
         expect((await manager.listMetadata()).sessions.map((session) => session.id)).toEqual([sessionId])
 
@@ -280,7 +282,7 @@ describe("an explicit project root inside an enclosing repository", () => {
       expect(fingerprint(outerDbFile)).toEqual(before)
       const reopened = openProjectStore(enclosing)
       try {
-        const manager = createSessionManager({ projectRoot: outer.root, executionCwd: outer.root, store: reopened })
+        const manager = createSessionManager({ ...projectFolders(outer.root), executionCwd: outer.root, store: reopened })
         expect((await manager.listMetadata()).sessions.map((session) => session.id)).toEqual([outerSessionId])
       } finally {
         reopened.close()
@@ -297,7 +299,7 @@ describe("session execution-directory resolution", () => {
     const store = openProjectStore(selectStartupDirectories({ env: {}, cwd: repo.root, home: repo.home }))
     try {
       appendChatSession(store, "recorded", currentChat(repo.pkg))
-      const manager = createSessionManager({ projectRoot: repo.root, executionCwd: repo.root, store })
+      const manager = createSessionManager({ ...projectFolders(repo.root), executionCwd: repo.root, store })
 
       expect(await requireSessionExecutionCwd(manager, "recorded", repo.root)).toBe(repo.pkg)
 
@@ -315,7 +317,7 @@ describe("session execution-directory resolution", () => {
     const repo = repository("flywheel-resolver-absent-")
     const store = openProjectStore(selectStartupDirectories({ env: {}, cwd: repo.root, home: repo.home }))
     try {
-      const manager = createSessionManager({ projectRoot: repo.root, executionCwd: repo.root, store })
+      const manager = createSessionManager({ ...projectFolders(repo.root), executionCwd: repo.root, store })
 
       await expect(requireSessionExecutionCwd(manager, "absent", repo.root)).rejects.toThrow("session absent has no durable metadata")
     } finally {

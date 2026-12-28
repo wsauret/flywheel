@@ -7,7 +7,7 @@ import { authDir, modelsSnapshotFile } from "../../../../../../src/infra/platfor
 import { createClient } from "../../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
 import { executeStream, preparedRequest } from "../_provider-chain-harness.js";
 import { FUNCTION_TOOL_PRESENTATION } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
-import { testDirectories } from "../../../../../helpers/directories.js";
+import { testDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { testEligibility, testProviderRegistry, testProviderSessionLifetime } from "../../../../../helpers/provider-authority.js";
 import { authProviders } from "../../../../../helpers/auth-context.js";
 import { combinedModelsDevJson } from "../../../../../helpers/model-catalog-fixtures.js";
@@ -53,7 +53,7 @@ describe("provider request admission diagnostics", () => {
       profileId: "default",
       allowTrainingRoutes: false,
       requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }),
-      projectRoot: directories.projectRoot,
+      ...projectFolders(directories.projectRoot),
       providers,
       eligibility: testEligibility({
         candidateOfferings: (candidate, model) => [{

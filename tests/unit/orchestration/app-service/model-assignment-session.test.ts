@@ -9,7 +9,7 @@ import type { RoleAssignments } from "../../../../src/orchestration/session/meta
 import { composeFirstPartyModules } from "../../../../src/orchestration/module-contract/module-composition.js"
 import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js"
 import { refusingEventWriter } from "../../../helpers/event-writer-doubles.js"
-import { testDirectories } from "../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { chatEntry } from "./app-service-doubles.js"
 import { availabilityOwner, managerDouble, type ManagerDouble } from "./model-assignment-service-fixtures.js"
 import { fakeModelsClient } from "../../../helpers/model-tier-fixtures.js"
@@ -26,7 +26,7 @@ function modelAssignmentService(manager: ManagerDouble, defaults: RoleAssignment
   return createRuntimeModelAssignmentService({
     roleCaptureStore: manager,
     sessionStore: { get: (id: string) => id === "chat-new" ? chatEntry({ conversationId: "conv-new", description: "New session", outputBlocks: () => [] }) : undefined },
-    projectRoot: "/scratch/flywheel-models-test",
+    ...projectFolders("/scratch/flywheel-models-test"),
     eventStore: asAsyncEventReadSurface(inMemoryEventReader([])),
     eventWriter: EVENT_WRITER,
     availability,

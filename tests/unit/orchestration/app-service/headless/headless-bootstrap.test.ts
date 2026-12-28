@@ -17,7 +17,7 @@ const launcher = { spawnOwned: async () => { throw new Error("unused") }, adoptO
 describe("headless bootstrap", () => {
   test("a failed run settlement still disposes in order: module services and config before the store, then the generation and provider availability", async () => {
     const directories = testDirectories(directory("headless-bootstrap-"))
-    const dbFile = resolveEventStoreDbFile(directories.projectRoot)
+    const dbFile = resolveEventStoreDbFile(directories.stateDir)
     const stages: string[] = []
     const recordDispose = <Owner extends { dispose(): Promise<void> | void }>(owner: Owner, stage: string): Owner => {
       const dispose = owner.dispose.bind(owner)

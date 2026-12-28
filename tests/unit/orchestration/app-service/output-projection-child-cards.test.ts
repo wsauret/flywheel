@@ -19,6 +19,7 @@ import { interruptibleChildren } from "./_interruptible-children-fixture.js"
 import { countStateRequests } from "../../../helpers/state-requests.js"
 import { batch, deltas, outputProjectionRuntime, sink, textBlock, upsertChange } from "./_output-projection-fixtures.js"
 import { quietOutputCollaborators } from "../../../helpers/output-projection-deps.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 /** A canonical absolute directory on every host; a bare `/scratch` is not one on Windows. */
 const SCRATCH = resolve("/scratch")
@@ -245,7 +246,7 @@ describe("output projection child cards", () => {
   })
 
   test("a child operation committed while another projection reads the child shows in the parent's card", async () => {
-    const events = createSqliteEventStore(resolveEventStoreDbFile(directory("fw-child-card-join-")))
+    const events = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(directory("fw-child-card-join-"))))
     const appendTool = (sessionId: string, toolUseId: string, toolName: string, input: { readonly [key: string]: string }) => events.append({
       aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now(), actor: "agent", type: "tool.input.completed", version: 2, payload: {
         toolUseId, providerCallId: toolUseId, providerToolName: toolName, modelRequestId: "request-1", toolName, input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
@@ -440,7 +441,7 @@ describe("output projection child cards", () => {
   // that a runtime opens with: the assignment that launches a subagent is the
   // first row of the child's seed, from its parent.
   test.each(["written", "seeded"] as const)("a %s message row names its sender as the sender's own title does, and follows a later title", async (arrival) => {
-    const events = createSqliteEventStore(resolveEventStoreDbFile(directory("fw-message-sender-")))
+    const events = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(directory("fw-message-sender-"))))
     const quickTitle = "This is a messaging test, not a real bug. The"
     events.append(buildSessionMetadataAppend("wf", buildSessionCreatedFact({
       kind: "workflow-agent", command: "workflow-agent", conversationId: "agent-conversation", workflowMembership: { kind: "attempt", workflowId: "run", attemptId: "attempt" }, label: quickTitle, name: quickTitle,
@@ -491,7 +492,7 @@ describe("output projection child cards", () => {
   })
 
   test("a message call names its recipient as the recipient's own title does, follows a rename, and keeps the recorded name of a deleted recipient", async () => {
-    const events = createSqliteEventStore(resolveEventStoreDbFile(directory("fw-message-recipient-")))
+    const events = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(directory("fw-message-recipient-"))))
     events.append(buildSessionMetadataAppend("recipient", buildSessionCreatedFact({
       kind: "chat", command: "chat", conversationId: "conv-recipient", label: "Plan the release", executionCwd: SCRATCH, lifecycleState: "active", lastUpdated: "2026-10-04T14:11:21.164Z",
     })))
@@ -531,7 +532,7 @@ describe("output projection child cards", () => {
   })
 
   test.each(["workflow-agent", "subagent", "legacy-subagent"] as const)("messages identify a %s from its owned type evidence without changing the message", async (kind) => {
-    const events = createSqliteEventStore(resolveEventStoreDbFile(directory("fw-message-type-")))
+    const events = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(directory("fw-message-type-"))))
     const session = {
       label: "Update server settings", lifecycleState: "active" as const, lastUpdated: "2026-10-04T14:11:21.164Z",
       launchedFrom: { parentSessionId: "parent", toolUseId: "dispatch" },
@@ -577,7 +578,7 @@ describe("output projection child cards", () => {
   })
 
   test.each(["named", "deleted"] as const)("a running card names the newest message's recipient when the recipient is %s", async (recipient) => {
-    const events = createSqliteEventStore(resolveEventStoreDbFile(directory("fw-card-message-row-")))
+    const events = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(directory("fw-card-message-row-"))))
     if (recipient === "named") {
       events.append(buildSessionMetadataAppend("parent", buildSessionCreatedFact({
         kind: "chat", command: "chat", conversationId: "conv-parent", label: "Title Test", executionCwd: SCRATCH, lifecycleState: "active", lastUpdated: "2026-10-04T14:11:21.164Z",

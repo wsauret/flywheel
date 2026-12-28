@@ -6,6 +6,7 @@ import type { ToolContext } from "../../../../../src/orchestration/agent-runtime
 import type { CodeModeInvocation } from "../../../../../src/orchestration/modules/code-mode/invocation/script-call.js";
 import { createCodeModeService, type CodeModeService, type CodeModeServiceOptions } from "../../../../../src/orchestration/modules/code-mode/service.js";
 import { scriptedWorker, workerLog, type FakeWorker } from "../../../../helpers/code-mode-worker.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 /** Guests that hold their program until the test answers it. */
 function heldGuests(onMessage?: Parameters<typeof scriptedWorker>[0]) {
@@ -53,7 +54,7 @@ function invocation(batches: { opened: number }, closed: () => Promise<void> = a
 }
 
 function context(sessionId: string, signal?: AbortSignal): ToolContext {
-  return { executionCwd: process.cwd(), userDataRoot: "/scratch/test-account", projectRoot: process.cwd(), artifactScopeId: sessionId, sessionId, retrievalSessionId: sessionId, toolUseId: "outer", ...(signal ? { signal } : {}) };
+  return { executionCwd: process.cwd(), userDataRoot: "/scratch/test-account", ...projectFolders(process.cwd()), artifactScopeId: sessionId, sessionId, retrievalSessionId: sessionId, toolUseId: "outer", ...(signal ? { signal } : {}) };
 }
 
 describe("Code Mode service", () => {

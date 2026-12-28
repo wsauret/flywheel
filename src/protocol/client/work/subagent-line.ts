@@ -1,7 +1,7 @@
 import { isAgentInFlight, type AgentGroupBlock, type WorkflowAgentState } from "../../../infra/substrate/events/output-blocks.js"
 import type { RoleAssignmentView } from "../../auth/role-protocol-types.js"
 import { agentGroupInitializing, agentGroupModelLabel } from "./agent-group-summary.js"
-import { markdownPreview } from "../markdown-preview.js"
+import { markdownPreview } from "./markdown-preview.js"
 import { formatElapsed } from "../format.js"
 import { activeTimeMs } from "./session-time.js"
 import { runStatusLabel, type ChildCardStatus } from "./session-controls.js"

@@ -6,6 +6,7 @@ import { createAuthStatusCache } from "../../../../../src/tui/hooks/state/create
 import { createRuntimeConfigCache } from "../../../../../src/tui/hooks/state/runtime/create-runtime-config-cache.js"
 import { createShellState } from "../../../../../src/tui/hooks/state/shell-state.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
+import { onePlace } from "../../../../helpers/terminal-places.js"
 
 const workspaceBindings = [
   ["auth", "authStatusSnapshot"],
@@ -55,7 +56,7 @@ for (const [domain, queryType] of workspaceBindings) {
       const runtimeConfig = createRuntimeConfigCache({ appService: h.appService })
       createShellState({
         appService: h.appService, runtimeConfig, now: () => 0, projectRoot: "/project",
-        setTerminalTitle: () => {}, showToast: () => {},
+        place: onePlace().place, showToast: () => {},
       })
       try {
         expect(h.queries).toEqual([])

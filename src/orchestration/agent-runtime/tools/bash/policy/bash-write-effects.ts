@@ -19,6 +19,8 @@ export interface ShellWriteEffect {
   readonly operand: ShellOperand | null;
   readonly effect: string;
   readonly deleteEntry?: boolean;
+  /** It also changes everything that the operand holds. */
+  readonly recursive?: boolean;
   readonly literal?: boolean;
   readonly directories?: readonly ShellOperand[];
 }
@@ -201,7 +203,10 @@ export function shellWriteEffects(command: ShellWriteCommand, dialect: ShellDial
       ...(files.at(-1) ? [effect(files.at(-1) ?? null)] : []),
     ];
     case "dd": return args.filter(arg => arg.value.startsWith("of=")).map(arg => effect(sliceOperand(arg, 3)));
-    case "chmod": case "chown": case "chgrp": return (args.some(arg => arg.value.startsWith("--reference")) ? files : files.slice(1)).map(raw => effect(raw));
+    case "chmod": case "chown": case "chgrp": {
+      const recursive = args.some(arg => arg.value === "--recursive" || /^-[A-Za-z]*R/.test(arg.value));
+      return (args.some(arg => arg.value.startsWith("--reference")) ? files : files.slice(1)).map(raw => ({ ...effect(raw), recursive }));
+    }
     case "mktemp": {
       const directory = optionValue(args, ["-p", "--tmpdir"]);
       const template = fileOperands(args, ["-p", "--tmpdir", "--suffix"]).at(-1);

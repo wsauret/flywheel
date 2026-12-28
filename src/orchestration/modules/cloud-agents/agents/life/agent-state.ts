@@ -8,9 +8,12 @@ import { isDeepStrictEqual } from "node:util"
 import { Option, Schema } from "effect"
 import { Log } from "../../../../../infra/diagnostics/log.js"
 import { CLOUD_WORK_DIR } from "../../../../../infra/platform/files/paths.js"
+import { projectStateDir, type ProjectStateDir } from "../../../../../infra/platform/files/project-state-directory.js"
 import { errnoCode } from "../../../../../infra/platform/files/system-error.js"
-import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightPayload } from "../../../../../infra/substrate/store/event-store-types.js"
 import type { HeldCapture, WorkState } from "../files/machine-work.js"
+import { folderMove, foldersWithoutRecord } from "../../../../workspace-state/fact-folders.js"
+import type { DirectoryNames } from "../directory-names.js"
 import { isOwn, ownerCell, OwnerSchema, type HoldOwner } from "./machine-holds.js"
 
 const log = Log.create({ service: "cloud-agents" })
@@ -19,17 +22,22 @@ export const AGENT_IN_FLIGHT_KIND = "cloud-machine.agent"
 /** A session has one cell. */
 const KEY = "agent"
 
-/** The folder of a project in which its runtime keeps the private Git directories and the captures of its agents. */
-export const agentWorkRoot = (projectRoot: string): string => join(projectRoot, CLOUD_WORK_DIR)
+/** The folder in a project's data folder in which its runtime keeps the private Git directories and the captures of its agents. */
+export const agentWorkRoot = (stateDir: ProjectStateDir): string => join(stateDir, CLOUD_WORK_DIR)
+
+export const capturesFolder = (stateDir: ProjectStateDir): string => join(agentWorkRoot(stateDir), "captures")
+export const privateGitFolder = (stateDir: ProjectStateDir): string => join(agentWorkRoot(stateDir), "git")
 
 const Paths = Schema.Array(Schema.String)
 const PositionFields = { base: Schema.String, conflicts: Paths, conflicted: Schema.Number, blocked: Schema.Number }
 
 const AgentSchema = Schema.Struct({
   version: Schema.Literal(1),
-  owner: OwnerSchema,
+  /** A cell that came with a second store names the project alone: the work can land by any installation and lane. */
+  owner: Schema.Struct({ ...OwnerSchema.fields, installation: Schema.optionalKey(Schema.String), lane: Schema.optionalKey(Schema.String) }),
   /** The reading of the directory that the agent began with. A new machine gets its checkout from it. */
   start: Schema.Struct({
+    /** Stored by its lasting name (`DirectoryNames`). */
     directory: Schema.String,
     commit: Schema.String,
     ignoreRules: Schema.Struct({ excludes: Schema.String, pathspecs: Paths }),
@@ -44,8 +52,11 @@ const AgentSchema = Schema.Struct({
   placedOn: Schema.optionalKey(Schema.Struct({
     request: Schema.String, from: Paths,
     /** `works`: the agent uses the machine, so its end is a loss. The others say why it can be gone without a new one:
-     *  its agent waits for a Resume, its age ended it, or its loss is in `losses` already. */
-    phase: Schema.Literals(["works", "rested", "limit", "lost"]),
+     *  its agent waits for a Resume, its age ended it, its project got other paths, or its loss is in `losses` already. */
+    phase: Schema.Literals(["works", "rested", "limit", "moved", "lost"]),
+    /** The folders of the project whose paths the machine has. Absent in a cell of a build
+     *  before 2026-12-27, whose project was at its first path with its data in it. */
+    folders: Schema.optionalKey(Schema.Struct({ workTree: Schema.String, stateDir: Schema.String })),
     /** The commands that run on the machine, by their session, as their calls state them. */
     commands: Schema.Record(Schema.String, Paths),
   })),
@@ -58,6 +69,20 @@ const AgentSchema = Schema.Struct({
 })
 const decodeAgent = Schema.decodeUnknownOption(AgentSchema, { onExcessProperty: "error" })
 export type AgentState = Omit<typeof AgentSchema.Type, "version" | "owner">
+/** The folders of a project whose paths a machine has. */
+export type MachineFolders = NonNullable<NonNullable<AgentState["placedOn"]>["folders"]>
+
+/** The cell of a store that joins the project `addressName`. */
+export function joinedAgent(payload: InFlightPayload, addressName: string): InFlightPayload {
+  const cell = Option.getOrUndefined(decodeAgent(payload))
+  if (cell === undefined) return payload
+  const { owner, start } = cell
+  const moved = folderMove(foldersWithoutRecord(owner.projectRoot), foldersWithoutRecord(addressName))
+  return { ...cell, owner: { projectRoot: addressName }, start: { ...start, directory: moved(start.directory) ?? start.directory } }
+}
+
+/** The lasting name of the work tree that an agent's cell states, or undefined for a form that this release does not know. */
+export const workTreeName = (payload: InFlightPayload | undefined): string | undefined => Option.getOrUndefined(decodeAgent(payload))?.start.directory
 
 type PlacementNote = Partial<Pick<NonNullable<AgentState["placedOn"]>, "phase" | "commands">>
 
@@ -94,6 +119,13 @@ const decodeKnownHeader = Schema.decodeUnknownOption(CaptureHeaderSchema)
 const NEWLINE = 0x0a
 /** The end of the name of a capture that is not whole yet. */
 const PENDING = ".tmp"
+export const isWholeCapture = (name: string): boolean => !name.endsWith(PENDING)
+
+/** The kept capture in `content` as one of the work tree that `name` names. */
+export function captureOf(name: string, content: Uint8Array): Uint8Array {
+  const end = content.indexOf(NEWLINE)
+  return Buffer.concat([Buffer.from(JSON.stringify({ ...decodeHeader(Buffer.from(content.subarray(0, end)).toString("utf8")), directory: name })), content.subarray(end)])
+}
 
 async function contentOf(file: string): Promise<Buffer | undefined> {
   try { return await readFile(file) } catch (error) {
@@ -103,7 +135,7 @@ async function contentOf(file: string): Promise<Buffer | undefined> {
 }
 
 export interface AgentStates {
-  /** Undefined for a session that has none. Drops a state that came with a copy of another project, whose directory it
+  /** Undefined for a session that has none. Drops a state that came with a copy of another project, which it
    *  names. Rejects for a state of a form that this release does not know, because the
    *  agent's work would otherwise read as lost. */
   read(sessionId: string): Promise<AgentState | undefined>
@@ -124,12 +156,14 @@ export interface AgentStates {
   orphans(): Promise<readonly { readonly sessionId: string; readonly directory: string }[]>
 }
 
-export function createAgentStates({ owner, reader, writer }: {
+export function createAgentStates({ owner, names, stateDir, reader, writer }: {
   readonly owner: HoldOwner
+  readonly names: DirectoryNames
+  readonly stateDir: ProjectStateDir
   readonly reader: Pick<AsyncEventStateReadSurface, "readInFlight" | "sessionsWithInFlight">
   readonly writer: Pick<AsyncEventWriter, "putInFlight" | "dropInFlight">
 }): AgentStates {
-  const folder = join(agentWorkRoot(owner.projectRoot), "captures")
+  const folder = capturesFolder(stateDir)
   const fileOf = (sessionId: string): string => join(folder, sessionId)
   const sessions = (): Promise<readonly string[]> => reader.sessionsWithInFlight(AGENT_IN_FLIGHT_KIND)
   const dropCapture = (sessionId: string): Promise<void> => rm(fileOf(sessionId), { force: true })
@@ -144,12 +178,22 @@ export function createAgentStates({ owner, reader, writer }: {
       const state = Option.getOrUndefined(decodeAgent(cell.payload))
       if (state === undefined) throw new Error("This release of Flywheel cannot read what the agent left of its work on a cloud machine. The work stays in place.")
       const { version: _version, owner: of, ...agent } = state
-      if (isOwn(of, owner)) return agent
+      const { installation, lane, projectRoot } = of
+      const own = installation === undefined || lane === undefined ? projectRoot === owner.projectRoot : isOwn({ installation, lane, projectRoot }, owner)
+      if (own) {
+        const { start, placedOn } = agent
+        const folders = placedOn?.folders ?? { workTree: start.directory, stateDir: projectStateDir(projectRoot) }
+        return { ...agent, start: { ...start, directory: names.directoryOf(start.directory) }, ...(placedOn === undefined ? {} : { placedOn: { ...placedOn, folders } }) }
+      }
       log.info("the state of an agent on a cloud machine that came with a copied project was dropped", { sessionId })
       await drop(sessionId)
       return undefined
     },
-    write: async (sessionId, state) => { await writer.putInFlight(sessionId, AGENT_IN_FLIGHT_KIND, KEY, { version: 1, owner: ownerCell(owner), ...state }) },
+    async write(sessionId, { start, ...state }) {
+      // Without a setup here, only work that joined can be there.
+      const by = owner.installation === undefined ? { projectRoot: owner.projectRoot } : ownerCell(owner)
+      await writer.putInFlight(sessionId, AGENT_IN_FLIGHT_KIND, KEY, { version: 1, owner: by, start: { ...start, directory: names.nameOf(start.directory) }, ...state })
+    },
     dropCapture,
     sessions,
     async capture(sessionId) {
@@ -166,7 +210,7 @@ export function createAgentStates({ owner, reader, writer }: {
       try {
         const handle = await open(pending, "wx", 0o600)
         try {
-          await handle.writeFile(`${JSON.stringify({ version: 1, directory, ...header })}\n`)
+          await handle.writeFile(`${JSON.stringify({ version: 1, directory: names.nameOf(directory), ...header })}\n`)
           await handle.writeFile(pack)
         } finally { await handle.close() }
         await rename(pending, file)
@@ -182,11 +226,11 @@ export function createAgentStates({ owner, reader, writer }: {
       if (files.length === 0) return []
       const known = new Set(await sessions())
       return (await Promise.all(files.filter((name) => !known.has(name)).map(async (name) => {
-        const content = name.endsWith(PENDING) ? undefined : await contentOf(join(folder, name)).catch(() => undefined)
+        const content = !isWholeCapture(name) ? undefined : await contentOf(join(folder, name)).catch(() => undefined)
         const header = content && Option.getOrUndefined(decodeKnownHeader(content.subarray(0, content.indexOf(NEWLINE)).toString("utf8")))
-        if (header) return [{ sessionId: name, directory: header.directory }]
+        if (header) return [{ sessionId: name, directory: names.directoryOf(header.directory) }]
         // Nothing names what a write left that an exit cut.
-        if (name.endsWith(PENDING)) await rm(join(folder, name), { force: true })
+        if (!isWholeCapture(name)) await rm(join(folder, name), { force: true })
         return []
       }))).flat()
     },

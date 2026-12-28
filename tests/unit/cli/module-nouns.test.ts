@@ -20,6 +20,7 @@ import { createAccountProjectRegistry } from "../../../src/orchestration/app-ser
 import type { FirstPartyModule } from "../../../src/orchestration/module-contract/module-catalog.js"
 import type { CliCommandContext, CommandProcessResources } from "../../../src/orchestration/module-contract/cli-contribution.js"
 import { temporaryDirectories, testDirectories } from "../../helpers/directories.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 const invocations: { readonly args: readonly string[]; readonly context: CliCommandContext }[] = []
 
@@ -252,10 +253,10 @@ describe("a shipped module noun", () => {
     const profile = join(directories.userDataRoot, "auth", "profiles", "Work")
     mkdirSync(profile, { recursive: true, mode: 0o700 })
     writeFileSync(join(profile, "profile.json"), '{"displayName":"Work"}')
-    const projectStore = resolveEventStoreDbFile(projectRoot)
+    const projectStore = resolveEventStoreDbFile(projectStateDir(projectRoot))
     mkdirSync(dirname(projectStore), { recursive: true })
     await createRuntimeEventStore(projectStore).close()
-    const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
+    const registry = createAccountProjectRegistry(directories)
     await registry.record({ projectRoot, label: "app", lastAttachedAt: 1 })
     await registry.dispose()
     const files = [

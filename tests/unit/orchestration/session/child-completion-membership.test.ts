@@ -16,6 +16,8 @@ import { createSessionFactWriter } from "../../../../src/orchestration/session/p
 import { loadToolExecutionTimelineFromEvents } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests"
 import { addSubagentChild, addWorkflowChild, reconcileChatLaunchedWorkflowCompletions, recordWorkflowCall, replaceWorkflowState, setupWorkflowParent } from "./_child-session-reconciliation-fixtures"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 let tmpDir: string
 let stores: LocalSqliteEventStore[]
@@ -31,7 +33,7 @@ afterEach(() => {
 })
 
 async function setup(status: "completed" | "paused" = "completed", suffix = "") {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
   stores.push(store)
   return setupWorkflowParent(store, tmpDir, status, suffix, {})
 }
@@ -59,7 +61,7 @@ describe("child completion membership", () => {
 
   test("a workflow adopted by the parent between two sends delivers its result to the new parent only", async () => {
     const { store, writer, parentSessionId: formerParent, toolUseId, description } = await setup("paused", "-former")
-    const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
+    const manager = createSessionManager({ ...projectFolders(tmpDir), executionCwd: tmpDir, store })
     const adopter = await manager.createChat({ id: "adopter", conversationId: "adopter-conversation", name: "Adopter" })
     await recordWorkflowCall(store, adopter, "adopt-tool", { source: { kind: "path", path: "workflow.workflow.yaml" }, summary: "Reviewed change", description })
     const reconcile = (parentSessionId: string) => reconcileChatLaunchedWorkflowCompletions({ parentSessionId, reader: store, writer })
@@ -79,10 +81,10 @@ describe("child completion membership", () => {
   })
 
   test("a sibling parent's child completion never reaches this parent, and this parent's own completion arrives at its next send", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     stores.push(store)
     const writer = asAsyncEventWriter(store)
-    const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
+    const manager = createSessionManager({ ...projectFolders(tmpDir), executionCwd: tmpDir, store })
     for (const [index, id] of ["parent", "sibling"].entries()) {
       await manager.createChat({ id, conversationId: `${id}-conversation`, name: id })
       await addSubagentChild(store, writer, tmpDir, id, `${id}-conversation`, index, "created")
@@ -109,10 +111,10 @@ describe("child completion membership", () => {
   })
 
   test("a hold refused while the registry was handing_off is re-offered at the next no-change sweep and then delivered", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     stores.push(store)
     const writer = asAsyncEventWriter(store)
-    const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
+    const manager = createSessionManager({ ...projectFolders(tmpDir), executionCwd: tmpDir, store })
     const parentSessionId = await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
     await addSubagentChild(store, writer, tmpDir, parentSessionId, "parent-conversation", 0, "completed")
     const counter = countStateRequests(asAsyncEventReadSurface(store))

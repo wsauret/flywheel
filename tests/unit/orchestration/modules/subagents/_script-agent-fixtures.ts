@@ -29,6 +29,7 @@ import { chain, fakeAvailability, singletonCandidate } from "../../agent-runtime
 import { capabilityAccessHolding } from "../../agent-runtime/tools/_fixtures.js"
 import { makeContext, makeDeps, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
 import { childIds, createRoot, runs, subagentChildHarnesses } from "./_subagent-child-fixtures.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 /** What the fake model answers one request with: a tool call, after which the connection can drop, or text. */
 export type Answer = { readonly tool: string; readonly input: { readonly [key: string]: unknown }; readonly drops?: true } | { readonly text: string }
@@ -103,11 +104,11 @@ export function scriptAgentHarnesses(codeModeService: (options: CodeModeServiceO
       ...dispatch,
     })
     const writer = createSessionFactWriter({ sessionId: root.sessionId, writer: harness.writer })
-    const conversation = createConversationTreeWriterController({ ...root, projectRoot: harness.projectRoot, store: harness.reader, projectionReader: harness.reader, writer: harness.writer })
+    const conversation = createConversationTreeWriterController({ ...root, ...projectFolders(harness.projectRoot), store: harness.reader, projectionReader: harness.reader, writer: harness.writer })
     const session = new AbortController()
     const context = dispatchedToolContext({
       ...makeContext({ conversationId: root.conversationId }),
-      executionCwd: harness.projectRoot, projectRoot: harness.projectRoot, userDataRoot: "/scratch/none", retrievalSessionId: root.sessionId,
+      executionCwd: harness.projectRoot, ...projectFolders(harness.projectRoot), userDataRoot: "/scratch/none", retrievalSessionId: root.sessionId,
       artifactScopeId: root.sessionId, sessionId: root.sessionId, sessionEventWriter: writer, committedTree: conversation.getState, backgroundTasks, backgroundSignal: session.signal,
       capabilityAccess: capabilityAccessHolding(["subagents", "background-commands"]),
     })

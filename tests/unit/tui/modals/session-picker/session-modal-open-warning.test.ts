@@ -1,18 +1,18 @@
 import { describe, expect, it, mock } from "bun:test"
-import { createRoot } from "solid-js"
+import { createRoot, createSignal } from "solid-js"
 import type { SessionCatalogError } from "../../../../../src/protocol/runtime/app-service-types.js"
-import { createModal, session } from "../../hooks/_session-modal-fixtures.js"
+import { createModal, LIST_PROJECT, rowOf, session } from "../../hooks/_session-modal-fixtures.js"
 
 async function openSession(errors: readonly SessionCatalogError[]) {
   return createRoot(async (dispose) => {
     const showToast = mock(() => {})
     const selected = session({ id: "selected" })
-    const { hook, modals, activateSession } = createModal({ sessions: [selected], errors, showToast })
+    const { hook, modals, openChat } = createModal({ sessions: [selected], errors, showToast, foregroundId: "selected" })
     try {
       hook.openSessionsModal()
       modals.input({ name: "return" })
-      await Promise.resolve()
-      expect(activateSession).toHaveBeenCalledWith(selected)
+      await Bun.sleep(1)
+      expect(openChat).toHaveBeenCalledWith(LIST_PROJECT, "selected", "selected", undefined)
       expect(modals.stack).toHaveLength(0)
       return showToast
     } finally {
@@ -39,11 +39,17 @@ describe("useSessionModal open warning", () => {
   it("opens a view from the preview over the previewed chat, and not over a chat that stays in front when the open is refused", async () => {
     for (const ok of [true, false]) await createRoot(async (dispose) => {
       const steps: string[] = []
-      const selected = session({ id: "previewed" })
-      const { hook, modals } = createModal({ sessions: [selected], activateSession: async ({ id }) => { steps.push(id); return ok ? { ok } : { ok } } })
+      const [front, setFront] = createSignal("other")
+      const { hook, modals } = createModal({
+        sessions: [session({ id: "previewed" })],
+        get foregroundId() { return front() },
+        openChat: async (_project, id) => { steps.push(id); if (ok) { modals.clear(); setFront(id) } },
+      })
       try {
         hook.openSessionsModal()
-        hook.openFromPreview(selected, () => { steps.push(`view over ${modals.stack.length} modals`) })
+        const previewed = hook.sessionModalResult().rows[rowOf(hook, "previewed")]
+        if (previewed?.kind !== "session") throw new Error("the list shows no row for the chat")
+        hook.openFromPreview(previewed, () => { steps.push(`view over ${modals.stack.length} modals`) })
         await Bun.sleep(0)
         expect(steps).toEqual(ok ? ["previewed", "view over 0 modals"] : ["previewed"])
       } finally {

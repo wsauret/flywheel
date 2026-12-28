@@ -165,7 +165,7 @@ function flaggedProvider(command: string, args: readonly string[], providers: re
 
 export async function runAuth(args: string[], directories: ProjectDirectories, deps: AuthCommandDependencies): Promise<void> {
   const command = args[0]
-  const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, watch: false })
+  const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, project: directories, watch: false })
   try {
     const config = runtimeConfig.snapshot().config
     const custom = publishCustomProvidersFromConfig(config)

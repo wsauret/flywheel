@@ -3,19 +3,20 @@ import { dirname, resolve } from "node:path";
 import { Result, Schema } from "effect";
 import { errorMessage } from "../../infra/diagnostics/error-message.js";
 import { Log } from "../../infra/diagnostics/log.js";
-import { configurationReferenceFile, globalConfigFile } from "../../infra/platform/files/paths.js";
+import { configurationReferenceFile, globalConfigFile, projectSettingsFile } from "../../infra/platform/files/paths.js";
 import { installedModules } from "../module-contract/module-catalog.js";
 import { installedConfigSections } from "./schema/config-section.js";
 import { decodeModuleSelection } from "./module-descriptor.js";
 import { buildCustomProvidersFromConfig } from "./custom-providers.js";
-import { readConfigFile, withConfigOwnershipBlocking } from "./config-file.js";
+import { readConfigAt, readConfigFile, withConfigOwnershipBlocking, type ConfigReadResult } from "./config-file.js";
 import { configPath as displayConfigPath, configReference, configReferenceEntry, displayPath, type ConfigReferenceEntry } from "./schema/config-reference.js";
 import { applyEnvOverrides } from "./env.js";
 import { configRoleRetention } from "./roles.js";
 import { headerReadingIds } from "../../protocol/client/session/header/header-composition.js";
 import { isPromptSectionSwitch, PROMPT_SECTION_SWITCHES } from "../../protocol/settings/prompt-sections.js";
-import { convertRetiredConfig, hasRetiredConfig, readUnconverted, withCurrentValues } from "./retired-config-tables.js";
-import { type FlywheelConfig, installedConfigSchema } from "./schema/schema.js";
+import { convertRetiredConfig, hasRetiredConfig, readUnconverted, withCurrentValues } from "./conversion/retired-config-tables.js";
+import { accountTables, settingsUnderRoot, withProjectSettings, type SettingsProject } from "./project-settings.js";
+import { CONFIG_DEFAULTS, type FlywheelConfig, installedConfigSchema } from "./schema/schema.js";
 import { isPersistedSettingId, PERSISTED_SETTING_DEFINITIONS, projectSettingRowOfKey, type PersistedSettingId, type ProjectSettingRowId } from "./schema/setting-definitions.js";
 
 type ConfigErrorCode = "FILE_NOT_FOUND" | "FILE_READ_ERROR" | "PARSE_ERROR" | "VALIDATION";
@@ -55,16 +56,27 @@ interface LoadResult {
   diagnostics: readonly ConfigDiagnostic[];
 }
 
+/** Loads the account's file, and beside it the settings of `project`. Throws for a fault of the account's file. A
+ *  fault of the project's own file is a warning, and the project then has the defaults. */
 export function loadConfig(
   configPath = "",
   env: Environment = process.env,
   userDataRoot = configPath ? dirname(resolve(configPath)) : resolve(homedir(), ".flywheel"),
+  project?: SettingsProject,
 ): LoadResult {
   const text = configPath ? readCanonicalConfigFile(configPath, userDataRoot) : "";
   if (text === undefined) throw new ConfigLoadError(`Config file not found: ${resolve(configPath)}`, "FILE_NOT_FOUND");
-  const result = decodeCanonicalConfigText(text, env, userDataRoot, configPath ? resolve(configPath) : undefined);
+  const result = decodeForProject(text, env, userDataRoot, configPath ? resolve(configPath) : undefined, project);
   publishWarnings(result.warnings);
   return result;
+}
+
+/** What the file of a project with its own settings states, which stands in the place of the project's tables in the
+ *  account's file. `path` names that file in an error. */
+interface ProjectSettingsText {
+  readonly projectRoot: string;
+  readonly path: string;
+  readonly text: string;
 }
 
 /** Decode one canonical TOML document with the same environment overlay as the file loader. This seam is effect-free. */
@@ -73,11 +85,15 @@ export function decodeCanonicalConfigText(
   env: Environment = process.env,
   userDataRoot = resolve(homedir(), ".flywheel"),
   diagnosticPath?: string,
+  project?: ProjectSettingsText,
 ): LoadResult {
   const warnings: string[] = [];
   const diagnostics: ConfigDiagnostic[] = [];
   const guide = configurationReferenceFile(userDataRoot);
-  let raw = parseTomlText(text, guide, diagnosticPath);
+  let raw = parseConfigText(text, guide, diagnosticPath);
+  if (project !== undefined) {
+    raw = withProjectSettings(raw, settingsUnderRoot(project.projectRoot, parseConfigText(project.text, guide, project.path)), project.projectRoot);
+  }
   const envResult = applyEnvOverrides(env);
   if (envResult.errors.length > 0) {
     throw new ConfigLoadError(
@@ -88,9 +104,81 @@ export function decodeCanonicalConfigText(
   }
   const { roles: _processRoles, ...ordinaryOverrides } = envResult.overrides;
   raw = deepMerge(raw, ordinaryOverrides);
-  const decoded = decodeConfigObject(raw, warnings, guide, diagnostics);
+  const decoded = decodeConfigObject(raw, warnings, guide, diagnostics, project?.projectRoot);
   if (warnings.length > 0 && diagnostics.length === 0) diagnostics.push({ kind: "document", reason: "unmapped-setting" });
   return { config: decoded.config, warnings, diagnostics: mergeDiagnostics(diagnostics), moduleError: decoded.moduleError };
+}
+
+/** The files of one configuration as they were read. `project` is there for a project with a settings file of its own. */
+export interface ConfigReads {
+  readonly account: ConfigReadResult;
+  readonly project?: ConfigReadResult | undefined;
+}
+
+type DecodedFile = LoadResult | ConfigLoadError;
+
+/** What each file gives. A fault of one file leaves the result of the other, and two valid files share one result. */
+export interface DecodedConfigReads {
+  readonly account: DecodedFile;
+  readonly project?: DecodedFile;
+}
+
+const NOTHING_STATED: ConfigReadResult = { kind: "missing" };
+
+/** The project's own settings file as it is now, or undefined for a project whose settings are in the account's file. */
+export function readProjectSettings(project: SettingsProject | undefined): ConfigReadResult | undefined {
+  return project?.settingsDir === undefined ? undefined : readConfigAt({ configPath: projectSettingsFile(project.settingsDir) });
+}
+
+/** Decodes the files together, because the project's choices refer to the account's definitions. Only when that fails,
+ *  each file is decoded alone, which tells the faulty one from the other. */
+export function decodeConfigReads(reads: ConfigReads, project: SettingsProject | undefined, env: Environment, userDataRoot?: string, accountPath?: string): DecodedConfigReads {
+  if (project?.settingsDir === undefined || reads.project === undefined) return { account: attempt(() => decodeCanonicalConfigText(textOf(reads.account), env, userDataRoot, accountPath)) };
+  const { projectRoot } = project;
+  const path = projectSettingsFile(project.settingsDir);
+  const decode = (account: ConfigReadResult, own: ConfigReadResult, environment: Environment): DecodedFile =>
+    attempt(() => decodeCanonicalConfigText(textOf(account), environment, userDataRoot, accountPath, { projectRoot, path, text: textOf(own) }));
+  const both = decode(reads.account, reads.project, env);
+  if (!(both instanceof ConfigLoadError)) return { account: both, project: both };
+  const account = decode(reads.account, NOTHING_STATED, env);
+  const own = account instanceof ConfigLoadError ? decode(NOTHING_STATED, reads.project, {}) : both;
+  return { account, project: own instanceof ConfigLoadError ? new ConfigLoadError(`${path}: ${own.message}`, own.code, own.diagnostics) : own };
+}
+
+function attempt(decode: () => LoadResult): DecodedFile {
+  try {
+    return decode();
+  } catch (error) {
+    return error instanceof ConfigLoadError ? error : new ConfigLoadError(errorMessage(error), "VALIDATION");
+  }
+}
+
+function textOf(read: ConfigReadResult): string {
+  if (read.kind === "failure") throw new ConfigLoadError("Config file was refused or unreadable", "FILE_READ_ERROR", [{ kind: "document", reason: "unreadable" }]);
+  return read.kind === "text" ? read.text : "";
+}
+
+/** One config from what the files give. What a faulty file would state comes from `fallback`. */
+export function composeConfig({ account, project }: DecodedConfigReads, projectRoot: string | undefined, fallback: FlywheelConfig): FlywheelConfig {
+  const configOf = (file: DecodedFile): FlywheelConfig => file instanceof ConfigLoadError ? fallback : file.config;
+  const config = configOf(account);
+  if (project === undefined || projectRoot === undefined || project === account) return config;
+  // SAFETY: both sides are decoded configs, and the project's tables have the same type in each.
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: the tables of module sections are not in the type of the kernel's config
+  return withProjectSettings(config, configOf(project), projectRoot) as FlywheelConfig;
+}
+
+/** One result for a reader that has no earlier config: it throws for the account's file and warns of the project's. */
+function decodeForProject(text: string, env: Environment, userDataRoot: string, accountPath: string | undefined, project: SettingsProject | undefined): LoadResult {
+  const decoded = decodeConfigReads({ account: { kind: "text", text }, project: readProjectSettings(project) }, project, env, userDataRoot, accountPath);
+  if (decoded.account instanceof ConfigLoadError) throw decoded.account;
+  if (!(decoded.project instanceof ConfigLoadError)) return decoded.account;
+  return {
+    ...decoded.account,
+    config: composeConfig(decoded, project?.projectRoot, CONFIG_DEFAULTS),
+    warnings: [...decoded.account.warnings, `WARNING: ${decoded.project.message}`],
+    diagnostics: mergeDiagnostics(decoded.account.diagnostics, decoded.project.diagnostics),
+  };
 }
 
 const log = Log.create({ service: "config" });
@@ -114,11 +202,11 @@ function publishWarnings(warnings: string[]): void {
   });
 }
 
-/** Normalize tolerated external syntax, then strictly decode one external config object. */
-export function decodeConfigObject(raw: UnknownObject, warnings: string[], guide: string, diagnostics: ConfigDiagnostic[] = []): DecodedConfigObject {
+/** Normalize tolerated external syntax, then strictly decode one external config object. `ownFileRoot` is the root of
+ *  the project whose tables in `raw` come from its own settings file. */
+export function decodeConfigObject(raw: UnknownObject, warnings: string[], guide: string, diagnostics: ConfigDiagnostic[] = [], ownFileRoot?: string): DecodedConfigObject {
   stripInactiveRoleKeys(raw, warnings);
   stripRetiredAccountAutoDelete(raw);
-  const ownerIssues = [...sectionOwnerIssues(raw), ...cacheRetentionIssues(raw)];
   const moduleError = normalizeCapabilityModules(raw, warnings, guide);
   normalizePersistentProcessPermission(raw, warnings, diagnostics);
   const decode = Schema.decodeUnknownResult(installedConfigSchema(), {
@@ -129,11 +217,17 @@ export function decodeConfigObject(raw: UnknownObject, warnings: string[], guide
     reportInput: true,
   });
   let result = decode(raw);
+  const schemaIssues = Result.isFailure(result) ? collectSchemaIssues(result.failure.issue) : [];
+  // An entry of a project's own file can refer to a definition of the account's file, which can be faulty, not read
+  // here, or changed by a release that does not know the project's file. So an entry there that the schema accepts is no
+  // fault, and an owner's issue only explains a refused one.
+  const ownFileTables = ownFileRoot === undefined ? [] : accountTables(ownFileRoot);
+  const ownerIssues = [...sectionOwnerIssues(raw), ...cacheRetentionIssues(raw)].filter(({ path }) =>
+    !ownFileTables.some((table) => isDescendant(path, table)) || schemaIssues.some((issue) => isDescendant(issue.path, path)));
   if (Result.isFailure(result)) {
     // Unknown keys are tolerated at this external boundary: a stale key from a
     // removed feature or a key written by a newer Flywheel must not reject a
     // working config. Prune and warn; only faults on recognized keys are fatal.
-    const schemaIssues = collectSchemaIssues(result.failure.issue);
     for (const issue of schemaIssues.filter((candidate) => candidate.unknownKey)) {
       pruneRawPath(raw, issue.path);
       warnings.push(unknownKeyWarning(issue.path, guide));
@@ -199,7 +293,7 @@ function warnUnknownHeaderReadings(projects: FlywheelConfig["projects"], warning
   for (const [projectRoot, { header }] of Object.entries(projects)) {
     const unknown = header.filter((id) => !known.includes(id));
     if (unknown.length === 0) continue;
-    warnings.push(`WARNING: Unknown header reading in "${displayPath(["projects", projectRoot, "header"])}": ${unknown.join(", ")}. The header skips it and flywheel.toml keeps it. Recognized readings: ${known.join(", ")}.`);
+    warnings.push(`WARNING: Unknown header reading in "${displayPath(["projects", projectRoot, "header"])}": ${unknown.join(", ")}. The header skips it and the file keeps it. Recognized readings: ${known.join(", ")}.`);
     diagnostics.push({ kind: "project-setting", settingId: "header", projectRoot, reason: "unknown-entry" });
   }
 }
@@ -322,7 +416,7 @@ function diagnosticKey(diagnostic: ConfigDiagnostic): string {
   }
 }
 
-function mergeDiagnostics(...groups: readonly (readonly ConfigDiagnostic[])[]): ConfigDiagnostic[] {
+export function mergeDiagnostics(...groups: readonly (readonly ConfigDiagnostic[])[]): ConfigDiagnostic[] {
   const merged = new Map<string, ConfigDiagnostic>();
   for (const diagnostic of groups.flat()) merged.set(diagnosticKey(diagnostic), diagnostic);
   return [...merged.values()];
@@ -419,12 +513,12 @@ function safeType(value: unknown): string {
   return value === undefined ? "missing value" : typeof value;
 }
 
-/** The account's settings as its file states them now, for a command that only reads them. Unlike the runtime's owner, it
- *  converts a retired shape in memory alone, so it never writes a file that another release serves. Throws for a file that
- *  does not decode. */
-export function readConfigSnapshot(userDataRoot: string): LoadResult {
+/** The account's settings as its file states them now, beside those of `project`, for a command that only reads them.
+ *  Unlike the runtime's owner, it converts a retired shape in memory alone, so it never writes a file that another
+ *  release serves. Faults of the two files count as in `loadConfig`. */
+export function readConfigSnapshot(userDataRoot: string, project?: SettingsProject): LoadResult {
   const file = globalConfigFile(userDataRoot);
-  return decodeCanonicalConfigText(withCurrentValues(readConfigFile(file) ?? ""), process.env, userDataRoot, file);
+  return decodeForProject(withCurrentValues(readConfigFile(file) ?? ""), process.env, userDataRoot, file, project);
 }
 
 /** Read current TOML after a locked conversion, or undefined for a missing file. Refused reads and refused account
@@ -451,7 +545,9 @@ export function readCanonicalConfigFile(filePath: string, userDataRoot: string):
   }
 }
 
-function parseTomlText(content: string, guide: string, diagnosticPath?: string): UnknownObject {
+/** The table that a config file's text states. Throws a `ConfigLoadError` that names `diagnosticPath` and, when it can
+ *  be proven, the line of the fault. */
+export function parseConfigText(content: string, guide: string, diagnosticPath?: string): UnknownObject {
   try {
     const parsed = content.length === 0 ? {} : Bun.TOML.parse(content);
     if (!isRecord(parsed)) throw new ConfigLoadError(`Config file is not a table\n\nConfiguration reference: ${guide}`, "PARSE_ERROR", [{ kind: "document", reason: "toml-syntax" }]);

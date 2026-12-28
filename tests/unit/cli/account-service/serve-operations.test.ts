@@ -6,9 +6,10 @@ import type { AccountServiceInstallation } from "../../../../src/orchestration/a
 import { AccountServiceInstallationError } from "../../../../src/orchestration/app-service/account/installation/service-manager-command.js"
 import { installationOf } from "../../orchestration/app-service/_account-service-fixtures.js"
 import { unusedLauncher } from "./_serve-fixtures.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 const NOTICE = "Flywheel stops when you log out, because lingering is off for wes. To keep Flywheel running after you log out, run `sudo loginctl enable-linger wes` on this machine.\n"
-const DIRECTORIES = { accountHome: "/scratch/home", userDataRoot: "/scratch/home/.flywheel", projectRoot: "/scratch/home", executionCwd: "/scratch/home" }
+const DIRECTORIES = { accountHome: "/scratch/home", userDataRoot: "/scratch/home/.flywheel", ...projectFolders("/scratch/home"), executionCwd: "/scratch/home" }
 
 /** What `flywheel serve <args>` prints, with its exit code. */
 async function printed(

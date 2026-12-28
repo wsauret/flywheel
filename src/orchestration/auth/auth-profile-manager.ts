@@ -3,12 +3,13 @@ import { AuthProfileStore, findLogicalAuthProfile, type AuthProfileAccess, type 
 import { AUTH_STORE_FILE } from "../../infra/providers/auth/store/auth-store-types.js";
 import type { AuthProfileRetirements } from "../../infra/providers/auth/store/auth-profile-retirements.js";
 import { authProfileId } from "../../infra/platform/auth-profile-id.js";
+import type { ProjectSettingsDir } from "../../infra/platform/files/project-state-directory.js";
 import { authDir, globalConfigFile, requireAuthProfileDisplayName, requireAuthProfileId } from "../../infra/platform/files/paths.js";
 import { readConfigFile } from "../config/config-file.js";
 import { loadConfig, readCanonicalConfigFile } from "../config/loader.js";
 import { profileModuleSectionKeys } from "../config/schema/config-section.js";
 import { isRecord } from "../../infra/guards/record.js";
-import { CONFIG_DEFAULTS, type FlywheelConfig } from "../config/schema/schema.js";
+import type { FlywheelConfig } from "../config/schema/schema.js";
 import { removeAuthProjectProfile, retireAuthProfileConfig, setAuthProjectProfile, type ConfigWriteResult } from "../config/writer.js";
 
 const DEFAULT_PROFILE = "default";
@@ -41,6 +42,8 @@ export type AuthProfileDeletionResult = ConfigWriteResult & {
 export interface AuthProfileManagerOptions {
   readonly userDataRoot: string;
   readonly projectRoot: string;
+  /** The folder of the project's own settings file. Without it, the account's file holds the project's binding. */
+  readonly settingsDir?: ProjectSettingsDir | undefined;
   readonly configPath?: string;
   readonly env?: { readonly [key: string]: string | undefined };
   readonly store?: AuthProfileStore;
@@ -62,6 +65,7 @@ class AuthProfileDisplayNameConflictError extends Error {
 export class AuthProfileManager {
   readonly #userDataRoot: string;
   readonly #projectRoot: string;
+  readonly #settingsDir: ProjectSettingsDir | undefined;
   readonly #configPath: string | undefined;
   readonly #environmentSelector: string | undefined;
   readonly #store: AuthProfileStore;
@@ -70,6 +74,7 @@ export class AuthProfileManager {
   constructor(options: AuthProfileManagerOptions) {
     this.#userDataRoot = options.userDataRoot;
     this.#projectRoot = resolve(options.projectRoot);
+    this.#settingsDir = options.settingsDir;
     this.#configPath = options.configPath;
     this.#environmentSelector = (options.env ?? process.env)[AUTH_PROFILE_ENV];
     this.#store = options.store ?? new AuthProfileStore(options.userDataRoot);
@@ -173,12 +178,12 @@ export class AuthProfileManager {
     const id = requireAuthProfileId(reference);
     return this.#store.withOperation((operation) => {
       if (!operation.list().some((profile) => profile.id === id)) throw new Error(`auth profile does not exist: ${id}`);
-      return setAuthProjectProfile(this.#projectRoot, id, this.#projectBinding(), this.#configLocation());
+      return setAuthProjectProfile(this.#projectRoot, id, this.#projectBinding(), { ...this.#configLocation(), settingsDir: this.#settingsDir });
     });
   }
 
   async unbind(): Promise<ConfigWriteResult> {
-    return this.#store.withOperation(() => removeAuthProjectProfile(this.#projectRoot, this.#projectBinding(), this.#configLocation()));
+    return this.#store.withOperation(() => removeAuthProjectProfile(this.#projectRoot, this.#projectBinding(), { ...this.#configLocation(), settingsDir: this.#settingsDir }));
   }
 
   async rename(reference: string, displayName: string): Promise<void> {
@@ -302,7 +307,8 @@ export class AuthProfileManager {
   #config(): Pick<FlywheelConfig, "auth"> {
     if (this.#configSnapshot !== undefined) return this.#configSnapshot();
     const path = this.#configPath ?? globalConfigFile(this.#userDataRoot);
-    return readConfigFile(path) === undefined ? CONFIG_DEFAULTS : loadConfig(path, {}, this.#userDataRoot).config;
+    const project = { projectRoot: this.#projectRoot, ...(this.#settingsDir === undefined ? {} : { settingsDir: this.#settingsDir }) };
+    return loadConfig(readConfigFile(path) === undefined ? "" : path, {}, this.#userDataRoot, project).config;
   }
 
   #configLocation() {

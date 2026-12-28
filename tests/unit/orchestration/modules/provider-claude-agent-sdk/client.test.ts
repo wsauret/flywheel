@@ -16,7 +16,7 @@ import { enginePath } from "../../../../../src/infra/providers/claude-engine.js"
 import { LOGIN_ACCOUNTS_DIRECTORY } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/names.js";
 import type { QueryLaunch, QueryLauncherConfig } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/engine/query-launcher.js";
 import { fakeAvailability } from "../../agent-runtime/llm/_provider-chain-harness.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { SHELL_CAPABILITIES } from "../../../../helpers/prompt-capabilities.js";
 
 const temporaryDirectory = temporaryDirectories();
@@ -51,7 +51,7 @@ function build(options: { readonly launcher?: LauncherScope; readonly lifetime?:
       auth: { providers: new Map(), credentialLineages: {}, droppedCredentials: [] },
       subscriptionCredentials: new Map([[candidate.providerId, [{ instanceId: candidate.instanceId, identity: "person@example.com", lineageId: candidate.instanceId, credential }]]]),
     },
-    classifySlot: () => "subscription", availability: fakeAvailability({}).availability, projectRoot: "/scratch/project",
+    classifySlot: () => "subscription", availability: fakeAvailability({}).availability, ...projectFolders("/scratch/project"),
     attribution: { candidate, wireModelId: metadata.id, dataUse: "standard", resolvedModelMetadata: metadata },
     recordModelRefusal: () => {},
     ...(options.launcher === undefined ? {} : { launcher: options.launcher }),

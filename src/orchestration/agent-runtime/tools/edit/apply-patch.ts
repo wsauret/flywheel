@@ -6,8 +6,8 @@ import type { AdmittedFileEdit, PlannedFileEdit } from "../file-edits/file-edit-
 import { boundedMutationReport, publishToolFileEdits } from "./file-edit-tool-adapter.js";
 import { lineRangeOfByteSpans } from "../files/file-read-ledger.js";
 import { MAX_FILE_EDIT_BYTES, RetainedFileEditAuthority } from "../file-edits/retained-file-edit-host.js";
-import { prepareSessionPathInput, toolPathOf } from "../files/tool-paths.js";
-import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../types.js";
+import { movedDataNotice, movedPathOf, prepareSessionPathInput, toolPathOf } from "../files/tool-paths.js";
+import type { RuntimeTool, RuntimeToolInput, ToolAdmissionContext, ToolContext, ToolResult } from "../types.js";
 
 /** The Codex V4A envelope, in the Lark form OpenAI custom tools constrain generation with. */
 const APPLY_PATCH_LARK_GRAMMAR = `start: begin_patch hunk+ end_patch
@@ -92,8 +92,8 @@ export const applyPatchDefinition: RuntimeTool = {
   prepareAdmission: async (input, context) => {
     const patch = patchText(input);
     if (patch === undefined) throw new Error("apply_patch expects a patch string");
-    const preparedPatch = preparePatch(patch);
-    const notices: string[] = [];
+    const { patch: preparedPatch, moved } = await patchInDataFolder(preparePatch(patch), context);
+    const notices = moved.length === 0 ? [] : [movedDataNotice(context, moved)];
     if (preparedPatch.ignoredEmptyHunks) notices.push(`Note: ignored ${preparedPatch.ignoredEmptyHunks} empty update hunk(s).`);
     if (preparedPatch.ignoredEmptyUpdates?.length) notices.push(`Note: ignored empty update sections: ${preparedPatch.ignoredEmptyUpdates.join(", ")}.`);
     for (const path of preparedPatch.paths) {
@@ -147,6 +147,26 @@ export const applyPatchDefinition: RuntimeTool = {
     };
   },
 };
+
+/** The patch with each path in the project's former data folder replaced by its place now, and those places. The text
+ *  of the patch stays as the agent wrote it. */
+async function patchInDataFolder(patch: PreparedPatch, context: ToolAdmissionContext): Promise<{ readonly patch: PreparedPatch; readonly moved: readonly string[] }> {
+  const places = new Map((await Promise.all(patch.paths.map(async (path) => [path, await movedPathOf(context, await toolPathOf(context, path))] as const)))
+    .flatMap(([path, place]) => place === undefined ? [] : [[path, place] as const]));
+  if (places.size === 0) return { patch, moved: [] };
+  const placed = (path: string): string => places.get(path) ?? path;
+  return {
+    patch: {
+      ...patch,
+      paths: patch.paths.map(placed),
+      operations: patch.operations.map((operation) => ({
+        ...operation, path: placed(operation.path),
+        ...(operation.kind === "update" && operation.movePath !== undefined ? { movePath: placed(operation.movePath) } : {}),
+      })),
+    },
+    moved: [...places.values()],
+  };
+}
 
 function requiredAdmission(paths: ReadonlyMap<string, AdmittedFileEdit>, path: string): AdmittedFileEdit {
   const admitted = paths.get(path);

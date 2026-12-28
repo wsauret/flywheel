@@ -2,6 +2,7 @@ import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
 import type { RuntimeHealth, RuntimeProtocolRefusal } from "../../../runtime/app-service-types.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../runtime-liveness.js"
 import type { ServeStartRefusal } from "../../../runtime/serve-handshake.js"
+import { refusalStands } from "../runtime-health.js"
 
 export interface RuntimeFaultCopy {
   /** A fault needs the person to act; a warning says that Flywheel is already acting. */
@@ -128,6 +129,17 @@ function projectCopy(project: NonNullable<RemoteReach["project"]>, machine: stri
   }
 }
 
+/** The notice for a project that the service answered it could not open. The
+ *  service and its other projects work, so it names no reset, which would end
+ *  their work too. */
+function projectOpenCopy(cause: string | undefined): Pick<RuntimeFaultCopy, "tone" | "title" | "remedy"> {
+  return {
+    tone: "fault",
+    title: `Flywheel cannot open this project${cause === undefined ? "." : `: ${cause}`}`,
+    remedy: "Flywheel keeps trying to open it. Your other projects are not affected.",
+  }
+}
+
 /** A time that has passed, as words. A clock time would mislead here, because a
  *  container often runs in another time zone than its host. */
 function timeAgo(time: number): string {
@@ -137,6 +149,13 @@ function timeAgo(time: number): string {
   if (minutes < 60) return words.format(-minutes, "minute")
   return minutes < 24 * 60 ? words.format(-Math.floor(minutes / 60), "hour") : words.format(-Math.floor(minutes / (24 * 60)), "day")
 }
+
+/** A Flywheel that shares the project's folder and whose end nothing here can see (PI-INTERACTION-259). */
+export const FLYWHEEL_ON_ANOTHER_SYSTEM = "Flywheel on another system, such as a container"
+/** What a wrong word about the end of that Flywheel can cost. */
+export const BOTH_OPEN_RISK = "If it still runs, both can destroy the sessions of this project."
+/** When that Flywheel opened the project last. */
+export const openedElsewhereAt = (since: number): string => `It opened the project ${timeAgo(since)}.`
 
 /** The notice for a start that the service refused with a named cause,
  *  whose remedy is not the lane reset alone. A held hub port names the reset
@@ -172,8 +191,26 @@ export function startRefusalCopy(refusal: ServeStartRefusal, reach?: FaultReach)
     case "open-on-another-system":
       return {
         tone: "fault",
-        title: "Flywheel cannot open this project: Flywheel on another system, such as a container, may have it open.",
-        remedy: `It opened the project ${timeAgo(refusal.since)}. Close it there, then open the project again.`,
+        title: `Flywheel cannot open this project: ${FLYWHEEL_ON_ANOTHER_SYSTEM}, may have it open.`,
+        remedy: `${openedElsewhereAt(refusal.since)} Close it there, then open the project again.`,
+      }
+    case "project-moved":
+      return {
+        tone: "fault",
+        title: `The folder of this project is at another path now: ${refusal.projectRoot}.`,
+        remedy: "Start Flywheel in that folder. The sessions of the project continue there.",
+      }
+    case "project-replaced":
+      return {
+        tone: "fault",
+        title: "Another project has the folder of this project now.",
+        remedy: "Close this tab. To go on with its sessions, give the project another folder with /projects in a terminal.",
+      }
+    case "project-ended":
+      return {
+        tone: "fault",
+        title: refusal.joined === undefined ? "The Flywheel data of this project was deleted." : `The sessions of this project joined the project ${refusal.joined}, which has this folder now.`,
+        remedy: refusal.joined === undefined ? "Close this tab. A new session in the folder starts a new project." : `Close this tab. Its sessions are under ${refusal.joined} in Sessions.`,
       }
     case "user-manager-unanswered":
       return {
@@ -222,9 +259,10 @@ function protocolRefusalCopy(refusal: RuntimeProtocolRefusal, reach: FaultReach 
  *  lost runtime and a project whose sessions could not be restored are
  *  faults: a lost runtime says that Flywheel keeps trying and what to do if
  *  it does not answer (`unansweredCopy`), and a failed restore names the
- *  reset for the client's lane or remote machine. A start whose refusal the
- *  service named shows that refusal's own remedy instead, because the reset
- *  alone does not clear it. A process that keeps stopping asks nothing of
+ *  reset for the client's lane or remote machine. A project that the service
+ *  could not open names no reset (`projectOpenCopy`). A start whose refusal
+ *  the service named shows that refusal's own remedy instead, because the
+ *  reset alone does not clear it. A process that keeps stopping asks nothing of
  *  the person: Flywheel starts it again, and the notice goes once the new
  *  process is ready. A background service that keeps stopping soon after it
  *  starts asks nothing either, and its notice goes once the service has run
@@ -258,8 +296,12 @@ export function runtimeFaultCopy(health: Exclude<RuntimeHealth, { kind: "healthy
     }
     case "faulted": {
       if (health.refusal?.kind === "protocol-mismatch") return protocolRefusalCopy(health.refusal, reach)
-      if (health.refusal?.kind === "open-on-another-system") return startRefusalCopy(health.refusal, reach)
-      if (health.refusal !== undefined) return { ...startRefusalCopy(health.refusal, reach), detail: faultDetail(reach) }
+      if (health.refusal?.kind === "project-open") return { ...projectOpenCopy(firstLine(health.cause)), detail: faultDetail(reach) }
+      if (health.refusal !== undefined) {
+        const copy = startRefusalCopy(health.refusal, reach)
+        // No log explains a refusal that stands, and it interrupted no work here.
+        return refusalStands(health) ? copy : { ...copy, detail: faultDetail(reach) }
+      }
       return { ...unansweredCopy(firstLine(health.cause), reach), detail: faultDetail(reach) }
     }
   }

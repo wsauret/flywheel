@@ -7,7 +7,7 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
-import { testDirectories } from "../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { createWorkflowDetailReader } from "../../../../src/orchestration/modules/workflows/protocol/detail.js"
 import { testSessionDetailProjection } from "../../../helpers/session-detail-projection.js"
 
@@ -20,7 +20,7 @@ describe("tolerant reprojection workspace", () => {
     const fixture = createTolerantReprojectionWorkspace(directories)
     let store = createSqliteEventStore(fixture.dbFile)
     try {
-      const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+      const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
       const listed = await manager.listMetadata()
       const ids = listed.sessions.map(({ id }) => id)
       expect(ids).toContain(tolerantWorkspaceSessions.retiredField)
@@ -54,7 +54,7 @@ describe("tolerant reprojection workspace", () => {
       await projection.dispose()
       store.close()
       store = createSqliteEventStore(fixture.dbFile)
-      const reopenedManager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+      const reopenedManager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
       const reopenedProjection = testSessionDetailProjection({ projectRoot: root, sessionStore: { get: () => undefined }, manager: reopenedManager, reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store) })
       expect(await reopenedProjection.outputRange(id, tail)).toEqual(beforeRestart)
       await reopenedProjection.dispose()

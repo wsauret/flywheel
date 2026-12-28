@@ -15,6 +15,7 @@ import { conversationToolUseIds, createStartedAgentStates, readStartedAgentsLive
 import { temporaryDirectories } from "../../../helpers/directories.js"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
 import { publishWorkerAttempt } from "./_workflow-host-fixtures.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
@@ -24,7 +25,7 @@ const temporary = temporaryDirectories()
  *  waits read through `gate(reader)`. */
 async function cutOnWait(gate: (reader: AsyncEventStateReadSurface) => AsyncEventStateReadSurface = (reader) => reader, by: TurnInterruption = "exit") {
   const dir = temporary("flywheel-started-agents-")
-  const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
   const reader = asAsyncEventReadSurface(store)
   const writer = asAsyncEventWriter(store)
   const counter = countStateRequests(reader)
@@ -53,7 +54,7 @@ async function cutOnWait(gate: (reader: AsyncEventStateReadSurface) => AsyncEven
  *  `turns` tool calls with their results. */
 async function startedAgents(agents: number, turns: number) {
   const dir = temporary("flywheel-started-agents-")
-  const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
   const reader = asAsyncEventReadSurface(store)
   const writer = asAsyncEventWriter(store)
   const counter = countStateRequests(reader)
@@ -162,7 +163,7 @@ describe("started agent states", () => {
     // The next call continues from the damaged batch's result.
     await f.call(tree, "after")
     try {
-      const db = new Database(resolveEventStoreDbFile(f.dir))
+      const db = new Database(resolveEventStoreDbFile(projectStateDir(f.dir)))
       try { expect(db.query("update tool_content set content = 'damaged'").run().changes).toBe(1) } finally { db.close() }
       expect(await freshCounts(f, "conv-0")).toEqual({ tree: 2, owner: 2, gaps: 1 })
     } finally { f.dispose() }
@@ -195,7 +196,7 @@ describe("started agent states", () => {
     if (!tree) throw new Error("Expected the agent's conversation")
     await f.call(tree, "intact")
     try {
-      const db = new Database(resolveEventStoreDbFile(f.dir))
+      const db = new Database(resolveEventStoreDbFile(projectStateDir(f.dir)))
       try {
         db.query("update event set payload = '{broken' where aggregate_id = 'conversation:conv-0' and type = 'chat.tree.created'").run()
         expect(factRowsChanged(db)).toBe(1)

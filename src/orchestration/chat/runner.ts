@@ -1,5 +1,6 @@
 import { captureModuleRequestSections } from "../config/request-config.js"
 import { Effect, Exit, Scope } from "effect"
+import type { ProjectStateDir } from "../../infra/platform/files/project-state-directory.js"
 import { errorMessage as extractErr } from "../../infra/diagnostics/error-message.js"
 import { createEmit, EventBus } from "../../infra/substrate/events/event-bus.js"
 import { Log } from "../../infra/diagnostics/log.js"
@@ -43,6 +44,7 @@ export interface ChatRunnerDeps {
   rootChatCompletion?: ChatSessionDeps["rootChatCompletion"]
   sessionId: string
   projectRoot: string
+  stateDir: ProjectStateDir
   /** Session's recorded execution directory. Agent tools resolve relative paths here. */
   executionCwd: string
   /** Startup-selected account data root every runner this chat builds reads
@@ -121,7 +123,7 @@ export async function createChatRunner(deps: ChatRunnerDeps): Promise<ChatRunner
 }
 
 async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> {
-  const { sessionId, projectRoot, executionCwd, userDataRoot, accountHome, updateEntry } = deps
+  const { sessionId, projectRoot, stateDir, executionCwd, userDataRoot, accountHome, updateEntry } = deps
   const authAdmission = deps.authAdmission
   // A new runner captures its session's profile decision, so it never starts
   // on a revision that an invalidation retired while no runner held it.
@@ -183,7 +185,7 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
     )
 
     const treeWriter = createConversationTreeWriterController({
-      conversationId: deps.conversationId, sessionId, projectRoot, store: resources.eventStore, projectionReader: resources.projectionReader, writer: resources.eventWriter,
+      conversationId: deps.conversationId, sessionId, projectRoot, stateDir, store: resources.eventStore, projectionReader: resources.projectionReader, writer: resources.eventWriter,
       recall: (input) => deps.recall(deps.conversationId, input),
       onExecutionDirectoryMoved: (directory, previous) => {
         recordExecutionDirectoryMove(sessionId, previous ?? executionCwd, directory)
@@ -194,6 +196,7 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
       conversationId: childRunId,
       sessionId,
       projectRoot,
+      stateDir,
       store: resources.eventStore,
       projectionReader: resources.projectionReader,
       writer: resources.eventWriter,
@@ -205,6 +208,7 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
       projectionReader: resources.projectionReader,
       writer: resources.eventWriter,
       projectRoot,
+      stateDir,
       attachProjection: deps.attachChildProjection,
     })
     deps.runtime.runSync(Scope.addFinalizer(resourceScope, Effect.promise(() => subagentSessions.settleReconciliation())))
@@ -222,6 +226,7 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
     const chatSessionDeps: ChatSessionDeps = {
       rootChatCompletion: deps.rootChatCompletion,
       projectRoot,
+      stateDir,
       // The chat's current directory: its newest recorded move, else the directory that it resumed in.
       get executionCwd() { return treeWriter.movedExecutionCwd() ?? executionCwd },
       userDataRoot,

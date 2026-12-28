@@ -33,6 +33,7 @@ export const cacheReportVerb: CliVerb = {
   syntax: "cache-report --session <id>",
   description: "Report prompt-cache read-back per request for one session.",
   answersHelp: true,
+  readsProjectData: true,
   run: (args, { directories }) => {
     const parsed = parseArgs(args)
     if (!parsed.ok) {
@@ -48,14 +49,14 @@ export const cacheReportVerb: CliVerb = {
       return
     }
     try {
-      const dbPath = resolveEventStoreDbFile(directories.projectRoot)
+      const dbPath = resolveEventStoreDbFile(directories.stateDir)
       if (!fs.existsSync(dbPath)) {
         console.error(`No Flywheel SQLite event store found at ${dbPath}`)
         process.exitCode = 1
         return
       }
 
-      const events = withStoreHeld(directories.projectRoot, () => readEventStoreFile(dbPath, (store) => store.read({ aggregateId: `session:${options.sessionId}` })))
+      const events = withStoreHeld(directories.stateDir, () => readEventStoreFile(dbPath, (store) => store.read({ aggregateId: `session:${options.sessionId}` })))
       const entries = loadProviderRequestAuditFromEvents(events)
       const turns = buildTurnReport(entries)
       printReport(options, dbPath, turns)

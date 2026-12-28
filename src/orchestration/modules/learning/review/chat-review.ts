@@ -23,7 +23,7 @@ export const learningChatHost = moduleRuntimeHandle<LearningChatHost>("learning"
 export function createChatLearningReview(input: ChatModuleHostInput): LearningChatHost | undefined {
   const { deps } = input
   if (!deps.reviewConfig || !deps.capabilityAccess) return undefined
-  const { sessionId, projectRoot, userDataRoot, accountHome } = deps
+  const { sessionId, projectRoot, stateDir, userDataRoot, accountHome } = deps
   // The policy of the latest completed turn decides whether a settled review
   // checks the curation triggers.
   let capturedConfig: CapturedModuleConfig = deps.reviewConfig
@@ -60,7 +60,7 @@ export function createChatLearningReview(input: ChatModuleHostInput): LearningCh
         store: deps.infra.projectionReader,
         writer: deps.infra.sessionEventWriter,
         projectRoot,
-        auditStores: learningAuditStores({ projectRoot, userDataRoot, accountHome }),
+        auditStores: learningAuditStores({ projectRoot, stateDir, userDataRoot, accountHome }),
         appendSystemTurn: async (content) => { await deps.treeWriter.commitSystemTurn(content) },
         capabilities: deps.capabilityAccess,
       })

@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { selectStartupDirectories } from "../../../../../infra/platform/files/directory-authorities.js";
+import { selectStartupDirectories } from "../../../../../infra/projects/startup-selection.js";
 import { getPersonaMetadataIndex } from "../../../../../workflows/agents/agent-roles.js";
 import { modelPriceTier } from "../../../../config/models/model-tiers.js";
 import { ROLE_MODEL_DEFAULTS, roleModelDefault } from "../../../../config/models/role-model-defaults.js";

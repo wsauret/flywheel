@@ -3,44 +3,46 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { ServeLane } from "../../../../../../src/infra/platform/cli-subprocess.js"
 import { canonicalPathWithMissingTail } from "../../../../../../src/infra/platform/files/canonical-path.js"
+import { accountProjectDirectories } from "../../../../../../src/infra/platform/files/directory-authorities.js"
 import { accountEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createAccountProjectRegistry, type AccountProjectRegistry, type ReleasedHandoffStore } from "../../../../../../src/orchestration/app-service/account/account-project-registry.js"
 import { findLeftProjects } from "../../../../../../src/orchestration/app-service/account/projects/left-projects.js"
 import { claimProjectServing } from "../../../../../../src/orchestration/app-service/runtime/project-serving-lane.js"
-import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { accountAt, accountOfEarlierRelease, temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js"
+import { addChat, Cut, cutAt, machine } from "../../place/_place-fixture.js"
 
 const directory = temporaryDirectories()
 
 async function leaveOpen(projectRoot: string, lane: ServeLane, left: { readonly awakeForPhone?: true } = {}): Promise<void> {
-  const claim = await claimProjectServing(projectRoot, lane)
+  const claim = await claimProjectServing(projectFolders(projectRoot), lane)
   claim.leave(left)
   claim.release()
 }
 
-async function discover(lane: ServeLane, registry: AccountProjectRegistry & ReleasedHandoffStore) {
+async function discover(lane: ServeLane, registry: Pick<AccountProjectRegistry, "list" | "open" | "entry" | "folders"> & ReleasedHandoffStore) {
   const found: Array<{ projectRoot: string; awake: boolean }> = []
   await findLeftProjects({
     lane, registry, signal: new AbortController().signal,
-    found: (projectRoot, left) => found.push({ projectRoot, awake: left.awakeForPhone === true }),
+    found: (id, left) => found.push({ projectRoot: registry.entry(id).root, awake: left.awakeForPhone === true }),
   })
   return found
 }
 
 test("the start scan reports only registered open projects of its own lane and carries the phone hold", async () => {
   const root = directory("fw-left-projects-")
-  const registry = createAccountProjectRegistry({ userDataRoot: join(root, "account") })
+  const registry = createAccountProjectRegistry(accountOfEarlierRelease(join(root, "account")))
   try {
-    const register = async (label: string): Promise<string> => {
+    const register = (label: string): string => {
       const projectRoot = join(root, label)
       mkdirSync(projectRoot)
-      return (await registry.record({ projectRoot, label })).projectRoot
+      return registry.record({ projectRoot, label }).projectRoot
     }
-    const [held, dev, closed, neverOpened] = await Promise.all([register("held"), register("dev"), register("closed"), register("new")])
+    const [held, dev, closed, neverOpened] = [register("held"), register("dev"), register("closed"), register("new")] as const
     await leaveOpen(held, "installed", { awakeForPhone: true })
     await leaveOpen(dev, "dev")
     await leaveOpen(join(root, "not-registered"), "installed")
-    const clean = await claimProjectServing(closed, "installed")
+    const clean = await claimProjectServing(projectFolders(closed), "installed")
     clean.leave(undefined)
     clean.release()
 
@@ -52,15 +54,33 @@ test("the start scan reports only registered open projects of its own lane and c
   }
 })
 
+// A move brings the marker of the open project after the stub, and names the entry's store last.
+test.each(["others", "name"])("the start scan finds a project whose move was cut before the step %s", async (step) => {
+  const project = machine(directory("fw-left-cut-move-"))
+  await addChat(accountProjectDirectories(accountAt(project.userDataRoot), project.root), "cut", project.root)
+  await leaveOpen(project.root, "installed", { awakeForPhone: true })
+  project.choose()
+  await expect(project.settle({ step: cutAt(step) })).rejects.toThrow(Cut)
+
+  const registry = createAccountProjectRegistry(accountAt(project.userDataRoot))
+  try {
+    registry.record({ projectRoot: project.root, label: "app" })
+    expect(await discover("installed", registry)).toEqual([{ projectRoot: project.root, awake: true }])
+    expect(await discover("dev", registry)).toEqual([])
+  } finally {
+    await registry.dispose()
+  }
+})
+
 test("a client that attaches during the start scan is served before the scan ends", async () => {
   const root = directory("fw-left-turns-")
-  const registry = createAccountProjectRegistry({ userDataRoot: join(root, "account") })
+  const registry = createAccountProjectRegistry(accountOfEarlierRelease(join(root, "account")))
   try {
     const labels = ["a", "b", "c", "d", "e"]
     for (const label of labels) {
       const projectRoot = join(root, label)
       mkdirSync(projectRoot)
-      await registry.record({ projectRoot, label })
+      registry.record({ projectRoot, label })
       await leaveOpen(projectRoot, "installed")
     }
     let found = 0
@@ -81,18 +101,18 @@ test("a client that attaches during the start scan is served before the scan end
 
 test("the winning opener gets the inherited phone hold without discovery waiting for its executor", async () => {
   const root = canonicalPathWithMissingTail(directory("fw-left-owned-"))
-  const registry = createAccountProjectRegistry({ userDataRoot: join(root, "account") })
+  const registry = createAccountProjectRegistry(accountOfEarlierRelease(join(root, "account")))
   const projectRoot = join(root, "project")
   await leaveOpen(projectRoot, "installed", { awakeForPhone: true })
-  await registry.record({ projectRoot, label: "project" })
-  const claim = await claimProjectServing(projectRoot, "installed")
+  registry.record({ projectRoot, label: "project" })
+  const claim = await claimProjectServing(projectFolders(projectRoot), "installed")
   const executor = join(projectRoot, ".flywheel", `project-serving.installed.lock.shared.${crypto.randomUUID()}`)
   const signal = new AbortController()
   const found: string[] = []
   writeFileSync(executor, JSON.stringify({ pid: process.ppid, owner: "current-executor" }))
   const scan = findLeftProjects({
     lane: "installed", registry, signal: signal.signal,
-    found: (project) => found.push(project),
+    found: (id) => found.push(registry.entry(id).root),
   })
   try {
     // The executor holds the project until this test ends, so a scan that waited for it would never finish.
@@ -111,16 +131,16 @@ test("the winning opener gets the inherited phone hold without discovery waiting
 test("the start scan converts a v0.1.7 handoff before retiring it, without overwriting newer markers or recreating a deleted project", async () => {
   const root = canonicalPathWithMissingTail(directory("fw-released-handoff-"))
   const userDataRoot = join(root, "account")
-  const registry = createAccountProjectRegistry({ userDataRoot })
+  const registry = createAccountProjectRegistry(accountOfEarlierRelease(userDataRoot))
   try {
     const legacy = join(root, "legacy")
     const newer = join(root, "newer")
     const deleted = join(root, "deleted")
     // v0.1.7 served this project before it wrote its handoff row.
     mkdirSync(join(legacy, ".flywheel"), { recursive: true })
-    await registry.record({ projectRoot: legacy, label: "legacy" })
+    registry.record({ projectRoot: legacy, label: "legacy" })
     await leaveOpen(newer, "dev", { awakeForPhone: true })
-    await registry.record({ projectRoot: newer, label: "newer" })
+    registry.record({ projectRoot: newer, label: "newer" })
     const store = createSqliteEventStore(accountEventStoreDbFile(userDataRoot))
     try {
       await store.putInFlight("serve:installed", "account.replacement_handoff", "h1", {
@@ -147,7 +167,7 @@ test("the start scan converts a v0.1.7 handoff before retiring it, without overw
 test("the start scan takes the final v0.1.7 handoff after a live predecessor releases its project", async () => {
   const root = canonicalPathWithMissingTail(directory("fw-released-predecessor-"))
   const userDataRoot = join(root, "account")
-  const registry = createAccountProjectRegistry({ userDataRoot })
+  const registry = createAccountProjectRegistry(accountOfEarlierRelease(userDataRoot))
   const closing = join(root, "closing")
   const joined = join(root, "joined")
   const holder = join(closing, ".flywheel", `project-serving.installed.lock.shared.${crypto.randomUUID()}`)

@@ -22,6 +22,8 @@ import { createSessionFactWriter, prepareSessionFactAppend } from "../../../../.
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
 import { loadToolExecutionTimelineFromEvents } from "../../../../../src/orchestration/session/runtime-facts/tool-execution-projection.js"
 import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId } from "../../../../../src/orchestration/session/conversation/turn-end-record.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 const directories: string[] = []
 
@@ -33,9 +35,9 @@ describe("subagent child completion recovery", () => {
   test("atomically settles the bound parent tool and admits one durable notification", async () => {
     const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-subagent-completion-"))
     directories.push(projectRoot)
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const writer = asAsyncEventWriter(store)
-    const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+    const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
     const parentSessionId = await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
     const parent = await manager.read(parentSessionId)
     if (parent?.kind !== "chat") throw new Error("missing parent chat")
@@ -264,9 +266,9 @@ describe("subagent completion reconciliation", () => {
   test("skips a child whose run history it cannot read and still settles its sibling", async () => {
     const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-subagent-unreadable-"))
     directories.push(projectRoot)
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const writer = asAsyncEventWriter(store)
-    const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+    const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
     const parentSessionId = await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
     const children = ["unreadable", "sibling"]
     const toolInput = { persona: "explorer", description: "inspect" }
@@ -324,10 +326,10 @@ describe("subagent Stop", () => {
   async function launchedChild() {
     const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-subagent-stop-"))
     directories.push(projectRoot)
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const reader = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
-    const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+    const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
     const parentSessionId = await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
     const toolUseId = "subagent-tool"
     const childSessionId = "child"
@@ -404,7 +406,7 @@ describe("subagent Stop", () => {
           return page
         },
       }
-      const settle = await bindSessionStops({ hosts: composeModuleHosts([]), modules: NO_MODULE_SERVICES, reader, projectionReader, writer, projectRoot, read: manager.read, deliverNotification })(parentSessionId, toolUseId)
+      const settle = await bindSessionStops({ hosts: composeModuleHosts([]), modules: NO_MODULE_SERVICES, reader, projectionReader, writer, ...projectFolders(projectRoot), read: manager.read, deliverNotification })(parentSessionId, toolUseId)
       if (!settle) throw new Error("the Stop found no owner for the subagent child")
       await settle()
       if (pending) throw new Error("the Stop never read the child's runs")
@@ -533,7 +535,7 @@ describe("subagent Stop", () => {
       reader: child.reader,
       projectionReader,
       writer: child.writer,
-      projectRoot: child.projectRoot,
+      ...projectFolders(child.projectRoot),
     })
 
     await expect(authority.publishResume({

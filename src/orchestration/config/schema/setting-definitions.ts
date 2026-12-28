@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect";
+import { PROJECT_DATA_KEY, PROJECT_DATA_PLACES } from "../../../infra/projects/project-place.js";
 import { parseReleaseVersion } from "../../../infra/update/version-order.js";
 import { isAuthProfileName } from "../../../infra/platform/files/paths.js";
 import { TierConfigSchema } from "../../../infra/definitions/workflow/workflow-types.js";
@@ -10,7 +11,7 @@ import { DEFAULT_MODULE_IDS } from "../../../protocol/runtime/module-ids.js";
 import { DEFAULT_HEADER, DEFAULT_HEADER_TABS } from "../../../protocol/client/session/header/header-choice.js";
 import { type FirstPartyModule, installedModules } from "../../module-contract/module-catalog.js";
 import { installedConfigSections } from "./config-section.js";
-import { COMPATIBLE_RENDERING_MODES, settingCatalogRowFor, type SettingCatalogRow } from "../../../protocol/settings/setting-catalog.js";
+import { COMPATIBLE_RENDERING_MODES, SESSION_LIST_PREVIEWS, SESSION_LIST_SIDES, settingCatalogRowFor, type SettingCatalogRow } from "../../../protocol/settings/setting-catalog.js";
 import { changePromptSections } from "../../../protocol/settings/prompt-sections.js";
 import { DEFAULT_WRITE_SYNTAX_THEME_ID, WRITE_SYNTAX_THEME_IDS, WRITE_SYNTAX_THEME_OPTIONS, WriteSyntaxThemeIdSchema } from "../../../protocol/settings/write-syntax-theme.js";
 
@@ -70,6 +71,8 @@ type PersistedSettingBase = {
   readonly applications: readonly [SettingApplication, ...SettingApplication[]];
   readonly protocolExposure: ProtocolExposure;
   readonly seed?: true;
+  /** The setting describes the computer that holds the file, so setup of another machine never sends it. */
+  readonly machineOnly?: true;
   /** What a settings reset writes: a value, or a rule that reads the configuration before the reset. */
   readonly reset?: SettingValue | ((config: { readonly disabled_prompt_sections: readonly string[] }) => SettingValue);
 };
@@ -96,6 +99,9 @@ const writeSyntaxTheme = { kind: "root-scalar", ownership: "generated-writer", i
 const requireWorkflowConfirmation = { kind: "custom-writer", ownership: "custom-writer", id: "requireWorkflowConfirmation", path: ["require_workflow_confirmation"], applications: [{ mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false)), Schema.annotate({ description: "Require confirmation before a workflow starts." })), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
 const diffColors = { kind: "root-scalar", ownership: "generated-writer", id: "diffColors", path: ["diff_colors"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Union([Schema.Literal("theme"), Schema.Literal("standard")]).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed("theme" as const))), presentation: { kind: "simple-enum", values: ["theme", "standard"], valueFormat: "title-case" }, reset: "theme" } as const satisfies PersistedSettingDefinition;
 const compatibleRendering = { kind: "root-scalar", ownership: "generated-writer", id: "compatibleRendering", path: ["compatible_rendering"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Union([Schema.Literal("auto"), Schema.Literal("on"), Schema.Literal("off")]).pipe(Schema.withDecodingDefaultType(Effect.succeed("auto" as const))), presentation: { kind: "simple-enum", values: COMPATIBLE_RENDERING_MODES, valueFormat: "title-case" }, reset: "auto" } as const satisfies PersistedSettingDefinition;
+const sessionListPreview = { kind: "root-scalar", ownership: "generated-writer", id: "sessionListPreview", path: ["session_list_preview"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Literals(SESSION_LIST_PREVIEWS).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(SESSION_LIST_PREVIEWS[0]))), presentation: { kind: "simple-enum", values: SESSION_LIST_PREVIEWS.map(String), valueFormat: "title-case" }, reset: SESSION_LIST_PREVIEWS[0] } as const satisfies PersistedSettingDefinition;
+const sessionListSide = { kind: "root-scalar", ownership: "generated-writer", id: "sessionListSide", path: ["session_list_side"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Union([Schema.Literal("right"), Schema.Literal("left")]).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed("right" as const))), presentation: { kind: "simple-enum", values: SESSION_LIST_SIDES, valueFormat: "title-case" }, reset: "right" } as const satisfies PersistedSettingDefinition;
+const reduceMotion = { kind: "root-scalar", ownership: "generated-writer", id: "reduceMotion", path: ["reduce_motion"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))), presentation: { kind: "simple-boolean", valueFormat: "yes-no" }, reset: false } as const satisfies PersistedSettingDefinition;
 const webSearchProvider = { kind: "nested-scalar", ownership: "generated-writer", id: "webSearchProvider", path: ["web_search", "provider"], applications: [{ mode: "next-request", path: [] }], protocolExposure: "ui-safe", schema: Schema.Union([Schema.Literal("chatgpt"), Schema.Literal("exa")]).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed("chatgpt" as const))), presentation: { kind: "simple-enum", values: ["chatgpt", "exa"], valueLabels: { chatgpt: "ChatGPT", exa: "Exa" }, valueFormat: "title-case" }, reset: "chatgpt" } as const satisfies PersistedSettingDefinition;
 const fontTipDismissed = { kind: "runtime-owned", ownership: "runtime-owned", id: "fontTipDismissed", path: ["font_tip_dismissed"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false)), Schema.annotate({ description: "Flywheel writes whether the font tip was dismissed. Users must not set this key." })), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
 const tabsHintDismissed = { kind: "runtime-owned", ownership: "runtime-owned", id: "tabsHintDismissed", path: ["tabs_hint_dismissed"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false)), Schema.annotate({ description: "Flywheel writes whether the tabs hint was dismissed. Users must not set this key." })), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
@@ -104,7 +110,10 @@ const proactiveCompactionThreshold = { kind: "root-scalar", ownership: "generate
 const notificationsDesktop = { kind: "nested-scalar", ownership: "generated-writer", id: "notificationsDesktop", path: ["notifications", "desktop"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true)), Schema.annotate({ description: "Notify on the desktop when a session asks a question or stops." })), presentation: { kind: "none" }, reset: true } as const satisfies PersistedSettingDefinition;
 const autoInstall = { kind: "nested-scalar", ownership: "generated-writer", id: "autoInstall", path: ["updates", "auto_install"], applications: [{ mode: "live", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true))), presentation: { kind: "custom-row" }, seed: true } as const satisfies PersistedSettingDefinition;
 
-const persistedSettingDefinitions = [theme, moduleSelection, enabledModuleSelection, disabledPromptSections, allowPersistentProcesses, shellWriteGuard, foregroundBashHoldSeconds, showThinking, showBuild, idleCompaction, writeSyntaxTheme, requireWorkflowConfirmation, diffColors, compatibleRendering, webSearchProvider, fontTipDismissed, tabsHintDismissed, acknowledgedReleaseVersion, proactiveCompactionThreshold, autoInstall, notificationsDesktop] as const satisfies readonly PersistedSettingDefinition[];
+// No default: absence means that no one chose, and a reset must not make or undo this choice.
+const projectData = { kind: "root-scalar", ownership: "generated-writer", id: "projectData", path: [PROJECT_DATA_KEY], applications: [{ mode: "next-use", path: [] }], protocolExposure: "ui-safe", machineOnly: true, schema: Schema.optionalKey(Schema.Literals(PROJECT_DATA_PLACES)), presentation: { kind: "custom-row" } } as const satisfies PersistedSettingDefinition;
+
+const persistedSettingDefinitions = [theme, moduleSelection, enabledModuleSelection, disabledPromptSections, allowPersistentProcesses, shellWriteGuard, foregroundBashHoldSeconds, showThinking, showBuild, idleCompaction, writeSyntaxTheme, requireWorkflowConfirmation, diffColors, compatibleRendering, sessionListPreview, sessionListSide, reduceMotion, webSearchProvider, fontTipDismissed, tabsHintDismissed, acknowledgedReleaseVersion, proactiveCompactionThreshold, autoInstall, notificationsDesktop, projectData] as const satisfies readonly PersistedSettingDefinition[];
 export const PERSISTED_SETTING_DEFINITIONS: readonly PersistedSettingDefinition[] = persistedSettingDefinitions;
 export type PersistedSettingId = (typeof persistedSettingDefinitions)[number]["id"];
 
@@ -132,7 +141,7 @@ export function persistedSettingDefinition(id: string): PersistedSettingDefiniti
 }
 
 /** The definitions a plain cycle row edits, keyed by id. */
-export const SIMPLE_SETTING_DEFINITIONS = { showThinking, showBuild, idleCompaction, shellWriteGuard, writeSyntaxTheme, diffColors, compatibleRendering, webSearchProvider } as const satisfies { readonly [K in PresentedSettingId]?: PersistedSettingDefinition & { readonly id: K; readonly presentation: { readonly kind: "simple-boolean" | "simple-enum" } } };
+export const SIMPLE_SETTING_DEFINITIONS = { showThinking, showBuild, idleCompaction, shellWriteGuard, writeSyntaxTheme, diffColors, compatibleRendering, sessionListPreview, sessionListSide, reduceMotion, webSearchProvider } as const satisfies { readonly [K in PresentedSettingId]?: PersistedSettingDefinition & { readonly id: K; readonly presentation: { readonly kind: "simple-boolean" | "simple-enum" } } };
 
 type DefinitionOwnedRootField = (typeof persistedSettingDefinitions)[number]["path"][0] extends infer AuthoredRoot
   ? AuthoredRoot extends "disabled_modules" | "enabled_modules" ? "modules" : AuthoredRoot
@@ -141,6 +150,7 @@ type DefinitionOwnedRootFields = { readonly [K in DefinitionOwnedRootField]: Set
 
 const autoInstallPath = ["updates", "auto_install"] as const satisfies typeof autoInstall.path;
 const notificationsDesktopPath = ["notifications", "desktop"] as const satisfies typeof notificationsDesktop.path;
+const projectDataPath = [PROJECT_DATA_KEY] as const satisfies typeof projectData.path;
 const webSearchProviderPath = ["web_search", "provider"] as const satisfies typeof webSearchProvider.path;
 
 export const DEFINITION_OWNED_SCHEMA_FIELDS = {
@@ -157,10 +167,14 @@ export const DEFINITION_OWNED_SCHEMA_FIELDS = {
   require_workflow_confirmation: requireWorkflowConfirmation.schema,
   diff_colors: diffColors.schema,
   compatible_rendering: compatibleRendering.schema,
+  session_list_preview: sessionListPreview.schema,
+  session_list_side: sessionListSide.schema,
+  reduce_motion: reduceMotion.schema,
   font_tip_dismissed: fontTipDismissed.schema,
   tabs_hint_dismissed: tabsHintDismissed.schema,
   acknowledged_release_version: acknowledgedReleaseVersion.schema,
   proactive_compaction_threshold: proactiveCompactionThreshold.schema,
+  [projectDataPath[0]]: projectData.schema,
   [autoInstallPath[0]]: Schema.Struct({ [autoInstallPath[1]]: autoInstall.schema }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ [autoInstallPath[1]]: true }))),
   [webSearchProviderPath[0]]: Schema.Struct({ [webSearchProviderPath[1]]: webSearchProvider.schema }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ [webSearchProviderPath[1]]: "chatgpt" as const }))),
   [notificationsDesktopPath[0]]: Schema.Struct({ [notificationsDesktopPath[1]]: notificationsDesktop.schema }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ [notificationsDesktopPath[1]]: true }))),
@@ -171,8 +185,9 @@ const PROFILE_BOOLEAN_SETTING_DEFINITIONS = {
   gitAiAttribution: { key: "git_ai_attribution", defaultValue: false },
   allowTrainingRoutes: { key: "allow_training_routes", defaultValue: false },
 } as const;
-/** The settings of one project (ARCH-RUNTIME-086), stored in the account
- *  config under `projects.<canonical project root>`. A project that states no
+/** The settings of one project (ARCH-RUNTIME-086), stored in the project's own
+ *  settings file or, without one, in the account config under
+ *  `projects.<canonical project root>`. A project that states no
  *  value has the default; no account-wide value sits under it. `row` is the
  *  setting whose row edits this one, and so shows its problems. */
 const PROJECT_SETTING_DEFINITIONS = {
@@ -289,6 +304,9 @@ export const MODAL_SETTINGS_DEFAULTS = {
   writeSyntaxTheme: writeSyntaxTheme.reset,
   diffColors: diffColors.reset,
   compatibleRendering: compatibleRendering.reset,
+  sessionListPreview: sessionListPreview.reset,
+  sessionListSide: sessionListSide.reset,
+  reduceMotion: reduceMotion.reset,
   webSearchProvider: webSearchProvider.reset,
   proactiveCompactionThreshold: proactiveCompactionThreshold.reset,
 } as const;

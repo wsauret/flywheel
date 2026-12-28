@@ -11,6 +11,7 @@ import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runti
 import type { AgentLoopOptions } from "../../../../../src/orchestration/agent-runtime/agent-loop-types.js";
 import { createAskUserTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/ask-user.js";
 import { messageSessionToolDefinition } from "../../../../../src/orchestration/agent-runtime/tools/sessions/message-session.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 const filtered = { events: [{ kind: "done" as const, stopReason: "content_filter" as const }] };
 
@@ -30,7 +31,7 @@ describe("agent loop content_filter recovery", () => {
       instruction: "work",
       humanFacing: true,
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "content-filter", promptCacheKey: "content-filter", artifactScopeId: "content-filter", retrievalSessionId: "content-filter",
       onEvent: () => {},
       onUserMessage: (content) => { userMessages.push(content); },
@@ -63,7 +64,7 @@ describe("agent loop content_filter recovery", () => {
       tools: new RequestToolMap(),
       systemPrompt: stableSystemPrompt("test"),
       instruction: "work",
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "content-filter", promptCacheKey: "content-filter", artifactScopeId: "content-filter", retrievalSessionId: "content-filter",
       onEvent: () => {},
       persistence: { history: { append: (message) => { saved.push(message); } } },
@@ -106,7 +107,7 @@ describe("agent loop content_filter recovery", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "work",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "content-filter", promptCacheKey: "content-filter", artifactScopeId: "content-filter", retrievalSessionId: "content-filter",
       onEvent: () => {},
       onSystemMessage: (message) => { systemMessages.push(message); },
@@ -136,7 +137,7 @@ describe("agent loop content_filter recovery", () => {
         ["message_session", { ...messageSessionToolDefinition(false, () => true), execute: async () => ({ content: "", outcome: "ok" }) }],
       ]),
       systemPrompt: stableSystemPrompt("test"), instruction: "work",
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "content-filter", promptCacheKey: "content-filter", artifactScopeId: "content-filter", retrievalSessionId: "content-filter",
       handoff: { onContent: (content) => { handoffs.push(content); } },
       persistence: { history: { append: () => {} } }, seed: { kind: "fresh" }, onEvent: () => {},

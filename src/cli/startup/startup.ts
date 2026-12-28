@@ -2,9 +2,13 @@ import { importComposing } from "../composition/module-registries.js"
 import { existsSync, mkdirSync } from "node:fs"
 import { isatty } from "node:tty"
 
-import { AccountHomeRefusal, type AccountDirectories, type StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
+import { AccountHomeRefusal, type SelectedProject } from "../../infra/projects/startup-selection.js"
+import { accountProjectDirectories, type AccountDirectories, type StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
+import { projectDirectories } from "../../infra/projects/project-place.js"
+import { openProject, type ProjectLookup, type RecordedProject } from "../../infra/projects/project-records.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
-import type { LaunchState } from "../../infra/update/distribution/launch-state.js"
+import type { LaunchFront, LaunchState } from "../../infra/update/distribution/launch-state.js"
+import type { LogHome } from "../../infra/diagnostics/debug-log.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { accountEventStoreDbFile, accountServeErrorLogPath, remoteProjectStateRoot, terminalDeviceStoreFile } from "../../infra/platform/files/paths.js"
 import type { OpenLogSink } from "../../infra/diagnostics/log-file.js"
@@ -24,7 +28,8 @@ import type { RootCliAction } from "../root-args.js"
 import type { AccountRuntimeAttach, AccountRuntimeAttachOptions } from "../account-service/runtime-attach.js"
 import type { RuntimeIdentity } from "../account-service/runtime-identity-record.js"
 import { keepServiceErrorLogBounded } from "../account-service/service-error-log.js"
-import { selectRunDirectories, shouldSelectStartupInteractively, type AnotherMachine } from "./startup-directories.js"
+import { ProjectDataRefusal } from "./named-project-data.js"
+import { selectRunProject, shouldSelectStartupInteractively, type AnotherMachine } from "./startup-directories.js"
 import { subcommandDispatch, type SubcommandDispatch } from "../subcommands.js"
 import { createTerminalHandoff, LAUNCH_STATE_ENV, type TerminalHandoff, type TerminalHandoffSeams, type TerminalSuccessor } from "../account-service/terminal-handoff.js"
 
@@ -39,6 +44,8 @@ export interface CliStartup {
   /** The jsonl observer of a headless run; one instance for the whole run. */
   readonly output: HeadlessOutputObserver | undefined
   readonly withdrawLiveBuild: () => void
+  /** The project that this run's terminal opens first; present with `attach`. */
+  readonly project: RecordedProject | undefined
   /** Present exactly when this run owns the terminal; its service is already starting. */
   readonly attach: AccountRuntimeAttach | undefined
   /** The first attach of `attach`, which resolves with the identity record
@@ -63,7 +70,7 @@ export interface CliStartup {
 export interface StartupBoundaries {
   /** The process environment, which carries a predecessor terminal's place. */
   readonly env: { [name: string]: string | undefined }
-  readonly selectDirectories: (action: RunCliAction) => Promise<StartupDirectories | AnotherMachine>
+  readonly selectProject: (action: RunCliAction) => Promise<SelectedProject | AnotherMachine>
   /** Asks for a project on a paired machine through the module that owns
    *  remote access. */
   readonly chooseRemote: (request: Omit<TerminalRemoteRequest, "prompt" | "print">) => Promise<TerminalRemoteChoice>
@@ -71,10 +78,13 @@ export interface StartupBoundaries {
    *  terminal becomes to run it, or why it cannot. */
   readonly installRelease: (account: AccountDirectories, version: string) => Promise<TerminalSuccessor | string>
   readonly registerLiveBuild: (userDataRoot: string) => () => void
-  readonly initLog: (options: { readonly dir: string; readonly print: boolean; readonly openSink?: OpenLogSink }) => Promise<void>
+  readonly initLog: (options: LogHome & { readonly print: boolean; readonly openSink?: OpenLogSink }) => Promise<void>
   /** Contains a floating abort on the account service's thread, and sends
    *  every other uncaught failure through the entry's fatal path. */
   readonly installCrashPolicy: () => void
+  /** Which project the folder that the terminal opens is, with its entry.
+   *  Takes the records that the selection read. */
+  readonly openProject: (userDataRoot: string, projectRoot: string, projects: ProjectLookup) => RecordedProject
   readonly createAttach: (options: AccountRuntimeAttachOptions) => Promise<AccountRuntimeAttach>
   /** Keeps the file that launchd appends this start's standard error to
    *  within its bound, before the start can write to it. */
@@ -114,7 +124,7 @@ async function livePairedMachines(userDataRoot: string): Promise<number> {
 async function liveLastUsedProject(account: AccountDirectories): Promise<string | undefined> {
   if (!existsSync(accountEventStoreDbFile(account.userDataRoot))) return undefined
   try {
-    return (await import("../../orchestration/app-service/account/known-projects.js")).knownProjects(account)[0]?.root
+    return (await import("../../orchestration/app-service/account/known/known-projects.js")).knownProjects(account)[0]?.root
   } catch (error) {
     process.stderr.write(`Flywheel could not read which projects you used on this machine: ${errorMessage(error)}\n`)
     return undefined
@@ -127,7 +137,7 @@ const liveBoundaries: StartupBoundaries = {
   // `process.stdout` would create Bun's stdout stream, and once that stream
   // exists Bun's console.log drops the bytes a slow pipe has not taken yet,
   // so a command's piped output would end at the pipe's 64 KiB.
-  selectDirectories: (action) => selectRunDirectories(action, {
+  selectProject: (action) => selectRunProject(action, {
     env: process.env,
     cwd: process.cwd(),
     interactive: shouldSelectStartupInteractively(action.args, isatty(0), isatty(1)),
@@ -149,9 +159,17 @@ const liveBoundaries: StartupBoundaries = {
   registerLiveBuild,
   initLog: (options) => Log.init(options),
   installCrashPolicy: installAccountCrashPolicy,
+  openProject,
   createAttach: async (options) => (await import("../account-service/runtime-attach.js")).createAccountRuntimeAttach(options),
   boundServiceErrorLog: (userDataRoot) => keepServiceErrorLogBounded(accountServeErrorLogPath(userDataRoot), 2),
   admitServiceStart: async (userDataRoot) => (await importComposing(() => import("../../orchestration/update/service-start.js"))).admitServiceStart({ userDataRoot, nowMs: Date.now() }),
+}
+
+/** The directories of a run once its project is open: the project's entry says
+ *  where its data is, also for a project that is new, and the run keeps the
+ *  execution directory that it selected. */
+export function openedDirectories(selected: StartupDirectories, project: RecordedProject): StartupDirectories {
+  return { ...projectDirectories(selected, project), executionCwd: selected.executionCwd }
 }
 
 /** Settles the run's directories and, for the terminal run mode, starts the
@@ -173,21 +191,21 @@ export async function prepareCliStartup(rootAction: Exclude<RootCliAction, { kin
     process.exit(1)
   }
 
-  let selected: StartupDirectories | AnotherMachine
+  let selected: SelectedProject | AnotherMachine
   try {
-    selected = await boundaries.selectDirectories(rootAction)
+    selected = await boundaries.selectProject(rootAction)
   } catch (err) {
     if (err instanceof PromptCancelled) {
       sayWhyStartupEnds("Project selection cancelled. Run flywheel again to choose a project root.")
       process.exit(promptCancelledExitCode(err))
     }
-    const message = err instanceof AccountHomeRefusal ? err.message : `Invalid project directory: ${errorMessage(err)}`
+    const message = err instanceof AccountHomeRefusal || err instanceof ProjectDataRefusal ? err.message : `Invalid project directory: ${errorMessage(err)}`
     sayWhyStartupEnds(message)
     if (output) await publishFailedHeadlessTerminal(output, process.cwd(), "project_error")
     process.exit(1)
   }
   if ("kind" in selected) return await prepareRemoteStartup(rootAction, selected.account, boundaries, preparationStarted)
-  const directories = selected
+  let { directories } = selected
   const directoriesSelected = performance.now()
   startupTrace("startup directories selected")
 
@@ -219,7 +237,7 @@ export async function prepareCliStartup(rootAction: Exclude<RootCliAction, { kin
     // the build `current` now names.
     const { SERVE_EXIT, startsService } = await import("../account-service/serve-contract.js")
     const serves = startsService(rootAction.args.slice(1))
-    await boundaries.initLog({ dir: directories.accountHome, print: false, openSink: serves ? startLogWriter : undefined })
+    await boundaries.initLog({ userDataRoot: directories.userDataRoot, print: false, openSink: serves ? startLogWriter : undefined })
     if (serves) {
       boundaries.installCrashPolicy()
       boundaries.boundServiceErrorLog(directories.userDataRoot)
@@ -231,19 +249,24 @@ export async function prepareCliStartup(rootAction: Exclude<RootCliAction, { kin
     }
   }
   const runsTerminal = subcommand === undefined && !hasHeadlessFlag(rootAction.args) && !needsHeadlessUsage(rootAction.args)
+  let project: RecordedProject | undefined
   let attach: AccountRuntimeAttach | undefined
   let attached: Promise<RuntimeIdentity | undefined> | undefined
   let handoff: TerminalHandoff | undefined
   let launchState: LaunchState | undefined
   let timeline: ReturnType<typeof createStartupTimeline> | undefined
   if (runsTerminal) {
+    // Only the entry of a project says where its data is, so a log that opened
+    // first would make a folder in a new project whose data is elsewhere.
+    project = boundaries.openProject(directories.userDataRoot, directories.projectRoot, selected.projects)
+    directories = openedDirectories(directories, project)
     // The terminal's runtime is a separate process (ARCH-RUNTIME-005), and its boot is
-    // the long pole of chat readiness. The log opens first, so no raw
+    // the long pole of chat readiness. The log opens before it, so no raw
     // diagnostic line the start writes reaches the terminal the interface
     // is about to own.
     const printLogs = rootAction.args.includes("--print-logs")
     const logStarted = performance.now()
-    await boundaries.initLog({ dir: directories.projectRoot, print: printLogs })
+    await boundaries.initLog({ stateDir: directories.stateDir, print: printLogs })
     const logOpened = performance.now()
     timeline = createStartupTimeline({
       owner: "client",
@@ -259,11 +282,11 @@ export async function prepareCliStartup(rootAction: Exclude<RootCliAction, { kin
     const handedPath = boundaries.env[LAUNCH_STATE_ENV]
     if (handedPath !== undefined) {
       Reflect.deleteProperty(boundaries.env, LAUNCH_STATE_ENV)
-      launchState = await takeHandedPlace(handedPath, directories.projectRoot)
+      launchState = await takeHandedPlace(handedPath, project)
     }
     // The one thing this image owns before command composition is its
     // live-build record; the launcher and the log join it in main.
-    handoff = createTerminalHandoff({ lane: serveLaneFor(process.execPath), userDataRoot: directories.userDataRoot, projectRoot: directories.projectRoot, sessionId: rootAction.sessionId, allowPersistentProcesses, printLogs, incoming: launchState }, boundaries.handoffSeams)
+    handoff = createTerminalHandoff({ lane: serveLaneFor(process.execPath), userDataRoot: directories.userDataRoot, project, sessionId: rootAction.sessionId, allowPersistentProcesses, printLogs, incoming: launchState }, boundaries.handoffSeams)
     handoff.release(withdrawLiveBuild)
     const endAttach = timeline.begin("terminal.attach")
     try {
@@ -282,7 +305,7 @@ export async function prepareCliStartup(rootAction: Exclude<RootCliAction, { kin
     attached.then(() => endServiceReady(), () => endServiceReady("failed"))
   }
 
-  return { action: rootAction, directories, subcommand, allowPersistentProcesses, output, withdrawLiveBuild, attach, attached, handoff, launchState, timeline }
+  return { action: rootAction, directories, subcommand, allowPersistentProcesses, output, withdrawLiveBuild, project, attach, attached, handoff, launchState, timeline }
 }
 
 /** The terminal run mode for a project on a remote machine (PI-REMOTE-016).
@@ -323,7 +346,7 @@ async function prepareRemoteStartup(action: RunCliAction, account: AccountDirect
       sayWhyStartupEnds(successor)
       process.exit(1)
     }
-    const handoff = createTerminalHandoff({ lane, userDataRoot: account.userDataRoot, projectRoot: account.userDataRoot, remote: choice.handoff, sessionId: action.sessionId, allowPersistentProcesses, printLogs, incoming: undefined }, boundaries.handoffSeams)
+    const handoff = createTerminalHandoff({ lane, userDataRoot: account.userDataRoot, project: { id: account.userDataRoot, root: account.userDataRoot }, remote: choice.handoff, sessionId: action.sessionId, allowPersistentProcesses, printLogs, incoming: undefined }, boundaries.handoffSeams)
     handoff.release(withdrawLiveBuild)
     return await handoff.follow(successor)
   }
@@ -342,10 +365,12 @@ async function prepareRelayTerminal(action: RunCliAction, account: AccountDirect
   const { preparationStarted, lane, allowPersistentProcesses, printLogs, withdrawLiveBuild } = run
   const stateRoot = remoteProjectStateRoot(account.userDataRoot, remote.runtimeId, remote.placementId)
   mkdirSync(stateRoot, { recursive: true, mode: 0o700 })
-  const directories: StartupDirectories = { ...account, projectRoot: stateRoot, executionCwd: stateRoot }
+  // No entry of this machine names a project on another one (ARCH-DIRECTORIES-010).
+  const project: LaunchFront = { id: stateRoot, root: stateRoot }
+  const directories: StartupDirectories = accountProjectDirectories(account, stateRoot)
   const directoriesSelected = performance.now()
   const logStarted = performance.now()
-  await boundaries.initLog({ dir: stateRoot, print: printLogs })
+  await boundaries.initLog({ stateDir: directories.stateDir, print: printLogs })
   const logOpened = performance.now()
   const timeline = createStartupTimeline({
     owner: "client",
@@ -360,18 +385,18 @@ async function prepareRelayTerminal(action: RunCliAction, account: AccountDirect
   let launchState: LaunchState | undefined
   if (handedPath !== undefined) {
     Reflect.deleteProperty(boundaries.env, LAUNCH_STATE_ENV)
-    launchState = await takeHandedPlace(handedPath, stateRoot)
+    launchState = await takeHandedPlace(handedPath, project)
   }
-  const handoff = createTerminalHandoff({ lane, userDataRoot: account.userDataRoot, projectRoot: stateRoot, remote: remote.handoff, sessionId: action.sessionId, allowPersistentProcesses, printLogs, incoming: launchState }, boundaries.handoffSeams)
+  const handoff = createTerminalHandoff({ lane, userDataRoot: account.userDataRoot, project, remote: remote.handoff, sessionId: action.sessionId, allowPersistentProcesses, printLogs, incoming: launchState }, boundaries.handoffSeams)
   handoff.release(withdrawLiveBuild)
-  return { action, directories, subcommand: undefined, allowPersistentProcesses, output: undefined, withdrawLiveBuild, attach: undefined, attached: undefined, handoff, launchState, timeline, remote }
+  return { action, directories, subcommand: undefined, allowPersistentProcesses, output: undefined, withdrawLiveBuild, project: undefined, attach: undefined, attached: undefined, handoff, launchState, timeline, remote }
 }
 
 /** Reads the place a predecessor terminal handed over. A place this build
  *  cannot read is a plain start with the reason in the log, never a failure. */
-async function takeHandedPlace(path: string, projectRoot: string): Promise<LaunchState | undefined> {
+async function takeHandedPlace(path: string, opens: LaunchFront): Promise<LaunchState | undefined> {
   const { takeLaunchState } = await import("../../infra/update/distribution/launch-state.js")
-  const taken = takeLaunchState(path, projectRoot)
+  const taken = takeLaunchState(path, opens)
   if (taken.kind === "restore") return taken.state
   Log.Default.warn("the previous terminal's place was not restored", { reason: taken.reason })
   return undefined

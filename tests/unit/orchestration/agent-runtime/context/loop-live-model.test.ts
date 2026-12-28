@@ -9,6 +9,7 @@ import { DEFAULT_MODEL_INTERACTION_PROFILE } from "../../../../../src/orchestrat
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { withSessionNotes } from "./_loop-fixtures.js";
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 describe("agent loop live model reassignment", () => {
   test.each([false, true])("uses the next request's model and effort without ending the loop (smaller window: %s)", async (smaller) => {
@@ -68,7 +69,7 @@ describe("agent loop live model reassignment", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "work",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "live-model", promptCacheKey: "live-model", artifactScopeId: "live-model", retrievalSessionId: "live-model",
       onEvent: (event) => { if (event.kind === "compaction_done" && event.success) resets++; },
       persistence: { history: { append: () => {} } },

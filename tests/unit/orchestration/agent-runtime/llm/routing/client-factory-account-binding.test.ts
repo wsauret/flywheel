@@ -6,7 +6,7 @@ import type { AuthStore, OAuthCredential } from "../../../../../../src/infra/pro
 import { captureProviderConnection, captureSubscriptionCredentials, type AuthContext } from "../../../../../../src/infra/providers/auth/auth-context.js";
 import { storedTokensToCredential } from "../../../../../../src/infra/providers/auth/openai/openai-auth-types.js";
 import { authDir, modelsSnapshotFile } from "../../../../../../src/infra/platform/files/paths.js";
-import { temporaryDirectories, testDirectories } from "../../../../../helpers/directories.js";
+import { temporaryDirectories, testDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { fakeModelsClient, modelInfo } from "../../../../../helpers/model-tier-fixtures.js";
 import { clearSharedModelListingClients, getSharedModelListingClient, getSharedModelsClient } from "../../../../../../src/orchestration/config/models/llm-clients.js";
 import { createAdmittedClient, createClient, type AccessProviderBuild } from "../../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
@@ -50,7 +50,7 @@ function liveOffering(candidate: AccessProviderCandidate, model: string) {
 function liveClientOptions() {
   return {
     notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), authDir: CREDENTIALS, profileId: "default", allowTrainingRoutes: true,
-    requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }), projectRoot: testDirectories(process.cwd()).projectRoot,
+    requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }), ...projectFolders(testDirectories(process.cwd()).projectRoot),
   };
 }
 
@@ -238,7 +238,7 @@ describe("provider credential binding", () => {
       const plan = providers.selection.plan("gpt-5.5", connection, eligibility);
       const client = await createAdmittedClient(plan, fakeModelsClient, connection, {
         notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(),
-        providers, eligibility, projectRoot: directory, allowTrainingRoutes: false,
+        providers, eligibility, ...projectFolders(directory), allowTrainingRoutes: false,
         requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }),
       });
       try {
@@ -306,7 +306,7 @@ describe("provider credential binding", () => {
           disabled = new Set(["openai_api"]);
           return Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined });
         },
-        projectRoot: directories.projectRoot,
+        ...projectFolders(directories.projectRoot),
         providers: accessProviderRegistry(composition),
         getProviderModelEligibility: () => {
           eligibilityReads += 1;
@@ -437,7 +437,7 @@ describe("provider credential binding", () => {
     const client = await createAdmittedClient(plan, fakeModelsClient, connection, {
       notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(),
       providers,
-      projectRoot: directories.projectRoot,
+      ...projectFolders(directories.projectRoot),
       requestAdmission: async () => {
         admissions += 1;
         return Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined });

@@ -3,21 +3,26 @@ import { Option, Schema } from "effect"
 
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import type { ContainedDirectory } from "../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
-import { openContainedDirectory, openExistingContainedDirectory } from "../../../infra/platform/files/descriptor-directory.js"
-import { FLYWHEEL_DIR_NAME } from "../../../infra/platform/files/directory-authorities.js"
+import type { ProjectFolders } from "../../../infra/platform/files/directory-authorities.js"
+import { openExistingStateDirectory, openStateDirectory, type ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { registerSharedHolderIn, releaseSharedHolderIn, sharedHoldersIn, type SharedHold } from "../../../infra/process/locks/lock-steps.js"
 import { withLockIn } from "../../../infra/process/locks/ownership-file-lock.js"
-import { refuseOwnersOnOtherSystems } from "../../workspace-state/project-state-lease.js"
+import { holderOnAnotherSystem, type ProjectHolder } from "../../../protocol/runtime/project-holder.js"
+import { refusalFromAnotherSystem, refuseOwnersOnOtherSystems } from "../../workspace-state/project-state-lease.js"
 import { ACCOUNT_DRAIN_HARD_EXIT_MS } from "./runtime-shutdown.js"
 
 const log = Log.create({ service: "project-serving-lane" })
 
 const otherLane = (lane: ServeLane): ServeLane => lane === "installed" ? "dev" : "installed"
 
+/** What a service leaves in a project that it has open. */
+export const OPEN_MARKER = "project-serving.open"
+
 const servingGate = (lane: ServeLane): string => `project-serving.${lane}.lock`
 const executionGate = "project-execution.lock"
 const headlessGate = "project-execution.headless.lock"
+const HOLDER_GATES: readonly (readonly [ProjectHolder, string])[] = [["installed", servingGate("installed")], ["dev", servingGate("dev")], ["headless", headlessGate]]
 
 /** What a service leaves in a project from its claim until it closes the
  *  project with nothing left to do, so it outlives a crash of that service. */
@@ -27,7 +32,6 @@ interface OpenMarker {
   readonly awakeForPhone?: true
 }
 
-const OPEN_MARKER = "project-serving.open"
 const MARKER_LIMIT = 1_024
 
 const decodeMarker = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
@@ -38,12 +42,13 @@ const decodeMarker = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Str
 const SAME_LANE_POLL_MS = 50
 const LEFT_OPEN_POLL_MS = 250
 
-function openFlywheelDirectory(projectRoot: string): ContainedDirectory {
-  // The base must exist before a contained operation can open it; a project
+function openFlywheelDirectory({ projectRoot, stateDir }: ProjectFolders): ContainedDirectory {
+  // The folder that holds the data folder must exist before a contained
+  // operation can open it; a project
   // opened for the first time keeps the user's own mode on its root, and
   // everything Flywheel owns below it is private.
   fs.mkdirSync(projectRoot, { recursive: true })
-  return openContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME], { privateDirectories: true })
+  return openStateDirectory(stateDir, ".", { privateDirectories: true })
 }
 
 /** The live processes of `lane` that serve the project now, its executor
@@ -51,29 +56,61 @@ function openFlywheelDirectory(projectRoot: string): ContainedDirectory {
  *  project whose directory or state directory is absent has no server, and the
  *  read creates neither, so asking about a project the person deleted never
  *  brings it back. */
-export function projectServingPids(projectRoot: string, lane: ServeLane): readonly number[] {
-  return readFlywheelDirectory(projectRoot, (flywheel) => sharedHoldersIn(flywheel, servingGate(lane)).pids) ?? []
+export function projectServingPids(stateDir: ProjectStateDir, lane: ServeLane): readonly number[] {
+  return readFlywheelDirectory(stateDir, (flywheel) => sharedHoldersIn(flywheel, servingGate(lane), "inspect").pids) ?? []
+}
+
+/** Which other process has the project open now: the service of a lane, a
+ *  headless run, or a process on another system, and never this process. A
+ *  holder whose record cannot be read counts, because it is not proven gone,
+ *  as it does for a claim. A read only, like `projectServingPids`. */
+export function projectHolder(stateDir: ProjectStateDir): ProjectHolder | undefined {
+  return readFlywheelDirectory(stateDir, (flywheel) => {
+    const here = HOLDER_GATES.find(([, gate]) => {
+      const { pids, unreadable, otherNamespacePids = [] } = sharedHoldersIn(flywheel, gate, "inspect")
+      return unreadable > 0 || otherNamespacePids.length > 0 || pids.some((pid) => pid !== process.pid)
+    })
+    if (here !== undefined) return here[0]
+    const elsewhere = refusalFromAnotherSystem(flywheel)
+    return elsewhere && holderOnAnotherSystem(elsewhere)
+  })
+}
+
+/** Runs the synchronous `work` while no process can claim the project whose
+ *  data folder is held, and tells it whether one has it claimed now. A process
+ *  that does the same meanwhile makes this one wait, for at most `waitMs`. */
+export function withProjectClaims<T>(flywheel: ContainedDirectory, waitMs: number, work: (claimed: boolean) => T): Promise<T> {
+  return withLockIn(flywheel, executionGate, () => work(HOLDER_GATES.some(([, gate]) => {
+    const { pids, unreadable, otherNamespacePids = [] } = sharedHoldersIn(flywheel, gate)
+    return pids.length + unreadable + otherNamespacePids.length > 0
+  })), undefined, { waitMs })
+}
+
+/** An open that another live process refused by holding the project. The
+ *  failure lasts only as long as that process holds it. */
+export class ProjectHeldError extends Error {
+  override readonly name = "ProjectHeldError"
 }
 
 /** The marker that an earlier service of `lane` left in the project, because
  *  it crashed there or closed it with work to continue or a surface to serve
  *  again, or nothing. Waits while such a service still closes the project. */
-export async function leftOpen(projectRoot: string, lane: ServeLane, signal: AbortSignal): Promise<Pick<OpenMarker, "awakeForPhone"> | undefined> {
+export async function leftOpen(stateDir: ProjectStateDir, lane: ServeLane, signal: AbortSignal): Promise<Pick<OpenMarker, "awakeForPhone"> | undefined> {
   for (;;) {
-    const marker = readFlywheelDirectory(projectRoot, (flywheel) => {
+    const marker = readFlywheelDirectory(stateDir, (flywheel) => {
       const contents = flywheel.readFile(OPEN_MARKER, MARKER_LIMIT)?.toString("utf-8")
       return contents === undefined ? undefined : Option.getOrUndefined(decodeMarker(contents))
     })
     if (signal.aborted || marker?.lane !== lane) return undefined
-    const pids = projectServingPids(projectRoot, lane)
+    const pids = projectServingPids(stateDir, lane)
     // The account can join its own opener without waiting on that opener's executor.
     if (pids.length === 0 || pids.includes(process.pid)) return marker
     await new Promise<void>((resolve) => { setTimeout(resolve, LEFT_OPEN_POLL_MS) })
   }
 }
 
-function readFlywheelDirectory<T>(projectRoot: string, read: (flywheel: ContainedDirectory) => T): T | undefined {
-  const flywheel = openExistingContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME])
+function readFlywheelDirectory<T>(stateDir: ProjectStateDir, read: (flywheel: ContainedDirectory) => T): T | undefined {
+  const flywheel = openExistingStateDirectory(stateDir)
   if (flywheel === undefined) return undefined
   try {
     return read(flywheel)
@@ -90,8 +127,8 @@ function writeMarker(flywheel: ContainedDirectory, contents: string): void {
 /** Converts a released account handoff to the same marker that an open
  *  leaves. A newer marker wins, and a missing project stays missing.
  *  Compatibility: last written by v0.1.7. */
-export async function restoreReleasedProjectMarker(projectRoot: string, lane: ServeLane, open: Pick<OpenMarker, "awakeForPhone">): Promise<void> {
-  const flywheel = openExistingContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME])
+export async function restoreReleasedProjectMarker(stateDir: ProjectStateDir, lane: ServeLane, open: Pick<OpenMarker, "awakeForPhone">): Promise<void> {
+  const flywheel = openExistingStateDirectory(stateDir)
   if (flywheel === undefined) return
   try {
     await withLockIn(flywheel, executionGate, () => {
@@ -110,12 +147,12 @@ function refuseExecutionHolder(flywheel: ContainedDirectory, projectRoot: string
     ...(pids.length > 0 ? [`pid ${pids.join(", ")}`] : []),
     ...(unreadable > 0 ? [`${unreadable} ${unreadable === 1 ? "holder" : "holders"} whose record cannot be read`] : []),
   ]
-  throw new Error(`${projectRoot} is open in ${owner} (${holders.join("; ")}); close it there or open it from that lane`)
+  throw new ProjectHeldError(`${projectRoot} is open in ${owner} (${holders.join("; ")}); close it there or open it from that lane`)
 }
 
 /** Owns the claim's directory until release, including failed acquisition. */
-async function claimProjectExecution(projectRoot: string, acquire: (flywheel: ContainedDirectory, register: (gate: string) => void) => Promise<void>, beforeRelease: (flywheel: ContainedDirectory) => void = () => {}): Promise<() => void> {
-  const flywheel = openFlywheelDirectory(projectRoot)
+async function claimProjectExecution(project: ProjectFolders, acquire: (flywheel: ContainedDirectory, register: (gate: string) => void) => Promise<void>, beforeRelease: (flywheel: ContainedDirectory) => void = () => {}): Promise<() => void> {
+  const flywheel = openFlywheelDirectory(project)
   let hold: SharedHold | undefined
   try {
     await acquire(flywheel, (gate) => { hold = registerSharedHolderIn(flywheel, gate) })
@@ -151,9 +188,10 @@ async function claimProjectExecution(projectRoot: string, acquire: (flywheel: Co
  * hosts, and first of all a project that another system may have open. The
  * marker of a service stays, because the next service continues what that one
  * left. The caller releases only after runtime settlement. */
-export async function claimHeadlessProjectExecution(projectRoot: string): Promise<() => void> {
-  refuseOwnersOnOtherSystems(projectRoot)
-  return claimProjectExecution(projectRoot, async (flywheel, register) => {
+export async function claimHeadlessProjectExecution(project: ProjectFolders): Promise<() => void> {
+  const { projectRoot, stateDir } = project
+  refuseOwnersOnOtherSystems(stateDir)
+  return claimProjectExecution(project, async (flywheel, register) => {
     await withLockIn(flywheel, executionGate, () => {
       refuseExecutionHolder(flywheel, projectRoot, headlessGate, "headless execution")
       for (const lane of ["dev", "installed"] as const) {
@@ -197,13 +235,14 @@ export interface ProjectServingClaim {
  *  pid that another process now holds, blocks nothing. Headless execution
  *  always refuses the claim. Checks and registration share a short mutex with
  *  headless claimers; predecessor waits never hold that mutex. */
-export async function claimProjectServing(projectRoot: string, lane: ServeLane, waitMs = ACCOUNT_DRAIN_HARD_EXIT_MS): Promise<ProjectServingClaim> {
-  refuseOwnersOnOtherSystems(projectRoot)
+export async function claimProjectServing(project: ProjectFolders, lane: ServeLane, waitMs = ACCOUNT_DRAIN_HARD_EXIT_MS): Promise<ProjectServingClaim> {
+  const { projectRoot, stateDir } = project
+  refuseOwnersOnOtherSystems(stateDir)
   let previous: string | undefined
   let awakeForPhone: true | undefined
   let during: string
   let leaves: string | undefined
-  const release = await claimProjectExecution(projectRoot, async (flywheel, register) => {
+  const release = await claimProjectExecution(project, async (flywheel, register) => {
     const other = otherLane(lane)
     const deadline = Date.now() + waitMs
     const claimIfReady = (): boolean => {
@@ -214,7 +253,7 @@ export async function claimProjectServing(projectRoot: string, lane: ServeLane, 
       const predecessors = [...pids.filter((pid) => pid !== process.pid), ...otherNamespacePids]
       if (predecessors.length > 0 || unreadable > 0) {
         if (Date.now() < deadline) return false
-        throw new Error(`The previous Flywheel service has not released ${projectRoot} (${predecessors.length > 0 ? `pid ${predecessors.join(", ")}` : "its record cannot be read"})`)
+        throw new ProjectHeldError(`The previous Flywheel service has not released ${projectRoot} (${predecessors.length > 0 ? `pid ${predecessors.join(", ")}` : "its record cannot be read"})`)
       }
       previous = flywheel.readFile(OPEN_MARKER, MARKER_LIMIT)?.toString("utf-8")
       const prior = previous === undefined ? undefined : Option.getOrUndefined(decodeMarker(previous))
@@ -248,8 +287,8 @@ export async function claimProjectServing(projectRoot: string, lane: ServeLane, 
  *  or its exit, so no later service claims the project while it still runs.
  *  Refuses when another service holds the project already, because the
  *  account of this executor is then gone. */
-export function registerProjectExecutor(projectRoot: string, lane: ServeLane, accountPid: number): Promise<() => void> {
-  return claimProjectExecution(projectRoot, async (flywheel, register) => {
+export function registerProjectExecutor(project: ProjectFolders, lane: ServeLane, accountPid: number): Promise<() => void> {
+  return claimProjectExecution(project, async (flywheel, register) => {
     await withLockIn(flywheel, executionGate, () => {
       const { pids, otherNamespacePids = [] } = sharedHoldersIn(flywheel, servingGate(lane))
       if (otherNamespacePids.length > 0 || (pids.length > 0 && !pids.includes(accountPid))) throw new Error("another Flywheel service holds the project")

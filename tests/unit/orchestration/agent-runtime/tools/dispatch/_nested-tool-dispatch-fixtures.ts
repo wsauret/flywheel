@@ -4,6 +4,7 @@ import { createSessionFactWriter, type SessionFactWriter } from "../../../../../
 import { storedFact, type EventStoreAppend } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js";
 import { discardingSessionFactWriter, refusingEventWriter } from "../../../../../helpers/event-writer-doubles.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 const FIXTURE_SECRET = ["Bearer", "fixturevalue123"].join(" ");
 
@@ -11,7 +12,7 @@ const FIXTURE_SECRET = ["Bearer", "fixturevalue123"].join(" ");
 export function nestedContext(): DispatchedToolContext {
   return dispatchedToolContext({
     executionCwd: process.cwd(),
-    userDataRoot: "/scratch/test-account", projectRoot: process.cwd(),
+    userDataRoot: "/scratch/test-account", ...projectFolders(process.cwd()),
     artifactScopeId: "session",
     retrievalSessionId: "session",
     sessionId: "session",

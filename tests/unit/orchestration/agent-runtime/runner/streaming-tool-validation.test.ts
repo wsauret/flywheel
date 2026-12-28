@@ -19,6 +19,8 @@ import { createConversationTreeWriter } from "../../../../../src/orchestration/s
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js";
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js";
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 const roots: string[] = [];
 
@@ -40,8 +42,8 @@ function toolBlock(blocks: readonly AnyBlock[], id: string): ToolEntry | undefin
 describe("streaming tool validation and failure", () => {
   it("keeps advisory text live-only while canonical success, error, and interruption remain the reopened authority", async () => {
     const root = temporaryRoot("streaming-canonical-history");
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root));
-    const manager = createSessionManager({ projectRoot: root, executionCwd: root, store });
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)));
+    const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store });
     const sessionId = await manager.createChat({ name: "Canonical streaming history" });
     const conversationId = (await manager.listMetadata()).sessions.find(session => session.id === sessionId)?.conversationId;
     if (!conversationId) throw new Error("missing canonical history conversation");
@@ -85,7 +87,7 @@ describe("streaming tool validation and failure", () => {
       await tree.dispose();
       store.close();
 
-      const reopenedStore = createSqliteEventStore(resolveEventStoreDbFile(root));
+      const reopenedStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)));
       const reopened = await tryOpenConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(reopenedStore) });
       if (!reopened) throw new Error("missing reopened canonical history tree");
       const blocks = branchBlocks(await reopened.getBranch(), { executionCwd: root });
@@ -138,8 +140,8 @@ describe("streaming tool validation and failure", () => {
     const root = temporaryRoot("streaming-partial-publication");
     writeFileSync(join(root, "first.txt"), "before first\n");
     writeFileSync(join(root, "second.txt"), "before second\n");
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root));
-    const manager = createSessionManager({ projectRoot: root, executionCwd: root, store });
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)));
+    const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store });
     const sessionId = await manager.createChat({ name: "Partial publication" });
     const conversationId = (await manager.listMetadata()).sessions.find(session => session.id === sessionId)?.conversationId;
     if (!conversationId) throw new Error("missing partial publication conversation");
@@ -161,7 +163,7 @@ describe("streaming tool validation and failure", () => {
       emitToolInputComplete(output.dispatchRuntimeEvent, call);
       const result = await executePreparedTool(prepared, dispatchedToolContext({
         executionCwd: root,
-        userDataRoot: `${root}/.test-account`, projectRoot: root,
+        userDataRoot: `${root}/.test-account`, ...projectFolders(root),
         scratchDir: join(root, "scratch"),
         artifactScopeId: sessionId,
         retrievalSessionId: sessionId,

@@ -27,6 +27,7 @@ async function openExistingTree(options: Parameters<typeof tryOpenConversationTr
 }
 import { createSessionViewLoader } from "../../../../src/orchestration/app-service/projections/session-view.js"
 import { mockRunner, supervisorBaseDeps, createSupervisorTestContext, disposeSupervisorTestContext, supervisorConversationFixture, type SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const createRuntimeSupervisor = createRuntimeSupervisorBase
 
@@ -311,7 +312,7 @@ describe("RuntimeSupervisor re-activation seeds prior history into the shell", (
     const sessionId = `reactivate-pending-question-${action}`
     await ctx.manager.createChat({ name: "Waiting Chat", initialState: "inactive", id: sessionId })
     const conversationId = await appendPendingQuestion(sessionId)
-    removeOwnerPid(sessionId, ctx.baseDir)
+    removeOwnerPid(sessionId, projectStateDir(ctx.baseDir))
     const history = new SessionTranscriptProjection({
       conversationId,
       sessionId,
@@ -354,7 +355,7 @@ describe("RuntimeSupervisor re-activation seeds prior history into the shell", (
     await ctx.manager.createChat({ name: "Interrupted Chat", initialState: "inactive", id: sessionId })
     const conversationId = await appendPendingQuestion(sessionId, true)
     await appendBehindQuestionAndCorrect(sessionId, conversationId)
-    removeOwnerPid(sessionId, ctx.baseDir)
+    removeOwnerPid(sessionId, projectStateDir(ctx.baseDir))
     let resumes = 0
     const supervisor = createRuntimeSupervisor({
       ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId, {
@@ -423,7 +424,7 @@ describe("RuntimeSupervisor re-activation seeds prior history into the shell", (
       timestamp: 2,
       payload: { interactionId: "ask-1", answers: { "Continue?": { kind: "choice", selections: [{ choiceId: "yes" }], text: "Yes" } } },
     })
-    removeOwnerPid(sessionId, ctx.baseDir)
+    removeOwnerPid(sessionId, projectStateDir(ctx.baseDir))
     let resumes = 0
     const supervisor = createRuntimeSupervisor({
       ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId, {

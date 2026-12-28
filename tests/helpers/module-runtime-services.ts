@@ -6,6 +6,7 @@ import type { ModuleRuntimeServices } from "../../src/orchestration/agent-runtim
 import { composeFirstPartyModules } from "../../src/orchestration/module-contract/module-composition.js"
 import { fixedDefinitions } from "./project-definitions.js"
 import { testRuntimeConfigCapture } from "./request-tool-surface.js"
+import { projectFolders } from "./directories.js"
 
 const refuse = (authority: string) => (): never => {
   throw new Error(`this test provides no ${authority}`)
@@ -21,7 +22,7 @@ export function moduleRuntimeServices(provided: Partial<ModuleRuntimeServices> =
     purpose: { kind: "interactive-chat" },
     userDataRoot: "/scratch/account/.flywheel",
     accountHome: "/scratch/account",
-    projectRoot: "/scratch/project",
+    ...projectFolders("/scratch/project"),
     executionCwd: "/scratch/project",
     conversation: { providerSessionKey: "test-conversation", artifactScopeId: "test-conversation" },
     promptKind: "chat",

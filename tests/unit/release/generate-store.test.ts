@@ -14,11 +14,12 @@ import { collectSkillLoadStats } from "../../../src/orchestration/modules/learni
 import { createConversationTree, tryOpenConversationTree } from "../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { createWorkflowRunReader } from "../../../src/orchestration/modules/workflows/runs/run-record"
 import { prepareWorkspaceState } from "../../../src/orchestration/workspace-state/workspace-state"
-import { testDirectories } from "../../helpers/directories"
+import { testDirectories, projectFolders } from "../../helpers/directories"
 import { createSessionManager } from "../../../src/orchestration/session/manager"
 import { acquireSessionSummaryIndex } from "../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index"
 import { replayWorkflowControl } from "../../../src/workflows/vm/recovery/fact-fold"
 import { appendSkillLoadHistory, generateFixtureWorkspace, giantTranscript, RELEASE_WORKLOAD, SCROLL_WORKLOAD, SKILL_HISTORY_SESSION_ID, type FixtureWorkload } from "../../release/fixtures/generate-store"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 const GIANT_SESSION_ID = "fixture-giant"
 const GIANT_CONVERSATION_ID = `${GIANT_SESSION_ID}-conversation`
@@ -44,7 +45,7 @@ async function currentWriterVersion(file: string, conversationId: string) {
     const tree = await createConversationTree({ conversationId, sessionId: conversationId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     try {
       const projectRoot = canonicalDirectory(dirname(file), "current fixture producer probe")
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+      const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
       await manager.createChat({ id: conversationId, conversationId: `${conversationId}-metadata-conversation` })
       await tree.appendMessage({ kind: "user", content: "Current producer marker" })
       const facts = store.read({ aggregateId: `conversation:${conversationId}`, types: ["chat.entries.appended"] })
@@ -79,9 +80,9 @@ describe("release skill-load history", () => {
       prefix: [{ skillId: "planning", loads: 3 }, { skillId: "testing", loads: 2 }],
       unseenTail: [{ skillId: "planning", loads: 1 }, { skillId: "shipping", loads: 2 }],
     })
-    const store = createSqliteEventStore(resolveEventStoreDbFile(canonicalDirectory(projectRoot, "skill history reader")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(canonicalDirectory(projectRoot, "skill history reader"))))
     try {
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+      const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
       expect((await manager.read(SKILL_HISTORY_SESSION_ID))?.kind).toBe("chat")
       const inputs = store.read({ aggregateId: `session:${SKILL_HISTORY_SESSION_ID}`, types: ["tool.input.completed"] })
       expect(inputs).toHaveLength(8)
@@ -104,7 +105,7 @@ describe("release skill-load history", () => {
   test("writes no snapshot when the history has no unseen tail", async () => {
     workDir = mkdtempSync(join(tmpdir(), "flywheel-release-skill-prefix-"))
     await appendSkillLoadHistory(workDir, workDir, { prefix: [{ skillId: "planning", loads: 2 }] })
-    const store = createSqliteEventStore(resolveEventStoreDbFile(canonicalDirectory(workDir, "skill prefix reader")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(canonicalDirectory(workDir, "skill prefix reader"))))
     try {
       expect(store.read({ aggregateId: "session:skill-pruner", types: ["skill.loads.snapshotted"] })).toEqual([])
       expect((await collectSkillLoadStats(asAsyncEventReadSurface(store))).get("planning")?.loads).toBe(2)
@@ -140,7 +141,7 @@ describe("release performance fixture", () => {
     const summary = await generateFixtureWorkspace(workDir, SMALL_WORKLOAD)
     const store = createSqliteEventStore(join(workDir, ".flywheel", "flywheel.sqlite"))
     const summaryIndex = acquireSessionSummaryIndex(
-      resolveSessionSummaryDbFile(canonicalDirectory(workDir, "historical fixture summary reader")),
+      resolveSessionSummaryDbFile(projectStateDir(canonicalDirectory(workDir, "historical fixture summary reader"))),
       asAsyncEventReadSurface(store),
       { shared: false },
     )

@@ -5,6 +5,7 @@ import { Log } from "../../../../src/infra/diagnostics/log"
 import { resolveDebugLogDirectory } from "../../../../src/infra/diagnostics/debug-log"
 import { recordRecurringCondition, type RecurringConditionReport } from "../../../../src/infra/diagnostics/recurring-condition"
 import { temporaryDirectories } from "../../../helpers/directories"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporaryDirectory = temporaryDirectories()
 afterEach(async () => { await Log.closeGlobal() })
@@ -13,18 +14,18 @@ const DIGEST = "a".repeat(64)
 const report: RecurringConditionReport = { level: "WARN", sessionId: "s1", digest: DIGEST, fields: { failedSessions: 1 } }
 
 function record(projectRoot: string): void {
-  recordRecurringCondition({ projectRoot, condition: "probe", message: "probe failed", clearedMessage: "probe cleared", log: Log.create({ service: "recurring-condition-test" }), report })
+  recordRecurringCondition({ stateDir: projectStateDir(projectRoot), condition: "probe", message: "probe failed", clearedMessage: "probe cleared", log: Log.create({ service: "recurring-condition-test" }), report })
 }
 
 function activeSummary(projectRoot: string): { readonly payload: { readonly repeatScans: number; readonly firstSeen: number } } {
-  return JSON.parse(readFileSync(join(resolveDebugLogDirectory(projectRoot), "recurring-probe.jsonl"), "utf8"))
+  return JSON.parse(readFileSync(join(resolveDebugLogDirectory({ stateDir: projectStateDir(projectRoot) }), "recurring-probe.jsonl"), "utf8"))
 }
 
 describe("recurring condition summary", () => {
   test("writes nothing while the thread's log has no destination", () => {
     const projectRoot = temporaryDirectory("recurring-condition-")
     record(projectRoot)
-    expect(existsSync(resolveDebugLogDirectory(projectRoot))).toBe(false)
+    expect(existsSync(resolveDebugLogDirectory({ stateDir: projectStateDir(projectRoot) }))).toBe(false)
   })
 
   test.each([
@@ -34,8 +35,8 @@ describe("recurring condition summary", () => {
     ["a digest of another shape", `${JSON.stringify({ ts: 1, type: "log.warn", payload: { digest: DIGEST.toUpperCase(), firstSeen: 1, repeatScans: 4 } })}\n`],
   ])("starts a fresh count over %s, past a pending file a killed process left", async (_name, stored) => {
     const projectRoot = temporaryDirectory("recurring-condition-")
-    await Log.init({ dir: projectRoot })
-    const logDir = resolveDebugLogDirectory(projectRoot)
+    await Log.init({ stateDir: projectStateDir(projectRoot) })
+    const logDir = resolveDebugLogDirectory({ stateDir: projectStateDir(projectRoot) })
     mkdirSync(logDir, { recursive: true })
     writeFileSync(join(logDir, "recurring-probe.jsonl"), stored)
     writeFileSync(join(logDir, "recurring-probe.pending"), "partial")

@@ -50,7 +50,7 @@ export interface ImageOwner {
   readonly account: string
   readonly lane: ServeLane
   readonly installation: string
-  readonly projectRoot: string
+  readonly addressName: string
 }
 interface ImageTarget extends ImageOwner { readonly arn: string }
 
@@ -72,22 +72,22 @@ export interface ImageBuildPorts {
  *  `attempt`, by which a caller finds them again. */
 export async function buildImage(ports: ImageBuildPorts, owner: ImageOwner, archive: ImageArchive, requireConsent: () => void, attempt?: string): Promise<void> {
   const { aws, store } = ports
-  const { account, projectRoot } = owner
-  const known = store.imageOf(projectRoot, { account, region: aws.region })
+  const { account, addressName } = owner
+  const known = store.imageOf(addressName, { account, region: aws.region })
   // 256 random bits, because a setup script of another project runs with the role that can read this address.
   const upload = `${randomBytes(32).toString("hex")}.zip`
   const startedAt = (ports.now ?? Date.now)()
   let build: StoredBuild = { upload, inputs: archive.inputs, startedAt, phase: "uploading", createsImage: known === undefined, ...(attempt === undefined ? {} : { attempt }) }
   let target: ImageTarget = { ...owner, arn: known?.arn ?? newArn(owner, aws.region) }
   // The name is stored before AWS hears of it, so a crash leaves no image that Flywheel does not know.
-  await store.update(target.arn, (image) => ({ projectRoot, ...(image?.active === undefined ? {} : { active: image.active }), build }))
+  await store.update(target.arn, (image) => ({ projectRoot: addressName, ...(image?.active === undefined ? {} : { active: image.active }), build }))
   try {
     if (known !== undefined) {
       if (await oncePermitted(ports, () => imageLives(aws, known.arn))) await deleteOldVersions(aws, known.arn, known.image.active?.version, ports)
       else {
         const arn = newArn(owner, aws.region)
         build = { ...build, createsImage: true }
-        await store.replace(known.arn, arn, { projectRoot, build })
+        await store.replace(known.arn, arn, { projectRoot: addressName, build })
         target = { ...owner, arn }
       }
     }
@@ -113,11 +113,11 @@ const imageLives = async (aws: AwsClient, arn: string): Promise<boolean> => (awa
 /** Takes the active version from a project's image when AWS has it no more, for example because a person deleted it, and
  *  answers whether it did. The project then has no active image until the next build. An earlier failure goes too, because
  *  it says nothing about the build of a lost image, which would wait for it. */
-export async function forgetDeletedVersion({ aws, store }: Pick<ImageBuildPorts, "aws" | "store">, { account, projectRoot }: Pick<ImageOwner, "account" | "projectRoot">): Promise<boolean> {
-  const known = store.imageOf(projectRoot, { account, region: aws.region })
+export async function forgetDeletedVersion({ aws, store }: Pick<ImageBuildPorts, "aws" | "store">, { account, addressName }: Pick<ImageOwner, "account" | "addressName">): Promise<boolean> {
+  const known = store.imageOf(addressName, { account, region: aws.region })
   const version = known?.image.active?.version
   if (known === undefined || version === undefined || (await readVersion(aws, known.arn, version))?.state === "SUCCESSFUL") return false
-  await store.update(known.arn, (image) => image?.active?.version === version ? { projectRoot, ...(image.build === undefined ? {} : { build: image.build }) } : image)
+  await store.update(known.arn, (image) => image?.active?.version === version ? { projectRoot: addressName, ...(image.build === undefined ? {} : { build: image.build }) } : image)
   log.info("machine image is gone at aws", { image: imageNameOf(known.arn), version })
   return true
 }
@@ -125,7 +125,7 @@ export async function forgetDeletedVersion({ aws, store }: Pick<ImageBuildPorts,
 /** Follows the recorded build to its end, also one that an earlier process of Flywheel started. */
 export async function followBuild(ports: ImageBuildPorts, owner: ImageOwner): Promise<void> {
   const { aws, store, signal, sleep = abortableSleep } = ports
-  const known = store.imageOf(owner.projectRoot, { account: owner.account, region: aws.region })
+  const known = store.imageOf(owner.addressName, { account: owner.account, region: aws.region })
   const build = known?.image.build
   if (known === undefined || build === undefined) return
   const target: ImageTarget = { ...owner, arn: known.arn }
@@ -206,7 +206,7 @@ async function endBuild(ports: ImageBuildPorts, target: ImageTarget, build: Stor
   const attempt = build.attempt === undefined ? {} : { attempt: build.attempt }
   const { kind, ...result } = end
   await store.update(target.arn, (image) => ({
-    projectRoot: target.projectRoot,
+    projectRoot: target.addressName,
     ...("version" in result
       ? { active: { version: result.version, inputs: build.inputs, builtAt: at, ...attempt } }
       : { ...(image?.active === undefined ? {} : { active: image.active }), failure: { at, ...result, ...attempt } }),
@@ -242,7 +242,7 @@ async function startVersion(aws: AwsClient, target: ImageTarget, build: StoredBu
   }
   try {
     const { imageVersion } = build.createsImage
-      ? await aws.lambda("CreateMicrovmImage", "POST", ["microvm-images"], StartedVersionSchema, { body: { ...settings, name: imageNameOf(target.arn), tags: imageTags(target.installation, target.projectRoot) } })
+      ? await aws.lambda("CreateMicrovmImage", "POST", ["microvm-images"], StartedVersionSchema, { body: { ...settings, name: imageNameOf(target.arn), tags: imageTags(target.installation, target.addressName) } })
       : await aws.lambda("UpdateMicrovmImage", "PUT", ["microvm-images", target.arn], StartedVersionSchema, { body: settings })
     return imageVersion
   } catch (error) {

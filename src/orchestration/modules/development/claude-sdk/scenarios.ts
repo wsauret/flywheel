@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { accountProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js";
 import { interruptedLabel } from "../../../../infra/substrate/output/run-labels.js";
 import { createPersistentProcessManager } from "../../../../infra/supervision/persistent/persistent-process-manager.js";
 import { isProcessAlive } from "../../../../infra/platform/process-liveness.js";
@@ -141,7 +142,7 @@ interface ScenarioSeams {
 async function openScenarioRuntime(place: ScenarioPlace, launcher: LauncherScope): Promise<ScenarioRuntime> {
   const processes = createPersistentProcessManager();
   const options: RuntimeCompositionOptions = {
-    projectRoot: place.projectRoot, executionCwd: place.projectRoot, accountHome: place.accountHome, userDataRoot: place.userDataRoot,
+    ...accountProjectDirectories(place, place.projectRoot),
     // Only a source run installs this module, so the source Worker entry is always present.
     workerUrl: new URL("../../../../cli/composition/worker-entry.ts", import.meta.url).href,
     launcher, persistentProcesses: processes.client(), allowPersistentProcesses: false,

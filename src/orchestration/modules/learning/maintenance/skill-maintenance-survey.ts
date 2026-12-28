@@ -24,6 +24,7 @@
  *  should be merged, and offering one invites it to be used as if it were. */
 
 import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js";
+import { projectSkillsDir } from "../../../../infra/platform/files/paths.js";
 import type { SkillRegistryRevision } from "../../../../workflows/skills/skill-schema.js";
 import { eligibleLearnedSkills } from "../skills/learned-skill-eligibility.js";
 import type { SkillFinding } from "../../../../workflows/skills/skill-health.js";
@@ -229,7 +230,7 @@ export function collectSkillSurveyCandidates(input: {
   }
   return eligibleLearnedSkills({
     revision: input.revision,
-    projectRoot: `${input.directories.projectRoot}/.flywheel/skills`,
+    projectStore: projectSkillsDir(input.directories.stateDir),
     reach: "project",
   }).map(({ definition }) => ({
     id: definition.id,

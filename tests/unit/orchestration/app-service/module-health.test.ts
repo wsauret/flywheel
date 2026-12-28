@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { composeModules } from "../../../../src/infra/definitions/module-descriptor.js"
-import { doctorReport, type ModuleHealthCheck } from "../../../../src/orchestration/app-service/module-health.js"
+import { doctorReport, type ModuleHealthCheck } from "../../../../src/orchestration/app-service/definitions/commands/module-health.js"
 import type { FirstPartyModule, FirstPartyModuleComposition } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import { testDirectories } from "../../../helpers/directories.js"
 

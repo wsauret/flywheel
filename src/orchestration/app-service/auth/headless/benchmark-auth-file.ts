@@ -10,6 +10,7 @@ import { captureProviderConnection, captureSubscriptionCredentials, oauthCredent
 import { unsetVariableReason, type KeyResolver } from "../../../../infra/providers/auth/resolve-key.js"
 import { apiKeyReference } from "../../../../infra/providers/auth/store/api-key-reference.js"
 import { requireAuthProfileId } from "../../../../infra/platform/files/paths.js"
+import type { ProjectSettingsDir } from "../../../../infra/platform/files/project-state-directory.js"
 import { withKeylessLineages, type AccessProviderDefinition, type ExternalTokenLogin } from "../../../../infra/providers/llm/access/access-provider.js"
 import { readSavedProviderModels } from "../../../../infra/providers/auth/provider-models/provider-model-catalog-store.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -392,7 +393,7 @@ function lifetimeRefusal(token: OAuthToken, minimumMs: number, reason: string): 
  *  reads its tokens from `environment` under the provider's host variable, one token per line, because a token holds
  *  no line break. Each token is its own account of the run. The export refuses a variable that is unset or empty,
  *  that has an empty line, or that names one token twice, because one token is one account. */
-export async function writeHeadlessAuthSnapshot(options: { readonly userDataRoot: string; readonly projectRoot: string; readonly selector: string; readonly output: string; readonly resolveKey: KeyResolver; readonly providers: readonly AccessProviderDefinition[]; readonly minValidSeconds?: number; readonly asProfile?: string; readonly providerIds?: readonly string[]; readonly environment?: { readonly [name: string]: string | undefined } }): Promise<string> {
+export async function writeHeadlessAuthSnapshot(options: { readonly userDataRoot: string; readonly projectRoot: string; readonly settingsDir?: ProjectSettingsDir | undefined; readonly selector: string; readonly output: string; readonly resolveKey: KeyResolver; readonly providers: readonly AccessProviderDefinition[]; readonly minValidSeconds?: number; readonly asProfile?: string; readonly providerIds?: readonly string[]; readonly environment?: { readonly [name: string]: string | undefined } }): Promise<string> {
   try {
     requireSnapshotStage(options.output)
   } catch (error) {
@@ -481,7 +482,7 @@ export async function writeHeadlessAuthSnapshot(options: { readonly userDataRoot
 
 /** Reads one consistent revision of the selected profile's credential store. */
 async function captureProfileStore(options: Parameters<typeof writeHeadlessAuthSnapshot>[0]): Promise<{ readonly profile: string; readonly store: AuthStore; readonly credentialLineages: CredentialLineages; readonly modelAccess: readonly ProviderModelAccessSnapshot[] }> {
-  const manager = new AuthProfileManager({ userDataRoot: options.userDataRoot, projectRoot: options.projectRoot, env: { FLYWHEEL_AUTH_PROFILE: options.selector } })
+  const manager = new AuthProfileManager({ userDataRoot: options.userDataRoot, projectRoot: options.projectRoot, settingsDir: options.settingsDir, env: { FLYWHEEL_AUTH_PROFILE: options.selector } })
   const profile = await manager.resolve()
   // The default profile has no folder before its first use, and an export of a token login needs nothing in it.
   const access = await manager.acquireAccess({ createDefault: true })

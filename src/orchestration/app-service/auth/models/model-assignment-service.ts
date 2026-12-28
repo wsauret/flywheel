@@ -6,6 +6,7 @@ import type { RuntimeModelRolesResult } from "../../../../protocol/auth/model-ro
 import { modelRoleAdmission, publishedModelRoles } from "./model-role-projection.js"
 import type { ModelPickerConfigDeps } from "../../../config/models/model-assignment-types.js"
 import type { FlywheelConfig } from "../../../config/schema/schema.js"
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import { EffortSchema } from "../../../../infra/definitions/workflow/workflow-types.js"
 import { Schema } from "effect"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
@@ -64,6 +65,7 @@ interface RuntimeModelAssignmentServiceDeps {
   readonly roleCaptureStore: RoleCaptureStore & Pick<SessionManager, "createChat" | "read" | "commitWorkflow">
   readonly sessionStore: Pick<SessionStore, "get">
   readonly projectRoot: string
+  readonly stateDir: ProjectStateDir
   /** Supplies the admitted profile's immutable model catalogs and picker projection. */
   readonly configDepsForScope: (scope: RuntimeModelAssignmentScope) => ModelPickerConfigDeps & { readonly authProfileId: () => string }
   readonly moduleSelection: FirstPartyModuleSnapshot
@@ -288,6 +290,7 @@ async function ensureSessionScopeBacked(
     await ensureDurableChatSession({
       sessionId: scope.sessionId,
       projectRoot: deps.projectRoot,
+      stateDir: deps.stateDir,
       manager: deps.roleCaptureStore,
       eventStore: deps.eventStore,
       projectionReader: deps.eventStore,
@@ -298,6 +301,7 @@ async function ensureSessionScopeBacked(
     await ensureDurableChatSession({
       sessionId: scope.sessionId,
       projectRoot: deps.projectRoot,
+      stateDir: deps.stateDir,
       manager: deps.roleCaptureStore,
       eventStore: deps.eventStore,
       projectionReader: deps.eventStore,

@@ -6,7 +6,8 @@ import { AuthProfileManager } from "../../../../src/orchestration/auth/auth-prof
 import { AuthProfileStore } from "../../../../src/infra/providers/auth/store/auth-profile-store.js";
 import type { ContainedDirectory } from "../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
 import { heldDirectoryPrototype } from "../../../helpers/contained-directory-spies.js";
-import { authDir } from "../../../../src/infra/platform/files/paths.js";
+import { authDir, projectSettingsFile } from "../../../../src/infra/platform/files/paths.js";
+import { projectEntryDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 import { temporaryDirectories } from "../../../helpers/directories.js";
 
 const temporaryDirectory = temporaryDirectories();
@@ -431,5 +432,34 @@ describe("AuthProfileManager", () => {
     expect(await manager.delete("default", undefined, "default-2")).toMatchObject({ successorId: "successor", createdDefault: false });
     expect(manager.inspect().retirements).toEqual({ default: "successor", "default-2": "successor" });
     expect(existsSync(authDir(root, "default"))).toBe(false);
+  });
+
+  test("keeps the binding of a project with its own settings file there, and follows a transfer of the bound profile without a write", async () => {
+    const root = join(temporaryDirectory("auth-profile-manager-own-"), ".flywheel");
+    const settingsDir = projectEntryDir(root, "app-1");
+    mkdirSync(settingsDir, { recursive: true, mode: 0o700 });
+    const settings = projectSettingsFile(settingsDir);
+    const account = '[auth.project_profiles]\n"/work/app" = "personal"\n"/work/other" = "work"\n';
+    writeFileSync(join(root, "flywheel.toml"), account);
+    const manager = new AuthProfileManager({ userDataRoot: root, projectRoot: "/work/app", settingsDir, env: {} });
+    await manager.create("Work");
+    await manager.create("Personal");
+    expect(manager.inspect().projectBinding).toBeUndefined();
+
+    expect((await manager.bind("work")).ok).toBe(true);
+    expect(readFileSync(settings, "utf8")).toBe('auth_profile = "work"\n');
+    expect(readFileSync(join(root, "flywheel.toml"), "utf8")).toBe(account);
+
+    expect((await manager.delete("work", undefined, "personal")).ok).toBe(true);
+    expect(readFileSync(settings, "utf8")).toBe('auth_profile = "work"\n');
+    expect(readFileSync(join(root, "flywheel.toml"), "utf8")).toBe(account.replace('"/work/other" = "work"', '"/work/other" = "personal"'));
+    expect(await manager.resolve()).toMatchObject({ id: "personal", source: "project", projectBinding: "personal" });
+
+    expect((await manager.unbind()).ok).toBe(true);
+    expect(readFileSync(settings, "utf8")).toBe("");
+    writeFileSync(settings, "auth_profile = = 1\n");
+    const refused = await manager.bind("personal");
+    expect(refused.ok ? "" : refused.error.message).toContain(settings);
+    expect(readFileSync(settings, "utf8")).toBe("auth_profile = = 1\n");
   });
 });

@@ -39,7 +39,7 @@
  *  source snapshot module, and neither lane loads the install engine until
  *  it returns. */
 
-import type { SourceSnapshotLocation } from "../../infra/platform/cli-subprocess.js";
+import { runningSourceSnapshot, type SourceSnapshotLocation } from "../../infra/platform/cli-subprocess.js";
 import { errorMessage } from "../../infra/diagnostics/error-message.js";
 import { Log } from "../../infra/diagnostics/log.js";
 import type { BuildRef } from "../../infra/update/build-identity.js";
@@ -62,6 +62,11 @@ const FAILED_OPENS_BEFORE_RETURN = 3;
 /** What every project's state Worker and executor generations tell the
  *  build's fallback. */
 export interface BuildProof {
+  /** Whether the record on the disk names this build as proved, by this
+   *  service or an earlier one. An executor that reported ready is not enough:
+   *  a refused build, a record that could not be written, and one that is not
+   *  written yet answer false. */
+  proven(): Promise<boolean>;
   /** A project executor of this build reported ready. */
   executorReady(): void;
   /** A project of this build failed to open by a failure of its own: its
@@ -101,12 +106,25 @@ interface FallbackLane {
   /** Records the proof, and answers whether the build is now proved: a
    *  refused build, or a record that cannot be written, proves nothing. */
   prove(): Promise<boolean>;
+  /** Whether the lane's record names this build as proved. */
+  proven(): Promise<boolean>;
   returnToProved(reason: string): Promise<LaneReturn>;
+}
+
+/** Whether the build that this process runs opened a project on this account, so
+ *  that the account does not return to an earlier one. A run from a live checkout
+ *  or outside the account is never proved. */
+export async function runningBuildProved(userDataRoot: string): Promise<boolean> {
+  const snapshot = runningSourceSnapshot();
+  if (snapshot !== undefined) return (await import("../../infra/update/distribution/source-snapshot.js")).snapshotProved(snapshot);
+  const build = ownBuild(userDataRoot);
+  return build !== undefined && provedBuild(userDataRoot)?.buildId === build.buildId;
 }
 
 function installedLane(userDataRoot: string, build: BuildRef): FallbackLane {
   return {
     build: build.buildId,
+    proven: async () => provedBuild(userDataRoot)?.buildId === build.buildId,
     prove: async () => refusedBuild(userDataRoot)?.buildId !== build.buildId && recordBuildProved(userDataRoot, build),
     async returnToProved(reason) {
       // The two lasting reasons of the start record are decided here, so an
@@ -126,6 +144,7 @@ function installedLane(userDataRoot: string, build: BuildRef): FallbackLane {
 function devLane(snapshot: SourceSnapshotLocation): FallbackLane {
   return {
     build: snapshot.digest,
+    proven: async () => (await import("../../infra/update/distribution/source-snapshot.js")).snapshotProved(snapshot),
     prove: async () => (await import("../../infra/update/distribution/source-snapshot.js")).recordSnapshotProved(snapshot),
     returnToProved: async (reason) => (await import("../../infra/update/distribution/source-snapshot.js")).refuseSourceSnapshot(snapshot, reason),
   };
@@ -144,7 +163,9 @@ export function createBuildFallback(options: {
   const lane = build.lane === "dev" ? devLane(build.snapshot) : installed === undefined ? undefined : installedLane(build.userDataRoot, installed);
   if (lane === undefined) return undefined;
   const evidence = { lane: build.lane, build: lane.build };
-  let proved = false;
+  /** A generation reported ready, so no failed open counts, whether or not
+   *  the proof could be recorded. */
+  let ready = false;
   let failedOpens = 0;
   /** The lane returned, so the build is refused and nothing it does counts. */
   let returned = false;
@@ -158,7 +179,7 @@ export function createBuildFallback(options: {
   let retries = 0;
 
   const prove = (): void => {
-    proved = true;
+    ready = true;
     void lane.prove().then((recorded) => {
       if (recorded) log.info("the build proved itself on this machine: one of its project executors reported ready", evidence);
     }, (error: unknown) => {
@@ -190,8 +211,9 @@ export function createBuildFallback(options: {
   };
 
   return {
+    proven: () => lane.proven(),
     executorReady() {
-      if (proved || returned) return;
+      if (ready || returned) return;
       if (returning) {
         readyWhileReturning = true;
         return;
@@ -199,7 +221,7 @@ export function createBuildFallback(options: {
       prove();
     },
     failedToOpen(cause) {
-      if (proved || returned || stays || startRefusalOf(cause)?.kind === "open-on-another-system") return;
+      if (ready || returned || stays || startRefusalOf(cause)?.kind === "open-on-another-system") return;
       failedOpens += 1;
       if (failedOpens < FAILED_OPENS_BEFORE_RETURN || returning) return;
       returning = true;

@@ -1,7 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { runMcp } from "../../../../../../src/orchestration/modules/mcp/cli/mcp.js"
+import { projectSettingsFile } from "../../../../../../src/infra/platform/files/paths.js"
+import { openProject } from "../../../../../../src/infra/projects/project-records.js"
+import { projectEntryDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 import { canonicalTestDirectory, temporaryDirectories, testDirectories } from "../../../../../helpers/directories.js"
 import { Redacted, Schema } from "effect"
 import { McpConfigSchema } from "../../../../../../src/orchestration/modules/mcp/config.js"
@@ -51,6 +54,24 @@ describe("MCP import", () => {
     const restored = parsedMcp(await readFile(config, "utf8"))
     expect(restored.servers.work).toMatchObject({ command: "global", enabled: false })
     expect(restored.projects[directories.projectRoot]?.servers.work).toBeUndefined()
+  })
+
+  test("a fault of the project's own settings file stops its local commands and names the file, and leaves the global ones", async () => {
+    const userDataRoot = join(temporaryDirectory("flywheel-mcp-own-"), ".flywheel")
+    const settingsDir = projectEntryDir(userDataRoot, "app-1")
+    const directories = { ...testDirectories(temporaryDirectory("flywheel-mcp-project-")), userDataRoot, settingsDir }
+    const settings = projectSettingsFile(settingsDir)
+    await writeConfig(settings, "auth_profile = = 1\n")
+    await runMcp(["add", "work", "--local", "--", "serve"], directories)
+    expect(process.exitCode).toBe(1)
+    expect(errorLines.join("\n")).toContain(settings)
+    process.exitCode = 0
+    await runMcp(["add", "work", "--", "serve"], directories)
+    expect(process.exitCode).toBe(0)
+    await writeConfig(settings, "")
+    await runMcp(["add", "work", "--local", "--", "own"], directories)
+    expect(Bun.TOML.parse(await readFile(settings, "utf8"))).toMatchObject({ mcp: { servers: { work: { command: "own" } } } })
+    expect(parsedMcp(await readFile(join(userDataRoot, "flywheel.toml"), "utf8"))).toMatchObject({ servers: { work: { command: "serve" } }, projects: {} })
   })
 
   test("removal compares the reviewed state after confirmation and global impact is disclosed", async () => {
@@ -198,6 +219,84 @@ describe("MCP import", () => {
 
     await runMcp(["import", join(dir, "missing.json")], directories, { configPath: config })
     expect(errorLines.at(-1)).toBe(`MCP command failed: MCP import file not found: ${join(dir, "missing.json")}`)
+  })
+
+  test("imports the servers of another project into that project's own settings file, where it has one", async () => {
+    const userDataRoot = join(temporaryDirectory("flywheel-mcp-account-"), ".flywheel")
+    const directories = { ...testDirectories(temporaryDirectory("flywheel-mcp-current-")), userDataRoot }
+    const other = canonicalTestDirectory(temporaryDirectory("flywheel-mcp-other-"))
+    // In a new account a project keeps its data, and so its settings, in its entry.
+    const settings = projectSettingsFile(projectEntryDir(userDataRoot, openProject(userDataRoot, other).id))
+    await writeConfig(settings, '[mcp.servers.kept]\ncommand = "kept"\n')
+    const source = join(temporaryDirectory("flywheel-mcp-source-"), "claude.json")
+    await writeFile(source, JSON.stringify({ mcpServers: { shared: { command: "shared" } }, projects: { [other]: { mcpServers: { kept: { command: "new" }, there: { command: "there" } } } } }))
+    const output: string[] = []
+    using _log = spyOn(console, "log").mockImplementation((line: string) => { output.push(line) })
+
+    await runMcp(["import", source], directories)
+
+    expect(errorLines).toEqual([])
+    expect(Bun.TOML.parse(await readFile(settings, "utf8"))).toMatchObject({ mcp: { servers: { kept: { command: "kept" }, there: { command: "there" } } } })
+    expect(parsedMcp(await readFile(join(userDataRoot, "flywheel.toml"), "utf8"))).toMatchObject({ servers: { shared: { command: "shared" } }, projects: {} })
+    expect(output.filter((line) => /^(?:Imported|Skipped)/.test(line))).toHaveLength(3)
+  })
+
+  test("a fault in the settings file of one project stops the whole import before its first write, and the import after the repair stores every header", async () => {
+    const userDataRoot = join(temporaryDirectory("flywheel-mcp-account-"), ".flywheel")
+    const directories = { ...testDirectories(temporaryDirectory("flywheel-mcp-current-")), userDataRoot }
+    const projectWithSettings = async (text: string) => {
+      const root = canonicalTestDirectory(temporaryDirectory("flywheel-mcp-other-"))
+      const settings = projectSettingsFile(projectEntryDir(userDataRoot, openProject(userDataRoot, root).id))
+      await writeConfig(settings, text)
+      return { root, settings }
+    }
+    const healthy = await projectWithSettings("# healthy\n")
+    const faulty = await projectWithSettings("")
+    const account = join(userDataRoot, "flywheel.toml")
+    await writeConfig(account, "# account\n")
+    const source = join(temporaryDirectory("flywheel-mcp-source-"), "claude.json")
+    const keyed = (url: string) => ({ url, headers: { Authorization: "raw-credential" } })
+    await writeFile(source, JSON.stringify({
+      mcpServers: { shared: keyed("https://shared.example") },
+      projects: {
+        [healthy.root]: { mcpServers: { here: keyed("https://here.example") } },
+        // A second spelling of the same folder.
+        [`${healthy.root}/`]: { mcpServers: { here: keyed("https://here.example"), also: { command: "also" } } },
+        [faulty.root]: { mcpServers: { there: keyed("https://there.example") } },
+      },
+    }))
+    const stored = new Map<string, McpCredential>()
+    const credentialStore: McpCredentialStore = {
+      get: (server, url) => stored.get(`${server}:${url}`),
+      save: async (server, url, credential) => { stored.set(`${server}:${url}`, credential) },
+      delete: async (server, url) => { stored.delete(`${server}:${url}`) },
+    }
+    using _log = spyOn(console, "log").mockImplementation(() => {})
+
+    for (const fault of ["auth_profile = = 1\n", "[mcp.servers.kept]\nurl = 3\n"]) {
+      await writeConfig(faulty.settings, fault)
+      process.exitCode = 0
+      await runMcp(["import", source], directories, { credentialStore })
+
+      expect(process.exitCode).toBe(1)
+      expect(errorLines.at(-1)).toContain(faulty.settings)
+      expect(await readFile(account, "utf8")).toBe("# account\n")
+      expect(await readFile(healthy.settings, "utf8")).toBe("# healthy\n")
+      expect(await readFile(faulty.settings, "utf8")).toBe(fault)
+      expect(stored.size).toBe(0)
+    }
+
+    await writeConfig(faulty.settings, "")
+    process.exitCode = 0
+    errorLines.length = 0
+    await runMcp(["import", source], directories, { credentialStore })
+
+    expect(errorLines).toEqual([])
+    expect(process.exitCode).toBe(0)
+    expect(parsedMcp(await readFile(account, "utf8"))).toMatchObject({ servers: { shared: { url: "https://shared.example" } }, projects: {} })
+    expect(Bun.TOML.parse(await readFile(healthy.settings, "utf8"))).toMatchObject({ mcp: { servers: { here: { url: "https://here.example" }, also: { command: "also" } } } })
+    expect(Bun.TOML.parse(await readFile(faulty.settings, "utf8"))).toMatchObject({ mcp: { servers: { there: { url: "https://there.example" } } } })
+    expect([...stored.keys()].toSorted()).toEqual(["here:https://here.example", "shared:https://shared.example", "there:https://there.example"])
   })
 
   test("enable, disable, and client make the changes of /mcp in the selected scope", async () => {

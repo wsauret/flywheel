@@ -10,7 +10,8 @@ import { createSessionManager } from "../../../../../src/orchestration/session/m
 import { planDeletedSessionErase } from "../../../../../src/orchestration/session/persistence/storage/deleted-session-erase.js"
 import { sharedPromptTextWriter, SHARED_PROMPT_TEXT_PASS_ID, SHARED_PROMPT_TEXT_STEP, sharePromptText } from "../../../../../src/orchestration/workspace-state/migrations/shared-prompt-text.js"
 import { prepareWorkspaceState } from "../../../../../src/orchestration/workspace-state/workspace-state.js"
-import { canonicalTestDirectory, temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
+import { canonicalTestDirectory, projectFolders, temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
 import { promptAssembled, promptFixed, section, SEPARATOR, sharedTextOf, storeInline, toolSurface } from "../../../../helpers/shared-prompt-facts.js"
 import { finalizeTestSessionDeletion } from "../../session/_session-manager-fixtures.js"
 
@@ -26,7 +27,7 @@ const sessionFacts = (sessionId: string): EventStoreAppend[] => [promptFixed(ses
 function projectWith(facts: readonly EventStoreAppend[]) {
   const projectRoot = canonicalTestDirectory(temporary("flywheel-shared-prompts-"))
   prepareWorkspaceState(testDirectories(projectRoot)).generation.release()
-  const dbFile = resolveEventStoreDbFile(projectRoot)
+  const dbFile = resolveEventStoreDbFile(projectStateDir(projectRoot))
   const store = createSqliteEventStore(dbFile)
   store.appendBatch(facts)
   store.close()
@@ -115,13 +116,13 @@ describe("the move of inline prompt text to the shared text store", () => {
     writeFileSync(join(project.projectRoot, "package.json"), JSON.stringify({ name: "flywheel-tui" }))
     const { dbFile } = project
     const store = createSqliteEventStore(dbFile)
-    const manager = createSessionManager({ projectRoot: project.projectRoot, executionCwd: project.projectRoot, store })
+    const manager = createSessionManager({ ...projectFolders(project.projectRoot), executionCwd: project.projectRoot, store })
     await manager.createChat({ id: "gone", conversationId: "gone-conversation", name: "gone" })
     store.appendBatch(sessionFacts("gone"))
     onDb(dbFile, (db) => { storeInline(db, store.read({})) })
     await finalizeTestSessionDeletion(manager, "gone")
     store.close()
-    expect(planDeletedSessionErase(project.projectRoot)).toEqual([])
+    expect(planDeletedSessionErase(projectFolders(project.projectRoot))).toEqual([])
     await share(project)
     expect(versionsOf(dbFile).filter((name) => [...INLINE, ...STORED].includes(name))).toEqual(STORED)
   })

@@ -1,6 +1,8 @@
 import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
 import { ACCOUNT_HUB_HOSTNAME, accountHubOrigin, accountHubPort } from "../../../../infra/platform/files/paths.js"
 import { brandTileSvg } from "../../../../protocol/client/brand.js"
+import { distinguishingPath } from "../../../../protocol/client/format.js"
+import type { ForgetProjectOutcome } from "../../../../protocol/runtime/account-attach.js"
 import { ServeStartupFailure } from "../../../../protocol/runtime/serve-handshake.js"
 import { applyControlUiSecurityHeaders } from "./control-ui-csp.js"
 import { isReadHttpMethod } from "./control-ui-http-utils.js"
@@ -35,7 +37,7 @@ export interface AccountHubOptions {
   readonly listProjects: () => Promise<readonly AccountHubProject[]>
   readonly openProject: (id: string) => Promise<string>
   /** Forgets one registered project so no surface offers it again until it is opened here. */
-  readonly forgetProject: (id: string) => Promise<void>
+  readonly forgetProject: (id: string) => Promise<ForgetProjectOutcome>
   readonly key: HubKey
 }
 
@@ -73,18 +75,6 @@ function accountHeaders(): Headers {
   const headers = applyControlUiSecurityHeaders(new Headers())
   headers.set("Cache-Control", "no-store")
   return headers
-}
-
-function duplicatePath(project: AccountHubProject, projects: readonly AccountHubProject[]): string {
-  const peers = projects.filter((candidate) => candidate.label === project.label)
-  const segments = project.projectRoot.split(/[\\/]/).filter(Boolean)
-  for (let count = 2; count <= segments.length; count += 1) {
-    const suffix = segments.slice(-count).join("/")
-    if (peers.every((candidate) => candidate.id === project.id || !candidate.projectRoot.replaceAll("\\", "/").endsWith(suffix))) {
-      return `${count < segments.length ? "…/" : project.projectRoot.startsWith("/") ? "/" : ""}${suffix}`
-    }
-  }
-  return project.projectRoot
 }
 
 /** What the list says after a request that it refused or completed. A list
@@ -136,16 +126,13 @@ function projectPath(id: string): string {
 }
 
 function renderList(projects: readonly AccountHubProject[], notice: HubNotice | undefined): HubView {
-  const duplicateLabels = new Set(projects.filter((project, index) =>
-    projects.findIndex((candidate) => candidate.label === project.label) !== index).map((project) => project.label))
+  const listed = projects.map(({ label, projectRoot }) => ({ label, root: projectRoot }))
   const rows = projects.map((project) => {
-    const duplicate = duplicateLabels.has(project.label)
-    const detail = duplicate
-      ? `<span class="path" title="${escapeHtml(project.projectRoot)}">${escapeHtml(duplicatePath(project, projects))}</span>`
-      : ""
+    const path = distinguishingPath({ label: project.label, root: project.projectRoot }, listed)
+    const detail = path === undefined ? "" : `<span class="path" title="${escapeHtml(project.projectRoot)}">${escapeHtml(path)}</span>`
     // Each control names its project, with the path that tells two projects
     // of one name apart, so a screen reader never reads two identical rows.
-    const name = escapeHtml(duplicate ? `${project.label} (${project.projectRoot})` : project.label)
+    const name = escapeHtml(path === undefined ? project.label : `${project.label} (${project.projectRoot})`)
     const failed = project.state === "failed" || project.state === "unavailable"
     const failure = failed ? `<span role="alert">${escapeHtml(project.error ?? "Project failed to open")}</span>` : ""
     const state = project.state === "asleep" || isChanging(project) ? `<span class="state">${project.state}</span>` : ""
@@ -251,9 +238,8 @@ export function createAccountHubHandler(options: AccountHubOptions, origin: stri
     const listed = await projects()
     const project = listed.find((candidate) => candidate.id === id)
     if (!project) return renderList(listed, "gone")
-    if (!removable(project)) return renderList(listed, "used")
-    await options.forgetProject(id)
-    return renderList(await projects(), "removed")
+    const outcome = removable(project) ? await options.forgetProject(id) : "in-use"
+    return renderList(await projects(), outcome === "removed" ? "removed" : outcome === "in-use" ? "used" : "gone")
   }
   /** The list. Without a notice it is the address itself, which opens or
    *  starts the only known project, and retries it when it failed to start

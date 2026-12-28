@@ -50,7 +50,7 @@ When a characterization test shows current behavior that looks wrong, record it 
 
 The matrix covers the cases you thought of; the corpus covers what real use exercised.
 
-1. Select real sessions from a project event store (`.flywheel/flywheel.sqlite`) whose histories cover the failure modes with incident history. Map each case in a manifest to named coverage categories, and let a test assert that the corpus still covers every required category.
+1. Select real sessions from a project event store (`flywheel.sqlite` in the project's data directory) whose histories cover the failure modes with incident history. Map each case in a manifest to named coverage categories, and let a test assert that the corpus still covers every required category.
 2. Extract the minimal fact set for each case, bounded by a recorded maximum fact position, so that regeneration stays stable as the source store grows.
 3. Sanitize: alias session, conversation, and tool-use ids, and replace user text with placeholders. Commit an executable check that scans the serialized bytes for leaks. A sanitization convention decays; a sanitization assertion does not.
 4. Replay through production code: the real event store, the real projections, the real output session, never test doubles. A corpus generated through mocks certifies the mocks.

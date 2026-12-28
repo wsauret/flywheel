@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import net from "node:net"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join, relative } from "node:path"
 import { afterAll, beforeAll, test, mock } from "bun:test"
 import type { HostMessage, ViewMessage } from "../../../src/protocol/client/host/editor-host.js"
 import type { ClientSummary } from "../../../src/protocol/client/host/host-contract.js"
@@ -37,6 +37,8 @@ const sidebars: ReturnType<typeof panel>[] = []
 /** What a status page posts when a person chooses an action. */
 type PageMessage = { readonly type: "pageAction"; readonly id: string }
 const clipboardWrites: string[] = []
+/** The files that the mocked editor shows, in order. */
+const shownDocuments: string[] = []
 
 /** The editor window's focus, which the mocked `window.state` reports. */
 const editorWindow = { focused: true, listeners: new Set<() => void>() }
@@ -77,6 +79,7 @@ mock.module("vscode", () => ({
   },
   env: { clipboard: { writeText: async (text: string) => { clipboardWrites.push(text) } } },
   window: {
+    showTextDocument: async (uri: { path: string }) => { shownDocuments.push(uri.path) },
     state: { get focused() { return editorWindow.focused } },
     onDidChangeWindowState(listener: () => void) { editorWindow.listeners.add(listener); return { dispose() { editorWindow.listeners.delete(listener) } } },
     // The sidebar view is resolved by VS Code once the provider is registered.
@@ -326,6 +329,121 @@ test("a reloaded page gets its own channels, and the old page's streams close", 
     for (const socket of held) socket.destroy()
     service.close()
   }
+})
+
+/** A project whose data the runtime moved into the Flywheel folder, with a panel on it. */
+async function movedProject({ knowsDataFolders = true } = {}) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-open-file-")))
+  const save = (path: string): string => {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, "text")
+    return path
+  }
+  const root = join(home, "code", "app")
+  const data = join(home, ".flywheel", "projects", "app-01234567")
+  const other = join(home, ".flywheel", "projects", "other-01234567")
+  save(join(root, "src", "a.ts"))
+  const renamedFrom = join(home, "code", "before")
+  /** What the runtime was asked after it named its client. */
+  const questions: unknown[] = []
+  const socketPath = join(directory, `moved-${basename(home)}.sock`)
+  const service = net.createServer(socket => {
+    socket.on("error", () => {})
+    socket.once("data", (bytes) => {
+      const attach = JSON.parse(bytes.toString())
+      if (attach.intent === "client") {
+        socket.end(`{"flywheel":"account.client","dir":"/runtime/webview/editor","identity":"${IDENTITY}"}\n`)
+        return
+      }
+      questions.push(attach.request)
+      if (!knowsDataFolders) {
+        socket.end()
+        return
+      }
+      socket.end(`${JSON.stringify({ flywheel: "account.project", answer: { kind: "data-folder", directory: data, former: [join(root, ".flywheel"), join(renamedFrom, ".flywheel")] } })}\n`)
+    })
+  })
+  await new Promise<void>(resolve => service.listen(socketPath, resolve))
+  const host = new ChatViewProvider(() => {}, () => {}, { content: { kind: "client", target: { socketPath, projectRoot: root, credential: "test" }, ensureRuntime: async () => {} } })
+  const view = chatView(host)
+  await served(view)
+  let requestId = 0
+  return {
+    home, root, renamedFrom, data, other, save, questions,
+    /** Asks for the file as a transcript link does, and answers what the editor opened, or why it opened nothing. */
+    async open(path: string) {
+      requestId += 1
+      const id = requestId
+      shownDocuments.length = 0
+      view.send({ type: "capability", requestId: id, request: { name: "openFile", path, executionCwd: root } })
+      const answer = () => view.messages.find(message => message.type === "capability.result" && message.requestId === id)
+      while (answer() === undefined) await new Promise(resolve => setTimeout(resolve, 1))
+      const result = answer()
+      if (result?.type === "capability.result" && !result.ok) return { refused: result.error }
+      return { opened: [...shownDocuments] }
+    },
+    dispose() {
+      host.dispose()
+      service.close()
+      rmSync(home, { recursive: true, force: true })
+    },
+  }
+}
+
+test("a link opens a file of the session's folder and a scratch file of the project, also by its path from before the data moved", async () => {
+  const project = await movedProject()
+  try {
+    assert.deepEqual(await project.open("src/a.ts"), { opened: [join(project.root, "src", "a.ts")] })
+    const note = project.save(join(project.data, "sessions", "one", "scratch", "notes", "plan.md"))
+    assert.deepEqual(await project.open(note), { opened: [note] })
+    assert.deepEqual(await project.open(".flywheel/sessions/one/scratch/notes/plan.md"), { opened: [note] })
+    assert.deepEqual(await project.open(join(project.renamedFrom, ".flywheel", "sessions", "one", "scratch", "notes", "plan.md")), { opened: [note] })
+    assert.deepEqual(project.questions, Array.from({ length: 3 }, () => ({ kind: "data-folder", root: project.root })))
+    // What an earlier Flywheel left in the project's folder is a file of that folder.
+    const left = project.save(join(project.root, ".flywheel", "sessions", "two", "scratch", "left.md"))
+    assert.deepEqual(await project.open(left), { opened: [left] })
+  } finally { project.dispose() }
+})
+
+test("a link to a source file that is gone reaches the editor without a question to the runtime", async () => {
+  const project = await movedProject()
+  try {
+    assert.deepEqual(await project.open("src/gone.ts"), { opened: [join(project.root, "src", "gone.ts")] })
+    assert.match((await project.open(join(project.home, "elsewhere.ts"))).refused ?? "", /in neither/)
+    assert.deepEqual(project.questions, [])
+  } finally { project.dispose() }
+})
+
+test("a runtime that knows no question for a data folder has the scratch files in the project's folder", async () => {
+  const project = await movedProject({ knowsDataFolders: false })
+  try {
+    const gone = join(project.root, ".flywheel", "sessions", "one", "scratch", "gone.md")
+    assert.deepEqual(await project.open(gone), { opened: [gone] })
+    assert.equal(project.questions.length, 1)
+  } finally { project.dispose() }
+})
+
+test("a link opens nothing else of the Flywheel folder, whatever path it takes there", async () => {
+  const project = await movedProject()
+  const { home, root, data, other, save } = project
+  try {
+    const secret = save(join(home, ".flywheel", "flywheel.toml"))
+    const scratch = join(data, "sessions", "one", "scratch")
+    save(join(scratch, "plan.md"))
+    symlinkSync(secret, join(scratch, "link.toml"))
+    symlinkSync(join(home, ".flywheel"), join(scratch, "folder"))
+    const paths = [
+      secret, save(join(home, ".flywheel", "auth", "profiles", "work", "auth.json")),
+      save(join(other, "sessions", "one", "scratch", "plan.md")),
+      ...["settings.toml", "project.json", "flywheel.sqlite", "memory/MEMORY.json", "sessions/one/owner.pid"].map((name) => save(join(data, name))),
+      `${scratch}/../../../settings.toml`, `${scratch}/../../../../../flywheel.toml`, relative(root, secret),
+      join(scratch, "link.toml"), join(scratch, "folder", "flywheel.toml"), scratch,
+    ]
+    for (const path of paths) {
+      const { opened, refused } = await project.open(path)
+      assert.deepEqual({ path, opened, says: refused?.includes("scratch folders") }, { path, opened: undefined, says: true })
+    }
+  } finally { project.dispose() }
 })
 
 test("the chat view tells its client whether the window has focus and the view shows", async () => {

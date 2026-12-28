@@ -28,6 +28,7 @@ import { skillOperationTransitionedFact } from "../../../../../../src/workflows/
 import type { SkillMutation } from "../../../../../../src/orchestration/modules/learning/skills/skill-store-types.js";
 import { SKILL_FILE, SKILL_LIMITS } from "../../../../../../src/workflows/skills/skill-schema.js";
 import { createGlobalSkillHarness, type GlobalSkillHarness } from "../../../../../helpers/global-skill-operations.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 // A manifest names its directories canonically, and recovery compares them
 // canonically, so the fixture root is symlink-resolved (on macOS the temporary
@@ -36,7 +37,7 @@ const TMP = join(realpathSync(tmpdir()), `flywheel-global-consent-process-${rand
 const CWD = join(TMP, "project");
 const HOME = join(TMP, "home");
 // The directory authorities of this fixture's project and account state (ARCH-DIRECTORIES-001).
-const DIRS = { projectRoot: CWD, accountHome: HOME, userDataRoot: join(HOME, ".flywheel") };
+const DIRS = { ...projectFolders(CWD), accountHome: HOME, userDataRoot: join(HOME, ".flywheel") };
 const DB = join(TMP, "flywheel.sqlite");
 const SESSION = "sess-process";
 const NAME = "global-notes";

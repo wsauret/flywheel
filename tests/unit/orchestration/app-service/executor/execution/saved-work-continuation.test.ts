@@ -25,6 +25,7 @@ import { readSessionMetadata } from "../../../../../../src/orchestration/session
 import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, resumeDispatch, supervisorWithRunner, type SupervisorTestContext } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
 import { handedOverRow, handoverAuthority, savedScriptRow } from "../../../agent-runtime/_command-handover-fixtures.js"
 import { publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../../session/_session-manager-fixtures.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 describe("continuation of saved work", () => {
   let ctx: SupervisorTestContext
@@ -115,7 +116,7 @@ describe("continuation of saved work", () => {
     const projectionReader = reader()
     using _sweepRead = spyOn(projectionReader, "sessionsWithInFlight").mockRejectedValueOnce(new Error("The project state reader is busy"))
     const handover = composeExecutorCommandHandover({
-      reader: reader(), projectionReader, writer: writer(), userDataRoot: ctx.baseDir, projectRoot: ctx.baseDir, keeper,
+      reader: reader(), projectionReader, writer: writer(), userDataRoot: ctx.baseDir, stateDir: projectStateDir(ctx.baseDir), keeper,
       launcher: {
         adoptOwned: async () => { steps.push("keeper adopted"); return { kind: "ended", record: { kind: "absent" } } },
         spawnOwned: async () => { throw new Error("Recorded commands must not launch") },

@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { resolveDebugLogDirectory } from "../../../../../../src/infra/diagnostics/debug-log.js"
+import { type LogHome, resolveDebugLogDirectory } from "../../../../../../src/infra/diagnostics/debug-log.js"
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { reportReads } from "../../../../../../src/orchestration/modules/development/cli/reads.js"
 import { buildSessionMetadataAppend } from "../../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import { buildSessionCreatedFact } from "../../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import type { StoreReadTotalsSchema } from "../../../../../../src/orchestration/session/persistence/storage/store-read-totals.js"
-import { FIXTURE_EXECUTION_CWD, temporaryDirectories } from "../../../../../helpers/directories.js"
+import { FIXTURE_EXECUTION_CWD, temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 const HOUR = 3_600_000
@@ -16,12 +17,12 @@ const DAY = 24 * HOUR
 const NOW = Date.UTC(2026, 11, 24, 12)
 
 let projectRoot: string
-let accountHome: string
+let userDataRoot: string
 
 beforeEach(() => {
   setSystemTime(NOW)
   projectRoot = temporary("reads-project-")
-  accountHome = temporary("reads-account-")
+  userDataRoot = join(temporary("reads-account-"), ".flywheel")
 })
 
 afterEach(() => { setSystemTime() })
@@ -33,7 +34,7 @@ function record(ts: number, role: "state" | "history", project: string, kinds: (
   return { ts, type: "event_store.reads.counted", payload: { role, projectRoot: project, windowMs, kinds } }
 }
 
-function writeLog(home: string, records: readonly unknown[]): void {
+function writeLog(home: LogHome, records: readonly unknown[]): void {
   const directory = resolveDebugLogDirectory(home)
   mkdirSync(directory, { recursive: true })
   writeFileSync(join(directory, "2026-12-17T000000000Z-1-0-a.jsonl"), records.map((entry) => `${JSON.stringify(entry)}\n`).join(""))
@@ -51,7 +52,7 @@ function created(sessionId: string, timestamp: number, parentSessionId?: string)
 }
 
 function writeStore(facts: Parameters<ReturnType<typeof createSqliteEventStore>["appendBatch"]>[0]): void {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   store.appendBatch(facts)
   store.close()
 }
@@ -59,19 +60,19 @@ function writeStore(facts: Parameters<ReturnType<typeof createSqliteEventStore>[
 /** The report's lines, with each run of spaces as one. */
 function report(): string[] {
   using log = spyOn(console, "log").mockImplementation(() => {})
-  reportReads({ projectRoot, accountHome })
+  reportReads({ ...projectFolders(projectRoot), userDataRoot })
   return log.mock.calls.flatMap(([text]) => String(text).split("\n")).map((line) => line.replaceAll(/\s+/g, " ").trim())
 }
 
 test("sums this project's records of both logs by kind, family, and age, and states the period they cover within the 7 days", () => {
   writeStore([created("chat", NOW)])
-  writeLog(projectRoot, [
+  writeLog({ stateDir: projectStateDir(projectRoot) }, [
     record(NOW - 8 * DAY, "state", projectRoot, { chat: { sessions: [9, 0, 0, 0, 0, 0, 0], families: {}, content: NO_CONTENT } }),
     record(NOW - 2 * DAY, "state", projectRoot, { chat: { sessions: [1, 0, 0, 1, 0, 0, 0], families: { said: { rows: [4, 0, 1, 1, 1, 1, 0], bytes: [1_000_000, 0, 0, 500_000, 0, 0, 0] } }, content: { ...NO_CONTENT, text: { rows: 3, bytes: 2_000_000 } } } }, 12 * DAY),
     { ts: NOW, type: "event_store.reads.counted", payload: { role: "state" } },
     { ts: NOW, type: "log.info", payload: {} },
   ])
-  writeLog(accountHome, [
+  writeLog({ userDataRoot }, [
     record(NOW, "history", projectRoot, {
       chat: { sessions: NONE, families: { said: { rows: [0, 0, 0, 0, 0, 0, 2], bytes: [0, 0, 0, 0, 0, 0, 500_000] } }, content: NO_CONTENT },
       workspace: { sessions: NONE, families: { noted: { rows: [1, 0, 0, 0, 0, 0, 0], bytes: [0, 0, 0, 0, 0, 0, 0] } }, content: NO_CONTENT },

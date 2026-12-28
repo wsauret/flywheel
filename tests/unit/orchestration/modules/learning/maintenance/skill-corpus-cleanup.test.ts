@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { fileTemporaryDirectory } from "../../../../../helpers/directories.js";
+import { fileTemporaryDirectory, projectFolders } from "../../../../../helpers/directories.js";
 import { runSkillCorpusCleanup } from "../../../../../../src/orchestration/modules/learning/maintenance/skill-corpus-cleanup.js";
 import type { SkillCorpusCleanupState } from "../../../../../../src/orchestration/modules/learning/maintenance/skill-corpus-cleanup-state.js";
 import { publishSkillRevision } from "../../../../../../src/workflows/skills/skill-schema.js";
@@ -23,7 +23,7 @@ function state(): SkillCorpusCleanupState {
 
 function input(cleanupState: SkillCorpusCleanupState): Parameters<typeof runSkillCorpusCleanup>[0] {
   return {
-    config: { projectRoot: TMP, userDataRoot: join(TMP, "home"), registry: () => revision },
+    config: { ...projectFolders(TMP), userDataRoot: join(TMP, "home"), registry: () => revision },
     state: cleanupState,
     classify: async () => { throw new Error("provider must not be acquired"); },
     record: async () => null,

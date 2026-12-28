@@ -11,7 +11,7 @@ import { mutateRemotePairingStore, readRemotePairingStore } from "../../../../..
 import { ensureRemoteIdentity, remoteIdentityFrom } from "../../../../../src/orchestration/modules/remote/pairing/remote-identity.js"
 import { createAccountProjectRegistry } from "../../../../../src/orchestration/app-service/account/account-project-registry.js"
 import type { NotificationEpisodeInput } from "../../../../../src/infra/substrate/events/notification-episode.js"
-import { createRemoteAccess, type RemoteAccess } from "../../../../../src/orchestration/modules/remote/remote-access.js"
+import { createRemoteAccess, type RemoteAccess, type RemoteAccessOptions } from "../../../../../src/orchestration/modules/remote/remote-access.js"
 import { attachDeviceChannel, RELAY_HEARTBEAT } from "../../../../../src/protocol/modules/remote/relay-channel.js"
 import {
   asKeyPair,
@@ -27,6 +27,7 @@ import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/ru
 import { FailedRelaySocket, PendingRelaySocket, startRelayStub, type RelayStub } from "./relay-stub.js"
 import { manualHeartbeatClock } from "../../../../helpers/heartbeat-clock.js"
 import { fromText, pairDevice, pairedNotices, sealDevice, text, viewWhere, waitFor } from "./_remote-device-fixtures.js"
+import { accountAt } from "../../../../helpers/directories.js"
 
 /** The runtime's remote-access service against an in-process relay that speaks
  *  the contract: pairing, attaching, revocation, reconnect, and the one thing
@@ -41,10 +42,11 @@ describe("remote access against a relay", () => {
   const remotes: RemoteAccess[] = []
   const registries: ReturnType<typeof createAccountProjectRegistry>[] = []
 
-  const createRemote = ({ projectRegistry: borrowedRegistry, ...overrides }: Partial<Parameters<typeof createRemoteAccess>[0]> = {}) => {
+  /** The placement of the project at `at`, over a registry of its own unless a test lends one. */
+  const createRemote = ({ projectRegistry: borrowedRegistry, at = projectRoot, ...overrides }: Partial<Omit<RemoteAccessOptions, "project">> & { readonly at?: string } = {}) => {
     let projectRegistry = borrowedRegistry
     if (projectRegistry === undefined) {
-      const ownedRegistry = createAccountProjectRegistry({ userDataRoot })
+      const ownedRegistry = createAccountProjectRegistry(accountAt(userDataRoot))
       registries.push(ownedRegistry)
       projectRegistry = ownedRegistry
     }
@@ -53,7 +55,7 @@ describe("remote access against a relay", () => {
       userDataRoot,
       lane: "installed",
       accountHome: "/account",
-      projectRoot,
+      project: projectRegistry.open(at),
       version: "test",
       publish: (input) => { published.push(input) },
       notify: (operation) => { notifications.push(operation) },
@@ -310,40 +312,6 @@ describe("remote access against a relay", () => {
     })
     const dialedHosts = (dials: string[]) => [...new Set(dials.map((url) => new URL(url).host))]
 
-    /** A remote with no relay of its own whose registry, at its `writeAt`th
-     *  list, writes a paired phone and its relay as `flywheel remote pair
-     *  --relay` does. Its control channel dials a socket that never opens. */
-    function pairingDuringList(writeAt: number) {
-      const registry = createAccountProjectRegistry({ userDataRoot })
-      registries.push(registry)
-      const dials: string[] = []
-      let lists = 0
-      const remote = createRemote({
-        relayUrl: undefined,
-        connectWebSocket: (url) => { dials.push(url); return new PendingRelaySocket() },
-        projectRegistry: {
-          ...registry,
-          list: async () => {
-            lists += 1
-            if (lists === writeAt) await pairOwnRelay()
-            return registry.list()
-          },
-        },
-      })
-      return { remote, dials, lists: () => lists }
-    }
-
-    test("dials only the store's relay when the write lands in a reload a store change woke", async () => {
-      const { remote, dials, lists } = pairingDuringList(2)
-      await waitFor(() => lists() === 1)
-      await viewWhere(remote, (view) => view.relayUrl === DEFAULT_RELAY_URL)
-      // Another placement creating its identity: a write that wakes a reload.
-      await mutateRemotePairingStore(userDataRoot, "installed", () => {})
-      await waitFor(() => lists() >= 3 && dials.length > 0)
-      await viewWhere(remote, (view) => view.devices.length === 1 && view.relayUrl === OWN_RELAY)
-      expect(dialedHosts(dials)).toEqual(["own-relay.invalid"])
-    })
-
     test("notices a write that lands while the first load of the store is under way", async () => {
       await ensureRemoteIdentity(userDataRoot, "installed")
       // The first load reads the store and then imports the identity key; the
@@ -358,7 +326,8 @@ describe("remote access against a relay", () => {
         return importKey(format, keyData, ...rest)
       })
       try {
-        const { remote, dials } = pairingDuringList(0)
+        const dials: string[] = []
+        const remote = createRemote({ relayUrl: undefined, connectWebSocket: (url) => { dials.push(url); return new PendingRelaySocket() } })
         await paused.promise
         await pairOwnRelay()
         await viewWhere(remote, (view) => view.devices.length === 1 && view.relayUrl === OWN_RELAY)
@@ -390,7 +359,7 @@ describe("remote access against a relay", () => {
     const { device, runtimeId } = await pairDevice(stub.url, first)
     const otherProject = mkdtempSync(join(tmpdir(), "flywheel-remote-project2-"))
     try {
-      const second = createRemote({ projectRoot: otherProject })
+      const second = createRemote({ at: otherProject })
       const connected = await viewWhere(second, (view) => view.connection === "connected" && view.devices.length === 1)
       expect(connected.devices.map((paired) => paired.id)).toEqual([device.id])
       second.acceptChannels((socket) => Effect.runPromise(Stream.runDrain(Socket.toStream(socket)).pipe(Effect.ignore)))
@@ -484,26 +453,26 @@ describe("remote access against a relay", () => {
     expect(remote.view().projects).toEqual([])
     await remote.dispose()
     remotes.splice(remotes.indexOf(remote), 1)
-    const registry = createAccountProjectRegistry({ userDataRoot })
-    expect(await registry.list()).toEqual([])
+    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
+    expect(registry.list()).toEqual([])
     await registry.dispose()
   })
 
   test("an attach to the relay is no use of the project", async () => {
-    const registry = createAccountProjectRegistry({ userDataRoot })
+    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
     registries.push(registry)
-    await registry.record({ projectRoot, label: "project", lastAttachedAt: 1 })
+    registry.record({ projectRoot, label: "project", lastAttachedAt: 1 })
     let registered = 0
-    const remote = createRemote({ projectRegistry: { ...registry, register: async (root) => { await registry.register(root); registered += 1 } } })
+    const remote = createRemote({ projectRegistry: { ...registry, register: (id) => { registry.register(id); registered += 1 } } })
     await pairDevice(stub.url, remote)
     await waitFor(() => registered > 0)
-    expect((await registry.list()).map((project) => project.lastAttachedAt)).toEqual([1])
+    expect(registry.list().map((project) => project.lastAttachedAt)).toEqual([1])
   })
 
   test("an unpaired lane lists and forgets the account's project without creating an identity or connecting", async () => {
-    const registry = createAccountProjectRegistry({ userDataRoot })
+    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
     registries.push(registry)
-    await registry.record({ projectRoot, label: "project" })
+    registry.record({ projectRoot, label: "project" })
     const remote = createRemote({ projectRegistry: registry })
     const view = await viewWhere(remote, (current) => current.projects.length === 1)
     expect(view.connection).toBe("off")
@@ -514,40 +483,39 @@ describe("remote access against a relay", () => {
   })
 
   test("removes a forgotten project from the view as soon as the account registry changes", async () => {
-    const registry = createAccountProjectRegistry({ userDataRoot })
+    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
     registries.push(registry)
-    await registry.record({ projectRoot, label: "project" })
+    registry.record({ projectRoot, label: "project" })
     const remote = createRemote({ projectRegistry: registry })
     // Opening a window loads the store and the project list.
     await remote.openPairing()
     expect(remote.view().projects).toHaveLength(1)
 
     // The account and this placement share one registry, whose writes reach the view as they commit.
-    await registry.forget(projectRoot)
+    registry.forget(registry.open(projectRoot).id)
 
     await viewWhere(remote, (view) => view.projects.length === 0, 500)
   })
 
   test("a registry change costs no read in any open placement, however many are open", async () => {
-    const registry = createAccountProjectRegistry({ userDataRoot })
+    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
     registries.push(registry)
+    const folders = Array.from({ length: 6 }, (_, index) => join(projectRoot, `project-${index}`))
+    for (const folder of folders) mkdirSync(folder)
     const watchers = new Set<Parameters<typeof registry.watch>[0]>()
     let lists = 0
-    const counted = { ...registry, list: () => { lists += 1; return registry.list() }, watch: (watcher: Parameters<typeof registry.watch>[0]) => { watchers.add(watcher); return () => { watchers.delete(watcher) } } }
+    const counted = { ...registry, list: () => { lists += 1; return registry.list() }, watch: (watcher: Parameters<typeof registry.watch>[0]) => { watchers.add(watcher); return registry.watch(watcher) } }
     const storeReads = spyOn(pairingStore, "readRemotePairingStore")
     try {
-      const placements = Array.from({ length: 6 }, (_, index) => createRemote({ projectRegistry: counted, projectRoot: join(projectRoot, `project-${index}`) }))
+      const placements = Array.from({ length: 6 }, (_, index) => createRemote({ projectRegistry: counted, at: folders[index]! }))
       // Each placement follows the registry once its startup has loaded the store.
       await waitFor(() => watchers.size === placements.length && lists === placements.length)
       const listsBefore = lists
       const readsBefore = storeReads.mock.calls.length
-      const recorded = Array.from({ length: 10 }, (_, index) => ({ id: `id-${index}`, projectRoot: join(projectRoot, `project-${index}`), label: `project-${index}`, lastAttachedAt: index }))
-      for (let change = 1; change <= recorded.length; change += 1) {
-        for (const watcher of watchers) watcher(recorded.slice(0, change))
-      }
+      for (const folder of folders) registry.register(registry.open(folder).id)
       expect(lists - listsBefore).toBe(0)
       expect(storeReads.mock.calls.length - readsBefore).toBe(0)
-      for (const placement of placements) expect(placement.view().projects).toHaveLength(10)
+      for (const placement of placements) expect(placement.view().projects).toHaveLength(folders.length)
     } finally {
       storeReads.mockRestore()
     }

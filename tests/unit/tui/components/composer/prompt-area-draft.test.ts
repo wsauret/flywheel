@@ -10,11 +10,12 @@ import type { ChatInputLike } from "../../../../../src/infra/substrate/events/ch
 import type { QuestionBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
 import type { ComposerHandle, ComposerProps } from "../../../../../src/tui/components/composer/composer-types.js"
 import { createComposerPopupKeySlot } from "../../../../../src/tui/components/composer/suggestions/create-composer-popup-key-slot.js"
-import type { ForegroundTarget } from "../../../../../src/tui/hooks/state/shell-state.js"
+import { targetId, type ForegroundTarget } from "../../../../../src/tui/terminal/terminal-places.js"
 import { createSessionCreator } from "../../../../../src/tui/hooks/sessions/create-session-creator.js"
 import { createTabState } from "../../../../../src/tui/hooks/create-tabs.js"
 import { idleSpinnerSource, mountPrompt, typeAsHuman } from "./prompt-area-fixture.js"
 import { resolvedTheme, spanColor } from "./frame/prompt-border-fixtures.js"
+import { chat, frontMoves, onePlace, PROJECT, terminalTabs } from "../../../../helpers/terminal-places.js"
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -298,24 +299,26 @@ describe("Composer draft loading", () => {
   it("adopts a reused foreground session into its live edited buffer and preserves both drafts on the next edit and focus switch", async () => {
     const request = Promise.withResolvers<{ ok: true; sessionId: string }>()
     const draftCache = createDraftCache()
-    let handle: ComposerHandle = { adoptDraft: draftCache.adopt, persistDraft: () => {}, appendInput: () => {} }
+    let handle: ComposerHandle = { adoptDraft: draftCache.adopt, persistDraft: () => {}, appendInput: () => {}, loadsAttachment: () => false, isEmpty: () => true }
     const h = createRoot((dispose) => {
-      const [foregroundTarget, setForegroundTarget] = createSignal<ForegroundTarget>({ kind: "session", sessionId: "reuse" })
-      const foregroundId = createMemo(() => { const target = foregroundTarget(); return target.kind === "session" ? target.sessionId : undefined })
+      const { places, place } = onePlace(chat("reuse"))
+      const foregroundTarget = place.target
+      const foregroundId = createMemo(() => { const target = foregroundTarget(); return target?.kind === "session" ? target.sessionId : undefined })
       const signals = {
         foregroundTarget, foregroundId,
-        setForegroundTarget: (target: ForegroundTarget | undefined) => { if (target) setForegroundTarget(target) },
-        setForegroundId: (sessionId: string | undefined) => { if (sessionId) setForegroundTarget({ kind: "session", sessionId }) },
+        setForegroundTarget: (target: ForegroundTarget | undefined) => { if (target) place.setTarget(target) },
+        setForegroundId: (sessionId: string | undefined) => { if (sessionId) place.setTarget(chat(sessionId)) },
+        catalogReady: () => true,
         sessionShortTitle: () => "", statusView: () => undefined, chatMark: () => undefined, outputView: () => undefined, pendingDiscards: (): ReadonlySet<string> => new Set(),
       }
-      const tabs = createTabState({ signals, sessions: () => [] })
+      const tabs = createTabState({ signals, sessions: () => [], place })
       tabs.openSessionTab("reuse")
       const creator = createSessionCreator({
-        signals, ...tabs, draftCache, adoptDraft: (key, id) => handle.adoptDraft(key, id),
+        signals, project: PROJECT, front: frontMoves(places), ...tabs, tabs: () => terminalTabs(tabs.tabs()), draftCache, adoptDraft: (key, id) => handle.adoptDraft(key, id),
         appService: { dispatch: async () => request.promise },
-        seedSessionCatalogRow: () => {}, startKnownEmptyTranscript: () => {}, retireTransientSession: () => {}, showToast: () => {},
+        seedSessionCatalogRow: () => {}, startKnownEmptyTranscript: () => {}, showToast: () => {},
       })
-      return { ...creator, signals, dispose, draftKey: () => { const target = foregroundTarget(); return target.kind === "pending" ? target.key : target.sessionId } }
+      return { ...creator, signals, dispose, draftKey: () => targetId(foregroundTarget()!) }
     })
     const result = await mountPrompt({ draftCache, foregroundId: h.draftKey, ref: (value) => { handle = value } })
     try {
@@ -354,22 +357,24 @@ describe("Composer draft loading", () => {
     const request = Promise.withResolvers<{ ok: false; error: string }>()
     const entered = Promise.withResolvers<void>()
     const draftCache = createDraftCache()
-    let handle: ComposerHandle = { adoptDraft: draftCache.adopt, persistDraft: () => {}, appendInput: () => {} }
+    let handle: ComposerHandle = { adoptDraft: draftCache.adopt, persistDraft: () => {}, appendInput: () => {}, loadsAttachment: () => false, isEmpty: () => true }
     const h = createRoot((dispose) => {
-      const [foregroundTarget, setForegroundTarget] = createSignal<ForegroundTarget>()
+      const { places, place } = onePlace()
+      const foregroundTarget = place.target
       const foregroundId = createMemo(() => { const target = foregroundTarget(); return target?.kind === "session" ? target.sessionId : undefined })
       const signals = {
-        foregroundTarget, foregroundId, setForegroundTarget,
-        setForegroundId: (sessionId: string | undefined) => setForegroundTarget(sessionId ? { kind: "session", sessionId } : undefined),
+        foregroundTarget, foregroundId, setForegroundTarget: place.setTarget,
+        setForegroundId: (sessionId: string | undefined) => place.setTarget(sessionId ? chat(sessionId) : undefined),
+        catalogReady: () => true,
         sessionShortTitle: () => "", statusView: () => undefined, chatMark: () => undefined, outputView: () => undefined, pendingDiscards: (): ReadonlySet<string> => new Set(),
       }
-      const tabs = createTabState({ signals, sessions: () => [] })
+      const tabs = createTabState({ signals, sessions: () => [], place })
       tabs.openSessionTab("other")
       draftCache.set("other", { text: "other draft", pastes: [], attachments: [] })
       const creator = createSessionCreator({
-        signals, ...tabs, draftCache, adoptDraft: (key, id) => handle.adoptDraft(key, id),
+        signals, project: PROJECT, front: frontMoves(places), ...tabs, tabs: () => terminalTabs(tabs.tabs()), draftCache, adoptDraft: (key, id) => handle.adoptDraft(key, id),
         appService: { dispatch: async () => { entered.resolve(); return request.promise } },
-        seedSessionCatalogRow: () => {}, startKnownEmptyTranscript: () => {}, retireTransientSession: () => {}, showToast: () => {},
+        seedSessionCatalogRow: () => {}, startKnownEmptyTranscript: () => {}, showToast: () => {},
       })
       return { ...creator, ...tabs, signals, dispose, draftKey: () => { const target = foregroundTarget(); return target?.kind === "pending" ? target.key : target?.sessionId } }
     })

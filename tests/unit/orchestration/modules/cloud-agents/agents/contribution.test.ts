@@ -13,7 +13,7 @@ import { changeCloudAgentsProject } from "../../../../../../src/orchestration/mo
 import { createImageStore } from "../../../../../../src/orchestration/modules/cloud-agents/image/image-store.js"
 import type { ExecutionEnvironmentLaunch } from "../../../../../../src/orchestration/module-contract/module-execution-environments.js"
 import { createCloudEnvironments } from "../../../../../../src/orchestration/modules/cloud-agents/agents/contribution.js"
-import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { projectFolders, temporaryDirectories } from "../../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
 
 const directory = temporaryDirectories()
@@ -28,7 +28,7 @@ test("a project without cloud agents asks its store twice when it opens, and a l
   const requests = countStateRequests(asAsyncEventReadSurface(store))
   const environments = createCloudEnvironments("installed", { aws: () => { throw new Error("no client") } })
   const served = environments.serve({
-    directories: { projectRoot: "/project", userDataRoot }, projectionReader: requests.reader, eventWriter: asAsyncEventWriter(store), config, skillPackages: () => [],
+    addressName: "/project", directories: { ...projectFolders("/project"), userDataRoot }, projectionReader: requests.reader, eventWriter: asAsyncEventWriter(store), config, skillPackages: () => [],
     launcher: { spawnOwned: () => { throw new Error("no program starts") } }, deliverNotification: async () => false,
   })
   await Bun.sleep(10)
@@ -60,7 +60,7 @@ test("a project whose only image is in another region than the chosen one keeps 
   const reader = asAsyncEventReadSurface(store)
   const environments = createCloudEnvironments("installed", { aws: () => { throw new Error("no client") } })
   const served = environments.serve({
-    directories: { projectRoot, userDataRoot }, projectionReader: reader, eventWriter: asAsyncEventWriter(store), config, skillPackages: () => [],
+    addressName: projectRoot, directories: { ...projectFolders(projectRoot), userDataRoot }, projectionReader: reader, eventWriter: asAsyncEventWriter(store), config, skillPackages: () => [],
     launcher: { spawnOwned: () => { throw new Error("no program starts") } }, deliverNotification: async () => false,
   })
   cleanup.defer(async () => { await served.dispose() })
@@ -88,7 +88,7 @@ test.each(["setup", "build"])("a failed first %s on a managed host blocks only c
   let managed = true
   const environments = createCloudEnvironments("installed", { managedHost: async () => managed, aws: () => { throw new Error("no client") } })
   const served = environments.serve({
-    directories: { projectRoot, userDataRoot }, projectionReader: asAsyncEventReadSurface(store), eventWriter: asAsyncEventWriter(store), config, skillPackages: () => [],
+    addressName: projectRoot, directories: { ...projectFolders(projectRoot), userDataRoot }, projectionReader: asAsyncEventReadSurface(store), eventWriter: asAsyncEventWriter(store), config, skillPackages: () => [],
     launcher: ownedSpawnProbe(() => makeMockOwnedProcess({ stdout: streamOf(`${projectRoot}\n${projectRoot}\n`) })), deliverNotification: async () => false,
   })
   cleanup.defer(async () => { await served.dispose() })
@@ -104,7 +104,7 @@ test.each(["setup", "build"])("a failed first %s on a managed host blocks only c
   if (!chat) throw new Error("Missing managed chat")
   const bash = chat.tool("bash", createBashDefinition({ ...bashExecution(tasks), operations: makeMockOps() }), testKernelToolDeps({ sessionId: "chat", backgroundTasks: tasks }))
   const probe = ownedSpawnProbe()
-  const context = dispatchedToolContext({ projectRoot, userDataRoot, executionCwd: projectRoot, scratchDir: directory("managed-shell-"), sessionId: "chat", artifactScopeId: "chat", retrievalSessionId: "chat", executionEnvironment: chat, spawnOwned: probe.spawnOwned })
+  const context = dispatchedToolContext({ ...projectFolders(projectRoot), userDataRoot, executionCwd: projectRoot, scratchDir: directory("managed-shell-"), sessionId: "chat", artifactScopeId: "chat", retrievalSessionId: "chat", executionEnvironment: chat, spawnOwned: probe.spawnOwned })
   const command = { command: "check-account", summary: "Check account" }
   if (failure === "setup") {
     await setups.write(projectRoot, { ...setup, failure: { at: 2, hasLog: false, problem: { message: "No script" } } })
@@ -139,4 +139,27 @@ test.each(["setup", "build"])("a failed first %s on a managed host blocks only c
   await images.update(arn, image => ({ ...image, projectRoot, active: { version: "1.0", builtAt: 1, inputs } }))
   expect((await chat.facts(projectRoot)).remote).toBe(true)
   expect(environments.placesOnMachines(projectRoot)).toBe(true)
+})
+
+test("a project whose folder was renamed keeps its choice and its image", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const store = createSqliteEventStore(join(directory("cloud-renamed-"), "store.sqlite"))
+  cleanup.defer(() => { store.close() })
+  const userDataRoot = directory("cloud-renamed-account-")
+  const config = await createRuntimeConfigOwner({ userDataRoot, watch: false })
+  cleanup.defer(async () => { await config.dispose() })
+  const account = "123456789012"
+  await createImageStore(userDataRoot, "installed").update(`arn:aws:lambda:us-west-2:${account}:microvm-image:flywheel-project`, () => ({
+    projectRoot: "/first", active: { version: "1.0", builtAt: 1, inputs: { setupScript: "", dependencyFiles: "", recipe: "1", commit: "a", head: "a" } },
+  }))
+  await changeCloudAgentsProject(config, "/first", () => ({ profile: "work", region: "us-west-2", account, agents: "cloud-machines", environment_files: [] }))
+  const environments = createCloudEnvironments("installed", { aws: () => { throw new Error("no client") } })
+  const placesAs = async (addressName: string): Promise<boolean> => {
+    const served = environments.serve({
+      addressName, directories: { ...projectFolders("/renamed"), userDataRoot }, projectionReader: asAsyncEventReadSurface(store), eventWriter: asAsyncEventWriter(store), config, skillPackages: () => [],
+      launcher: { spawnOwned: () => { throw new Error("no program starts") } }, deliverNotification: async () => false,
+    })
+    try { return environments.placesOnMachines("/renamed") } finally { await served.dispose() }
+  }
+  expect([await placesAs("/first"), await placesAs("/renamed")]).toEqual([true, false])
 })

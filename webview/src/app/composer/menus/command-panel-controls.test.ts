@@ -137,8 +137,8 @@ test("a bare slash keeps in-place settings in shortcut order between the top and
     assert.deepEqual(outline[1]?.rows, [
       "/profile · This session", "Profile for this project · workspace", "Show build",
       "Git AI attribution · Default", "Allow training routes · Default", "Copilot limit · Default",
-      "Show thinking", "Write syntax theme", "Diff colors", "Compatible rendering", "Automatic updates", "Auto compact at",
-      "Idle compaction", "Auto-delete unused sessions · workspace", "Capabilities preset", "Workflow mode",
+      "Show thinking", "Write syntax theme", "Diff colors", "Compatible rendering", "Session list side", "Reduce motion", "Session list preview", "Automatic updates", "Auto compact at",
+      "Idle compaction", "Auto-delete unused sessions · workspace", "Project data", "Capabilities preset", "Workflow mode",
       "Subagents", "Web search", "Restrict Bash writes", "Allow persistent processes", "Bash", "Steps", "File search",
       "Web search provider", "Exa web search", "GitHub Copilot", "Enable remote access",
     ])
@@ -194,6 +194,23 @@ test("an in-place setting row shows its value and changes it from the keyboard w
     await mounted.key("Profile for this project · workspace", "Enter")
     assert.deepEqual(mounted.sheets, ["settings", "profiles", "settings"])
     assert.equal(mounted.settingWrites.length, 3)
+  } finally { mounted.dispose() }
+})
+
+test("the arrows and Enter step project data to the Flywheel folder only after its question", async () => {
+  const mounted = await fixture.mountChildCommandPanel({ settings: true })
+  try {
+    for (const [asked, key] of ["ArrowLeft", "ArrowRight", "Enter"].entries()) {
+      await mounted.key("Project data", key)
+      assert.equal(mounted.confirmations.length, asked + 1)
+      assert.deepEqual(mounted.settingWrites, [])
+    }
+    mounted.confirmations[0]!.answer(false)
+    await settle()
+    assert.deepEqual(mounted.settingWrites, [])
+    mounted.confirmations[1]!.answer(true)
+    await settle()
+    assert.deepEqual(mounted.settingWrites, [{ kind: "set-project-data", place: "flywheel-folder" }])
   } finally { mounted.dispose() }
 })
 

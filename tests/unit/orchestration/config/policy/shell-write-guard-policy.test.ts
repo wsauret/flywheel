@@ -5,7 +5,7 @@ import { createBashDefinition } from "../../../../../src/orchestration/agent-run
 import { loadBashParser } from "../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js";
 import { createRuntimeConfigOwner } from "../../../../../src/orchestration/config/runtime-config-owner.js";
 import { shellWriteGuardObserver } from "../../../../../src/orchestration/config/policy/shell-write-guard-policy.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { bashExecution } from "../../agent-runtime/tools/bash/_bash-fixtures.js";
 import { makeContext } from "../../agent-runtime/tools/_fixtures.js";
 
@@ -22,7 +22,7 @@ describe("shell write guard policy", () => {
     const owner = await createRuntimeConfigOwner({ configPath, watch: false });
     try {
       const bash = createBashDefinition({ ...bashExecution(), writeGuard: true, enforcedWriteGuard: shellWriteGuardObserver(owner) });
-      const context = makeContext({ executionCwd: "/proj", projectRoot: "/proj", scratchDir: "/proj/.flywheel/scratch" });
+      const context = makeContext({ executionCwd: "/proj", ...projectFolders("/proj"), scratchDir: "/proj/.flywheel/scratch" });
       const refusesOutsideWrite = async () => await bash.executionPolicy?.({ command: "cat > /elsewhere/probe.ts <<'EOF'\nx\nEOF" }, context) !== undefined;
       expect(await refusesOutsideWrite()).toBe(true);
       for (const [source, refused] of [["shell_write_guard = false\n", false], ["shell_write_guard = \n", true], ["shell_write_guard = \"no\"\n", true], ["", true]] as const) {

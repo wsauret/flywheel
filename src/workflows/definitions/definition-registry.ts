@@ -10,6 +10,8 @@ import { formatDefinitionError } from "../provenance/definition-provenance.js";
 import type { SkillRegistryRevision, SkillSource } from "../skills/skill-schema.js";
 import { publishSkillRevision } from "../skills/skill-schema.js";
 import type { ProjectDirectories } from "../../infra/platform/files/directory-authorities.js";
+import { PROJECT_AGENTS_DIR } from "../../infra/platform/files/paths.js";
+import type { ProjectStateDir } from "../../infra/platform/files/project-state-directory.js";
 import type { SkillLoad, SkillStoreRoot } from "../skills/skills.js";
 import { loadSkillDefinitions, skillStoreRoots } from "../skills/skills.js";
 import { BUNDLED_SKILL_DIR } from "../skills/skill-source-inventory.js";
@@ -60,6 +62,7 @@ export function personaRoleIds(personas: ReadonlyMap<string, AgentDefinition>): 
  *  which project they serve. */
 export interface ProjectDefinitionRegistry {
   readonly projectRoot: string;
+  readonly stateDir: ProjectStateDir;
   /** The published skill revision. Consumers read it at call time, so a reload
    *  is observed on the next read; the revision they already hold never changes
    *  under them. */
@@ -114,9 +117,9 @@ export interface ProjectDefinitionRegistryOptions extends ProjectDirectories {
 /** The project's and the account's own persona directories. The
  *  registry reads them and the definition watch observes them, both from this
  *  one computation. */
-function authoredDefinitionDirs(directories: Pick<ProjectDirectories, "projectRoot" | "userDataRoot">) {
+function authoredDefinitionDirs(directories: Pick<ProjectDirectories, "stateDir" | "userDataRoot">) {
   return {
-    personas: { project: join(directories.projectRoot, ".flywheel", "agents"), user: join(directories.userDataRoot, "agents") },
+    personas: { project: join(directories.stateDir, PROJECT_AGENTS_DIR), user: join(directories.userDataRoot, "agents") },
   } as const;
 }
 
@@ -138,7 +141,7 @@ export function createProjectDefinitionRegistry(options: ProjectDefinitionRegist
   const skillRoots = options.skillRoots ?? skillStoreRoots(options);
   const bundles = options.bundles;
   const userDataRoot = options.userDataRoot ?? options.projectRoot;
-  const authored = authoredDefinitionDirs({ projectRoot: options.projectRoot, userDataRoot });
+  const authored = authoredDefinitionDirs({ stateDir: options.stateDir, userDataRoot });
   const initialSkills = loadSkills(skillRoots, bundles);
   const personaToolEntries = options.personaToolEntries;
   const personas = createPersonaRegistryOwner(
@@ -163,13 +166,14 @@ export function createProjectDefinitionRegistry(options: ProjectDefinitionRegist
 
   return {
     projectRoot: options.projectRoot,
+    stateDir: options.stateDir,
     skills: () => published.skills,
     personas: () => published.personas,
     captureRevision: () => published,
     resolutions: () => [
       ...published.resolutions,
-      loadSystemPromptResolution({ projectRoot: options.projectRoot, userDataRoot }),
-      loadEngineeringDoctrineResolution({ projectRoot: options.projectRoot, userDataRoot }),
+      loadSystemPromptResolution({ stateDir: options.stateDir, userDataRoot }),
+      loadEngineeringDoctrineResolution({ stateDir: options.stateDir, userDataRoot }),
     ],
     reload: () => {
       const previous = published;

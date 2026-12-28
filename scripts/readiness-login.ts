@@ -40,7 +40,8 @@ import { join } from "node:path";
 
 import { LIVE_AUTH_PROFILE_SETTING, LIVE_AUTH_PROFILE_UNSET, liveAuthProfile, liveClaudeAccounts } from "./claude-engine-release.js";
 import { readinessPlan, releaseLoginContainerCommand } from "./readiness-plan.js";
-import { canonicalAccountHome, FLYWHEEL_DIR_NAME } from "../src/infra/platform/files/directory-authorities.js";
+import { canonicalAccountHome } from "../src/infra/platform/files/directory-authorities.js";
+import { FLYWHEEL_DIR_NAME } from "../src/infra/platform/files/project-state-directory.js";
 import { processEngineHost, type EngineHost } from "../src/infra/providers/claude-engine.js";
 import { keychainUnlocked } from "../src/infra/platform/macos-keychain.js";
 import { ownedCommandRunner } from "../src/infra/owned-command.js";

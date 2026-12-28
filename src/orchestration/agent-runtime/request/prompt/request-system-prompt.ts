@@ -22,9 +22,9 @@ export function isChatFacing(options: Pick<AgentOptions, "purpose">): boolean {
 
 /** The memory that the memory contributions of `moduleSnapshot` render for the project and account, or null when
  *  they render none. */
-export function readModuleMemory(moduleSnapshot: FirstPartyModuleComposition, directories: Pick<AgentOptions, "projectRoot" | "accountHome">, scope?: "project"): string | null {
+export function readModuleMemory(moduleSnapshot: FirstPartyModuleComposition, directories: Pick<AgentOptions, "stateDir" | "accountHome">, scope?: "project"): string | null {
   return moduleSnapshot.contributions
-    .flatMap((entry) => entry.domain === "memory" ? [entry.value.snapshot({ projectRoot: directories.projectRoot, accountHome: directories.accountHome }, scope)] : [])
+    .flatMap((entry) => entry.domain === "memory" ? [entry.value.snapshot({ stateDir: directories.stateDir, accountHome: directories.accountHome }, scope)] : [])
     .filter((value): value is string => value !== null)
     .join("\n\n") || null;
 }

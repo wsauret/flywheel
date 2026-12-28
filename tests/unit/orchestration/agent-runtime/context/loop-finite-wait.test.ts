@@ -20,6 +20,7 @@ import { SUBAGENT_HANDOFF_SCHEMA } from "../../../../../src/orchestration/module
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { assemblyPinned, RequestToolMap } from "../../../../helpers/request-tool-surface.js";
 import { makeCaptureClient, withSessionNotes } from "./_loop-fixtures.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 const waitCall = (id: string, seconds: number, processId?: string) => ({ events: [
   { kind: "tool_use", toolCall: { id, name: "process", input: { action: "wait", soft_timeout: seconds, ...(processId === undefined ? {} : { process_id: processId }) } } },
@@ -47,7 +48,7 @@ describe("finite managed waits", () => {
     const deadlineMs = Date.now() + (scenario === "expired" ? -1000 : 60_000);
     await runAgentLoop({
       client, tools: await assemblyPinned(new RequestToolMap()), systemPrompt: stableSystemPrompt("test"),
-      instruction: "", executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      instruction: "", executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: kind, promptCacheKey: kind, artifactScopeId: kind, retrievalSessionId: kind,
       seed: { kind: "resume", priorMessages: [{ kind: "user", origin: "system", content: "Interrupted by the runtime." }] },
       persistence: { history: { append: () => {} } },
@@ -92,7 +93,7 @@ describe("finite managed waits", () => {
     const expiries: number[] = [];
     await runAgentLoop({
       client, tools: await assemblyPinned(new RequestToolMap()), systemPrompt: stableSystemPrompt("test"),
-      instruction: "", executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      instruction: "", executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: kind, promptCacheKey: kind, artifactScopeId: kind, retrievalSessionId: kind,
       seed: { kind: "resume", priorMessages: [{ kind: "user", origin: "system", content: "Interrupted by the runtime." }] },
       persistence: { history: { append: () => {} } },
@@ -184,7 +185,7 @@ describe("finite managed waits", () => {
     const process = createProcessTool(registry);
     const result = await runAgentLoop({
       client, tools: new RequestToolMap([["process", process], ["handoff", createHandoffTool({ schema: SUBAGENT_HANDOFF_SCHEMA })]]),
-      systemPrompt: stableSystemPrompt("test"), instruction: "wait", executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      systemPrompt: stableSystemPrompt("test"), instruction: "wait", executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: kind, promptCacheKey: kind, artifactScopeId: kind, retrievalSessionId: kind,
       seed: { kind: "fresh" }, persistence: { history: { append: () => {} } },
       background: createBackgroundExecutionOwner(registry), inputSource, signal: stop.signal,
@@ -245,7 +246,7 @@ describe("finite managed waits", () => {
     } });
     const result = await runAgentLoop({
       client, tools: new RequestToolMap([["process", createProcessTool(registry)], ["handoff", createHandoffTool({ schema: SUBAGENT_HANDOFF_SCHEMA })]]),
-      systemPrompt: stableSystemPrompt("test"), instruction: "wait", executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      systemPrompt: stableSystemPrompt("test"), instruction: "wait", executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: kind, promptCacheKey: kind, artifactScopeId: kind, retrievalSessionId: kind,
       seed: { kind: "fresh" }, persistence: { history: { append: () => {} } },
       background: createBackgroundExecutionOwner(registry), inputSource, signal: stop.signal,
@@ -293,7 +294,7 @@ describe("finite managed waits", () => {
     const notices: string[] = [];
     const result = await runAgentLoop({
       client, tools: new RequestToolMap([["process", createProcessTool(registry)], ["handoff", createHandoffTool({ schema: SUBAGENT_HANDOFF_SCHEMA })]]),
-      systemPrompt: stableSystemPrompt("test"), instruction: "work", executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      systemPrompt: stableSystemPrompt("test"), instruction: "work", executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: kind, promptCacheKey: kind, artifactScopeId: kind, retrievalSessionId: kind,
       seed: { kind: "fresh" }, persistence: { history: { append: () => {} } },
       background: createBackgroundExecutionOwner(registry), inputSource, signal: stop.signal,
@@ -386,7 +387,7 @@ async function openWaitRun(input: {
   const expiries: number[] = [];
   run.start((signal) => runAgentLoop({
     client, tools: notes.tools, checkpoint: notes.checkpoint, systemPrompt: stableSystemPrompt("test"),
-    instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     providerSessionKey: "open-wait", promptCacheKey: "open-wait", artifactScopeId: "open-wait", retrievalSessionId: "open-wait",
     ...(input.humanFacing ? { humanFacing: true } : {}),
     seed: { kind: "resume", priorMessages: [input.seed ?? { kind: "user", content: "Watch CI.", origin: "human" }] },

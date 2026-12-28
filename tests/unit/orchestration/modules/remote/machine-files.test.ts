@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { accountFiles, awsSignInFile, environmentFiles, repositoryPrivateFiles } from "../../../../../src/orchestration/modules/remote/cli/machine-files.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { ownedCommandResult } from "../../../../helpers/owned-command-fake.js"
 
 const temporary = temporaryDirectories()
@@ -11,7 +11,11 @@ function laptop() {
   const accountHome = realpathSync(temporary("machine-files-"))
   const projectRoot = join(accountHome, "app")
   mkdirSync(projectRoot)
-  return { accountHome, projectRoot, executionCwd: projectRoot, userDataRoot: join(accountHome, ".flywheel") }
+  return { accountHome, ...projectFolders(projectRoot), executionCwd: projectRoot, userDataRoot: join(accountHome, ".flywheel") }
+}
+
+function cloneFiles(root: string, names: string[]) {
+  return { folders: [{ source: root, path: "" }], environments: names.map(name => join(root, name)), isPrivate: async () => true }
 }
 
 const machine = { home: "/home/remote", root: "/home/remote/app" }
@@ -40,7 +44,7 @@ test("AWS credential paths stay local across environment files and aliases, whil
   writeFileSync(join(accountHome, "key.p8"), "private key")
   writeFileSync(join(projectRoot, ".env"), "OTHER=~/custom.ini\nKEY=~/key.p8\n")
   writeFileSync(join(projectRoot, ".env.local"), "AWS_SHARED_CREDENTIALS_FILE=~/profile.ini\n")
-  const items = await environmentFiles(directories, projectRoot, machine, { environments: [".env", ".env.local"], isPrivate: async () => true })
+  const items = await environmentFiles(directories, projectRoot, machine, cloneFiles(projectRoot, [".env", ".env.local"]))
   expect(items.map(item => item.to)).toEqual([`${machine.root}/.env`, `${machine.root}/.env.local`, `${machine.home}/key.p8`])
   const staged = join(accountHome, "staged")
   items.at(-1)?.stage(staged)
@@ -71,7 +75,7 @@ for (const mode of ["fresh", "clone"]) {
     ].join("\n"))
     const project = mode === "fresh"
       ? await repositoryPrivateFiles(projectRoot, async () => ownedCommandResult(".env\0.env.local\0"))
-      : { environments: [".env", ".env.local"], isPrivate: async () => true }
+      : cloneFiles(projectRoot, [".env", ".env.local"])
     const files = await environmentFiles(directories, projectRoot, machine, project)
     expect(files.map(file => file.path)).toStrictEqual([".env", ".env.local"])
     for (const file of files) {
@@ -89,7 +93,19 @@ test("a credential file inside the project cannot fall through to the ordinary c
   const { projectRoot } = directories
   writeFileSync(join(projectRoot, "custom.ini"), "fixture")
   writeFileSync(join(projectRoot, ".env"), "AWS_SHARED_CREDENTIALS_FILE=custom.ini\n")
-  await expect(environmentFiles(directories, projectRoot, machine, { environments: [".env"], isPrivate: async () => true })).rejects.toThrow("outside the project")
+  await expect(environmentFiles(directories, projectRoot, machine, cloneFiles(projectRoot, [".env"]))).rejects.toThrow("outside the project")
   const fresh = await repositoryPrivateFiles(projectRoot, async () => ownedCommandResult(".env\0"))
   expect((await environmentFiles(directories, projectRoot, machine, fresh)).map(file => file.path)).toEqual([".env"])
+
+  const data = join(directories.userDataRoot, "projects", "app-01234567")
+  mkdirSync(data, { recursive: true })
+  writeFileSync(join(data, "custom.ini"), "fixture")
+  writeFileSync(join(projectRoot, ".env"), `AWS_SHARED_CREDENTIALS_FILE=${join(data, "custom.ini")}\n`)
+  const project = cloneFiles(projectRoot, [".env"])
+  project.folders.push({ source: data, path: "nested/.flywheel" })
+  await expect(environmentFiles(directories, projectRoot, machine, project)).rejects.toThrow("outside the project")
+
+  // Setup can clone a different project from the one where it started.
+  writeFileSync(join(projectRoot, ".env"), "AWS_SHARED_CREDENTIALS_FILE=nested/.flywheel/custom.ini\n")
+  await expect(environmentFiles(directories, projectRoot, machine, project)).rejects.toThrow("outside the project")
 })

@@ -1,5 +1,9 @@
-import { sep } from "node:path";
+import { existsSync } from "node:fs";
+import { relative, sep } from "node:path";
 import type { Node } from "web-tree-sitter";
+import type { ProjectStateDir } from "../../../../../infra/platform/files/project-state-directory.js";
+import { projectsDir } from "../../../../../infra/projects/project-records.js";
+import { formerDataDir } from "../../../../workspace-state/former-data-folder.js";
 import { extractShellCommand, outputRedirectTarget } from "./bash-command-parts.js";
 import { loadBashParser } from "./bash-parser.js";
 import { shellWriteEffects, type ShellOperand, type ShellWriteEffect } from "./bash-write-effects.js";
@@ -7,7 +11,7 @@ import { expandWriteArguments } from "./bash-write-argv.js";
 import { joinShellFlow, shellFlow, shellSubstitutions, walkShellFlow, type ShellTransfers } from "./bash-write-flow.js";
 import { registeredWorktreeRoots } from "./bash-write-roots.js";
 import { ShellState } from "./bash-write-state.js";
-import { expandShellFields, expandShellWord, isShellSink, placeShellPath, type ShellDialect } from "./bash-write-words.js";
+import { expandShellFields, expandShellWord, isShellSink, placeShellPath, type ExpandedWord, type ShellDialect } from "./bash-write-words.js";
 import { unwrapShellCommand } from "./bash-write-wrappers.js";
 import type { ShellEnvironment } from "../shell-environment.js";
 
@@ -15,6 +19,7 @@ import type { ShellEnvironment } from "../shell-environment.js";
  * A read-only persona admits only scratch writes. Cwd never adds a root. */
 export interface WriteScope {
   readonly projectRoot: string;
+  readonly stateDir: ProjectStateDir;
   readonly userDataRoot: string;
   readonly scratchDir?: string;
   /** A fresh directory that the runtime created for this one command. */
@@ -25,13 +30,31 @@ export interface WriteScope {
   readonly readOnly?: boolean;
 }
 
-/** What one analysis judges: where the command starts, and which placed,
- * physical target paths the caller's rule admits. */
+/** Why a rule refuses a target.
+ * - `outside`: no folder of the rule holds it.
+ * - `other-project`: it is in the data of another project, or removes that data.
+ * - `former-data`: the project's data left that place. A file there would hide
+ *   from the project, or start a second store of it. */
+export type WriteRefusal = "outside" | "other-project" | "former-data";
+
+/** What a command does to what its target holds. */
+interface WriteReach {
+  /** It removes the target with all of it. */
+  readonly deletes: boolean;
+  /** It changes all of it. */
+  readonly recursive: boolean;
+  /** Its wildcard stands for no hidden name in the target. */
+  readonly skipsHidden: boolean;
+}
+
+/** What one analysis judges: where the command starts, and why the caller's
+ * rule refuses a placed, physical target path, or undefined for one that it
+ * admits. */
 export interface ShellWriteAdmission {
   readonly cwd: string;
   readonly env: Readonly<ShellEnvironment>;
   readonly dialect?: ShellDialect;
-  readonly admits: (path: string) => boolean;
+  readonly refusal: (path: string, reach: WriteReach) => WriteRefusal | undefined;
 }
 
 /** `refused`: a placed target that the rule does not admit. `ambiguousCwd`
@@ -39,28 +62,46 @@ export interface ShellWriteAdmission {
  * directory. `unplaceable`: a target that analysis cannot place, whatever
  * the rule. */
 export type WriteViolation =
-  | { readonly kind: "refused"; readonly path: string; readonly raw: string; readonly effect: string; readonly ambiguousCwd: boolean }
+  | { readonly kind: "refused"; readonly refusal: WriteRefusal; readonly path: string; readonly raw: string; readonly effect: string; readonly ambiguousCwd: boolean }
   | { readonly kind: "unplaceable"; readonly raw: string; readonly effect: string };
 
-/** The rule of a write scope: a target inside the project, the user data
- * root, or a registered worktree, or only inside scratch for a read-only
- * persona. Roots are placed once, on first use, the way targets are. */
+const within = (path: string, root: string): boolean => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
+
+/** The rule of a write scope: a target inside the project, its data folder,
+ * the user data root, or a registered worktree, or only inside scratch for a
+ * read-only persona. The user data root also holds the data of every other
+ * project, and only a folder of this scope that is in there itself, such as
+ * the project's own data folder, opens a place in it. Folders are placed
+ * once, on first use, the way targets are. */
 export function scopeAdmission(scope: WriteScope): ShellWriteAdmission {
   const dialect = scope.dialect ?? "bash";
-  let roots: string[] | undefined;
-  const allowedRoots = (): readonly string[] => {
-    roots ??= [scope.temporaryDirectory, ...(scope.readOnly ? [scope.scratchDir] : [scope.projectRoot, scope.userDataRoot, ...registeredWorktreeRoots(scope.projectRoot)])]
-      .filter((path): path is string => path !== undefined)
-      .map(path => placeShellPath({ value: path }, scope.cwd, dialect))
-      .filter((path): path is string => path !== null);
-    return roots;
+  const placeAll = (paths: readonly (string | undefined)[]): readonly string[] => paths.flatMap(path => {
+    const placed = path === undefined ? null : placeShellPath({ value: path }, scope.cwd, dialect);
+    return placed === null ? [] : [placed];
+  });
+  const place = () => scope.readOnly ? { own: placeAll([scope.temporaryDirectory, scope.scratchDir]), entries: [], former: [] } : {
+    own: placeAll([scope.temporaryDirectory, scope.projectRoot, scope.stateDir, scope.userDataRoot, ...registeredWorktreeRoots(scope.projectRoot)]),
+    entries: placeAll([projectsDir(scope.userDataRoot)]),
+    former: placeAll([formerDataDir(scope)]),
   };
-  return {
-    cwd: scope.cwd,
-    env: scope.env,
-    dialect,
-    admits: path => allowedRoots().some(rootPath => path === rootPath || path.startsWith(rootPath.endsWith(sep) ? rootPath : rootPath + sep)),
+  let folders: ReturnType<typeof place> | undefined;
+  const refusal: ShellWriteAdmission["refusal"] = (path, { deletes, recursive, skipsHidden }) => {
+    folders ??= place();
+    const { own, entries, former } = folders;
+    const holders = own.filter(root => within(path, root));
+    if (holders.length === 0) return "outside";
+    const holds = (folder: string): boolean => within(folder, path) && !(skipsHidden && relative(path, folder).startsWith("."));
+    if (entries.some(folder => ((deletes || recursive) && holds(folder)) || (within(path, folder) && !holders.some(root => within(root, folder))))) return "other-project";
+    // A project whose data never was in its folder has nothing there that such a command could reach.
+    if (former.some(folder => within(path, folder) || (recursive && holds(folder) && existsSync(folder)))) return "former-data";
+    return undefined;
   };
+  return { cwd: scope.cwd, env: scope.env, dialect, refusal };
+}
+
+interface Refused {
+  readonly path: string;
+  readonly refusal: WriteRefusal;
 }
 
 class RefusedWrite extends Error {
@@ -79,7 +120,7 @@ export async function shellWriteViolation(root: Node, scope: ShellWriteAdmission
   const dialect = scope.dialect ?? "bash";
   let remainingNodes = 100_000;
   const unplaceable = (effect: string, raw: string): never => { throw new RefusedWrite({ kind: "unplaceable", effect, raw }); };
-  const refuse = (path: string, effect: string, raw: string, ambiguousCwd = false): never => { throw new RefusedWrite({ kind: "refused", path, effect, raw, ambiguousCwd }); };
+  const refuse = ({ path, refusal }: Refused, effect: string, raw: string, ambiguousCwd = false): never => { throw new RefusedWrite({ kind: "refused", refusal, path, effect, raw, ambiguousCwd }); };
   // An operand that no argv expansion produced expands from its value, not
   // its spelling: an effect can cut a prefix from the value, as `of=` from a
   // `dd` operand, and the spelling keeps that prefix for the message.
@@ -94,7 +135,13 @@ export async function shellWriteViolation(root: Node, scope: ShellWriteAdmission
     const words = fields(effect.operand, expansion, effect.literal);
     if (!words) return unplaceable(effect.effect, raw);
     const paths: string[] = [];
-    let refused: string | undefined;
+    const refusedTarget = (path: string, { value, wildcard }: ExpandedWord): Refused | undefined => {
+      const recursive = effect.recursive === true;
+      const skipsHidden = recursive && dialect === "bash" && wildcard !== undefined && value[value.lastIndexOf("/", wildcard) + 1] !== ".";
+      const refusal = scope.refusal(path, { deletes: effect.deleteEntry === true, recursive, skipsHidden });
+      return refusal && { path, refusal };
+    };
+    let refused: Refused | undefined;
     for (let cwd of state.workingDirectories) {
       for (const directory of effect.directories ?? []) {
         const expanded = fields(directory, expansion);
@@ -105,12 +152,13 @@ export async function shellWriteViolation(root: Node, scope: ShellWriteAdmission
         if (isShellSink(word.value, dialect)) continue;
         // A network share is never placed physically; the rule judges its spelling.
         if (dialect === "powershell" && /^(?:\\\\|\/\/)/.test(word.value)) {
-          if (!scope.admits(word.value)) return refuse(word.value, effect.effect, raw);
+          const share = refusedTarget(word.value, word);
+          if (share) return refuse(share, effect.effect, raw);
           continue;
         }
         const path = state.place(word, dialect, effect.deleteEntry, cwd);
         if (path === null) return unplaceable(effect.effect, raw);
-        if (!scope.admits(path)) refused ??= path;
+        refused ??= refusedTarget(path, word);
         paths.push(path);
       }
     }

@@ -132,7 +132,7 @@ A profile's identifier is immutable and lowercase, and its mutable display name,
 
 ## ARCH-PROVIDERS-009: One profile owner resolves the effective profile
 
-The profile manager owns the account profile catalog and default selection, and it resolves the effective profile once at each composition boundary. Consumers receive a profile identifier and never interpret the environment, bindings, or markers themselves. A project's profile binding lives in global user configuration keyed by the canonical project root, never in project-local configuration.
+The profile manager owns the account profile catalog and default selection, and it resolves the effective profile once at each composition boundary. Consumers receive a profile identifier and never interpret the environment, bindings, or markers themselves. A project's profile binding lives in the account data root, in the project's entry once the account chose the entries, never in the project root.
 
 Because: Profile choice is account authority, and project content must not select which account credentials can read it.
 Not: Letting each credential consumer resolve the profile.

@@ -4,6 +4,7 @@ import { basename, dirname } from "node:path"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { openExistingContainedDirectory } from "../../../../infra/platform/files/descriptor-directory.js"
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
+import { foldersAt } from "../../../../infra/projects/project-place.js"
 import { apiKeyReference } from "../../../../infra/providers/auth/store/api-key-reference.js"
 import { isCredentialCollection, type Credential } from "../../../../infra/providers/auth/store/auth-store-types.js"
 import { loadAuthStoreWithDiagnostics } from "../../../../infra/providers/auth/store/auth-store.js"
@@ -86,9 +87,11 @@ export async function sendNamedProfile(client: RelayClient, selection: RemoteSel
 
 /** The profile that `projectRoot` uses when nothing selects another one, with
  *  this machine's other profiles. Reads without a write or a lock. */
-export function effectiveProfile({ userDataRoot }: StartupDirectories, projectRoot: string): AuthProfileResolution {
-  const { config } = readConfigSnapshot(userDataRoot)
-  return new AuthProfileManager({ userDataRoot, projectRoot, env: {}, config: () => config }).inspect()
+export function effectiveProfile(directories: StartupDirectories, projectRoot: string): AuthProfileResolution {
+  const { userDataRoot } = directories
+  const project = projectRoot === directories.projectRoot ? directories : foldersAt(userDataRoot, projectRoot)
+  const { config } = readConfigSnapshot(userDataRoot, project)
+  return new AuthProfileManager({ userDataRoot, projectRoot, settingsDir: project.settingsDir, env: {}, config: () => config }).inspect()
 }
 
 /** Attaches to the project `selection` names, waking it when it is asleep,
@@ -141,9 +144,9 @@ function parseArguments(args: readonly string[]): SendRequest | undefined {
  *  config publishes, and its model settings. Answers why when this machine
  *  has no such profile. */
 export function readProfile(directories: StartupDirectories, selector: string): SentProfile | string {
-  const { config } = readConfigSnapshot(directories.userDataRoot)
+  const { config } = readConfigSnapshot(directories.userDataRoot, directories)
   publishCustomProvidersFromConfig(config)
-  const manager = new AuthProfileManager({ userDataRoot: directories.userDataRoot, projectRoot: directories.projectRoot, env: { FLYWHEEL_AUTH_PROFILE: selector }, config: () => config })
+  const manager = new AuthProfileManager({ ...directories, env: { FLYWHEEL_AUTH_PROFILE: selector }, config: () => config })
   const profile = manager.inspect()
   if (!profile.availableProfiles.some(({ id }) => id === profile.id)) {
     const names = profile.availableProfiles.map(({ displayName }) => displayName)

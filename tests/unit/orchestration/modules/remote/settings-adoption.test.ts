@@ -13,6 +13,7 @@ describe("adopting another computer's settings", () => {
   test("a new home takes each setting that can hold there, and no setting of one computer or one project", () => {
     const sent = `
 theme = "aura"
+project_data = "flywheel-folder"
 tabs_hint_dismissed = true
 [updates]
 auto_install = false
@@ -52,7 +53,7 @@ keep_awake = false
 `
     const travels = portableSettings(sent, "work")
     // What stays here never leaves this computer, not even to be refused there.
-    for (const stays of ["fixture-secret", "docs.example.test", "127.0.0.1", "localhost", "/workspace/tool", "keep_awake", "m-other"]) expect(travels).not.toContain(stays)
+    for (const stays of ["fixture-secret", "docs.example.test", "127.0.0.1", "localhost", "/workspace/tool", "keep_awake", "m-other", "project_data"]) expect(travels).not.toContain(stays)
     const merged = mergeSettings("", travels, work)
     expect(Bun.TOML.parse(merged.text)).toEqual({
       theme: "aura",

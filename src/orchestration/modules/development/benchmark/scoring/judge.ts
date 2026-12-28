@@ -1,3 +1,4 @@
+import { projectStateDir } from "../../../../../infra/platform/files/project-state-directory.js";
 import type { RuntimeEvent } from "../../../../../infra/substrate/runtime-facts/runtime-event-types.js";
 import { DebugLog } from "../../../../../infra/diagnostics/debug-log.js";
 import type { CapacityReset } from "../../../../../infra/providers/llm/errors/provider-error-copy.js";
@@ -157,6 +158,7 @@ export function createAgentJudge(options: AgentJudgeOptions): JudgeModel {
             },
             executionCwd: blindRoot,
             projectRoot: blindRoot,
+            stateDir: projectStateDir(blindRoot),
             userDataRoot: options.userDataRoot,
             accountHome: options.accountHome,
             ...(options.profileId ? { activeProfileId: options.profileId } : {}),

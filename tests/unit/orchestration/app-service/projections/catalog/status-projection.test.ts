@@ -39,6 +39,7 @@ import { quietOutputCollaborators } from "../../../../../helpers/output-projecti
 import { freshProcessorClaims } from "../../../../../helpers/processor-claims.js"
 import { mockRunner, supervisorBaseDeps } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
 import { append, cutChat, recordTurnEnd, userTurn, withProject } from "../../_session-recovery-fixture.js"
+import { projectFolders } from "../../../../../helpers/directories.js"
 
 const dbDirectory = mkdtempSync(join(tmpdir(), "fw-status-projection-"))
 const dbFile = join(dbDirectory, "flywheel.sqlite")
@@ -335,7 +336,7 @@ describe("status projection", () => {
   test.each(["snapshot", "store", "refresh"] as const)("idle status anchors after deferred output publication through %s", async (source) => {
     const reader = runtime.runSync(EventStoreService)
     const sessionStore = createSessionStore(runtime, reader)
-    const manager = createSessionManager({ projectRoot: dbDirectory, executionCwd: dbDirectory, projectionReader: reader, writer: reader })
+    const manager = createSessionManager({ ...projectFolders(dbDirectory), executionCwd: dbDirectory, projectionReader: reader, writer: reader })
     const keeper = createCommandKeeper({ reader, writer: reader, manager })
     const backgroundLane = createRuntimeBackgroundLane(dbDirectory, { createClient: () => { throw new Error("unexpected background read") } })
     const transcriptCache = createTranscriptProjectionCache({ sessionStore, reader, projectionReader: reader, projectRoot: dbDirectory })

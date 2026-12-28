@@ -4,6 +4,7 @@ import { dirname, join } from "node:path"
 import { createCliLauncher } from "../../../../../../src/cli/account-service/runtime-launch.js"
 import { ownedCommandRunner, type OwnedCommandRunner } from "../../../../../../src/infra/owned-command.js"
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createWorkLandings, type AgentWork, type Capture, type Landing, type WorkLandings } from "../../../../../../src/orchestration/modules/cloud-agents/landing/work-landings.js"
@@ -95,8 +96,8 @@ interface Project extends ReturnType<typeof files> {
   commands(): string[][]
   /** How many processes of the landings run now. */
   running(): number
-  /** Another owner on the same private Git directories, as after a restart. */
-  restart(options?: { readonly maxFileBytes?: number }): WorkLandings
+  /** Another owner on the same private Git directories, as after a restart, or on the ones that `stateRoot` holds. */
+  restart(options?: { readonly maxFileBytes?: number; readonly stateRoot?: string }): WorkLandings
 }
 
 export function landingHarness() {
@@ -193,7 +194,7 @@ async function startMachine(input: { readonly agent: string; readonly from: Capt
 
 /** The real store of the agent's session `a`, which receives the records of its landings. */
 export function landingRecorder(home: Project) {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(join(home.stateRoot, "..")))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(join(home.stateRoot, ".."))))
   const writer = createSessionFactWriter({ sessionId: "a", writer: asAsyncEventWriter(store) })
   return {
     store, writer, record: { writer, conversationId: "conversation", sessionIds: ["a", "child"] },

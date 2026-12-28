@@ -16,11 +16,12 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { allCommandHandoversAsync, COMMAND_HANDOVER_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/command-handover.js";
 import { registerCapacityWaits } from "../../../../../src/orchestration/session/control/capacity-wait.js";
 import { noAccountRequests } from "../../../../helpers/account-requests.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { fakeContainer, handedOverRow, handoverAuthority } from "../_command-handover-fixtures.js";
 import { makeMockOps } from "../tools/bash/_bash-fixtures.js";
 import { createNotificationCapture, makeContext, makeDeps, TEST_RATIONALE } from "./_fixtures.js";
 import { discardingSessionFactWriter } from "../../../../helpers/event-writer-doubles.js";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
 
 const temporary = temporaryDirectories();
 
@@ -131,7 +132,7 @@ async function holdSettlement(run: ReturnType<typeof heldDispatch>) {
  *  cut lands then. Give `sessionEventStore` to the dispatch, then `hold` the
  *  child's session. */
 function holdCapacitySettlement() {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(temporary("child-capacity-")));
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(temporary("child-capacity-"))));
   const surface = asAsyncEventReadSurface(store);
   const closing = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -317,7 +318,7 @@ describe("subagent pause", () => {
 
   it("a planned replacement hands over the child's running command without showing a pause to the parent", async () => {
     const dir = temporary("child-command-handover-");
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir));
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)));
     const events: string[] = [];
     const container = fakeContainer(events, "handed_over");
     const run = heldDispatch({ commandHandover: handoverAuthority({ reader: store, writer: asAsyncEventWriter(store), handsOver: true }) });
@@ -326,7 +327,7 @@ describe("subagent pause", () => {
       const background = await run.background;
       await background.shell.run({
         command: "bun run dev",
-        context: { executionCwd: dir, userDataRoot: `${dir}/.test-account`, projectRoot: dir, scratchDir: dir, toolUseId: "toolu_child", artifactScopeId: "child", retrievalSessionId: "child", sessionId: "child" },
+        context: { executionCwd: dir, userDataRoot: `${dir}/.test-account`, ...projectFolders(dir), scratchDir: dir, toolUseId: "toolu_child", artifactScopeId: "child", retrievalSessionId: "child", sessionId: "child" },
         spawnOwned: async () => container.owned,
         env: {}, operations: makeMockOps(), platform: "linux", tempDir: dir,
         executionOutputThrottleMs: 5, foreground: false, rawOutput: false,
@@ -350,7 +351,7 @@ describe("subagent pause", () => {
 
   it("a child whose run's conversation holds a handed-over command adopts it before its first request", async () => {
     const dir = temporary("child-command-handover-");
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir));
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)));
     const container = fakeContainer([]);
     const row = handedOverRow(dir, { sessionId: "child", conversationId: "child-conversation" });
     store.putInFlight("child", COMMAND_HANDOVER_IN_FLIGHT_KIND, row.processId, row);

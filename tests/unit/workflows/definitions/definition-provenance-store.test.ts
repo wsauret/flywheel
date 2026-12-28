@@ -17,10 +17,11 @@ import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/age
 import { testSkill } from "../../../helpers/skill-fixtures.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
 import { canonicalWorkflowRecord } from "../../../../src/workflows/schema/definition-records.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 /** A writer of one workflow run's facts, which records them where a launch does. */
 function makeWriter(workflowId: string, baseDir: string) {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
   const writer = createSessionFactWriter({ owner: { kind: "workflow", workflowId }, writer: asAsyncEventWriter(store) })
   return {
     writer,

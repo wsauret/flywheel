@@ -4,15 +4,18 @@ import { Log } from "../../infra/diagnostics/log.js";
 import { createOrderedLane } from "../../infra/async/ordered-lane.js";
 import type { FlywheelConfig } from "./schema/schema.js";
 import { CONFIG_DEFAULTS } from "./schema/schema.js";
+import { projectSettingsFile } from "../../infra/platform/files/paths.js";
 import { ConfigPublicationError, heldConfigIdentity, publishedConfigIdentity, readConfigAt, watchConfigFile, withConfigOwnership, type ConfigFileLocation, type ConfigReadResult, type ConfigWatchOptions } from "./config-file.js";
-import { ConfigLoadError, decodeCanonicalConfigText, type ConfigDiagnostic } from "./loader.js";
+import { composeConfig, ConfigLoadError, decodeConfigReads, mergeDiagnostics, readProjectSettings, type ConfigDiagnostic, type ConfigReads, type DecodedConfigReads } from "./loader.js";
+import { settingsPlace, type SettingsFile, type SettingsPlace, type SettingsProject } from "./project-settings.js";
 import { type ModuleConfigSection, configSection, installedModuleConfigSettings } from "./schema/config-section.js";
 import type { Schema } from "effect";
 import { installedProviderSettings } from "../module-contract/module-catalog.js";
 import { PERSISTED_SETTING_DEFINITIONS, profileBooleanSettingDefinition, projectSettingDefinition, settingDefinitions, type ApplicationMode, type PersistedSettingDefinition, type ProfileBooleanSettingId, type ProjectSettingId, type SettingApplication, type SettingDefinition, type SettingDefinitionId } from "./schema/setting-definitions.js";
-import { ConfigWriteError, patchDefinedSetting, patchProfileBoolean, patchProfileProviderSetting, patchProjectSetting } from "./writer.js";
+import { ConfigWriteError, patchDefinedSetting, patchProfileBoolean, patchProfileProviderSetting } from "./writer.js";
+import { tomlValueLiteral, upsertSemanticAssignment } from "./config-assignment.js";
 import type { RuntimeConfigValues } from "../../protocol/settings/runtime-config-protocol-types.js";
-import { convertRetiredConfig, hasRetiredConfig, readUnconverted, withoutAccountAutoDelete } from "./retired-config-tables.js";
+import { convertRetiredConfig, hasRetiredConfig, readUnconverted, withoutAccountAutoDelete } from "./conversion/retired-config-tables.js";
 
 export const CONFIG_VALUE_ABSENT = Symbol("config-value-absent");
 const log = Log.create({ service: "runtime-config" });
@@ -31,7 +34,11 @@ export interface RuntimeConfigSnapshot {
   readonly warnings: readonly string[];
   readonly diagnostics: readonly ConfigDiagnostic[];
   readonly sourceIdentity: string;
+  /** The status of the account's file. */
   readonly status: RuntimeConfigStatus;
+  /** The status of the project's own settings file, absent while the account's file holds the project's settings. A
+   *  fault here leaves the account's settings in force, and a fault there leaves the project's. */
+  readonly projectStatus?: RuntimeConfigStatus;
 }
 
 type ConfigSubscriberOutcome =
@@ -44,7 +51,8 @@ export type ConfigMutationResult =
 type Subscriber = (snapshot: RuntimeConfigSnapshot) => void | Promise<void>;
 type UseTimeDecoder<T> = (read: ConfigReadResult) => T;
 type UseTimeDecision<T, R> = (value: T) => R;
-interface DecodedConfig { readonly config: FlywheelConfig; readonly warnings: string[]; readonly diagnostics: readonly ConfigDiagnostic[] }
+/** The config as it is when `source` is the text of the edited file. Throws for a text that does not decode. */
+type DecodeSource = (source: string) => FlywheelConfig;
 interface ChangedDefinition { readonly id: string; readonly applications: readonly SettingApplication[] }
 interface ConfigPublication { readonly snapshot: RuntimeConfigSnapshot; readonly settlement: Promise<ConfigSubscriberOutcome> }
 interface SubscriberWaiter { readonly resolve: () => void; readonly reject: (error: unknown) => void }
@@ -55,6 +63,8 @@ type StagedMutation =
   | { readonly publication: RuntimeConfigSnapshot; readonly durabilityWarning: string | undefined; readonly settlement: Promise<ConfigSubscriberOutcome> };
 
 export interface RuntimeConfigOwnerOptions extends ConfigFileLocation {
+  /** The project whose own settings the config holds. Without one, the config holds what the account's file states. */
+  readonly project?: SettingsProject;
   readonly watch?: boolean;
   readonly watchOptions?: ConfigWatchOptions;
   readonly env?: { readonly [key: string]: string | undefined };
@@ -63,6 +73,7 @@ export interface RuntimeConfigOwnerOptions extends ConfigFileLocation {
 }
 
 export interface RuntimeConfigOwner {
+  readonly project?: SettingsProject;
   snapshot(): RuntimeConfigSnapshot;
   refresh(): Promise<RuntimeConfigSnapshot>;
   /** Runs `subscriber` after a publication that changed the named setting, or
@@ -81,16 +92,19 @@ export interface RuntimeConfigOwner {
   mutateModuleSetting(section: ModuleConfigSection, key: string, expected: boolean | readonly number[], value: boolean | readonly number[], defaultValue: boolean | readonly number[], profileId?: string): Promise<ConfigMutationResult>;
   /** Compare selected JSON-compatible semantics from a freshly decoded section under ownership.
    * Patch synchronously using that same section and source. Validate before publication and await section subscribers.
-   * Stale or invalid edits publish nothing; publication and subscriber outcomes retain their normal mutation meanings. */
-  mutateSection<S extends Schema.Top & Schema.Decoder<unknown, never>>(section: ModuleConfigSection<S>, expected: ConfigExpectedValue, select: (value: S["Type"]) => ConfigExpectedValue, patch: (source: string, value: S["Type"]) => string): Promise<ConfigMutationResult>;
+   * Stale or invalid edits publish nothing; publication and subscriber outcomes retain their normal mutation meanings.
+   * A patch that returns undefined publishes nothing either, and the result is ok when the expectation holds.
+   * With `projectRoot`, the edit is of that project's settings: the source is the file that holds them, and `at` turns
+   * a path in a project's own file into the path in that source. Without it, the source is the account's file. */
+  mutateSection<S extends Schema.Top & Schema.Decoder<unknown, never>>(section: ModuleConfigSection<S>, expected: ConfigExpectedValue, select: (value: S["Type"]) => ConfigExpectedValue, patch: (source: string, value: S["Type"], at: SettingsPlace["path"]) => string | undefined, projectRoot?: string): Promise<ConfigMutationResult>;
   mutateProfileBoolean(settingId: ProfileBooleanSettingId, profileId: string, expected: boolean, value: boolean): Promise<ConfigMutationResult>;
   /** Edits the provider tables in one validated commit. `edit` runs under ownership with the fresh source and its
    *  decoded [custom_providers] and [local_providers] tables, so a decision that depends on the current entries,
    *  such as a free id, is made against the bytes that the write replaces. It returns the next text, or undefined to
    *  write and publish nothing; then the result is ok with the current snapshot. */
   mutateProviderTables(edit: (source: string, tables: Pick<FlywheelConfig, "custom_providers" | "local_providers">) => string | undefined): Promise<ConfigMutationResult>;
-  /** Writes one setting of one project, keyed by canonical project root
-   *  (ARCH-RUNTIME-086). An unauthored value is compared as the setting's
+  /** Writes one setting of the project at the canonical root `projectRoot`
+   *  (ARCH-RUNTIME-086), in the file that holds its settings. An unauthored value is compared as the setting's
    *  default, and no other project's value is read or written. */
   mutateProjectSetting<Id extends ProjectSettingId>(settingId: Id, projectRoot: string, expected: RuntimeConfigValues[Id], value: RuntimeConfigValues[Id]): Promise<ConfigMutationResult>;
   /** Removes the retired account-wide automatic deletion of unused chats in
@@ -134,7 +148,7 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
   const snapshotSubscribers = new Set<Subscriber>();
   const subscriberLanes = new Map<Subscriber, SubscriberLane>();
   const ownedInvocations = new Set<Promise<void>>();
-  let current = await publicationLane.run(async () => snapshotFromRead(options, await readCurrentConfig(options), undefined));
+  let current = await publicationLane.run(async () => snapshotFromReads(options, await readCurrentFiles(options), undefined));
 
   const invokeSubscriber = (subscriber: Subscriber, lane: SubscriberLane, invocation: SubscriberInvocation): void => {
     const active = Promise.resolve().then(() => subscriber(invocation.snapshot)).then(
@@ -209,7 +223,7 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
 
   const publishFromDisk = async (): Promise<ConfigPublication> => {
     if (disposed) return { snapshot: current, settlement: Promise.resolve({ kind: "settled" }) };
-    const next = snapshotFromRead(options, await readCurrentConfig(options), current);
+    const next = snapshotFromReads(options, await readCurrentFiles(options), current);
     if (samePublication(current, next)) return { snapshot: current, settlement: Promise.resolve({ kind: "settled" }) };
     const previous = current;
     current = next;
@@ -223,12 +237,14 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
     return publication.snapshot;
   };
 
-  const watcher = options.watch === false ? undefined : (options.watchFile ?? watchConfigFile)(options, () => { void refresh(); }, options.watchOptions);
+  const ownFile: ConfigFileLocation | undefined = options.project?.settingsDir === undefined ? undefined : { configPath: projectSettingsFile(options.project.settingsDir) };
+  const watcher = options.watch === false ? undefined : (options.watchFile ?? watchConfigFile)(options, () => { void refresh(); }, ownFile === undefined ? options.watchOptions : { ...options.watchOptions, companion: ownFile });
 
   const mutateConfig = async (
     expected: ConfigExpectedValue,
-    actualValue: (source: string) => ConfigExpectedValue,
-    patch: (source: string) => string | undefined,
+    actualValue: (source: string, decode: DecodeSource) => ConfigExpectedValue,
+    patch: (source: string, decode: DecodeSource) => string | undefined,
+    file: SettingsFile = "account",
   ): Promise<ConfigMutationResult> => {
     const staged = await publicationLane.run<StagedMutation>(async () => {
       if (disposed) return { result: failure("disposed", "Runtime config owner is disposed") };
@@ -237,23 +253,31 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
       let mutationFailure: Extract<ConfigMutationResult, { readonly ok: false }> | undefined;
       let unchanged = false;
       try {
-        await (options.withOwnership ?? withConfigOwnership)(options, (ownership) => {
+        // The other file is only read, so its lock is never held together with this one.
+        const account = file === "account" ? undefined : await readCurrentConfig(options);
+        await (options.withOwnership ?? withConfigOwnership)(file === "account" ? options : ownFile ?? options, (ownership) => {
           let nextText: string | undefined;
-          let decoded: DecodedConfig;
+          let reads: ConfigReads;
+          let decoded: DecodedConfigReads;
           try {
-            const read = convertRetiredConfig(ownership, (text) => { decodePatchedText(text, options); }, options);
+            const read = account === undefined ? convertRetiredConfig(ownership, (text) => { validateAccountText(text, options); }, options) : ownership.read();
             if (read.kind === "failure") throw new ConfigWriteError("Config file was refused or unreadable");
             const source = read.kind === "text" ? read.text : "";
-            if (!expectedMatches(actualValue(source), expected)) {
+            const project = account === undefined ? readProjectSettings(options.project) : undefined;
+            const readsWith = (text: string): ConfigReads => account === undefined ? { account: { kind: "text", text }, project } : { account, project: { kind: "text", text } };
+            const decode: DecodeSource = (text) => composeConfig(decodeEdited(readsWith(text), file, options), options.project?.projectRoot, current.config);
+            if (!expectedMatches(actualValue(source, decode), expected)) {
               mutationFailure = failure("stale", "Expected configuration values are stale");
               return;
             }
-            nextText = patch(source);
+            nextText = patch(source, decode);
             if (nextText === undefined) {
               unchanged = true;
               return;
             }
-            decoded = decodePatchedText(nextText, options);
+            reads = readsWith(nextText);
+            decoded = decodeEdited(reads, file, options);
+            if (file === "account") requireModuleSelection(decoded.account);
           } catch (error) {
             mutationFailure = failure("parse-or-decode-failed", errorMessage(error));
             return;
@@ -266,7 +290,8 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
             mutationFailure = failure(error instanceof ConfigPublicationError && error.outcome === "unknown" ? "write-outcome-unknown" : "write-not-applied", errorMessage(error));
             return;
           }
-          publication = freezeSnapshot({ revision: current.revision + 1, config: decoded.config, warnings: durabilityWarning === undefined ? decoded.warnings : [...decoded.warnings, "Config saved but publication verification or durability could not be confirmed."], diagnostics: decoded.diagnostics, sourceIdentity: sourceIdentity(nextText), status: { kind: "valid" } });
+          const saved = snapshotFromReads(options, reads, current, decoded);
+          publication = durabilityWarning === undefined ? saved : freezeSnapshot({ ...saved, warnings: [...saved.warnings, "Config saved but publication verification or durability could not be confirmed."] });
         });
       } catch (error) {
         return { result: failure("lock-failed", errorMessage(error)) };
@@ -287,6 +312,7 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
   };
 
   return {
+    ...(options.project === undefined ? {} : { project: options.project }),
     snapshot: () => current,
 
     refresh,
@@ -323,9 +349,9 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
       });
       return mutateConfig(
         expectation(current.config),
-        (source) => expectation(decodeText(source, options).config),
-        (source) => {
-          const { config } = decodeText(source, options);
+        (source, decode) => expectation(decode(source)),
+        (source, decode) => {
+          const config = decode(source);
           let next = source;
           for (const definition of definitions) next = patchDefinedSetting(next, definition, typeof definition.reset === "function" ? definition.reset(config) : definition.reset);
           for (const setting of moduleSettings) next = patchDefinedSetting(next, setting, setting.defaultValue);
@@ -343,9 +369,9 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
       }
       return mutateConfig(
         expected,
-        (source) => expected === CONFIG_VALUE_ABSENT
+        (source, decode) => expected === CONFIG_VALUE_ABSENT
           ? valueAt(parseTable(source), definition.path)
-          : valueAt(decodeText(source, options).config, decodedPath(definition.path)),
+          : valueAt(decode(source), decodedPath(definition.path)),
         (source) => patchDefinedSetting(source, definition, value),
       );
     },
@@ -353,19 +379,21 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
       const path = moduleSettingPath(section.key, key, profileId);
       return mutateConfig(
         expected,
-        (source) => moduleSettingValue(decodeText(source, options).config, path, defaultValue),
+        (source, decode) => moduleSettingValue(decode(source), path, defaultValue),
         (source) => patchDefinedSetting(source, { path }, value),
       );
     },
-    mutateSection: async (section, expected, select, patch) => {
+    mutateSection: async (section, expected, select, patch, projectRoot) => {
       let selected: ReturnType<typeof configSection<typeof section.schema>>;
+      const place = settingsPlace(options.project, projectRoot);
       return mutateConfig(
         expected,
-        (source) => {
-          selected = configSection(decodeText(source, options).config, section);
+        (source, decode) => {
+          selected = configSection(decode(source), section);
           return select(selected);
         },
-        (source) => patch(source, selected),
+        (source) => patch(source, selected, place.path),
+        place.file,
       );
     },
     mutateProfileBoolean: async (settingId, profileId, expected, value) => {
@@ -382,20 +410,23 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
     mutateProviderTables: async (edit) => mutateConfig(
       null,
       () => null,
-      (source) => {
-        const { config } = decodeText(source, options);
+      (source, decode) => {
+        const config = decode(source);
         return edit(source, { custom_providers: config.custom_providers, local_providers: config.local_providers });
       },
     ),
     mutateProjectSetting: async (settingId, projectRoot, expected, value) => {
       const definition = projectSettingDefinition(settingId);
+      const place = settingsPlace(options.project, projectRoot);
+      const path = place.path([definition.key]);
       return mutateConfig(
         expected,
         (source) => {
-          const authored = valueAt(parseTable(source), ["projects", projectRoot, definition.key]);
+          const authored = valueAt(parseTable(source), path);
           return authored === CONFIG_VALUE_ABSENT ? definition.defaultValue : authored;
         },
-        (source) => patchProjectSetting(source, projectRoot, definition.key, value),
+        (source) => upsertSemanticAssignment(source, path, tomlValueLiteral(value)),
+        place.file,
       );
     },
     retireAccountAutoDelete: async () => {
@@ -420,7 +451,7 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
       },
       (source) => patchProfileProviderSetting(source, profileId, providerId, key, value),
     ),
-    revalidateUseTime: async (decode, decide) => await publicationLane.run(async () => (options.withOwnership ?? withConfigOwnership)(options, (ownership) => decide(decode(convertRetiredConfig(ownership, (text) => { decodePatchedText(text, options); }, options))))),
+    revalidateUseTime: async (decode, decide) => await publicationLane.run(async () => (options.withOwnership ?? withConfigOwnership)(options, (ownership) => decide(decode(convertRetiredConfig(ownership, (text) => { validateAccountText(text, options); }, options))))),
     useTimeObserver: (decode) => {
       // The value the last ownership read decoded, and the identity of the
       // published file it read. The identity is taken before the read, so a
@@ -439,7 +470,7 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
         if (identity !== "" && identity === owned?.identity) return owned.value;
         return await publicationLane.run(async () => (options.withOwnership ?? withConfigOwnership)(options, (ownership) => {
           const held = publishedConfigIdentity(options);
-          const read = convertRetiredConfig(ownership, (text) => { decodePatchedText(text, options); }, options);
+          const read = convertRetiredConfig(ownership, (text) => { validateAccountText(text, options); }, options);
           const value = decode(read);
           owned = held === "" || read.kind === "failure" ? undefined : { identity: held, value };
           return value;
@@ -462,52 +493,83 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
   };
 }
 
+async function readCurrentFiles(options: RuntimeConfigOwnerOptions): Promise<ConfigReads> {
+  return { account: await readCurrentConfig(options), project: readProjectSettings(options.project) };
+}
+
+/** The account's file as it is now, converted first when it holds a retired shape. */
 async function readCurrentConfig(options: RuntimeConfigOwnerOptions): Promise<ConfigReadResult> {
   const read = readConfigAt(options);
   if (read.kind !== "text" || !hasRetiredConfig(read.text)) return read;
   try {
-    return await (options.withOwnership ?? withConfigOwnership)(options, (ownership) => convertRetiredConfig(ownership, (text) => { decodePatchedText(text, options); }, options));
+    return await (options.withOwnership ?? withConfigOwnership)(options, (ownership) => convertRetiredConfig(ownership, (text) => { validateAccountText(text, options); }, options));
   } catch (error) {
     const text = readUnconverted(read.text, error);
     return text === undefined ? { kind: "failure", code: "refused-or-unreadable" } : { kind: "text", text };
   }
 }
 
-function snapshotFromRead(options: RuntimeConfigOwnerOptions, read: ConfigReadResult, previous: RuntimeConfigSnapshot | undefined): RuntimeConfigSnapshot {
-  const revision = previous === undefined ? 0 : previous.revision + 1;
-  if (read.kind === "missing") {
-    const decoded = decodeText("", options);
-    return freezeSnapshot({ revision, config: decoded.config, warnings: decoded.warnings, diagnostics: decoded.diagnostics, sourceIdentity: "missing", status: { kind: "missing" } });
+function snapshotFromReads(options: RuntimeConfigOwnerOptions, reads: ConfigReads, previous: RuntimeConfigSnapshot | undefined, decoded = decodeReads(reads, options)): RuntimeConfigSnapshot {
+  const fallback = previous?.config ?? CONFIG_DEFAULTS;
+  const composed = composeConfig(decoded, options.project?.projectRoot, fallback);
+  const { account, project } = decoded;
+  const accountFault = account instanceof ConfigLoadError ? account : undefined;
+  const projectFault = project instanceof ConfigLoadError ? project : undefined;
+  for (const fault of [accountFault, projectFault]) {
+    if (fault !== undefined) log.warn("runtime-config-read-malformed", { code: "runtime-config-read-malformed", file: fault === accountFault ? "account" : "project" });
   }
-  if (read.kind === "failure") {
-    log.warn("runtime-config-read-malformed", { code: "runtime-config-read-malformed" });
-    return freezeSnapshot({ revision, config: previous?.config ?? CONFIG_DEFAULTS, warnings: previous?.warnings ?? [], diagnostics: [{ kind: "document", reason: "unreadable" }], sourceIdentity: `failure:${read.code}`, status: { kind: "malformed", fallback: malformedFallback(previous), message: "Config file was refused or unreadable." } });
-  }
-  try {
-    const decoded = decodeText(read.text, options);
-    const config = decoded.moduleError === undefined ? decoded.config : {
-      ...decoded.config,
-      modules: previous?.config.modules ?? CONFIG_DEFAULTS.modules,
-      require_workflow_confirmation: previous?.config.require_workflow_confirmation ?? CONFIG_DEFAULTS.require_workflow_confirmation,
-    };
-    return freezeSnapshot({ revision, config, warnings: decoded.warnings, diagnostics: decoded.diagnostics, sourceIdentity: sourceIdentity(read.text), status: { kind: "valid" } });
-  } catch (error) {
-    log.warn("runtime-config-read-malformed", { code: "runtime-config-read-malformed" });
-    const diagnostics: readonly ConfigDiagnostic[] = error instanceof ConfigLoadError && error.diagnostics.length > 0
-      ? error.diagnostics
-      : [{ kind: "document", reason: "unmapped-setting" }];
-    return freezeSnapshot({ revision, config: previous?.config ?? CONFIG_DEFAULTS, warnings: previous?.warnings ?? [], diagnostics, sourceIdentity: sourceIdentity(read.text), status: { kind: "malformed", fallback: malformedFallback(previous), message: "Config text is malformed." } });
+  return freezeSnapshot({
+    revision: previous === undefined ? 0 : previous.revision + 1,
+    config: account instanceof ConfigLoadError || account.moduleError === undefined ? composed
+      : { ...composed, modules: fallback.modules, require_workflow_confirmation: fallback.require_workflow_confirmation },
+    warnings: account instanceof ConfigLoadError ? previous?.warnings ?? [] : account.warnings,
+    diagnostics: mergeDiagnostics(account instanceof ConfigLoadError ? faultDiagnostics(account) : account.diagnostics, projectFault === undefined ? [] : faultDiagnostics(projectFault)),
+    sourceIdentity: reads.project === undefined ? readIdentity(reads.account) : `${readIdentity(reads.account)}+${readIdentity(reads.project)}`,
+    status: fileStatus(reads.account, accountFault, previous?.status),
+    ...(reads.project === undefined ? {} : { projectStatus: fileStatus(reads.project, projectFault, previous?.projectStatus) }),
+  });
+}
+
+function faultDiagnostics({ diagnostics }: ConfigLoadError): readonly ConfigDiagnostic[] {
+  return diagnostics.length > 0 ? diagnostics : [{ kind: "document", reason: "unmapped-setting" }];
+}
+
+function fileStatus(read: ConfigReadResult, fault: ConfigLoadError | undefined, previous: RuntimeConfigStatus | undefined): RuntimeConfigStatus {
+  if (fault !== undefined) return { kind: "malformed", fallback: malformedFallback(previous), message: read.kind === "failure" ? "Config file was refused or unreadable." : "Config text is malformed." };
+  return read.kind === "missing" ? { kind: "missing" } : { kind: "valid" };
+}
+
+function malformedFallback(previous: RuntimeConfigStatus | undefined): "defaults" | "last-valid" {
+  return previous?.kind === "valid" || (previous?.kind === "malformed" && previous.fallback === "last-valid") ? "last-valid" : "defaults";
+}
+
+function readIdentity(read: ConfigReadResult): string {
+  switch (read.kind) {
+    case "missing": return "missing";
+    case "failure": return `failure:${read.code}`;
+    case "text": return sourceIdentity(read.text);
   }
 }
 
-function malformedFallback(previous: RuntimeConfigSnapshot | undefined): "defaults" | "last-valid" {
-  if (previous?.status.kind === "valid") return "last-valid";
-  if (previous?.status.kind === "malformed" && previous.status.fallback === "last-valid") return "last-valid";
-  return "defaults";
+function decodeReads(reads: ConfigReads, options: RuntimeConfigOwnerOptions): DecodedConfigReads {
+  return decodeConfigReads(reads, options.project, options.env ?? process.env, options.userDataRoot);
 }
 
-function decodeText(text: string, options: RuntimeConfigOwnerOptions): ReturnType<typeof decodeCanonicalConfigText> {
-  return decodeCanonicalConfigText(text, options.env ?? process.env, options.userDataRoot);
+/** Decodes both files and throws for a fault of the edited one. A fault of the other file does not refuse the edit. */
+function decodeEdited(reads: ConfigReads, edited: SettingsFile, options: RuntimeConfigOwnerOptions): DecodedConfigReads {
+  const decoded = decodeReads(reads, options);
+  if (decoded[edited] instanceof ConfigLoadError) throw decoded[edited];
+  return decoded;
+}
+
+/** Throws for a text of the account's file that does not decode, whatever the project's own file states. */
+function validateAccountText(text: string, options: RuntimeConfigOwnerOptions): void {
+  const ownFileIsEmpty: Pick<ConfigReads, "project"> = options.project?.settingsDir === undefined ? {} : { project: { kind: "missing" } };
+  requireModuleSelection(decodeEdited({ account: { kind: "text", text }, ...ownFileIsEmpty }, "account", options).account);
+}
+
+function requireModuleSelection(account: DecodedConfigReads["account"]): void {
+  if (!(account instanceof ConfigLoadError) && account.moduleError !== undefined) throw new ConfigLoadError(account.moduleError, "VALIDATION", account.diagnostics);
 }
 
 function parseTable(text: string): ConfigTree {
@@ -565,12 +627,6 @@ function expectedMatches(actual: ConfigExpectedValue, expected: ConfigExpectedVa
   return JSON.stringify(actual) === JSON.stringify(expected);
 }
 
-function decodePatchedText(text: string, options: RuntimeConfigOwnerOptions): DecodedConfig {
-  const decoded = decodeText(text, options);
-  if (decoded.moduleError !== undefined) throw new ConfigLoadError(decoded.moduleError, "VALIDATION", decoded.diagnostics);
-  return { config: decoded.config, warnings: decoded.warnings, diagnostics: decoded.diagnostics };
-}
-
 function changedDefinitions(previous: Readonly<FlywheelConfig>, next: Readonly<FlywheelConfig>): ChangedDefinition[] {
   return settingDefinitions().flatMap((definition) => {
     const rootPath = definition.kind === "retained-section" ? [definition.key] : decodedPath(definition.path);
@@ -592,12 +648,12 @@ function sourceIdentity(text: string): string {
 }
 
 function samePublication(left: RuntimeConfigSnapshot, right: RuntimeConfigSnapshot): boolean {
-  return left.sourceIdentity === right.sourceIdentity && JSON.stringify(left.status) === JSON.stringify(right.status) && JSON.stringify(left.warnings) === JSON.stringify(right.warnings) && JSON.stringify(left.diagnostics) === JSON.stringify(right.diagnostics);
+  return left.sourceIdentity === right.sourceIdentity && JSON.stringify([left.status, left.projectStatus]) === JSON.stringify([right.status, right.projectStatus]) && JSON.stringify(left.warnings) === JSON.stringify(right.warnings) && JSON.stringify(left.diagnostics) === JSON.stringify(right.diagnostics);
 }
 
 
 function freezeSnapshot(snapshot: RuntimeConfigSnapshot): RuntimeConfigSnapshot {
-  return Object.freeze({ ...snapshot, config: deepFreeze(structuredClone(snapshot.config)), warnings: Object.freeze([...snapshot.warnings]), diagnostics: Object.freeze(snapshot.diagnostics.map((diagnostic) => Object.freeze({ ...diagnostic, ...(diagnostic.kind === "setting" ? { path: Object.freeze([...diagnostic.path]) } : {}) }))), status: Object.freeze({ ...snapshot.status }) });
+  return Object.freeze({ ...snapshot, config: deepFreeze(structuredClone(snapshot.config)), warnings: Object.freeze([...snapshot.warnings]), diagnostics: Object.freeze(snapshot.diagnostics.map((diagnostic) => Object.freeze({ ...diagnostic, ...(diagnostic.kind === "setting" ? { path: Object.freeze([...diagnostic.path]) } : {}) }))), status: Object.freeze({ ...snapshot.status }), ...(snapshot.projectStatus === undefined ? {} : { projectStatus: Object.freeze({ ...snapshot.projectStatus }) }) });
 }
 
 function failure(kind: Extract<ConfigMutationResult, { readonly ok: false }>["kind"], message: string): Extract<ConfigMutationResult, { readonly ok: false }> {

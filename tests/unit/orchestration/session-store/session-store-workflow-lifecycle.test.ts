@@ -5,7 +5,7 @@ import { createWorkflowHosts } from "../../../../src/orchestration/modules/workf
 import * as runnerModule from "../../../../src/orchestration/workflow-host/execution/runner.js"
 import type { WorkflowRunner, WorkflowResult } from "../../../../src/orchestration/workflow-host/runner-types.js"
 import { createSessionStoreTestContext } from "./_session-store-fixtures.js"
-import { temporaryDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories.js"
 import { makeWorkflowDeps } from "../workflow-host/_workflow-controller-fixtures.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
 import { isHostedWorkflow } from "../../../../src/orchestration/session/control/hosted-workflow-cell.js"
@@ -81,8 +81,8 @@ function options() {
   const deps = makeWorkflowDeps()
   return {
     sessionId: "workflow", description: "Workflow", startMode: "launch" as const,
-    projectRoot: root, executionCwd: root,
-    manager: createSessionManager({ projectRoot: root, executionCwd: root, projectionReader: reader, writer: context.runtime.runSync(EventStoreWriterService) }),
+    ...projectFolders(root), executionCwd: root,
+    manager: createSessionManager({ ...projectFolders(root), executionCwd: root, projectionReader: reader, writer: context.runtime.runSync(EventStoreWriterService) }),
     workflow: loadedWorkflow({ id: "test", name: "Test", phases: [{ phase: "work", name: "Work", brief: "Do work.", writes: [] }] }),
     workflowDeps: { ...deps, definitionRevision: deps.definitions.captureRevision() },
     recall: async () => ({ hits: [] }),

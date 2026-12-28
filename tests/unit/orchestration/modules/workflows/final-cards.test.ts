@@ -19,11 +19,12 @@ import { BUDGET_FACT_TYPES } from "../../../../../src/orchestration/session/runt
 import { SESSION_DURATION_FACT_TYPES } from "../../../../../src/orchestration/session/runtime-facts/session-duration-projection.js"
 import { EPISODE_EVIDENCE_FACT_TYPES } from "../../../../../src/orchestration/session-store/duration.js"
 import { WorkflowSessionFactSchema } from "../../../../../src/workflows/vm/facts/session-facts.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { holdingHost, trackedSaves } from "../../../../helpers/fold-cache-hosts.js"
 import { countStateRequests } from "../../../../helpers/state-requests.js"
 import { memberCreated, usageFact } from "../../../../fixtures/session-summary-history.js"
 import { terminalWorkflowFacts } from "../../session/_child-session-reconciliation-fixtures.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const tmp = temporaryDirectories()
 let store: LocalSqliteEventStore
@@ -32,8 +33,8 @@ let root: string
 
 beforeEach(() => {
   root = tmp("workflow-final-cards-")
-  store = createSqliteEventStore(resolveEventStoreDbFile(root))
-  manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
+  manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
 })
 afterEach(() => { store.close() })
 
@@ -123,7 +124,7 @@ describe("final workflow cards", () => {
 
       await ended()
       store.close()
-      store = createSqliteEventStore(resolveEventStoreDbFile(root))
+      store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
       const counter = countStateRequests(asAsyncEventReadSurface(store))
       // Another placement, such as the state Worker that forks a chat, finds the same entries.
       attachProjectionFoldCache([counter.reader], nextBuild, "other")

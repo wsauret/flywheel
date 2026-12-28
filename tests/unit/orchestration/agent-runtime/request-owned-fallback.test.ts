@@ -35,7 +35,7 @@ import { noAccountRequests } from "../../../helpers/account-requests.js"
 import { fixedRequestToolSurface, RequestToolMap, testRuntimeConfigCapture } from "../../../helpers/request-tool-surface.js"
 import { testCapabilityModules, testProviderEligibility, testProviderRegistry, testProviderSessionLifetime } from "../../../helpers/provider-authority.js"
 import { repoDefinitions } from "../../../helpers/project-definitions.js"
-import { testDirectories } from "../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { fakeModelsClient, modelInfo } from "../../../helpers/model-tier-fixtures.js"
 import { fakeAvailability } from "./llm/_provider-chain-harness.js"
 import { authProviders } from "../../../helpers/auth-context.js"
@@ -212,7 +212,7 @@ async function fixture(scenario: Scenario) {
   expect(plan.kind).toBe("admitted")
   const client = await createAdmittedClient(plan, modelsClient, connection, {
     notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(),
-    projectRoot: root, providers, eligibility,
+    ...projectFolders(root), providers, eligibility,
     allowTrainingRoutes: false,
     availability: { forCandidates: () => availability.availability },
     retrySleep: async () => {},

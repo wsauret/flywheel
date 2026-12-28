@@ -293,6 +293,7 @@ export function createChildExecution(options: {
     purpose: { kind: "subagent", renderAs: promptKindForRunner, parentToolUseId: toolUseId, ...(briefedPersonWords ? { briefedPersonWords } : {}) },
     executionCwd,
     projectRoot: context.projectRoot,
+    stateDir: context.stateDir,
     userDataRoot: deps.userDataRoot,
     accountHome: deps.accountHome,
     sessionDir: published.sessionDir,
@@ -613,7 +614,7 @@ export function createChildExecution(options: {
     budget: {
       cap: resultCap(),
       executionCwd,
-      projectRoot: context.projectRoot,
+      stateDir: context.stateDir,
       artifactScopeId: context.artifactScopeId,
       agentType,
     },

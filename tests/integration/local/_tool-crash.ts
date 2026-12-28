@@ -26,6 +26,8 @@ import { subscribeSessionRuntimeFacts } from "../../../src/orchestration/session
 import { createSessionFactWriter } from "../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { RequestToolMap } from "../../helpers/request-tool-surface.js"
 import { asModelClient, fakeAttempt } from "../../unit/orchestration/agent-runtime/_model-client.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../helpers/directories.js"
 
 export type Mode = "ordinary" | "nested"
 export type Schedule = "stream" | "saved" | "split"
@@ -37,10 +39,10 @@ export function openProject(root: string) {
   const projectRoot = join(root, "project")
   mkdirSync(accountHome, { recursive: true })
   mkdirSync(projectRoot, { recursive: true })
-  const directories = { accountHome, projectRoot, userDataRoot: join(accountHome, ".flywheel") }
-  const db = resolveEventStoreDbFile(projectRoot)
+  const directories = { accountHome, ...projectFolders(projectRoot), userDataRoot: join(accountHome, ".flywheel") }
+  const db = resolveEventStoreDbFile(projectStateDir(projectRoot))
   const store = createSqliteEventStore(db)
-  const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+  const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
   return { store, db, manager, directories, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), receipts: join(root, "receipts") }
 }
 
@@ -141,7 +143,7 @@ export async function runTurn(project: Project, chat: Chat, mode: Mode, schedule
   try {
     const result = await runAgentLoop({
       ...chat, client, tools, systemPrompt: stableSystemPrompt("Work offline."), instruction: null,
-      executionCwd: projectRoot, projectRoot, userDataRoot, providerSessionKey: conversationId, promptCacheKey: conversationId, artifactScopeId: sessionId, retrievalSessionId: sessionId,
+      executionCwd: projectRoot, ...projectFolders(projectRoot), userDataRoot, providerSessionKey: conversationId, promptCacheKey: conversationId, artifactScopeId: sessionId, retrievalSessionId: sessionId,
       sessionEventWriter: facts, sessionEventReader: project.reader, sessionEventStore: project.reader, requestAudit,
       persistence: { history: { append: history.enqueueMessage, reserveId: () => tree.allocateId(), releaseId: id => tree.releaseId(id) }, committedTree: () => tree.getState() },
       seed: { kind: "resume", priorMessages }, inputSource: mailbox, completeOnIdle: {}, humanFacing: true,

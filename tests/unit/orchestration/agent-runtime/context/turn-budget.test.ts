@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { join } from "node:path";
 import {
   enforceTurnBudget,
@@ -19,6 +19,7 @@ import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runti
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js";
 import { makeCaptureClient, withSessionNotes } from "./_loop-fixtures.js";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
 
 /** The characters-per-token ratio of every context budget. */
 const CHARS_PER_TOKEN = 4;
@@ -125,7 +126,7 @@ describe("context admission budget", () => {
     const inputs = [messageInput("<subagent_notifications>result</subagent_notifications>", { origin: "silent-system", backgroundNotificationIds: ["subagent-completions:run-a"] })];
     const result = await runAgentLoop({
       client, ...notes, systemPrompt: stableSystemPrompt("test"), instruction: "do it",
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "admission", promptCacheKey: "admission", artifactScopeId: "admission", retrievalSessionId: "admission",
       persistence: { history: { append: () => {} } }, seed: { kind: "fresh" }, onEvent: () => {},
       inputSource: { drainPending: () => null, prepareWaitForInput: () => ({ commit: async () => inputs.shift() ?? null, cancel: async () => {} }) },
@@ -145,7 +146,7 @@ describe("enforceTurnBudget", () => {
     const dir = temporary("flywheel-turn-budget-");
     const replacements = await enforceTurnBudget(
       [entry("a", 30_000), entry("b", 30_000)],
-      { budgetChars: turnBudgetChars(100_000), executionCwd: dir, projectRoot: dir, artifactScopeId: "session-under" },
+      { budgetChars: turnBudgetChars(100_000), executionCwd: dir, stateDir: projectStateDir(dir), artifactScopeId: "session-under" },
     );
     expect(replacements).toEqual([]);
   });
@@ -161,7 +162,7 @@ describe("enforceTurnBudget", () => {
       entry("big-3", 30_000),
     ];
     const replacements = await enforceTurnBudget(entries, {
-      budgetChars: turnBudgetChars(100_000), executionCwd: dir, projectRoot: dir, artifactScopeId: "session-1", capabilities: () => true,
+      budgetChars: turnBudgetChars(100_000), executionCwd: dir, stateDir: projectStateDir(dir), artifactScopeId: "session-1", capabilities: () => true,
     });
     expect(replacements).toHaveLength(2);
     expect(replacements.map((r) => r.toolUseId).sort()).toEqual(["big-1", "big-2"]);
@@ -184,7 +185,7 @@ describe("enforceTurnBudget", () => {
     const entries = [entry("big-1", 150_000)];
     const textOf = async (held: readonly string[] | undefined): Promise<string> => {
       const [replacement] = await enforceTurnBudget(entries, {
-        budgetChars: turnBudgetChars(100_000), executionCwd: dir, projectRoot: dir, artifactScopeId: `session-${held?.join("-") ?? "unknown"}`,
+        budgetChars: turnBudgetChars(100_000), executionCwd: dir, stateDir: projectStateDir(dir), artifactScopeId: `session-${held?.join("-") ?? "unknown"}`,
         ...(held ? { capabilities: (term: string) => held.includes(term) } : {}),
       });
       const part = replacement?.content[0];
@@ -213,7 +214,7 @@ describe("enforceTurnBudget", () => {
       entry("read-1", 40_000, { toolName: "read" }),
     ];
     const replacements = await enforceTurnBudget(entries, {
-      budgetChars: 120_000, executionCwd: dir, projectRoot: dir, artifactScopeId: "session-headroom",
+      budgetChars: 120_000, executionCwd: dir, stateDir: projectStateDir(dir), artifactScopeId: "session-headroom",
     });
     expect(replacements.map((r) => r.toolUseId)).toEqual(["read-1"]);
   });

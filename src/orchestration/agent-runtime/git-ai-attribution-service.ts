@@ -1,11 +1,11 @@
-import { dirname, join, sep } from "node:path"
+import { access } from "node:fs/promises"
+import { dirname, join } from "node:path"
 import { Log } from "../../infra/diagnostics/log.js"
 import { createBackgroundLane } from "../../infra/diagnostics/operation-log.js"
 import { coalesceRepeats } from "../../infra/diagnostics/repeat-coalescer.js"
 import { processLoginShellPath, type LoginShellPath } from "../../infra/environment/login-shell-path.js"
 import type { OwnedCommandRunner } from "../../infra/owned-command.js"
-import { resolveContainingRepositoryRoot } from "../../infra/platform/files/directory-authorities.js"
-import { SESSIONS_DIR } from "../../infra/platform/files/paths.js"
+import { pathBelowSessions } from "../../infra/platform/files/paths.js"
 import type { DaemonizingCommandOptions } from "../../infra/supervision/persistent/daemonizing-command.js"
 import { withDeadline } from "../../infra/timing/with-deadline.js"
 import type { GitAiAttributionStatus } from "../../protocol/git/git-ai-attribution-protocol-types.js"
@@ -20,9 +20,6 @@ const MAX_QUEUED_BYTES = 64 * 1_024 * 1_024
 /** git-ai ignores each file of one checkpoint after the first 1,000. */
 const MAX_CHECKPOINT_FILES = 256
 const LOSS_WINDOW_MS = 60_000
-/** The folder of session scratch inside a project. Its files are disposable and never committed to the project's
- *  repository, but a repository that an agent clones into it is an ordinary one. */
-const SESSION_FILES = `${sep}${join(SESSIONS_DIR)}${sep}`
 const log = Log.create({ service: "git-ai-attribution" })
 /** The agent name that every git-ai checkpoint of Flywheel carries: a git-ai wire value, not a name Flywheel shows. */
 const GIT_AI_AGENT_NAME = "opencode"
@@ -244,12 +241,21 @@ async function filesByWorkTree(files: readonly GitAiFile[]): Promise<ReadonlyMap
     const directory = dirname(file.path)
     if (!roots.has(directory)) roots.set(directory, await resolveContainingRepositoryRoot(directory))
     const root = roots.get(directory)
-    if (root === undefined || file.path.includes(SESSION_FILES, root.length)) continue
+    // Session scratch is disposable and never committed to the project's repository, but a repository that an agent
+    // clones into it is an ordinary one.
+    if (root === undefined || pathBelowSessions(file.path.slice(root.length)) !== undefined) continue
     const group = held.get(root)
     if (group) group.push(file)
     else held.set(root, [file])
   }
   return held
+}
+
+/** `containingRepositoryRoot` of a canonical directory, which need not exist, without a file call on this thread. */
+async function resolveContainingRepositoryRoot(directory: string): Promise<string | undefined> {
+  if (await access(join(directory, ".git")).then(() => true, () => false)) return directory
+  const parent = dirname(directory)
+  return parent === directory ? undefined : await resolveContainingRepositoryRoot(parent)
 }
 
 function safeEnvironment(source: Environment): Environment {

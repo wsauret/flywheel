@@ -14,6 +14,7 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { isRecord } from "../../../infra/guards/record.js"
 import { admitPrivateDatabaseFiles } from "../../../infra/platform/files/private-path.js"
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import { deletionReturns } from "../../session/control/messaging/session-input-delivery.js"
 import { decodeQueuedUserInputCell, QUEUED_USER_INPUT_IN_FLIGHT_KIND } from "../../session/conversation/queued-user-inputs.js"
 import type { EventStoreAppend, InFlightRecord } from "../../../infra/substrate/store/event-store-types.js"
@@ -189,7 +190,7 @@ function parsePayload(text: string): { readonly [key: string]: unknown } | undef
  *  files cannot be removed keeps its rows and stops no other tree and no
  *  open; the watermark then stays, so a later run tries that tree again.
  *  Returns false if the workspace must leave this pass unsettled. */
-export function deleteRetiredFormatChats(dbFile: string, projectRoot: string): boolean {
+export function deleteRetiredFormatChats(dbFile: string, stateDir: ProjectStateDir): boolean {
   if (!fs.existsSync(dbFile)) return true
   admitPrivateDatabaseFiles(dbFile)
   const db = new Database(dbFile)
@@ -206,8 +207,8 @@ export function deleteRetiredFormatChats(dbFile: string, projectRoot: string): b
       try {
         // The files go first, as an ordinary deletion removes them: no reader names them once the marks land.
         for (const { id, kind } of tree.members) {
-          if (kind === "workflow-run") deleteWorkflowArtifacts(id, projectRoot)
-          else if (kind !== "absent") deleteSessionArtifacts(id, projectRoot)
+          if (kind === "workflow-run") deleteWorkflowArtifacts(id, stateDir)
+          else if (kind !== "absent") deleteSessionArtifacts(id, stateDir)
         }
       } catch (error) {
         refused += 1

@@ -2,7 +2,8 @@ import type { Accessor } from "solid-js"
 import { Schema } from "effect"
 import { MODAL_SETTINGS_DEFAULTS, type ProfileBooleanSettingId, type ProjectSettingId } from "../../../orchestration/config/schema/setting-definitions.js"
 import type { ModuleConfigBooleanSettingId, ModuleConfigNumberListControl, ModuleConfigSettingControl, ModuleProviderSetting } from "../../../protocol/runtime/module-protocol-types.js"
-import type { CompatibleRenderingMode, DiffColorMode, WebSearchProvider } from "../../../orchestration/config/schema/schema.js"
+import type { CompatibleRenderingMode, DiffColorMode, SessionListSide, WebSearchProvider } from "../../../orchestration/config/schema/schema.js"
+import { SESSION_LIST_PREVIEWS } from "../../../protocol/settings/setting-catalog.js"
 import { WriteSyntaxThemeIdSchema, type WriteSyntaxThemeId } from "../../../protocol/settings/write-syntax-theme.js"
 import type { getFontStatus, fontInstallSummary, installBundledFont } from "../../../infra/environment/font-installer.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
@@ -19,6 +20,8 @@ type LocalSettingOverrides = {
   diffColors: DiffColorMode
   writeSyntaxTheme: WriteSyntaxThemeId
   compatibleRendering: CompatibleRenderingMode
+  sessionListPreview: RuntimeConfigValues["sessionListPreview"]
+  sessionListSide: SessionListSide
   webSearchProvider: WebSearchProvider
 }
 
@@ -79,6 +82,9 @@ export interface SettingsStore {
   readonly disabledPromptSections: Accessor<readonly string[] | undefined>
   /** Applies one edit to the sections that are off when it runs. Edits run in order, so quick ones all land. */
   changePromptSections(change: PromptSectionChange): Promise<SettingsMutationResult>
+  /** The place that holds for the data of projects, or undefined before the view is published. */
+  readonly projectData: Accessor<RuntimeConfigValues["projectData"] | undefined>
+  chooseProjectData(place: RuntimeConfigValues["projectData"]): Promise<SettingsMutationResult>
   resetDefaults(profileId: string): Promise<SettingsMutationResult>
   presentation: {
     read(definitionId: string): boolean | string
@@ -139,6 +145,9 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
     get writeSyntaxTheme() { return readyValues()?.writeSyntaxTheme ?? MODAL_SETTINGS_DEFAULTS.writeSyntaxTheme },
     get diffColors() { return readyValues()?.diffColors ?? MODAL_SETTINGS_DEFAULTS.diffColors },
     get compatibleRendering() { return readyValues()?.compatibleRendering ?? MODAL_SETTINGS_DEFAULTS.compatibleRendering },
+    get sessionListPreview() { return readyValues()?.sessionListPreview ?? MODAL_SETTINGS_DEFAULTS.sessionListPreview },
+    get sessionListSide() { return readyValues()?.sessionListSide ?? MODAL_SETTINGS_DEFAULTS.sessionListSide },
+    get reduceMotion() { return readyValues()?.reduceMotion ?? MODAL_SETTINGS_DEFAULTS.reduceMotion },
     get webSearchProvider() { return readyValues()?.webSearchProvider ?? MODAL_SETTINGS_DEFAULTS.webSearchProvider },
     get proactiveCompactionThreshold() { return readyValues()?.proactiveCompactionThreshold ?? MODAL_SETTINGS_DEFAULTS.proactiveCompactionThreshold },
   }
@@ -155,6 +164,13 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
         return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "writeSyntaxTheme", expected: { kind: "value", value: state.view.values.writeSyntaxTheme }, desired: value } }))
       case "diffColors": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "diffColors", expected: { kind: "value", value: state.view.values.diffColors }, desired: value === "standard" ? "standard" : "theme" } }))
       case "compatibleRendering": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "compatibleRendering", expected: { kind: "value", value: state.view.values.compatibleRendering }, desired: value === "on" || value === "off" ? value : "auto" } }))
+      case "sessionListPreview": {
+        const desired = SESSION_LIST_PREVIEWS.find((size) => size === value)
+        if (desired === undefined) return { ok: false, error: new Error(`Invalid setting value: ${key}`) }
+        return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: key, expected: { kind: "value", value: state.view.values[key] }, desired } }))
+      }
+      case "sessionListSide": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "sessionListSide", expected: { kind: "value", value: state.view.values.sessionListSide }, desired: value === "left" ? "left" : "right" } }))
+      case "reduceMotion": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "reduceMotion", expected: { kind: "value", value: state.view.values.reduceMotion }, desired: Boolean(value) } }))
       case "webSearchProvider": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "webSearchProvider", expected: { kind: "value", value: state.view.values.webSearchProvider }, desired: value === "exa" ? "exa" : "chatgpt" } }))
       case "proactiveCompactionThreshold": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "proactiveCompactionThreshold", expected: { kind: "value", value: state.view.values.proactiveCompactionThreshold }, desired: typeof value === "number" ? value : 0 } }))
     }
@@ -258,6 +274,11 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
     if (state.kind !== "ready") return { ok: false, error: new Error(state.kind === "pending" ? "Configuration is still loading" : state.message) }
     return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", target: { kind: "project" }, setting: { id, expected: { kind: "value", value: state.view.values[id] }, desired: value } }))
   }
+  const chooseProjectData: SettingsStore["chooseProjectData"] = async (place) => {
+    const state = publication()
+    if (state.kind !== "ready") return { ok: false, error: new Error(state.kind === "pending" ? "Configuration is still loading" : state.message) }
+    return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "projectData", expected: { kind: "value", value: state.view.values.projectData }, desired: place } }))
+  }
   return {
     publication,
     values,
@@ -288,9 +309,12 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
     updateHeaderTabs,
     disabledPromptSections: () => readyValues()?.disabledPromptSections,
     changePromptSections: changeSections,
+    projectData: () => readyValues()?.projectData,
+    chooseProjectData,
     presentation: {
       read(definitionId) {
         if (!isLocalSettingsKey(definitionId)) throw new Error(`Unknown simple presentation setting: ${definitionId}`)
+        if (definitionId === "sessionListPreview") return String(values[definitionId])
         const value = values[definitionId]
         if (typeof value === "boolean" || typeof value === "string") return value
         throw new Error(`Invalid simple presentation value: ${definitionId}`)
@@ -302,6 +326,7 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
           case "showBuild":
           case "idleCompaction":
           case "shellWriteGuard":
+          case "reduceMotion":
             if (typeof value !== "boolean") throw new TypeError(`Invalid presentation setting value: ${definitionId}`)
             return update(definitionId, value)
           case "writeSyntaxTheme":
@@ -312,6 +337,10 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
             return update(definitionId, value)
           case "compatibleRendering":
             if (value !== "auto" && value !== "on" && value !== "off") throw new Error(`Invalid presentation setting value: ${definitionId}`)
+            return update(definitionId, value)
+          case "sessionListPreview": return update(definitionId, Number(value))
+          case "sessionListSide":
+            if (value !== "right" && value !== "left") throw new Error(`Invalid presentation setting value: ${definitionId}`)
             return update(definitionId, value)
           case "webSearchProvider":
             if (value !== "chatgpt" && value !== "exa") throw new Error(`Invalid presentation setting value: ${definitionId}`)

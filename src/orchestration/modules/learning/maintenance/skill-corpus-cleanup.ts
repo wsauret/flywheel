@@ -1,3 +1,4 @@
+import { projectSkillsDir } from "../../../../infra/platform/files/paths.js";
 import type { FactRecorder } from "../../../../infra/substrate/facts/fact-recorder.js";
 import { resolveSkillSpecializationCanonical } from "../skills/skill-semantic-audit.js";
 import type { SkillWrittenFact } from "../../../../workflows/skills/skill-facts.js";
@@ -48,7 +49,7 @@ function sameManifest(left: CoreManifest, right: CoreManifest): boolean {
 }
 
 function captureCandidates(revision: SkillRegistryRevision, input: SkillCorpusCleanupInput): readonly SkillCorpusCleanupCandidate[] {
-  return (input.eligibleAll ?? eligibleLearnedSkills)({ revision, projectRoot: `${input.config.projectRoot}/.flywheel/skills`, reach: "project" })
+  return (input.eligibleAll ?? eligibleLearnedSkills)({ revision, projectStore: projectSkillsDir(input.config.stateDir), reach: "project" })
     .map(({ definition, package: prepared }) => ({ id: definition.id, package: prepared }));
 }
 
@@ -165,7 +166,7 @@ export async function runSkillCorpusCleanup(input: SkillCorpusCleanupInput): Pro
         if (!await input.state.owns(coreIdentity, claim.token)) return false;
         const revision = input.config.registry();
         if (!sameCorpus(revision.coreIdentity, coreIdentity) || !sameManifest(revision.coreManifest, coreManifest)) return false;
-        const live = (input.eligibleOne ?? eligibleLearnedSkill)({ revision, projectRoot: `${input.config.projectRoot}/.flywheel/skills`, reach: "project" }, target.id);
+        const live = (input.eligibleOne ?? eligibleLearnedSkill)({ revision, projectStore: projectSkillsDir(input.config.stateDir), reach: "project" }, target.id);
         return live !== undefined && sameIdentity(live.package.identity, target.package.identity);
       },
     });

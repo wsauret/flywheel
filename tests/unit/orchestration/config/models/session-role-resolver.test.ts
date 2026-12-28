@@ -5,7 +5,7 @@ import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
 import { ensureSessionRoleSnapshot } from "../../../../../src/orchestration/config/models/session-role-resolver.js"
 import { createSessionRoleResolver, resolveSessionRoles } from "../../../../../src/orchestration/agent-runtime/request/roles/session-roles.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { roleCapture } from "../../../../helpers/role-capture.js"
 import { resolveWorkflowAgentRole } from "../../../../../src/orchestration/config/models/role-selection.js"
 import { resolveCapturedRole } from "../../../../../src/orchestration/config/models/role-resolution.js"
@@ -15,14 +15,15 @@ import { captureProviderConnection } from "../../../../../src/infra/providers/au
 import { testAuthContext } from "../../../../helpers/auth-context.js"
 import { modelInfo } from "../../../../helpers/model-tier-fixtures.js"
 import { testEligibility, testProviderRegistry } from "../../../../helpers/provider-authority.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporaryDirectory = temporaryDirectories()
 
 test("captures empty authored settings once without materializing defaults", async () => {
   const root = temporaryDirectory("role-settings-")
-  const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
   try {
-    const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+    const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
     const sessionId = await manager.createChat({ name: "new" })
     expect(await ensureSessionRoleSnapshot({ manager, sessionId })).toEqual({})
     expect(await ensureSessionRoleSnapshot({ manager, sessionId })).toEqual({})
@@ -33,9 +34,9 @@ test("captures empty authored settings once without materializing defaults", asy
 
 test("replays a saved pair on resume, keeps it when lost (PI-MODEL-087), and follows current profile policy without writes", async () => {
   const root = temporaryDirectory("role-resume-")
-  const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
   try {
-    const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+    const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
     const sessionId = await manager.createChat({ name: "resume", initialRoles: { chat: { model: "saved-model", effort: "low" } } })
     let capture = roleCapture(["saved-model", "gpt-6.1-sol"], { chat: { model: "profile-model", effort: "high" } })
     const resolve = () => createSessionRoleResolver({ projectRoot: root, sessionId, reader: asAsyncEventReadSurface(store), capture: async () => capture })()

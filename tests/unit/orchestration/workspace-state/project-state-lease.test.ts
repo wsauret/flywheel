@@ -1,50 +1,26 @@
-/** Who may open a project's store while a Flywheel on another system, such as
- *  a container, may have it open, and how a person's word ends that. */
+/** What a start and a reader do with a store that a Flywheel on another
+ *  system, such as a container, may have open (ARCH-RUNTIME-094). */
 
 import { describe, expect, it, spyOn } from "bun:test"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import type { ProjectDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
-import * as systemIdentity from "../../../../src/infra/process/kernel/system-identity.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 import * as locks from "../../../../src/infra/process/locks/lock-steps.js"
-import { processHolders } from "../../../../src/infra/process/process-holder.js"
-import { endOwnersOnOtherSystems, withStoreHeld } from "../../../../src/orchestration/workspace-state/project-state-lease.js"
+import { endOwnersOnOtherSystems, readStoreUnowned, withStoreHeld } from "../../../../src/orchestration/workspace-state/project-state-lease.js"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
-import { ServeStartupFailure, startRefusalOf, type ServeStartRefusal } from "../../../../src/protocol/runtime/serve-handshake.js"
+import { startRefusalOf, type ServeStartRefusal } from "../../../../src/protocol/runtime/serve-handshake.js"
+import { startupPhase, type StartupReached } from "../../../../src/protocol/runtime/startup-steps.js"
+import { onAnotherSystem, recordOwnerElsewhere as recordHolder } from "../../../helpers/another-system.js"
 import { temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
 import { POSIX_FILE_MODES } from "../../../helpers/posix-modes.js"
+import { expectMemoryWriteUpgradedOnce, flywheelDir, refusalOf, seededWorkspace, seedEarlierMemoryWrite, stateEntries } from "./_workspace-state-fixtures.js"
 
-const temporaryDirectory = temporaryDirectories()
-const makeWorkspace = (): ProjectDirectories => testDirectories(temporaryDirectory("project-state-lease-"))
-const flywheelDir = (baseDir: string): string => path.join(baseDir, ".flywheel")
+const temporary = temporaryDirectories()
+const makeWorkspace = (): ProjectDirectories => testDirectories(temporary("fw-other-systems-"))
 
-/** The records at the generation gate, sorted. */
-const gateEntries = (baseDir: string): string[] => fs.readdirSync(flywheelDir(baseDir)).filter((name) => name.startsWith("project-generation.lock")).sort()
-
-/** The refusal of one start, or undefined when it opened the project. */
-function refusalOf(directories: ProjectDirectories): ServeStartupFailure | undefined {
-  try {
-    prepareWorkspaceState(directories).generation.release()
-    return undefined
-  } catch (error) {
-    if (error instanceof ServeStartupFailure) return error
-    throw error
-  }
-}
-
-/** The refusal of a start that names a holder on another system. */
-function elsewhereRefusal(directories: ProjectDirectories): Extract<ServeStartRefusal, { kind: "open-on-another-system" }> {
-  const refusal = startRefusalOf(refusalOf(directories))
-  return refusal?.kind === "open-on-another-system" ? refusal : expect.unreachable("the project was not refused for another system")
-}
-
-describe("beside a Flywheel on another system", () => {
+describe("a project beside a Flywheel on another system", () => {
   const GATE = "project-generation.lock"
-  const recordHolder = (baseDir: string, name = `${GATE}.shared.${crypto.randomUUID()}`): string => {
-    const file = path.join(flywheelDir(baseDir), name)
-    fs.writeFileSync(file, JSON.stringify({ pid: 1, owner: "other", system: "another-system", v: 1, start: "5" }))
-    return file
-  }
 
   it.each([
     { holds: "shares the store", name: undefined },
@@ -73,7 +49,7 @@ describe("beside a Flywheel on another system", () => {
     const serving = recordHolder(directories.projectRoot, `project-serving.installed.lock.shared.${crypto.randomUUID()}`)
     recordHolder(directories.projectRoot, name)
 
-    await endOwnersOnOtherSystems(directories.projectRoot, elsewhereRefusal(directories).since)
+    await endOwnersOnOtherSystems(directories, elsewhereRefusal(directories).since)
 
     expect(fs.existsSync(serving)).toBe(false)
     expect(gateEntries(directories.projectRoot)).toEqual([])
@@ -88,7 +64,7 @@ describe("beside a Flywheel on another system", () => {
     const later = recordHolder(directories.projectRoot)
     fs.utimesSync(later, since / 1000 + 60, since / 1000 + 60)
 
-    await endOwnersOnOtherSystems(directories.projectRoot, since)
+    await endOwnersOnOtherSystems(directories, since)
 
     expect([fs.existsSync(asked), fs.existsSync(later)]).toEqual([false, true])
     expect(elsewhereRefusal(directories).since).toBe(fs.statSync(later).mtimeMs)
@@ -105,32 +81,23 @@ describe("beside a Flywheel on another system", () => {
     const refused = refusalOf(directories)
     expect(startRefusalOf(refused)).toEqual({ kind: "open-on-another-system", since, running: true })
     expect(refused?.message).toBe(words)
-    expect(() => withStoreHeld(directories.projectRoot, () => expect.unreachable("the store was read"))).toThrow(new Error(words))
+    expect(() => withStoreHeld(directories.stateDir, () => expect.unreachable("the store was read"))).toThrow(new Error(words))
   })
 
   describe("a reader that opens the store without the workspace start", () => {
-    /** Runs `open` as a Flywheel on another system, whose kernel answers for its own records alone. */
-    const onAnotherSystem = <T>(open: () => T): T => {
-      const identity = { v: 1 as const, start: "5", boot: "0".repeat(32) }
-      using _system = spyOn(systemIdentity, "systemIdentity").mockReturnValue("another-system")
-      using _own = spyOn(processHolders, "own").mockReturnValue(identity)
-      using _boot = spyOn(processHolders, "recordedBoot").mockImplementation((holder) => holder.kind === "identified" && holder.identity.boot === identity.boot ? "this" : "another")
-      return open()
-    }
-
     it("keeps another system out for as long as it reads, also when the read fails", async () => {
       const directories = makeWorkspace()
       prepareWorkspaceState(directories).generation.release()
-      const { projectRoot } = directories
+      const { stateDir } = directories
       expect(onAnotherSystem(() => refusalOf(directories))).toBeUndefined()
 
-      expect(withStoreHeld(projectRoot, () => onAnotherSystem(() => elsewhereRefusal(directories).kind))).toBe("open-on-another-system")
+      expect(withStoreHeld(stateDir, () => onAnotherSystem(() => elsewhereRefusal(directories).kind))).toBe("open-on-another-system")
       const reading = Promise.withResolvers<string>()
-      const read = withStoreHeld(projectRoot, () => reading.promise)
+      const read = withStoreHeld(stateDir, () => reading.promise)
       expect(onAnotherSystem(() => elsewhereRefusal(directories).kind)).toBe("open-on-another-system")
       reading.reject(new Error("the read failed"))
       await expect(read).rejects.toThrow("the read failed")
-      expect(() => withStoreHeld(projectRoot, () => { throw new Error("the read failed") })).toThrow("the read failed")
+      expect(() => withStoreHeld(stateDir, () => { throw new Error("the read failed") })).toThrow("the read failed")
       expect(onAnotherSystem(() => refusalOf(directories))).toBeUndefined()
     })
 
@@ -138,13 +105,13 @@ describe("beside a Flywheel on another system", () => {
       const directories = makeWorkspace()
       prepareWorkspaceState(directories).generation.release()
       recordHolder(directories.projectRoot)
-      expect(() => withStoreHeld(directories.projectRoot, () => expect.unreachable("the store was read"))).toThrow("Flywheel on another system")
+      expect(() => withStoreHeld(directories.stateDir, () => expect.unreachable("the store was read"))).toThrow("Flywheel on another system")
     })
 
     it("creates nothing in a project without state", () => {
-      const { projectRoot } = makeWorkspace()
+      const { projectRoot, stateDir } = makeWorkspace()
       const before = fs.readdirSync(projectRoot)
-      expect(withStoreHeld(projectRoot, () => "read")).toBe("read")
+      expect(withStoreHeld(stateDir, () => "read")).toBe("read")
       expect(fs.readdirSync(projectRoot)).toEqual(before)
     })
 
@@ -152,7 +119,7 @@ describe("beside a Flywheel on another system", () => {
       const directories = makeWorkspace()
       prepareWorkspaceState(directories).generation.release()
       const state = flywheelDir(directories.projectRoot)
-      const read = () => withStoreHeld(directories.projectRoot, () => "read")
+      const read = () => withStoreHeld(directories.stateDir, () => "read")
       try {
         fs.chmodSync(state, 0o500)
         expect(read()).toBe("read")
@@ -163,6 +130,66 @@ describe("beside a Flywheel on another system", () => {
       } finally {
         fs.chmodSync(state, 0o700)
       }
+    })
+  })
+
+  describe("a reader that owns nothing", () => {
+    const read = (projectRoot: string, during: () => void) => readStoreUnowned(projectStateDir(projectRoot), async () => { during() })
+
+    it("keeps another system out for as long as it reads, also when the read fails, and leaves no record", async () => {
+      const directories = makeWorkspace()
+      prepareWorkspaceState(directories).generation.release()
+      const { projectRoot } = directories
+      const before = stateEntries(projectRoot)
+
+      await read(projectRoot, () => { expect(onAnotherSystem(() => elsewhereRefusal(directories).kind)).toBe("open-on-another-system") })
+      expect(onAnotherSystem(() => refusalOf(directories))).toBeUndefined()
+      await expect(read(projectRoot, () => { throw new Error("the read failed") })).rejects.toThrow("the read failed")
+      expect(stateEntries(projectRoot)).toEqual(before)
+    })
+
+    it("holds up nothing here: an open beside it runs every upgrade, and an owner is still the only one", async () => {
+      const directories = makeWorkspace()
+      const dbFile = seededWorkspace(directories, seedEarlierMemoryWrite)
+      await read(directories.projectRoot, () => {
+        const upgrades: StartupReached[] = []
+        const { generation } = prepareWorkspaceState(directories, (reached) => { upgrades.push(reached) })
+        try {
+          // Only an owner without a peer runs this pass.
+          expect(upgrades.map(startupPhase)[0]?.label).toContain("sessions in a retired format")
+          expect(generation.ifSoleOwner(() => "ran")).toBe("ran")
+        } finally {
+          generation.release()
+        }
+      })
+      expectMemoryWriteUpgradedOnce(dbFile)
+    })
+
+    it.each([
+      { holds: "shares the store", name: undefined },
+      { holds: "is opening it", name: GATE },
+      { holds: "reads it for a list", name: "project-reading.lock.shared.other" },
+    ])("reads nothing while another system $holds", async ({ name }) => {
+      const directories = makeWorkspace()
+      prepareWorkspaceState(directories).generation.release()
+      const { projectRoot } = directories
+      const holder = recordHolder(projectRoot, name)
+      const before = fs.readdirSync(flywheelDir(projectRoot)).sort()
+
+      await expect(read(projectRoot, () => expect.unreachable("the store was read"))).rejects.toThrow("Flywheel on another system")
+
+      expect(fs.readdirSync(flywheelDir(projectRoot)).sort()).toEqual(before)
+      await endOwnersOnOtherSystems(directories, fs.statSync(holder).mtimeMs)
+      await read(projectRoot, () => {})
+    })
+
+    it("removes the record of an earlier reader of this system that was killed", async () => {
+      const directories = makeWorkspace()
+      prepareWorkspaceState(directories).generation.release()
+      const killed = path.join(flywheelDir(directories.projectRoot), "project-reading.lock.shared.killed")
+      fs.writeFileSync(killed, JSON.stringify({ pid: 2_147_483_000, owner: "killed" }))
+      await read(directories.projectRoot, () => {})
+      expect(fs.existsSync(killed)).toBe(false)
     })
   })
 
@@ -177,3 +204,14 @@ describe("beside a Flywheel on another system", () => {
     }
   })
 })
+
+/** The records at the generation gate, sorted. */
+function gateEntries(baseDir: string): string[] {
+  return fs.readdirSync(flywheelDir(baseDir)).filter((name) => name.startsWith("project-generation.lock")).sort()
+}
+
+/** The refusal of a start that names a holder on another system. */
+function elsewhereRefusal(directories: ProjectDirectories): Extract<ServeStartRefusal, { kind: "open-on-another-system" }> {
+  const refusal = startRefusalOf(refusalOf(directories))
+  return refusal?.kind === "open-on-another-system" ? refusal : expect.unreachable("the project was not refused for another system")
+}

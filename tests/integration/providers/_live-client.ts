@@ -20,7 +20,7 @@ import { AuthProfileStore } from "../../../src/infra/providers/auth/store/auth-p
 import { normalizeAuthProfile } from "../../../src/infra/providers/auth/auth-profile-normalization.js";
 import { resolveAuthContext } from "../../../src/infra/providers/auth/auth-context.js";
 import { createKeyResolver, createOwnedCredentialCommandRunner } from "../../../src/infra/providers/auth/resolve-key.js";
-import { selectStartupDirectories } from "../../../src/infra/platform/files/directory-authorities.js";
+import { selectStartupDirectories } from "../../../src/infra/projects/startup-selection.js";
 import { createLauncherScope, createProcessSupervisor, guardianCommand, type LauncherScope } from "../../../src/infra/process-supervisor.js";
 import { createAgentRuntime } from "../../../src/orchestration/agent-runtime/runner/factory.js";
 import { AuthProfileManager } from "../../../src/orchestration/auth/auth-profile-manager.js";

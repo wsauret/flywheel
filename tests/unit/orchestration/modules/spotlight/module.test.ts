@@ -5,7 +5,7 @@ import { toolRegistryFromComposition } from "../../../../../src/orchestration/ag
 import type { ModuleId } from "../../../../../src/orchestration/module-contract/module-catalog.js";
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js";
 import { HEADLESS_MODULE_CEILING } from "../../../../../src/orchestration/app-service/headless/host-registration.js";
-import { fileTemporaryDirectory } from "../../../../helpers/directories.js";
+import { fileTemporaryDirectory, projectFolders } from "../../../../helpers/directories.js";
 import { testKernelToolDeps } from "../../../../helpers/request-tool-surface.js";
 import { capabilityAccessHolding, makeContext } from "../../agent-runtime/tools/_fixtures.js";
 import { bashExecution, makeMockOwnedProcess, ownedSpawnProbe } from "../../agent-runtime/tools/bash/_bash-fixtures.js";
@@ -25,7 +25,7 @@ async function connectionReads(disabled: readonly ModuleId[], held: readonly Mod
   const { tool } = toolRegistryFromComposition(moduleSnapshot).get("bash")!.create({ kernel, modules: NO_MODULE_RUNTIMES });
   const spawn = ownedSpawnProbe(() => makeMockOwnedProcess());
   const context = makeContext({
-    executionCwd: root, projectRoot: root, scratchDir: root,
+    executionCwd: root, ...projectFolders(root), scratchDir: root,
     // The launcher reads the script that the tool wrote, and its log then holds the output, as a real run leaves it.
     spawnOwned: async (command, options) => {
       const script = await Bun.file(command.at(-1)!).text();

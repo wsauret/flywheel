@@ -11,6 +11,7 @@ import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import { configView, detailView } from "../../../../helpers/runtime-views.js"
 import { catalogRow, snapshotResult } from "../../../../helpers/session-catalog.js"
+import { onePlace } from "../../../../helpers/terminal-places.js"
 import {
   attachChat,
   buildShellState,
@@ -94,7 +95,7 @@ describe("Shell state derived memos", () => {
         const { signals, services } = createShellState({
           appService: { query, dispatch: runtimeDispatch({}), subscribe, ...fakeLanes().client },
           runtimeConfig: { view: () => undefined, settlePublication: async () => false },
-          now: () => 0, projectRoot: "/workspace", setTerminalTitle: () => {}, showToast: () => {},
+          now: () => 0, projectRoot: "/workspace", place: onePlace().place, showToast: () => {},
         })
         await waitForAssertion(() => expect(signals.sessionCatalogRows()).toHaveLength(3))
         signals.setForegroundId("pong")
@@ -153,7 +154,7 @@ describe("Shell state derived memos", () => {
         const { signals } = createShellState({
           appService: { query, dispatch: runtimeDispatch({}), subscribe: () => () => {}, ...fakeLanes().client },
           runtimeConfig: { view: () => undefined, settlePublication: async () => false },
-          now: () => 0, projectRoot: "/scratch/flywheel-test", setTerminalTitle: () => {}, showToast: () => {},
+          now: () => 0, projectRoot: "/scratch/flywheel-test", place: onePlace().place, showToast: () => {},
         })
         expect(signals.chatTurns()).toBeUndefined()
         answer.resolve()
@@ -286,7 +287,7 @@ describe("Shell state derived memos", () => {
         const { signals, services } = createShellState({
           appService: { query, dispatch: runtimeDispatch({}), subscribe: () => () => {}, ...fakeLanes().client },
           runtimeConfig: { view: () => undefined, settlePublication: async () => false },
-          now: () => 0, projectRoot: "/scratch/project", setTerminalTitle: () => {}, showToast: () => {},
+          now: () => 0, projectRoot: "/scratch/project", place: onePlace().place, showToast: () => {},
         })
         await waitForAssertion(() => expect(signals.sessionRow("listed")).toEqual(listed))
         expect(signals.sessionRow("child")).toBeUndefined()
@@ -307,12 +308,12 @@ describe("Shell state derived memos", () => {
         const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
         const { signals } = buildShellState(sessionStore, () => 0, {}, { view, settlePublication: async () => false })
         // The context gauge waits for the person's threshold, so it has no default.
-        const defaults = { showBuild: false, fontTipDismissed: false, showThinking: false, diffColors: "theme" as const, compactionThreshold: undefined }
+        const defaults = { showBuild: false, fontTipDismissed: false, showThinking: false, diffColors: "theme" as const, sessionListSide: "right" as const, reduceMotion: false, compactionThreshold: undefined }
         expect({ ...signals.display }).toEqual(defaults)
 
-        const configured = configView({ showBuild: true, fontTipDismissed: true, showThinking: true, diffColors: "standard", proactiveCompactionThreshold: 150_000 })
+        const configured = configView({ showBuild: true, fontTipDismissed: true, showThinking: true, diffColors: "standard", sessionListSide: "left", reduceMotion: true, proactiveCompactionThreshold: 150_000 })
         setView(configured)
-        expect({ ...signals.display }).toEqual({ showBuild: true, fontTipDismissed: true, showThinking: true, diffColors: "standard", compactionThreshold: 150_000 })
+        expect({ ...signals.display }).toEqual({ showBuild: true, fontTipDismissed: true, showThinking: true, diffColors: "standard", sessionListSide: "left", reduceMotion: true, compactionThreshold: 150_000 })
 
         setView({ ...configured, status: { kind: "disposed", message: "The configuration owner is disposed." } })
         expect({ ...signals.display }).toEqual(defaults)

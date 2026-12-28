@@ -70,7 +70,7 @@ Two settings cover unusual setups: `flywheel.executablePath` selects another Fly
 
 There is no Flywheel account and no product analytics. Your prompts and code go to the model providers you configure. Agent tools can also send content elsewhere, such as to an MCP server, a web search service, or a host that a shell command reaches. Credentials go only to their own provider.
 
-Sessions stay in the project's `.flywheel/` folder and settings in `~/.flywheel/`, on the machine where Flywheel runs. Automatic crash reports are off unless you opt in, and they never hold conversations or file content. [What Flywheel sends over the network](https://github.com/wsauret/flywheel/blob/main/docs/privacy.md) lists the traffic and its controls.
+Sessions and settings stay on the machine where Flywheel runs. Your settings are in `~/.flywheel/`, and the sessions of a project are in its folder in `~/.flywheel/projects/` or in the `.flywheel/` folder of the project. Automatic crash reports are off unless you opt in, and they never hold conversations or file content. [What Flywheel sends over the network](https://github.com/wsauret/flywheel/blob/main/docs/privacy.md) lists the traffic and its controls.
 
 ## Help
 

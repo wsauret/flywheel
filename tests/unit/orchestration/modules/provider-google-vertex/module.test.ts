@@ -10,7 +10,7 @@ import { ProviderAttemptFailure } from "../../../../../src/orchestration/agent-r
 import { credentialSlotClassifier } from "../../../../../src/orchestration/module-contract/module-catalog.js";
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js";
 import { googleVertexModule } from "../../../../../src/orchestration/modules/provider-google-vertex/module.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { testProviderSessionLifetime } from "../../../../helpers/provider-authority.js";
 import { fakeAvailability } from "../../agent-runtime/llm/_provider-chain-harness.js";
 
@@ -146,7 +146,7 @@ function clientBuild(authDir: string, lineageId: string): AccessProviderBuild {
       auth: { providers: new Map([["google_vertex", { kind: "api_key", key: Redacted.make("AQ.saved") }]]), credentialLineages: { google_vertex: lineageId }, droppedCredentials: [] },
       subscriptionCredentials: new Map(),
     },
-    classifySlot, availability: fakeAvailability({}).availability, projectRoot: "/scratch",
+    classifySlot, availability: fakeAvailability({}).availability, ...projectFolders("/scratch"),
     attribution: { candidate, wireModelId: metadata.id, dataUse: "standard", resolvedModelMetadata: metadata },
     recordModelRefusal: () => {},
   };

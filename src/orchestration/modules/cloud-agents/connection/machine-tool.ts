@@ -1,7 +1,10 @@
 /** The workspace tools of an agent on a cloud machine (ARCH-TOOLS-093). What a model reads of a tool stays. Its
  *  preparation, its policy, and its execution run in the tool host, where the files are, joined by one identity. */
 
+import { homedir } from "node:os"
+import { join } from "node:path"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { FLYWHEEL_DIR_NAME, isProjectStateDir, type ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import { uniqueId } from "../../../../infra/substrate/facts/unique-id.js"
 import { normalizeShellSummary } from "../../../../infra/substrate/output/tools/shell-summary.js"
 import { isNestedToolCall } from "../../../../infra/substrate/runtime-facts/runtime-tool-records.js"
@@ -16,6 +19,7 @@ import { splitPathAndSel } from "../../../agent-runtime/tools/read/read-selector
 import type { DispatchedToolContext, RuntimeTool, RuntimeToolInput, ToolAdmissionContext, ToolContext, ToolPathReader, ToolResult } from "../../../agent-runtime/tools/types.js"
 import type { ToolCallIdentity } from "../../../session/control/background-work/background-work-types.js"
 import type { ForegroundBashHold } from "../../../session/control/background-work/foreground-bash-hold.js"
+import { firstRootNow, movedDataPath } from "../../../workspace-state/former-data-folder.js"
 import { asCrossed, headerRows, type AgentOptions, type CallContext, type WireCall } from "../messages/values.js"
 import type { MachineConnection } from "./machine-connection.js"
 import { AbortedOffline, type MachineCalls } from "./machine-calls.js"
@@ -57,6 +61,7 @@ export interface MachineToolsInput {
   readonly connection: Pick<MachineConnection, "send" | "connected">
   readonly files: Pick<MachineFiles, "locate" | "send" | "sendNamed">
   readonly paths: MachinePaths
+  readonly stateDir: ProjectStateDir
   readonly results: MachineResults
   /** Settles once the session holds each change that the machine told of, and rejects with a change that it refused. */
   readonly recorded: () => Promise<void>
@@ -94,7 +99,9 @@ export const leadWith = (note: string, result: ToolResult): ToolResult => note =
   : { ...result, content: typeof result.content === "string" ? `${note}\n${result.content}` : [{ type: "text", text: note }, ...result.content] }
 const endWith = (note: string, result: ToolResult): ToolResult => ({ ...result, content: typeof result.content === "string" ? `${result.content}\n${note}` : [...result.content, { type: "text", text: note }] })
 
-export function createMachineTools({ sessionId, calls, connection, files, paths, results, recorded, holds, shellCalls, rankings }: MachineToolsInput): MachineTools {
+export function createMachineTools({ sessionId, calls, connection, files, paths, stateDir, results, recorded, holds, shellCalls, rankings }: MachineToolsInput): MachineTools {
+  const stateDirThere = paths.toMachine(stateDir)
+  if (!isProjectStateDir(stateDirThere)) throw new Error(`The data folder has no path on a cloud machine: ${stateDir}`)
   const loops = new WeakMap<FileReadLedger, string>()
   /** The preparation and the execution of a call share the reader of its paths, and its policy and its execution share
    *  the input. */
@@ -117,7 +124,7 @@ export function createMachineTools({ sessionId, calls, connection, files, paths,
     const { executionCwd, scratchDir, toolUseId, modelRequestId, parentToolUseId, outputByteBudget, capabilities, toolNames, capabilityAccess, handoff, script } = context
     return {
       sessionId, loopId: loopOf(context.readLedger),
-      executionCwd: paths.toMachine(executionCwd), projectRoot: paths.toMachine(folders.projectRoot), userDataRoot: paths.toMachine(folders.userDataRoot),
+      executionCwd: paths.toMachine(executionCwd), projectRoot: paths.toMachine(folders.projectRoot), stateDir: stateDirThere, userDataRoot: paths.toMachine(folders.userDataRoot),
       ...(scratchDir === undefined ? {} : { scratchDir: paths.toMachine(scratchDir) }),
       ...(toolUseId === undefined ? {} : { toolUseId }), ...(modelRequestId === undefined ? {} : { modelRequestId }),
       ...(parentToolUseId === undefined ? {} : { parentToolUseId }), ...(outputByteBudget === undefined ? {} : { outputByteBudget }),
@@ -172,11 +179,16 @@ export function createMachineTools({ sessionId, calls, connection, files, paths,
     })
   }
 
-  /** A `~` in the input means the home directory of this computer, and not the one of the machine. */
-  const withoutTilde = (registrationId: string, input: Input, places: readonly Located[]): Input => {
+  /** A `~` in the input means the home directory of this computer, and not the one of the machine. A path in a former
+   *  data folder of the project stays there, so the machine maps it and tells the agent as it does for every other one. */
+  const withoutTilde = (registrationId: string, input: Input, places: readonly Located[], { projectRoot, userDataRoot }: ToolAdmissionContext): Input => {
     const absolute = (path: string): string => {
       const at = path.startsWith("~") ? places.find(({ named }) => named === path) : undefined
-      return at ? at.path + path.slice(pathOf(registrationId, path).length) : path
+      if (at === undefined) return path
+      const own = pathOf(registrationId, path)
+      const written = join(homedir(), own.slice(1))
+      const isFormer = projectRoot !== undefined && movedDataPath({ projectRoot, stateDir, userDataRoot }, written) !== undefined
+      return (isFormer ? written : at.path) + path.slice(own.length)
     }
     const path = input["path"]
     if (isText(path)) return { ...input, path: absolute(path) }
@@ -257,10 +269,15 @@ export function createMachineTools({ sessionId, calls, connection, files, paths,
         ...(shell.backgroundRefusal === undefined ? {} : { backgroundRefusal: shell.backgroundRefusal }),
         ranksLines: shell.rankLines !== undefined,
       })
-      const requestOf = async (input: Input, context: ToolAdmissionContext & Partial<DispatchedToolContext>): Promise<WireCall> => ({
-        call: callOf(input, context.readToolPath).id, tool: registrationId, input: asCrossed(inputToMachine(registrationId, input)),
-        context: contextOf(context, { projectRoot: context.projectRoot ?? context.executionCwd, userDataRoot: context.userDataRoot ?? kernel.userDataRoot }), options: await optionsNow(),
-      })
+      const requestOf = async (input: Input, context: ToolAdmissionContext & Partial<DispatchedToolContext>): Promise<WireCall> => {
+        const folders = { projectRoot: context.projectRoot ?? context.executionCwd, userDataRoot: context.userDataRoot ?? kernel.userDataRoot }
+        // Only such a call can name the data folder at the first root, and only it costs the look at the disk.
+        const firstRoot = [input["path"], input["input"]].flat().some((text) => isText(text) && text.includes(FLYWHEEL_DIR_NAME)) ? await firstRootNow({ ...folders, stateDir }) : undefined
+        return {
+          call: callOf(input, context.readToolPath).id, tool: registrationId, input: asCrossed(inputToMachine(registrationId, input)),
+          context: { ...contextOf(context, folders), ...(firstRoot === undefined ? {} : { firstRoot: firstRoot && paths.toMachine(firstRoot) }) }, options: await optionsNow(),
+        }
+      }
       const onComputer = (places: readonly Located[]): boolean => kind.reads === true && places.length > 0 && places.every(({ place }) => place === "computer")
 
       /** Only the lines come from the machine. It is not trusted to have masked or bounded them, so the shell's own rule
@@ -303,7 +320,7 @@ export function createMachineTools({ sessionId, calls, connection, files, paths,
         if (ranking) rankings.add(ranking)
         let result: ToolResult
         try {
-          result = await run(await requestOf(withoutTilde(registrationId, input, places), context), context, hold)
+          result = await run(await requestOf(withoutTilde(registrationId, input, places, context), context), context, hold)
         } finally {
           if (ranking) rankings.delete(ranking)
           // As at home, the row of a script's call shows it as running until the record of its result is stored.
@@ -326,7 +343,7 @@ export function createMachineTools({ sessionId, calls, connection, files, paths,
           if (onComputer(places)) return await prepareAdmission(input, context, signal)
           // The execution tells the agent of a file that cannot go to the machine.
           await sendFiles(registrationId, input, places, context, signal).catch((error: unknown) => { if (!(error instanceof FileNotSent)) throw error })
-          const request = await requestOf(withoutTilde(registrationId, input, places), context)
+          const request = await requestOf(withoutTilde(registrationId, input, places, context), context)
           const { value: { reservedPaths, repair } } = await calls.ask({ kind: "prepare", ...request }, undefined, { signal })
           const repaired = repair && { input: repairedInput(registrationId, input, repair.input), notice: paths.textToHome(repair.notice) }
           if (repaired) known.set(repaired.input, callOf(input, context.readToolPath))
@@ -345,7 +362,7 @@ export function createMachineTools({ sessionId, calls, connection, files, paths,
       }
     },
     async readImage(path, context, folders) {
-      const at = await files.locate(path, context)
+      const at = await files.locate(path, { ...context, projectRoot: folders.projectRoot })
       if (at.place === "computer") return await readImage(at.path, context.executionCwd)
       await files.send(at.place === "sent" ? [at.path] : [])
       const { value, bytes } = await calls.ask({ kind: "execute", call: uniqueId(), tool: "read", input: { path: paths.toMachine(at.path) }, context: contextOf(context, folders), options: { readOnly: true, writeGuard: true, wholeFileReads: false, holdMs: 0, ranksLines: false } })

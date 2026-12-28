@@ -9,7 +9,7 @@ import type { FrontendEvent } from "../../../../../src/protocol/runtime/app-serv
 import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { budgetCursor } from "../../../../../src/protocol/session/budget-protocol-types.js"
 import { statusCursor, type StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { projectFolders, temporaryDirectories } from "../../../../helpers/directories.js"
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js"
 
 const temporaryDirectory = temporaryDirectories()
@@ -51,7 +51,7 @@ async function harness(options: { readonly header?: readonly string[]; readonly 
   const answers: ((answer: BranchAnswer) => void)[] = []
   const published: RuntimeUiPatchInput[] = []
   const service = createGithubStatusService({
-    config, directories: { projectRoot: PROJECT, userDataRoot: "/scratch/data", accountHome: "/scratch/home", executionCwd: PROJECT }, clientPlaces: () => places, enabled: () => live.enabled, onSelectionChanged: () => () => {},
+    config, directories: { ...projectFolders(PROJECT), userDataRoot: "/scratch/data", accountHome: "/scratch/home", executionCwd: PROJECT }, clientPlaces: () => places, enabled: () => live.enabled, onSelectionChanged: () => () => {},
     launcher: refusingLauncher,
     onFrontendEvent: (listener) => { frontendListeners.add(listener); return () => { frontendListeners.delete(listener) } },
     publish: (input) => { published.push(input); return undefined },

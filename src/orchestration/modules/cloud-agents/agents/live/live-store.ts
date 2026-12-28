@@ -50,7 +50,7 @@ export const liveFile = (lane: ServeLane): string => `cloud-agents-live-${lane}.
 export interface LiveStore {
   /** Empty for a file that this release cannot read, because the executors write it again. */
   read(): ReadonlyMap<string, LiveProject>
-  write(projectRoot: string, project: LiveProject): Promise<void>
+  write(addressName: string, project: LiveProject): Promise<void>
 }
 
 export function createLiveStore(userDataRoot: string, lane: ServeLane): LiveStore {
@@ -67,7 +67,7 @@ export function createLiveStore(userDataRoot: string, lane: ServeLane): LiveStor
       const state = readLockedJsonStore(options)
       return state.tag === "valid" ? state.value : new Map()
     },
-    write: async (projectRoot, project) => { await mutateLockedJsonStore(options, (projects) => { projects.set(projectRoot, project) }) },
+    write: async (addressName, project) => { await mutateLockedJsonStore(options, (projects) => { projects.set(addressName, project) }) },
   }
 }
 

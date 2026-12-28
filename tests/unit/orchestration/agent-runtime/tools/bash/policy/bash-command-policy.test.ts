@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { projectStateDir } from "../../../../../../../src/infra/platform/files/project-state-directory.js";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 import { Parser } from "web-tree-sitter";
@@ -23,7 +24,7 @@ const NON_INTERACTIVE_VIM = [
 describe("interceptBashCommand (direct)", () => {
   it("awaits analysis on the first scoped write", async () => {
     // Only parsed analysis can name this write's target, so the first, cold call proves the load was awaited.
-    const coldWrite = await interceptBashCommand("printf 'x' > /repo/src/a.ts", { scope: { userDataRoot: "/scratch/test-account", projectRoot: "/repo", cwd: "/repo", env: {}, readOnly: true } });
+    const coldWrite = await interceptBashCommand("printf 'x' > /repo/src/a.ts", { scope: { userDataRoot: "/scratch/test-account", projectRoot: "/repo", stateDir: projectStateDir("/repo"), cwd: "/repo", env: {}, readOnly: true } });
     expect(coldWrite?.message).toContain("`/repo/src/a.ts`");
   });
 
@@ -58,7 +59,7 @@ describe("interceptBashCommand (direct)", () => {
     const project = join(base, "project");
     mkdirSync(project);
     const readOnly = {
-      userDataRoot: join(base, "account"), projectRoot: realpathSync(project),
+      userDataRoot: join(base, "account"), projectRoot: realpathSync(project), stateDir: projectStateDir(realpathSync(project)),
       cwd: project,
       scratchDir: join(project, ".flywheel", "sessions", "s1", "scratch"),
       env: { TMPDIR: join(base, "tmp"), HOME: join(base, "home") },
@@ -303,7 +304,7 @@ describe("interceptBashCommand when parser analysis is unavailable", () => {
   // Every role fails open on analysis-dependent checks, including one whose
   // only shell is bash; independently recognized rules still apply.
   const analysisDependent = "printf 'x' > created.txt";
-  const readOnly = { scope: { userDataRoot: "/scratch/test-account", projectRoot: "/repo", cwd: "/repo", env: {}, readOnly: true } };
+  const readOnly = { scope: { userDataRoot: "/scratch/test-account", projectRoot: "/repo", stateDir: projectStateDir("/repo"), cwd: "/repo", env: {}, readOnly: true } };
 
   afterEach(() => {
     mock.restore();

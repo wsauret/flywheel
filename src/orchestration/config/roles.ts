@@ -1,6 +1,6 @@
 import { familyRole } from "../../infra/definitions/agent-definition.js";
 import { parseBriefRoleId } from "../../protocol/auth/brief-role-id.js";
-import { REMOVED_ROLE_IDS } from "./retired-config-names.js";
+import { REMOVED_ROLE_IDS } from "./conversion/retired-config-names.js";
 import type { ModelSpeed } from "../../infra/providers/llm/models/model-speed.js";
 import type { ProviderRequestOptions } from "../../infra/providers/llm/access/provider-options.js";
 import { discoverAgentRoles } from "../../workflows/agents/agent-roles.js";

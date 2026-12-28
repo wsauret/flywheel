@@ -24,6 +24,7 @@ import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/fi
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
 import { createCardChat } from "./_card-chat-fixture.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const runtime = outputProjectionRuntime()
 const directories = temporaryDirectories()
@@ -595,7 +596,7 @@ describe("output projection work", () => {
    *  built and proved each final card. */
   async function historyCardPassRequests(cards: number): Promise<number> {
     const baseDir = directories("fw-history-card-pass-")
-    const events = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const events = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     const chat = await createCardChat(events, baseDir, cards)
     const counter = countStateRequests(asAsyncEventReadSurface(events))
     const cache = createTranscriptProjectionCache({ reader: counter.reader, projectionReader: counter.reader, sessionStore: { get: () => undefined }, projectRoot: baseDir })

@@ -3,9 +3,11 @@ import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { Redacted } from "effect"
 import { abortableSleep } from "../../../../../../../src/infra/timing/abort.js"
+import type { ProjectStateDir } from "../../../../../../../src/infra/platform/files/project-state-directory.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { NEVER_HELD } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/processor-claims.js"
+import { createDirectoryNames } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/directory-names.js"
 import { createAgentMachine } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/agent-machine.js"
 import { createAgentStates } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/agent-state.js"
 import { createMachineEnds } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/machine-ends.js"
@@ -22,7 +24,7 @@ import type { AgentWork, Capture, Landing } from "../../../../../../../src/orche
 import type { ToolHost } from "../../../../../../../src/orchestration/modules/cloud-agents/tool-host/tool-host.js"
 import { createBackgroundWorkRegistry } from "../../../../../../../src/orchestration/session/control/background-work/background-work.js"
 import { createSessionFactWriter } from "../../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
-import { temporaryDirectories } from "../../../../../../helpers/directories.js"
+import { projectFolders, temporaryDirectories } from "../../../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../../../helpers/state-requests.js"
 import { ACCOUNT, fakeAws, REGION, signIn } from "../../_fake-aws.js"
 import { inMemorySockets, toolHost } from "../../_in-memory-machine.js"
@@ -62,8 +64,8 @@ export function agentProject(root: string) {
     ? `oom_kill ${memory.kills}\n`
     : `MemTotal: 8388608 kB\nMemAvailable: ${(8192 - memory.usedMiB) * 1024} kB\n`
   const captured = { count: 0 }
-  /** What the start of a machine's files and AWS's answer to a termination wait for. */
-  const answers = { start: async (): Promise<void> => {}, termination: async (): Promise<void> => {} }
+  /** What the start of a machine's files, a capture, and AWS's answer to a termination wait for. */
+  const answers = { start: async (): Promise<void> => {}, capture: async (): Promise<void> => {}, termination: async (): Promise<void> => {} }
 
   const machineAt = (id: string): FakeMachine => {
     const known = machines.get(id)
@@ -76,6 +78,7 @@ export function agentProject(root: string) {
         return {}
       },
       capture: async ({ base, since, conflicts }) => {
+        await answers.capture()
         const commit = commitOf(made.files)
         const blocked = { unresolved: conflicts.filter(() => made.files.includes("<<<")), unread: [] }
         return commit === since || made.files === filesOf(base) ? { answer: { kind: "unchanged", ...blocked } }
@@ -131,18 +134,18 @@ export function agentProject(root: string) {
 
   /** One runtime of Flywheel, which a crash ends without a word. `askMs` is how long a machine can be silent before AWS
    *  is asked whether it lives. The machines here say nothing by themselves, so real time counts as silence. */
-  const runtime = ({ askMs = 60 }: { readonly askMs?: number } = {}) => {
+  const runtime = ({ askMs = 60, stateDir = projectFolders(root).stateDir }: { readonly askMs?: number; readonly stateDir?: ProjectStateDir } = {}) => {
     const leaving = new AbortController()
     const sleep = async (ms: number, signal: AbortSignal): Promise<void> => { await abortableSleep(ms > 60_000 ? 60_000 : 1, signal) }
     const owner = { installation: "here", lane: "installed", projectRoot: root } as const
     const holds = createMachineHolds({ reader, writer, now, owner })
-    const states = createAgentStates({ owner, reader, writer })
+    const states = createAgentStates({ owner, names: createDirectoryNames({ root, data: stateDir }, root), stateDir, reader, writer })
     const ends = createMachineEnds({ awsOf: () => guarded, holds, signal: leaving.signal, sleep })
     const share = async () => ({ address: "https://bucket.test/file", sha256: "0".repeat(64), [Symbol.asyncDispose]: async () => {} })
-    const recorder = createLiveRecorder({ projectRoot: root, now, store: { read: () => live, write: async (key, value) => { live.set(key, value) } } })
+    const recorder = createLiveRecorder({ addressName: root, now, store: { read: () => live, write: async (key, value) => { live.set(key, value) } } })
     const image = { arn: cloud.arnOf("flywheel-project"), version: "3.0", inputs: { setupScript: "", dependencyFiles: "", recipe: "1", commit: "image", head: "head" } }
     const project: MachineProject = {
-      projectRoot: root, landings: work, turns: createConflictTurns(), holds, ends, states, live: recorder, reader, now, sleep, share,
+      projectRoot: root, stateDir, landings: work, turns: createConflictTurns(), holds, ends, states, live: recorder, reader, now, sleep, share,
       groups: createStartGroups({ landings: work, share, gatherMs: 1, now }),
       access: async () => undefined,
       awsOf: () => guarded, imageOf: () => image, bundle: async () => ({ digest: "0123456789abcdef", sha256: "0".repeat(64), bytes: 1, runtime: "1", path: "/bundle" }), sharedToolHost: async () => { throw new Error("the image has this build") },
@@ -193,7 +196,7 @@ export function agentProject(root: string) {
   }
 }
 
-type Project = ReturnType<typeof agentProject>
+export type Project = ReturnType<typeof agentProject>
 export type Runtime = ReturnType<Project["runtime"]>
 export type Agent = Awaited<ReturnType<Runtime["agent"]>>
 

@@ -1,9 +1,10 @@
 import { DEFAULT_BINDINGS, type Keymap } from "../../../terminal/keymap/keymap.js"
 import { TEXT_ENTRY_KEY_BINDINGS, type TextEntryAction } from "../../../terminal/keymap/text-entry.js"
-import { SESSION_LIST_KEYS, SESSION_ROW_KEYS } from "../../../terminal/keymap/session-list-keys.js"
+import { PROJECTS_VIEW_KEYS } from "../../../terminal/keymap/projects-view-keys.js"
+import { SESSION_LIST_KEYS, SESSION_ROW_KEYS, type SessionListKey } from "../../../terminal/keymap/session-list-keys.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../protocol/commands/command-names.js"
 
-export const HELP_SHORTCUT_SECTIONS = ["Prompt", "App navigation", "Sessions", "Text editing", "Selection"] as const
+export const HELP_SHORTCUT_SECTIONS = ["Prompt", "App navigation", "Sessions", "Projects", "Text editing", "Selection"] as const
 type HelpShortcutSection = (typeof HELP_SHORTCUT_SECTIONS)[number]
 export type HelpShortcut = readonly [keys: string, description: string, section: HelpShortcutSection]
 
@@ -105,8 +106,9 @@ const FIXED_SHORTCUTS: readonly HelpShortcut[] = [
 function bindingShortcuts(chordFor: Keymap["chordFor"]): HelpShortcut[] {
   const runs: { readonly label: string; readonly chords: string[]; remapped: boolean }[] = []
   for (const { commandId, label, chord } of DEFAULT_BINDINGS) {
-    const run = runs.at(-1)
     const key = chordFor(commandId)
+    if (!key) continue
+    const run = runs.at(-1)
     if (run?.label === label) {
       run.chords.push(key)
       run.remapped ||= key !== chord
@@ -115,20 +117,30 @@ function bindingShortcuts(chordFor: Keymap["chordFor"]): HelpShortcut[] {
   return runs.map(({ label, chords, remapped }) => [!remapped && chords.length > 2 ? `${chords[0]} .. ${chords.at(-1)}` : chords.join(" / "), label, "App navigation"])
 }
 
-/** One row per key of the Sessions list. Labels that share a key, such as
- *  mark read and mark unread, join in one row. */
-function sessionShortcuts(): HelpShortcut[] {
+/** One row per key of a list view. Labels that share a key, such as mark read
+ *  and mark unread, join in one row. */
+function viewShortcuts(section: HelpShortcutSection, keys: readonly SessionListKey[]): HelpShortcut[] {
   const labels = new Map<string, string[]>()
-  for (const { key, label } of [...Object.values(SESSION_ROW_KEYS), ...Object.values(SESSION_LIST_KEYS)]) {
+  for (const { key, label } of keys) {
     labels.set(key, [...labels.get(key) ?? [], label])
   }
   return [...labels].map(([key, names]) => {
-    const description = names.join(" or ")
-    return [key, `${description.charAt(0).toUpperCase()}${description.slice(1)}`, "Sessions"]
+    const description = new Intl.ListFormat("en", { type: "disjunction" }).format(names)
+    return [key, `${description.charAt(0).toUpperCase()}${description.slice(1)}`, section]
   })
 }
 
 /** Returns the effective keyboard reference, including user-remapped app commands. */
 export function helpShortcuts(chordFor: Keymap["chordFor"]): readonly HelpShortcut[] {
-  return [...actionShortcuts(), ...FIXED_SHORTCUTS, ...bindingShortcuts(chordFor), ...sessionShortcuts()]
+  return [
+    ...actionShortcuts(),
+    ...FIXED_SHORTCUTS,
+    ...bindingShortcuts(chordFor),
+    ...viewShortcuts("Sessions", [
+      ...Object.values(SESSION_ROW_KEYS),
+      { key: chordFor("new"), label: "start a session in the selected project" },
+      ...Object.values(SESSION_LIST_KEYS),
+    ]),
+    ...viewShortcuts("Projects", Object.values(PROJECTS_VIEW_KEYS)),
+  ]
 }

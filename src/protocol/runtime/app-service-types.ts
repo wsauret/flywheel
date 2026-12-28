@@ -794,6 +794,10 @@ export type RuntimeStartupStatus =
  *  whether it or the runtime is the older one. */
 export type RuntimeProtocolRefusal = { readonly kind: "protocol-mismatch" } & RuntimeRelease
 
+/** The account service answered and could not open this client's project, for
+ *  a cause that it states in words alone. Its other projects are not affected. */
+export type ProjectOpenRefusal = { readonly kind: "project-open" }
+
 /** Whether the runtime answers this client, as its connection alone can
  *  tell. Recovery from a dropped connection is nothing anyone sees: the
  *  client reattaches on its own and reseeds, and reads healthy while it does.
@@ -802,12 +806,12 @@ export type RuntimeProtocolRefusal = { readonly kind: "protocol-mismatch" } & Ru
  *  retry heals within seconds. `since` is when the runtime last answered;
  *  `cause` is the runtime's own words when it has any, and `refusal` is the
  *  cause the service named for a start that the lane reset alone does not
- *  remedy, or the runtime's refusal of this client's protocol version, so
- *  the notice names the remedy that works. A fault clears the moment the
- *  runtime answers. */
+ *  remedy, its answer that it could not open the project, or the runtime's
+ *  refusal of this client's protocol version, so the notice names the remedy
+ *  that works. A fault clears the moment the runtime answers. */
 export type RuntimeTransportHealth =
   | { readonly kind: "healthy" }
-  | { readonly kind: "faulted"; readonly since: number; readonly cause?: string; readonly refusal?: ServeStartRefusal | RuntimeProtocolRefusal }
+  | { readonly kind: "faulted"; readonly since: number; readonly cause?: string; readonly refusal?: ServeStartRefusal | ProjectOpenRefusal | RuntimeProtocolRefusal }
 
 /** What a person should know about the process that runs a project's
  *  sessions, as the runtime reports it on the `executor` workspace domain.

@@ -33,17 +33,18 @@ const PROJECT = "project"
  *  with its whole history, and no remote, no credential, no ignored file, and no state of Flywheel (PI-CLOUD-023). The
  *  caller disposes of it after the upload, and never brings a project with submodules, whose content the archive lacks.
  *  @throws {Error} For a project that is too large for an archive or a tool host that needs a different runtime. */
-export async function createImageArchive({ landings, capture, bundle }: { readonly landings: Pick<WorkLandings, "packInto">; readonly capture: Capture; readonly bundle: ToolHostBundle }): Promise<ImageArchive> {
+export async function createImageArchive({ landings, capture, bundle, userDataRoot }: { readonly landings: Pick<WorkLandings, "packInto">; readonly capture: Capture; readonly bundle: ToolHostBundle; readonly userDataRoot: string }): Promise<ImageArchive> {
   const folder = await createProcessTemporaryDirectory("fw-machine-image")
   const dispose = (): Promise<void> => removeProcessTemporaryDirectory(folder)
   try {
     const packs = join(folder, "packs")
     await mkdir(packs)
     await landings.packInto(packs, capture.directory, capture.commit)
-    const workTree = createMachinePaths([capture.directory]).toMachine(capture.directory)
+    const { toMachine } = createMachinePaths([capture.directory, userDataRoot])
+    const workTree = toMachine(capture.directory)
     const files = startFilesOf(capture, { workTree, runsSetup: true })
     const archive = join(folder, "image.zip")
-    const { content, overlay } = dockerfile(bundle, workTree)
+    const { content, overlay } = dockerfile(bundle, workTree, toMachine(userDataRoot))
     await writeZipFile(archive, [
       { name: "Dockerfile", content: new Blob([content]) },
       ...(overlay ? [{ name: "tool-host.tgz", content: Bun.file(bundle.path) }] : []),
@@ -69,17 +70,17 @@ export const imageInputsOf = ({ setup, commit, checkout: { head } }: Pick<Captur
 /** Hashes the recipe with a fixed path so that changing the work tree does not change the recipe.
  *  @throws {Error} When the base runtime cannot run this tool host. */
 export const recipeOf = (bundle: Pick<ToolHostBundle, "digest" | "runtime">): string =>
-  createHash("sha256").update(dockerfile(bundle, "/").content).digest("hex")
+  createHash("sha256").update(dockerfile(bundle, "/", "/").content).digest("hex")
 
 /** Every directory above a path, and the path. */
 const pathAndParents = (path: string): string[] => path === "/" ? ["/"] : [...pathAndParents(posix.dirname(path)), path]
 
-function dockerfile({ digest, runtime }: Pick<ToolHostBundle, "digest" | "runtime">, workTree: string) {
+function dockerfile({ digest, runtime }: Pick<ToolHostBundle, "digest" | "runtime">, workTree: string, userDataRoot: string) {
   if (runtime !== CLOUD_BASE.runtime) throw new Error(`This build of Flywheel uses Bun ${runtime}, but the cloud base has Bun ${CLOUD_BASE.runtime}.`)
   const build = `${HOME}/builds/${digest}`
   const overlay = digest !== CLOUD_BASE.digest
   // The agent also needs room for sibling work trees. Pass paths as arguments, never as shell source.
-  const ownership = ["bash", "-euc", `for folder; do mkdir -p "$folder" && chown agent:agent "$folder"; done`, "bash", ...pathAndParents(workTree)]
+  const ownership = ["bash", "-euc", `for folder; do mkdir -p "$folder" && chown agent:agent "$folder"; done`, "bash", ...pathAndParents(workTree), ...pathAndParents(userDataRoot)]
   const content = [
     `FROM ${CLOUD_BASE.image}`,
     `RUN ${JSON.stringify(ownership)}`,

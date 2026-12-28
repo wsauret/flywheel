@@ -7,6 +7,7 @@ import { Log } from "../../../../../../../src/infra/diagnostics/log.js";
 import * as writeRoots from "../../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-write-roots.js";
 import { ShellState } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-write-state.js";
 import { interceptBashCommand } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.js";
+import { projectEntryDir, projectStateDir, stateInEntry } from "../../../../../../../src/infra/platform/files/project-state-directory.js";
 import { fileTemporaryDirectory } from "../../../../../../helpers/directories.js";
 
 describe("shell write target policy", () => {
@@ -40,7 +41,7 @@ describe("shell write target policy", () => {
     posix: [`Set-Content -Path '${O}\\in\\..\\leak' -Value x`, `Set-Content -Path '${P}\\link.\\leak' -Value x`, `Set-Content -Path '${P}\\relsym\\leak' -Value x`],
   };
   writeFileSync(posix.join(P, ".git", "worktrees", "w", "gitdir"), posix.join(W, ".git"));
-  const scope = { projectRoot: realpathSync(P), userDataRoot: realpathSync(U), scratchDir: S, cwd: P, env: { HOME: H, TMPDIR: O, VAR: posix.join(P, "x") } };
+  const scope = { projectRoot: realpathSync(P), stateDir: projectStateDir(realpathSync(P)), userDataRoot: realpathSync(U), scratchDir: S, cwd: P, env: { HOME: H, TMPDIR: O, VAR: posix.join(P, "x") } };
   const policy = (command: string) => interceptBashCommand(command, { scope });
   const allowed = [
     "rm -rf build/* dist", "find . -name '*.ts' | grep src",
@@ -229,6 +230,60 @@ describe("shell write target policy", () => {
     writeFileSync(posix.join(metadata, "config"), "[core]\n\tbare = false\n");
     expect((await interceptBashCommand(`touch ${O}/victim`, { scope: { ...scope, projectRoot: project, cwd: project } }))?.message).toContain("outside");
   });
+  describe("the data of projects", () => {
+    const entry = (name: string) => posix.join(U, "projects", name);
+    const own = entry("app-1a2b3c4d");
+    const other = entry("other-5e6f7a8b");
+    const former = posix.join(P, ".flywheel");
+    for (const dir of [posix.join(own, "sessions", "s", "scratch"), posix.join(other, "sessions", "t", "scratch", "checkout")]) mkdirSync(dir, { recursive: true });
+    const inEntry = { ...scope, stateDir: stateInEntry(projectEntryDir(realpathSync(U), "app-1a2b3c4d")) };
+    const refused = async (command: string, of: typeof scope = inEntry) => /which (is outside|reaches the Flywheel data of another project|reaches the former place)/.exec((await interceptBashCommand(command, { scope: of }))?.message ?? "")?.[1];
+
+    it("admits the project's own entry and its folders, and refuses the entry of another project", async () => {
+      for (const command of [`touch ${own}/sessions/s/scratch/a`, `rm -rf ${own}/sessions/s/scratch/old`, `touch ${U}/skills/a.md`, `touch ${W}/a`, "touch src/a.ts"]) expect(await refused(command)).toBeUndefined();
+      for (const command of [`echo x > ${other}/memory/MEMORY.md`, `rm -rf ${other}`, `rm -rf ${other}/sessions/t`, `mv ${other}/skills ./skills`, `touch ${U}/projects/new`, `rm -rf ${U}/projects`, `rm -rf ${U}`, "rm -rf ~/.flywheel/*"]) {
+        expect(await refused(command)).toBe("reaches the Flywheel data of another project");
+        expect(await refused(command, scope)).toBe("reaches the Flywheel data of another project");
+      }
+    });
+
+    it("refuses every write in the former folder of a moved project", async () => {
+      for (const command of [`touch ${former}/flywheel.sqlite`, "mkdir -p .flywheel/sessions/s/scratch", "echo x > .flywheel/skills/a/SKILL.md", "rm -rf .flywheel/memory", "rm -rf .flywheel", "touch .flywheel/compute/Dockerfile", "rm -rf .flywheel/worktrees/w"]) {
+        expect(await refused(command)).toBe("reaches the former place");
+        expect(await refused(command, scope)).toBeUndefined();
+      }
+      expect((await interceptBashCommand("touch .flywheel/log/a", { scope: inEntry }))?.message).toContain(`the data is now in \`${inEntry.stateDir}\``);
+    });
+
+    it("refuses a recursive change that reaches protected data below its target, and admits one that does not", async () => {
+      mkdirSync(former, { recursive: true });
+      for (const command of [`chmod -R u+x ${U}`, `chown -vR user ${U}/projects`, `chgrp --recursive staff ${U}/*`]) expect(await refused(command)).toBe("reaches the Flywheel data of another project");
+      for (const command of [`chmod -R u+x ${P}`, "chmod -Rf 700 .", "chmod -R 700 .*", "chmod -R 700 .fly*"]) {
+        expect(await refused(command)).toBe("reaches the former place");
+        expect(await refused(command, scope)).toBeUndefined();
+      }
+      for (const command of [`chmod u+x ${U}`, `chmod u+x ${P}`, "chmod -R 700 *", "chmod -R 700 ./*.sh sub", `chmod -R u+x ${own}`, `chmod -R u+x ${W}`, "chmod -r a.ts"]) expect(await refused(command)).toBeUndefined();
+      const root = realpathSync(W);
+      const neverMoved = { ...inEntry, projectRoot: root, cwd: root };
+      expect(await refused("chmod -R u+x .", neverMoved)).toBeUndefined();
+    });
+
+    it("admits a project and a worktree that are in the scratch of another project", async () => {
+      const root = realpathSync(posix.join(other, "sessions", "t", "scratch", "checkout"));
+      const nested = { ...scope, projectRoot: root, stateDir: projectStateDir(root), cwd: root };
+      expect(await refused("touch a.ts", nested)).toBeUndefined();
+      expect(await refused("touch ../b.ts", nested)).toBe("reaches the Flywheel data of another project");
+    });
+
+    it("keeps the account's own folder open for the account home as a project, also with its data in an entry", async () => {
+      const home = realpathSync(H);
+      for (const stateDir of [projectStateDir(home), stateInEntry(projectEntryDir(realpathSync(U), "home-9a8b7c6d")), projectStateDir(realpathSync(P))]) {
+        const account = { ...scope, userDataRoot: realpathSync(U), projectRoot: home, stateDir, cwd: home };
+        for (const command of ["touch .flywheel/skills/a.md", "touch notes.txt", `touch ${stateDir}/memory/a`]) expect(await refused(command, account)).toBeUndefined();
+        expect(await refused(`touch ${other}/memory/a`, account)).toBe("reaches the Flywheel data of another project");
+      }
+    });
+  });
   it("allows only scratch and sinks for a read-only persona", async () => {
     const readOnly = { ...scope, readOnly: true };
     for (const target of [O, P, U, W]) expect((await interceptBashCommand(`echo x > ${target}/y`, { scope: readOnly }))?.message).toContain("read-only");
@@ -279,7 +334,7 @@ describe("shell write target policy", () => {
     try {
       expect(await policy("touch inside")).toBeNull();
       expect(record).not.toHaveBeenCalled();
-      expect((await interceptBashCommand(`rm ${O}/private-name`, { scope, ids: { sessionId: "s", toolUseId: "t", modelRequestId: "m" } }))?.message).toBe(`Command blocked because it is not a safe command. This command writes \`${O}/private-name\`, which is outside the project, the .flywheel folders, and the project's registered worktrees. Write inside the project or the scratchpad instead. Do not rephrase the command to reach the same target.`);
+      expect((await interceptBashCommand(`rm ${O}/private-name`, { scope, ids: { sessionId: "s", toolUseId: "t", modelRequestId: "m" } }))?.message).toBe(`Command blocked because it is not a safe command. This command writes \`${O}/private-name\`, which is outside the project, its registered worktrees, and Flywheel's own folders. Write inside the project or the scratchpad instead. Do not rephrase the command to reach the same target.`);
       expect(record.mock.calls).toEqual([[{
         type: "agent.shell.write_refused", sessionId: "s",
         payload: { rule: "outside", effect: "delete", tool: "bash", toolUseId: "t", modelRequestId: "m" },

@@ -59,7 +59,7 @@ it("saves what a review's tool call writes and keeps the call itself out of the 
     await learning?.dispose?.()
 
     expect(facts.find((fact) => fact.type === "skill.review.completed")?.payload).toMatchObject({ outcome: "acted", actions: [{ surface: "memory" }] })
-    expect(readMemoryStore(createMemoryStoreConfig(directories.projectRoot, directories.accountHome), "project")).toMatchObject({ entries: [{ content: "The user wants short answers." }] })
+    expect(readMemoryStore(createMemoryStoreConfig(directories.stateDir, directories.accountHome), "project")).toMatchObject({ entries: [{ content: "The user wants short answers." }] })
     expect(requests).toHaveLength(2)
     expect(facts.map((fact) => fact.type)).not.toContain("tool.input.completed")
     expect(facts.flatMap((fact) => fact.type === "prompt.assembled" ? [fact.payload.requestPurpose] : [])).toEqual(["learning-review", "learning-review"])

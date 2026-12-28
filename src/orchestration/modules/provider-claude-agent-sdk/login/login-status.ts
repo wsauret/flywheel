@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { keychainUnlocked } from "../../../../infra/platform/macos-keychain.js";
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js";
-import type { ModuleHealthReport } from "../../../app-service/module-health.js";
+import type { ModuleHealthReport } from "../../../app-service/definitions/commands/module-health.js";
 import { cliAccount, observationsOf, type ClaudeAgentSdkSeams } from "../cli-launch.js";
 import { cliLoginAccount, loginDirectories } from "./cli-login.js";
 import { enginePath } from "../../../../infra/providers/claude-engine.js";

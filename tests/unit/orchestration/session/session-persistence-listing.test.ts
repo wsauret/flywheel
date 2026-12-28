@@ -7,6 +7,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths";
 import { createSessionMetadataStore } from "../../../../src/orchestration/session/metadata/catalog/session-metadata-store";
 import { cleanupTmpRoot, makeTmpDir, minimalSession } from "./_session-persistence-fixtures";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 
 const ownedStores: LocalSqliteEventStore[] = [];
 
@@ -16,7 +17,7 @@ afterEach(() => {
 });
 
 function makeStore(baseDir: string): ReturnType<typeof createSessionMetadataStore> {
-  const eventStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir));
+  const eventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)));
   ownedStores.push(eventStore);
   return createSessionMetadataStore({ reader: asAsyncEventReadSurface(eventStore), writer: asAsyncEventWriter(eventStore) });
 }

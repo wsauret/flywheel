@@ -5,6 +5,7 @@ import { useTheme } from "@tui/context/theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
 import { MODAL_FRAME_CLOSE_WIDTH, MODAL_FRAME_HORIZONTAL_INSET, ModalFrame, modalFrameBackWidth } from "@tui/components/modal/modal-frame"
 import { displayWidth, truncateToWidth, useWrappedLineCount } from "@tui/terminal/text"
+import { BOLD } from "@tui/terminal/text-attributes"
 import { createEffect, createMemo, createSignal, For, Index, Match, onCleanup, Show, Switch } from "solid-js"
 import { ModalSelect } from "../../components/modal/select/modal-select.js"
 import type { FilteredResult } from "../../components/modal/select/modal-select-types.js"
@@ -103,14 +104,18 @@ export function SettingsModal(props: SettingsModalProps) {
   const lineAt = (index: number) => index * rowHeight() + (firstTopic() <= 0 ? 0 : index < firstTopic() ? 1 : 2)
   const lines = createMemo(() => lineAt(visibleItems().length))
   const counter = createMemo(() => lines() > viewport() * rowHeight() ? `${props.cursor + 1}/${visibleItems().length}` : "")
-  const title = createMemo(() => {
-    const label = props.view.label
-    if (!label) return KERNEL_COMMAND_NAMES.settings
-    const path = `${KERNEL_COMMAND_NAMES.settings} › ${label}`
+  const titleRoom = createMemo(() => {
     const back = props.view.kind === "list" && props.view.back ? modalFrameBackWidth("Back") : 0
     const accessory = counter() ? displayWidth(counter()) + 1 : 0
-    const width = modalWidth() - MODAL_FRAME_HORIZONTAL_INSET - MODAL_FRAME_CLOSE_WIDTH - back - accessory
-    return displayWidth(path) <= width ? path : truncateToWidth(label, width)
+    return modalWidth() - MODAL_FRAME_HORIZONTAL_INSET - MODAL_FRAME_CLOSE_WIDTH - back - accessory
+  })
+  /** The question of a confirmation that the title row would cut. The body asks it whole. */
+  const longQuestion = createMemo(() => props.view.kind === "confirmation" && displayWidth(props.view.label) > titleRoom() ? props.view.label : undefined)
+  const title = createMemo(() => {
+    const label = props.view.label
+    if (!label || longQuestion() !== undefined) return KERNEL_COMMAND_NAMES.settings
+    const path = `${KERNEL_COMMAND_NAMES.settings} › ${label}`
+    return displayWidth(path) <= titleRoom() ? path : truncateToWidth(label, titleRoom())
   })
   const [scrollboxRef, setScrollboxRef] = createSignal<ScrollBoxRenderable>()
   const listScroll = createModalScrollController()
@@ -131,11 +136,7 @@ export function SettingsModal(props: SettingsModalProps) {
     <ModalFrame
       title={title()} width={modalWidth()} onClose={() => props.onClose()} onMouseDown={props.onEditBlur}
       back={props.view.kind === "list" && props.view.back ? { label: "Back", onPress: props.view.back } : undefined}
-      titleAccessory={
-        <Show when={counter()}>
-          <text fg={theme.textMuted}>{counter()}</text>
-        </Show>
-      }
+      titleAccessory={counter() ? <text fg={theme.textMuted}>{counter()}</text> : undefined}
     >
       <box height={1} />
       <Switch>
@@ -206,7 +207,7 @@ export function SettingsModal(props: SettingsModalProps) {
           )}
         </Match>
         <Match when={props.view.kind === "confirmation" ? props.view : null}>
-          {(view) => <SettingsConfirmation view={view()} maxHeight={listMaxHeight()} />}
+          {(view) => <SettingsConfirmation view={view()} question={longQuestion()} maxHeight={listMaxHeight()} />}
         </Match>
       </Switch>
     </ModalFrame>
@@ -306,7 +307,7 @@ function SettingsEditor(props: { view: Extract<SettingsView, { kind: "edit" }>; 
   )
 }
 
-function SettingsConfirmation(props: { view: Extract<SettingsView, { kind: "confirmation" }>; maxHeight: number }) {
+function SettingsConfirmation(props: { view: Extract<SettingsView, { kind: "confirmation" }>; question: string | undefined; maxHeight: number }) {
   const { theme } = useTheme()
   const selection = () => "phase" in props.view ? props.view : undefined
   const candidates = () => selection()?.candidates ?? []
@@ -317,7 +318,10 @@ function SettingsConfirmation(props: { view: Extract<SettingsView, { kind: "conf
   useKeyedListScroll({ scrollbox: scroll, keys: () => candidates().map((candidate) => candidate.id), cursor, anchor: cursor, height })
   return (
     <box flexDirection="column" gap={1}>
-      <text fg={theme.text} wrapMode="word">{props.view.message}</text>
+      <box flexDirection="column">
+        <Show when={props.question}>{(question) => <text fg={theme.text} attributes={BOLD} wrapMode="word">{question()}</text>}</Show>
+        <text fg={theme.text} wrapMode="word">{props.view.message}</text>
+      </box>
       <Show when={candidates().length > 0}>
         <text fg={theme.textMuted}>Move sessions to (required, Up/Down to choose)</text>
         <scrollbox ref={setScroll} height={height()} scrollbarOptions={{ visible: false }}>

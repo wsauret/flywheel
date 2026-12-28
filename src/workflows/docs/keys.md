@@ -23,9 +23,11 @@ These are the default keys of the terminal interface. The `/shortcuts` command s
 
 | Keys | Action |
 | --- | --- |
-| `ctrl+p` | Commands |
+| `ctrl+p` | Pin or unpin session |
 | `ctrl+n` | New session |
 | `ctrl+s` | Sessions |
+| `ctrl+o` | Last session (quick presses go further back) |
+| `ctrl+l` | Next session that needs you |
 | `ctrl+f` | Find in transcripts |
 | `ctrl+w` | Close tab |
 | `ctrl+r` | Resume an interrupted session |
@@ -39,14 +41,26 @@ These are the default keys of the terminal interface. The `/shortcuts` command s
 
 | Keys | Action |
 | --- | --- |
-| `ctrl+d` | Delete |
+| `ctrl+d` | Delete or remove project from the list |
 | `ctrl+e` | Rename |
 | `ctrl+y` | Copy session ID |
+| `ctrl+p` | Pin or unpin |
 | `ctrl+r` | Resume |
 | `ctrl+g` | Interrupt |
 | `ctrl+t` | Mark read or mark unread |
 | `ctrl+x` | Close session |
-| `enter` | Open |
+| `ctrl+n` | Start a session in the selected project |
+| `enter` | Open, start a session on a project heading, view all, search more projects, or join the waiting sessions |
+| `esc` | Close |
+| `left arrow (right for a left drawer)` | Back to projects or close the overview when search is empty |
+
+## Projects
+
+| Keys | Action |
+| --- | --- |
+| `enter` | Start a session or give it another folder |
+| `ctrl+r` | Give it another folder |
+| `ctrl+d` | Delete its data |
 | `esc` | Close |
 
 ## Text editing
@@ -95,13 +109,15 @@ These are the default keys of the terminal interface. The `/shortcuts` command s
 
 ## Changing a key
 
-Set a new chord for an app navigation key in the `[keybindings]` table of `~/.flywheel/flywheel.toml`, keyed by its command id, for example `"tab.close" = "ctrl+q"`. A chord is modifiers (`ctrl`, `meta`, `shift`) and one key, joined by `+`. The prompt, text editing, selection, and Sessions keys cannot be changed.
+Set a new chord for an app navigation key in the `[keybindings]` table of `~/.flywheel/flywheel.toml`, keyed by its command id, for example `"tab.close" = "ctrl+q"`. A chord is modifiers (`ctrl`, `meta`, `shift`) and one key, joined by `+`. New session also uses your binding in Sessions. The other Sessions keys and the prompt, text editing, selection, and Projects keys cannot be changed.
 
 | Command id | Default | Action |
 | --- | --- | --- |
-| `help` | `ctrl+p` | Commands |
+| `chat.pin` | `ctrl+p` | Pin or unpin session |
 | `new` | `ctrl+n` | New session |
 | `sessions` | `ctrl+s` | Sessions |
+| `chat.last` | `ctrl+o` | Last session (quick presses go further back) |
+| `chat.needs-you` | `ctrl+l` | Next session that needs you |
 | `find` | `ctrl+f` | Find in transcripts |
 | `tab.close` | `ctrl+w` | Close tab |
 | `resume` | `ctrl+r` | Resume an interrupted session |
@@ -122,3 +138,4 @@ Set a new chord for an app navigation key in the `[keybindings]` table of `~/.fl
 | `output.half-page-down` | `ctrl+pagedown` | Scroll half page |
 | `output.top` | `home` | Jump to top / bottom |
 | `output.bottom` | `end` | Jump to top / bottom |
+| `help` |  | Commands |

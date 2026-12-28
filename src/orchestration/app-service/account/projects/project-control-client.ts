@@ -2,12 +2,11 @@ import { projectShellFor } from "../../../../infra/substrate/person-shell.js"
 import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js"
 import { isActiveActivity, type FrontendEvent, type FrontendMutation, type MutationResult, type RuntimeChatDefault, type RuntimeClient, type RuntimeExecutorState, type RuntimeQuery, type RuntimeQueryOptions, type RuntimeQueryResult, type RuntimeRestartReadiness, type RuntimeServiceState, type SessionCatalogError, type SessionCatalogRow, type SessionRow } from "../../../../protocol/runtime/app-service-types.js"
-import { withDetailEvidence } from "../../../../protocol/client/work/session-controls.js"
 import { sessionCursor, workspaceDomainCursor, type RuntimeSessionViewEntry, type RuntimeSessionViewsResult } from "../../../../protocol/runtime/runtime-ui-protocol-types.js"
 import { budgetCursor } from "../../../../protocol/session/budget-protocol-types.js"
 import type { AuthProfileManager } from "../../../auth/auth-profile-manager.js"
 import { resolveSessionAuthProfile } from "../../../auth/session-auth-profile.js"
-import { mergeDurableRow, mergeExecutionRow, projectSessionCatalogRow, replaceCatalogTotals, replacesTotals, withoutStep } from "../../../session/control/session-catalog-row.js"
+import { mergeDurableRow, mergeExecutionRow, projectSessionCatalogRow, replaceCatalogTotals, replacesTotals } from "../../../session/control/session-catalog-row.js"
 import { editedSessionLabels } from "../../../session/metadata/session-label.js"
 import type { DurableSessionCatalogRow } from "../../../session/metadata/catalog/session-catalog-types.js"
 import type { ProjectStateClient } from "../../project-state/project-state-client.js"
@@ -33,6 +32,8 @@ import { createGitProjection } from "../../projections/changes/git-projection.js
 import { createClientPlaces, type ClientPlaces } from "../../projections/client-places.js"
 import { createWaitingSessionsProjection } from "../../projections/waiting-sessions-projection.js"
 import { createUnreadChatsProjection } from "../../projections/unread-chats-projection.js"
+import type { ListedChats, ListedChatsOptions } from "../../projections/catalog/listed-chats.js"
+import { createProjectChatRows } from "../../projections/catalog/project-chat-rows.js"
 import { isUnreadChatsMutation } from "../../../../protocol/session/unread-protocol-types.js"
 import { replaceOwnedCatalogErrors } from "./catalog-error-ownership.js"
 import { dispatchProjectInterrupt, type ProjectInterruptOptions } from "./project-control-interrupt.js"
@@ -130,6 +131,11 @@ export interface ProjectControlClient extends RuntimeClient {
   disconnect(connection: SessionHolder): void
   /** Where the clients of this project look, for a service that works only while they do. */
   readonly places: ClientPlaces
+  /** Follows the project's listed chats for the account feed, its one reader
+   *  (ARCH-PROTOCOL-071). It is no client: it holds nothing open, starts no
+   *  optional work, and never calls the executor. While nothing follows,
+   *  no row is computed. */
+  followListedChats(options: ListedChatsOptions): ListedChats
 }
 
 /** A query's options, and the connection that sent it. */
@@ -146,12 +152,6 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
   const { state } = options
   const bus = options.bus ?? createRuntimeUiBus({ publishOnChange: true })
   const settlement = createPublicOutputSettlement(bus)
-  // The sessions whose live truth the executor holds: it publishes a status
-  // for each one, a held runner or a released session it still owes output
-  // such as a kept command (status-projection.ts), and removes it when it
-  // lets go. A session the catalog lists without a runner still reads from
-  // the executor while it is held, so routing never waits on a history read.
-  const executorHeld = new Set<string>()
   // A paused project holds no runner, and a new generation attaches only
   // the sessions that clients activate again.
   const toExecutor = (call: (client: ProjectControlExecutor, sessionId: string) => Promise<void>) => async (sessionId: string): Promise<void> => {
@@ -170,9 +170,8 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     own,
   })
   const unsubscribeGeneration = options.onExecutionReset?.(() => {
-    executorHeld.clear()
     // The invalidation below can prompt a snapshot before any metadata refresh.
-    for (const [id, row] of rows) if (row.step !== undefined) rows.set(id, withoutStep(row))
+    rows.executionReset()
     details.reset()
     settlement.reset()
     bus.publish({ cursor: { scope: "workspace", domain: "runtime" }, payload: { kind: "runtime.invalidate", reason: "overflow" } })
@@ -183,7 +182,6 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
   const unsubscribeService = options.service.subscribe((service) => {
     bus.publish({ cursor: workspaceDomainCursor("service"), payload: { kind: "service.changed", service } })
   })
-  const rows = new Map<string, SessionCatalogRow>()
   const listeners = new Set<(event: FrontendEvent) => void>()
   const tasks = new Set<Promise<void>>()
   const closed = Promise.withResolvers<void>()
@@ -196,14 +194,10 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
   let unsubscribeExecutor: (() => void) | undefined
   let unsubscribeRecovery: (() => void) | undefined
   const executor = Promise.resolve(options.executor)
-  // What a held chat's detail read admits. The listing cannot tell turn-end
-  // evidence, such as Resume after an interrupt, and every chat a client
-  // shows is held, so its catalog row carries the admission its detail read
-  // found, and a root chat surface reads it from that row (C5).
-  const admissions = new Map<string, SessionRow>()
   const git = createGitProjection({ projectRoot: options.directories.projectRoot, publish: (patch) => { bus.publish(patch); places.changed() } })
   const waitingSessions = createWaitingSessionsProjection({ reader: state, onStored: state.onStored, bus })
   const unreadChats = createUnreadChatsProjection<SessionHolder>({ reader: state, readNewest: (...args) => readNewestPerAggregate(state, ...args), writer: state.writer, onStored: state.onStored, bus })
+  const rows = createProjectChatRows({ load: syncCatalog, waiting: waitingSessions, unread: unreadChats })
   const places = createClientPlaces({ git, attached: () => listeners.size > 0, present: unreadChats.present })
   const details = createSessionDetailPublisher({
     state, bus, own, closing: () => closing,
@@ -217,7 +211,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       if (git.directoryOf(sessionId) !== held) places.changed()
       admit(sessionId, row)
     },
-    onReleased: (sessionId) => { admissions.delete(sessionId); git.releaseSession(sessionId); totals.hide(sessionId) },
+    onReleased: (sessionId) => { rows.forgetAdmission(sessionId); git.releaseSession(sessionId); totals.hide(sessionId) },
     releaseAuth: toExecutor(async (client, sessionId) => { await client.dispatch({ type: "session_detail.release", sessionId }) }),
   })
   const totals = createAccountTotals({ projectRoot: options.directories.projectRoot, state, history: options.history, fromHistory, present: unreadChats.present })
@@ -231,29 +225,14 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     const prior = rows.get(metadata.id)
     const presentation = mergeDurableRow(prior, projected, options.executionPaused?.())
     const summary = totals.view(metadata.id)
-    const merged = withAdmission(!summary.totalsLoading && replacesTotals(presentation, summary.row) ? replaceCatalogTotals(presentation, summary) : presentation)
-    rows.set(metadata.id, merged)
-    return merged
-  }
-
-  function withAdmission(row: SessionCatalogRow): SessionCatalogRow {
-    return withDetailEvidence(row, admissions.get(row.id))
+    return rows.set(!summary.totalsLoading && replacesTotals(presentation, summary.row) ? replaceCatalogTotals(presentation, summary) : presentation)
   }
 
   /** Lays a held chat's admission over its catalog row, and publishes the
    *  row when what it admits changed. */
   function admit(sessionId: string, detail: SessionRow | null): void {
-    if (detail?.kind !== "chat") {
-      admissions.delete(sessionId)
-      return
-    }
-    admissions.set(sessionId, detail)
-    const prior = rows.get(sessionId)
-    if (!prior) return
-    const row = withAdmission(prior)
-    if (JSON.stringify([row.admittedActions, row.stoppedBy]) === JSON.stringify([prior.admittedActions, prior.stoppedBy])) return
-    rows.set(sessionId, row)
-    bus.publish({ cursor: sessionCursor(sessionId), payload: { kind: "session.updated", row } })
+    const row = rows.admit(sessionId, detail)
+    if (row) bus.publish({ cursor: sessionCursor(sessionId), payload: { kind: "session.updated", row } })
   }
 
   function publishMetadata(metadata: DurableSessionCatalogRow): SessionCatalogRow | undefined {
@@ -266,7 +245,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
   /** History has already projected workflow evidence and complete totals. */
   function rememberHistoryRow(next: SessionCatalogRow): void {
     const prior = rows.get(next.id)
-    rows.set(next.id, withAdmission(mergeDurableRow(prior, next, options.executionPaused?.())))
+    rows.set(mergeDurableRow(prior, next, options.executionPaused?.()))
   }
 
   /** Replaces the errors that one owner states for `sessionIds` in its
@@ -321,7 +300,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     if (change.kind === "changed") refresh(change.sessionIds)
     else void catalogWork.run(() => {
       if (closing) return
-      const listed = rows.delete(change.sessionId)
+      const listed = rows.remove(change.sessionId)
       settlement.remove(change.sessionId)
       const erred = errors.some((error) => error.sessionId === change.sessionId)
       errors = errors.filter((error) => error.sessionId !== change.sessionId)
@@ -338,8 +317,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       // A summary goes back to loading only when it found damage.
       if (prior && !summary.totalsLoading && !replacesTotals(prior, summary.row)) continue
       if (prior) {
-        const row = replaceCatalogTotals(prior, summary)
-        rows.set(sessionId, row)
+        const row = rows.set(replaceCatalogTotals(prior, summary))
         bus.publish({ cursor: sessionCursor(sessionId), payload: { kind: "session.updated", row } })
       }
       const budget = { cursor: budgetCursor(sessionId), payload: { kind: "budget.updated", budget: budgetViewFromRuntimeSummary(summary) } } as const
@@ -406,20 +384,19 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     unsubscribeRecovery = client.onOutputGap?.(async () => {
       const repair = ++latestRepair
       const generation = settlement.generation
+      const applyStatuses = rows.startStatusRead()
       const snapshot = await client.query({ type: "snapshot" })
       // The gap may have swallowed status publications, so ownership is read
       // back from the status owner itself: a released session that still
       // runs a kept command has a status but an absent catalog activity.
-      const statuses = await client.query({ type: "statusSnapshot", sessionIds: [...new Set([...snapshot.rows.map((row) => row.id), ...executorHeld])] })
+      const statuses = await client.query({ type: "statusSnapshot", sessionIds: [...new Set([...snapshot.rows.map((row) => row.id), ...rows.executorHeld()])] })
       await catalogWork.settled()
       if (closing || repair !== latestRepair || generation !== settlement.generation) return
       options.setChatDefault(snapshot.chatDefault)
-      executorHeld.clear()
-      for (const { sessionId, view } of statuses.views) if (view !== null) executorHeld.add(sessionId)
+      applyStatuses(statuses.views)
       for (const execution of snapshot.rows) {
         const prior = rows.get(execution.id)
-        if (!prior) continue
-        rows.set(execution.id, withAdmission(mergeExecutionRow(prior, totals.row(execution))))
+        if (prior) rows.set(mergeExecutionRow(prior, totals.row(execution)))
       }
       settlement.reset()
       bus.publish({ cursor: { scope: "workspace", domain: "runtime" }, payload: { kind: "runtime.invalidate", reason: "overflow" } })
@@ -436,21 +413,20 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       if (payload.kind === "session.added" || payload.kind === "session.updated") {
         const prior = rows.get(payload.row.id)
         const execution = totals.row(payload.row)
-        const merged = prior ? withAdmission(mergeExecutionRow(prior, execution)) : execution
-        rows.set(merged.id, merged)
+        const merged = rows.set(prior ? mergeExecutionRow(prior, execution) : execution)
         bus.publish({ cursor, payload: { ...payload, row: merged } })
         // A move changes no metadata, so the held detail, and with it the Git
         // directory that it holds, is read again here.
         if (prior !== undefined && prior.executionCwd !== merged.executionCwd) details.refresh([merged.id])
       } else {
-        const removedListedRow = payload.kind === "session.removed" && cursor.scope === "session" ? rows.delete(cursor.sessionId) : false
+        const removedListedRow = payload.kind === "session.removed" && cursor.scope === "session" ? rows.remove(cursor.sessionId) : false
         if (cursor.scope === "session" && (payload.kind === "session.removed" || payload.kind === "status.removed")) {
-          executorHeld.delete(cursor.sessionId)
+          rows.statusChanged(cursor.sessionId, null)
           settlement.remove(cursor.sessionId)
         }
         if (payload.kind === "session.removed" && !removedListedRow) return
         if (cursor.scope === "session" && payload.kind === "status.updated") {
-          executorHeld.add(cursor.sessionId)
+          rows.statusChanged(cursor.sessionId, payload.status)
           const status = settlement.status(cursor.sessionId, payload.status)
           if (status) bus.publish({ cursor, payload: { kind: "status.updated", status } })
         } else if (cursor.scope === "session" && payload.kind === "budget.updated") {
@@ -470,7 +446,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     if (!result.ok) throw new Error(result.error)
     // The runner is attached, so the executor holds the session from this
     // answer on, before its status publication arrives.
-    executorHeld.add(sessionId)
+    rows.runnerAttached(sessionId)
   }
 
   type Activation = Extract<FrontendMutation, { type: "session.activate" }>
@@ -512,7 +488,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
 
   function usesHistory(sessionId: string): boolean {
     const row = rows.get(sessionId)
-    return !sendingSessions.has(sessionId) && (row === undefined || row.activity === "absent") && !executorHeld.has(sessionId)
+    return !sendingSessions.has(sessionId) && (row === undefined || row.activity === "absent") && !rows.executorHolds(sessionId)
   }
 
   async function fromHistory<A>(read: () => Promise<A>): Promise<A> {
@@ -575,9 +551,9 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       // Admission reads the history, which a failed recovery refuses. It never
       // rejects: the recovery owner records that failure, the held totals
       // stay, and the next snapshot admits again.
-      void totals.admit([...rows.values()].filter((row) => row.activity === "absent").map((row) => row.id))
+      void totals.admit(rows.values().filter((row) => row.activity === "absent").map((row) => row.id))
       const snapshotPosition = bus.snapshotPosition(runtimeReadAnchor(request.type))
-      return { rows: [...rows.values()], activeRuntimeCount: [...rows.values()].filter((row) => isActiveActivity(row.activity)).length, errors, snapshotPosition, projectRoot: options.directories.projectRoot, projectShell: projectShellFor(process.platform), runtimeVersion: options.runtimeVersion, runtimeBuildId: options.runtimeBuildId, chatDefault: options.chatDefault(), executor: options.executorState(), service: options.service.state() }
+      return { rows: rows.values(), activeRuntimeCount: rows.values().filter((row) => isActiveActivity(row.activity)).length, errors, snapshotPosition, projectRoot: options.directories.projectRoot, projectShell: projectShellFor(process.platform), runtimeVersion: options.runtimeVersion, runtimeBuildId: options.runtimeBuildId, chatDefault: options.chatDefault(), executor: options.executorState(), service: options.service.state() }
     }
     if (request.type === "restartReadiness") return options.service.restartReadiness()
     if (request.type === "fontStatus") return options.service.fontStatus()
@@ -736,8 +712,9 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     // asked for before it reaches the executor first and cannot cancel it.
     // Close chat stays out of the lane: it ends work now.
     if (command.type === "session.close" && command.atRest) return holds.serialize(command.sessionId, () => send(command))
-    // So does a discard, which leaves a chat that another client shows
-    // (PI-INTERACTION-075).
+    // So does a discard: the executor removes only a chat that it opened, which
+    // a chat left right after its start is not yet. It leaves a chat that
+    // another client shows (PI-INTERACTION-075).
     if (command.type === "session.discard_transient") return holds.serialize(command.sessionId, async () => holds.heldElsewhere(connection, command.sessionId) ? { ok: true, sessionId: command.sessionId, sessionRemoved: false } : send(command))
     return send(command)
   }
@@ -752,6 +729,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       places.changed()
     },
     places,
+    followListedChats: rows.follow,
     subscribe(listener) {
       if (closing) throw new Error("Project control client is closed")
       const first = listeners.size === 0

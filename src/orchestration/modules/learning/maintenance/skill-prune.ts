@@ -67,7 +67,7 @@ export async function applySkillLifecycleTransitions(input: SkillPruneInput): Pr
   const owned = ownedSkillStoreDirs(input.directories);
   const eligible = eligibleLearnedSkills({
     revision: input.registry(),
-    projectRoot: owned.project,
+    projectStore: owned.project,
     globalRoot: owned.user,
     reach: "project-and-global",
   });

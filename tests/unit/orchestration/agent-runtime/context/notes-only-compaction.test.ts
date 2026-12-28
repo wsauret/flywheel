@@ -25,6 +25,7 @@ import { executePreparedTool, prepareToolCall } from "../../../../../src/orchest
 import { makeContext } from "../tools/_fixtures.js";
 import { branchBlocks } from "../../../../helpers/branch-blocks.js";
 import { promptCapabilities } from "../../../../helpers/prompt-capabilities.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 test("reset records reject summary payloads", () => {
   const decode = Schema.decodeUnknownSync(CompactionEntrySchema, { onExcessProperty: "error" });
@@ -56,7 +57,7 @@ for (const [trigger, checkpointState] of [
   test(`${trigger} reset, checkpoint ${checkpointState}, is durable`, async () => {
     const projectRoot = mkdtempSync(join(tmpdir(), "notes-reset-"));
     const store = createSqliteEventStore(join(projectRoot, "events.sqlite"));
-    const writer = createConversationTreeWriterController({ conversationId: "conversation", sessionId: "session", projectRoot, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) });
+    const writer = createConversationTreeWriterController({ conversationId: "conversation", sessionId: "session", ...projectFolders(projectRoot), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) });
     let tree: Awaited<ReturnType<typeof tryOpenConversationTree>> = null;
     try {
       await writer.commitUserTurn("old task");
@@ -120,7 +121,7 @@ for (const [trigger, checkpointState] of [
       });
       await runAgentLoop({
         client, tools,
-        systemPrompt: stableSystemPrompt("normal system"), instruction: null, executionCwd: projectRoot, userDataRoot: `${projectRoot}/.test-account`, projectRoot,
+        systemPrompt: stableSystemPrompt("normal system"), instruction: null, executionCwd: projectRoot, userDataRoot: `${projectRoot}/.test-account`, ...projectFolders(projectRoot),
         providerSessionKey: "reset", promptCacheKey: "reset", artifactScopeId: "reset", retrievalSessionId: "reset",
         seed: { kind: "resume", priorMessages: [...initial.messages] },
         checkpoint,

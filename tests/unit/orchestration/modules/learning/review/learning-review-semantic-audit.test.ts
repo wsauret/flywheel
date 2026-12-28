@@ -18,6 +18,8 @@ import { makeContext, testGrant } from "../../../agent-runtime/tools/_fixtures.j
 import { sessionContentFixture } from "../../../../../helpers/session-content.js";
 import { readMutationEvidenceFiles } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js";
 import { discardingSessionFactWriter } from "../../../../../helpers/event-writer-doubles.js";
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 const ROOT = join(tmpdir(), `flywheel-learning-review-semantic-audit-${randomUUID()}`);
 afterAll(() => {
@@ -36,7 +38,7 @@ const capabilities = capabilityAccessFor({
 });
 
 function loadRegistry(projectRoot: string, userDataRoot: string, revision = 1): SkillRegistryRevision {
-  const dirs = ownedSkillStoreDirs({ projectRoot, userDataRoot });
+  const dirs = ownedSkillStoreDirs({ stateDir: projectStateDir(projectRoot), userDataRoot });
   const loaded = loadSkillDefinitions({ roots: [
     { authority: "external", dir: dirs.project, reach: "project", owned: true },
     { authority: "external", dir: dirs.user, reach: "global", owned: true },
@@ -115,7 +117,7 @@ async function runScenario(name: string, options: ScenarioOptions): Promise<Scen
       const input = options.action === "restore"
         ? { action: "restore", name, reach: "project" }
         : { action: "save", name, description: `Use for ${name} work.`, body: `# ${name}\n\nProject-specific delta.`, dependencies: options.dependencies ?? [], reach: "project" };
-      done = tool.execute(input, makeContext({ projectRoot, executionCwd: projectRoot, sessionEventWriter: writer })).then((value) => {
+      done = tool.execute(input, makeContext({ ...projectFolders(projectRoot), executionCwd: projectRoot, sessionEventWriter: writer })).then((value) => {
         result = value;
         return { servedRequests: 0, durationMs: 0, terminal: { kind: "completed" } };
       });
@@ -146,7 +148,7 @@ async function runScenario(name: string, options: ScenarioOptions): Promise<Scen
 }
 
 function expectNoMutation(result: ScenarioResult, name: string): void {
-  const dirs = ownedSkillStoreDirs({ projectRoot: result.projectRoot, userDataRoot: result.userDataRoot });
+  const dirs = ownedSkillStoreDirs({ stateDir: projectStateDir(result.projectRoot), userDataRoot: result.userDataRoot });
   expect(result.result.outcome).toBe("error");
   expect(existsSync(join(dirs.project, name))).toBe(false);
   expect(existsSync(join(dirs.project, ".operations", "audit"))).toBe(false);
@@ -223,7 +225,7 @@ describe("Learning Review semantic admission through the production entrypoint",
       transaction: async (operation) => { operation(); },
       dispose: () => {},
     });
-    const restored = await tool.execute({ action: "restore", name: interactiveName, reach: "project" }, makeContext({ projectRoot, executionCwd: projectRoot, sessionEventWriter: interactiveWriter }));
+    const restored = await tool.execute({ action: "restore", name: interactiveName, reach: "project" }, makeContext({ ...projectFolders(projectRoot), executionCwd: projectRoot, sessionEventWriter: interactiveWriter }));
     expect(restored.outcome).toBe("ok");
     expect(existsSync(join(projectRoot, ".flywheel", "skills", interactiveName, SKILL_FILE))).toBe(true);
   });

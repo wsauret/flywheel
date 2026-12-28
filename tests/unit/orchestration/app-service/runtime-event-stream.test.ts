@@ -16,6 +16,7 @@ import { catalogRow, readyCatalogRow } from "../../../helpers/session-catalog.js
 import { DebugLog, listDebugLogFiles, resolveDebugLogDirectory, scanDebugLogFiles } from "../../../../src/infra/diagnostics/debug-log.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
 import { runtimeDispatch, runtimeQuery } from "../../../helpers/runtime-dispatch.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 /** The per-connection outbound queue policy: a client that stops draining
  *  keeps its lane. Past the bound the oldest frames are dropped rather than
@@ -387,7 +388,7 @@ describe("RuntimeEvents bounded per-connection queue", () => {
   test("the first frame says only that the runtime answers, and an unsupported event is logged with its session identity", async () => {
     const { layer, warnings } = harness()
     const logHome = makeDirectory("runtime-input-diagnostic-")
-    await DebugLog.init({ dir: logHome })
+    await DebugLog.init({ stateDir: projectStateDir(logHome) })
     try {
       const frame = await Effect.runPromise(Effect.gen(function*() {
         const client = yield* RpcTest.makeClient(RuntimeProtocolRpc)
@@ -415,15 +416,15 @@ describe("RuntimeEvents bounded per-connection queue", () => {
         fields: { scope: "session", domain: "future-changes", sessionId: "session-a", eventType: "patch", payloadKind: "future.changed" },
       }])
       await DebugLog.close()
-      const records = [...scanDebugLogFiles(listDebugLogFiles(resolveDebugLogDirectory(logHome)), { sessionId: "session-a", types: ["runtime.client.input_responsiveness"] })]
+      const records = [...scanDebugLogFiles(listDebugLogFiles(resolveDebugLogDirectory({ stateDir: projectStateDir(logHome) })), { sessionId: "session-a", types: ["runtime.client.input_responsiveness"] })]
       expect(records).toHaveLength(1)
       expect(records[0]).toMatchObject({ sessionId: "session-a", type: "runtime.client.input_responsiveness", payload: { clientInstanceId: "client-a", unmatchedTap: 1 } })
-      const readRecords = [...scanDebugLogFiles(listDebugLogFiles(resolveDebugLogDirectory(logHome)), { types: ["runtime.client.background_read"] })]
+      const readRecords = [...scanDebugLogFiles(listDebugLogFiles(resolveDebugLogDirectory({ stateDir: projectStateDir(logHome) })), { types: ["runtime.client.background_read"] })]
       expect(readRecords.map(record => record.payload)).toEqual([
         { reader: "workflow_view", errorKind: "RuntimeCallTimeout", phase: "failed", repeats: 0 },
         { reader: "workflow_view", errorKind: "RuntimeCallTimeout", phase: "recovered", repeats: 3 },
       ])
-      const rejoins = [...scanDebugLogFiles(listDebugLogFiles(resolveDebugLogDirectory(logHome)), { types: ["transcript.rejoined"] })]
+      const rejoins = [...scanDebugLogFiles(listDebugLogFiles(resolveDebugLogDirectory({ stateDir: projectStateDir(logHome) })), { types: ["transcript.rejoined"] })]
       expect(rejoins).toHaveLength(1)
       expect(rejoins[0]).toMatchObject({ sessionId: "session-a", payload: { cause: "attach", outcome: "merged", queueWaitMs: 900, reads: 1, readMs: 400, heldPatches: 3 } })
     } finally {

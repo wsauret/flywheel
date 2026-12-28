@@ -22,6 +22,7 @@ import { temporaryDirectories, testDirectories } from "../../../helpers/director
 import { recoverProject } from "../../../helpers/project-recovery.js"
 import { until } from "./_status-projection-fixtures.js"
 import { withProject, append, userTurn, recordTurnEnd, cutChat, CHILD, CHILD_CONVERSATION, CHILD_RUN, runningChild, interruptChild, successorContinues, slowToEndModel, admissionStreamingFrom, predecessorChat } from "./_session-recovery-fixture.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
@@ -47,9 +48,9 @@ describe("a person's interrupt during session recovery", () => {
         expect(await second).toEqual({ ok: true, sessionId })
 
         const root = temporary("interrupt-at-ack-")
-        const dbFile = resolveEventStoreDbFile(root)
+        const dbFile = resolveEventStoreDbFile(projectStateDir(root))
         mkdirSync(dirname(dbFile), { recursive: true })
-        using source = new Database(resolveEventStoreDbFile(ctx.baseDir), { readonly: true })
+        using source = new Database(resolveEventStoreDbFile(projectStateDir(ctx.baseDir)), { readonly: true })
         source.run("VACUUM INTO ?1", [dbFile])
         const snapshot = createSupervisorTestContext(root)
         try {
@@ -264,7 +265,7 @@ describe("a person's interrupt during session recovery", () => {
       const reader = asAsyncEventReadSurface(ctx.store)
       const supervisor = createRuntimeSupervisor({ ...supervisorBaseDeps(ctx), sessionViewLoader: createSessionViewLoader({ reader, projectionReader: reader }) })
       const interrupt = () => handleChatMutation({ type: "chat.interrupt", sessionId }, { supervisor })
-      using db = new Database(resolveEventStoreDbFile(ctx.baseDir))
+      using db = new Database(resolveEventStoreDbFile(projectStateDir(ctx.baseDir)))
       try {
         expect(await supervisor.activateSession(sessionId)).toBe(true)
         const runner = await supervisor.ensureChatRunner(sessionId)

@@ -104,7 +104,7 @@ const STOPPED = "was stopped after a restart, before it continued."
 
 export function createSavedWorkOwner(tasks: BackgroundWorkRegistry, host: ConversationCommandHost): SavedWorkOwner {
   const { authority, sessionId, conversationId } = host
-  const { projectionReader: reader, writer, projectRoot, handsOver } = authority
+  const { projectionReader: reader, writer, stateDir, handsOver } = authority
   const store = { reader, writer }
   /** The adopted work by process id. */
   const adopted = new Map<string, Adopted>()
@@ -120,7 +120,7 @@ export function createSavedWorkOwner(tasks: BackgroundWorkRegistry, host: Conver
   const stores = new Set<Promise<void>>()
 
   const keyOf = (processId: string) => ({ sessionId, processId })
-  const fileOf = (processId: string): string => resolveSavedWorkFile(projectRoot, sessionId, processId)
+  const fileOf = (processId: string): string => resolveSavedWorkFile(stateDir, sessionId, processId)
   const reported = { deliverNotification: async (notification: HeldBackgroundNotification) => tasks.deliverDurableSubagentNotification(notification) !== undefined }
   const waitFor = (commandId: string, work: string, end?: CommandEnd): Waiter => {
     const waiter: Waiter = { work, end: Promise.withResolvers() }
@@ -183,7 +183,7 @@ export function createSavedWorkOwner(tasks: BackgroundWorkRegistry, host: Conver
       return { processId: command.processId, ...(end ? { end } : {}) }
     })
     const running = await commandsStillRunning(reader, { ...row, commands }, tasks.liveCommands())
-    await removeSavedFile(projectRoot, row)
+    await removeSavedFile(stateDir, row)
     const children = await releaseChildren(authority, row, reported)
     for (const { end } of commands) if (end) await deliver(end)
     log.info("saved work ended without continuing", { sessionId, processId, toolUseId: row.toolUseId, reason, commands: commands.length, running: running.length, children: children.length })
@@ -255,7 +255,7 @@ export function createSavedWorkOwner(tasks: BackgroundWorkRegistry, host: Conver
       return await endUnrun(work, work.stopped === undefined ? cannotContinue(how.refused) : STOPPED)
     }
     // A save that began meanwhile writes a file of the same name.
-    if (saving === undefined) work.removed = removeSavedFile(projectRoot, row)
+    if (saving === undefined) work.removed = removeSavedFile(stateDir, row)
     const result = await done
     if (how === "ended") await releaseChildren(authority, row, reported)
     leave(work)
@@ -369,7 +369,7 @@ export function createSavedWorkOwner(tasks: BackgroundWorkRegistry, host: Conver
     })
     if (saved) return
     const ends = releaseCommands(processId)
-    await removeSavedFile(projectRoot, { sessionId, processId })
+    await removeSavedFile(stateDir, { sessionId, processId })
     for (const end of (await ends).values()) await deliver(end)
   }
 

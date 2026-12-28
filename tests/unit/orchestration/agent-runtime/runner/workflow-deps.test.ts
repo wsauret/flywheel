@@ -10,7 +10,7 @@ import type { PrepareWorkflowDepsInput } from "../../../../../src/orchestration/
 import { breadcrumbPassOf } from "../../../../helpers/breadcrumb-pass.js";
 import { fixtureDefinitions, repoDefinitions } from "../../../../helpers/project-definitions.js";
 import type { AccountDirectories } from "../../../../../src/infra/platform/files/directory-authorities.js";
-import { testDirectories } from "../../../../helpers/directories.js";
+import { testDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { captureProviderConnection } from "../../../../../src/infra/providers/auth/auth-context.js";
 import { testCapabilityModules } from "../../../../helpers/provider-authority.js";
 import { authProviders } from "../../../../helpers/auth-context.js";
@@ -267,7 +267,7 @@ describe("prepareWorkflowDeps", () => {
       model: "gpt-6.1-sol",
       purpose: { kind: "interactive-chat" },
       ...ACCOUNT,
-      projectRoot: process.cwd(),
+      ...projectFolders(process.cwd()),
       executionCwd: process.cwd(),
       onEvent: () => {},
       conversation: { kind: "stateless" },

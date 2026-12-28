@@ -138,7 +138,7 @@ Launch a scratch script that imports `src/` with `bun --env-file=.env.test`, or 
 | `bun run test` | Once per unit of work, at the end | Full unit suite |
 | `bun run test:integration:no-api` | Release readiness; rarely for an explicit request or an evidence gap that focused checks cannot close | Every file under `tests/integration/` except `providers/`; needs no credentials and costs nothing |
 | `bun run lint` | Before committing a unit | TypeScript for `src` and separately for `tests`, `scripts`, and the benchmark tooling, oxlint including SolidJS reactivity on the files that you changed since `origin/main` and the files that import them (`bun run lint --all` lints every file, as release and readiness do), unused exports, and the repository's own gates, such as the lockfile, layer boundaries, file and naming limits, owned-process launches, and doc coherence |
-| `bun run check:boundaries` | For fast feedback after adding/moving files; `bun run lint` includes it | Source-layer and client-host dependency enforcement |
+| `bun run check:boundaries` | For fast feedback after adding/moving files; `bun run lint` includes it | Source-layer and client-host dependency enforcement, and the one owner of where a project's data is (`src/infra/platform/files/project-state-directory.ts`) |
 | `bun run check:architecture` | After adding/moving files or changing module interfaces | Module cycles, tangles, field leaks, shallow modules, wide directories, and long files (ARCH-STRUCTURE-045) against the known findings in `scripts/architecture-allowlist.ts` |
 | `bun run lint:module-containment` | After changing a module, registry, module home, protocol domain, or fact family | Registry and home drift, foreign imports into module homes, and module-owned vocabulary outside its owner |
 | `bun run test:perf` | After a change that can affect startup | Builds the host archive and measures startup (empty store, large store, and a remote first attach through a loopback relay) against absolute budgets and the published baseline in one run; startup regressions above 20% fail. Run it alone on the machine; a concurrent gate inflates both |
@@ -277,7 +277,7 @@ No package owns these; they are this system's own substrate rules.
 
 ## 9. Session Folder Layout and Debugging
 
-Durable per-session state, including each conversation's typed checkpoint and every earlier version, lives in `.flywheel/flywheel.sqlite` as facts; diagnostics are JSONL records under `.flywheel/log/`. The session directory holds only the `owner.pid` lock and disposable `scratch/`. When debugging a session, start with `flywheel events search` (`bun run events:search` in the source tree).
+The data directory of a project is its entry `~/.flywheel/projects/<name>/`, or the `.flywheel/` folder of the project (ARCH-DIRECTORIES-040). Code gets it as `stateDir` and never joins `.flywheel` to a project path (ARCH-DIRECTORIES-003). Durable per-session state, including each conversation's typed checkpoint and every earlier version, lives in its `flywheel.sqlite` as facts; diagnostics are JSONL records under its `log/`. The session directory holds only the `owner.pid` lock and disposable `scratch/`. When debugging a session, start with `flywheel events search` (`bun run events:search` in the source tree).
 
 ### Restarting the Dev Service
 
@@ -297,7 +297,7 @@ Instrument every decision so that a person can tell what happened, when, and why
 
 - One INFO record per decision, state change, or finished unit of work, with the evidence it rested on. Every kill, restart, refusal, replacement or update step, registration change, and exit is recorded once (ARCH-RUNTIME-076).
 - Per-call, per-request, and per-iteration paths log at DEBUG. `loggedOperation` in `src/infra/diagnostics/operation-log.ts` writes a start and done pair as one done record with its duration, above DEBUG only past `slowMs` or on failure (ARCH-RUNTIME-076).
-- No content in a record: ids, byte counts, hashes, and kinds only. Conversation text, tool output, prompts, and file content live in `.flywheel/flywheel.sqlite`, which `flywheel events search` reads (ARCH-RUNTIME-075).
+- No content in a record: ids, byte counts, hashes, and kinds only. Conversation text, tool output, prompts, and file content live in the project's `flywheel.sqlite`, which `flywheel events search` reads (ARCH-RUNTIME-075).
 - Repeats coalesce: the first occurrence of a condition records, and later repeats become one count reported when the condition ends or changes. `coalesceRepeats` in `src/infra/diagnostics/repeat-coalescer.ts` does this, and an owner whose failures repeat routes them to it through the `onFailure` option of `loggedOperation` (ARCH-RUNTIME-077).
 - `src/infra/diagnostics/diagnostics-registry.ts` decides every record family's tier: `info`, `debug`, or `notable`, which reaches the default level only for a record its producer marks failed or slow. `bun run lint:diagnostics` fails when a producer in `src/` and the registry disagree, and `tests/integration/local/diagnostics-volume-budget.test.ts` fails when steady-state log volume grows (ARCH-RUNTIME-078).
 

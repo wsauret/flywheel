@@ -7,6 +7,7 @@ import type { FirstPartyModule } from "../../module-contract/module-catalog.js"
 import { createCloudMachinesAccountService } from "./control/account-service.js"
 import { BUILD_ROLE } from "./account/account-objects.js"
 import { createCloudEnvironments } from "./agents/contribution.js"
+import { joinedAgents } from "./agents/joined-agents.js"
 import { createLiveAccount } from "./agents/live/live-account.js"
 import { createLiveView } from "./agents/live/live-view.js"
 import { PlacementFactSchemas } from "./agents/placement.js"
@@ -18,6 +19,7 @@ import { createCloudAgentsControl } from "./control/cloud-agents-control.js"
 import { createPrepareImage } from "./image/prepare-image.js"
 import { decodeScriptAnswer, WRITE_SCRIPT_TASK } from "./setup/script-request.js"
 import { createAccessStore } from "./control/access-store.js"
+import { createProjectNames } from "./control/project-names.js"
 import { createSetupStore } from "./control/setup-store.js"
 import { toolHostBundle } from "./connection/tool-host-bundle.js"
 import { createCloudAgentsProtocol } from "./protocol.js"
@@ -36,6 +38,7 @@ export const cloudAgentsModule = {
   id: "cloud-agents", dependencies: [],
   host: "account",
   facts: { prefixes: ["cloud_machine."], sessionSchemas: () => PlacementFactSchemas, folders: [{ type: "cloud_machine.placed", path: ["workTree"] }] },
+  storeJoin: joinedAgents,
   service: { handle: cloudAgentsService, create: createCloudAgentsService },
   runtime: {
     handle: cloudAgentsRuntime,
@@ -56,14 +59,15 @@ export const cloudAgentsModule = {
           const run = ownedCommandRunner(options.launcher.scope)
           const machines = createLiveView({ ...place, onAccountFile: options.onAccountFile })
           const { account, followOutdated } = createLiveAccount(createCloudMachinesAccountService({ ...place, config: options.configOwner, launcher: options.launcher.scope }), machines)
+          const { nameOf, rootOf } = createProjectNames(options.registry)
           const control = createCloudAgentsControl({
-            account, prepareImage: createPrepareImage({ run, bundle: () => toolHostBundle(run) }), machines, buildRole: BUILD_ROLE,
+            account, rootOf, prepareImage: createPrepareImage({ run, bundle: () => toolHostBundle(run), userDataRoot: options.userDataRoot }), machines, buildRole: BUILD_ROLE,
             setups: createSetupStore(place.userDataRoot, place.lane),
             access: createAccessStore(place.userDataRoot, place.lane),
             writeScript: async (projectRoot, request, signal) => decodeScriptAnswer(await options.runProjectTask(projectRoot, { module: "cloud-agents", task: WRITE_SCRIPT_TASK, input: request }, signal)),
           })
           followOutdated(control.refresh)
-          return createCloudAgentsAccount(account, control)
+          return createCloudAgentsAccount(account, control, nameOf)
         },
       },
     },

@@ -23,7 +23,7 @@ import type { WebProviderDefinition } from "../../infra/providers/auth/web-provi
 import type { SubscriptionUsageReader } from "../../infra/providers/llm/usage/subscription-usage.js"
 import type { WebSearchProvider, WebSearchProviderId } from "../agent-runtime/web-search/types.js"
 import type { CommandMenuPosition, CommandOutcome, CommandReading, CommandSurfaceTarget } from "../../protocol/commands/command-catalog-protocol-types.js"
-import type { ModuleHealthCheck } from "../app-service/module-health.js"
+import type { ModuleHealthCheck } from "../app-service/definitions/commands/module-health.js"
 import type { CliNounContribution } from "./cli-contribution.js"
 import type { CommandHost, TranscriptCommandHost } from "../app-service/definitions/commands/command-host.js"
 import type { AccountModuleProtocolServices, ModuleProtocolContribution } from "../app-service/module-protocol-host.js"
@@ -36,6 +36,7 @@ import type { ModuleRetainedDiagnostics } from "./module-diagnostics.js"
 import type { ModuleAgentTasks } from "./module-agent-tasks.js"
 import type { ModuleExecutionEnvironments, ModuleMeasurements } from "./module-execution-environments.js"
 import type { ModuleProjectTask } from "./module-project-task.js"
+import type { ModuleStoreJoin } from "./module-store-join.js"
 import type { ToolExecutionGate } from "../agent-runtime/tools/dispatch/tool-dispatch.js"
 import type { CapabilityCheck } from "../../infra/definitions/capability-text.js"
 import { KERNEL_PROMPT_SECTIONS, type PromptSection } from "../../protocol/settings/prompt-sections.js"
@@ -62,6 +63,7 @@ export interface InstalledModuleHistory {
    *  session's rows. */
   readonly conversationDeletionFacts?: readonly string[]
   readonly runtimeInvocationTool?: ModuleRuntimeInvocationTool
+  readonly storeJoin?: ModuleStoreJoin
 }
 
 // The catalog has two halves, and each registry publishes its own tuple into
@@ -671,6 +673,10 @@ export function installedWorkspaceMigrations(phase: WorkspaceMigration["phase"],
  *  work runs, whatever modules the project turns on. */
 export function installedFactFolders(): readonly FactFolder[] {
   return installedModules().flatMap((module) => module.facts?.folders ?? [])
+}
+
+export function installedStoreJoins(): readonly ModuleStoreJoin[] {
+  return installedModules().flatMap((module) => module.storeJoin ?? [])
 }
 
 export async function recoverSessionHistory(input: SessionHistoryRecoveryInput, modules: readonly FirstPartyModule[] = installedModules()): Promise<void> {

@@ -73,7 +73,7 @@ export function renderCommandReference(modules: readonly FirstPartyModule[] = SH
     .map(({ spec }) => spec)
     .toSorted((left, right) => compareCodePoints(left.id, right.id));
   return page("Flywheel slash commands", "the command definitions", [
-    `Type a command at the start of the prompt, or choose it in the command palette (${code(keymap.chordFor("help"))}). In the terminal, session and agent prompts suggest commands available in that view. Tab completes a command. Enter runs it.`,
+    `Type a command at the start of the prompt, or choose it in the command palette (${code("/help")}). In the terminal, session and agent prompts suggest commands available in that view. Tab completes a command. Enter runs it.`,
     table(["Command", "Aliases", "Key", "Description"], specs.map((spec) => [
       code(`/${spec.id}`),
       (spec.aliases ?? []).map((alias) => code(`/${alias}`)).join(", "),
@@ -94,7 +94,7 @@ export function renderKeyReference(): string {
       table(["Keys", "Action"], shortcuts.filter((shortcut) => shortcut[2] === section).map(([keys, label]) => [code(keys), described(keys, label)])),
     ]),
     "## Changing a key",
-    `Set a new chord for an app navigation key in the ${code("[keybindings]")} table of ${code("~/.flywheel/flywheel.toml")}, keyed by its command id, for example ${code(`"tab.close" = "ctrl+q"`)}. A chord is modifiers (${code("ctrl")}, ${code("meta")}, ${code("shift")}) and one key, joined by ${code("+")}. The prompt, text editing, selection, and Sessions keys cannot be changed.`,
-    table(["Command id", "Default", "Action"], DEFAULT_BINDINGS.map(({ commandId, chord, label }) => [code(commandId), code(chord), label])),
+    `Set a new chord for an app navigation key in the ${code("[keybindings]")} table of ${code("~/.flywheel/flywheel.toml")}, keyed by its command id, for example ${code(`"tab.close" = "ctrl+q"`)}. A chord is modifiers (${code("ctrl")}, ${code("meta")}, ${code("shift")}) and one key, joined by ${code("+")}. New session also uses your binding in Sessions. The other Sessions keys and the prompt, text editing, selection, and Projects keys cannot be changed.`,
+    table(["Command id", "Default", "Action"], DEFAULT_BINDINGS.map(({ commandId, chord, label }) => [code(commandId), chord ? code(chord) : "", label])),
   ]);
 }

@@ -19,6 +19,7 @@ import { asModelClient } from "../../agent-runtime/_model-client.js"
 import { makeOptions, type AgentOptionsOverride } from "../../agent-runtime/_runner-options.js"
 import { fakeAvailability } from "../../agent-runtime/llm/_provider-chain-harness.js"
 import { SESSION_TITLE_PURPOSE } from "../../../../../src/orchestration/agent-runtime/session-title-generation.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 /*
  * A shown session's engine demand through the production wiring: the session's planning, request preparation, the
@@ -72,7 +73,7 @@ async function claudeClient(model: string, lifetime: ProviderSessionLifetime, re
       auth: { providers: new Map(), credentialLineages: {}, droppedCredentials: [] },
       subscriptionCredentials: new Map([[candidate.providerId, [{ instanceId: candidate.instanceId, identity: "person@example.com", lineageId: candidate.instanceId, credential: { type: "external", configDir: "/scratch/claude-config" } }]]]),
     },
-    classifySlot: () => "subscription", availability: fakeAvailability({}).availability, projectRoot: process.cwd(),
+    classifySlot: () => "subscription", availability: fakeAvailability({}).availability, ...projectFolders(process.cwd()),
     attribution: { candidate, wireModelId: model, dataUse: "standard", resolvedModelMetadata: info },
     recordModelRefusal: () => {},
     launcher: {

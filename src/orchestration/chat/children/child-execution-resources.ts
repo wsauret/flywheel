@@ -2,6 +2,7 @@ import { Effect, Exit, Scope } from "effect"
 import { createEmit, EventBus, type EmitFn } from "../../../infra/substrate/events/event-bus.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { resolveSessionDir } from "../../../infra/platform/files/paths.js"
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import type { RuntimeEvent } from "../../../infra/substrate/runtime-facts/runtime-event-types.js"
 import { createConversationTreeWriterController, type ConversationTreeWriterController } from "../tree-writer.js"
 import type { AttachChildSessionProjection, ChildSessionKind } from "../../module-contract/module-seams.js"
@@ -38,6 +39,7 @@ type ChildExecutionInput = ChildSessionKind & {
   readonly description: string
   readonly executionCwd: string
   readonly projectRoot: string
+  readonly stateDir: ProjectStateDir
   readonly eventStore: AsyncEventStateReadSurface
   readonly projectionReader: AsyncEventStateReadSurface
   readonly writer: AsyncEventWriter
@@ -91,7 +93,7 @@ export async function openChildExecutionResources(input: ChildExecutionInput): P
   }
   const acquisition = Effect.acquireRelease(Effect.sync(() => {
     const conversation = createConversationTreeWriterController({
-      conversationId: input.conversationId, sessionId: input.sessionId, projectRoot: input.projectRoot,
+      conversationId: input.conversationId, sessionId: input.sessionId, projectRoot: input.projectRoot, stateDir: input.stateDir,
       store: input.eventStore, projectionReader: input.projectionReader, writer: input.writer,
       ...(input.kind === "workflow-agent" ? { workflowId: input.workflowId, ownsQueuedUserInput: () => true } : {}),
     })
@@ -140,7 +142,7 @@ export async function openChildExecutionResources(input: ChildExecutionInput): P
     const emit = createEmit(resources.bus)
     return {
       sessionId: input.sessionId, conversationId: input.conversationId,
-      sessionDir: resolveSessionDir(input.sessionId, input.projectRoot),
+      sessionDir: resolveSessionDir(input.sessionId, input.stateDir),
       eventStore: input.eventStore, projectionReader: input.projectionReader,
       eventWriter: resources.eventWriter, conversation: resources.conversation,
       get projection() { return projection },

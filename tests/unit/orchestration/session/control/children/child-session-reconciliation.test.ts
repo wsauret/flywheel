@@ -19,6 +19,8 @@ import { reconcileChildSessionCompletions } from "../../../../../../src/orchestr
 import { recordChildWorkflowStop } from "../../../../../../src/orchestration/session/control/children/child-workflow-result"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/conversation/queued-background-notifications"
 import { routeChildResultNotices } from "../../../../../../src/orchestration/session/control/children/child-reconciliation-fault"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../../../helpers/directories.js"
 
 let tmpDir: string
 let stores: LocalSqliteEventStore[]
@@ -34,7 +36,7 @@ afterEach(() => {
 })
 
 async function setup(status: "completed" | "failed" | "paused" = "completed", suffix = "", options: Parameters<typeof setupWorkflowParent>[4] = {}) {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
   stores.push(store)
   return setupWorkflowParent(store, tmpDir, status, suffix, options)
 }
@@ -153,7 +155,7 @@ describe("child workflow completion reconciliation", () => {
     const { store, writer, parentSessionId, conversationId, toolUseId } = await setup("completed", "", {
       description: `Implement the reviewed change\n\n${"Detailed acceptance criterion. ".repeat(300)}`,
     })
-    const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
+    const manager = createSessionManager({ ...projectFolders(tmpDir), executionCwd: tmpDir, store })
     await manager.updateLabel("child", { label: "Renamed child", shortLabel: "Renamed" }, "user")
     const localReader = asAsyncEventReadSurface(store)
     let notificationCellsRead = 0

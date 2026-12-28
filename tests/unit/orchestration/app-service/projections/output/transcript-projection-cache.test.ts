@@ -13,6 +13,7 @@ import { hydrateDerivedOutputRange } from "../../../../../../src/orchestration/a
 import { createCardChat } from "./_card-chat-fixture.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 function reader() {
   return asyncSurface(inMemoryEventReader([]))
@@ -240,7 +241,7 @@ describe("transcript projector", () => {
 
   it("reads a large subagent assignment on demand without retaining it between card reads", async () => {
     const baseDir = directories("transcript-card-input-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     try {
       const chat = await createCardChat(store, baseDir, 1, "x".repeat(32_768))
       const counter = countStateRequests(asyncSurface(store))
@@ -258,7 +259,7 @@ describe("transcript projector", () => {
 
   it("a later card read gets fresh evidence when an earlier capture fails", async () => {
     const baseDir = directories("transcript-capture-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     try {
       const chat = await createCardChat(store, baseDir, 1)
       const base = asyncSurface(store)
@@ -304,7 +305,7 @@ describe("transcript projector", () => {
    *  each final workflow card and the second proves what it built. */
   async function rangeRequests(cards: number) {
     const baseDir = directories("transcript-projector-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     try {
       const chat = await createCardChat(store, baseDir, cards)
       const blocks = chat.subagentCards.flatMap((card, index) => [card, chat.workflowCards[index]!])

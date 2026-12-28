@@ -4,8 +4,9 @@ import type { RuntimeConfigView } from "../../src/protocol/settings/runtime-conf
 
 const unused = (): never => { throw new Error("a static config owner serves only its snapshot") }
 
-/** The config view that a project at `projectRoot` publishes while its owner
- *  holds `snapshot`, built by the production projection. */
+/** The config view that a project at `projectRoot` of an account from before the
+ *  project entries publishes while its owner holds `snapshot`, built by the
+ *  production projection. */
 export function runtimeConfigView(snapshot: RuntimeConfigSnapshot, projectRoot: string): RuntimeConfigView {
   const owner: RuntimeConfigOwner = {
     snapshot: () => snapshot,
@@ -25,5 +26,5 @@ export function runtimeConfigView(snapshot: RuntimeConfigSnapshot, projectRoot: 
     useTimeObserver: unused,
     dispose: async () => {},
   }
-  return createRuntimeConfigProjection({ owner, projectRoot, publish: unused }).view()
+  return createRuntimeConfigProjection({ owner, userDataRoot: "/scratch/account", projectRoot, publish: unused }).view()
 }

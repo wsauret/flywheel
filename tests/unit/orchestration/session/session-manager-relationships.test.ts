@@ -17,6 +17,8 @@ import { buildContextInputSeededFact } from "../../../../src/workflows/context-b
 import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership";
 import { replayDecodedWorkflow, transitionDecodedWorkflow } from "../../../../src/workflows/vm/control/transition";
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../helpers/directories.js";
 
 function appendParentTelemetry(store: LocalSqliteEventStore, parentId: string, accumulatedActiveMs: number): void {
   store.append({
@@ -387,9 +389,9 @@ describe("SessionManager workflow relationships", () => {
     });
     store.close();
 
-    const reopenedStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir));
+    const reopenedStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)));
     try {
-      const reopened = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store: reopenedStore });
+      const reopened = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store: reopenedStore });
       expect(await reopened.read(workflowId)).toBeNull();
       expect(await workflowRunReader(asAsyncEventReadSurface(reopenedStore)).read(workflowId)).toMatchObject({
         authProfileId: "profile-a",

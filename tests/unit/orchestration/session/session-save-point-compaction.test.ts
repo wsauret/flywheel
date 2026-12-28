@@ -6,6 +6,7 @@ import type { ConversationTree } from "../../../../src/orchestration/session/con
 import type { CompactionEntry, MessageEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types";
 import { estimateConversationTokens, tokenCountingPolicy } from "../../../../src/orchestration/agent-runtime/compaction/token-counter";
 import { assistantMessage, createSavePointContext, disposeSavePointContext, type SavePointTestContext } from "./_save-point-fixtures";
+import { projectFolders } from "../../../helpers/directories.js";
 
 let ctx: SavePointTestContext;
 let tree: ConversationTree;
@@ -20,7 +21,7 @@ afterEach(async () => {
 });
 
 function createController() {
-  return createConversationTreeWriterController({ conversationId: ctx.conversationId, sessionId: ctx.sessionId, projectRoot: ctx.baseDir, store: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store) });
+  return createConversationTreeWriterController({ conversationId: ctx.conversationId, sessionId: ctx.sessionId, ...projectFolders(ctx.baseDir), store: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store) });
 }
 
 function measureWithPrefix(prefixTokens: number) {

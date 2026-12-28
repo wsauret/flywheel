@@ -11,6 +11,7 @@ import { installedDefinitionBundles, type FirstPartyModule } from "../src/orches
 import { installedPersonaToolEntries } from "../src/orchestration/agent-runtime/tools/dispatch/tool-catalog.js";
 import { createProjectDefinitionRegistry } from "../src/workflows/definitions/definition-registry.js";
 import { isUnderAny, moduleHomes } from "./module-homes.js";
+import { projectStateDir } from "../src/infra/platform/files/project-state-directory.js";
 
 // A module's vocabulary in model text is its tool names and its capability
 // phrases (ARCH-STRUCTURE-020). Flywheel-owned text that a model reads names an
@@ -688,7 +689,7 @@ function typeTerms(personas: ReadonlyMap<string, AgentDefinition>): CapabilityMo
 export async function realCapabilityVocabulary(repoRoot: string, modules: readonly FirstPartyModule[]): Promise<CapabilityVocabulary> {
   const scratch = fs.mkdtempSync(path.join(tmpdir(), "flywheel-capability-terms-"));
   try {
-    const registry = createProjectDefinitionRegistry({ projectRoot: scratch, userDataRoot: scratch, accountHome: scratch, skillRoots: [], bundles: installedDefinitionBundles(modules), personaToolEntries: installedPersonaToolEntries() });
+    const registry = createProjectDefinitionRegistry({ projectRoot: scratch, stateDir: projectStateDir(scratch), userDataRoot: scratch, accountHome: scratch, skillRoots: [], bundles: installedDefinitionBundles(modules), personaToolEntries: installedPersonaToolEntries() });
     const revision = registry.captureRevision();
     // Requirements resolve against `modules`, so a development skill's closure names its own module. A requirement
     // does not depend on the selection, so any capability state serves.

@@ -11,8 +11,9 @@ import { asModelClient, ownHistoryTarget } from "../_model-client.js";
 import { makeCaptureClient, makeFakeLLMClient } from "./_loop-fixtures.js";
 import { RequestToolMap, testBaseTools } from "../../../../helpers/request-tool-surface.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
-const loopIdentity = { userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", providerSessionKey: "loop-main", promptCacheKey: "loop-main", artifactScopeId: "loop-main", retrievalSessionId: "loop-main" };
+const loopIdentity = { userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), providerSessionKey: "loop-main", promptCacheKey: "loop-main", artifactScopeId: "loop-main", retrievalSessionId: "loop-main" };
 
 function cloneMessage(message: ConversationMessage): ConversationMessage {
   return structuredClone(message);

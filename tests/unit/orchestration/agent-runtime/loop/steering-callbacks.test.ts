@@ -6,6 +6,7 @@ import type { ConversationMessage } from "../../../../../src/infra/providers/llm
 import { asModelClient } from "../_model-client.js";
 import { testBaseTools } from "../../../../helpers/request-tool-surface.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 test("input queued by onTurnEnded prevents premature exit", async () => {
   const calls: ConversationMessage[][] = [];
@@ -31,7 +32,7 @@ test("input queued by onTurnEnded prevents premature exit", async () => {
     systemPrompt: stableSystemPrompt("test"),
     instruction: "go",
     executionCwd: "/scratch",
-    projectRoot: "/scratch",
+    ...projectFolders("/scratch"),
     userDataRoot: "/scratch/.test-account",
     providerSessionKey: "steering", promptCacheKey: "steering",
     artifactScopeId: "steering", retrievalSessionId: "steering",

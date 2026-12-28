@@ -26,12 +26,13 @@ import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/s
 import { createForegroundBashHoldController } from "../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
 import { SAVED_WORK_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/control/saved-work.js";
 import { codeModeRuntimeOver, codeModeServices, InProcessInvocationWorker, workerLog } from "../../../../helpers/code-mode-worker.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js";
 import { fakeContainer, handoverAuthority } from "../../agent-runtime/_command-handover-fixtures.js";
 import { capabilityAccessHolding } from "../../agent-runtime/tools/_fixtures.js";
 import { makeMockOps } from "../../agent-runtime/tools/bash/_bash-fixtures.js";
 import { sharedTool } from "./_code-tool-fixtures.js";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
 
 const STOP_GRACE_MS = 2_000;
 export const OWNER = { sessionId: "session", conversationId: "conversation" };
@@ -140,7 +141,7 @@ export function replacementFixtures() {
   function conversation() {
     const dir = temporaryDirectory("flywheel-code-crossing-");
     mkdirSync(join(dir, "scratch"));
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir));
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)));
     cleanups.push(async () => { store.close(); });
     const reader = asAsyncEventReadSurface(store);
     const events: string[] = [];
@@ -220,7 +221,7 @@ export function replacementFixtures() {
       const code = codeModeRuntimeOver(service).createTool(undefined, 60_000)(tools, [], undefined, options.functions).tool;
       const context = (toolUseId: string): ToolDispatchContext & DispatchedToolContext => {
         const base: ToolContext = {
-          executionCwd: options.cwd ?? dir, userDataRoot: `${dir}/.test-account`, projectRoot: dir, scratchDir: join(dir, "scratch"), artifactScopeId: "session", retrievalSessionId: "session", sessionId: "session",
+          executionCwd: options.cwd ?? dir, userDataRoot: `${dir}/.test-account`, ...projectFolders(dir), scratchDir: join(dir, "scratch"), artifactScopeId: "session", retrievalSessionId: "session", sessionId: "session",
           backgroundTasks: registry, capabilityAccess: capabilityAccessHolding(["background-commands"]),
           spawnOwned: async () => {
             const container = fakeContainer(events, "handed_over");
@@ -318,7 +319,7 @@ export function replacementFixtures() {
       rows: () => rowsOf(SAVED_WORK_IN_FLIGHT_KIND),
       /** The header of each saved script. */
       saved: () => Promise.all(rowsOf(SAVED_WORK_IN_FLIGHT_KIND).map(async ({ key, payload }) => {
-        const script = await readScriptSnapshot(resolveSavedWorkFile(dir, OWNER.sessionId, key), key, Schema.decodeUnknownSync(FileEvidenceSchema)(payload.payload), 64 * 1024 * 1024);
+        const script = await readScriptSnapshot(resolveSavedWorkFile(projectStateDir(dir), OWNER.sessionId, key), key, Schema.decodeUnknownSync(FileEvidenceSchema)(payload.payload), 64 * 1024 * 1024);
         if ("unreadable" in script) throw new Error(script.unreadable);
         return { ...script.header, toolUseId: payload.toolUseId };
       })),

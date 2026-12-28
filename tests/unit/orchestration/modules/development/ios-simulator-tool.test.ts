@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test"
 import type { McpCallResult } from "../../../../../src/orchestration/agent-runtime/mcp/mcp-result.js"
 import { createIosSimulatorTool } from "../../../../../src/orchestration/modules/development/ios-simulator-tool.js"
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
-const CONTEXT = dispatchedToolContext({ executionCwd: "/repo", projectRoot: "/repo", userDataRoot: "/scratch/user", artifactScopeId: "ios-simulator-test", retrievalSessionId: "ios-simulator-test" })
+const CONTEXT = dispatchedToolContext({ executionCwd: "/repo", ...projectFolders("/repo"), userDataRoot: "/scratch/user", artifactScopeId: "ios-simulator-test", retrievalSessionId: "ios-simulator-test" })
 
 function result(overrides: Partial<McpCallResult> = {}): McpCallResult {
   return { content: [{ type: "text", text: "ok" }], isError: false, ...overrides }

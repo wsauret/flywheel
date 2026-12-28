@@ -7,6 +7,7 @@ import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/pa
 import { contentEvidence } from "../../../../src/infra/substrate/runtime-facts/content-evidence";
 import { countToolCall, createToolExecutionProjection as createAsyncToolExecutionProjection, initialToolCallCount, recordToolCallOutcome, TOOL_EXECUTION_FACT_TYPES, unfinishedToolUseIds } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection";
 import type { SessionRuntimeFact } from "../../../../src/orchestration/session/runtime-facts/session-runtime-event-types";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 
 const directory = temporaryDirectories();
 let store: LocalSqliteEventStore;
@@ -53,7 +54,7 @@ function ackFact(toolUseId: string, withIdentity = false): SessionRuntimeFact {
   return { type: "tool.result.acknowledged", version: 1, actor: "provider", payload: { toolUseId, ...(withIdentity ? { parentToolUseId: "parent", modelRequestId: "request" } : {}) } };
 }
 
-beforeEach(() => { store = createSqliteEventStore(resolveEventStoreDbFile(directory("tool-identity-"))); });
+beforeEach(() => { store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(directory("tool-identity-")))); });
 afterEach(() => { store.close(); });
 
 describe("tool execution identity projection", () => {

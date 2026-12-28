@@ -30,7 +30,7 @@ import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infr
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { CapacityWaitReason, SessionNotice } from "../../../infra/substrate/events/session-notice.js"
 import { formatMoment } from "../../../protocol/client/format.js"
-import { capacityWaitText } from "../../../protocol/client/session/capacity-wait-text.js"
+import { capacityWaitText } from "../../../protocol/client/copy/capacity-wait-copy.js"
 import { dropCapacityWait, putCapacityWait, readCapacityWaits } from "./capacity-wait-cell.js"
 
 const log = Log.create({ service: "capacity-wait" })
@@ -50,7 +50,7 @@ type CapacityWaitEvent = "armed" | "rearmed" | "fired" | "withdrawn"
 
 /** The one diagnostic record of a capacity wait's authority change. Ids and
  *  times only. */
-export function recordCapacityWait(event: CapacityWaitEvent, fields: { readonly sessionId?: string; readonly projectRoot?: string; readonly continuesAt?: number | null; readonly reason?: string }): void {
+export function recordCapacityWait(event: CapacityWaitEvent, fields: { readonly sessionId?: string; readonly projectId?: string; readonly continuesAt?: number | null; readonly reason?: string }): void {
   DebugLog.record({
     type: "agent.capacity_wait",
     ...(fields.sessionId === undefined ? {} : { sessionId: fields.sessionId }),

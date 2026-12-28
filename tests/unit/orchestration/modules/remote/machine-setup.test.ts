@@ -1,173 +1,27 @@
 import { describe, expect, test } from "bun:test"
-import { Redacted } from "effect"
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs"
 import { dirname, join, posix } from "node:path"
 
+import { projectEntryDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
+import { openProject } from "../../../../../src/infra/projects/project-records.js"
 import { runMachines } from "../../../../../src/orchestration/modules/remote/cli/machines.js"
-import type { SetupClient } from "../../../../../src/orchestration/modules/remote/cli/machine-pairing.js"
-import { runMachineSetup, type MachineSetupDependencies } from "../../../../../src/orchestration/modules/remote/cli/machine-setup.js"
-import type { SshCommand } from "../../../../../src/orchestration/modules/remote/terminal/ssh-run.js"
+import { runMachineSetup } from "../../../../../src/orchestration/modules/remote/cli/machine-setup.js"
 import { lingerNotice } from "../../../../../src/protocol/client/copy/process-initiation-copy.js"
 import type { Placement } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
-import { box, fakeClient, LINK, MACHINE, placement, RELEASE } from "./_machine-client.js"
-import { loopbackHost, machineHome } from "./_machine-loopback.js"
+import { box, fakeClient, LINK, MACHINE, placement } from "./_machine-client.js"
+import { machineHome } from "./_machine-loopback.js"
+import { CTRL_C, fakeSsh, replaceableProject, save, setup, TARGET, withClone, withProjects } from "./_machine-setup.js"
 
 /** `flywheel remote machines setup` on the person's own computer
  *  (PI-REMOTE-037, PI-REMOTE-039, PI-REMOTE-040). The relay client and the SSH run are fakes: the client
  *  pairs from `LINK` and creates projects as the machine answers, and the
  *  run replays what SSH and the machine would write. */
 
-/** The SSH run that pairs: the machine's pairing window shows `LINK`. */
-const PAIRING = { output: [LINK], status: 0 }
 const temporary = temporaryDirectories()
-const TARGET = { output: [JSON.stringify({ home: "/home/me", root: "/home/me/project", repositoryRoot: "/home/me/project", repository: "github.com/octocat/spoon-knife" })], status: 0 }
-const SIGNED_IN = { output: ["flywheel-github already octocat"], status: 0 }
 /** The machine's reason for a clone that git had no credential for. */
 const REFUSED = "The machine could not read me/private. Check the name, and give the machine git access to it: run `gh auth login` and `gh auth setup-git` on the machine, or set up an SSH key or a git credential helper there. Git said: fatal: could not read Username for 'https://github.com': terminal prompts disabled"
-
-interface Script { readonly say?: readonly string[]; readonly questions?: readonly string[]; readonly output?: readonly string[]; readonly status: number }
-
-/** What a command of setup is for, by text that only it holds. */
-const KINDS = [["pair", "remote pair"], ["github", "gh auth"], ["github", "auth login"], ["inspect", "--inspect-project"], ["tools", "mise"], ["receive", "--receive"], ["identity", "git config"]] as const
-
-/** The machine behind SSH, with its account home at `home`. It answers each
- *  command by what the command is for, and the real receiver takes uploads. */
-function fakeSsh(scripts: { readonly enrollmentError?: string; readonly pair?: Script; readonly github?: Script; readonly inspect?: Script | ((placement: string) => Script); readonly tools?: Script; readonly home?: string; readonly cutAfterParts?: number } = {}) {
-  const home = scripts.home ?? machineHome(temporary("fw-machine-"))
-  const loopback = loopbackHost(home, scripts.cutAfterParts === undefined ? {} : { cutAfterParts: scripts.cutAfterParts })
-  const runs: { readonly kind: string; readonly command: readonly string[]; readonly env: SshCommand["env"]; readonly answers: string[]; ended: boolean }[] = []
-  const runner: MachineSetupDependencies<SetupClient>["runSsh"] = async ({ words: command, env, stdin }, terminal) => {
-    const last = command.at(-1) ?? ""
-    const kind = KINDS.find(([, text]) => last.includes(text))?.[0] ?? "other"
-    const answers: string[] = []
-    const run = { kind, command, env, answers, ended: false }
-    runs.push(run)
-    const end = async () => { run.ended = true }
-    if (kind === "receive") return await loopback.host.start(last, terminal, stdin)
-    const inspect = scripts.inspect ?? TARGET
-    const answer = new Map<string, Script>([
-      ["pair", scripts.pair ?? PAIRING], ["github", scripts.github ?? SIGNED_IN], ["tools", scripts.tools ?? { status: 0 }],
-      ["inspect", typeof inspect === "function" ? inspect(last) : inspect],
-    ])
-    const script = answer.get(kind) ?? { status: 0 }
-    for (const line of script.say ?? []) terminal.say(line)
-    try {
-      for (const question of script.questions ?? []) run.answers.push(await terminal.ask(question, true, new AbortController().signal))
-    } catch (cause) {
-      // A question nobody answered ends the run, which then rejects with it.
-      const exited = Promise.reject(cause)
-      exited.catch(() => {})
-      return { exited, end }
-    }
-    for (const line of script.output ?? []) terminal.output(line)
-    return { exited: Promise.resolve(script.status), end }
-  }
-  return { runner, runs, home, enrollmentError: scripts.enrollmentError, kinds: () => runs.map(({ kind }) => kind) }
-}
-
-/** What the fake prompt answers to stand for Ctrl+C, and the rejection it makes. */
-const CTRL_C = "<ctrl-c>"
-class Interrupted extends Error {}
-
-const unused = (): never => { throw new Error("not used here") }
-
-function setup(client: ReturnType<typeof fakeClient>, ssh: ReturnType<typeof fakeSsh>, answers: readonly string[], mode: { readonly interactive?: boolean } = {}) {
-  const printed: string[] = []
-  const errors: string[] = []
-  const asked: { readonly question: string; readonly secret: boolean; readonly trimmed: boolean }[] = []
-  /** What reached the machine's account, and the relay, in order. */
-  const sent: string[] = []
-  const opened: string[] = []
-  const browsed: string[] = []
-  const pending = [...answers]
-  const accountHome = realpathSync(temporary("fw-setup-"))
-  const projectRoot = join(accountHome, "project")
-  const deps: MachineSetupDependencies<typeof client> = {
-    directories: { accountHome, userDataRoot: join(accountHome, ".flywheel"), projectRoot, executionCwd: projectRoot },
-    machineEnrollments: [async (_host, target) => {
-      if (ssh.enrollmentError) throw new Error(ssh.enrollmentError)
-      sent.push(JSON.stringify(target))
-    }],
-    runCommand: async (command) => ({ stdout: command.at(-1) === "user.name" ? "Ann O'Hara\n" : "", stdoutBytes: new Uint8Array(), stderr: "", exitCode: 0, timedOut: false }),
-    print: (line) => { printed.push(line) },
-    error: (line) => { errors.push(line) },
-    interactive: mode.interactive ?? true,
-    prompt: async (question, options) => {
-      asked.push({ question, secret: options?.secret === true && options.keyHint === false, trimmed: options?.trim !== false })
-      // A wait that another source can settle, such as the GitHub sign-in's,
-      // waits as a person who types nothing does, until that source settles
-      // it. SSH's questions, answered as typed, take the next answer.
-      const signal = options?.signal
-      if (signal !== undefined && options?.trim !== false) return await new Promise<string>((_resolve, reject) => { signal.addEventListener("abort", () => { reject(new Error("settled elsewhere")) }, { once: true }) })
-      const answer = pending.shift()
-      if (answer === undefined) throw new Error(`no answer for: ${question}`)
-      if (answer === CTRL_C) throw new Interrupted()
-      return answer
-    },
-    cancelledPromptStatus: (cause) => cause instanceof Interrupted ? 130 : undefined,
-    release: RELEASE,
-    repository: "someone/flywheel",
-    openClient: async () => client,
-    runSsh: ssh.runner,
-    profiles: () => ({ id: "work", availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }, { id: "team-2", displayName: "Team" }], retirements: {} }),
-    projects: () => [],
-    settings: () => Redacted.make("theme = \"dark\"\n"),
-    openAccount: async () => ({
-      home: ssh.home,
-      // The fake `sendProfile` never calls it.
-      runtime: { query: unused, dispatch: unused, subscribe: unused },
-      adoptProfile: async ({ id }) => `${id}-there`,
-      adoptSettings: async (_text, profile) => { sent.push(`settings ${profile?.from ?? "alone"}`); return 1 },
-      exists: async (paths) => paths.map((path) => existsSync(path)),
-      close: async () => {},
-    }),
-    sendProfile: async (_runtime, { from, to }) => { sent.push(`profile ${from} as ${to}`); return true },
-    sendProfileThrough: async (sentThrough, selection, profileId) => {
-      sentThrough.close()
-      sent.push(`profile ${profileId} through ${selection.placementId}`)
-      return 0
-    },
-    cleaningUp: async (_cleanUp, work) => await work(),
-    open: async (handoff) => {
-      opened.push(handoff)
-      return 0
-    },
-    openUrl: async (url) => {
-      browsed.push(url)
-      return true
-    },
-  }
-  return { deps, printed, errors, asked, sent, opened, browsed }
-}
-
-function save(path: string, text: string) {
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, text)
-}
-
-function withClone(run: ReturnType<typeof setup>, remote = "git@github.com:Octocat/Spoon-Knife.git"): typeof run.deps {
-  const { projectRoot } = run.deps.directories
-  mkdirSync(join(projectRoot, ".git"), { recursive: true })
-  return {
-    ...run.deps,
-    runCommand: async (command) => {
-      if (command.includes("--error-unmatch")) return { stdout: "", stdoutBytes: new Uint8Array(), stderr: "", exitCode: command.at(-1) === join(projectRoot, "tracked") ? 0 : 1, timedOut: false }
-      const stdout = command.includes("ls-files") ? ".env\0nested/.env.local\0" : `remote.origin.url ${remote}\n`
-      return { stdout, stdoutBytes: Buffer.from(stdout), stderr: "", exitCode: 0, timedOut: false }
-    },
-  }
-}
-
-/** Two local projects, the current folder inside the second one. */
-function withProjects(run: ReturnType<typeof setup>): typeof run.deps {
-  const { accountHome } = run.deps.directories
-  const [first, second] = [join(accountHome, "first"), join(accountHome, "second")]
-  save(join(first, "a.txt"), "first")
-  save(join(second, "b.txt"), "second")
-  save(join(second, ".env"), "TOKEN=fixture-value\n")
-  return { ...run.deps, directories: { ...run.deps.directories, projectRoot: second, executionCwd: second }, projects: () => [{ root: first, label: "first" }, { root: second, label: "second" }] }
-}
 
 const AWS = ["--aws", "--aws-profile", "sandbox", "--region", "us-east-2"]
 const ACCOUNT = "123456789012"
@@ -262,9 +116,14 @@ describe("managed AWS machine", () => {
     if (stage === "registration") expect(run.errors).toContain("Connection lost before preparation")
     else expect(run.errors).toContain("No model access")
     expect(run.opened).toEqual([])
-    const root = join(ssh.home, "second")
+    const root = posix.join(ssh.home, "second")
     save(join(root, "b.txt"), "target edit")
-    const again = fakeSsh({ home: ssh.home, inspect: { output: [JSON.stringify({ home: ssh.home, root })], status: 0 } })
+    const stateDir = stage === "image build" ? posix.join(ssh.home, ".flywheel", "projects", "second-01234567") : undefined
+    if (stateDir) {
+      mkdirSync(dirname(stateDir), { recursive: true })
+      renameSync(join(root, ".flywheel"), stateDir)
+    }
+    const again = fakeSsh({ home: ssh.home, inspect: { output: [JSON.stringify({ home: ssh.home, root, stateDir })], status: 0 } })
     const next = setup(fakeClient({ machine: box({ projects: [placement("kept", "second")] }) }), again, [ACCOUNT])
     expect(await runMachineSetup(args, { ...next.deps, directories: deps.directories, projects: deps.projects, aws })).toBe(0)
     expect(next.opened).toEqual([`${MACHINE}.kept`])
@@ -280,7 +139,7 @@ describe("managed AWS machine", () => {
     const deps = withProjects(run)
     const args = [...AWS, "--clone", "second"]
     expect(await runMachineSetup(args, { ...deps, aws })).toBe(0)
-    const root = join(ssh.home, "second")
+    const root = posix.join(ssh.home, "second")
     const repository = mismatch === "repository" ? "github.com/example/other" : undefined
     const again = fakeSsh({ home: ssh.home, inspect: { output: [JSON.stringify({ home: ssh.home, root, repository })], status: 0 } })
     const next = setup(fakeClient({ machine: box({ projects: [placement("kept", "second")] }) }), again, [ACCOUNT])
@@ -288,6 +147,42 @@ describe("managed AWS machine", () => {
     expect(await runMachineSetup(args, { ...source, aws })).toBe(1)
     expect(next.sent).toEqual([])
     expect(again.kinds()).not.toContain("setup")
+  })
+
+  test.each(["current", "path-only"])("a replacement checkout cannot claim the renamed project with a %s marker", async marker => {
+    const ssh = fakeSsh()
+    const { aws } = managed(ssh)
+    const deps = replaceableProject(setup(fakeClient(), ssh, [ACCOUNT]))
+    const args = [...AWS, "--clone", "second"]
+    const root = posix.join(ssh.home, "second")
+    if (marker === "path-only") save(join(root, ".flywheel", "clone-" + createHash("sha256").update(deps.directories.projectRoot).digest("hex")), "")
+    else expect(await runMachineSetup(args, { ...deps, aws })).toBe(0)
+    deps.replace()
+    const again = fakeSsh({ home: ssh.home, inspect: { output: [JSON.stringify({ home: ssh.home, root, repository: "github.com/example/app" })], status: 0 } })
+    const next = setup(fakeClient({ machine: box({ projects: [placement("kept", "second")] }) }), again, [ACCOUNT])
+    expect(await runMachineSetup(args, { ...next.deps, directories: deps.directories, projects: deps.projects, runCommand: deps.runCommand, aws })).toBe(1)
+    expect(next.errors[0]).toContain("Cannot verify")
+    expect(next.sent).toEqual([])
+  })
+
+  test("cloning a managed copy does not pass on its source's permission to reuse it", async () => {
+    const args = [...AWS, "--clone", "second"]
+    const first = fakeSsh()
+    const original = withProjects(setup(fakeClient(), first, [ACCOUNT]))
+    expect(await runMachineSetup(args, { ...original, aws: managed(first).aws })).toBe(0)
+
+    const second = fakeSsh()
+    const { aws } = managed(second)
+    const copy = withProjects(setup(fakeClient(), second, [ACCOUNT]))
+    cpSync(join(first.home, "second"), copy.directories.projectRoot, { recursive: true })
+    expect(await runMachineSetup(args, { ...copy, aws })).toBe(0)
+
+    const root = posix.join(second.home, "second")
+    const again = fakeSsh({ home: second.home, inspect: { output: [JSON.stringify({ home: second.home, root })], status: 0 } })
+    const next = setup(fakeClient({ machine: box({ projects: [placement("kept", "second")] }) }), again, [ACCOUNT])
+    expect(await runMachineSetup(args, { ...next.deps, directories: original.directories, projects: original.projects, aws })).toBe(1)
+    expect(next.errors[0]).toContain("Cannot verify")
+    expect(next.sent).toEqual([])
   })
 
   test("lifecycle previews a start and keeps the disk unless deletion is separately requested", async () => {
@@ -338,6 +233,26 @@ describe("flywheel remote machines setup", () => {
     expect(run.printed.at(-1)).toBe("Nothing was sent.")
   })
 
+  test("a machine whose release cannot hold the project's data beside its repository stops setup before Start and before any sign-in", async () => {
+    const ssh = fakeSsh()
+    const run = setup(fakeClient(), ssh, ["", ""])
+    const deps = withProjects(run)
+    const root = join(deps.directories.accountHome, "second")
+    save(join(root, ".git", "HEAD"), "ref: refs/heads/main\n")
+    save(join(root, ".flywheel", "log", "kept.log"), "tracked")
+    save(join(root, ".flywheel", "skills", "one", "SKILL.md"), "mine")
+    const stdout = ".flywheel/log/kept.log\0"
+    expect(await runMachineSetup(["ssh", "box"], {
+      ...deps,
+      runCommand: async (command) => command.at(-1) === ":(literal).flywheel" ? { stdout, stdoutBytes: Buffer.from(stdout), stderr: "", exitCode: 0, timedOut: false } : { stdout: "", stdoutBytes: new Uint8Array(), stderr: "", exitCode: 0, timedOut: false },
+      // An earlier release does not name what it can place.
+      runSsh: async (command, terminal) => await ssh.runner(command, { ...terminal, output: (line) => { terminal.output(line.replace(',"takesDataApart":true', "")) } }),
+    })).toBe(1)
+    expect(run.errors).toEqual([expect.stringContaining("Update Flywheel on the machine")])
+    expect(ssh.kinds()).toEqual(["pair", "receive"])
+    expect([run.sent, existsSync(join(ssh.home, "second"))]).toEqual([[], false])
+  })
+
   test("outside every project, Enter takes the last used one", async () => {
     const run = setup(fakeClient(), fakeSsh(), ["", "", "n"])
     const deps = withProjects(run)
@@ -373,6 +288,54 @@ describe("flywheel remote machines setup", () => {
     expect(next.printed.join("\n")).toContain("stay here")
     expect(existsSync(join(ssh.home, "second", "b.txt"))).toBe(true)
     expect(existsSync(join(ssh.home, "second", ".env"))).toBe(false)
+  })
+
+  test.each(["managed", "ssh"])("%s never resumes the renamed project's upload for the new checkout", async kind => {
+    const stopped = fakeSsh({ cutAfterParts: 0 })
+    const { aws } = managed(stopped)
+    const deps = replaceableProject(setup(fakeClient(), stopped, [], { interactive: false }))
+    const args = ["--clone", "second", ...(kind === "managed" ? [...AWS, "--account", ACCOUNT] : ["ssh", "box"])]
+    expect(await runMachineSetup(args, { ...deps, aws })).toBe(1)
+    deps.replace()
+    const next = setup(fakeClient(), fakeSsh({ home: stopped.home }), [], { interactive: false })
+    expect(await runMachineSetup(args, { ...next.deps, directories: deps.directories, projects: deps.projects, runCommand: deps.runCommand, aws })).toBe(0)
+    expect(readFileSync(join(stopped.home, "second", "b.txt"), "utf8")).toBe("replacement")
+  })
+
+  test("a renamed project goes to the new path instead of continuing to the old target", async () => {
+    const stopped = fakeSsh({ cutAfterParts: 0 })
+    const deps = replaceableProject(setup(fakeClient(), stopped, [], { interactive: false }))
+    expect(await runMachineSetup(["--clone", "second", "ssh", "box"], deps)).toBe(1)
+    deps.replace()
+    const next = setup(fakeClient(), fakeSsh({ home: stopped.home }), [], { interactive: false })
+    expect(await runMachineSetup(["--clone", "second-moved", "ssh", "box"], { ...next.deps, directories: deps.directories, projects: deps.projects })).toBe(0)
+    expect(readFileSync(join(stopped.home, "second-moved", "b.txt"), "utf8")).toBe("original")
+    expect(existsSync(join(stopped.home, "second"))).toBe(false)
+  })
+
+  test.each(["pairing", "confirmation", "staging"])("a source replaced at %s stops the clone", async stage => {
+    const ssh = fakeSsh()
+    const run = setup(fakeClient(), ssh, ["y"])
+    const deps = replaceableProject(run)
+    const result = await runMachineSetup(["--clone", "second", "ssh", "box"], {
+      ...deps,
+      openAccount: async host => {
+        if (stage === "pairing") deps.replace()
+        return await deps.openAccount(host)
+      },
+      prompt: async (question, options) => {
+        if (stage === "confirmation" && question.startsWith("Start?")) deps.replace()
+        return await deps.prompt(question, options)
+      },
+      sendProfile: async () => {
+        if (stage === "staging") deps.replace()
+        return true
+      },
+    })
+    expect(result).toBe(1)
+    expect(run.errors[0]).toContain("project changed")
+    if (stage !== "staging") expect(run.sent).toEqual([])
+    expect(ssh.kinds()).not.toContain("receive")
   })
 
   test("a continued upload shows the private files that its copy holds, not the ones here now", async () => {
@@ -530,6 +493,20 @@ describe("flywheel remote machines setup", () => {
     expect(readFileSync(join(pkg, ".flywheel/memory/MEMORY.json"), "utf8")).toBe("project memory")
     expect(readFileSync(join(home, ".flywheel/memory/USER.json"), "utf8")).toBe("machine memory")
     expect(JSON.stringify([ssh.runs, run.asked, run.errors, run.printed])).not.toContain("fixture-")
+  })
+
+  test("the project's memory goes from its entry here to the data folder that the machine names", async () => {
+    const home = machineHome(temporary("fw-machine-"))
+    const root = posix.join(home, "project")
+    const stateDir = posix.join(home, ".flywheel", "projects", "project-01234567")
+    const inspect = { output: [JSON.stringify({ home, root, stateDir, repositoryRoot: root, repository: "github.com/octocat/spoon-knife" })], status: 0 }
+    const run = setup(fakeClient({ machine: box({ projects: [placement("kept", "project")] }) }), fakeSsh({ home, inspect }), [], { interactive: false })
+    const deps = withClone(run)
+    const { userDataRoot, projectRoot } = deps.directories
+    save(join(userDataRoot, "flywheel.toml"), 'project_data = "flywheel-folder"\n')
+    save(join(projectEntryDir(userDataRoot, openProject(userDataRoot, projectRoot).id), "memory/MEMORY.json"), "project memory")
+    expect(await runMachineSetup(["--repository", "octocat/Spoon-Knife", "--profile", "Work", "ssh", "box"], deps)).toBe(0)
+    expect(readFileSync(join(stateDir, "memory/MEMORY.json"), "utf8")).toBe("project memory")
   })
 
   test("over SSH: passes SSH's question to the person and pairs by key despite duplicate names and a relay that missed the first attempt", async () => {

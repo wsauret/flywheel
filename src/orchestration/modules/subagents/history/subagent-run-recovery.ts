@@ -36,7 +36,7 @@ export async function acceptedHandoff(store: AsyncEventStateReadSurface, { child
 /** Cold-runtime boundary for subagent history. Current child-owned runs become
  * crash-paused and retain their binding for explicit resume. */
 export async function recoverStaleSubagentRuns(input: SessionHistoryRecoveryInput): Promise<void> {
-  if (!(input.mayRecover?.() ?? isSessionOwnerGone(input.sessionId, input.projectRoot))) return
+  if (!(input.mayRecover?.() ?? isSessionOwnerGone(input.sessionId, input.stateDir))) return
 
   const initialRuns = await readSubagentRuns(input.projectionReader, input.sessionId)
   const latest = initialRuns.at(-1)

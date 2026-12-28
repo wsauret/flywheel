@@ -4,13 +4,18 @@ import { Schema } from "effect"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { selectStartupDirectories, type StartupDirectories } from "../../../src/infra/platform/files/directory-authorities.js"
-import type { LauncherScope } from "../../../src/infra/process-supervisor.js"
+import { selectStartupDirectories } from "../../../src/infra/projects/startup-selection.js"
+import type { StartupDirectories } from "../../../src/infra/platform/files/directory-authorities.js"
+import { Log } from "../../../src/infra/diagnostics/log.js"
+import type { LauncherContext, LauncherScope } from "../../../src/infra/process-supervisor.js"
+import { createPersistentProcessManager } from "../../../src/infra/supervision/persistent/persistent-process-manager.js"
+import { subcommandDispatch } from "../../../src/cli/subcommands.js"
 import { createSqliteEventStore } from "../../../src/infra/substrate/store/sqlite-event-store.js"
 import { prepareWorkspaceState } from "../../../src/orchestration/workspace-state/workspace-state.js"
-import { testDirectories } from "../../helpers/directories.js"
+import { testAccountHome, testDirectories } from "../../helpers/directories.js"
 import { manifestPath } from "../../../src/orchestration/modules/learning/skills/skill-operation-manifest.js"
 import { ownedSkillStoreDirs } from "../../../src/workflows/skills/skills.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 const telemetry = await import("../../../src/orchestration/modules/learning/skills/skill-load-stats.js")
 const collectSkillLoadStats = telemetry.collectSkillLoadStats
@@ -38,7 +43,7 @@ const { runSkillsCleanup, runSkillsList, runSkillsPrune, runSkillsRestore, runSk
  *  the project root is discovered from the launch directory, never assumed to
  *  be it. */
 function launchedIn(cwd: string): StartupDirectories {
-  return testDirectories(selectStartupDirectories({ env: {}, cwd }).projectRoot, cwd)
+  return testDirectories(selectStartupDirectories({ env: { HOME: testAccountHome() }, cwd }).projectRoot, cwd)
 }
 
 const refusingScope: LauncherScope = {
@@ -46,6 +51,18 @@ const refusingScope: LauncherScope = {
   adoptOwned: () => Promise.reject(new Error("a unit test never adopts a command")),
   open: () => refusingScope,
   close: () => Promise.resolve({ settled: true }),
+}
+
+/** Runs `flywheel skills <args>` as the command line does, the verb's own setup included. */
+async function runSkillsNoun(args: readonly string[], directories: StartupDirectories): Promise<void> {
+  const noLaunch = (): Promise<never> => Promise.reject(new Error("a unit test never launches a process"))
+  const launcher: LauncherContext = { scope: refusingScope, guardian: { openGeneration: noLaunch, pid: noLaunch }, startGuardian: noLaunch }
+  const dispatch = await subcommandDispatch("skills") ?? expect.unreachable("the learning module declares the skills noun")
+  try {
+    await dispatch(args, directories, launcher, { persistentProcessManager: createPersistentProcessManager({ launch: noLaunch }), allowPersistentProcesses: false })
+  } finally {
+    await Log.closeGlobal()
+  }
 }
 
 const created: string[] = []
@@ -368,6 +385,41 @@ describe("skills command state generation ownership", () => {
   })
 })
 
+describe("the folder of a skills command", () => {
+  test.each([
+    { command: "list", answer: /\[bundled\]/ },
+    { command: "why unused", answer: /No durable evidence/ },
+    { command: "doctor", answer: /^Checked \d+ skill/ },
+    { command: "prune --dry-run", answer: /would archive \(0\)/ },
+    { command: "cleanup --help", answer: /^Usage: flywheel skills cleanup/ },
+  ])("$command answers in an unknown folder and leaves it and the account as they were", async ({ command, answer }) => {
+    const root = projectRoot()
+    const accountHome = projectRoot()
+    const entries = () => [root, accountHome].map((folder) => readdirSync(folder, { recursive: true, encoding: "utf8" }).sort())
+    const before = entries()
+    using print = spyOn(console, "log").mockImplementation(() => {})
+
+    await runSkillsNoun(command.split(" "), { ...launchedIn(root), accountHome, userDataRoot: join(accountHome, ".flywheel") })
+
+    expect(print.mock.calls.flat().join("\n")).toMatch(answer)
+    expect(entries()).toEqual(before)
+  })
+
+  test.each([
+    { command: "list", folder: "a project", isProject: true },
+    { command: "prune", folder: "an unknown folder", isProject: false },
+    { command: "doctor --fix", folder: "an unknown folder", isProject: false },
+  ])("$command in $folder opens the log of the project", async ({ command, isProject }) => {
+    const root = projectRoot()
+    if (isProject) mkdirSync(projectStateDir(root))
+    using _print = spyOn(console, "log").mockImplementation(() => {})
+
+    await runSkillsNoun(command.split(" "), launchedIn(root))
+
+    expect(existsSync(join(projectStateDir(root), "log"))).toBe(true)
+  })
+})
+
 /** Managed-skill mutation from the CLI passes the same admission boundary the
  *  runtime uses, and read-only inspection passes none. */
 describe("skills commands under capability policy", () => {
@@ -381,7 +433,7 @@ describe("skills commands under capability policy", () => {
     const userDataRoot = join(home, ".flywheel")
     mkdirSync(userDataRoot, { recursive: true })
     writeFileSync(join(userDataRoot, "flywheel.toml"), `disabled_modules = ${disabled}\n${extraConfig}`)
-    const staleRecord = manifestPath(ownedSkillStoreDirs({ projectRoot: root, userDataRoot }).user, "a".repeat(64))
+    const staleRecord = manifestPath(ownedSkillStoreDirs({ stateDir: projectStateDir(root), userDataRoot }).user, "a".repeat(64))
     mkdirSync(dirname(staleRecord), { recursive: true })
     writeFileSync(staleRecord, "{}\n")
     return { directories: { ...launchedIn(root), accountHome: home, userDataRoot }, staleRecord }

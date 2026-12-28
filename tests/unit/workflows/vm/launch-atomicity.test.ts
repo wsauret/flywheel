@@ -16,12 +16,13 @@ import { fullAuthority } from "../../../helpers/launch-authority.js"
 import { modelWorkflowLaunchOrigin } from "../../../../src/orchestration/workflow-host/lifecycle/launch-origin.js"
 import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
 import { fixtureDefinitions, FIXTURE_WORKFLOW_ID, workflowIn } from "../../../helpers/project-definitions.js"
-import { testDirectories } from "../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { FILE, pathSetup } from "../../orchestration/workflow-host/_path-launch-fixtures.js"
 import { createSessionAuthAdmission, createWorkflowAuthOwner } from "../../../../src/orchestration/auth/session-auth-profile.js"
 import { createMockWorkflowHosts } from "../../orchestration/workflow-host/_workflow-host-fixtures.js"
 import { workflowRunOwner, workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const roots: string[] = []
 
@@ -34,7 +35,7 @@ describe("workflow VM launch atomicity", () => {
   it("prepares canonical guardrails and publishes every launch authority in one guarded batch", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-vm-launch-"))
     roots.push(root)
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     const batches: (readonly GuardedEventStoreAppend[])[] = []
     const base = asAsyncEventWriter(store)
     const writer: AsyncEventWriter = {
@@ -44,7 +45,7 @@ describe("workflow VM launch atomicity", () => {
         return base.appendBatchGuarded(events)
       },
     }
-    const manager = createSessionManager({ projectRoot: root, executionCwd: root, store, writer })
+    const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store, writer })
     const baseDeps = makeWorkflowDeps()
     const deps = {
       ...baseDeps,
@@ -119,7 +120,7 @@ describe("workflow VM launch atomicity", () => {
   it("resolves atomic initialization publication before production execution starts", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-vm-launch-order-"))
     roots.push(root)
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     const base = asAsyncEventWriter(store)
     let publicationResolved = false
     const writer: AsyncEventWriter = {
@@ -130,7 +131,7 @@ describe("workflow VM launch atomicity", () => {
         return stored
       },
     }
-    const manager = createSessionManager({ projectRoot: root, executionCwd: root, store, writer })
+    const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store, writer })
     const sessionStore = createMockSessionStore()
     const workflowHosts = createMockWorkflowHosts()
     const start = workflowHosts.start
@@ -197,7 +198,7 @@ describe("workflow VM launch atomicity", () => {
   it("leaves metadata and workflow aggregates empty when the multi-aggregate append conflicts", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-vm-launch-conflict-"))
     roots.push(root)
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     const deps = makeWorkflowDeps()
     const definitionRevision = deps.definitions.captureRevision()
     const prepared = await prepareWorkflowLaunch({ workflow: workflowIn(FIXTURE_WORKFLOW_ID), description: "conflict", deps, authProfileId: "default", projectRoot: root, definitionRevision })
@@ -210,7 +211,7 @@ describe("workflow VM launch atomicity", () => {
         ...(event.aggregateId === `workflow:${sessionId}` ? { expectedSeq: 1 } : {}),
       }))),
     }
-    const manager = createSessionManager({ projectRoot: root, executionCwd: root, store, writer })
+    const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store, writer })
     const launchedFrom = await workflowParentBinding(manager, { workflowDefinitionId: prepared.workflowDefinitionId })
 
     await expect(manager.publishWorkflow({

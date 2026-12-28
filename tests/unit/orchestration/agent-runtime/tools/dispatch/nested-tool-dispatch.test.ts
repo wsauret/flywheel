@@ -5,7 +5,7 @@ import { Cause, Effect, Exit } from "effect";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { writeDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/edit/write.js";
-import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { createNestedToolDispatchBatch, createNestedToolFactPublisher } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import { shortFormTool } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/short-form.js";
 import { createToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
@@ -31,7 +31,7 @@ describe("nested tool dispatch batch", () => {
     }), isConcurrencySafe: false };
     const batch = createNestedToolDispatchBatch({
       executionAdmission: () => ({ ok: true }), tools: new RequestToolMap([["write", writeDefinition], ["check", check]]),
-      context: { ...nestedContext(), projectRoot: root, executionCwd: root }, gate: createToolConcurrencyGate(10),
+      context: { ...nestedContext(), ...projectFolders(root), executionCwd: root }, gate: createToolConcurrencyGate(10),
       parentToolUseId: "outer", publisher: eventPublisher([]),
     });
     const results = await Effect.runPromise(Effect.all([

@@ -75,12 +75,12 @@ export async function serveMachineAccount(context: MachineAccountContext, input:
 async function openAccount({ directories, launcher: { scope: launcher } }: MachineAccountContext, send: (message: MachineAccountMessage) => void) {
   await using acquired = new AsyncDisposableStack()
   const { userDataRoot } = directories
-  const config = acquired.adopt(await createRuntimeConfigOwner({ userDataRoot, watch: false }), (owner) => owner.dispose())
+  const config = acquired.adopt(await createRuntimeConfigOwner({ userDataRoot, project: directories, watch: false }), (owner) => owner.dispose())
   publishCustomProvidersFromConfig(config.snapshot().config)
   const { policy } = acquired.adopt(await startModulePolicy({ userDataRoot }, config), (started) => started.dispose())
   const moduleSelection = () => composeRealmModuleSnapshot(policy.state())
   // Setup writes the account's own default, so a selector in the SSH user's environment does not apply.
-  const profiles = new AuthProfileManager({ userDataRoot, projectRoot: directories.projectRoot, env: {}, config: () => config.snapshot().config })
+  const profiles = new AuthProfileManager({ ...directories, env: {}, config: () => config.snapshot().config })
   const initialProfile = await resolveHeadlessAuthProfile(profiles)
   const resolveKey = createKeyResolver(createOwnedCredentialCommandRunner(launcher))
   const owned = (profileId: string) => resolveOwnedAuthProfile(profileId, profiles.inspect(), userDataRoot)

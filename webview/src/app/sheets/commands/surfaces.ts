@@ -1,4 +1,4 @@
-import type { BuiltInCommandDescriptor, CommandReading as CommandReadingKind, CommandSurfaceTarget, KernelSurface, SurfacePlace } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
+import type { BuiltInCommandDescriptor, CommandReading as CommandReadingKind, CommandSurfaceTarget, KernelSurface, SurfacePlace, TerminalSurface } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import type { SurfaceOpening } from "../../../../../src/protocol/client/commands/surface-presentation.js"
 import { commandMenuGroups } from "../../../../../src/protocol/client/commands/command-menu.js"
 import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
@@ -29,8 +29,9 @@ export interface WebSurface {
   readonly listed?: () => boolean
 }
 
-/** Every host must provide every kernel surface. */
-type KernelSurfaceTable = { readonly [Surface in KernelSurface]: WebSurface }
+/** Every web host provides every kernel surface that is not the terminal's alone. */
+type WebKernelSurface = Exclude<KernelSurface, TerminalSurface>
+type KernelSurfaceTable = { readonly [Surface in WebKernelSurface]: WebSurface }
 
 /** The sheet of each place inside Settings that a command opens at. */
 const SETTINGS_PLACES = { authentication: "providers" } as const satisfies { readonly [Place in SurfacePlace]: ClientSheetId }
@@ -151,7 +152,7 @@ export function commandRefusal(client: ClientContextValue, command: CommandRoute
  *  own sheets by its id. Undefined when this client has no such place. */
 export function createWebSurfaces(client: () => ClientContextValue, modules: ReadonlyMap<string, WebSurface>): (id: string) => WebSurface | undefined {
   let kernel: KernelSurfaceTable | undefined
-  const isKernel = (table: KernelSurfaceTable, id: string): id is KernelSurface => Object.hasOwn(table, id)
+  const isKernel = (table: KernelSurfaceTable, id: string): id is WebKernelSurface => Object.hasOwn(table, id)
   return (id) => {
     kernel ??= kernelSurfaces(client())
     if (isKernel(kernel, id)) return kernel[id]

@@ -167,6 +167,7 @@ const workflowNoun = {
     verify: {
       syntax: "verify <file>",
       description: "Verify a workflow file compiles and is sound. With --workflow <id>, replay a workflow read-only.",
+      readsProjectData: true,
       run: async (args, { directories }) => {
         const { runWorkflowVerify } = await import("./workflows/cli/verify.js")
         process.exitCode = await runWorkflowVerify(args, directories)

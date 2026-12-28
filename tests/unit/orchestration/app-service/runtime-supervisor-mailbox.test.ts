@@ -13,6 +13,7 @@ import type { ConversationEntry } from "../../../../src/orchestration/session/co
 import type { SessionStore } from "../../../../src/orchestration/session-store/types.js"
 import { createSessionViewLoader } from "../../../../src/orchestration/app-service/projections/session-view.js"
 import { createDeferred, createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorBaseDeps, supervisorWithRunner, testSessionAuthAdmission, type SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 let ctx: SupervisorTestContext
 beforeEach(() => { ctx = createSupervisorTestContext() })
@@ -431,7 +432,7 @@ describe("RuntimeSupervisor actor mailbox", () => {
   test("deleting a session whose record cannot be read removes it from the catalog", async () => {
     const supervisor = supervisorWithRunner(ctx, async () => { throw new Error("no runner starts for a delete") })
     await ctx.manager.createChat({ id: "broken", name: "Broken", initialState: "inactive" })
-    const db = new Database(resolveEventStoreDbFile(ctx.baseDir))
+    const db = new Database(resolveEventStoreDbFile(projectStateDir(ctx.baseDir)))
     try {
       db.run(`update event set payload = '{"label":' where aggregate_id = 'session:broken' and type = 'session.created'`)
     } finally {

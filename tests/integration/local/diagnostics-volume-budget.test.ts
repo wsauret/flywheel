@@ -12,6 +12,8 @@ import { ROLE_MODEL_DEFAULTS } from "../../../src/orchestration/config/models/ro
 import { attachAccountProject, joinIsolatedAccountService } from "./_account-service.js"
 import { removeWhenReleased } from "../../helpers/remove-when-released.js"
 import { isSessionTitleRequest } from "./_session-title-request.js"
+import { foldersAt } from "../../../src/infra/projects/project-place.js"
+import { projectFolders } from "../../helpers/directories.js"
 
 // ARCH-RUNTIME-076, the guarded steady-state volume budget: the
 // default-level diagnostics stream stays storage-neutral. An idle account
@@ -60,7 +62,8 @@ const TMP = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "fw-diagnostics-b
 const accountHome = path.join(TMP, "home")
 const userDataRoot = path.join(accountHome, ".flywheel")
 const projectRoot = path.join(TMP, "project")
-const logDirectories = [path.join(accountHome, LOG_DIR), path.join(projectRoot, LOG_DIR)]
+// The account is new, so the project logs in its entry, which the first open makes.
+const logDirectories = () => [path.join(userDataRoot, LOG_DIR), path.join(foldersAt(userDataRoot, projectRoot).stateDir, LOG_DIR)]
 
 interface SseData {
   readonly [key: string]: unknown
@@ -128,7 +131,7 @@ function writeAccountConfig(providerPort: number): void {
 /** Byte length of every `.jsonl` file under the log directories. */
 function logSizes(): Map<string, number> {
   const sizes = new Map<string, number>()
-  for (const dir of logDirectories) {
+  for (const dir of logDirectories()) {
     let names: string[]
     try {
       names = fs.readdirSync(dir)
@@ -283,7 +286,7 @@ describe("diagnostics volume budget", () => {
   test("an idle account service writes no record, and a turn's records do not grow with its tool calls", async () => {
     writeAccountConfig(provider.port)
     fs.mkdirSync(projectRoot, { recursive: true })
-    const attached = await attachAccountProject({ accountHome, userDataRoot, executionCwd: projectRoot, projectRoot })
+    const attached = await attachAccountProject({ accountHome, userDataRoot, executionCwd: projectRoot, ...projectFolders(projectRoot) })
     const client = attached.client
     try {
       const opened = await client.dispatch({ type: "chat.open" })

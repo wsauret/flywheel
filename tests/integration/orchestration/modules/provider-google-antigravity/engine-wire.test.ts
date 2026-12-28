@@ -28,6 +28,8 @@ import { CONTINUATION_PROMPT } from "../../../../../src/orchestration/modules/pr
 import { fakeAvailability } from "../../../../unit/orchestration/agent-runtime/llm/_provider-chain-harness.js"
 import { openEngineHarness, type EngineHarness, type HarnessLogin } from "./_engine.js"
 import type { FakeRequest } from "./_fake-gemini.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 const PROVIDER_ID = "google_antigravity"
 const SYSTEM = { stable: "STABLE-TIER-MARKER", session: "SESSION-TIER-MARKER", conversation: "CONVERSATION-TIER-MARKER" }
@@ -115,7 +117,7 @@ async function openRig(fake: Parameters<typeof openEngineHarness>[1] = {}, gateH
           auth: { providers: new Map(), credentialLineages: {}, droppedCredentials: [] },
           subscriptionCredentials: new Map([[PROVIDER_ID, [{ instanceId: "account", identity: "person@example.com", lineageId: "account", credential: { type: "external", configDir: login.loginDir } }]]]),
         },
-        classifySlot: () => "subscription", availability: fakeAvailability({}).availability, projectRoot,
+        classifySlot: () => "subscription", availability: fakeAvailability({}).availability, ...projectFolders(projectRoot),
         attribution: { candidate, wireModelId: model, dataUse: "standard", resolvedModelMetadata: metadata },
         recordModelRefusal: () => {},
         providerSessionLifetime: { providerSessionKey: "conversation", treeRootSessionId: "tree-root", scope },
@@ -443,7 +445,7 @@ describe("Google Antigravity wire through the real provider client", () => {
     mkdirSync(executionCwd, { recursive: true })
     const full = `RESULT-MARKER ${"0123456789abcdef".repeat(2_500)}`
     // The runtime's own cut of the call's output, as the agent loop finalizes it.
-    const cut = await limitOutput({ content: full, executionCwd, projectRoot: rig.projectRoot, artifactScopeId: "agent-scope", toolName: "echo" })
+    const cut = await limitOutput({ content: full, executionCwd, stateDir: projectStateDir(rig.projectRoot), artifactScopeId: "agent-scope", toolName: "echo" })
     expect(cut.fullContentPath).toBeDefined()
     const history: ConversationMessage[] = [user("read it")]
     const sent = await send(client, history)

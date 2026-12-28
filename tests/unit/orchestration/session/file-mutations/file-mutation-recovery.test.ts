@@ -27,6 +27,7 @@ import {
   publishReplacement,
   withStore,
 } from "../file-mutation-recovery-fixture.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 type RecoveryReader = EventReader | AsyncEventStateReadSurface
 const recoveryReader = (store: RecoveryReader): AsyncEventStateReadSurface =>
@@ -374,7 +375,7 @@ describe("file mutation recovery", () => {
       mkdirSync(dirname(ownerPath), { recursive: true })
       writeFileSync(ownerPath, String(process.pid))
 
-      const result = await reconcileWorkspacePendingFileMutations({ projectRoot: root, store, writer: asAsyncEventWriter(store) })
+      const result = await reconcileWorkspacePendingFileMutations({ stateDir: projectStateDir(root), store, writer: asAsyncEventWriter(store) })
 
       expect(result.map(({ sessionId }) => sessionId)).toEqual(["a-dead"])
       expect(result[0]?.failures).toEqual([])
@@ -453,7 +454,7 @@ describe("file mutation recovery", () => {
         payload: { lastUpdated: new Date().toISOString() },
       })
 
-      const result = await reconcileWorkspacePendingFileMutations({ projectRoot: root, store, writer: asAsyncEventWriter(store) })
+      const result = await reconcileWorkspacePendingFileMutations({ stateDir: projectStateDir(root), store, writer: asAsyncEventWriter(store) })
 
       // A deleted session's retained rows are deletion's remainder, not work:
       // reconciling would append fresh facts to the dead aggregate.

@@ -1,31 +1,67 @@
+import type { Accessor } from "solid-js"
 import type { SessionCatalogRow } from "../../../protocol/runtime/app-service-types.js"
-import type { FoundChat } from "../../../protocol/transcript/transcript-protocol-types.js"
-import type { StoppedChat } from "../../../protocol/session/unread-protocol-types.js"
+import type { FeedProjectChats } from "../../../protocol/client/session/account-feed-reader.js"
 import type { SessionListGroup } from "../../../protocol/client/session/session-list-groups.js"
+import type { AccountFeedChat } from "../../../protocol/rpc/account-feed.js"
+import type { FoundChat } from "../../../protocol/transcript/transcript-protocol-types.js"
+import type { SessionListKey } from "../../terminal/keymap/session-list-keys.js"
+import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
+import type { SessionPreviewAppService } from "./use-session-preview.js"
 
-export type PickerRow = PickerHeaderRow | PickerSessionRow | PickerCorruptRow | PickerFoundRow
+/** Every row's `id` is its identity: it stays while the row moves, and a chat's names its project too. */
+export type PickerRow = PickerHeaderRow | PickerNoteRow | SelectablePickerRow
 
-/** Every non-header row: the rows the picker renders interactively and the
- *  cursor can land on. */
-export type SelectablePickerRow = PickerSessionRow | PickerCorruptRow | PickerFoundRow
+/** The rows that the cursor can land on. */
+export type SelectablePickerRow = PickerChatRow | PickerCorruptRow | PickerCommandRow
+export type PickerChatRow = PickerSessionRow | PickerFoundRow
 
 interface PickerHeaderRow {
   readonly kind: "header"
   readonly id: string
   readonly label: string
+  /** The part of a project's path that tells it from another of its name. */
+  readonly path?: string
 }
 
-export interface PickerSessionRow {
-  readonly kind: "session"
+/** One line that the cursor passes over: why a project's chats are missing,
+ *  that they are still read, or how far a message search is. */
+interface PickerNoteRow {
+  readonly kind: "note"
   readonly id: string
-  readonly session: SessionCatalogRow
-  readonly group: SessionListGroup
-  /** When the chat was last active, in epoch milliseconds, which the time
-   *  column shows: its stop, or else its latest turn. */
+  readonly text: string
+  readonly failed: boolean
+}
+
+interface ChatRow {
+  readonly pinned?: boolean
+  readonly id: string
+  readonly chat: AccountFeedChat
+  readonly project: FeedProjectChats
+  /** The chat's row in the catalog of a project that this terminal is connected to. */
+  readonly catalog?: SessionCatalogRow
+  /** The project's name, or its path where another has its name, where no heading says it. */
+  readonly projectName?: string
+  /** When the chat was last active, in epoch milliseconds. */
   readonly lastActiveAt: number
+}
+
+export interface PickerSessionRow extends ChatRow {
+  readonly kind: "session"
+  readonly group: SessionListGroup
   /** The stop of a chat that stopped for the person unread, which the row
    *  shows under its title (PI-INTERACTION-186). */
-  readonly stopped?: StoppedChat
+  readonly stopped?: Pick<NonNullable<AccountFeedChat["stopped"]>, "ending" | "firstLine">
+  /** Whether `working` stands in the time column of a chat whose agent works,
+   *  as in a project's group, which has no Working heading. */
+  readonly namesWork?: true
+}
+
+/** A chat that the search found by words in its messages rather than by its
+ *  title. It shows under the title matches with the matching words and where
+ *  the chat stands, and opening it lands the transcript on the best match. */
+export interface PickerFoundRow extends ChatRow {
+  readonly kind: "found"
+  readonly found: FoundChat
 }
 
 /** A session whose metadata facts cannot be projected. Synthesized by the
@@ -34,22 +70,21 @@ export interface PickerSessionRow {
 export interface PickerCorruptRow {
   readonly kind: "corrupt"
   readonly id: string
+  readonly project: FeedProjectChats
   readonly sessionId: string
   readonly reason: string
 }
 
-/** A chat that the search found by words in its messages rather than by its
- *  title. It shows under the title matches with the matching words and where
- *  the chat stands, and opening it lands the transcript on the best match. */
-export interface PickerFoundRow {
-  readonly kind: "found"
-  readonly id: string
-  readonly session: SessionCatalogRow
-  readonly found: FoundChat
-}
+/** A row that Enter runs instead of opening a chat. */
+export type PickerCommandRow =
+  | { readonly kind: "new"; readonly id: string; readonly project: FeedProjectChats; readonly path?: string; readonly state?: string }
+  | { readonly kind: "more"; readonly id: string; readonly project: FeedProjectChats; readonly count: number }
+  | { readonly kind: "waiting"; readonly id: string; readonly project: FeedProjectChats }
+  | { readonly kind: "search"; readonly id: string; readonly projects: readonly FeedProjectChats[] }
 
 /** The rows the session picker shows for the current filter. */
 export interface SessionPickerResult {
+  readonly projectView?: { readonly name: string; readonly backArrow: "left" | "right"; backToProjects(): void }
   readonly rows: readonly PickerRow[]
   readonly totalMatches: number
   readonly capped: boolean
@@ -57,4 +92,50 @@ export interface SessionPickerResult {
   readonly timeAgoWidth: number
   /** True while the filter's search of the chats' messages has not answered yet. */
   readonly searchingMessages: boolean
+}
+
+/** What the person edits while they rename a chat. */
+export interface SessionRenameState {
+  readonly project: FeedProjectChats
+  readonly sessionId: string
+  readonly title: string
+  readonly shortTitle: string
+  readonly originalTitle: string
+  readonly originalShortTitle: string
+  readonly field: "title" | "shortTitle"
+}
+
+/** What the column of the Sessions list draws. */
+export interface DrawnSessionList {
+  sessionModalResult: Accessor<SessionPickerResult>
+  modalCursor: Accessor<number>
+  modalNavigationRevision: Accessor<number>
+  /** The destination of New, including an empty search within one project. */
+  newSession: Accessor<{ readonly name: string; start(): void } | undefined>
+  sessionModalActions: Accessor<readonly SessionListKey[]>
+  /** The identity of the row of the chat in front. */
+  frontRow: Accessor<string | undefined>
+  /** The minute clock the picker rows were built against; row time labels must render from it. */
+  pickerNow: Accessor<number>
+  /** The identity of the row whose delete waits on a second press. */
+  modalConfirmDelete: Accessor<string | undefined>
+  /** The identities of the rows whose delete was sent and that wait to leave the list. */
+  deletingRows: Accessor<ReadonlySet<string>>
+  filterQuery: Accessor<string>
+  inputPresentation: Accessor<TextEditorPresentation>
+  renameState: Accessor<SessionRenameState | undefined>
+  renamePresentation(field: "title" | "shortTitle"): TextEditorPresentation
+  selectModalItem(rowIndex: number): void
+  /** Runs what Enter does on the row. */
+  activateRow(row: SelectablePickerRow): void
+  closeSessionsModal(): void
+}
+
+/** What the preview of the chat under the cursor needs of the list. */
+export interface PreviewedSessionList {
+  /** Reaches the messages of a project's chats, or nothing for a project that a read would start. */
+  previewClient(project: FeedProjectChats): (() => SessionPreviewAppService) | undefined
+  /** Opens the previewed chat, then a view that the person opened from its preview over it. */
+  openFromPreview(row: PickerChatRow, open: () => void): void
+  pickerNow: Accessor<number>
 }

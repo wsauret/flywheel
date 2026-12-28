@@ -10,6 +10,7 @@ import { createPersistentProcessManager } from "../../../../src/infra/supervisio
 import type { RuntimeChatDefault } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createLoginShellPath, type LoginShellPath } from "../../../../src/infra/environment/login-shell-path.js"
 import type { ProcessDiagnosticRecord } from "../../../../src/infra/process/kernel/process-diagnostic-reader.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 const cleanup: (() => void)[] = []
 
@@ -270,8 +271,8 @@ export function fixture(options: {
     },
     acquire: () => createProjectExecutorClient({
       admit: () => options.admission ?? Promise.resolve(),
-      projectId: "project", projectLabel: "project", generation: 1,
-      directories: { userDataRoot: "/account/.flywheel", accountHome: "/account", projectRoot: options.projectRoot ?? "/project", executionCwd: "/project/sub" },
+      projectId: "project", projectLabel: "project", addressName: "/project", generation: 1,
+      directories: { userDataRoot: "/account/.flywheel", accountHome: "/account", ...projectFolders(options.projectRoot ?? "/project"), executionCwd: "/project/sub" },
       endpoints: { control: "control", state: "state", output: "output", lifecycle: "lifecycle" },
       launcher: { scope, guardian, startGuardian: async () => {} }, listen, clock,
       ...(options.stopDeadlineMs !== undefined ? { stopDeadlineMs: options.stopDeadlineMs } : {}),

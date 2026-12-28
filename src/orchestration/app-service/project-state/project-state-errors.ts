@@ -1,3 +1,4 @@
+import { startRefusalCopy } from "../../../protocol/client/runtime/copy/runtime-fault-copy.js"
 import { Schema } from "effect"
 import { decodeServeStartRefusal, ServeStartupFailure, startRefusalOf } from "../../../protocol/runtime/serve-handshake.js"
 import { CorruptEventRowError, InFlightSwapConflictError, PersistenceWriteRefused } from "../../../infra/substrate/store/event-store-types.js"
@@ -80,4 +81,14 @@ export function fromStateError(error: typeof StateErrorSchema.Type): Error {
     case "start-refusal": return new ServeStartupFailure(error.message, decodeServeStartRefusal(error.refusal))
     case "error": return new Error(error.message)
   }
+}
+
+/** Why a project could not open, in one text. A failure whose cause the
+ *  service named reads as the same words every client shows for it; any other
+ *  reads as its own message. */
+export function projectOpenFailure(error: unknown): string {
+  const refusal = startRefusalOf(error)
+  if (refusal === undefined) return errorMessage(error)
+  const copy = startRefusalCopy(refusal, "installed")
+  return `${copy.title} ${copy.remedy}`
 }

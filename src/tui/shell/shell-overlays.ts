@@ -1,6 +1,5 @@
-import { createEffect } from "solid-js"
+import type { Accessor } from "solid-js"
 import { useModal, useOverlay } from "@tui/components/modal/modal"
-import { presentKeymapIssues } from "@tui/context/keymap"
 import { useTheme } from "@tui/context/theme"
 import { useToast } from "@tui/context/toast"
 import { signInPage, type TerminalAttach } from "../terminal-attach.js"
@@ -10,7 +9,7 @@ import type { LauncherScope } from "../../infra/process-supervisor.js"
 import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import type { BackgroundWorkTarget } from "../../protocol/session/background-index-protocol-types.js"
 import type { Clipboard } from "../terminal/clipboard.js"
-import { createAsyncReporter, createToastPresenter } from "../context/toast-presenter.js"
+import { createAsyncReporter } from "../context/toast-presenter.js"
 import { TUI_MODULES } from "../modules.js"
 import { closeChatSurface } from "../commands/close-chat-surface.js"
 import { handleFontCommand, restartTerminal } from "../commands/command-definitions.js"
@@ -21,6 +20,9 @@ import type { SettingsDestination } from "../modals/settings/settings-destinatio
 import { useAutomaticAuth } from "../hooks/overlays/questions/automatic-dialogs.js"
 import { createAttachFilesCommand } from "../hooks/composer/create-attach-files-command.js"
 import { createModalModals } from "../hooks/overlays/create-modals.js"
+import type { LazyController } from "../hooks/overlays/lazy-controller.js"
+import type { ProjectsModalHook } from "../hooks/overlays/modals/projects/use-projects-modal-types.js"
+import type { SessionModalHook } from "../hooks/overlays/modals/session/use-session-modal-types.js"
 import { createModuleSlots } from "../hooks/overlays/create-module-slots.js"
 import type { HeaderDisplay } from "../hooks/state/create-header-display.js"
 import type { SettingsOperations } from "../hooks/state/create-settings-store.js"
@@ -37,6 +39,8 @@ import type { ShellPlaces } from "./shell-places.js"
 interface ShellOverlaysDeps {
   readonly appService: AttachedRuntimeClient
   readonly attach: TerminalAttach
+  /** Whether a chat of this project is in front, which its modals and automatic questions wait for. */
+  readonly inFront: Accessor<boolean>
   readonly runtimeConfig: RuntimeConfigCache
   readonly directories: AccountDirectories
   readonly appVersion: string
@@ -49,15 +53,18 @@ interface ShellOverlaysDeps {
   readonly navigateToProcess: (toolUseId: string) => void
   /** Opens the find bar over the transcript, with the command's argument as the pattern. */
   readonly openFind: (pattern?: string) => void
+  /** The terminal's Sessions list. */
+  readonly sessionList: Pick<LazyController<SessionModalHook>, "load">
+  /** The terminal's Projects view. Absent for a terminal on another machine. */
+  readonly projectsView: Pick<LazyController<ProjectsModalHook>, "load"> | undefined
   /** The calls below reach owners that the shell builds after the overlays. */
-  readonly openSession: (sessionId: string) => Promise<void>
   readonly openTarget: (target: BackgroundWorkTarget) => Promise<void>
   readonly dispatchCommand: (text: string) => Promise<boolean>
 }
 
 /** What opens over the shell: the module slot host and its surfaces, the
- *  kernel modals, the router that opens a surface by id, the automatic
- *  questions, and the configuration notices. */
+ *  kernel modals, the router that opens a surface by id, and the automatic
+ *  questions. */
 export function createShellOverlays(deps: ShellOverlaysDeps) {
   const { signals, services } = useShellState()
   const modal = useModal()
@@ -91,9 +98,9 @@ export function createShellOverlays(deps: ShellOverlaysDeps) {
     else void openSurface.call(action.id, action.parent && { isCurrent: action.parent.isTop, push: modal.push })
   }
   const modals = createModalModals({
-    directories: deps.directories, launcher: deps.launcher, clipboard: deps.clipboard, modal, signals, services, appService: deps.appService,
-    tabs: places.tabs, activeSessionCount: places.activeSessionCount, appVersion: deps.appVersion, currentThemeName: () => theme.themeName, startChat: places.startChat, switchForeground: places.switchForeground,
-    activateSession: places.activateSession, activateSessionById: deps.openSession, closeSessionTab: places.closeSessionTab, closeChat: places.closeChat,
+    directories: deps.directories, launcher: deps.launcher, clipboard: deps.clipboard, modal, inFront: deps.inFront, signals, services, appService: deps.appService,
+    activeSessionCount: places.activeSessionCount, appVersion: deps.appVersion, currentThemeName: () => theme.themeName,
+    sessionList: deps.sessionList, projectsView: deps.projectsView,
     settings: services.settings, header: deps.header, runtimeConfig: deps.runtimeConfig, settingsOperations: deps.settingsOperations,
     signInPage: signInPage(deps.attach),
     onPaletteActivate: (text) => { void deps.dispatchCommand(text) },
@@ -138,20 +145,12 @@ export function createShellOverlays(deps: ShellOverlaysDeps) {
   })
   // The automatic questions are the only eager triggers of the kernel modals;
   // a modal whose controller still loads occupies the screen like an open one.
-  const occupied = (): boolean => overlay.isOpen() || modals.opening()
-  useAutomaticAuth({ auth: signals.auth, overlayOpen: occupied, open: () => { void modals.openAuthModal() } })
+  // A project behind asks when one of its chats comes to the front.
+  const occupied = (): boolean => !deps.inFront() || overlay.isOpen() || modals.opening()
+  useAutomaticAuth({ auth: signals.auth, overlayOpen: occupied, open: modals.openAuthModal })
   usePaidUseQuestion({ signals, overlayOpen: occupied, review: modals.reviewCachedActiveProfile })
   useLoginQuestion({ auth: signals.auth, overlayOpen: occupied, open: modals.openLoginQuestion })
-  const configToasts = createToastPresenter(services.showToast)
-  createEffect(() => {
-    const config = deps.runtimeConfig.view()
-    if (!config || config.status.kind === "valid") return
-    configToasts.present("config.invalid", { message: config.status.message, variant: config.status.kind === "disposed" ? "error" : "warning", duration: 15000 })
-  })
-  // Rejected [keybindings] overrides are actionable config mistakes; surface
-  // them rather than silently falling back to defaults.
-  presentKeymapIssues(configToasts)
-  return { slots, modals, transcriptInView, openSurface: router, captureSurfaceOpener, activateModuleRow }
+  return { slots, modals, transcriptInView, occupied, openSurface: router, captureSurfaceOpener, activateModuleRow }
 }
 
 export type ShellOverlays = ReturnType<typeof createShellOverlays>

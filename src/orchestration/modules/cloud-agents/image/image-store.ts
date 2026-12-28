@@ -23,6 +23,7 @@ const BuildSchema = Schema.Struct({
 })
 
 const ImageSchema = Schema.Struct({
+  /** The project's `address.name`. */
   projectRoot: Schema.String,
   /** AWS lost the image, and the project has another one. Its log group is still there, which only a removal deletes. */
   gone: Schema.optionalKey(Schema.Literal(true)),
@@ -58,7 +59,7 @@ export interface ImageStore {
   installation(): string | undefined
   images(): ReadonlyMap<string, StoredImage>
   /** The one image that a project has in an account and region. */
-  imageOf(projectRoot: string, place: CloudPlace): { readonly arn: string; readonly image: StoredImage } | undefined
+  imageOf(addressName: string, place: CloudPlace): { readonly arn: string; readonly image: StoredImage } | undefined
   /** Makes the installation's identity when there is none yet. */
   identify(initial?: string): Promise<string>
   /** Replaces the record of one image. Undefined forgets it. */
@@ -87,8 +88,8 @@ export function createImageStore(userDataRoot: string, lane: ServeLane): ImageSt
   return {
     installation: () => read()?.installation,
     images: known,
-    imageOf(projectRoot, place) {
-      for (const [arn, image] of known()) if (image.projectRoot === projectRoot && image.gone !== true && isImageIn(arn, place)) return { arn, image }
+    imageOf(addressName, place) {
+      for (const [arn, image] of known()) if (image.projectRoot === addressName && image.gone !== true && isImageIn(arn, place)) return { arn, image }
       return undefined
     },
     async identify(initial) {

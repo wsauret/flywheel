@@ -1,7 +1,7 @@
 import { expect, jest, spyOn, test } from "bun:test"
 import { mkdirSync, realpathSync } from "node:fs"
 import { join } from "node:path"
-import { authDir } from "../../../../../src/infra/platform/files/paths.js"
+import { authDir, projectSkillsDir } from "../../../../../src/infra/platform/files/paths.js"
 import { createPersistentProcessManager } from "../../../../../src/infra/supervision/persistent/persistent-process-manager.js"
 import { normalizeProviderAttemptFailure } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js"
 import { createProjectExecutionRuntime } from "../../../../../src/orchestration/app-service/executor/execution/project-execution-composition.js"
@@ -13,7 +13,7 @@ import { writeScriptTask } from "../../../../../src/orchestration/modules/cloud-
 import { WRITE_SCRIPT_TASK } from "../../../../../src/orchestration/modules/cloud-agents/setup/script-request.js"
 import * as queryLauncher from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/engine/query-launcher.js"
 import { LOGIN_ACCOUNTS_DIRECTORY } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/names.js"
-import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
+import { projectFolders, temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
 import { observedLogins } from "../../../../helpers/login-observations.js"
 import { testProviderSessionLifetime } from "../../../../helpers/provider-authority.js"
 import { preparedRequest } from "../../agent-runtime/llm/_provider-chain-harness.js"
@@ -26,7 +26,7 @@ const MODEL = "claude-sonnet-4-6"
 test("a refused login fails the model request of a task and asks nobody, also in an executor that serves clients", async () => {
   const root = realpathSync(temporaryDirectory("project-task-login-"))
   const accountHome = join(root, "home")
-  const paths = { projectRoot: join(root, "project"), executionCwd: join(root, "project"), accountHome, userDataRoot: join(accountHome, ".flywheel") }
+  const paths = { ...projectFolders(join(root, "project")), executionCwd: join(root, "project"), accountHome, userDataRoot: join(accountHome, ".flywheel") }
   mkdirSync(paths.projectRoot, { recursive: true })
   const account = { accountId: "claude-personal", identity: "personal@example.com", configDir: join(authDir(paths.userDataRoot, "default"), LOGIN_ACCOUNTS_DIRECTORY, "a") }
   await Bun.write(join(account.configDir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: account.accountId, emailAddress: account.identity } }))
@@ -67,7 +67,7 @@ async function startTasks(paths: ReturnType<typeof testDirectories>, cleanup: As
   const persistent = createPersistentProcessManager()
   cleanup.defer(() => persistent.releaseAll())
   const executor = await createProjectExecutionRuntime({
-    ...paths, state: served.state, accountPid: process.pid, interactive: true,
+    ...paths, addressName: paths.projectRoot, state: served.state, accountPid: process.pid, interactive: true,
     workerUrl: new URL("../../../../../src/cli/composition/worker-entry.ts", import.meta.url).href,
     launcher: {
       spawnOwned: async () => { throw new Error("No process may start during this test") },
@@ -95,7 +95,7 @@ test("a setup assessment can use a skill installed since the last published revi
   const executor = await startTasks(paths, cleanup)
   const run = () => executor.client.runTask(TASK, new AbortController().signal)
   expect(await run()).toBeNull()
-  await Bun.write(join(paths.projectRoot, ".flywheel/skills/inventory-check/SKILL.md"), "---\ndescription: Inventory checks\n---\nRequires inventory-cli.\n")
+  await Bun.write(join(projectSkillsDir(paths.stateDir), "inventory-check/SKILL.md"), "---\ndescription: Inventory checks\n---\nRequires inventory-cli.\n")
   expect(await run()).toContain("Requires inventory-cli.")
 }, 60_000)
 

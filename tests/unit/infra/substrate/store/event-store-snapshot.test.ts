@@ -86,13 +86,70 @@ test.each(["open", "closed", "left in WAL mode with no log"])("reads a store tha
   }
 })
 
-// Only macOS reads such a store as a file that does not change.
-test.if(process.platform === "darwin")("a store left in WAL mode that somebody writes during the read is read again", () => {
+// A lock of a reader makes the open or the close of the store's owner fail on
+// macOS. Nobody can take a lock beside an exclusive one, so a read that
+// succeeds here took none.
+test("a read of a store that is at rest takes no lock", () => {
   const file = join(tempDirectory(), "store.sqlite")
   const store = createSqliteEventStore(file)
   append(store, 50)
   store.close()
-  leaveInWalMode(file)
+  using owner = new Database(file)
+  owner.exec("begin exclusive")
+  expect(readEventStoreFile(file, (reader) => reader.countByAggregate("session:s"), { busyTimeoutMs: 0 })).toBe(50)
+  owner.exec("rollback")
+})
+
+test("a store with a log is read with locks, and is busy to a caller that may not lock", () => {
+  const file = join(tempDirectory(), "store.sqlite")
+  const store = createSqliteEventStore(file)
+  try {
+    append(store, 50)
+    expect(existsSync(`${file}-wal`)).toBe(true)
+    const count = (mayLock: boolean) => readEventStoreFile(file, (reader) => reader.countByAggregate("session:s"), { mayLock: () => mayLock })
+    expect(count(true)).toBe(50)
+    expect(() => count(false)).toThrow(expect.objectContaining({ code: "SQLITE_BUSY" }))
+  } finally { store.close() }
+})
+
+test("a store in the middle of a transaction with a rollback journal is busy, and is not opened", () => {
+  const file = join(tempDirectory(), "store.sqlite")
+  const store = createSqliteEventStore(file)
+  append(store, 50)
+  store.close()
+  using owner = new Database(file)
+  owner.exec("begin immediate")
+  owner.exec("delete from event")
+  expect(existsSync(`${file}-journal`)).toBe(true)
+  let opened = 0
+  const count = () => readEventStoreFile(file, (reader) => { opened += 1; return reader.countByAggregate("session:s") }, { busyTimeoutMs: 0 })
+  expect(count).toThrow(expect.objectContaining({ code: "SQLITE_BUSY" }))
+  expect(opened).toBe(0)
+  owner.exec("rollback")
+  expect(count()).toBe(50)
+})
+
+test("a store at rest that changes under every read is reported as busy, not as what a torn read found", () => {
+  const file = join(tempDirectory(), "store.sqlite")
+  createSqliteEventStore(file).close()
+  let reads = 0
+  const read = () => readEventStoreFile(file, () => {
+    reads += 1
+    const writer = createSqliteEventStore(file)
+    append(writer, 1)
+    writer.close()
+    throw new Error("database disk image is malformed")
+  })
+  expect(read).toThrow(expect.objectContaining({ code: "SQLITE_BUSY" }))
+  expect(reads).toBe(5)
+})
+
+test.each(["closed", "left in WAL mode with no log"])("a store that is %s and that somebody writes during the read is read again", (kind) => {
+  const file = join(tempDirectory(), "store.sqlite")
+  const store = createSqliteEventStore(file)
+  append(store, 50)
+  store.close()
+  if (kind !== "closed") leaveInWalMode(file)
   let reads = 0
   const count = readEventStoreFile(file, (reader) => {
     reads += 1

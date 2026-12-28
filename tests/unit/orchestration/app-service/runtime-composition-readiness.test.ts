@@ -15,6 +15,7 @@ import { repoDefinitions } from "../../../helpers/project-definitions.js"
 import { testCapabilityModules } from "../../../helpers/request-tool-surface.js"
 import { fakeProjections } from "./app-service-doubles.js"
 import { unusedChildSessionControl } from "../../../helpers/child-session-control.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 const root = mkdtempSync(join(tmpdir(), "flywheel-chat-kernel-"))
 
@@ -29,7 +30,7 @@ function directories(name: string) {
   const userDataRoot = join(accountHome, ".flywheel")
   mkdirSync(projectRoot, { recursive: true })
   mkdirSync(userDataRoot, { recursive: true })
-  return { projectRoot, executionCwd: projectRoot, accountHome, userDataRoot }
+  return { ...projectFolders(projectRoot), executionCwd: projectRoot, accountHome, userDataRoot }
 }
 
 describe("runtime chat kernel readiness", () => {
@@ -40,7 +41,7 @@ describe("runtime chat kernel readiness", () => {
     expect((await first.projections.projection.snapshot()).rows).toEqual([])
     const sessionId = first.manager.allocateId()
     const conversationId = first.manager.allocateId()
-    const context = { sessionId, projectRoot: paths.projectRoot, manager: first.manager, eventStore: first.eventReader, projectionReader: first.projectionReader, eventWriter: first.eventWriter }
+    const context = { sessionId, ...projectFolders(paths.projectRoot), manager: first.manager, eventStore: first.eventReader, projectionReader: first.projectionReader, eventWriter: first.eventWriter }
 
     await ensureDurableChatSession(context, conversationId)
     await expect(writePreReadinessTurn(context, conversationId, "ready")).resolves.toBeString()

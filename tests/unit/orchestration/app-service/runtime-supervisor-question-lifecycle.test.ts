@@ -12,6 +12,7 @@ import { removeOwnerPid } from "../../../../src/orchestration/session/pid-lock.j
 import { createSessionViewLoader } from "../../../../src/orchestration/app-service/projections/session-view.js"
 import { publishTestWorkflow, startTestWorkflowMember } from "../session/_session-manager-fixtures.js"
 import { createDeferred, createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorBaseDeps, type SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 let ctx: SupervisorTestContext
 beforeEach(() => { ctx = createSupervisorTestContext() })
@@ -124,7 +125,7 @@ test.each(["answer", "dismiss"] as const)("close during recovered question %s ad
       request: [{ question: "Continue?", choices: [{ kind: "option", choiceId: "yes", label: "Yes" }], multiSelect: false }],
     },
   })
-  removeOwnerPid(sessionId, ctx.baseDir)
+  removeOwnerPid(sessionId, projectStateDir(ctx.baseDir))
   const admitting = createDeferred<void>()
   const finishAdmission = createDeferred<void>()
   const deps = supervisorBaseDeps(ctx)
@@ -205,7 +206,7 @@ test("activating a closed chat whose question still waits starts no turn, and it
       request: [{ question: "Continue?", choices: [{ kind: "option", choiceId: "yes", label: "Yes" }], multiSelect: false }],
     },
   })
-  removeOwnerPid(sessionId, ctx.baseDir)
+  removeOwnerPid(sessionId, projectStateDir(ctx.baseDir))
   const starts: string[] = []
   let creations = 0
   const deps = supervisorBaseDeps(ctx)
@@ -275,8 +276,8 @@ test.each([
   })
   // The test runner's parent stands in for the account: a live process other than this one.
   const accountPid = process.ppid
-  mkdirSync(dirname(resolveOwnerPidPath(sessionId, ctx.baseDir)), { recursive: true })
-  writeFileSync(resolveOwnerPidPath(sessionId, ctx.baseDir), String(accountPid))
+  mkdirSync(dirname(resolveOwnerPidPath(sessionId, projectStateDir(ctx.baseDir))), { recursive: true })
+  writeFileSync(resolveOwnerPidPath(sessionId, projectStateDir(ctx.baseDir)), String(accountPid))
   const starts: string[] = []
   const deps = supervisorBaseDeps(ctx)
   const capabilities = await deps.runnerCapabilities()

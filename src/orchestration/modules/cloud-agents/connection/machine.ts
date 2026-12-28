@@ -20,7 +20,8 @@ import { createMachineScratch, type MachineScratch } from "./machine-scratch.js"
 import { createMachineSession, type HostedSession, type MachineSession, type MachineSessionInput } from "./machine-session.js"
 import type { ToolHostBundle } from "./tool-host-bundle.js"
 
-export interface MachineInput extends Omit<MachineConnectionInput, "receive">, Pick<MachineFilesInput, "projectRoot" | "workTree" | "skillPackages"> {
+export interface MachineInput extends Omit<MachineConnectionInput, "receive">, Pick<MachineFilesInput, "stateDir" | "workTree" | "skillPackages"> {
+  readonly projectRoot: string
   readonly onMemory?: (memory: MachineMemory) => void
   /** The platform of this computer, for a test. */
   readonly platform?: RuntimePlatform
@@ -80,8 +81,8 @@ export interface Machine {
 }
 
 export function openMachine(input: MachineInput): Machine {
-  const { projectRoot, workTree, skillPackages, lost, platform = process.platform, offerAgainMs = 1_000 } = input
-  const paths = createMachinePaths([...new Set([projectRoot, workTree, ...skillPackages])], platform)
+  const { projectRoot, stateDir, workTree, skillPackages, lost, platform = process.platform, offerAgainMs = 1_000 } = input
+  const paths = createMachinePaths([...new Set([projectRoot, stateDir, workTree, ...skillPackages])], platform)
   const evidence = platform === "win32" ? createEvidencePaths(paths.toHome) : SAME_PATHS
   const sessions = new Map<string, HostedSession>()
   /** What the machine told of sessions that this runtime did not open yet. */
@@ -152,8 +153,8 @@ export function openMachine(input: MachineInput): Machine {
     }
   }
   const ask = async <Kind extends "directory" | "canonicalPath">(request: Extract<Request, { kind: Kind }>) => (await calls.ask(request)).value
-  const files = createMachineFiles({ ask: calls.ask, paths, projectRoot, workTree, skillPackages })
-  const folders = { workTree, sessions: join(projectRoot, SESSIONS_DIR) }
+  const files = createMachineFiles({ ask: calls.ask, paths, stateDir, workTree, skillPackages })
+  const folders = { workTree, sessions: join(stateDir, SESSIONS_DIR) }
   const records = (path: string): boolean => takesChange(path, folders, platform)
 
   return {
@@ -187,10 +188,10 @@ export function openMachine(input: MachineInput): Machine {
         return { bytes, value: { items: value.items.map((item) => item.kind === "worktree" || item.kind === "repository" ? { ...item, name: paths.toHome(item.name) } : item) } }
       },
     },
-    scratch: createMachineScratch({ ask: calls.ask, paths, files, projectRoot }),
+    scratch: createMachineScratch({ ask: calls.ask, paths, files, stateDir }),
     session(own) {
       if (sessions.has(own.sessionId)) throw new Error(`The session ${own.sessionId} is already open on this cloud machine.`)
-      const hosted = createMachineSession(own, { calls, connection, files, paths, evidence, records, synced: synced.promise, offerAgainMs })
+      const hosted = createMachineSession(own, { calls, connection, files, paths, stateDir, evidence, records, synced: synced.promise, offerAgainMs })
       sessions.set(own.sessionId, hosted)
       for (const { event, number } of early.get(own.sessionId) ?? []) hosted.take(event, number, true)
       early.delete(own.sessionId)

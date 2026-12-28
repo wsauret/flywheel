@@ -463,18 +463,68 @@ describe("runtime connection health", () => {
     }
   })
 
-  test("a refusal that waits for a person's word stays through each attach the connection makes, and ends when the person asks again", async () => {
+  test("a project that fails each open again at once keeps the stated fault, and an open that lasts ends it", async () => {
+    // The runtime reports each open as it starts, then refuses it for the same
+    // cause. A notice that ended at that report would come and go at each attempt.
+    let clock = 0
+    let dials = 0
+    const attempts: PromiseWithResolvers<never>[] = []
+    const connection = createRuntimeConnection({
+      socket: Layer.effect(Socket.Socket)(Socket.fromTransformStream(Effect.promise(() => {
+        dials += 1
+        const attempt = Promise.withResolvers<never>()
+        attempts.push(attempt)
+        return attempt.promise
+      }).pipe(Effect.catchDefect((cause) => Effect.fail(new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) })))))),
+      now: () => clock,
+      waitForBackoff: async () => {},
+      faultAfterMs: 60_000,
+    })
+    const seen: string[] = []
+    connection.onHealthChange((health) => seen.push(health.kind))
+    const open = async (dial: number) => {
+      await waitFor(() => dials === dial)
+      connection.opening()
+    }
+    try {
+      connection.subscribe(() => {})
+      for (const dial of [1, 2, 3]) {
+        await open(dial)
+        attempts[dial - 1]?.reject(new AccountAttachFailedError("file is not a database"))
+      }
+      await open(4)
+      assert.deepEqual(connection.health, { kind: "faulted", since: 0, cause: "file is not a database", refusal: { kind: "project-open" } })
+      assert.deepEqual(seen, ["faulted"])
+      clock += RUNTIME_LIVENESS_POLICY.heartbeatIntervalMs
+      connection.opening()
+      assert.deepEqual(seen, ["faulted", "healthy"])
+    } finally {
+      await connection.close()
+    }
+  })
+
+  for (const refusal of [
+    { kind: "open-on-another-system", since: 1, running: false },
+    { kind: "project-moved", projectRoot: "/work/renamed" },
+    { kind: "project-replaced" },
+    { kind: "project-ended", joined: "app" },
+  ] as const) test(`a ${refusal.kind} refusal, which only a person can end, stays through each attach the connection makes, and ends when the person asks again`, async () => {
     const backoff = heldBackoff()
+    let clock = 0
     const refused = Layer.effect(Socket.Socket)(Socket.fromTransformStream(Effect.fail(new Socket.SocketError({
-      reason: new Socket.SocketOpenError({ kind: "Unknown", cause: new AccountAttachFailedError("open elsewhere", { kind: "open-on-another-system", since: 1, running: false }) }),
+      reason: new Socket.SocketOpenError({ kind: "Unknown", cause: new AccountAttachFailedError("refused", refusal) }),
     }))))
-    const connection = createRuntimeConnection({ socket: refused, random: () => 0, waitForBackoff: backoff.waitForBackoff, faultAfterMs: 60_000 })
+    const waits: number[] = []
+    const connection = createRuntimeConnection({ socket: refused, now: () => clock, random: () => 0, waitForBackoff: (milliseconds, woken) => { waits.push(milliseconds); return backoff.waitForBackoff(milliseconds, woken) }, faultAfterMs: 60_000 })
     const seen: string[] = []
     connection.onHealthChange((health) => seen.push(health.kind))
     try {
       connection.subscribe(() => {})
       await waitFor(() => backoff.waiting() === 1)
+      // A project that left its folder comes back to no later attach, so the connection makes none by itself.
+      assert.equal(waits[0], refusal.kind === "open-on-another-system" ? 125 : Infinity)
       // The service reports the steps of the next open before it refuses again.
+      clock += RUNTIME_LIVENESS_POLICY.heartbeatIntervalMs
       connection.opening()
       assert.deepEqual(seen, ["faulted"])
       connection.reconnect()
@@ -483,6 +533,7 @@ describe("runtime connection health", () => {
       assert.deepEqual(seen, ["faulted", "healthy", "faulted"])
       // Any other refusal gives way to the steps of an open, which can be a long upgrade.
       connection.fault("saved by a newer release", { kind: "state-from-newer-release", stateEpoch: 9, readableEpoch: 2 })
+      clock += RUNTIME_LIVENESS_POLICY.heartbeatIntervalMs
       connection.opening()
       assert.equal(connection.health.kind, "healthy")
     } finally {

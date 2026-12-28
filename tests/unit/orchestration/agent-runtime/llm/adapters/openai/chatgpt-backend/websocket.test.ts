@@ -15,6 +15,7 @@ import { prepareOpenAIResponsesRequest } from "../../../../../../../../src/orche
 import { stableSystemPrompt } from "../../../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { Log } from "../../../../../../../../src/infra/diagnostics/log.js";
 import * as windowsAcl from "../../../../../../../../src/infra/platform/files/windows/windows-private-directory-acl.js";
+import { projectStateDir } from "../../../../../../../../src/infra/platform/files/project-state-directory.js";
 
 interface UnknownRecord {
   [key: string]: unknown;
@@ -108,7 +109,7 @@ describe("WebSocket request failures", () => {
 		ScriptedWebSocket.sent = [];
 		process.env.FLYWHEEL_DUMP_FAILED_REQUESTS = "1";
 		try {
-			const options = { projectRoot, sessionId: "rejected-continuation-test" };
+			const options = { stateDir: projectStateDir(projectRoot), sessionId: "rejected-continuation-test" };
 			const prior = userMessage("prompt-marker");
 			const first = await streamChatGptAdapterWebSocket("wss://example.test", baseRequestBody([prior]), new Headers(), options);
 			const answer = assistantMessage("msg-1", "answer-marker");
@@ -153,7 +154,7 @@ describe("WebSocket request failures", () => {
 		ScriptedWebSocket.scripts = [[{ type: "error", error: { code: "unsupported_parameter", message: "rejected" } }]];
 		delete process.env.FLYWHEEL_DUMP_FAILED_REQUESTS;
 		try {
-			const result = await streamChatGptAdapterWebSocket("wss://example.test", baseRequestBody([userMessage("private-prompt-marker")]), new Headers(), { projectRoot });
+			const result = await streamChatGptAdapterWebSocket("wss://example.test", baseRequestBody([userMessage("private-prompt-marker")]), new Headers(), { stateDir: projectStateDir(projectRoot) });
 			await expect(async () => {
 				for await (const _event of result.events) { /* drain */ }
 			}).toThrow("rejected");

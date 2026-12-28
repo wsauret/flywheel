@@ -13,11 +13,13 @@ import type { BuiltInCommandDescriptor, OffCommandDescriptor, RuntimeCommandInvo
 import type { ChatInput } from "../../../src/infra/substrate/events/chat-input.js"
 import { createSessionCreator, type SessionCreator } from "../../../src/tui/hooks/sessions/create-session-creator.js"
 import { createDraftCache } from "../../../src/tui/components/composer/create-draft-cache.js"
+import type { ForegroundTarget } from "../../../src/tui/terminal/terminal-places.js"
 import { createTabState } from "../../../src/tui/hooks/create-tabs.js"
-import type { ForegroundTarget, ShellServices, ShellSignals } from "../../../src/tui/hooks/state/shell-state.js"
+import type { ShellServices, ShellSignals } from "../../../src/tui/hooks/state/shell-state.js"
 import type { FrontendMutation, MutationResult } from "../../../src/protocol/runtime/app-service-types.js"
 import { testCommandContext } from "../../helpers/command-context.js"
 import { recordedDispatch, runtimeDispatch } from "../../helpers/runtime-dispatch.js"
+import { chat, frontMoves, onePlace, PROJECT, terminalTabs } from "../../helpers/terminal-places.js"
 
 const BG_COMMAND = { id: "bg", title: "Background work", description: "Manage background commands", aliases: ["tasks"], opens: "background" } as const
 const FORK_COMMAND = { id: "fork", title: "Fork session", description: "Copy this session into a new one", aliases: [] } as const
@@ -85,12 +87,14 @@ function createLandingHarness(id?: string) {
     disposers.push(dispose)
     const request = Promise.withResolvers<{ ok: true; sessionId: string } | { ok: false; error: string }>()
     const entered = Promise.withResolvers<void>()
-    const [foregroundTarget, setForegroundTarget] = createSignal<ForegroundTarget | undefined>(id ? { kind: "session", sessionId: id } : undefined)
+    const { places, place } = onePlace(id ? chat(id) : undefined)
+    const { target: foregroundTarget, setTarget: setForegroundTarget } = place
     const signals = {
       foregroundTarget,
       setForegroundTarget,
       foregroundId: () => { const target = foregroundTarget(); return target?.kind === "session" ? target.sessionId : undefined },
-      setForegroundId: (sessionId: string | undefined) => setForegroundTarget(sessionId ? { kind: "session", sessionId } : undefined),
+      setForegroundId: (sessionId: string | undefined) => setForegroundTarget(sessionId ? chat(sessionId) : undefined),
+      catalogReady: () => true,
       sessionInputMode: () => null,
       sessionState: () => null,
       sessionShortTitle: () => "",
@@ -102,14 +106,14 @@ function createLandingHarness(id?: string) {
     const draftCache = createDraftCache()
     let adoptDraft = draftCache.adopt
     const mount = (handle: ComposerHandle) => { adoptDraft = handle.adoptDraft }
-    const tabs = createTabState({ signals, sessions: () => [] })
+    const tabs = createTabState({ signals, sessions: () => [], place })
     const dispatch = mock((_command: Extract<FrontendMutation, { type: "chat.open" }>) => { entered.resolve(); return request.promise })
     let settlement: ReturnType<SessionCreator["startChat"]> | undefined
     const showToast = mock((_toast: { message: string; variant: string }) => {})
     const h = createHarness({ signals, showToast, startChat: (input) => { settlement = creator.startChat(input); return settlement } })
     const creator = createSessionCreator({
-      signals, appService: { dispatch }, ...tabs, draftCache, adoptDraft: (key, sessionId) => adoptDraft(key, sessionId),
-      seedSessionCatalogRow: () => {}, startKnownEmptyTranscript: () => {}, retireTransientSession: () => {},
+      signals, project: PROJECT, front: frontMoves(places), appService: { dispatch }, ...tabs, tabs: () => terminalTabs(tabs.tabs()), draftCache, adoptDraft: (key, sessionId) => adoptDraft(key, sessionId),
+      seedSessionCatalogRow: () => {}, startKnownEmptyTranscript: () => {},
       showToast,
     })
     return { ...h, showToast, creator, signals, draftCache, mount, tabs, dispatch, request, entered: entered.promise, settled: () => settlement! }

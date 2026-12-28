@@ -30,6 +30,7 @@ import type { BackgroundWorkResult } from "../../../../src/orchestration/session
 import { buildSubagentPaused } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers"
 import { prepareSessionFactAppend } from "../../../../src/orchestration/session/persistence/session-fact-writer"
 import { publishTestSubagent } from "../session/_session-manager-fixtures"
+import { projectFolders } from "../../../helpers/directories.js"
 
 test("a person's private message during member initialization releases only that member's opening interrupt", async () => {
   const f = await fixture(false, "before", true)
@@ -383,7 +384,7 @@ test("a person's Resume of an agent that failed while its sibling runs continues
     const rows = frontendAttempts(queue, undefined, await workflowMembershipReader(f.store).list("session"), await readAttemptStarts(f.store, "session"))
     expect(rows.filter(({ agentNodeId }) => agentNodeId === nodeOf).map(({ sessionId }) => sessionId)).toEqual([member.sessionId, member.sessionId])
     // Its session is active again while it runs, so a person can interrupt it.
-    const lifecycle = (await createSessionManager({ projectRoot: f.root, executionCwd: f.root, projectionReader: f.store, writer: f.store }).read(member.sessionId))!.lifecycleState
+    const lifecycle = (await createSessionManager({ ...projectFolders(f.root), executionCwd: f.root, projectionReader: f.store, writer: f.store }).read(member.sessionId))!.lifecycleState
     expect(chatSessionActions("workflow-agent", lifecycle)).toContain("chat.interrupt")
     expect(workflowAgentModel({ attempts: rows, tree: queue.tree }, { agentNodeId: nodeOf!, follow: false })).toMatchObject({ sessionId: member.sessionId, attemptId: reopenedAttempt.id, history: [] })
     expect((await readWorkflowLiveView(f.store, "session"))?.agents.find(({ sessionId }) => sessionId === member.sessionId)?.attemptId).toBe(reopenedAttempt.id)

@@ -1,5 +1,6 @@
 import { homedir } from "node:os"
 import { Schema } from "effect"
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { moduleServiceHandle } from "../../../infra/definitions/modules/module-service.js"
 import { readAppVersion } from "../../../infra/update/distribution/app-version.js"
@@ -62,7 +63,7 @@ function fitted<R extends { error: { readonly name: string; readonly message: st
  *  no free text (PI-INTERACTION-064, PI-INTERACTION-107). The Copy text of every report keeps the full text. */
 export function createBugReportsService(options: {
   readonly userDataRoot: string
-  readonly projectRoot?: string
+  readonly stateDir?: ProjectStateDir
   readonly enabled: () => boolean
   /** The person's answer to whether crash reports send automatically as the account's file holds it now, or
    *  undefined before they answer. Read once per automatic report, after it is assembled and before it sends. */
@@ -80,7 +81,7 @@ export function createBugReportsService(options: {
   const log = Log.create({ service: "bug-reports" })
   let closed = false
   const pending = new Set<Promise<BugReportResult>>()
-  const submit = async (input: BugReportInput, projectRoot = options.projectRoot): Promise<BugReportResult> => {
+  const submit = async (input: BugReportInput, stateDir = options.stateDir): Promise<BugReportResult> => {
     if (closed || !options.enabled()) return { ok: false, kind: "disabled", error: "Bug reports are turned off." }
     let bytes = 0
     let reportText: string | undefined
@@ -92,7 +93,7 @@ export function createBugReportsService(options: {
         ...(sanitized.note === undefined ? {} : { note: withoutHome(sanitized.note) }),
         version: redactSecrets(await readAppVersion()).slice(0, 200), build: runningDisplayBuildId(),
         os: process.platform, arch: process.arch,
-        diagnostics: await collectReportDiagnostics({ userDataRoot: options.userDataRoot, ...(projectRoot === undefined ? {} : { projectRoot }) }),
+        diagnostics: await collectReportDiagnostics({ userDataRoot: options.userDataRoot, ...(stateDir === undefined ? {} : { stateDir }) }),
       }
       reportText = fitted(report)
       const body = report.kind === "crash" ? fitted(automaticReport(report)) : reportText
@@ -133,8 +134,8 @@ export function createBugReportsService(options: {
       return { ok: false, kind: "unavailable", error: "The report service could not be reached.", ...(reportText === undefined ? {} : { reportText }) }
     }
   }
-  const send = (input: BugReportInput, projectRoot?: string): Promise<BugReportResult> => {
-    const work = submit(input, projectRoot)
+  const send = (input: BugReportInput, stateDir?: ProjectStateDir): Promise<BugReportResult> => {
+    const work = submit(input, stateDir)
     pending.add(work)
     void work.then(() => pending.delete(work))
     return work
@@ -148,8 +149,8 @@ export function createBugReportsService(options: {
       return automatic === undefined ? { ok: false, error: "The answer could not be saved." } : { ok: true, automatic }
     },
     failedReport: (source) => options.readFaultReport?.(source) ?? null,
-    async reportFault(error: Error, projectRoot?: string) {
-      const result = await send({ kind: "crash", error: { name: error.name, message: error.message, stack: error.stack ?? "" }, surface: "runtime", sessionId: null }, projectRoot)
+    async reportFault(error: Error, stateDir?: ProjectStateDir) {
+      const result = await send({ kind: "crash", error: { name: error.name, message: error.message, stack: error.stack ?? "" }, surface: "runtime", sessionId: null }, stateDir)
       if (result.ok) return { kind: "sent", reportId: result.reportId }
       // A DO_NOT_TRACK that could not be read is no claim that it is set, so the notice says no report went.
       const kind = result.kind === "not-release" ? result.kind

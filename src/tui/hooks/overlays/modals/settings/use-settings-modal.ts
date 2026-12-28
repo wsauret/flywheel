@@ -5,7 +5,6 @@ import { ownedCommandRunner } from "../../../../../infra/owned-command.js"
 import type { LauncherScope } from "../../../../../infra/process-supervisor.js"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type { UpdateStatusView } from "../../../../../protocol/runtime/update-protocol-types.js"
-import type { BinaryModule, RuntimeModulesView, WorkflowsMode } from "../../../../../protocol/runtime/module-protocol-types.js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
 import type { RuntimeAuthProfileDeletionPreview } from "../../../../../protocol/auth/auth-profile-selection-protocol-types.js"
 import type { GitAiAttributionStatus } from "../../../../../protocol/git/git-ai-attribution-protocol-types.js"
@@ -13,6 +12,7 @@ import type { SettingsOperations, SettingsStore } from "../../../state/create-se
 import { MIN_PROACTIVE_COMPACTION_THRESHOLD, presentedSettingRow, SIMPLE_SETTING_DEFINITIONS } from "../../../../../orchestration/config/schema/setting-definitions.js"
 import type { PromptSectionSwitch } from "../../../../../protocol/settings/prompt-sections.js"
 import { renderSettingEntries, settingSections, settingCatalogRow, type SettingCatalogEntry, type SettingRenderers, type SettingRowId, type SettingScope } from "../../../../../protocol/settings/setting-catalog.js"
+import { PROJECTS_ELSEWHERE } from "../../../../../protocol/client/projects/project-data-copy.js"
 import { settingQuickAccess } from "../../../../../protocol/modules.js"
 import type { ModalContext } from "../../../../components/modal-stack.js"
 import type { TerminalRowAction } from "../../../../commands/command-surfaces.js"
@@ -20,7 +20,7 @@ import { createSettingsModalController } from "./settings-modal-controller.js"
 import { AUTH_PROFILE_PENDING, type AuthProfileSelection } from "../profile/auth-profile-selection.js"
 import { createProfileEdit, renameProfileEdit } from "../profile/auth-profile-edits.js"
 import { cycleRowActions, simpleSettingRow, type SettingsEditResult, type SettingsRow, type SettingsSelectionConfirmation, type SettingsView } from "../../../../modals/settings/settings-modal-types.js"
-import { capabilityRows } from "./settings-capability-rows.js"
+import { capabilityRows, type CapabilityRowDeps } from "./settings-capability-rows.js"
 import type { ShellServices } from "../../../state/shell-state.js"
 import type { OpenSettingsDestination } from "../../../../modals/settings/settings-destination.js"
 import type { AttachedRuntimeClient, RuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
@@ -30,6 +30,7 @@ import { groupDigits, parseDigits, sanitizeDigitInput, sanitizeDigitPaste } from
 import { createGitAiAttributionRow } from "./settings-git-ai-attribution-row.js"
 import { createProviderSettingRow } from "./settings-provider-setting-row.js"
 import { createHeaderRow } from "./settings-header-row.js"
+import { createProjectDataRow } from "./settings-project-data-row.js"
 import { createInstructionSwitches } from "./settings-instructions-row.js"
 import { createTrainingRoutesRow } from "./settings-training-routes-row.js"
 import { prepareSettingsReset, resetSettingsDetail, RESET_POLICIES_PENDING, RESET_PROFILE_CHANGED } from "../../../../../protocol/settings/settings-reset.js"
@@ -53,6 +54,8 @@ interface SettingsModalDeps {
   openThemeModal: () => void
   openSettingsDestination: OpenSettingsDestination
   openSessionsModal: () => void
+  /** Opens the Projects view. Absent for a terminal on another machine. */
+  openProjectsModal: (() => void) | undefined
   openStatusModal: () => void
   moduleRows: Accessor<readonly ModuleSettingsRow[]>
   activateModuleRow: (action: TerminalRowAction) => void
@@ -70,11 +73,7 @@ interface SettingsModalDeps {
   /** The runtime's published capability projection and the three mutations a
    *  client may ask for. The rows render what the runtime published; this modal
    *  holds no selection of its own. */
-  capabilities: {
-    view: Accessor<RuntimeModulesView | undefined>
-    setModule: (moduleId: BinaryModule, expected: boolean, enabled: boolean) => Promise<RuntimePolicyResult>
-    setModules: (preset: "minimal" | "full", expected: { readonly moduleIds: readonly BinaryModule[]; readonly requireWorkflowConfirmation: boolean; readonly descriptorIdentity: string }) => Promise<RuntimePolicyResult>
-    setWorkflowMode: (expected: WorkflowsMode, mode: WorkflowsMode) => Promise<RuntimePolicyResult>
+  capabilities: CapabilityRowDeps["capabilities"] & {
     setPersistentProcesses: (expected: boolean, enabled: boolean) => Promise<RuntimePolicyResult>
   }
 }
@@ -180,6 +179,8 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     save: () => Promise<RuntimePolicyResult>
     label: string
     success: string
+    /** How long the success message stays, for one that is longer than a sentence. */
+    successMs?: number
   }): Promise<void> {
     if (updatingRuntimePolicy()) return
     const owner = controller.handle()
@@ -190,7 +191,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
         deps.showToast({ message: `${input.label} update failed: ${result.error.message}`, variant: "error" })
         return
       }
-      if (owner?.isOpen()) deps.showToast({ message: input.success, variant: "success" })
+      if (owner?.isOpen()) deps.showToast({ message: input.success, variant: "success", ...(input.successMs === undefined ? {} : { duration: input.successMs }) })
     } catch (error) {
       deps.showToast({ message: `${input.label} update failed: ${errorMessage(error)}`, variant: "error" })
     } finally {
@@ -361,7 +362,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
   })
 
   /** Every Settings entry the terminal shows, by catalog id (ARCH-PROTOCOL-066). */
-  const renderers: SettingRenderers<SettingsRow> = {
+  const renderers: SettingRenderers<SettingsRow, "terminal"> = {
     "auth-profile": () => [{
       kind: "picker", ...named("auth-profile"),
       value: () => activeProfileName() ?? "N/A",
@@ -434,6 +435,9 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     "write-syntax-theme": () => [simpleRow("writeSyntaxTheme")],
     "diff-colors": () => [simpleRow("diffColors")],
     "compatible-rendering": () => [simpleRow("compatibleRendering")],
+    "session-list-preview": () => [simpleRow("sessionListPreview")],
+    "session-list-side": () => [simpleRow("sessionListSide")],
+    "reduce-motion": () => [simpleRow("reduceMotion")],
     font: () => [{
       kind: "action", ...named("font"),
       value: () => fontStatus().installed ? "Installed" : "Not installed",
@@ -508,6 +512,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
         },
       }]
     },
+    "project-data": () => [createProjectDataRow({ row: named("project-data"), settings, pendingReason: configPendingReason, confirm: (...question) => controller.confirmAction(...question), save: saveRuntimePolicy })],
     "capability-preset": () => {
       const preset = capabilities()?.preset
       return preset ? [preset] : []
@@ -539,6 +544,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     "shell-write-guard": () => [simpleRow("shellWriteGuard")],
     "web-search-provider": () => [simpleRow("webSearchProvider")],
     sessions: () => [{ kind: "navigation", ...named("sessions"), onActivate: deps.openSessionsModal }],
+    projects: () => [{ kind: "navigation", ...named("projects"), unavailableReason: () => deps.openProjectsModal ? undefined : PROJECTS_ELSEWHERE, onActivate: () => deps.openProjectsModal?.() }],
     "reset-defaults": () => {
       const profile = deps.auth()?.profile
       return [{
@@ -563,7 +569,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     confirm: (label, message, actionLabel, onConfirm) => controller.confirmAction(label, message, actionLabel, onConfirm),
   }))
 
-  function renderEntry(entry: SettingCatalogEntry<ModuleSettingsRow>): readonly SettingsRow[] {
+  function renderEntry(entry: SettingCatalogEntry<"terminal", ModuleSettingsRow>): readonly SettingsRow[] {
     switch (entry.kind) {
       case "row": return renderSettingEntries([entry], renderers)
       case "switch": return capabilities()?.switchRow(entry.module) ?? []

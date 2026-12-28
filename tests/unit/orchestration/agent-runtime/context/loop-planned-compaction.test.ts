@@ -15,6 +15,7 @@ import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runti
 import { OutputLengthExceededError, ProviderRequestValidationError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { normalizeProviderAttemptFailure } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { promptCapabilities } from "../../../../helpers/prompt-capabilities.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 const text = (value: string, blockKey: string): ProviderStreamEvent => ({ kind: "text_delta", text: value, blockKey });
 const done = (stopReason: "end_turn" | "tool_use"): ProviderStreamEvent => ({ kind: "done", stopReason });
@@ -52,7 +53,7 @@ describe("planned agent-loop compaction", () => {
     const result = await runAgentLoop({
       client, ...notes, systemPrompt: stableSystemPrompt("test"), instruction: "original request",
       requestAudit: { recordRequest: ({ requestId, turn, requestPurpose }) => { purposes.push(requestPurpose); return { requestId, turn }; }, recordResponse: () => {}, recordStreamStarted: () => {}, recordStreamEvent: () => {}, recordStreamCompleted: () => {} },
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: "idle-checkpoint", retrievalSessionId: "idle-checkpoint",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), artifactScopeId: "idle-checkpoint", retrievalSessionId: "idle-checkpoint",
       providerSessionKey: "idle-checkpoint", promptCacheKey: "idle-checkpoint",
       seed: { kind: "fresh" }, onEvent: (event) => { if (event.kind === "compaction_done" && event.success) compactions++; }, signal: abort.signal,
       onSystemMessage: (notice) => { notices.push(notice); },
@@ -87,7 +88,7 @@ describe("planned agent-loop compaction", () => {
     let parks = 0;
     const result = await runAgentLoop({
       client, ...notes, systemPrompt: stableSystemPrompt("test"), instruction: "original request",
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: "idle-overflow", retrievalSessionId: "idle-overflow", providerSessionKey: "idle-overflow", promptCacheKey: "idle-overflow",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), artifactScopeId: "idle-overflow", retrievalSessionId: "idle-overflow", providerSessionKey: "idle-overflow", promptCacheKey: "idle-overflow",
       seed: { kind: "fresh" }, onEvent: (event) => { if (event.kind === "compaction_done" && event.success) compactions++; },
       persistence: { history: { append: () => {} } },
       inputSource: { drainPending: () => null, prepareWaitForInput: () => ({
@@ -126,7 +127,7 @@ describe("planned agent-loop compaction", () => {
     let inputs = 0;
     await runAgentLoop({
       client, ...notes, systemPrompt: stableSystemPrompt("test"), instruction: "original request",
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: "cache-evidence", retrievalSessionId: "cache-evidence",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), artifactScopeId: "cache-evidence", retrievalSessionId: "cache-evidence",
       providerSessionKey: "cache-evidence", promptCacheKey: "cache-evidence",
       seed: { kind: "fresh" }, onEvent: () => {}, cacheRetention: "1h",
       persistence: { history: { append: () => {} } },
@@ -164,7 +165,7 @@ describe("planned agent-loop compaction", () => {
     await runAgentLoop({
       client: f.client, tools: f.surface, checkpoint: notes.checkpoint,
       systemPrompt: stableSystemPrompt("test"), instruction: "original request",
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: "route-change", retrievalSessionId: "route-change",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), artifactScopeId: "route-change", retrievalSessionId: "route-change",
       providerSessionKey: "route-change", promptCacheKey: "route-change",
       seed: { kind: "fresh" }, onEvent: () => {},
       persistence: { history: { append: () => {} } },
@@ -195,7 +196,7 @@ describe("planned agent-loop compaction", () => {
     let inputs = 0;
     await runAgentLoop({
       client, ...withSessionNotes(), systemPrompt: stableSystemPrompt("test"), instruction: "original request",
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: "unknown-retention", retrievalSessionId: "unknown-retention",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), artifactScopeId: "unknown-retention", retrievalSessionId: "unknown-retention",
       providerSessionKey: "unknown-retention", promptCacheKey: "unknown-retention",
       seed: { kind: "fresh" }, onEvent: () => {},
       persistence: { history: { append: () => {} } },
@@ -237,7 +238,7 @@ describe("planned agent-loop compaction", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "do it",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "checkpoint-recovery", promptCacheKey: "checkpoint-recovery",
       artifactScopeId: "checkpoint-recovery",
       retrievalSessionId: "checkpoint-recovery",
@@ -329,7 +330,7 @@ describe("planned agent-loop compaction", () => {
     const result = await runAgentLoop({
       client, ...notes, systemPrompt: stableSystemPrompt("test"), instruction: "do it",
       lifecycle: { onToolBatchSettled: () => { observedResponses.push(capturedMessages.length); } },
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "save-round", promptCacheKey: "save-round", artifactScopeId: "save-round", retrievalSessionId: "save-round",
       standingBrief: async () => ({ text: "The recorded brief.", images: [] }), resetContribution: async () => "The module's record.",
       persistence: { history: { append: (message) => { history.push(message); } } },
@@ -393,7 +394,7 @@ describe("planned agent-loop compaction", () => {
     });
     const result = await runAgentLoop({
       client, ...notes, systemPrompt: stableSystemPrompt("test"), instruction: null,
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: name, promptCacheKey: name, artifactScopeId: name, retrievalSessionId: name,
       standingBrief: async () => { briefReads++; return { text: BRIEF, images: [] }; },
       persistence: { history: { append: (message) => { history.push(message); } } },
@@ -508,7 +509,7 @@ describe("planned agent-loop compaction", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "do it",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "wake-loop", promptCacheKey: "wake-loop",
       artifactScopeId: "wake-loop",
       retrievalSessionId: "wake-loop",
@@ -581,7 +582,7 @@ describe("planned agent-loop compaction", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "do it",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       sessionId: "agent-session",
       providerSessionKey: "parked-surface", promptCacheKey: "parked-surface",
       artifactScopeId: "parked-surface",

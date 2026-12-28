@@ -37,14 +37,14 @@ export async function runScrollScenario(context: ScenarioContext): Promise<Scena
     await timeline.time("dismiss-modals", () => dismissFirstRunModals(app, context.measurementRole))
     await timeline.time("settle", () => sleep(1500))
     app.sendKeys("C-s")
-    await timeline.time("modal-rows", () => app.pollPane("modal rows", pane => pane.includes("Sessions") && pane.includes(GIANT_SESSION_NAME), 15_000, 50))
+    await timeline.time("modal-rows", () => app.pollPane("modal rows", pane => pane.includes("esc close") && pane.includes(GIANT_SESSION_NAME), 15_000, 50))
     app.sendKeys("-l", "Giant")
     await timeline.time("filter-giant", () => app.pollPane("filtered to giant",
       pane => pane.includes(GIANT_SESSION_NAME) && !pane.includes(LIGHT_SESSION_NAME_PREFIX), 15_000, 50))
     const openStarted = performance.now()
     app.sendKeys("Enter")
     await timeline.time("open-giant", () => app.pollPane("giant transcript",
-      pane => pane.includes("End of giant fixture transcript.") && !pane.includes("ctrl+e rename"), OPEN_TIMEOUT_MS, 50))
+      pane => pane.includes("End of giant fixture transcript.") && !pane.includes("Preview · "), OPEN_TIMEOUT_MS, 50))
     metrics["scroll.openGiantMs"] = performance.now() - openStarted
     await sleep(2000)
     terminal = observeTerminal(context.tmuxServer, context.sessionName)

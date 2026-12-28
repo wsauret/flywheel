@@ -2,8 +2,9 @@ import { errorDetail, errorMessage } from "../../infra/diagnostics/error-message
 import { errnoCode } from "../../infra/platform/files/system-error.js";
 import { Log } from "../../infra/diagnostics/log.js";
 import { ownerPidRelativePath, resolveOwnerPidPath } from "../../infra/platform/files/paths.js";
+import { stateDirLocation, type ProjectStateDir } from "../../infra/platform/files/project-state-directory.js";
 import { decodeHolderText, encodeHolderText, processHolders } from "../../infra/process/process-holder.js";
-import { readFileUnder, removeFileUnder, writeFileUnder } from "../../infra/platform/files/write-file-under.js";
+import { readFileUnder, removeFileUnder, writeFileUnder, type ContainedFileLocation } from "../../infra/platform/files/write-file-under.js";
 
 const log = Log.create({ service: "session-pid-lock" });
 
@@ -24,20 +25,31 @@ const warnedUnknown = new Set<string>();
  *  while that pid runs; the next write asks for the identity again.
  *
  *  Every operation on the record walks the session tree component by component
- *  below the project root and follows no link, so a replaced `sessions`,
+ *  from the data folder and follows no link, so a replaced `sessions`,
  *  session-id, or `owner.pid` entry cannot move this write, read, or removal out
- *  of the project. The absolute path is only ever a diagnostic. */
-export function writeOwnerPid(sessionId: string, projectRoot: string): void {
-  writeFileUnder(projectRoot, ownerPidRelativePath(sessionId), encodeHolderText(process.pid, processHolders.own()));
+ *  of the data folder. The absolute path is only ever a diagnostic. */
+export function writeOwnerPid(sessionId: string, stateDir: ProjectStateDir): void {
+  const { baseDir, relativePath } = ownerPidLocation(sessionId, stateDir);
+  writeFileUnder(baseDir, relativePath, encodeHolderText(process.pid, processHolders.own()));
 }
 
-export function removeOwnerPid(sessionId: string, projectRoot: string): void {
+export function removeOwnerPid(sessionId: string, stateDir: ProjectStateDir): void {
   try {
-    removeFileUnder(projectRoot, ownerPidRelativePath(sessionId));
+    const { baseDir, relativePath } = ownerPidLocation(sessionId, stateDir);
+    removeFileUnder(baseDir, relativePath);
   } catch (err) {
-    const pidPath = resolveOwnerPidPath(sessionId, projectRoot);
+    const pidPath = resolveOwnerPidPath(sessionId, stateDir);
     log.debug("owner pid lock removal skipped", { sessionId, pidPath, error: errorMessage(err), errorDetail: errorDetail(err) });
   }
+}
+
+function ownerPidLocation(sessionId: string, stateDir: ProjectStateDir): ContainedFileLocation {
+  return stateDirLocation(stateDir, ownerPidRelativePath(sessionId));
+}
+
+function readOwnerPid(sessionId: string, stateDir: ProjectStateDir): Buffer | undefined {
+  const { baseDir, relativePath } = ownerPidLocation(sessionId, stateDir);
+  return readFileUnder(baseDir, relativePath, { maxBytes: MAX_PID_BYTES });
 }
 
 /** Whether the process that owned a session is proven gone. It is the one
@@ -53,11 +65,11 @@ export function removeOwnerPid(sessionId: string, projectRoot: string): void {
  *  the next read asks again. Acting under a live owner would record its
  *  in-flight turn twice. A bare pid that an earlier build wrote is kept while
  *  that pid runs. */
-export function isSessionOwnerGone(sessionId: string, projectRoot: string): boolean {
-  const pidPath = resolveOwnerPidPath(sessionId, projectRoot);
+export function isSessionOwnerGone(sessionId: string, stateDir: ProjectStateDir): boolean {
+  const pidPath = resolveOwnerPidPath(sessionId, stateDir);
   let bytes: Buffer | undefined;
   try {
-    bytes = readFileUnder(projectRoot, ownerPidRelativePath(sessionId), { maxBytes: MAX_PID_BYTES });
+    bytes = readOwnerPid(sessionId, stateDir);
   } catch (err) {
     warnUnknownOnce({ sessionId, pidPath, code: errnoCode(err), reason: errorMessage(err) });
     return false;
@@ -76,9 +88,9 @@ export function isSessionOwnerGone(sessionId: string, projectRoot: string): bool
 
 /** A missing or unreadable lock proves no ownership, even when it permits
  *  passive history repair. */
-function ownerRecord(sessionId: string, projectRoot: string): string | undefined {
+function ownerRecord(sessionId: string, stateDir: ProjectStateDir): string | undefined {
   try {
-    return readFileUnder(projectRoot, ownerPidRelativePath(sessionId), { maxBytes: MAX_PID_BYTES })?.toString("utf-8");
+    return readOwnerPid(sessionId, stateDir)?.toString("utf-8");
   } catch {
     return undefined;
   }
@@ -87,8 +99,8 @@ function ownerRecord(sessionId: string, projectRoot: string): string | undefined
 /** Whether the live process `ownerPid` holds the session's owner record: the
  *  record names that pid and, when it names an identity, the identity of the
  *  process that runs at that pid now. A record that cannot be read is not its. */
-export function isSessionOwnedBy(sessionId: string, projectRoot: string, ownerPid: number): boolean {
-  const record = ownerRecord(sessionId, projectRoot);
+export function isSessionOwnedBy(sessionId: string, stateDir: ProjectStateDir, ownerPid: number): boolean {
+  const record = ownerRecord(sessionId, stateDir);
   const holder = record === undefined ? undefined : decodeHolderText(record);
   if (holder?.pid !== ownerPid) return false;
   return processHolders.state(holder).kind === "alive";

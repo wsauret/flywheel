@@ -4,6 +4,7 @@ import type { AttachedRuntimeClient } from "../../../../src/protocol/runtime/app
 import { startTUI, type TUIOptions } from "../../../../src/tui/shell/app.js"
 import { refusingLauncher } from "../../../helpers/launcher-fake.js"
 import { runtimeQuery } from "../../../helpers/runtime-dispatch.js"
+import { connectionAt } from "../../../helpers/directories.js"
 
 const refuse = (call: string) => (): never => { throw new Error(`failed renderer creation never calls ${call}`) }
 
@@ -25,15 +26,18 @@ test("releases the unattached native session and rejects startup when renderer c
   })
   const options: TUIOptions = {
     mode: "dark",
-    projectRoot: "/scratch/project",
-    stateRoot: "/scratch/project",
+    project: {
+      ...connectionAt("/scratch/project"),
+      id: "project-1",
+      attach: { kind: "local", lane: "installed", restart: async () => refuse("restart")(), confirmEnded: async () => refuse("confirmEnded")() },
+      appService: unreachedRuntime,
+      attachedIdentity: Promise.resolve(undefined),
+      release: refuse("release"),
+    },
     userDataRoot: "/scratch/account/.flywheel",
     accountHome: "/scratch/account",
     appVersion: "0.0.0",
-    attach: { kind: "local", lane: "installed", restart: async () => refuse("restart")(), confirmEnded: async () => refuse("confirmEnded")() },
-    appService: unreachedRuntime,
     launcher: refusingLauncher,
-    attachedIdentity: Promise.resolve(undefined),
   }
   try {
     await expect(startTUI(options)).rejects.toThrow("renderer attachment failed")

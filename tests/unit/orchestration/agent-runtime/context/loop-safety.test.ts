@@ -12,8 +12,9 @@ import { createAgentRunTally } from "../../../../../src/orchestration/agent-runt
 import { ContentFilteredError, OutputLengthExceededError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { normalizeProviderAttemptFailure } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { messageInput, type AgentLoopInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
-const loopIdentity = { userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", providerSessionKey: "loop-safety", promptCacheKey: "loop-safety", artifactScopeId: "loop-safety", retrievalSessionId: "loop-safety" };
+const loopIdentity = { userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), providerSessionKey: "loop-safety", promptCacheKey: "loop-safety", artifactScopeId: "loop-safety", retrievalSessionId: "loop-safety" };
 
 describe("agent loop safety limits", () => {
   test("a tool-free one-shot settles unsolicited calls without an exhausted-budget summary", async () => {

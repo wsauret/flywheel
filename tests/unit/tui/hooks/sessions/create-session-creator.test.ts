@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it } from "bun:test"
-import { batch, createComputed, createMemo, createRoot, createSignal } from "solid-js"
+import { createComputed, createMemo, createRoot, createSignal } from "solid-js"
 import { AccountAttachFailedError, type FrontendMutation, type MutationResult, type SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { RuntimeLaneLost } from "../../../../../src/protocol/client/runtime/connection-failures.js"
 import { createSessionCreator } from "../../../../../src/tui/hooks/sessions/create-session-creator.js"
 import { createDraftCache, UNBOUND_COMPOSER_DRAFT } from "../../../../../src/tui/components/composer/create-draft-cache.js"
-import { createTabState } from "../../../../../src/tui/hooks/create-tabs.js"
+import { createTabState, type TerminalTab } from "../../../../../src/tui/hooks/create-tabs.js"
 import { createTabCloser } from "../../../../../src/tui/hooks/create-tab-closer.js"
-import type { ForegroundTarget } from "../../../../../src/tui/hooks/state/shell-state.js"
+import { targetId } from "../../../../../src/tui/terminal/terminal-places.js"
 import { catalogRow } from "../../../../helpers/session-catalog.js"
+import { chat, frontMoves, onePlace, placed, PROJECT, terminalTabs } from "../../../../helpers/terminal-places.js"
 
 type ChatOpen = Extract<FrontendMutation, { readonly type: "chat.open" }>
 type CreationResult = MutationResult<ChatOpen>
@@ -15,11 +16,12 @@ type CreationResult = MutationResult<ChatOpen>
 const disposers: Array<() => void> = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose() })
 
-function harness(dispatch: (command: ChatOpen) => Promise<CreationResult>) {
+/** `elsewhere` are the tabs of other projects, which stand before the ones of this project. */
+function harness(dispatch: (command: ChatOpen) => Promise<CreationResult>, elsewhere: readonly TerminalTab[] = []) {
   return createRoot((dispose) => {
   disposers.push(dispose)
-  const [foregroundTarget, writeTarget] = createSignal<ForegroundTarget>()
-  const [foregroundRevision, writeRevision] = createSignal(0)
+  const { places, place } = onePlace()
+  const foregroundTarget = place.target
   const foregroundId = createMemo(() => { const target = foregroundTarget(); return target?.kind === "session" ? target.sessionId : undefined })
   const foreground = { get current() { return foregroundId() } }
   const draftCache = createDraftCache()
@@ -29,15 +31,13 @@ function harness(dispatch: (command: ChatOpen) => Promise<CreationResult>) {
   const retired: string[] = []
   const toasts: Array<{ message: string; variant: string }> = []
   const signals = {
-    foregroundId, foregroundRevision, foregroundTarget,
-    setForegroundTarget: (target: ForegroundTarget | undefined) => batch(() => {
-      writeTarget(target)
-      writeRevision((value) => value + 1)
-    }),
+    foregroundId, foregroundTarget,
+    setForegroundTarget: place.setTarget,
     setForegroundId: (id: string | undefined) => {
       settlementEvents.push(`foreground:${id ?? "none"}`)
       signals.setForegroundTarget(id === undefined ? undefined : { kind: "session", sessionId: id })
     },
+    catalogReady: () => true,
     sessionShortTitle: () => "",
     statusView: () => undefined,
     chatMark: () => undefined,
@@ -45,20 +45,23 @@ function harness(dispatch: (command: ChatOpen) => Promise<CreationResult>) {
     pendingDiscards: (): ReadonlySet<string> => new Set(),
   }
   const [rows, setRows] = createSignal<readonly SessionCatalogRow[]>([])
-  const tabState = createTabState({ signals, sessions: rows })
+  const tabState = createTabState({ signals, sessions: rows, place })
+  const front = frontMoves(places, { retire: async (left) => { retired.push(targetId(left.target)) } })
+  const tabs = () => [...elsewhere, ...terminalTabs(tabState.tabs())]
   const deps: Parameters<typeof createSessionCreator>[0] = {
     signals,
+    project: PROJECT,
+    front,
     appService: { dispatch },
     openSessionTab: (id) => { opened.push(id); tabState.openSessionTab(id) },
     openPendingTab: tabState.openPendingTab,
     removePendingTab: tabState.removePendingTab,
     hasPendingTab: tabState.hasPendingTab,
-    tabs: tabState.tabs,
+    tabs,
     draftCache,
     adoptDraft: draftCache.adopt,
     seedSessionCatalogRow: (row) => { seeded.push(row.id); setRows((currentRows) => [...currentRows.filter((value) => value.id !== row.id), row]) },
     startKnownEmptyTranscript: (id) => { settlementEvents.push(`empty:${id}`) },
-    retireTransientSession: (id: string) => { retired.push(id) },
     showToast: (toast) => { toasts.push(toast) },
   }
   const creator = createSessionCreator(deps)
@@ -67,7 +70,7 @@ function harness(dispatch: (command: ChatOpen) => Promise<CreationResult>) {
     const target = signals.foregroundTarget()
     frames.push({ id: foregroundId(), pending: tabState.tabs().filter((tab) => tab.kind === "pending" && tab.isForeground).length, key: target?.kind === "pending" ? target.key : undefined })
   })
-  return { ...creator, signals, foreground, opened, seeded, settlementEvents, retired, toasts, tabState, draftCache, frames, dispose, setRows }
+  return { ...creator, signals, places, tabs, foreground, opened, seeded, settlementEvents, retired, toasts, tabState, draftCache, frames, dispose, setRows }
   })
 }
 
@@ -118,6 +121,16 @@ describe("createSessionCreator", () => {
     expect(h.opened).toEqual(["source", "copy"])
     expect(h.foreground.current).toBe("copy")
     expect(h.retired).toEqual(["source"])
+  })
+
+  it("retires the chat of another project that was in front, also when both chats have the same id", async () => {
+    const h = harness(async () => ({ ok: true, sessionId: "same" }))
+    h.places.setFront(placed(chat("same"), "/scratch/other"))
+
+    expect(await h.startChat()).toEqual({ kind: "foregrounded", sessionId: "same" })
+
+    expect(h.places.front()).toEqual(placed(chat("same")))
+    expect(h.retired).toEqual(["same"])
   })
 
   it("settles a background pending tab without stealing newer navigation", async () => {
@@ -199,6 +212,22 @@ describe("createSessionCreator", () => {
     expect(h.toasts).toHaveLength(1)
   })
 
+  it("keeps a refused project in front, where its notice shows, when the chat before it is of another project", async () => {
+    const refused = new RuntimeLaneLost(new AccountAttachFailedError("the project is refused", { kind: "open-on-another-system", since: 1, running: false }))
+    const other = placed(chat("elsewhere"), "/scratch/other")
+    let failure: Error = refused
+    const h = harness(() => Promise.reject(failure), terminalTabs([{ kind: "session", id: "elsewhere", title: "Elsewhere", isForeground: false, isBusy: false }], "/scratch/other"))
+    h.places.setFront(other)
+    expect(await h.startChat()).toEqual({ kind: "failed" })
+    expect(h.places.front()).toEqual({ project: PROJECT, target: undefined })
+    expect(h.toasts).toEqual([])
+
+    failure = new Error("the chat could not start")
+    h.places.setFront(other)
+    await h.startChat()
+    expect(h.places.front()).toEqual(other)
+  })
+
   it("leaves a newer pending target intact when an older request fails", async () => {
     const first = Promise.withResolvers<CreationResult>()
     const second = Promise.withResolvers<CreationResult>()
@@ -250,13 +279,15 @@ describe("createSessionCreator", () => {
     h.signals.setForegroundId("chosen")
     h.draftCache.set(key, { text: "discard me", pastes: [], attachments: [] })
     const { closeTab } = createTabCloser({
-      tabs: h.tabState.tabs,
-      appService: { dispatch: async () => { throw new Error("pending close must not dispatch") } },
-      switchForeground: async () => {}, startChat: h.startChat,
-      closeSessionTab: h.tabState.closeSessionTab, removePendingTab: h.tabState.removePendingTab,
-      draftCache: h.draftCache, seedSessionCatalogRow: () => {}, showToast: () => { throw new Error("unexpected close toast") },
+      tabs: h.tabs, places: h.places,
+      bring: () => { throw new Error("the front must stay") }, startChat: async () => { throw new Error("no chat must start") },
+      owner: () => ({
+        appService: { dispatch: async () => { throw new Error("pending close must not dispatch") } },
+        view: () => ({ clearDraft: h.draftCache.clear, seedSessionCatalogRow: () => {} }),
+        showToast: () => { throw new Error("unexpected close toast") },
+      }),
     })
-    closeTab(key)
+    closeTab(placed({ kind: "pending", key }))
     expect(h.draftCache.hasDraft(key)).toBe(false)
     pending.resolve({ ok: true, sessionId: "closed", sessionCatalogRow: catalogRow("closed", "Closed") })
     expect(await creation).toEqual({ kind: "stale", sessionId: "closed" })

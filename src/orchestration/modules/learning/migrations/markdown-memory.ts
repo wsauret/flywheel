@@ -14,8 +14,8 @@ const log = Log.create({ service: "memory-store" })
 /** Converts both memory stores of one project. A file that cannot be converted keeps its bytes and gives one warning; it
  *  never stops the start.
  *  Compatibility: last written by v0.1.7. */
-export function convertMarkdownMemory({ projectRoot, accountHome }: Pick<ProjectDirectories, "projectRoot" | "accountHome">): void {
-  const config = createMemoryStoreConfig(projectRoot, accountHome)
+export function convertMarkdownMemory({ stateDir, accountHome }: Pick<ProjectDirectories, "stateDir" | "accountHome">): void {
+  const config = createMemoryStoreConfig(stateDir, accountHome)
   for (const reach of LEARNING_REACHES) {
     try {
       convertMarkdownStore(config, reach)

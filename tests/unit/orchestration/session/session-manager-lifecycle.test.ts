@@ -12,8 +12,9 @@ import { readStoredSession } from "./_session-metadata-test-helpers";
 import { removeOwnerPid } from "../../../../src/orchestration/session/pid-lock";
 import { createConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer";
 import { recoverProject } from "../../../helpers/project-recovery.js";
-import { testDirectories } from "../../../helpers/directories.js";
+import { testDirectories, projectFolders } from "../../../helpers/directories.js";
 import { cleanupTmpRoot, finalizeTestSessionDeletion, makeDeps, makeDepsWithStore, makeTmpDir, publishTestWorkflow, startTestWorkflowMember } from "./_session-manager-fixtures";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 
 afterEach(() => {
   cleanupTmpRoot();
@@ -22,7 +23,7 @@ afterEach(() => {
 // Counts persisted lifecycle facts so a TOCTOU race (two transitions both
 // validating against the same stale snapshot) surfaces as a duplicate append.
 function readLifecycleChangeCount(id: string, baseDir: string): number {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir));
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)));
   try {
     return store.read({ aggregateId: `session:${id}`, types: ["session.lifecycle.changed"] }).length;
   } finally {
@@ -36,7 +37,7 @@ async function commitUserTurn(baseDir: string, store: LocalSqliteEventStore, ses
   const writer = createConversationTreeWriterController({
     conversationId: session.conversationId,
     sessionId,
-    projectRoot: baseDir,
+    ...projectFolders(baseDir),
     store: asAsyncEventReadSurface(store),
     projectionReader: asAsyncEventReadSurface(store),
     writer: asAsyncEventWriter(store),
@@ -130,7 +131,7 @@ describe("SessionManager.updateLifecycleState()", () => {
     // claim the ephemeral probe, or reconcile reads treat the session as
     // ownerless and adopt an in-flight turn's provisionals.
     const id = await mgr.createChat({ name: "Test" });
-    removeOwnerPid(id, baseDir);
+    removeOwnerPid(id, projectStateDir(baseDir));
 
     await mgr.updateLifecycleState(id, "active");
 
@@ -164,7 +165,7 @@ describe("lifecycle repair on project open", () => {
 
     const id = await mgr.createChat({ name: "Chat Session" });
     await commitUserTurn(baseDir, store, id);
-    removeOwnerPid(id, baseDir); // simulate crashed process
+    removeOwnerPid(id, projectStateDir(baseDir)); // simulate crashed process
 
     const before = await readStoredSession(id, baseDir);
     expect(before!.lifecycleState).toBe("active");
@@ -172,7 +173,7 @@ describe("lifecycle repair on project open", () => {
     const workflowId = await publishTestWorkflow(mgr, { workflowDefinitionId: "plans/work.md", name: "Work" });
     const workId = await startTestWorkflowMember(mgr, store, workflowId);
     await mgr.updateLifecycleState(workId, "active");
-    removeOwnerPid(workId, baseDir);
+    removeOwnerPid(workId, projectStateDir(baseDir));
     const records: DebugLogRecordInput[] = [];
     await Log.init({ forward: (record) => { records.push(record); } });
     let recovered: Awaited<ReturnType<typeof recoverProject>>;
@@ -205,7 +206,7 @@ describe("lifecycle repair on project open", () => {
     const validId = await mgr.createChat({ name: "New session" });
     expect((await readStoredSession(validId, baseDir))!.lifecycleState).toBe("active");
 
-    removeOwnerPid(validId, baseDir); // simulate crashed process
+    removeOwnerPid(validId, projectStateDir(baseDir)); // simulate crashed process
 
     expect(await recover()).toEqual({ sessionIds: [validId], degraded: [] });
     expect((await readStoredSession(validId, baseDir))!.lifecycleState).toBe("inactive");

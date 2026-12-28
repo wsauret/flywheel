@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite"
 import { resolveEventStoreDbFile } from "../../../../infra/platform/files/paths.js"
+import type { ProjectFolders } from "../../../../infra/platform/files/directory-authorities.js"
 import { checkoutKind } from "../../../../infra/environment/flywheel-checkout.js"
 import { CorruptEventRowError, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { factTypesOutlivingSession } from "../../../../infra/substrate/store/fact-retention-registry.js"
@@ -105,9 +106,9 @@ export function erasableSessions(db: Database) {
  *  never the history of living sessions. A checkout of Flywheel's own source
  *  keeps its deleted chats (PI-INTERACTION-229), and so does a project whose
  *  package file does not read, because it can be one. */
-export function planDeletedSessionErase(projectRoot: string): readonly string[] {
+export function planDeletedSessionErase({ projectRoot, stateDir }: ProjectFolders): readonly string[] {
   if (checkoutKind(projectRoot) !== "other") return []
-  const db = openMaintenanceDb(resolveEventStoreDbFile(projectRoot), { readonly: true })
+  const db = openMaintenanceDb(resolveEventStoreDbFile(stateDir), { readonly: true })
   if (!db) return []
   try {
     if (!tableExists(db, "event")) return []
@@ -209,12 +210,12 @@ export interface DeletedSessionEraseResult {
  *  other work between two steps. An aborted run stops before its next step,
  *  and a later run plans what is left from the store. */
 export async function eraseDeletedSessions(
-  projectRoot: string,
+  project: ProjectFolders,
   eraseStep: (sessionIds: readonly string[]) => number | Promise<number>,
   signal?: AbortSignal,
 ): Promise<DeletedSessionEraseResult> {
   signal?.throwIfAborted()
-  const planned = planDeletedSessionErase(projectRoot)
+  const planned = planDeletedSessionErase(project)
   let rowsErased = 0
   for (let offset = 0; offset < planned.length; offset += ERASE_STEP_SESSIONS) {
     const sessionIds = planned.slice(offset, offset + ERASE_STEP_SESSIONS)

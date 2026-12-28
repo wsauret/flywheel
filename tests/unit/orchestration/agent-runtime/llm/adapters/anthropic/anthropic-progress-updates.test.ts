@@ -64,7 +64,7 @@ test("progress streams as presentation, tools run once, and the next request rep
   await runAgentLoop({
     client: asModelClient(adapter), tools: await fixedRequestToolSurface(new RequestToolMap([["probe", probe]])),
     systemPrompt: () => stableSystemPrompt("test"), instruction: "Verify the fix", reasoningEffort: async () => "medium",
-    executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(), providerSessionKey: "progress-test", promptCacheKey: "progress-test",
+    executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()), providerSessionKey: "progress-test", promptCacheKey: "progress-test",
     artifactScopeId: "progress-test", retrievalSessionId: "progress-test",
     persistence: { history: { append: (message) => { history.push(message); } } },
     seed: { kind: "fresh" }, onEvent: (event) => { if (event.kind === "thinking_delta" || event.kind === "thinking_complete") events.push(event); },
@@ -89,3 +89,4 @@ test("progress streams as presentation, tools run once, and the next request rep
   expect(history.at(-1)).toMatchObject({ kind: "assistant", content: [{ type: "text", text: "Verified." }] });
 });
 import { stableSystemPrompt } from "../../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import { projectFolders } from "../../../../../../helpers/directories.js";

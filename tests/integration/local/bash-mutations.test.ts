@@ -8,7 +8,7 @@ import { createForegroundBashHoldController } from "../../../src/orchestration/s
 import { createBashDefinition } from "../../../src/orchestration/agent-runtime/tools/bash/bash.js"
 import { createShellRuntime } from "../../../src/orchestration/agent-runtime/background-execution/shell-runtime.js"
 import { loadBashParser } from "../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js"
-import { temporaryDirectories } from "../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../helpers/directories.js"
 import { hostGuard, powerShellWrite, repositoryHarness, type GitState } from "./_bash-mutation-repository.js"
 import { dispatchedToolContext } from "../../helpers/dispatched-tool-context.js"
 
@@ -293,7 +293,7 @@ test("a project below the Git top level sees only its own changes in Git, and th
     const result = await createBashDefinition({ shell: shell.client, foregroundBashHold: createForegroundBashHoldController(() => {}) }).execute({ mutates: true, command: process.platform === "win32"
       ? `${powerShellWrite("a.txt", "two\n")}; git status --porcelain`
       : "printf 'two\\n' > a.txt && git status --porcelain" }, dispatchedToolContext({
-      executionCwd: root, userDataRoot: `${root}/.test-account`, projectRoot: root, scratchDir: join(root, ".flywheel", "scratch"),
+      executionCwd: root, userDataRoot: `${root}/.test-account`, ...projectFolders(root), scratchDir: join(root, ".flywheel", "scratch"),
       availableTools: new Set(["bash", "edit", "write"]), spawnOwned: generation.spawnOwned, artifactScopeId: "bash-mutation", retrievalSessionId: "bash-mutation", sessionId: "bash-mutation", toolUseId: "bash-mutations-1",
     })).finally(() => shell.close())
     const content = String(result.content)

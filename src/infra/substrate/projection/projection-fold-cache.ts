@@ -74,8 +74,8 @@ export interface FoldCacheSlot {
   proves(fold: CachedFold, evidence: FoldEvidence): boolean
   /** Decodes the stored state in bounded units, with a `yield` between two of
    *  them, and returns it, or undefined after it discards an entry that does
-   *  not decode. Only a state whose entry `proves` accepted may be used. */
-  restore<S extends object>(fold: CachedFold): Generator<void, S | undefined>
+   *  not decode or fails the owner's additional proof. Only a state whose entry `proves` accepted may be used. */
+  restore<S extends object>(fold: CachedFold, acceptsState?: (state: S) => boolean): Generator<void, S | undefined>
   /** Counts a fold of `facts` facts that spent `foldMs` reducing them. Once
    *  the folds since the last save are worth saving, it runs `save` after
    *  the slot has folded nothing for the quiet period. Closing the cache
@@ -317,7 +317,7 @@ export function openProjectionFoldCache(path: string, codeIdentity: string | nul
         discard(fold.readPosition)
         return false
       },
-      *restore<S extends object>(fold: CachedFold): Generator<void, S | undefined> {
+      *restore<S extends object>(fold: CachedFold, acceptsState?: (state: S) => boolean): Generator<void, S | undefined> {
         const units = decodeFoldState(fold.bytes)
         // Other work can run between two units, so only the units count.
         let decodeMs = 0
@@ -327,12 +327,18 @@ export function openProjectionFoldCache(path: string, codeIdentity: string | nul
             const unit = units.next()
             decodeMs += performance.now() - start
             if (unit.done) {
-              log.debug("projection fold restored", { key, role, bytes: fold.bytes.byteLength, decodeMs: Math.round(decodeMs * 10) / 10, readPosition: fold.readPosition })
               // SAFETY: the role and key name one projection, whose own state
               // this entry encoded, and the code identity or the owner's format
               // version names how it was computed.
               // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: decoded bytes of a state this slot's projection saved
-              return unit.value as S
+              const state = unit.value as S
+              if (acceptsState && !acceptsState(state)) {
+                decide({ decision: "stale", role, key, reason: "state proof" })
+                discard(fold.readPosition)
+                return undefined
+              }
+              log.debug("projection fold restored", { key, role, bytes: fold.bytes.byteLength, decodeMs: Math.round(decodeMs * 10) / 10, readPosition: fold.readPosition })
+              return state
             }
             yield
           }

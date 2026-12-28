@@ -5,7 +5,7 @@ import { createRuntimeEventStore } from "../../../../../../src/infra/substrate/s
 import { contentEvidence } from "../../../../../../src/infra/substrate/runtime-facts/content-evidence.js"
 import { buildDurableSubagentCreated, buildSubagentCompleted, buildSubagentPrompted } from "../../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { createSessionManager } from "../../../../../../src/orchestration/session/manager.js"
-import { testDirectories } from "../../../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../../../helpers/directories.js"
 import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
 import { createSessionFactWriter, prepareSessionFactAppend } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
@@ -15,13 +15,14 @@ import { createProjectStateService } from "../../../../../../src/orchestration/a
 import { createProjectStateSessionsService } from "../../../../../../src/orchestration/app-service/project-state/project-state-sessions.js"
 import type { SessionRecoveryGate } from "../../../../../../src/orchestration/app-service/project-state/worker/session-recovery-gate.js"
 import { cleanup } from "./_project-state-recovery-fixture.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 /** A project over the lane-owned runtime store, as the state Worker opens it. */
 export function laneFixture() {
   const projectRoot = mkdtempSync(join(tmpdir(), "project-recovery-gate-"))
-  const store = createRuntimeEventStore(resolveEventStoreDbFile(projectRoot))
+  const store = createRuntimeEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   const reader = asAsyncEventReadSurface(store)
-  const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store, writer: store })
+  const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store, writer: store })
   cleanup.push(async () => {
     try { await store.close() } finally { rmSync(projectRoot, { recursive: true, force: true }) }
   })
@@ -44,7 +45,7 @@ export async function cutChat(fixtureState: ReturnType<typeof laneFixture>, name
     facts.dispose()
     tree.dispose()
   }
-  removeOwnerPid(sessionId, directories.projectRoot)
+  removeOwnerPid(sessionId, directories.stateDir)
   return { sessionId, conversationId: session.conversationId }
 }
 
@@ -90,7 +91,7 @@ export async function launchSubagent(fixtureState: ReturnType<typeof laneFixture
     await childFacts.record(buildSubagentCompleted({ childRunId, status: "completed", isError: false, content, durationMs: 1 }))
     childFacts.dispose()
   }
-  removeOwnerPid(parent.sessionId, directories.projectRoot)
+  removeOwnerPid(parent.sessionId, directories.stateDir)
   return { sessionId: childSessionId, conversationId, toolUseId }
 }
 

@@ -13,6 +13,7 @@ import { createSessionManager } from "../../../../src/orchestration/session/mana
 import { sessionHistoryMigrations } from "../../../../src/orchestration/workspace-state/migrations/session-history.js";
 import { temporaryDirectories, testDirectories } from "../../../helpers/directories.js";
 import { cleanupTmpRoot, makeDepsWithStore, makeTmpDir, publishTestWorkflow } from "../session/_session-manager-fixtures.js";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 
 const temporaryDirectory = temporaryDirectories();
 afterEach(cleanupTmpRoot);
@@ -119,7 +120,7 @@ it("converts the speed of every stored session and workflow role once, and leave
     ...run, roleAssignments: { ...run.roleAssignments, overrides: { "workflow-agent": released } },
   }))).toBe(true);
   store.close();
-  const dbFile = resolveEventStoreDbFile(root);
+  const dbFile = resolveEventStoreDbFile(projectStateDir(root));
   const db = new Database(dbFile);
   const rewritten = db.run(`update event set payload = replace(payload, '"text_verbosity":"low"', '"speed":"fast"') where payload like '%"text_verbosity":"low"%'`);
   expect(rewritten.changes).toBe(5);

@@ -18,6 +18,11 @@ type ContrastPair = {
 }
 
 const UI_SURFACES = ["background", "backgroundRaised", "backgroundPanel", "backgroundElement", "backgroundMenu"] as const
+const DRAWER_SURFACES = ["backgroundDrawer", "backgroundDrawerSelected"] as const
+const INTERFACE_TEXT = [
+  "text", "textBright", "textMuted", "textSubtle", "selectedListItemText",
+  "primary", "primaryBright", "secondary", "accent", "error", "warning", "success", "info",
+] as const
 const DIFF_SURFACES = ["diffAddedBg", "diffRemovedBg", "diffContextBg", "diffAddedLineNumberBg", "diffRemovedLineNumberBg"] as const
 const LABELS = [
   "primary", "primaryBright", "secondary", "sessionMessage", "accent", "error", "warning", "success", "info",
@@ -30,6 +35,7 @@ const LABELS = [
 const RENDERED_PAIRS: ContrastPair[] = [
   ...(["text", "textBright", "markdownText", "markdownCodeBlock", "diffLineNumber"] as const).flatMap(foreground =>
     [...UI_SURFACES, ...DIFF_SURFACES].map(background => ({ foreground, background, minimum: 4.5 }))),
+  ...INTERFACE_TEXT.flatMap(foreground => DRAWER_SURFACES.map(background => ({ foreground, background, minimum: 4.5 }))),
   ...LABELS.flatMap(foreground => UI_SURFACES.map(background => ({ foreground, background, minimum: 4.5 }))),
   { foreground: "diffAdded", background: "diffAddedBg", minimum: 4.5 },
   { foreground: "diffRemoved", background: "diffRemovedBg", minimum: 4.5 },
@@ -71,7 +77,9 @@ describe("built-in theme contrast", () => {
               expect(Math.min(gap, 360 - gap), `${themeName}/${mode}/${view}/${role} hue`).toBeLessThan(5)
             }
           }
-          expect(highlightStep(theme), `${themeName}/${mode}/${view} highlight fill step`).toBeGreaterThanOrEqual(0.03)
+          expect(lightnessStep(theme, "background", "backgroundElement"), `${themeName}/${mode}/${view} highlight fill step`).toBeGreaterThanOrEqual(0.03)
+          expect(lightnessStep(theme, "background", "backgroundDrawer"), `${themeName}/${mode}/${view} chat to list`).toBeGreaterThanOrEqual(0.037)
+          expect(lightnessStep(theme, "backgroundDrawer", "backgroundDrawerSelected"), `${themeName}/${mode}/${view} list to selected row`).toBeGreaterThanOrEqual(0.03)
           for (const surface of UI_SURFACES) {
             for (const role of ["text", "markdownText", "markdownCodeBlock", "selectedListItemText"] as const) {
               expect(contrastRatio(theme[role], theme[surface]), `${themeName}/${mode}/${view}/${role} preferred hierarchy`)
@@ -107,9 +115,10 @@ const rgb = (hex: string): RgbColor => {
 function channels(color: RGBA): RgbColor {
   return { r: color.r * 255, g: color.g * 255, b: color.b * 255 }
 }
-/** How far hover and landing highlights, which paint the element fill, stand from the ground. */
-function highlightStep(theme: TuiTheme): number {
-  return Math.abs(rgbToOklch(channels(theme.backgroundElement)).l - rgbToOklch(channels(theme.background)).l)
+type Fill = "background" | "backgroundElement" | (typeof DRAWER_SURFACES)[number]
+/** How far one fill stands from another. Hover and landing highlights paint the element fill. */
+function lightnessStep(theme: TuiTheme, from: Fill, to: Fill): number {
+  return Math.abs(rgbToOklch(channels(theme[to])).l - rgbToOklch(channels(theme[from])).l)
 }
 const FRAPPE = [
   "#51576d", "#e78284", "#a6d189", "#e5c890", "#8caaee", "#f4b8e4", "#81c8be", "#b5bfe2",
@@ -141,6 +150,7 @@ describe("system theme contrast", () => {
     ["pastel", "#303446", "#c6d0f5", FRAPPE],
     ["background only", "#282c35", undefined, undefined],
     ["mid-gray", "#777777", "#ffffff", FRAPPE],
+    ["black", "#000000", "#ffffff", FRAPPE],
     ["Solarized dark", "#002b36", "#839496", SOLARIZED],
     ["Solarized light", "#fdf6e3", "#657b83", SOLARIZED],
     ["unreadable report", "#1e1e1e", "#7a7a7a", FRAPPE],
@@ -158,7 +168,9 @@ describe("system theme contrast", () => {
       }
       expect(contrastRatio(theme.selectionForeground, theme.selectionBackground)).toBeGreaterThanOrEqual(4.5)
       expect(contrastRatio(theme.background, theme.primary)).toBeGreaterThanOrEqual(4.5)
-      expect(highlightStep(theme), "highlight fill step").toBeGreaterThanOrEqual(0.03)
+      expect(lightnessStep(theme, "background", "backgroundElement"), "highlight fill step").toBeGreaterThanOrEqual(0.03)
+      expect(lightnessStep(theme, "background", "backgroundDrawer"), "chat to list").toBeGreaterThanOrEqual(0.037)
+      expect(lightnessStep(theme, "backgroundDrawer", "backgroundDrawerSelected"), "list to selected row").toBeGreaterThanOrEqual(0.03)
       for (const view of [theme, subduedTheme(theme)]) {
         for (const pair of RENDERED_PAIRS) {
           const foregroundColor = view[pair.foreground]

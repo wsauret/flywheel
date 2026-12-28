@@ -97,10 +97,12 @@ describe("the installed lane", () => {
     // another process.
     fallback.executorReady();
     fallback.failedToOpen();
-    installedFallback().executorReady();
+    const refused = installedFallback();
+    refused.executorReady();
     await Bun.sleep(5);
     expect(requests).toHaveLength(1);
     expect(provedBuild(userDataRoot)).toEqual(PROVED);
+    expect(await refused.proven()).toBe(false);
   });
 
   test("a project that another system may have open says nothing about the build, so it never counts toward the return", async () => {
@@ -118,16 +120,34 @@ describe("the installed lane", () => {
 
   test("a ready executor proves the build once, says so once, and no failed open after it counts", async () => {
     const fallback = installedFallback();
+    expect(await fallback.proven()).toBe(false);
     fallback.failedToOpen();
     fallback.executorReady();
     fallback.executorReady();
     await eventually(() => provedBuild(userDataRoot)?.buildId === FAILED.buildId);
+    expect(await fallback.proven()).toBe(true);
     failOpens(fallback, 5);
     await Bun.sleep(5);
 
     expect(info.mock.calls).toEqual([["the build proved itself on this machine: one of its project executors reported ready", { lane: "installed", build: FAILED.buildId }]]);
     expect(requests).toEqual([]);
     expect(currentBuild()).toBe(`versions/${FAILED.version}/${FAILED.buildId}`);
+  });
+
+  test("a ready executor whose proof cannot be written leaves the build unproved, and still no failed open after it counts", async () => {
+    // A directory in the place of the record refuses the write on every system.
+    rmSync(accountServeStartRecordPath(userDataRoot));
+    mkdirSync(accountServeStartRecordPath(userDataRoot));
+    const fallback = installedFallback();
+    fallback.executorReady();
+    await Bun.sleep(5);
+    expect(await fallback.proven()).toBe(false);
+    rmSync(accountServeStartRecordPath(userDataRoot), { recursive: true });
+    recordBuildProved(userDataRoot, PROVED);
+    failOpens(fallback, 5);
+    await Bun.sleep(5);
+    expect(requests).toEqual([]);
+    expect(info.mock.calls).toEqual([]);
   });
 
   test("a build with no proved build to return to stays, says why once, and a ready executor still proves it", async () => {

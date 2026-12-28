@@ -6,7 +6,8 @@ import type { ModuleConfigSettingControl, ModuleProtocolRow, ModuleProviderSetti
  *
  *  1. Complete “I want to change ___”. Use the direct effect, never the owner, scope, or widget.
  *     Declare one topic here, on the module's settings contribution, or on its destination link.
- *     Only a device permission belongs to a particular host. Never add a client list or a second home.
+ *     Only a device permission, or a screen that one host alone has, belongs to a particular host. Such a row names its
+ *     `host`, and no other client shows it. Never add a client list or a second home.
  *  2. The most specific effect wins, not the first heading in display order:
  *     - Appearance & notifications: presentation and delivery. Show build changes the welcome card, not the installed build.
  *     - Sessions & storage: sessions, side questions, context compaction, retention, and disk. Recall changes agent behavior instead.
@@ -67,7 +68,7 @@ const EXAMPLES = {
  *  Only account-wide controls and destinations without a narrower target are unmarked. */
 export type SettingScope = "account" | "project" | "profile" | "chat"
 
-/** The client host whose own behavior a row describes. */
+/** The client host whose own behavior a row describes, or that alone has the screen that a row opens. */
 export type SettingHost = "terminal" | "browser"
 
 /** The common placement of a protocol or host destination. Its owner supplies the live value and action. */
@@ -87,6 +88,8 @@ type CatalogRowDeclaration = {
   readonly keywords?: string
   readonly tokens?: readonly string[]
   readonly scope: SettingScope
+  /** The only host that shows the row. Absent for a row of every host. */
+  readonly host?: SettingHost
   /** The persisted setting the row presents, by its definition id. */
   readonly setting?: string
   /** Catalog id of the control that starts this family. */
@@ -97,6 +100,8 @@ type CatalogRowDeclaration = {
 )
 
 export const COMPATIBLE_RENDERING_MODES = ["auto", "on", "off"] as const
+export const SESSION_LIST_PREVIEWS = [5, 10] as const
+export const SESSION_LIST_SIDES = ["right", "left"] as const
 
 const ROWS = {
   "auth-profile": { topic: "Accounts & models", shortcutRank: 10, tokens: ["profile"], keywords: "switch profiles chats", label: KERNEL_COMMAND_NAMES.profile, description: "Switch the profile for this session, new sessions or both.", control: "choice", scope: "chat" },
@@ -115,11 +120,15 @@ const ROWS = {
   "write-syntax-theme": { topic: "Appearance & notifications", shortcutRank: 80, keywords: "highlighting files that agents write", label: "Write syntax theme", description: "Code colors in the Write preview.", control: "choice", scope: "account", setting: "writeSyntaxTheme" },
   "diff-colors": { topic: "Appearance & notifications", shortcutRank: 90, keywords: "diff colours", label: "Diff colors", description: "Use the colors of the theme, or standard green and red.", control: "choice", scope: "account", setting: "diffColors" },
   "compatible-rendering": { topic: "Appearance & notifications", shortcutRank: 95, label: "Compatible rendering", description: "Connect broken borders in Terminal.app. For the terminal only.", control: "choice", scope: "account", setting: "compatibleRendering" },
+  "session-list-preview": { topic: "Appearance & notifications", shortcutRank: 98, keywords: "drawer sidebar size recent", label: "Session list preview", description: "Show 5 or 10 sessions per project, always including all active ones.", control: "choice", scope: "account", setting: "sessionListPreview" },
+  "session-list-side": { topic: "Appearance & notifications", shortcutRank: 96, keywords: "drawer sidebar position", label: "Session list side", description: "Open the terminal's session list at the right or the left.", control: "choice", scope: "account", setting: "sessionListSide" },
+  "reduce-motion": { topic: "Appearance & notifications", shortcutRank: 97, keywords: "animation slide", label: "Reduce motion", description: "Show the terminal's session list at once, without its slide.", control: "switch", scope: "account", setting: "reduceMotion" },
   font: { topic: "Appearance & notifications", tokens: ["font"], label: KERNEL_COMMAND_NAMES.font, description: "Install the Monaspace Argon font for the terminal.", control: "action", scope: "account" },
   "auto-install": { topic: "Status & updates", shortcutRank: 100, keywords: "upgrade", label: "Automatic updates", description: "Install new Flywheel releases automatically.", control: "switch", scope: "account", setting: "autoInstall" },
   "proactive-compaction-threshold": { topic: "Sessions & storage", shortcutRank: 110, keywords: "compaction threshold", label: "Auto compact at", description: "Compact a session at this many tokens. 0 turns it off.", control: "number", scope: "account", setting: "proactiveCompactionThreshold" },
   "idle-compaction": { topic: "Sessions & storage", shortcutRank: 120, keywords: "cleanup chats", label: "Idle compaction", description: "Compact a large idle session before its cache expires.", control: "switch", scope: "account", setting: "idleCompaction" },
   "auto-delete-session-days": { setting: "autoDeleteSessionDays", topic: "Sessions & storage", shortcutRank: 130, keywords: "retention cleanup old chats", label: "Auto-delete unused sessions", description: "Permanently delete a session after this many unused days. 0 turns it off.", control: "number", scope: "project" },
+  "project-data": { setting: "projectData", topic: "Sessions & storage", shortcutRank: 135, keywords: "folder location directory move central chats", label: "Project data", description: "Where each project's sessions and memory are. A move cannot be undone.", control: "choice", scope: "account" },
   "capability-preset": { topic: "Presets & reset", shortcutRank: 140, label: "Capabilities preset", description: "Full turns on the default features. Minimal turns all of them off.", control: "choice", scope: "account" },
   "workflow-mode": { topic: "Agents & workflows", shortcutRank: 150, label: "Workflow mode", description: "Let agents start workflows, ask first, or work without workflows.", control: "choice", scope: "account" },
   "disabled-prompt-sections": { topic: "Agents & workflows", keywords: `prompt sections ${PROMPT_SECTION_SWITCHES.map(({ name }) => name).join(" ")}`, label: "Built-in instructions", description: "Turn off parts of the instructions that Flywheel gives its agents.", control: "screen", scope: "account", setting: "disabledPromptSections" },
@@ -127,6 +136,7 @@ const ROWS = {
   "shell-write-guard": { topic: "Tools & permissions", shortcutRank: 170, keywords: "shell permissions", optionFor: "module-switch:bash", label: "Restrict Bash writes", description: "Block known writes outside the project, worktrees, and .flywheel folders.", control: "switch", scope: "account", setting: "shellWriteGuard" },
   "web-search-provider": { topic: "Tools & permissions", shortcutRank: 200, keywords: "backend", optionFor: "module-switch:web", label: "Web search provider", description: "The web search that Flywheel tries first.", control: "choice", scope: "account", setting: "webSearchProvider" },
   sessions: { topic: "Sessions & storage", keywords: "history reopen chats", label: KERNEL_COMMAND_NAMES.sessions, description: "Browse, resume, and delete sessions.", control: "screen", scope: "account" },
+  projects: { host: "terminal", topic: "Sessions & storage", tokens: ["projects"], keywords: "folder directory size", label: KERNEL_COMMAND_NAMES.projects, description: "See each project's folder and data, and move or delete it.", control: "screen", scope: "account" },
   "reset-defaults": { topic: "Presets & reset", keywords: "restore", label: "Reset to defaults", description: "Set shared settings back to their defaults.", control: "action", scope: "account" },
 } as const satisfies { readonly [id: string]: CatalogRowDeclaration }
 
@@ -135,6 +145,11 @@ export type SettingRowId = keyof Rows
 
 /** One row of the catalog, with its id. */
 export type SettingCatalogRow<Id extends SettingRowId = SettingRowId> = { readonly [K in Id]: Rows[K] & { readonly kind: "row"; readonly id: K } }[Id]
+
+/** The rows that `Host` shows. */
+type SettingRowIdOn<Host extends SettingHost> = { readonly [K in SettingRowId]: Rows[K] extends { readonly host: Exclude<SettingHost, Host> } ? never : K }[SettingRowId]
+
+const isOn = <Host extends SettingHost>(host: Host) => (row: SettingCatalogRow): row is SettingCatalogRow<SettingRowIdOn<Host>> => !("host" in row) || row.host === host
 
 /** The catalog row of `id`. */
 export function settingCatalogRow<Id extends SettingRowId>(id: Id): SettingCatalogRow<Id> {
@@ -163,17 +178,17 @@ export interface QuickAccessSurface {
   readonly scope: SettingScope
 }
 
-/** Every client implements every fixed setting. Only module device permissions depend on the host. */
-export type SettingRenderers<R> = {
-  readonly [K in SettingRowId]: (entry: SettingCatalogRow<K>) => readonly R[]
+/** Every client implements every fixed setting that its host shows. */
+export type SettingRenderers<R, Host extends SettingHost> = {
+  readonly [K in SettingRowIdOn<Host>]: (entry: SettingCatalogRow<K>) => readonly R[]
 }
 
 /** Render fixed entries through a complete renderer table, in catalog order. */
-export function renderSettingEntries<R>(entries: readonly SettingCatalogRow[], renderers: SettingRenderers<R>): readonly R[] {
+export function renderSettingEntries<R, Host extends SettingHost>(entries: readonly SettingCatalogRow<SettingRowIdOn<Host>>[], renderers: SettingRenderers<R, Host>): readonly R[] {
   return entries.flatMap((entry) => {
     // SAFETY: the mapped table pairs each id with its own entry; indexing erases the correlation.
     // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: lookup in a mapped renderer table
-    const render = renderers[entry.id] as (entry: SettingCatalogRow) => readonly R[]
+    const render = renderers[entry.id] as (entry: SettingCatalogRow<SettingRowIdOn<Host>>) => readonly R[]
     return render(entry)
   })
 }
@@ -198,7 +213,7 @@ type ModuleEntry = SettingLink & { readonly module: ModuleProtocolRow; readonly 
 )
 
 type LinkEntry<Link extends SettingLink> = SettingLink & { readonly kind: "link"; readonly scope: "account"; readonly link: Link }
-export type SettingCatalogEntry<Link extends SettingLink = SettingLink> = SettingCatalogRow | ModuleEntry | LinkEntry<Link>
+export type SettingCatalogEntry<Host extends SettingHost = SettingHost, Link extends SettingLink = SettingLink> = SettingCatalogRow<SettingRowIdOn<Host>> | ModuleEntry | LinkEntry<Link>
 
 /** Each switch remains reachable when off. Its options exist only while effective, each at its own topic and scope. */
 function moduleEntries(host: SettingHost, modules: readonly ModuleProtocolRow[]): ModuleEntry[] {
@@ -261,7 +276,7 @@ export const SETTING_SECTIONS = SETTING_TOPICS.map((title) => ({
 
 /** Lay out all available rows in task order. Supply protocol and host destinations together in `links`.
  *  Key sections by title and entries by id. A profile editor also keys its draft by the active profile. */
-export function settingSections<Link extends SettingLink = SettingLink>(host: SettingHost, modules: readonly ModuleProtocolRow[], links: readonly Link[] = []) {
+export function settingSections<Host extends SettingHost, Link extends SettingLink = SettingLink>(host: Host, modules: readonly ModuleProtocolRow[], links: readonly Link[] = []) {
   const dynamic: (ModuleEntry | LinkEntry<Link>)[] = moduleEntries(host, modules)
   for (const link of links) {
     const description = link.description ?? link.hint
@@ -274,7 +289,7 @@ export function settingSections<Link extends SettingLink = SettingLink>(host: Se
   return SETTING_SECTIONS.map(({ title, description, entries }) => ({
     title,
     description,
-    entries: displayOrder([...entries, ...dynamic.filter((entry) => entry.topic === title)]),
+    entries: displayOrder([...entries.filter(isOn(host)), ...dynamic.filter((entry) => entry.topic === title)]),
   }))
 }
 

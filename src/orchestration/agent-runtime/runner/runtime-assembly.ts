@@ -138,6 +138,7 @@ export async function assembleRuntimeForTurn(input: AssembleInput): Promise<Agen
     instruction: input.instruction,
     ...(runtimeSurfaces.streamingEditValidation ? { streamingEditValidation: executionEnvironmentOf(runtimeSurfaces).streamingEditValidation(runtimeSurfaces.streamingEditValidation) } : {}),
     projectRoot: options.projectRoot,
+    stateDir: options.stateDir,
     userDataRoot: options.userDataRoot,
     protectedTraversalRoots,
     handoff: runtimeSurfaces.handoff,

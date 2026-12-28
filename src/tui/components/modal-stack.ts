@@ -27,6 +27,7 @@ class StackEntry {
     readonly anchor?: () => { left: number; top: number },
     readonly route?: ModalRoute,
     readonly uncoveredRows?: number,
+    readonly drawnByOpener?: boolean,
   ) {}
 }
 
@@ -41,6 +42,14 @@ export interface ModalReplaceOptions {
   /** The rows at the top of the screen that the backdrop leaves to the mouse,
    *  for a popup that a person uses together with what those rows show. */
   uncoveredRows?: number
+  /** The opener draws the entry beside the chat, so the layer adds no element
+   *  and no backdrop, and the mouse still reaches the chat. The entry owns
+   *  the keys and pastes like any other. */
+  drawnByOpener?: boolean
+}
+
+function entryOf(element: ModalElement, options: ModalReplaceOptions = {}): StackEntry {
+  return new StackEntry(element, options.onClose, options.onKey, options.onPaste, options.anchor, options.route, options.uncoveredRows, options.drawnByOpener)
 }
 
 /** Identity of one modal entry, handed to the modal instance that opened it.
@@ -89,7 +98,7 @@ export function createModalStack() {
       // Automatic dialogs must not observe a vacant slot during a replacement.
       return batch(() => {
         detachAll([...store.stack])
-        const entry = new StackEntry(element, options?.onClose, options?.onKey, options?.onPaste, options?.anchor, options?.route, options?.uncoveredRows)
+        const entry = entryOf(element, options)
         setStore("stack", [entry])
         return handleFor(entry)
       })
@@ -98,7 +107,7 @@ export function createModalStack() {
     /** Push on top without detaching what is below. The settings tree uses
      *  this to layer a child modal over the settings root. */
     push(element: ModalElement, options?: ModalReplaceOptions): ModalHandle {
-      const entry = new StackEntry(element, options?.onClose, options?.onKey, options?.onPaste, options?.anchor, options?.route, options?.uncoveredRows)
+      const entry = entryOf(element, options)
       setStore("stack", [...store.stack, entry])
       return handleFor(entry)
     },
@@ -225,3 +234,44 @@ export function createOverlayLayers() {
 }
 
 export type OverlayLayers = ReturnType<typeof createOverlayLayers>
+
+/** What an open answers for a project that is not in front. */
+const CLOSED: ViewerHandle = { close: () => false, isOpen: () => false, isTop: () => false, isActive: () => false, isFocused: () => false }
+
+/** One project's access to the terminal's one dialog stack and one viewer
+ *  stack. While the project is in front, it uses them as they are. A project
+ *  behind sees them empty and changes nothing in them, because what is open
+ *  there belongs to another project. A dialog that it opens then, such as one
+ *  whose read answered late, closes at once and hears so through `onClose`. */
+export function createProjectLayers(layers: OverlayLayers, inFront: () => boolean): OverlayLayers {
+  function refuse(options: ModalReplaceOptions | undefined): ViewerHandle {
+    options?.onClose?.()
+    return CLOSED
+  }
+  function shared(stack: ModalContext | ViewerContext) {
+    return {
+      get stack() { return inFront() ? stack.stack : [] },
+      dismiss: () => inFront() && stack.dismiss(),
+      pop: () => { if (inFront()) stack.pop() },
+      clear: () => { if (inFront()) stack.clear() },
+      input: (evt: Parameters<KeyHandler>[0]) => inFront() && stack.input(evt),
+      paste: (text: string, event?: PasteEvent) => inFront() && stack.paste(text, event),
+    }
+  }
+  const { dialog, viewer } = layers
+  return {
+    dialog: Object.assign(shared(dialog), {
+      replace: (element: ModalElement, options?: ModalReplaceOptions) => inFront() ? dialog.replace(element, options) : refuse(options),
+      push: (element: ModalElement, options?: ModalReplaceOptions) => inFront() ? dialog.push(element, options) : refuse(options),
+    }),
+    viewer: Object.assign(shared(viewer), {
+      replace: (element: ModalElement, options?: ModalReplaceOptions) => inFront() ? viewer.replace(element, options) : refuse(options),
+      push: (element: ModalElement, options?: ModalReplaceOptions) => inFront() ? viewer.push(element, options) : refuse(options),
+    }),
+    input: (evt) => inFront() && layers.input(evt),
+    paste: (text, event) => inFront() && layers.paste(text, event),
+    isOpen: () => inFront() && layers.isOpen(),
+    route: () => inFront() ? layers.route() : { kind: "none" },
+    clear: () => { if (inFront()) layers.clear() },
+  }
+}

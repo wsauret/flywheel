@@ -62,7 +62,7 @@ export function spawnProjectStateWorker(directories: ProjectDirectories, executi
         if (!answered(message.frame)) notifyClose("invalid worker response")
         // The state Worker holds the store open once it answers. A reader that
         // opened during its open could fail it with a refused lock.
-        if (!lost) reader ??= startProjectStateReader({ projectRoot: directories.projectRoot, moduleDeletionFacts }, {
+        if (!lost) reader ??= startProjectStateReader({ projectRoot: directories.projectRoot, stateDir: directories.stateDir, moduleDeletionFacts }, {
           answered,
           failed: (unanswered) => { if (!lost) for (const encoded of unanswered) sendToState(encoded) },
         })

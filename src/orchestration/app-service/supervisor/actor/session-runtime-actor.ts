@@ -73,7 +73,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
   let titlePending = false
 
   const durability: ChatDurabilityContext = chatDurabilityContext(ctx, sessionId)
-  const backgroundNotifications = createBackgroundNotificationDelivery({ sessionId, projectRoot: ctx.directories.projectRoot, projectionReader: ctx.projectionReader, eventWriter: ctx.eventWriter, admitsDelivery: () => lifecycle.kind === "open" && !ctx.isDisposed(),
+  const backgroundNotifications = createBackgroundNotificationDelivery({ sessionId, projectRoot: ctx.directories.projectRoot, stateDir: ctx.directories.stateDir, projectionReader: ctx.projectionReader, eventWriter: ctx.eventWriter, admitsDelivery: () => lifecycle.kind === "open" && !ctx.isDisposed(),
     // A send or activation can commit while its own reconciliation holds the
     // lane, so the sweep runs after it rather than inside it.
     sweepAfterCommit: () => { void reconcileChildSessionCompletions().catch((error: unknown) => { recordBackgroundFailure(log, "sweep after a held workflow completion", { sessionId }, error) }) },

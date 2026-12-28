@@ -25,6 +25,8 @@ import { WorkflowInjectionQueue } from "../../../../src/orchestration/workflow-h
 import { countStateRequests, factsRead } from "../../../helpers/state-requests"
 import { addSubagentChild } from "./_child-session-reconciliation-fixtures"
 import { loadToolExecutionTimelineFromEvents } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 const directories: string[] = []
 
@@ -38,10 +40,10 @@ describe("subagent completion delivery", () => {
     for (const siblings of [2, 20]) {
       const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-subagent-completion-cost-"))
       directories.push(projectRoot)
-      const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+      const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
       try {
         const writer = asAsyncEventWriter(store)
-        const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+        const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
         const parentSessionId = await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
         for (let i = 0; i < siblings; i += 1) {
           await addSubagentChild(store, writer, projectRoot, parentSessionId, "parent-conversation", i, "created")
@@ -86,11 +88,11 @@ describe("subagent completion delivery", () => {
   test("a Cancel after a delivered failed result tells the parent once and keeps its failed tool result", async () => {
     const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-subagent-cancel-after-failure-"))
     directories.push(projectRoot)
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     try {
       const reader = asAsyncEventReadSurface(store)
       const writer = asAsyncEventWriter(store)
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+      const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
       const parentSessionId = await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
       await addSubagentChild(store, writer, projectRoot, parentSessionId, "parent-conversation", 0, "created")
       store.append(prepareSessionFactAppend("child-0", buildSubagentCompleted({ childRunId: "run-0", status: "failed", isError: true, content: "The attempt failed.", durationMs: 1 })))
@@ -115,11 +117,11 @@ describe("subagent completion delivery", () => {
   test("a parent row this release cannot read leaves only the child it names open", async () => {
     const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-subagent-unreadable-link-"))
     directories.push(projectRoot)
-    const path = resolveEventStoreDbFile(projectRoot)
+    const path = resolveEventStoreDbFile(projectStateDir(projectRoot))
     const store = createSqliteEventStore(path)
     try {
       const writer = asAsyncEventWriter(store)
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+      const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
       const parentSessionId = await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
       for (let i = 0; i < 3; i += 1) await addSubagentChild(store, writer, projectRoot, parentSessionId, "parent-conversation", i, "completed")
       const links = store.read({ aggregateId: `session:${parentSessionId}`, types: ["session.child.linked"] })
@@ -147,10 +149,10 @@ describe("subagent completion delivery", () => {
   ] as const)("the $parent registry and durable drain deliver one completion once (stopped=$stopped)", async ({ parent, stopped }) => {
     const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-subagent-single-delivery-"))
     directories.push(projectRoot)
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     try {
       const writer = asAsyncEventWriter(store)
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+      const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
       const parentSessionId = await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
       const conversationId = "parent-conversation"
       const toolUseId = "tool-0"
@@ -180,7 +182,7 @@ describe("subagent completion delivery", () => {
 
       // The live step owns a durable hold and its queued copy across an idle
       // Resume commit, before the loop pushes the copy through a save point.
-      const treeWriter = createConversationTreeWriterController({ conversationId, sessionId: parentSessionId, projectRoot, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
+      const treeWriter = createConversationTreeWriterController({ conversationId, sessionId: parentSessionId, ...projectFolders(projectRoot), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
       const queue = new WorkflowInjectionQueue()
       const liveDelivery = createRunnerNotificationDelivery({ conversation: treeWriter, queue, awaitDurableFacts: async () => {}, abort: () => { throw new Error("delivery failed") } })
       const registry = createBackgroundWorkRegistry({
@@ -249,7 +251,7 @@ describe("subagent completion delivery", () => {
 
       // The durable path: a later drain of held notifications and a later
       // reconciliation see the same completion again.
-      const delivery = createBackgroundNotificationDelivery({ sessionId: parentSessionId, projectRoot, projectionReader: asAsyncEventReadSurface(store), eventWriter: writer, admitsDelivery: () => true, sweepAfterCommit: () => {} })
+      const delivery = createBackgroundNotificationDelivery({ sessionId: parentSessionId, ...projectFolders(projectRoot), projectionReader: asAsyncEventReadSurface(store), eventWriter: writer, admitsDelivery: () => true, sweepAfterCommit: () => {} })
       const entry = chatEntry({ conversationId, runner: null })
       await delivery.drainHeld(entry)
       await reconcileChildSessionCompletions({
@@ -260,7 +262,7 @@ describe("subagent completion delivery", () => {
       })
       await delivery.drainHeld(entry)
 
-      const branch = await readReconciledBranch({ conversationId, sessionId: parentSessionId, store: asAsyncEventReadSurface(store), writer, projectRoot })
+      const branch = await readReconciledBranch({ conversationId, sessionId: parentSessionId, store: asAsyncEventReadSurface(store), writer, stateDir: projectStateDir(projectRoot) })
       const notifications = (branch ?? []).filter((item) =>
         item.kind === "message"
         && item.message.kind === "user"

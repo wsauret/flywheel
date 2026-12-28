@@ -6,6 +6,8 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import type { LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types";
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths";
 import type { SessionManagerDeps } from "../../../../src/orchestration/session/manager";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../helpers/directories.js";
 
 export const TMP_ROOT = path.join(
   os.tmpdir(),
@@ -21,9 +23,9 @@ export function makeTmpDir(): string {
 }
 
 export function makeDeps(projectRoot: string): SessionManagerDeps {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot));
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)));
   stores.push(store);
-  return { projectRoot, executionCwd: projectRoot, store };
+  return { ...projectFolders(projectRoot), executionCwd: projectRoot, store };
 }
 
 /** Close any stores opened via makeDeps and remove the shared tmp root. */

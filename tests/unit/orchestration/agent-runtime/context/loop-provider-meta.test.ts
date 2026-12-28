@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 // The builder takes the universal prompt as an input: production loads it from
 // the startup-selected overlay roots, so these tests load the same source-tree
@@ -41,7 +42,7 @@ describe("agent loop provider metadata", () => {
       systemPrompt: stableSystemPrompt("system"),
       instruction: "hi",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "provider-meta", promptCacheKey: "provider-meta", artifactScopeId: "provider-meta", retrievalSessionId: "provider-meta",
       persistence: { history: { append: (message) => { persisted.push(message); } } },
       seed: { kind: "fresh" },

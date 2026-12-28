@@ -10,6 +10,7 @@ import { temporaryDirectories, testDirectories } from "../../../helpers/director
 import { runtimeQuery, type QueryAnswers } from "../../../helpers/runtime-dispatch.js"
 import { statusView } from "../../../helpers/runtime-views.js"
 import { catalogRow, snapshotResult } from "../../../helpers/session-catalog.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
@@ -21,7 +22,7 @@ test("sessions list uses the same project selection as opening a chat", async ()
 function listing(answers?: QueryAnswers) {
   const options = { ...testDirectories(temporary("fw-list-")), allowPersistentProcesses: false }
   if (answers) {
-    const db = resolveEventStoreDbFile(options.projectRoot)
+    const db = resolveEventStoreDbFile(projectStateDir(options.projectRoot))
     mkdirSync(dirname(db))
     writeFileSync(db, "")
   }

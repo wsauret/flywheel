@@ -8,6 +8,7 @@ import { repoDefinitions } from "./project-definitions.js";
 import { createBreadcrumbMaintenance } from "../../src/orchestration/session/persistence/storage/session-artifacts.js";
 import { testCapabilityModules } from "./request-tool-surface.js";
 import { testRuntimeConfigCapture } from "./request-tool-surface.js";
+import { projectStateDir } from "../../src/infra/platform/files/project-state-directory.js";
 
 /** A runner bound to the repository's definition owner, the registry a run in
  *  this project composes its steps, workflows, and packages from. Tests that
@@ -27,5 +28,5 @@ export function newTestRunner(
       return { ...capture, admit: (plans) => ({ ...capture.admit(plans), createLLMClient }) };
     },
   });
-  return new LiveAgent({ captureRuntimeConfig: testRuntimeConfigCapture, awaitModelAccessSettled: async () => {}, ...options, runtimeSurfaces: { accountRequests: noAccountRequests, ...options.runtimeSurfaces }, moduleSelection: options.moduleSelection ?? testCapabilityModules }, createLLMClient, repoDefinitions(), createBreadcrumbMaintenance(options.projectRoot), providerRuntimeCache, captureModelRuntime);
+  return new LiveAgent({ captureRuntimeConfig: testRuntimeConfigCapture, awaitModelAccessSettled: async () => {}, ...options, runtimeSurfaces: { accountRequests: noAccountRequests, ...options.runtimeSurfaces }, moduleSelection: options.moduleSelection ?? testCapabilityModules }, createLLMClient, repoDefinitions(), createBreadcrumbMaintenance(projectStateDir(options.projectRoot)), providerRuntimeCache, captureModelRuntime);
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { refusingProfileStore } from "../../../../helpers/module-kernel.js"
+import { refusingProjectRegistry } from "../../../../helpers/module-kernel.js"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -13,6 +13,7 @@ import * as identities from "../../../../../src/orchestration/modules/remote/pai
 import { installationOf } from "../../app-service/_account-service-fixtures.js"
 import { RELAY_PING, toBase64Url, type OpenFrame } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
 import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
+import { projectAt } from "../../../../helpers/directories.js"
 
 class RemoteSocket extends EventTarget {
   readyState: WebSocket["readyState"] = WebSocket.CONNECTING
@@ -66,8 +67,8 @@ async function fixture(identityRead: () => Promise<identities.RemoteIdentity> = 
   const sockets: RemoteSocket[] = []
   const publications: RuntimeUiPatchInput[] = []
   const remote = createRemoteAccess({
-    projectRegistry: { list: async () => [], record: async (input) => ({ id: "project", lastAttachedAt: 0, ...input }), register: async () => {}, recordUse: async () => {}, forget: async () => {}, watch: () => () => {}, profileStore: refusingProfileStore() },
-    userDataRoot, lane: "installed", accountHome: "/account", projectRoot: "/project", version: "test",
+    projectRegistry: { ...refusingProjectRegistry(), list: () => [], register: () => {}, watch: () => () => {} },
+    userDataRoot, lane: "installed", accountHome: "/account", project: { id: projectAt("project-1"), label: "project", address: { name: "/project", port: 41_001 } }, version: "test",
     relayUrl: "wss://relay.invalid", random: () => 0,
     ...(options.installation ? { installation: options.installation } : {}),
     publish: (input) => { publications.push(input) },

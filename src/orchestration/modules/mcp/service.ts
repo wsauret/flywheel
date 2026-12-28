@@ -260,7 +260,7 @@ export function createMcpService(services: PortableModuleServices, options: Pick
     setClient: (request) => setMcpClient(services.config, { ...request, projectRoot }, process.env),
     setDescription: (request) => setMcpDescription(services.config, { ...request, projectRoot, scope: mcpDescriptionScope(applied.config, projectRoot, request.server) }),
     setClaudeAiConnectors: (enabled) => setMcpClaudeAiConnectors(services.config, enabled),
-    remove: (request) => removeMcpServer(services.config, { ...request, projectRoot }),
+    remove: (request) => removeMcpServer(services.config, { ...request, projectRoot }, { userDataRoot: services.directories.userDataRoot }),
     async dispose() {
       await Promise.all(unsubscribe.map((stop) => stop()))
       readGeneration += 1

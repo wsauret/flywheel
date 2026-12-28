@@ -11,13 +11,14 @@ import { temporaryDirectories } from "../../../../helpers/directories"
 import { countStateRequests } from "../../../../helpers/state-requests"
 import { handoverAuthority } from "../_command-handover-fixtures"
 import { makeMockOwnedProcess } from "../tools/bash/_bash-fixtures"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
 /** What five command ends ask beside `scripts` running scripts: how often a script is asked whether it waits for a command,
  *  and the reads of the store. */
 async function askedBy(scripts: number, handsOver: boolean) {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(temporary("saved-work-cost-")))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(temporary("saved-work-cost-"))))
   try {
     const counted = countStateRequests(asAsyncEventReadSurface(store))
     const notices: string[] = []

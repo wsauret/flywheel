@@ -11,6 +11,7 @@ import { createSessionToolSummaryReader } from "../../../../../src/orchestration
 import { subagentsModule } from "../../../../../src/orchestration/modules/subagents.js"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { processSettled } from "../../../../helpers/process-settled.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 const createHarness = subagentChildHarnesses()
 
@@ -32,7 +33,7 @@ test("child role revisions switch the next admitted model, survive resume and re
     const parentResolver = createSessionRoleResolver({ reader: asAsyncEventReadSurface(harness.store), projectRoot: harness.projectRoot, sessionId: parent })
     const parentBefore = await parentResolver()
     const tool = harness.tool(parent)
-    const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: "parent-conversation" })
+    const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: "parent-conversation" })
     await tool.execute({ persona: "delegator", rationale: TEST_RATIONALE, prompt: "Inspect" }, context)
     await nextAttempt.promise
     const first = attempts[0]!
@@ -103,7 +104,7 @@ test("general children persist only their inherited request pair", async () => {
       agentRegistry: new Map([["clone", { kind: "general", name: "clone", description: "Clone the request.", maxTurns: 10 }]]),
       parentModel: "gpt-6.1-sol", parentEffort: "high",
     })
-    const result = await tool.execute({ persona: "clone", rationale: TEST_RATIONALE, prompt: "Inspect" }, makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: "clone-conversation", availableTools: new Set(["read"]) }))
+    const result = await tool.execute({ persona: "clone", rationale: TEST_RATIONALE, prompt: "Inspect" }, makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: "clone-conversation", availableTools: new Set(["read"]) }))
     if (result.outcome !== "ok") throw new Error(result.content)
     const options = await entered.promise
     if (options.conversation.kind !== "durable-tree") throw new Error("Expected a child conversation")

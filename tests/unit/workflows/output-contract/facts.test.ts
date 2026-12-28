@@ -9,6 +9,7 @@ import { createSessionFactWriter } from "../../../../src/orchestration/session/p
 import { buildHandoffValidatedFact, buildHandoffWrittenFact } from "../../../../src/workflows/output-contract/facts.js"
 import { handoffRecords } from "../../../helpers/handoff-records.js"
 import { renderAgentOutput } from "../../../../src/workflows/output-contract/render.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 let tmpDir = ""
 
@@ -25,7 +26,7 @@ function makeTmpDir(): string {
 describe("step output facts", () => {
   it("replays each attempt with its own payload and validation issues", async () => {
     const sessionId = "handoff-replay"
-    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(makeTmpDir()))
+    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(makeTmpDir())))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(eventStore) })
     const plan = { attemptId: "s1", agentName: "Plan", definitionId: "spec-create", workflowDefinitionId: "plan-implement" }
     const work = { attemptId: "s2", agentName: "Work", definitionId: "implement", workflowDefinitionId: "plan-implement" }
@@ -52,7 +53,7 @@ describe("step output facts", () => {
   it("replays a cited command run that a step wrote when it still sent the exit code, and renders it unchanged", async () => {
     const baseDir = makeTmpDir()
     const sessionId = "handoff-copied-exit-code"
-    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(eventStore) })
     // The record shape before the runtime filled exitCode: the model copied it, the boundary checked it.
     const content = { summary: "Fixed.", commands_run: [{ toolUseId: "toolu_1", exitCode: 1, observation: "2 failures", command: "bun test" }] }

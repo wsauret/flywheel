@@ -8,6 +8,8 @@ The Flywheel maintainers run Flywheel's hosted services: the bug report inbox an
 
 Your settings are in `~/.flywheel/flywheel.toml`. In the terminal, open Settings with `/settings`. In the web client, open Settings from the menu.
 
+The sessions, memory, and logs of a project stay on your machine, in the project's folder in `~/.flywheel/projects/` or in the `.flywheel` folder of the project. The Project data setting says where, and `/projects` in the terminal shows the place and the size for each project.
+
 ## Bug reports
 
 A bug report goes to the report address that the build holds. An official release sends it to the Flywheel maintainers. The paragraph "Which builds send reports" below gives the other cases. A report starts in one of two ways.
@@ -88,7 +90,7 @@ The bundled Claude engine runs with its own telemetry and automatic updates turn
 
 - The relay protocol version, its runtime id, its public key, and a signature that proves that it holds the private key. The runtime id is a digest of the public key, so it stays the same until the machine makes a new key. The installed Flywheel and a source run on one machine each have their own key and runtime id.
 - The ids of the paired devices.
-- For the machine, and for each project that it serves, an id, a name, whether it is live or asleep, the Flywheel version, the protocol version, and the id of the web client build that it serves, when it serves one. The machine's name is its host name, or `dev (<host name>)` for a source run. A project's name is the name of its folder. A project's id is a keyed digest (HMAC-SHA256) of its path, under a key that never leaves your machine, so nobody can use the id to confirm a guessed path.
+- For the machine, and for each project that it serves, an id, a name, whether it is live or asleep, the Flywheel version, the protocol version, and the id of the web client build that it serves, when it serves one. The machine's name is its host name, or `dev (<host name>)` for a source run. A project's name is the name of its folder. A project's id is a keyed digest (HMAC-SHA256) of the path where this machine first knew it, under a key that never leaves your machine, so nobody can use the id to confirm a guessed path.
 - While a pairing code is open, an id for the pairing window and the time when it ends.
 
 The relay also sees the setup frames of each connection that are not sealed, such as signed greetings with public keys, device control messages, and the tickets that open channels.

@@ -1,0 +1,136 @@
+/** @jsxImportSource @opentui/solid */
+import { describe, expect, it } from "bun:test"
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
+import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
+import { BETA, chatLine, focusedPrompts, terminals, waitUntil } from "./_terminal-shell-fixtures.js"
+import { drawerTerminals, listAt } from "./_session-drawer-fixtures.js"
+
+const drawerTerminal = drawerTerminals(terminals())
+const LIST_COLUMNS = 50
+const theme = resolveTheme(flywheelTheme, "dark")
+
+describe("session drawer layout and motion", () => {
+  it("stands beside the chat in 50 columns over the whole height, with no line between, and takes nothing once it is closed", async () => {
+    const t = await drawerTerminal({ drafts: true })
+    await waitUntil(t, "The words of alpha same.")
+    await t.open()
+    expect(listAt(t)).toBe(120 - LIST_COLUMNS)
+    // The message box ends before the list, and so does every other part of the chat.
+    expect(t.lines().find((line) => line.startsWith("╭"))?.indexOf("╮")).toBe(120 - LIST_COLUMNS - 1)
+    expect(t.screen()).toContain("The words of alpha same.")
+    const spans = t.captureSpans().lines
+    for (const line of spans.slice(0, 30)) {
+      let column = 0
+      const at = (x: number) => { column = 0; return line.spans.find((span) => { column += span.width; return column > x }) }
+      expect(at(120 - LIST_COLUMNS - 1)?.bg.equals(theme.background)).toBe(true)
+      const first = at(120 - LIST_COLUMNS)
+      expect(first?.bg.equals(theme.backgroundDrawer) || first?.bg.equals(theme.backgroundDrawerSelected)).toBe(true)
+      expect(first?.text).toMatch(/^[ >]/)
+    }
+    t.press("s")
+    await t.settled()
+    expect(listAt(t)).toBeUndefined()
+    expect(t.lines().find((line) => line.startsWith("╭"))?.indexOf("╮")).toBe(119)
+    expect(focusedPrompts(t.renderer.root)).toEqual(["alpha draft"])
+  })
+
+  it("wraps the chat once for an opening and once for a closing, and asks for no frame while it rests", async () => {
+    const t = await drawerTerminal()
+    await t.open()
+    await t.settled()
+    t.press("s")
+    await t.settled()
+    const widths: number[] = []
+    const edges: number[] = []
+    const record = () => {
+      const right = t.screen().split("\n").find((line) => line.startsWith("╭")) ?? ""
+      const width = right.includes("╮") ? right.indexOf("╮") + 1 : 120
+      if (widths.at(-1) !== width) widths.push(width)
+      const at = listAt(t)
+      if (at !== undefined && edges.at(-1) !== at) edges.push(at)
+    }
+    t.renderer.on("frame", record)
+    t.press("s")
+    await t.settled()
+    expect(widths).toEqual([120, 70])
+    // It slid in from the right edge, never backward.
+    expect(edges.length).toBeGreaterThan(2)
+    expect(edges).toEqual([...edges].sort((left, right) => right - left))
+    expect(edges.at(-1)).toBe(70)
+    let frames = 0
+    t.renderer.on("frame", () => { frames += 1 })
+    expect(t.renderer.isRunning).toBe(false)
+    await Bun.sleep(25)
+    expect(frames).toBe(0)
+    widths.length = 0
+    t.press("s")
+    await t.settled()
+    expect(widths.at(-1)).toBe(120)
+    expect(widths.filter((width) => width === 70).length).toBeLessThanOrEqual(1)
+    expect(t.renderer.isRunning).toBe(false)
+  })
+
+  it.each([
+    { why: "with Reduce motion", settings: { reduceMotion: true }, width: 120 },
+    { why: "under 100 columns", settings: {}, width: 99 },
+  ])("is in its place in its first frame $why", async ({ settings, width }) => {
+    const t = await drawerTerminal({ settings })
+    t.resize(width, 30)
+    await t.open()
+    t.press("s")
+    await t.settled()
+    const edges = new Set<number | undefined>()
+    t.renderer.on("frame", () => { edges.add(listAt(t)) })
+    t.press("s")
+    await t.settled()
+    expect([...edges]).toEqual([width === 120 ? 70 : 0])
+  })
+
+  it("stands at the left with the side setting, where the two arrows change places", async () => {
+    const t = await drawerTerminal({ settings: { sessionListSide: "left" } })
+    t.fed.send(...Array.from({ length: 7 }, (_, i) => chatLine(BETA, `s${i}`, { title: `Record ${i}` })))
+    await t.settled()
+    t.mockInput.pressArrow("right")
+    await t.settled()
+    expect(listAt(t)).toBeUndefined()
+    t.mockInput.pressArrow("left")
+    await waitUntil(t, "Search")
+    await t.settled()
+    expect(listAt(t)).toBe(0)
+    expect(t.lines().findLast((line) => line.includes("╭"))?.indexOf("╭")).toBe(LIST_COLUMNS)
+    t.mockInput.pressArrow("left")
+    await t.settled()
+    expect(listAt(t)).toBe(0)
+    const line = t.lines().findIndex((row) => row.includes("View all"))
+    expect(line, t.screen()).toBeGreaterThan(0)
+    await t.mockMouse.click(5, line)
+    await waitUntil(t, "→ Back to projects")
+    t.mockInput.pressArrow("right")
+    await waitUntil(t, "> View all")
+    t.mockInput.pressArrow("right")
+    await t.settled()
+    expect(listAt(t)).toBeUndefined()
+  })
+
+  it("stands above the chat under the cursor at 80x24, with the facts beside a title and every key named", async () => {
+    const t = await drawerTerminal()
+    t.resize(80, 24)
+    await t.open()
+    expect(listAt(t)).toBe(0)
+    await waitUntil(t, "Preview · alpha")
+    expect(t.screen()).toContain("The words of alpha same.")
+    expect(t.lines().find((line) => line.includes("Alpha chat"))).toMatch(/>   Alpha chat +current +\d+mo $/)
+    expect(t.screen()).toContain("ctrl+d delete")
+    expect(t.screen()).toContain("esc close")
+    expect(t.lines()[23]).toStartWith("╰")
+    const listRow = t.lines().findIndex((line) => line.includes("Search"))
+    expect(t.lines().findIndex((line) => line.includes("The words of alpha"))).toBeGreaterThan(listRow)
+    // The same pane moves beside the list when the terminal gets wide enough.
+    t.mockInput.pressArrow("down")
+    await waitUntil(t, "The words of alpha older.")
+    t.resize(120, 30)
+    await t.settled()
+    expect(listAt(t)).toBe(70)
+    expect(t.screen()).toContain("The words of alpha older.")
+  })
+})

@@ -31,6 +31,7 @@ import { fourLaneControl, wideBindings } from "../../../../workflows/vm/_tree-fi
 import { countStateRequests, factsRead } from "../../../../../helpers/state-requests"
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js";
 import { admitEveryTool } from "../../../../../helpers/request-tool-surface.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 afterEach(() => {
   cleanupTmpRoot()
@@ -72,7 +73,7 @@ function treeOf(history: readonly (ConversationMessage | "reset")[]): CommittedT
 function context(sessionId: string, toolUseId: string, history: readonly (ConversationMessage | "reset")[] = [], hop = 0): DispatchedToolContext {
   const toolContext = dispatchedToolContext({
     executionCwd: "/scratch",
-    userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     artifactScopeId: sessionId,
     retrievalSessionId: sessionId,
     sessionId,

@@ -133,7 +133,7 @@ function createClaudeAgentSdkService(services: Pick<PortableModuleServices, "ena
       if (!services.enabled()) return [];
       // The auth profile code stays off the module's load path, which the module registry is on.
       const { AuthProfileManager } = await import("../../auth/auth-profile-manager.js");
-      const profile = new AuthProfileManager({ userDataRoot: services.directories.userDataRoot, projectRoot: services.directories.projectRoot, config: () => services.config.snapshot().config }).inspect();
+      const profile = new AuthProfileManager({ ...services.directories, config: () => services.config.snapshot().config }).inspect();
       return profileClaudeAccounts(profile.directory, seams.account?.().home).flatMap((account) => {
         if (account.token !== undefined) return [];
         const launch = cliLaunch({ type: "external", configDir: account.configDir }, services.launcher, seams);

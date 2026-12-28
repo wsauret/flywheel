@@ -10,6 +10,8 @@ import { removeOwnerPid } from "../../../../../src/orchestration/session/pid-loc
 import { readSubagentRuns } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
 import { liveSessionControl } from "../../../../../src/orchestration/session/control/live-session-control.js"
 import { processSettled } from "../../../../helpers/process-settled.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 /** The durable in-flight kind that holds composer input returned to a parent. */
 const COMPOSER_RETURN_KIND = "chat.composer_return"
@@ -176,8 +178,8 @@ describe("subagent private input at handoff", () => {
       await tree!.appendMessage({ kind: "toolResult", toolUseId: "handoff", content: [{ type: "text", text: "recorded" }] })
       tree!.dispose()
       harness.store.putInFlight(child, QUEUED_USER_INPUT_IN_FLIGHT_KIND, "person:send", { conversationId: "child-conversation", text: "previous unread words", origin: "human", submissionIds: ["send"] })
-      removeOwnerPid(child, harness.projectRoot)
-      await recoverStaleSubagentRuns({ sessionId: child, projectRoot: harness.projectRoot, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer })
+      removeOwnerPid(child, projectStateDir(harness.projectRoot))
+      await recoverStaleSubagentRuns({ sessionId: child, ...projectFolders(harness.projectRoot), reader: harness.reader, projectionReader: harness.reader, writer: harness.writer })
       expect(harness.store.readInFlight(child, QUEUED_USER_INPUT_IN_FLIGHT_KIND)).toEqual([])
       expect(harness.store.readInFlight(parent, COMPOSER_RETURN_KIND)).toHaveLength(1)
       expect((await readSubagentRuns(harness.reader, child)).at(-1)?.status).toBe("completed")

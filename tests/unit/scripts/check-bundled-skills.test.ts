@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fileTemporaryDirectory } from "../../helpers/directories.js";
+import { fileTemporaryDirectory, projectFolders } from "../../helpers/directories.js";
 import { agentAssetMarkerFindings, knownCapabilityTerm } from "../../../scripts/check-bundled-skills.js";
 import { bundledAgentAsset, type AgentAssetName } from "../../../src/infra/definitions/agent-assets/system-prompt.js";
 import { installedDefinitionBundles } from "../../../src/orchestration/module-contract/module-catalog.js";
@@ -7,7 +7,7 @@ import { installedPersonaToolEntries } from "../../../src/orchestration/agent-ru
 import { createProjectDefinitionRegistry } from "../../../src/workflows/definitions/definition-registry.js";
 
 const root = fileTemporaryDirectory("flywheel-bundled-skills-test-");
-const known = knownCapabilityTerm(createProjectDefinitionRegistry({ projectRoot: root, userDataRoot: root, accountHome: root, skillRoots: [], bundles: installedDefinitionBundles(), personaToolEntries: installedPersonaToolEntries() }));
+const known = knownCapabilityTerm(createProjectDefinitionRegistry({ ...projectFolders(root), userDataRoot: root, accountHome: root, skillRoots: [], bundles: installedDefinitionBundles(), personaToolEntries: installedPersonaToolEntries() }));
 
 /** The bundled assets with `name` changed by `mutate`. */
 const mutated = (name: AgentAssetName, mutate: (text: string) => string) => (asset: AgentAssetName) => asset === name ? mutate(bundledAgentAsset(asset)) : bundledAgentAsset(asset);

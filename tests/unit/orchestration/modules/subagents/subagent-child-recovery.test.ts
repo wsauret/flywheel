@@ -16,9 +16,10 @@ import { loadSubagentRunsFromEvents, SUBAGENT_RUN_FACT_TYPES } from "../../../..
 import { createSessionManager } from "../../../../../src/orchestration/session/manager"
 import { removeOwnerPid } from "../../../../../src/orchestration/session/pid-lock"
 import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer"
-import { testDirectories } from "../../../../helpers/directories"
+import { testDirectories, projectFolders } from "../../../../helpers/directories"
 import { POSIX_FAILURE_STAGING } from "../../../../helpers/posix-failure-staging"
 import { countStateRequests } from "../../../../helpers/state-requests"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const roots: string[] = []
 afterEach(async () => {
@@ -29,8 +30,8 @@ afterEach(async () => {
 async function publishRunningChild({ unreadableRun = false, logged = false } = {}) {
   const projectRoot = mkdtempSync(join(tmpdir(), "subagent-child-recovery-"))
   roots.push(projectRoot)
-  if (logged) await Log.init({ dir: projectRoot })
-  const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+  if (logged) await Log.init({ stateDir: projectStateDir(projectRoot) })
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   if (unreadableRun) {
     // The sweep must reach the healthy child after it encounters a newer run shape.
     store.append({ aggregateId: "session:unreadable", sessionId: "unreadable", timestamp: Date.now(), type: "child_run.created", version: 99, actor: "flywheel", payload: {} })
@@ -51,7 +52,7 @@ async function publishRunningChild({ unreadableRun = false, logged = false } = {
       return store.readTolerant(query)
     },
   }
-  const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, projectionReader: asAsyncEventReadSurface(localReader), writer })
+  const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, projectionReader: asAsyncEventReadSurface(localReader), writer })
   const reader = asAsyncEventReadSurface(localReader)
   await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "parent", initialState: "inactive" })
   const created = buildDurableSubagentCreated({
@@ -122,7 +123,7 @@ function appendUnreadableRun(store: ReturnType<typeof createSqliteEventStore>, s
 const SUMMARY_MESSAGE = "recover orphaned child run failed"
 
 function logRecords(projectRoot: string): DebugLogRecord[] {
-  return [...scanDebugLogFiles(listDebugLogFiles(resolveDebugLogDirectory(projectRoot)))]
+  return [...scanDebugLogFiles(listDebugLogFiles(resolveDebugLogDirectory({ stateDir: projectStateDir(projectRoot) })))]
 }
 
 /** The `log.<level>` records of `message` in the project's log, with their payloads. */
@@ -135,7 +136,7 @@ function summaries(projectRoot: string, message = SUMMARY_MESSAGE): (DebugLogRec
 
 /** Every byte the project's log directory holds. */
 function logText(projectRoot: string): string {
-  const dir = resolveDebugLogDirectory(projectRoot)
+  const dir = resolveDebugLogDirectory({ stateDir: projectStateDir(projectRoot) })
   return readdirSync(dir).map((name) => readFileSync(join(dir, name), "utf8")).join("")
 }
 
@@ -149,7 +150,7 @@ async function recoverOrphans(input: ProjectStateInput): Promise<number> {
 describe("durable subagent child recovery", () => {
   test("reconstructs the same run as crash-paused without executing it", async () => {
     const { projectRoot, store, reader, writer, manager } = await publishRunningChild()
-    removeOwnerPid("child", projectRoot)
+    removeOwnerPid("child", projectStateDir(projectRoot))
 
     await recoverProject({ directories: testDirectories(projectRoot), reader, writer })
 
@@ -169,7 +170,7 @@ describe("durable subagent child recovery", () => {
 
   test("settles an inactive child once per attempt even beside unreadable run history", async () => {
     const { projectRoot, store, reader, writer, manager } = await publishRunningChild({ unreadableRun: true })
-    removeOwnerPid("child", projectRoot)
+    removeOwnerPid("child", projectStateDir(projectRoot))
     // An earlier build deactivated the child without settling its run.
     await manager.updateLifecycleState("child", "inactive")
     await recoverProject({ directories: testDirectories(projectRoot), reader, writer })
@@ -207,7 +208,7 @@ describe("durable subagent child recovery", () => {
     const { projectRoot, store, reader, writer, manager } = await publishRunningChild()
     expect(await recoverOrphans({ directories: testDirectories(projectRoot), reader, writer })).toBe(0)
     expect(loadSubagentRunsFromEvents(store.read({ aggregateId: "session:child", types: SUBAGENT_RUN_FACT_TYPES })).at(-1)).toMatchObject({ status: "created" })
-    removeOwnerPid("child", projectRoot)
+    removeOwnerPid("child", projectStateDir(projectRoot))
     expect(await manager.read("child")).toMatchObject({ lifecycleState: "active" })
     // An active session's run is never settled while the session is active:
     // the pass pauses the session first, then settles its run.
@@ -221,7 +222,7 @@ describe("durable subagent child recovery", () => {
     const { projectRoot, store, reader, writer, manager } = await publishRunningChild({ unreadableRun: true, logged: true })
     appendUnreadableRun(store, "unreadable-b", 4)
     appendUnreadableRun(store, "unreadable-b", 4)
-    removeOwnerPid("child", projectRoot)
+    removeOwnerPid("child", projectStateDir(projectRoot))
     await manager.updateLifecycleState("child", "inactive")
     const ports = { directories: testDirectories(projectRoot), reader, writer }
 
@@ -251,9 +252,9 @@ describe("durable subagent child recovery", () => {
 
     const text = logText(projectRoot)
     for (const content of [PAYLOAD_MARKER, "errorDetail", "stack", "version 99 ("]) expect(text).not.toContain(content)
-    const searched = searchEvents({ baseDir: projectRoot, errorsOnly: true, limit: 0 }).matches
+    const searched = searchEvents({ stateDir: projectStateDir(projectRoot), errorsOnly: true, limit: 0 }).matches
     expect(searched.filter((row) => row.source === "log" && asRecord(row.record.payload)?.message === SUMMARY_MESSAGE)).toHaveLength(1)
-    expect(searchEvents({ baseDir: projectRoot, pattern: "unreadable-b", limit: 0 }).matches.some((row) => row.source === "log" && row.record.type === "log.error")).toBe(true)
+    expect(searchEvents({ stateDir: projectStateDir(projectRoot), pattern: "unreadable-b", limit: 0 }).matches.some((row) => row.source === "log" && row.record.type === "log.error")).toBe(true)
     store.close()
   })
 
@@ -323,9 +324,9 @@ describe("durable subagent child recovery", () => {
   // A read-only mode refuses the write only where POSIX modes are enforced.
   test.skipIf(!POSIX_FAILURE_STAGING)("settles the healthy child and records one summary per scan when the log directory refuses the record", async () => {
     const { projectRoot, store, reader, writer, manager } = await publishRunningChild({ unreadableRun: true, logged: true })
-    removeOwnerPid("child", projectRoot)
+    removeOwnerPid("child", projectStateDir(projectRoot))
     await manager.updateLifecycleState("child", "inactive")
-    const logDir = resolveDebugLogDirectory(projectRoot)
+    const logDir = resolveDebugLogDirectory({ stateDir: projectStateDir(projectRoot) })
     mkdirSync(logDir, { recursive: true })
     Log.create({ service: "test" }).info("the sink holds its file open")
     chmodSync(logDir, 0o500)

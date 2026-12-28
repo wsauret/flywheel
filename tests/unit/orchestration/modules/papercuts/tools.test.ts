@@ -12,6 +12,7 @@ import { papercutDisposeDefinition, papercutLogDefinition } from "../../../../..
 import { createPapercutDispositionWriter } from "../../../../../src/orchestration/modules/papercuts/disposition-writer.js"
 import type { PapercutRecordedFact } from "../../../../../src/orchestration/modules/papercuts/facts.js"
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 const directories: string[] = []
 const openStores: Array<{ close(): void }> = []
@@ -28,7 +29,7 @@ interface ContextOverrides { readonly [key: string]: unknown }
 function context(overrides: ContextOverrides = {}) {
   return dispatchedToolContext({
     executionCwd: "/project",
-    userDataRoot: "/scratch/test-account", projectRoot: "/project",
+    userDataRoot: "/scratch/test-account", ...projectFolders("/project"),
     artifactScopeId: "session-1",
     retrievalSessionId: "session-1",
     sessionId: "session-1",

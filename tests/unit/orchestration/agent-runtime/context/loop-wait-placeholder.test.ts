@@ -18,8 +18,9 @@ import { discardingSessionFactWriter } from "../../../../helpers/event-writer-do
 import { createOutputSession } from "../../../../../src/orchestration/session-store/output-session.js";
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
-const loopIdentity = { userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", providerSessionKey: "wait-placeholder", promptCacheKey: "wait-placeholder", artifactScopeId: "wait-placeholder", retrievalSessionId: "wait-placeholder" };
+const loopIdentity = { userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), providerSessionKey: "wait-placeholder", promptCacheKey: "wait-placeholder", artifactScopeId: "wait-placeholder", retrievalSessionId: "wait-placeholder" };
 
 function toolMap(...tools: RuntimeTool[]): RequestToolMap {
   return new RequestToolMap(tools.map((tool) => [tool.name, tool]));
@@ -209,7 +210,7 @@ describe("agent loop wait settlement", () => {
       instruction: "wait for the benchmark",
       executionCwd: "/scratch",
       ...loopIdentity,
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "background-wait", promptCacheKey: "background-wait",
       artifactScopeId: "background-wait",
       retrievalSessionId: "background-wait",
@@ -496,7 +497,7 @@ describe("agent loop wait settlement", () => {
       instruction: "start the server",
       executionCwd: "/scratch",
       ...loopIdentity,
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "complete-on-idle", promptCacheKey: "complete-on-idle",
       artifactScopeId: "complete-on-idle",
       retrievalSessionId: "complete-on-idle",
@@ -550,7 +551,7 @@ describe("agent loop wait settlement", () => {
     const result = await runAgentLoop({
       client, tools: new RequestToolMap([["start", start], ["stop", stop], ["handoff", createHandoffTool({ schema: { input: { type: "object", properties: { summary: { type: "string", description: "summary" } }, required: ["summary"] } } })]]),
       systemPrompt: stableSystemPrompt("test"), instruction: "start the server, then hand off",
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", providerSessionKey: "service-handoff", promptCacheKey: "service-handoff", artifactScopeId: "service-handoff", retrievalSessionId: "service-handoff",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), providerSessionKey: "service-handoff", promptCacheKey: "service-handoff", artifactScopeId: "service-handoff", retrievalSessionId: "service-handoff",
       handoff: { onContent: (content) => { handedOff.push(content); } }, persistence: { history: { append: () => {} } }, seed: { kind: "fresh" }, background: createBackgroundExecutionOwner(registry),
       inputSource: { drainPending: () => null, prepareWaitForInput: () => ({ commit: async () => { parkCount++; return null; }, cancel: async () => {} }) },
       onEvent: () => {},

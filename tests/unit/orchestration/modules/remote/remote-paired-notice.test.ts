@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mutateRemotePairingStore, type PairedDevice } from "../../../../../src/orchestration/modules/remote/remote-pairing-store.js"
@@ -8,6 +8,7 @@ import type { NotificationEpisodeInput } from "../../../../../src/infra/substrat
 import { createRemoteAccess, type RemoteAccess } from "../../../../../src/orchestration/modules/remote/remote-access.js"
 import { PendingRelaySocket, startRelayStub, type RelayStub } from "./relay-stub.js"
 import { pairDevice, pairedNotices, viewWhere } from "./_remote-device-fixtures.js"
+import { accountAt } from "../../../../helpers/directories.js"
 
 /** A device that reaches the account's pairing store raises one "Remote
  *  device paired" warning in every project that is open at that moment. */
@@ -19,11 +20,11 @@ describe("the paired-device notice", () => {
   const remotes: RemoteAccess[] = []
   const registries: ReturnType<typeof createAccountProjectRegistry>[] = []
 
-  const createRemote = (overrides: Partial<Parameters<typeof createRemoteAccess>[0]> = {}) => {
-    const projectRegistry = createAccountProjectRegistry({ userDataRoot })
+  const createRemote = ({ at = projectRoot, ...overrides }: Partial<Omit<Parameters<typeof createRemoteAccess>[0], "project">> & { readonly at?: string } = {}) => {
+    const projectRegistry = createAccountProjectRegistry(accountAt(userDataRoot))
     registries.push(projectRegistry)
     const remote = createRemoteAccess({
-      projectRegistry, userDataRoot, lane: "installed", accountHome: "/account", projectRoot, version: "test",
+      projectRegistry, userDataRoot, lane: "installed", accountHome: "/account", project: projectRegistry.open(at), version: "test",
       publish: () => {}, notify: (operation) => { notifications.push(operation) },
       relayUrl: stub.url, appOrigin: "https://remote.example.test",
       ...overrides,
@@ -78,9 +79,10 @@ describe("the paired-device notice", () => {
 
   test("with two open projects, one pairing raises one warning in each project's list", async () => {
     const otherProject = join(projectRoot, "other")
+    mkdirSync(otherProject)
     const lists: NotificationEpisodeInput[][] = [[], []]
     const placements = lists.map((list, index) => createRemote({
-      projectRoot: index === 0 ? projectRoot : otherProject,
+      at: index === 0 ? projectRoot : otherProject,
       connectWebSocket: () => new PendingRelaySocket(),
       notify: (operation) => { list.push(operation) },
     }))

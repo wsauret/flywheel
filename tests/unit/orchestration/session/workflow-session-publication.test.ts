@@ -16,6 +16,7 @@ import { frontendAttempts } from "../../../../src/orchestration/session/metadata
 import { workflowAgentModel } from "../../../../src/protocol/client/work/workflow/workflow-agent";
 import { readWorkflowLiveView } from "../../../../src/orchestration/modules/workflows/protocol/live-protocol";
 import { readAttemptStarts } from "../../../../src/workflows/vm/host/attempt-conversations";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 
 const tempDir = temporaryDirectories();
 
@@ -45,7 +46,7 @@ describe("workflow aggregate publication", () => {
 
   it("publishes an aggregate without allocating or inspecting a workflow session directory", async () => {
     const launch = await setup();
-    const childDir = resolveSessionDir("child-1", launch.baseDir);
+    const childDir = resolveSessionDir("child-1", projectStateDir(launch.baseDir));
     writeFileSync(childDir, "not a directory");
     await expect(launch.publish("child-1")).resolves.toBe("child-1");
 

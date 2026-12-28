@@ -39,11 +39,11 @@ export function createRemoteService(services: AccountProjectModuleServices, fact
       await old.dispose()
     }
     if (active || !wanted) return
-    const { userDataRoot, projectRoot, accountHome } = services.directories
+    const { userDataRoot, accountHome } = services.directories
     const lane = serveLaneFor(process.execPath)
     let admitted = true
     const remote = (factories.access ?? createRemoteAccess)({
-      userDataRoot, lane, projectRoot, accountHome, version: process.env.FLYWHEEL_APP_VERSION ?? "source",
+      userDataRoot, lane, project: services.project, accountHome, version: process.env.FLYWHEEL_APP_VERSION ?? "source",
       ...(services.webClient === undefined ? {} : { client: servedClientOf(services.webClient) }),
       ...(services.accountModules === undefined ? {} : { accountModules: services.accountModules }),
       projectRegistry: services.projectRegistry,

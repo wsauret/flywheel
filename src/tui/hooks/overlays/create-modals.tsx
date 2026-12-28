@@ -2,7 +2,7 @@
 
 import type { SignInPage } from "../../terminal-attach.js"
 import { batch, createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js"
-import type { SessionCatalogRow, AttachedRuntimeClient, RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
+import type { AttachedRuntimeClient, RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import type { RuntimeAuthProfileScope } from "../../../protocol/auth/auth-profile-selection-protocol-types.js"
 import type { ModuleRow, ModuleRowAction, ModuleSettingsRow } from "../../../protocol/protocol-module.js"
@@ -25,16 +25,16 @@ import { paidModeAwaitsAnswer, subscriptionSpendConsentNeedsReview } from "../..
 import { PAID_USE_SETTINGS_LOAD_FAILURE } from "../../../protocol/client/auth/provider-account-copy.js"
 import type { BackgroundModalTarget, useBackgroundModal } from "./modals/use-background-modal.js"
 import type { ModelModalHook, WorkflowModelsTarget } from "./modals/model/use-model-modal.js"
-import type { TabInfo } from "../create-tabs.js"
 import { createSettingsTree } from "./modals/settings/settings-tree.js"
 import { createAuthProfileSelection } from "./modals/profile/auth-profile-selection.js"
 import { automaticDialogsEnabled } from "./questions/automatic-dialogs.js"
-import { createLazyController } from "./lazy-controller.js"
-import type { SessionActivationResult } from "../foreground/session-activation.js"
+import { createLazyController, type LazyController } from "./lazy-controller.js"
+import type { ProjectsModalHook } from "./modals/projects/use-projects-modal-types.js"
+import type { SessionModalHook } from "./modals/session/use-session-modal-types.js"
+import { PROJECTS_ELSEWHERE } from "../../../protocol/client/projects/project-data-copy.js"
 import { chatRowOf } from "../state/chat-row-of.js"
-import type { SessionCreationSettlement } from "../sessions/create-session-creator.js"
 import { settingsPlace, type SettingsDestination } from "../../modals/settings/settings-destination.js"
-import { kernelModalControllers, LazyAuthModal, LazyBackgroundModal, LazyCommandPalette, LazyModalHelp, LazyModelModal, LazyProfileModal, LazySessionModal, LazySettingsModal, LazyStatusModal, LazyThemeModal } from "../../modals/lazy-modal-registry.js"
+import { kernelModalControllers, LazyAuthModal, LazyBackgroundModal, LazyCommandPalette, LazyModalHelp, LazyModelModal, LazyProfileModal, LazySettingsModal, LazyStatusModal, LazyThemeModal } from "../../modals/lazy-modal-registry.js"
 import { effectiveSessionShortTitle } from "../../../protocol/runtime/app-service-types.js"
 
 const log = Log.create({ service: "modals" })
@@ -93,22 +93,20 @@ interface ModalsDeps {
   launcher: LauncherScope
   clipboard: Clipboard
   modal: ModalContext
+  /** Whether a chat of this project is in front. A project behind opens no modal. */
+  inFront: Accessor<boolean>
   signals: ShellSignals
   services: ShellServices
   appService: Pick<AttachedRuntimeClient, "query" | "dispatch" | "subscribe" | "onLane">
-  tabs: Accessor<readonly TabInfo[]>
-  /** How many session tabs are open, which the status modal reports. */
+  /** How many session tabs of the project are open, which the status modal reports. */
   activeSessionCount: Accessor<number>
   appVersion: string
   /** The theme in effect now, which Settings shows as the Theme row's value. */
   currentThemeName: Accessor<string>
-  startChat: () => Promise<SessionCreationSettlement>
-  switchForeground: (id: string) => Promise<void>
-  activateSession: (session: SessionCatalogRow) => Promise<SessionActivationResult>
-  activateSessionById: (sessionId: string) => Promise<void>
-  closeSessionTab: (sessionId: string) => void
-  /** Close chat, which also removes the tab that shows the chat. */
-  closeChat: (sessionId: string) => Promise<void>
+  /** The terminal's Sessions list. */
+  sessionList: Pick<LazyController<SessionModalHook>, "load">
+  /** The terminal's Projects view. Absent for a terminal on another machine. */
+  projectsView: Pick<LazyController<ProjectsModalHook>, "load"> | undefined
   settings: SettingsStore
   /** The header that the header editor edits. */
   header: HeaderDisplay
@@ -130,54 +128,30 @@ interface ModalsDeps {
 
 
 
-/** Delete the foreground session, then fall back to a neighbouring tab.
- *  Delete is destructive durable intent, unlike tab close: a refused delete
- *  keeps the session, so its tab stays until the delete actually lands. The
- *  fallback is derived from the tab list that survives the delete, and it is
- *  applied only while the foreground the user chose has not moved on. */
-export function createActiveSessionDelete(deps: {
-  appService: Pick<RuntimeClient, "dispatch">
-  signals: Pick<ShellSignals, "foregroundRevision">
-  tabs: Accessor<readonly TabInfo[]>
-  closeSessionTab: (sessionId: string) => void
-  switchForeground: (sessionId: string) => Promise<void>
-  startChat: () => Promise<SessionCreationSettlement>
-}): (sessionId: string) => Promise<void> {
-  return async function deleteActiveSession(sessionId: string): Promise<void> {
-    const revision = deps.signals.foregroundRevision()
-    const result = await deps.appService.dispatch({ type: "session.delete", sessionId })
-    if (!result.ok) throw new Error(result.error)
-    const index = deps.tabs().findIndex((tab) => tab.kind === "session" && tab.id === sessionId)
-    deps.closeSessionTab(sessionId)
-    if (deps.signals.foregroundRevision() !== revision) return
-    const remaining = deps.tabs().filter((tab) => tab.kind !== "session" || tab.id !== sessionId)
-    const fallback = index >= 0 ? (remaining[index] ?? remaining[index - 1]) : remaining[0]
-    if (fallback) await deps.switchForeground(fallback.id)
-    else await deps.startChat()
-  }
-}
-
 /** The kernel surfaces that open a modal, which a command reaches through the
  *  surface router. */
-type KernelModalSurfaces = Pick<KernelSurfaceTable, "header" | "background" | "settings" | "auth-profiles" | "provider-models" | "status" | "doctor" | "keyboard-shortcuts" | "commands" | "sessions">
+type KernelModalSurfaces = Pick<KernelSurfaceTable, "header" | "background" | "settings" | "auth-profiles" | "provider-models" | "status" | "doctor" | "keyboard-shortcuts" | "commands" | "sessions" | "projects">
 
 /** Builds the kernel modals. Each controller loads and is created on its
  *  modal's first open, through the shared lazy controller loader, so startup
  *  constructs none of them. The openers and surfaces this returns are the
  *  only way in. */
 export function createModalModals(deps: ModalsDeps) {
-  const { modal, signals, services, switchForeground, startChat, clipboard } = deps
+  const { modal, signals, services, clipboard } = deps
   const [pendingOpens, setPendingOpens] = createSignal(0)
   // Each kernel open supersedes every earlier one, so a first open that
   // waited for its controller never covers a modal that was asked for later.
   let latestOpen = 0
   /** One kernel modal's controller. `open` runs `use` on the controller,
    *  loading it first when needed. After a load, `use` runs only while no
-   *  later kernel open came and `isCurrent`, the presentation check of the
-   *  command that asked, still holds. A load failure is reported here and
-   *  resolves undefined, because every opener is fire-and-forget. */
+   *  later kernel open came, the project is in front, and `isCurrent`, the
+   *  presentation check of the command that asked, still holds. An open that
+   *  did not run `use` resolves undefined. A load failure is reported here
+   *  and does the same. */
   function kernelModal<M, C>(name: string, load: () => Promise<M>, create: (loaded: M) => C) {
-    const controller = createLazyController(load, create)
+    return openedInTurn(name, createLazyController(load, create))
+  }
+  function openedInTurn<C>(name: string, controller: Pick<LazyController<C>, "current" | "load">) {
     async function open<R>(use: (loaded: C) => R, isCurrent?: () => boolean): Promise<Awaited<R> | undefined> {
       const request = ++latestOpen
       const loaded = controller.current()
@@ -193,7 +167,7 @@ export function createModalModals(deps: ModalsDeps) {
       })
       const result = batch(() => {
         setPendingOpens((count) => count - 1)
-        const wanted = created !== undefined && request === latestOpen && (isCurrent === undefined || isCurrent())
+        const wanted = created !== undefined && request === latestOpen && deps.inFront() && (isCurrent === undefined || isCurrent())
         return wanted ? use(created) : undefined
       })
       return await result
@@ -403,55 +377,15 @@ export function createModalModals(deps: ModalsDeps) {
     modal,
     renderModal: (scroll) => <LazyModalHelp onClose={() => modal.clear()} scroll={scroll} />,
   }))
-  const sessions = kernelModal("sessions", () => kernelModalControllers.sessions(), ({ useSessionModal }) => {
-    const sessionModal = useSessionModal({
-      modal,
-      renderModal: () => (
-        <LazySessionModal
-          result={sessionModal.sessionModalResult()}
-          cursor={sessionModal.modalCursor()}
-          navigationRevision={sessionModal.modalNavigationRevision()}
-          actions={sessionModal.sessionModalActions()}
-          appService={deps.appService}
-          onClose={() => sessionModal.closeSessionsModal()}
-          onRowClick={sessionModal.selectModalItem}
-          onOpenFromPreview={sessionModal.openFromPreview}
-          filterQuery={sessionModal.filterQuery()}
-          inputPresentation={sessionModal.inputPresentation()}
-          inputPlaceholder="Search"
-          renaming={sessionModal.renameState() !== undefined}
-          renameField={sessionModal.renameState()?.field}
-          renamePresentation={sessionModal.renamePresentation}
-          foregroundId={signals.foregroundId()}
-          statusView={signals.statusView}
-          chatMark={signals.chatMark}
-          now={sessionModal.pickerNow()}
-          confirmDeleteSessionId={sessionModal.modalConfirmDelete()}
-          showThinking={signals.display.showThinking}
-          diffColors={() => signals.display.diffColors}
-        />
-      ),
-      signals,
-      appService: deps.appService,
-      showToast: services.showToast,
-      clipboard,
-      sessions: signals.listedSessions,
-      sessionCatalogErrors: signals.sessionCatalogErrors,
-      activateSession: deps.activateSession,
-      activateSessionById: deps.activateSessionById,
-      landOnEntry: deps.navigateToProcess,
-      closeChat: deps.closeChat,
-      deleteActiveSession: createActiveSessionDelete({
-        appService: deps.appService,
-        signals,
-        tabs: deps.tabs,
-        closeSessionTab: deps.closeSessionTab,
-        switchForeground,
-        startChat,
-      }),
-    })
-    return sessionModal
-  })
+  // The terminal owns the one Sessions list and its controller. It opens here, in turn with the other modals of the
+  // project in front, and always through the terminal's load, which holds the keys until the list takes them.
+  const sessions = openedInTurn<SessionModalHook>("sessions", { current: () => undefined, load: deps.sessionList.load })
+  const openSessions = (isCurrent?: () => boolean) => sessions.open((list) => { list.openSessionsModal() }, isCurrent)
+  const projects = deps.projectsView && kernelModal("projects", deps.projectsView.load, (view) => view)
+  async function openProjects(isCurrent?: () => boolean): Promise<void> {
+    if (projects) await projects.open((view) => view?.openProjectsModal(), isCurrent)
+    else services.showToast({ message: PROJECTS_ELSEWHERE, variant: "info" })
+  }
   const auth = kernelModal("auth", () => Promise.all([kernelModalControllers.auth(), settings.load()]), ([{ useAuthModal }]) => {
     const authModal = useAuthModal({
       auth: signals.auth,
@@ -550,7 +484,8 @@ export function createModalModals(deps: ModalsDeps) {
       currentThemeName: deps.currentThemeName,
       openThemeModal: () => { void theme.open((controller) => controller.openThemeModal()) },
       openSettingsDestination,
-      openSessionsModal: () => { void sessions.open((controller) => controller.openSessionsModal()) },
+      openSessionsModal: () => { void openSessions() },
+      openProjectsModal: projects && (() => { void openProjects() }),
       openStatusModal: () => { void status.open((controller) => controller.openStatusModal()) },
     })
     settingsTree.bindRoot({ open: settingsModal.openSettingsModal, isOpen: settingsModal.settingsModalOpen })
@@ -566,7 +501,8 @@ export function createModalModals(deps: ModalsDeps) {
     "doctor": ({ isCurrent }) => doctor.open((open) => open(), isCurrent),
     "keyboard-shortcuts": ({ isCurrent }) => help.open((controller) => controller.openHelpModal(), isCurrent),
     "commands": ({ isCurrent }) => commands.open((controller) => controller.openCommandPalette(), isCurrent),
-    "sessions": ({ isCurrent }) => sessions.open((controller) => controller.openSessionsModal(), isCurrent),
+    "sessions": ({ isCurrent }) => openSessions(isCurrent),
+    "projects": ({ isCurrent }) => openProjects(isCurrent),
   }
   return {
     surfaces,
@@ -574,8 +510,11 @@ export function createModalModals(deps: ModalsDeps) {
     openWorkflowModels: (target: WorkflowModelsTarget) => model.open((controller) => controller.openWorkflowModels(target)),
     openCommandPalette: () => commands.open((controller) => controller.openCommandPalette()),
     openThemeModal: () => theme.open((controller) => controller.openThemeModal()),
-    openSessionsModal: () => sessions.open((controller) => controller.openSessionsModal()),
-    openAuthModal: () => auth.open((controller) => controller.openAuthModal()),
+    openSessionsModal: () => openSessions(),
+    /** Offers provider setup. `onUndelivered` runs when it could not open. */
+    openAuthModal: (onUndelivered: () => void): void => {
+      void auth.open((controller) => { controller.openAuthModal(); return true }).then((opened) => { if (opened !== true) onUndelivered() })
+    },
     /** Answers true at once: the question opens when the controller has
      *  loaded, and `onUndelivered` runs when it cannot. */
     openLoginQuestion: (questionId: string, onUndelivered: () => void): boolean => {

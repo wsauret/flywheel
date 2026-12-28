@@ -2,13 +2,16 @@ import { expect, test } from "bun:test"
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs"
 import { join, posix } from "node:path"
 
+import { projectEntryDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
+import { recordedProjects } from "../../../../../src/infra/projects/project-records.js"
 import { createAccountProjectRegistry } from "../../../../../src/orchestration/app-service/account/account-project-registry.js"
 import { readExport, sealExport, stagedUnit, startExport } from "../../../../../src/orchestration/modules/remote/cli/clone/machine-export.js"
-import { sendExport } from "../../../../../src/orchestration/modules/remote/cli/clone/machine-transfer.js"
+import { sendExport, takesDataApart } from "../../../../../src/orchestration/modules/remote/cli/clone/machine-transfer.js"
 import { transferProgress } from "../../../../../src/orchestration/modules/remote/cli/clone/transfer-progress.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { accountAt, temporaryDirectories } from "../../../../helpers/directories.js"
 import { POSIX_FILE_MODES } from "../../../../helpers/posix-modes.js"
 import { loopbackHost, machineHome } from "./_machine-loopback.js"
+import type { MachineSetupHost } from "../../../../../src/orchestration/module-contract/cli-contribution.js"
 
 /** The upload of a clone (PI-REMOTE-050), from a real export on this
  *  computer into a real account folder of the machine. */
@@ -56,7 +59,7 @@ test("files arrive with their content, modes and links, the project is listed, a
     expect(statSync(join(target, "run.sh")).mode & 0o777).toBe(0o755)
     expect(statSync(join(home, ".config", "app.env")).mode & 0o777).toBe(0o600)
   }
-  const registry = createAccountProjectRegistry({ userDataRoot: join(home, ".flywheel") })
+  const registry = createAccountProjectRegistry(accountAt(join(home, ".flywheel")))
   try { expect(await registry.list()).toMatchObject([{ projectRoot: realpathSync(target), label: "app" }]) } finally { await registry.dispose() }
   expect(existsSync(directory)).toBe(false)
   // Only what answers a run that lost this one's answers stays for a while.
@@ -87,8 +90,50 @@ test("a folder that is at the project's place already stays, and is not listed a
   expect(result).toEqual({ kept: [target], failed: [] })
   expect(readdirSync(target)).toEqual(["mine"])
   expect(lstatSync(join(home, ".config", "app.env")).isFile()).toBe(true)
-  const registry = createAccountProjectRegistry({ userDataRoot: join(home, ".flywheel") })
+  const registry = createAccountProjectRegistry(accountAt(join(home, ".flywheel")))
   try { expect(await registry.list()).toEqual([]) } finally { await registry.dispose() }
+})
+
+test.each([
+  ["goes into the entry of the project that arrived with it", false],
+  ["stays out when another folder was at the project's place", true],
+])("project data in a unit of its own %s", async (_name, occupied) => {
+  const { directory, home, target } = project()
+  const data = stagedUnit(directory, 2)
+  mkdirSync(join(data, ".flywheel", "memory"), { recursive: true })
+  writeFileSync(join(data, ".flywheel", "memory", "MEMORY.json"), "project memory")
+  const sealed = sealExport(directory, [
+    { to: target, section: "Project files", project: { root: target, label: "app" } },
+    { to: posix.join(home, ".config", "app.env"), section: "Private files" },
+    { to: posix.join(target, ".flywheel"), section: "Session files", data: { project: target, path: ".flywheel" } },
+  ])
+  if (occupied) mkdirSync(target, { recursive: true })
+  const result = await sendExport(loopbackHost(home).host, sealed, { print: () => {} })
+  const userDataRoot = join(home, ".flywheel")
+  const found = recordedProjects(userDataRoot).map(({ id }) => readFileSync(join(projectEntryDir(userDataRoot, id), "memory", "MEMORY.json"), "utf8"))
+  expect({ found, kept: result.kept, failed: result.failed, listed: result.placement !== undefined })
+    .toEqual(occupied ? { found: [], kept: [target, posix.join(target, ".flywheel")], failed: [], listed: false } : { found: ["project memory"], kept: [], failed: [], listed: true })
+  expect(existsSync(join(target, ".flywheel"))).toBe(false)
+})
+
+/** The machine with a release from before the units of data, whose answer names no such unit. */
+const earlierRelease = (host: MachineSetupHost): MachineSetupHost => ({
+  ...host,
+  start: (command, terminal, stdin) => host.start(command, { ...terminal, output: (line) => { terminal.output(line.replace(',"takesDataApart":true', "")) } }, stdin),
+})
+
+test("a machine whose release places no data apart from the checkout is asked first, and gets no part of such a clone", async () => {
+  const { directory, home, target, sealed: whole } = project()
+  const later = loopbackHost(home)
+  expect([await takesDataApart(later.host), await takesDataApart(earlierRelease(later.host))]).toEqual([true, false])
+  mkdirSync(join(stagedUnit(directory, 2), ".flywheel"), { recursive: true })
+  const sealed = sealExport(directory, [...whole.units, { to: posix.join(target, ".flywheel"), section: "Session files", data: { project: target, path: ".flywheel" } }])
+  const machine = loopbackHost(home)
+  await expect(sendExport(earlierRelease(machine.host), sealed, { print: () => {} })).rejects.toThrow("Update Flywheel on the machine")
+  expect(machine.confirmed).toEqual([0])
+  expect([existsSync(target), existsSync(join(home, ".config"))]).toEqual([false, false])
+  // After the update of the machine, the same copy goes.
+  expect(await sendExport(loopbackHost(home).host, sealed, { print: () => {} })).toMatchObject({ placement: expect.any(String), kept: [], failed: [] })
 })
 
 test("a file that could not be put in its place waits for the next run, which sends no part again", async () => {

@@ -12,7 +12,7 @@ import { ImageOutcomeUnknownError, type ImageGeneration } from "../../../../../s
 import { imageGenerationModule } from "../../../../../src/orchestration/modules/image-generation/module.js"
 import { createGenerateImageTool } from "../../../../../src/orchestration/modules/image-generation/tool.js"
 import { authProviders } from "../../../../helpers/auth-context.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { twoColorPng } from "../../../../helpers/image.js"
 import { moduleRuntimeServices } from "../../../../helpers/module-runtime-services.js"
 import { testProviderRegistry } from "../../../../helpers/provider-authority.js"
@@ -38,7 +38,7 @@ describe("generate_image", () => {
     }
     const built = createGenerateImageTool({ images, limits: { edgeMultiple: 16 }, ...(timeLimitMs === undefined ? {} : { timeLimitMs }) })
     const run = (input: { readonly [field: string]: unknown }, signal?: AbortSignal) =>
-      built.execute({ prompt: "a harbor", path: "art/harbor.png", ...input }, makeContext({ executionCwd: cwd, projectRoot: cwd, scratchDir, availableTools: new Set(["read"]), ...(signal ? { signal } : {}) }))
+      built.execute({ prompt: "a harbor", path: "art/harbor.png", ...input }, makeContext({ executionCwd: cwd, ...projectFolders(cwd), scratchDir, availableTools: new Set(["read"]), ...(signal ? { signal } : {}) }))
     return { cwd, scratchDir, requests, run }
   }
 

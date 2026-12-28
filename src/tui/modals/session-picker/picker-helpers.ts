@@ -1,34 +1,16 @@
+import { waitingChatsLabel } from "../../../protocol/client/projects/project-data-copy.js"
 import { fg as stFg, type RGBA, type TextChunk } from "@opentui/core"
-import { displayWidth } from "@tui/terminal/text.js"
-import { excerptRepeatsSnippet } from "../../../protocol/transcript/search-snippet.js"
 import type { SessionCatalogRow } from "../../../protocol/runtime/app-service-types.js"
-import type { GroupedChat, SessionListGroup } from "../../../protocol/client/session/session-list-groups.js"
-import type { StoppedChat } from "../../../protocol/session/unread-protocol-types.js"
+import type { AccountFeedChat } from "../../../protocol/rpc/account-feed.js"
 import type { ChatTurnEnding } from "../../../protocol/session/chat-settlement-protocol-types.js"
-import type { PickerFoundRow, PickerRow, PickerSessionRow } from "./picker-types.js"
+import { displayWidth, graphemes, truncateToWidth } from "../../terminal/text.js"
+import type { PickerChatRow, PickerCommandRow, PickerSessionRow } from "./picker-types.js"
 
 export interface DiffStatChunkColors {
   readonly success: RGBA
   readonly warning: RGBA
   readonly error: RGBA
   readonly muted: RGBA
-}
-
-/** The picker's rows for chats in the places that `groupSessionList` gives
- *  them: a heading above each group that has a chat, and a spacer between
- *  groups (PI-INTERACTION-184). */
-export function flattenSessionRows(grouped: readonly GroupedChat<SessionCatalogRow>[]): PickerRow[] {
-  const flattened: PickerRow[] = []
-  let group: SessionListGroup | undefined
-  for (const { row, group: next, lastActiveAt, stopped } of grouped) {
-    if (next !== group) {
-      if (group !== undefined) flattened.push({ kind: "header", id: `spacer:${next}`, label: "" })
-      flattened.push({ kind: "header", id: `header:${next}`, label: next })
-      group = next
-    }
-    flattened.push({ kind: "session", id: row.id, session: row, group: next, lastActiveAt, ...(stopped ? { stopped } : {}) })
-  }
-  return flattened
 }
 
 export function formatCompactTimeAgo(nowMs: number, thenMs: number): string {
@@ -47,6 +29,37 @@ export function formatCompactTimeAgo(nowMs: number, thenMs: number): string {
   return `${months}mo`
 }
 
+/** A project's name, or the path that tells it from another of its name, in
+ *  at most `width` columns. A path that is too wide loses the folders that
+ *  the other project also has, and then the text is cut in its middle,
+ *  because the names of copies differ at their start or at their end. */
+export function projectNameToWidth(name: string, width: number): string {
+  if (displayWidth(name) <= width) return name
+  const own = /^(?:…?\/)?[^/]+/.exec(name)?.[0] ?? name
+  if (displayWidth(own) <= width) return own
+  const start = truncateToWidth(own, Math.ceil(width / 2), "…")
+  let end = ""
+  for (const { segment } of graphemes(own).toReversed()) {
+    if (displayWidth(start + segment + end) > width) break
+    end = segment + end
+  }
+  return start + end
+}
+
+/** The words of a row that Enter runs. */
+export function commandRowText(row: PickerCommandRow): string {
+  switch (row.kind) {
+    case "new": return row.path ?? row.project.label
+    case "more": return `View all ${row.count}`
+    case "waiting": return waitingChatsLabel(row.project) ?? ""
+    case "search": {
+      const [first, second] = row.projects
+      if (row.projects.length > 2) return `Search messages in ${row.projects.length} more projects`
+      return `Search messages in ${second ? `${first?.label} and ${second.label}` : first?.label} too`
+    }
+  }
+}
+
 export function parseSessionIdQuery(query: string, knownIds: ReadonlySet<string>): string | null {
   const trimmed = query.trim()
   return knownIds.has(trimmed) ? trimmed : null
@@ -58,48 +71,44 @@ export function timeAgoColumnWidth(labels: readonly string[]): number {
   return width
 }
 
+/** Nonzero line counts in display order, shared by measurement and painting. */
+export function diffLabels(diff: NonNullable<SessionCatalogRow["diffStats"]>, format: (count: number) => string = String) {
+  return [
+    ...(diff.added ? [{ text: "+" + format(diff.added), tone: "success" as const }] : []),
+    ...(diff.modified ? [{ text: "~" + format(diff.modified), tone: "warning" as const }] : []),
+    ...(diff.removed ? [{ text: "-" + format(diff.removed), tone: "error" as const }] : []),
+  ]
+}
+
 export function buildDiffStatChunks(
   diffStats: SessionCatalogRow["diffStats"],
   colors: DiffStatChunkColors,
   format: (count: number) => string = String,
 ): TextChunk[] {
   if (!diffStats) return []
-  const chunks: TextChunk[] = []
-  const add = (value: number, sign: string, color: RGBA) => {
-    if (value <= 0) return
-    if (chunks.length) chunks.push(stFg(colors.muted)(" "))
-    chunks.push(stFg(color)(sign + format(value)))
-  }
-  add(diffStats.added, "+", colors.success)
-  add(diffStats.modified, "~", colors.warning)
-  add(diffStats.removed, "-", colors.error)
-  return chunks
+  return diffLabels(diffStats, format).flatMap(({ text, tone }, index) =>
+    [...(index ? [stFg(colors.muted)(" ")] : []), stFg(colors[tone])(text)])
 }
 
-/** Past the cursor and status dot, aligned with the title. */
-export const DETAIL_INDENT = "    "
-
-/** The extra line under a match, only when it adds information. */
-export function foundExcerpt({ found }: PickerFoundRow, rowWidth = Infinity): string | undefined {
-  const text = found.excerpt?.text.replace(/\s+/g, " ").trim()
-  const fits = (line: string) => displayWidth(line) <= rowWidth - DETAIL_INDENT.length
-  return text && !excerptRepeatsSnippet(found.snippet, text, fits) ? text : undefined
+/** What the time column says of a chat: how long ago it was last active, or
+ *  that its agent works, where no heading says so. */
+export function pickerRowTime(row: PickerChatRow, nowMs: number): string {
+  return row.kind === "session" && row.namesWork && row.chat.working ? "working" : formatCompactTimeAgo(nowMs, row.lastActiveAt)
 }
 
-/** The terminal lines a picker row takes: a chat found by its messages adds
- *  its matching words and, when known, where it stands, and a chat that
- *  stopped unread adds what it stopped with. */
-export function pickerRowLines(row: PickerRow, rowWidth = Infinity): number {
-  if (row.kind === "found") return foundExcerpt(row, rowWidth) ? 3 : 2
-  return row.kind === "session" && row.stopped && stopDetail(row.stopped) !== undefined ? 2 : 1
+/** A chat's name in a row and in a toast: its title, or its id when untitled. */
+export function chatName({ title, shortTitle, id }: Pick<AccountFeedChat, "title" | "shortTitle" | "id">): string {
+  return title || shortTitle || id
 }
 
-/** When a row's chat was last active, in milliseconds: the time that its
- *  place gives a listed chat, and a found chat's newest entry, which the
- *  search read, or else the catalog's last update. */
-export function pickerRowLastActive(row: PickerSessionRow | PickerFoundRow): number {
-  if (row.kind === "session") return row.lastActiveAt
-  return row.found.lastActivityAt ?? new Date(row.session.lastUpdated).getTime()
+/** The lines that a chat changed. The catalog of a connected project is newer than the feed. */
+export function chatDiffStats({ chat, catalog }: Pick<PickerChatRow, "chat" | "catalog">): AccountFeedChat["diffStats"] {
+  return catalog === undefined || catalog.totalsLoading ? chat.diffStats : catalog.diffStats
+}
+
+/** What a chat used, as `chatDiffStats` takes it. */
+export function chatUsage({ chat, catalog }: Pick<PickerChatRow, "chat" | "catalog">): AccountFeedChat["usage"] {
+  return catalog === undefined || catalog.totalsLoading ? chat.usage : catalog
 }
 
 type TurnFailureKind = Extract<ChatTurnEnding, { readonly kind: "failed" }>["failure"]
@@ -118,7 +127,7 @@ const FAILURE_WORDS = {
 
 /** What a stopped chat stopped with: the first line of its final message,
  *  or the words for its error. None for a final message with no text. */
-export function stopDetail(stopped: StoppedChat): string | undefined {
+export function stopDetail(stopped: NonNullable<PickerSessionRow["stopped"]>): string | undefined {
   const { ending } = stopped
   if (ending.kind === "failed") return FAILURE_WORDS[ending.failure]
   if (ending.kind === "refused") return "The model provider refused the conversation"

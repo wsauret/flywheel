@@ -7,6 +7,8 @@ import { basename, dirname, join, posix, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Option, Schema } from "effect";
 import { exposurePatterns, exposures, publishedDiffLines, type PrivateIdentity } from "./review-fixture-publication.js";
+import { resolveEventStoreDbFile } from "../src/infra/platform/files/paths.js";
+import { foldersAt } from "../src/infra/projects/project-place.js";
 import { contentReader } from "../src/infra/substrate/store/packed-content.js";
 import { harnessLintFile, loadHarnessLint, type HarnessLint } from "../src/orchestration/modules/development/benchmark/records/harness-names.js";
 
@@ -851,7 +853,7 @@ if (import.meta.main) {
   const history = readHistory();
   const [first] = history.commits;
   if (!first) throw new Error("Cannot read the repository's first commit");
-  const store = loadStore(values.store ?? join(REPO, ".flywheel", "flywheel.sqlite"), first.ms);
+  const store = loadStore(values.store ?? resolveEventStoreDbFile(foldersAt(join(homedir(), ".flywheel"), REPO).stateDir), first.ms);
   const outcome: Outcome = new Map();
   try {
     const sources: Sources = { history, scrub: (text) => lint ? lint.scrub(text, (term) => `peerAgent${term + 1}`) : { text, lines: 0 }, ...lint ? { lint } : {}, exposure: exposurePatterns(privateIdentity()) };

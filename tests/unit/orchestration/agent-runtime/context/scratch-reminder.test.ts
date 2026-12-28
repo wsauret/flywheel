@@ -8,13 +8,13 @@ import { createScratchReminder } from "../../../../../src/orchestration/agent-ru
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { RequestToolMap, testBaseTools } from "../../../../helpers/request-tool-surface.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { makeCaptureClient } from "./_loop-fixtures.js";
 
 const temporary = temporaryDirectories();
 /** The sweep's limit, which the reminder shares: an entry over 100 MiB is large. */
 const LIMIT = 100 * 1024 * 1024;
-const loopIdentity = { userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", providerSessionKey: "scratch-reminder", promptCacheKey: "scratch-reminder", artifactScopeId: "scratch-reminder", retrievalSessionId: "scratch-reminder" };
+const loopIdentity = { userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), providerSessionKey: "scratch-reminder", promptCacheKey: "scratch-reminder", artifactScopeId: "scratch-reminder", retrievalSessionId: "scratch-reminder" };
 
 /** A sparse file: its size counts toward the limit without writing the bytes. */
 function plant(file: string, bytes: number): void {

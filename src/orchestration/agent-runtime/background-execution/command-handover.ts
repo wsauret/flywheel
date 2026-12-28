@@ -29,6 +29,7 @@
  * key, so a repeat of one commits once.
  */
 
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import { handoverChannelAddress, removeHandoverRemains, type OutcomeRecordRead } from "../../../infra/supervision/launch/command-handover.js"
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
@@ -59,8 +60,8 @@ export interface CommandHandoverAuthority {
    *  channel, and whose build its supervisor holds live. */
   readonly userDataRoot: string
   readonly lane: ServeLane
-  /** The project whose private directory holds the file of each piece of saved work. */
-  readonly projectRoot: string
+  /** The data folder of the project, which holds the file of each piece of saved work. */
+  readonly stateDir: ProjectStateDir
   /** Whether this executor's stop for a planned replacement has begun. Every
    *  host that closes from then on hands its commands to the next build; a
    *  host that closes at any other time ends them. */

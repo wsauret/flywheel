@@ -3,8 +3,9 @@ import { Cause, Deferred, Effect, Exit, Scope, Stream } from "effect"
 import { Socket } from "effect/socket"
 
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
-import type { AccountProjectClone, ClonedProject } from "../../app-service/account/account-project-clone.js"
-import type { AccountProjectRegistry } from "../../app-service/account/account-project-registry.js"
+import type { AccountProjectClone } from "../../app-service/account/project-management/account-project-clone.js"
+import type { ProjectId } from "../../../infra/projects/project-records.js"
+import type { AccountProject, AccountProjectRegistry } from "../../app-service/account/account-project-registry.js"
 import { powerReserved, type AccountService } from "../../app-service/account/account-service.js"
 import type { RelayChannelSocket } from "../../../protocol/modules/remote/relay-channel.js"
 import { decodeJsonFrame, DEFAULT_REMOTE_APP_ORIGIN, fromBase64Url, type OpenFrame, type Placement } from "../../../protocol/modules/remote/relay-protocol.js"
@@ -38,11 +39,13 @@ interface OpenedProject { dispose(): Promise<void> }
 /** One creation a device asked for: `cloned` settles once the clone is
  *  recorded, `opened` once the project is open. */
 interface ProjectCreation {
-  readonly cloned: Promise<ClonedProject>
+  readonly cloned: Promise<AccountProject>
   readonly opened: Promise<void>
 }
-interface Announcement {
-  readonly root: string
+/** The dormant placement of one project. The relay reads a placement only when
+ *  its channel attaches, so another label takes another channel. */
+interface ProjectAnnouncement {
+  readonly label: string
   readonly channel: RelayControlChannel
 }
 /** How a pairing window ended: the answer each request still waiting on it
@@ -70,13 +73,13 @@ interface MachinePairing {
 export interface AccountRelayService {
   busy(): boolean
   /** Called after the account publishes opening, before live project services start. */
-  prepareProject(projectRoot: string): Promise<void>
+  prepareProject(id: ProjectId): Promise<void>
   /** The account's Keep awake for phone references by project. `held`
-   *  answers whether a phone's wake holds `projectRoot` awake. `hold` holds
-   *  an open `projectRoot` awake, as a phone's wake of it does, until the
+   *  answers whether a phone's wake holds the project awake. `hold` holds
+   *  an open project awake, as a phone's wake of it does, until the
    *  project closes: a successor calls it for a project the phone kept awake
    *  under the previous build while that build handed its commands over. */
-  readonly phoneKeepAwake: { held(projectRoot: string): boolean; hold(projectRoot: string): Promise<void> }
+  readonly phoneKeepAwake: { held(id: ProjectId): boolean; hold(id: ProjectId): Promise<void> }
   /** Serves `flywheel remote` (`RemoteAccountRequest`): pairs a device
    *  through the machine placement, revokes a device, or forgets a project.
    *  Each change is written once here, and every placement of this process
@@ -108,8 +111,8 @@ export function createAccountRelayService(options: {
   readonly pairingWindowMs?: number
 }): AccountRelayService {
   const connect = options.connectWebSocket ?? ((url: string) => new WebSocket(url))
-  const announcements = new Map<string, Announcement>()
-  const awakeProjects = new Set<string>()
+  const announcements = new Map<ProjectId, ProjectAnnouncement>()
+  const awakeProjects = new Set<ProjectId>()
   // Each machine channel a device opened, owned until it ends or the service stops.
   const channelWork = Scope.makeUnsafe("parallel")
   // Phone opens outlive the dormant control that hands ownership to the
@@ -137,8 +140,8 @@ export function createAccountRelayService(options: {
     first: (device, error) => log.warn("relay machine channel failed", { device, error }),
     repeated: (device, repeats) => log.warn("relay machine channel failed again", { device, count: repeats.count, windowMs: repeats.windowMs }),
   })
-  const dormant = (root: string): boolean => {
-    const slot = options.projects.project(root)
+  const dormant = (id: ProjectId): boolean => {
+    const slot = options.projects.project(id)
     return slot === undefined || (slot.state === "failed" && slot.runtime === undefined)
   }
 
@@ -151,15 +154,15 @@ export function createAccountRelayService(options: {
     return identity
   }
   const wanted = () => !disposed && devices.length > 0
-  const holdAwake = async (root: string): Promise<void> => {
-    if (awakeProjects.has(root)) return
-    awakeProjects.add(root)
+  const holdAwake = async (id: ProjectId): Promise<void> => {
+    if (awakeProjects.has(id)) return
+    awakeProjects.add(id)
     // The hold is idempotent and owns whether an inhibitor lives, so each newly
     // held project is a point at which a hold that gave up tries again.
     await options.keepAwake.hold()
   }
-  const releaseAwake = async (root: string): Promise<void> => {
-    if (!awakeProjects.delete(root) || awakeProjects.size > 0) return
+  const releaseAwake = async (id: ProjectId): Promise<void> => {
+    if (!awakeProjects.delete(id) || awakeProjects.size > 0) return
     await options.keepAwake.release()
   }
   // Each channel resolves the identity before it reads its placement.
@@ -167,68 +170,62 @@ export function createAccountRelayService(options: {
     if (identity === undefined) throw new Error("the placement has no identity yet")
     return identity
   }
-  const placement = (record: Awaited<ReturnType<AccountProjectRegistry["list"]>>[number]): Placement => ({
-    id: placementIdentity().placementId(record.projectRoot),
-    projectLabel: record.label,
+  const placement = (project: AccountProject): Placement => ({
+    id: placementIdentity().placementId(project.address.name),
+    projectLabel: project.label,
     version: options.version,
     protocolVersion: RUNTIME_PROTOCOL_VERSION,
     state: "dormant",
   })
 
-  const announce = (record: Awaited<ReturnType<AccountProjectRegistry["list"]>>[number]): Announcement => {
-    const announcement: Announcement = {
-      root: record.projectRoot,
-      channel: createRelayControlChannel({
-        relayUrl: () => relayUrl,
-        identity: requireIdentity,
-        placement: () => placement(record),
-        ...(options.client === undefined ? {} : { client: options.client }),
-        devices: () => devices,
-        wanted: () => wanted() && dormant(record.projectRoot),
-        connect,
-        // The channel records its own failures; a dormant announcement has
-        // no status to publish.
-        onLink: () => {},
-        onOpen: async (frame, send) => {
-          if (frame.kind !== "device") return
-          if (pairedDevice(frame.deviceId) === undefined) {
-            log.warn("dormant project wake refused", { projectRoot: record.projectRoot, device: frame.deviceId, reason: "device not paired" })
-            send({ type: "decline", channelId: frame.channelId, reason: "start_failed" })
-            return
-          }
-          await trackOpening((async () => {
-            send({ type: "decline", channelId: frame.channelId, reason: "starting" })
-            const started = performance.now()
-            log.info("device woke a dormant project", { projectRoot: record.projectRoot, device: frame.deviceId })
-            try {
-              // Register with the canonical opening before waiting for the inhibitor.
-              await Promise.all([options.projects.open(record.projectRoot, "device wake"), holdAwake(record.projectRoot)])
-            } catch (error) {
-              log.warn("project a device woke did not open", { projectRoot: record.projectRoot, device: frame.deviceId, durationMs: durationMs(started), error: errorMessage(error), errorDetail: errorDetail(error) })
-              // The dormant control has handed ownership to the project before
-              // fallible startup. The account's machine control stays attached.
-              machine.send({ type: "decline", channelId: frame.channelId, reason: "start_failed" })
-              await releaseAwake(record.projectRoot)
-            }
-          })())
-        },
-      }),
-    }
-    return announcement
-  }
+  const announce = (project: AccountProject): RelayControlChannel => createRelayControlChannel({
+    relayUrl: () => relayUrl,
+    identity: requireIdentity,
+    placement: () => placement(project),
+    ...(options.client === undefined ? {} : { client: options.client }),
+    devices: () => devices,
+    wanted: () => wanted() && dormant(project.id),
+    connect,
+    // The channel records its own failures; a dormant announcement has
+    // no status to publish.
+    onLink: () => {},
+    onOpen: async (frame, send) => {
+      if (frame.kind !== "device") return
+      if (pairedDevice(frame.deviceId) === undefined) {
+        log.warn("dormant project wake refused", { projectId: project.id, device: frame.deviceId, reason: "device not paired" })
+        send({ type: "decline", channelId: frame.channelId, reason: "start_failed" })
+        return
+      }
+      await trackOpening((async () => {
+        send({ type: "decline", channelId: frame.channelId, reason: "starting" })
+        const started = performance.now()
+        log.info("device woke a dormant project", { projectId: project.id, device: frame.deviceId })
+        try {
+          // Register with the canonical opening before waiting for the inhibitor.
+          await Promise.all([options.projects.open(project.id, "device wake"), holdAwake(project.id)])
+        } catch (error) {
+          log.warn("project a device woke did not open", { projectId: project.id, device: frame.deviceId, durationMs: durationMs(started), error: errorMessage(error), errorDetail: errorDetail(error) })
+          // The dormant control has handed ownership to the project before
+          // fallible startup. The account's machine control stays attached.
+          machine.send({ type: "decline", channelId: frame.channelId, reason: "start_failed" })
+          await releaseAwake(project.id)
+        }
+      })())
+    },
+  })
 
   /** Opens a project a device created and holds the machine awake for it,
    *  as a phone's wake does. */
-  const openCreated = async (project: ClonedProject): Promise<void> => {
+  const openCreated = async (project: AccountProject): Promise<void> => {
     // Remote access stopped while the clone ran: the clone is recorded, and
     // the project waits asleep in the list.
     if (disposed) throw new Error(`The machine cloned ${project.label}, and it waits in the list until it is chosen.`)
-    await holdAwake(project.projectRoot)
+    await holdAwake(project.id)
     try {
-      await options.projects.open(project.projectRoot, "repository clone")
+      await options.projects.open(project.id, "repository clone")
     } catch (error) {
-      await releaseAwake(project.projectRoot)
-      log.warn("project a device created did not open", { projectRoot: project.projectRoot, error: errorMessage(error), errorDetail: errorDetail(error) })
+      await releaseAwake(project.id)
+      log.warn("project a device created did not open", { projectId: project.id, error: errorMessage(error), errorDetail: errorDetail(error) })
       throw new Error(`The machine cloned ${project.label} but could not open it. Choose it to try again.`, { cause: error })
     }
   }
@@ -273,19 +270,18 @@ export function createAccountRelayService(options: {
     const asked = yield* Deferred.await(request).pipe(Effect.timeoutOrElse({ duration: CREATE_REQUEST_TIMEOUT_MS, orElse: () => Effect.fail(new Error("the device did not name a repository in time")) }))
     machineChannelFailures.end(device.id)
     if (asked.type === "placement.resolve") {
-      const projects = yield* Effect.tryPromise({ try: () => options.registry.list(), catch: (error) => error })
       // Releases before 2026-11-25 announced the unkeyed SHA-256 of the root,
       // which a device's saved selection still holds. Current devices retry
       // unanswered requests, so this handler must outlive the sender.
-      const project = projects.find((candidate) => createHash("sha256").update(candidate.projectRoot).digest("base64url") === asked.placementId)
+      const project = options.registry.list().find((candidate) => createHash("sha256").update(candidate.address.name).digest("base64url") === asked.placementId)
       log.info("device resolved an earlier placement id", { device: device.id, found: project !== undefined })
-      yield* answer({ type: "placement.resolved", ...(project === undefined ? {} : { placementId: runtimeIdentity.placementId(project.projectRoot) }) })
+      yield* answer({ type: "placement.resolved", ...(project === undefined ? {} : { placementId: runtimeIdentity.placementId(project.address.name) }) })
     } else {
       log.info("device asked to create a project", { device: device.id })
       const creation = createProject(asked.repository)
       const outcome = yield* Effect.exit(Effect.gen(function*() {
         const project = yield* Effect.tryPromise({ try: () => creation.cloned, catch: (error) => error })
-        const named = { placementId: runtimeIdentity.placementId(project.projectRoot), projectLabel: project.label }
+        const named = { placementId: runtimeIdentity.placementId(project.address.name), projectLabel: project.label }
         yield* answer({ type: "project.opening", ...named })
         yield* Effect.tryPromise({ try: () => creation.opened, catch: (error) => error })
         yield* answer({ type: "project.created", ...named })
@@ -456,8 +452,9 @@ export function createAccountRelayService(options: {
   }
 
   const forget = async (projectRoot: string): Promise<RemoteAccountAnswer> => {
-    if (!(await options.registry.list()).some((project) => project.projectRoot === projectRoot)) return { type: "result", kind: "rejected", message: `No project is recorded at ${projectRoot}` }
-    await options.registry.forget(projectRoot)
+    const project = options.registry.list().find((candidate) => candidate.projectRoot === projectRoot)
+    if (project === undefined) return { type: "result", kind: "rejected", message: `No project is recorded at ${projectRoot}` }
+    options.registry.forget(project.id)
     return { type: "result", kind: "committed" }
   }
 
@@ -478,45 +475,52 @@ export function createAccountRelayService(options: {
     // An attached channel told the relay its devices only at attach; a
     // revoked device stays admitted there until it hears the new list.
     if (devices.join(",") !== before.join(",")) {
-      const told = [machine, ...[...announcements.values()].map((current) => current.channel)].filter((channel) => channel.send({ type: "devices", devices }))
+      const told = [machine, ...Array.from(announcements.values(), ({ channel }) => channel)].filter((channel) => channel.send({ type: "devices", devices }))
       log.info("relay device list changed", { devices: devices.length, placementsTold: told.length })
     }
     if (store.identity === undefined) identity = undefined
-    // The registry forgets a project whose directory is gone as it lists.
-    const retained = await options.registry.list()
-    if (disposed) return
-    for (const [root, current] of announcements) {
-      if (dormant(root) && retained.some((record) => record.projectRoot === root)) continue
-      await current.channel.dispose("project no longer dormant")
-      announcements.delete(root)
-    }
-    for (const record of retained) if (dormant(record.projectRoot) && !announcements.has(record.projectRoot)) announcements.set(record.projectRoot, announce(record))
-    for (const current of announcements.values()) current.channel.reconcile("no paired devices")
+    for (const id of new Set([...announcements.keys(), ...options.registry.list().map((project) => project.id)])) await reconcileProject(id)
     machine.reconcile("no paired devices")
   }
 
+  const withdrawAnnouncement = async (id: ProjectId, reason: string): Promise<void> => {
+    await announcements.get(id)?.channel.dispose(reason)
+    announcements.delete(id)
+  }
+
+  /** Announces the project under its current label while it is listed and not open. */
+  const reconcileProject = async (id: ProjectId): Promise<void> => {
+    if (disposed) return
+    const project = dormant(id) ? options.registry.read(id) : undefined
+    if (project === undefined) return withdrawAnnouncement(id, "project no longer dormant")
+    if (announcements.get(id)?.label !== project.label) {
+      await withdrawAnnouncement(id, "project label changed")
+      announcements.set(id, { label: project.label, channel: announce(project) })
+    }
+    announcements.get(id)?.channel.reconcile("no paired devices")
+  }
+
   const schedule = (): void => { reconciliation.runInBackground("reconcile", reconcile) }
+  const scheduleProject = (id: ProjectId): void => { reconciliation.runInBackground("reconcile project", () => reconcileProject(id)) }
   const stopPairing = onRemoteStoresWritten(options.userDataRoot, schedule)
-  const stopRegistry = options.registry.watch(schedule)
-  const stopProjects = options.projects.watch((root, project) => {
-    if (project === undefined || project.state === "failed") void releaseAwake(root)
-    schedule()
+  const stopRegistry = options.registry.watch(scheduleProject)
+  const stopProjects = options.projects.watch((id, project) => {
+    if (project === undefined || project.state === "failed") void releaseAwake(id)
+    scheduleProject(id)
   })
   schedule()
   return {
     busy: () => openings.size > 0 || windows.size > 0,
-    async prepareProject(root) {
+    async prepareProject(id) {
       await reconciliation.settled()
-      const current = announcements.get(root)
-      await current?.channel.dispose("project opening")
-      announcements.delete(root)
+      await withdrawAnnouncement(id, "project opening")
     },
     serveRequest: (request, answer, withdrawn) => serve(decodeRemoteAccountRequest(request), answer, withdrawn),
     phoneKeepAwake: {
-      held: (root) => awakeProjects.has(root),
+      held: (id) => awakeProjects.has(id),
       // A dormant project has no close to release the reference, so only an
       // open one takes it.
-      hold: async (root) => { if (!disposed && !dormant(root)) await holdAwake(root) },
+      hold: async (id) => { if (!disposed && !dormant(id)) await holdAwake(id) },
     },
     async dispose() {
       disposed = true
@@ -531,7 +535,7 @@ export function createAccountRelayService(options: {
       stopRegistry()
       stopProjects()
       await reconciliation.settled()
-      await Promise.all([...announcements.values()].map((current) => current.channel.dispose("account service stopping")))
+      await Promise.all([...announcements.values()].map(({ channel }) => channel.dispose("account service stopping")))
       announcements.clear()
       await machine.dispose("account service stopping")
       await Effect.runPromise(Scope.close(channelWork, Exit.void))

@@ -41,6 +41,7 @@ import { makeWorkflowDeps } from "../../../orchestration/workflow-host/_workflow
 import { testAccountHome, testAccountResources } from "../../../../helpers/directories.js"
 import { quietOutputCollaborators } from "../../../../helpers/output-projection-deps.js"
 import { testSessionDetailProjection } from "../../../../helpers/session-detail-projection.js"
+import { onePlace } from "../../../../helpers/terminal-places.js"
 
 /** The project root of the harness workspace, which is also where its sessions
  *  execute: ARCH-DIRECTORIES-007 makes the project root the default execution placement. */
@@ -322,7 +323,7 @@ export function buildShellState(
     projectRoot: HARNESS_PROJECT_ROOT,
     now,
     runtimeConfig,
-    setTerminalTitle: () => {},
+    place: onePlace().place,
     showToast: () => {},
   }), appService }
 }

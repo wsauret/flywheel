@@ -5,16 +5,12 @@ import { createLinkNavigator, createSessionActivator, createSessionActivatorById
 import { RuntimeCallTimeout } from "../../../../../src/protocol/rpc/runtime-client-deadlines.js"
 import { createChildViewerOpener } from "../../../../../src/tui/child-viewer/create-child-viewer-opener.js"
 import { createOverlayLayers } from "../../../../../src/tui/components/modal-stack.js"
+import { discardIfTransientForeground } from "../../../../../src/tui/hooks/foreground/background-foreground.js"
+import { targetId, type ForegroundTarget, type PlacedTarget } from "../../../../../src/tui/terminal/terminal-places.js"
 import { createDraftCache } from "../../../../../src/tui/components/composer/create-draft-cache.js"
 import { runtimeDispatch, runtimeQuery, type DispatchAnswer } from "../../../../helpers/runtime-dispatch.js"
+import { chat, frontMoves, onePlace, placed, PROJECT } from "../../../../helpers/terminal-places.js"
 import { openerViewerProps, viewerComposer } from "../../child-viewer/_child-session-viewer-fixtures.js"
-
-function sessionClient(discard: DispatchAnswer<"session.discard_transient">) {
-  return { dispatch: runtimeDispatch({ "session.discard_transient": discard }) }
-}
-
-const noDiscards = (): ReadonlySet<string> => new Set()
-const settleNothing = () => () => {}
 
 function session(id: string, kind: "chat"): SessionCatalogRow {
   const common = {
@@ -32,160 +28,127 @@ function session(id: string, kind: "chat"): SessionCatalogRow {
   return { ...common, kind, inputMode: { kind: "chat" } }
 }
 
-describe("session selection", () => {
-  it("selects a durable catalog row from a pending foreground without dispatching cleanup for the local key", async () => {
-    let foregroundId: string | undefined
-    const dispatch = mock(async () => ({ ok: true as const }))
-    const transientLookup = mock(() => true)
-    const activate = createSessionActivator({
-      signals: { foregroundId: () => foregroundId, setForegroundId: (id) => { foregroundId = id }, pendingDiscards: noDiscards },
-      draftCache: { hasDraft: () => true }, appService: sessionClient(dispatch),
-      openSessionTab: () => {}, closeSessionTab: () => {}, isTransientSessionTab: transientLookup, showToast: () => {}, beginDiscard: settleNothing
-    })
-    await activate(session("durable", "chat"))
-    expect(foregroundId).toBe("durable")
-    expect(transientLookup).not.toHaveBeenCalled()
-    expect(dispatch).not.toHaveBeenCalled()
+/** An activator over the terminal's tab list with `current` in front, and
+ *  the discard that a retired chat of either project goes through. */
+function selection(options: {
+  readonly current?: ForegroundTarget
+  readonly project?: string
+  readonly discard?: DispatchAnswer<"session.discard_transient">
+  readonly isTransient?: (sessionId: string) => boolean
+  readonly dismissModalStack?: () => void
+  readonly pendingDiscards?: ReadonlySet<string>
+}) {
+  const order: string[] = []
+  const dispatch = mock(options.discard ?? (async () => ({ ok: true as const, sessionRemoved: true })))
+  const draftCache = createDraftCache()
+  const { places } = onePlace(options.current, options.project)
+  const place = places.placeOf(PROJECT)
+  const isTransient = mock((left: PlacedTarget) => options.isTransient?.(targetId(left.target)) ?? false)
+  const closed: string[] = []
+  const activate = createSessionActivator({
+    project: PROJECT,
+    signals: { setForegroundId: (id) => { order.push(`foreground:${id}`); if (id !== undefined) place.setTarget(chat(id)) }, pendingDiscards: () => options.pendingDiscards ?? new Set() },
+    front: frontMoves(places, {
+      isTransient,
+      retire: (left) => discardIfTransientForeground({
+        draftCache, appService: { dispatch: runtimeDispatch({ "session.discard_transient": dispatch }) },
+        closeSessionTab: (id) => { closed.push(id); places.placeOf(left.project).close(id) },
+        isTransientSessionTab: (id) => options.isTransient?.(id) ?? false,
+        showToast: () => {},
+        beginDiscard: (id) => { order.push(`begin:${id}`); return (removed) => { order.push(`settle:${id}:${removed}`) } },
+      }, targetId(left.target)),
+    }),
+    openSessionTab: (id) => { order.push(`tab:${id}`); place.open(chat(id)) },
+    ...(options.dismissModalStack === undefined ? {} : { dismissModalStack: options.dismissModalStack }),
   })
+  const foreground = () => { const target = place.target(); return target?.kind === "session" ? target.sessionId : undefined }
+  return { activate, order, dispatch, draftCache, places, foreground, closed, isTransient }
+}
 
+describe("session selection", () => {
   it("clears both overlays before opening a cold chat and keeps the previous nontransient tab", async () => {
     const overlay = createOverlayLayers()
     overlay.viewer.push("viewer")
     overlay.dialog.push("dialog")
-    const order: string[] = []
-    const dispatch = mock(async () => ({ ok: true as const }))
-    const activate = createSessionActivator({
-      signals: { foregroundId: () => "current", setForegroundId: (id) => { order.push(`foreground:${id}`) }, pendingDiscards: noDiscards },
-      draftCache: createDraftCache(),
-      appService: sessionClient(dispatch),
-      openSessionTab: (id) => {
-        expect(overlay.dialog.stack).toHaveLength(0)
-        expect(overlay.viewer.stack).toHaveLength(0)
-        order.push(`tab:${id}`)
-      },
-      closeSessionTab: () => {},
-      isTransientSessionTab: () => false,
-      showToast: () => {},
-      beginDiscard: settleNothing,
-      dismissModalStack: overlay.clear,
-    })
+    const h = selection({ current: chat("current"), dismissModalStack: () => { h.order.push("dismiss"); overlay.clear() } })
 
-    expect(await activate(session("cold", "chat"))).toEqual({ ok: true })
-    expect(order).toEqual(["tab:cold", "foreground:cold"])
-    expect(dispatch).not.toHaveBeenCalled()
+    expect(await h.activate(session("cold", "chat"))).toEqual({ ok: true })
+    expect(overlay.dialog.stack).toHaveLength(0)
+    expect(overlay.viewer.stack).toHaveLength(0)
+    expect(h.order).toEqual(["dismiss", "tab:cold", "foreground:cold"])
+    expect(h.dispatch).not.toHaveBeenCalled()
   })
 
-  it("discards an empty New Chat only when leaving it, not when reselecting it", async () => {
-    let foregroundId: string | undefined = "new"
-    const order: string[] = []
-    const dispatch = mock(async () => ({ ok: true as const, sessionRemoved: true }))
-    const closeSessionTab = mock(() => {})
-    const activate = createSessionActivator({
-      signals: {
-        foregroundId: () => foregroundId,
-        setForegroundId: (id) => { foregroundId = id; order.push(`foreground:${id}`) },
-        pendingDiscards: noDiscards,
-      },
-      draftCache: createDraftCache(),
-      appService: sessionClient(dispatch),
-      openSessionTab: mock(() => {}),
-      closeSessionTab,
-      isTransientSessionTab: (id) => id === "new",
-      showToast: mock(() => {}),
-      beginDiscard: (id) => { order.push(`begin:${id}`); return (removed) => { order.push(`settle:${id}:${removed}`) } },
-    })
+  it("discards an empty New Chat of any project only when leaving it, not when reselecting it", async () => {
+    for (const project of [PROJECT, "/scratch/other"]) {
+      const h = selection({ current: chat("new"), project, isTransient: (id) => id === "new" })
+      h.places.setFront(placed(chat("new"), project))
+      if (project === PROJECT) {
+        await h.activate(session("new", "chat"))
+        expect(h.dispatch).not.toHaveBeenCalled()
+      }
+      h.order.length = 0
 
-    await activate(session("new", "chat"))
-    expect(dispatch).not.toHaveBeenCalled()
-    expect(closeSessionTab).not.toHaveBeenCalled()
+      // The chat is open before the runtime answers the discard.
+      expect(await h.activate(session("existing", "chat"))).toEqual({ ok: true })
+      expect(h.dispatch).toHaveBeenCalledWith({ type: "session.discard_transient", sessionId: "new" })
+      await Bun.sleep(0)
+      expect(h.places.tabs().map((tab) => [tab.project, targetId(tab.target)])).toEqual([[PROJECT, "existing"]])
+      expect(h.places.front()).toEqual(placed(chat("existing")))
+      // The composer saves the left chat's draft on the focus change, so the
+      // discard decides only after the foreground moved.
+      expect(h.order).toEqual(["tab:existing", "foreground:existing", "begin:new", "settle:new:true"])
+    }
+  })
 
-    expect(await activate(session("existing", "chat"))).toEqual({ ok: true })
-    expect(dispatch).toHaveBeenCalledWith({ type: "session.discard_transient", sessionId: "new" })
-    expect(closeSessionTab).toHaveBeenCalledWith("new")
-    expect(foregroundId).toBe("existing")
-    // The composer saves the left chat's draft on the focus change, so the
-    // discard decides only after the foreground moved.
-    expect(order).toEqual(["foreground:new", "foreground:existing", "begin:new", "settle:new:true"])
+  it("discards the empty chat of another project that has the id of the selected chat", async () => {
+    const h = selection({ current: chat("same"), project: "/scratch/other", isTransient: () => true })
+
+    await h.activate(session("same", "chat"))
+
+    expect(h.dispatch).toHaveBeenCalledTimes(1)
+    expect(h.places.front()).toEqual(placed(chat("same")))
   })
 
   it("preserves an empty New Chat tab with a draft", async () => {
-    let foregroundId: string | undefined = "new"
-    const dispatch = mock(async () => ({ ok: true as const, sessionRemoved: true }))
-    const closeSessionTab = mock(() => {})
-    const draftCache = createDraftCache()
-    draftCache.set("new", { text: "unsent", pastes: [], attachments: [] })
-    const activate = createSessionActivator({
-      signals: {
-        foregroundId: () => foregroundId,
-        setForegroundId: (id) => { foregroundId = id },
-        pendingDiscards: noDiscards,
-      },
-      draftCache,
-      appService: sessionClient(dispatch),
-      openSessionTab: mock(() => {}),
-      closeSessionTab,
-      isTransientSessionTab: (id) => id === "new",
-      showToast: mock(() => {}),
-      beginDiscard: settleNothing,
-    })
+    const h = selection({ current: chat("new"), isTransient: (id) => id === "new" })
+    h.draftCache.set("new", { text: "unsent", pastes: [], attachments: [] })
 
-    await activate(session("existing", "chat"))
+    await h.activate(session("existing", "chat"))
 
-    expect(dispatch).not.toHaveBeenCalled()
-    expect(closeSessionTab).not.toHaveBeenCalled()
+    expect(h.dispatch).not.toHaveBeenCalled()
+    expect(h.closed).toEqual([])
   })
 
   it("preserves the empty New Chat tab when the runtime refuses removal", async () => {
-    let foregroundId: string | undefined = "new"
-    const dispatch = mock(async () => ({ ok: true as const, sessionRemoved: false }))
-    const closeSessionTab = mock(() => {})
-    const activate = createSessionActivator({
-      signals: {
-        foregroundId: () => foregroundId,
-        setForegroundId: (id) => { foregroundId = id },
-        pendingDiscards: noDiscards,
-      },
-      draftCache: { hasDraft: () => false },
-      appService: sessionClient(dispatch),
-      openSessionTab: mock(() => {}),
-      closeSessionTab,
-      isTransientSessionTab: () => true,
-      showToast: mock(() => {}),
-      beginDiscard: settleNothing,
-    })
+    const h = selection({ current: chat("new"), isTransient: () => true, discard: async () => ({ ok: true as const, sessionRemoved: false }) })
 
-    await activate(session("existing", "chat"))
+    await h.activate(session("existing", "chat"))
 
-    expect(dispatch).toHaveBeenCalledWith({ type: "session.discard_transient", sessionId: "new" })
-    expect(closeSessionTab).not.toHaveBeenCalled()
+    expect(h.dispatch).toHaveBeenCalledWith({ type: "session.discard_transient", sessionId: "new" })
+    expect(h.closed).toEqual([])
   })
 
   it("refuses a chat whose discard waits on the runtime, by row or by id, without opening, focusing, or reading it", async () => {
-    let foregroundId: string | undefined = "pong"
-    const dispatch = mock(async () => ({ ok: true as const, sessionRemoved: true }))
-    const openSessionTab = mock(() => {})
     const dismissModalStack = mock(() => {})
-    const activate = createSessionActivator({
-      signals: { foregroundId: () => foregroundId, setForegroundId: (id) => { foregroundId = id }, pendingDiscards: () => new Set(["blank"]) },
-      draftCache: createDraftCache(), appService: sessionClient(dispatch),
-      openSessionTab, closeSessionTab: () => {}, isTransientSessionTab: () => true, showToast: () => {}, beginDiscard: settleNothing, dismissModalStack,
-    })
+    const h = selection({ current: chat("pong"), isTransient: () => true, pendingDiscards: new Set(["blank"]), dismissModalStack })
     const blank = session("blank", "chat")
-    expect(await activate(blank)).toEqual({ ok: false })
+    expect(await h.activate(blank)).toEqual({ ok: false })
 
     const queried: string[] = []
     const showToast = mock(() => {})
     const activateById = createSessionActivatorById({
+      signals: { foregroundRevision: h.places.placeOf(PROJECT).revision },
       rows: () => [blank, session("pong", "chat")],
       appService: { query: runtimeQuery({ sessionDetail: async (request) => { queried.push(request.sessionId); return { view: null } } }) },
-      activateSession: activate, chatInFront: () => foregroundId, openChild: async () => {}, seedSessionCatalogRow: () => {}, showToast,
+      activateSession: h.activate, chatInFront: h.foreground, openChild: async () => {}, seedSessionCatalogRow: () => {}, showToast,
     })
     await activateById("blank")
 
-    expect(foregroundId).toBe("pong")
-    expect(openSessionTab).not.toHaveBeenCalled()
+    expect(h.places.front()).toEqual(placed(chat("pong")))
+    expect(h.order).toEqual([])
     expect(dismissModalStack).not.toHaveBeenCalled()
-    expect(dispatch).not.toHaveBeenCalled()
+    expect(h.dispatch).not.toHaveBeenCalled()
     expect(queried).toEqual([])
     expect(showToast).not.toHaveBeenCalled()
   })
@@ -220,7 +183,7 @@ describe("session activation by id", () => {
     const openChild = mock(async (_child: { readonly id: string; readonly kind: "chat" | "subagent" | "workflow-agent" }) => {})
     const seedSessionCatalogRow = mock((_row: SessionCatalogRow) => {})
     const showToast = mock((_toast: { message: string; variant: "info" | "warning" | "error" | "success" }) => {})
-    const activate = createSessionActivatorById({ rows: () => rows, appService: client, activateSession, chatInFront: () => activateSession.mock.lastCall?.[0].id, openChild, seedSessionCatalogRow, showToast })
+    const activate = createSessionActivatorById({ signals: { foregroundRevision: () => 0 }, rows: () => rows, appService: client, activateSession, chatInFront: () => activateSession.mock.lastCall?.[0].id, openChild, seedSessionCatalogRow, showToast })
     return { activate, activateSession, openChild, seedSessionCatalogRow, showToast, queried: client.queried }
   }
 
@@ -257,13 +220,41 @@ describe("session activation by id", () => {
     expect(a.showToast).not.toHaveBeenCalled()
   })
 
+  it("leaves the front and its overlays alone when the person went to another project during the detail read", async () => {
+    const parent = session("parent", "chat")
+    const elsewhere = placed(chat("beta"), "/scratch/other")
+    for (const moves of [false, true]) {
+      const dismissModalStack = mock(() => {})
+      const openChild = mock(async () => {})
+      const h = selection({ current: chat("current"), dismissModalStack })
+      const detail = Promise.withResolvers<{ view: RuntimeSessionDetailView }>()
+      const activateById = createSessionActivatorById({
+        signals: { foregroundRevision: h.places.placeOf(PROJECT).revision },
+        rows: () => [parent],
+        appService: { query: runtimeQuery({ sessionDetail: () => detail.promise }) },
+        activateSession: h.activate, chatInFront: h.foreground, openChild, seedSessionCatalogRow: () => {}, showToast: () => {},
+      })
+
+      const opening = activateById("child")
+      if (moves) h.places.setFront(elsewhere)
+      detail.resolve({ view: childDetail })
+      await opening
+
+      expect(h.places.front()).toEqual(moves ? elsewhere : placed(chat("parent")))
+      expect(dismissModalStack).toHaveBeenCalledTimes(moves ? 0 : 1)
+      expect(openChild).toHaveBeenCalledTimes(moves ? 0 : 1)
+    }
+  })
+
   it.each([
-    ["opens each viewer of a nested child after the one under it, however long that one reads", "parent", ["member", "child"]],
-    ["opens no further viewer once the person went to another chat", "other", ["member"]],
+    ["opens each viewer of a nested child after the one under it, however long that one reads", placed(chat("parent")), ["member", "child"]],
+    ["opens no further viewer once the person went to another chat", placed(chat("other")), ["member"]],
+    ["opens no further viewer once the person went to a chat with the same id in another project", placed(chat("parent"), "/scratch/other"), ["member"]],
   ])("%s", async (_name, frontAfterRead, expected) => {
     const opened: string[] = []
-    let front = "parent"
+    const h = selection({ current: chat("current") })
     const activate = createSessionActivatorById({
+      signals: { foregroundRevision: h.places.placeOf(PROJECT).revision },
       rows: () => [session("parent", "chat")],
       appService: detailClient({
         member: {
@@ -272,9 +263,9 @@ describe("session activation by id", () => {
         },
         child: { ...childDetail, kind: "subagent", row: { ...childRow, parentSessionId: "member" } },
       }),
-      activateSession: async () => ({ ok: true as const }), chatInFront: () => front,
+      activateSession: h.activate, chatInFront: h.foreground,
       // A workflow agent's view reads its workflow before it opens.
-      openChild: async ({ id }) => { if (id === "member") { await Bun.sleep(1); front = frontAfterRead }; opened.push(id) },
+      openChild: async ({ id }) => { if (id === "member") { await Bun.sleep(1); h.places.setFront(frontAfterRead) }; opened.push(id) },
       seedSessionCatalogRow: () => {}, showToast: () => {},
     })
     await activate("child")
@@ -303,32 +294,25 @@ describe("link navigation", () => {
   /** A terminal with the source chat and its fork, whose card names a child of the source. */
   function terminal() {
     const overlay = createOverlayLayers()
-    const tabs = ["fork"]
     const toasts: Toast[] = []
-    let foreground: string | undefined = "fork"
+    const h = selection({ dismissModalStack: overlay.clear })
+    h.places.setFront(placed(chat("fork")))
     const chats = [session("parent", "chat"), session("fork", "chat")]
     const rows = () => chats
-    const appService = {
-      ...sessionClient(async () => ({ ok: true as const })),
-      query: runtimeQuery({ sessionDetail: async ({ sessionId }) => ({ view: sessionId === "child" ? childDetail : null }) }),
-    }
+    const appService = { query: runtimeQuery({ sessionDetail: async ({ sessionId }) => ({ view: sessionId === "child" ? childDetail : null }) }) }
     const showToast = (toast: Toast) => { toasts.push(toast) }
     const { openChild, placeInFront } = createChildViewerOpener({
-      viewerLayer: overlay.viewer, showToast, openModuleSession: async () => false, chatInFront: () => foreground,
+      viewerLayer: overlay.viewer, showToast, openModuleSession: async () => false, chatInFront: h.foreground,
       dispatchCommand: async () => false, composer: viewerComposer(), viewer: () => openerViewerProps(),
     })
     const goTo = createSessionActivatorById({
-      rows, appService, openChild, chatInFront: () => foreground, showToast, seedSessionCatalogRow: () => {},
-      activateSession: createSessionActivator({
-        signals: { foregroundId: () => foreground, setForegroundId: (id) => { foreground = id }, pendingDiscards: noDiscards },
-        draftCache: createDraftCache(), appService, openSessionTab: (id) => { if (!tabs.includes(id)) tabs.push(id) }, closeSessionTab: () => {},
-        isTransientSessionTab: () => false, beginDiscard: settleNothing, showToast, dismissModalStack: overlay.clear,
-      }),
+      signals: { foregroundRevision: h.places.placeOf(PROJECT).revision },
+      rows, appService, openChild, chatInFront: h.foreground, showToast, seedSessionCatalogRow: () => {}, activateSession: h.activate,
     })
     const navigate = createLinkNavigator({ rows, appService, openChild, placeInFront, openSession: goTo, openModuleUri: async () => false, showToast })
     return {
-      goTo, navigate, tabs, toasts, close: () => overlay.viewer.pop(),
-      place: () => ({ foreground, views: overlay.viewer.stack.map(({ route }) => typeof route === "object" && route.kind === "child" ? route.sessionId : route) }),
+      goTo, navigate, toasts, tabs: () => h.places.tabs().map(({ target }) => targetId(target)), close: () => overlay.viewer.pop(),
+      place: () => ({ foreground: h.foreground(), views: overlay.viewer.stack.map(({ route }) => typeof route === "object" && route.kind === "child" ? route.sessionId : route) }),
     }
   }
 
@@ -336,7 +320,7 @@ describe("link navigation", () => {
     const shown = terminal()
     await follow(shown.navigate, "flywheel://session/child")
     expect(shown.place()).toEqual({ foreground: "fork", views: ["child"] })
-    expect(shown.tabs).toEqual(["fork"])
+    expect(shown.tabs()).toEqual(["fork"])
     shown.close()
     expect(shown.place()).toEqual({ foreground: "fork", views: [] })
   })
@@ -369,6 +353,7 @@ describe("link navigation", () => {
     const timeout = RuntimeCallTimeout.forDeadline(5_000)
     const appService = { query: () => Promise.reject(timeout) }
     const activateById = createSessionActivatorById({
+      signals: { foregroundRevision: () => 0 },
       rows: () => [],
       appService,
       activateSession: mock(async () => ({ ok: true as const })),

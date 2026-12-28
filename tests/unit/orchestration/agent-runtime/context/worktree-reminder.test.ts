@@ -11,12 +11,12 @@ import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/s
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { makeCaptureClient } from "./_loop-fixtures.js";
 import { ownedSpawnProbe } from "../tools/bash/_bash-fixtures.js";
 
 const temporary = temporaryDirectories();
-const loopIdentity = { userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", providerSessionKey: "worktree-reminder", promptCacheKey: "worktree-reminder", artifactScopeId: "worktree-reminder", retrievalSessionId: "worktree-reminder" };
+const loopIdentity = { userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), providerSessionKey: "worktree-reminder", promptCacheKey: "worktree-reminder", artifactScopeId: "worktree-reminder", retrievalSessionId: "worktree-reminder" };
 
 /** A repository in which `add` registers one linked worktree as Git writes its metadata, so no Git process runs. */
 function repositoryWithWorktree() {

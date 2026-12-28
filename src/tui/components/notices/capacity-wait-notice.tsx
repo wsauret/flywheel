@@ -4,7 +4,7 @@ import { BOLD } from "@tui/terminal/text-attributes"
 import { Show } from "solid-js"
 import type { SessionNotice } from "../../../infra/substrate/events/session-notice.js"
 import { formatMoment } from "../../../protocol/client/format.js"
-import { capacityWaitText } from "../../../protocol/client/session/capacity-wait-text.js"
+import { capacityWaitText } from "../../../protocol/client/copy/capacity-wait-copy.js"
 import { useTheme } from "../../context/theme.js"
 import { wrapHints } from "../../terminal/hint-lines.js"
 

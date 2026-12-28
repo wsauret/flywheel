@@ -66,7 +66,7 @@ test.each([
   { running: "0.1.2", tags: ["v0.1.2", "v0.1.1"], message: "Updated to v0.1.2. Got 2 features and 2 fixes.", url: "https://github.com/owner/project/releases" },
 ])("the account notice shows counts, follows shared dismissal, and fetches once for $running", async ({ running, tags, message, url }) => {
   const state = await harness("0.1.0", running, async () => Response.json(tags.map((tag_name) => ({ tag_name, body }))))
-  const projection = createRuntimeConfigProjection({ owner: state.owner, projectRoot: "/workspace", publish() {} })
+  const projection = createRuntimeConfigProjection({ owner: state.owner, userDataRoot: "/scratch/account", projectRoot: "/workspace", publish() {} })
   try {
     state.start()
     expect(await state.completed).toEqual({

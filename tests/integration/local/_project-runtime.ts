@@ -7,6 +7,7 @@ import type { StartupDirectories } from "../../../src/infra/platform/files/direc
 import { accountServeRecordPath, accountServeSocketPath } from "../../../src/infra/platform/files/paths.js"
 import type { AttachedRuntimeClient } from "../../../src/protocol/runtime/app-service-types.js"
 import { createIsolatedAccountRuntimeAttach, joinIsolatedAccountService } from "./_account-service.js"
+import { projectFolders } from "../../helpers/directories.js"
 
 // The isolated account service is started through this process's bun, so it serves this process's lane.
 const LANE = serveLaneFor(process.execPath)
@@ -27,7 +28,7 @@ export function canonicalDirectories(directories: StartupDirectories): StartupDi
   return {
     accountHome: realpathSync(directories.accountHome),
     userDataRoot: realpathSync(directories.userDataRoot),
-    projectRoot: realpathSync(directories.projectRoot),
+    ...projectFolders(realpathSync(directories.projectRoot)),
     executionCwd: realpathSync(directories.executionCwd),
   }
 }

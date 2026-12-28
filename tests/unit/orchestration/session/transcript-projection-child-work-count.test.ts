@@ -9,23 +9,24 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { createTranscriptProjectionCache } from "../../../../src/orchestration/app-service/projections/output/transcript-projection-cache"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
-import { temporaryDirectories } from "../../../helpers/directories"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories"
 import { countStateRequests } from "../../../helpers/state-requests"
 import type { StageSessionContentNodes } from "../../../../src/infra/substrate/session-content"
 import { buildMutationDiffEntries } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence"
 import { buildMutationEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-evidence"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const directories = temporaryDirectories()
 let baseDir: string
 let store: LocalSqliteEventStore
 beforeEach(() => {
   baseDir = directories("transcript-child-work-count-")
-  store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
 })
 afterEach(async () => { await store.close() })
 
 async function createChat() {
-  const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+  const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store })
   const sessionId = await manager.createChat({ name: "Chat" })
   const conversationId = (await manager.listMetadata()).sessions.find((session) => session.id === sessionId)?.conversationId
   if (!conversationId) throw new Error("missing conversation id")

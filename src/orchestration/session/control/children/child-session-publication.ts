@@ -1,4 +1,5 @@
 import { canonicalDirectory } from "../../../../infra/platform/files/directory-authorities.js"
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { AsyncEventStateReadSurface, EventStoreAppend, GuardedEventStoreAppend } from "../../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -142,7 +143,7 @@ export interface SubagentSessionPublication {
 }
 
 interface ChildSessionPublicationPorts {
-  readonly projectRoot: string
+  readonly stateDir: ProjectStateDir
   readonly executionCwd: string
   readonly reader: AsyncEventStateReadSurface
   readonly metadata: Pick<ReturnType<typeof createSessionMetadataStore>, "read" | "readOrThrow" | "allocateId">
@@ -169,7 +170,7 @@ export interface ChildSessionPublisher {
  *  notification; this module owns what a child's publication contains and
  *  which parent admits it. */
 export function createChildSessionPublication(ports: ChildSessionPublicationPorts): ChildSessionPublisher {
-  const { metadata, projectRoot } = ports
+  const { metadata, stateDir } = ports
 
   /** Prepares the child's owner directory before the atomic append. An abort
    *  removes the directory only when this publication created it. */
@@ -180,7 +181,7 @@ export function createChildSessionPublication(ports: ChildSessionPublicationPort
     events: () => Promise<readonly EventStoreAppend[]>,
   ): Promise<string> {
     const { id, parentId, now } = child
-    const owner = prepareChildExecutionOwner(id, projectRoot)
+    const owner = prepareChildExecutionOwner(id, stateDir)
     try {
       await ports.append(id, [parentId], async () => [
         ...await events(),

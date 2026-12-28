@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { NO_MODULE_RUNTIMES } from "../../../../../src/infra/definitions/modules/module-runtime.js"
 import { SHELL_RESTRICTED_HARNESS_ID, shellRestrictionEnvironment } from "../../../../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 import { bashHost } from "../../../../../src/orchestration/modules/bash/protocol.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { projectFolders, temporaryDirectories } from "../../../../helpers/directories.js"
 import { ownedSpawnProbe } from "../../agent-runtime/tools/bash/_bash-fixtures.js"
 import { makeLifecycle } from "../../chat/lifecycle/_chat-runner-lifecycle-fixtures.js"
 
@@ -22,7 +22,7 @@ function shellHost(platform: NodeJS.Platform = process.platform) {
   Object.defineProperty(process, "platform", { ...real, value: platform })
   try {
     const { lifecycle } = makeLifecycle(undefined, (deps) => {
-      deps.projectRoot = projectRoot
+      Object.assign(deps, projectFolders(projectRoot))
       deps.spawnOwned = probe.spawnOwned
     })
     cleanup.defer(() => lifecycle.terminateBackgroundWorks())

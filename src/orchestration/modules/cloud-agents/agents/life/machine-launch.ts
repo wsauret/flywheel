@@ -2,6 +2,7 @@
 
 import { randomUUID } from "node:crypto"
 import { Log } from "../../../../../infra/diagnostics/log.js"
+import type { ProjectStateDir } from "../../../../../infra/platform/files/project-state-directory.js"
 import { awaitWithAbortSignal } from "../../../../../infra/timing/abort.js"
 import type { AsyncEventStateReadSurface } from "../../../../../infra/substrate/store/event-store-types.js"
 import type { SessionFactWriter } from "../../../../session/persistence/session-fact-writer.js"
@@ -17,13 +18,14 @@ import type { ToolHostBundle } from "../../connection/tool-host-bundle.js"
 import type { ConflictTurns } from "../../landing/conflict-turns.js"
 import type { WorkLandings } from "../../landing/work-landings.js"
 import type { MachineStart } from "../files/machine-start.js"
+import { firstWorkState, type HeldCapture } from "../files/machine-work.js"
 import type { LiveRecorder } from "../live/live-recorder.js"
-import type { AgentStates } from "./agent-state.js"
+import { resumePoint, type AgentState, type AgentStates } from "./agent-state.js"
 import type { MachineEnds } from "./machine-ends.js"
 import type { MachineHold, MachineHolds } from "./machine-holds.js"
 import { endsInTime, MachineNotStarted, refusesIdentity, requestMachine } from "./request-machine.js"
 import type { createSharedToolHost } from "./shared-tool-host.js"
-import type { ServingImage, StartGroups, StartSource } from "./start-groups.js"
+import { createStartSource, type ServingImage, type StartGroups, type StartSource } from "./start-groups.js"
 
 const log = Log.create({ service: "cloud-agents" })
 
@@ -34,6 +36,7 @@ const SILENT_MS = 2 * 60_000
 /** What the agents of one project share. */
 export interface MachineProject {
   readonly projectRoot: string
+  readonly stateDir: ProjectStateDir
   readonly landings: WorkLandings
   readonly turns: ConflictTurns
   readonly groups: StartGroups
@@ -79,6 +82,52 @@ export interface MachineEvents {
   readonly refused: (error: AwsError, machine: Machine) => void
 }
 
+interface AgentSource extends StartSource {
+  readonly from: readonly string[]
+}
+
+/** Prepare the files for a launch. A new agent shares a directory reading. A replacement restores the last capture.
+ *  Rejects on capture or restore failure, releasing any share acquired before the failure. */
+export async function prepareAgentSource({ project, workTree, sessionId, save, resume }: {
+  readonly project: MachineProject
+  readonly workTree: string
+  readonly sessionId: string
+  readonly save: (change: () => AgentState) => Promise<void>
+  readonly resume: { readonly own: () => AgentState; readonly held: HeldCapture | undefined } | undefined
+}): Promise<AgentSource> {
+  if (!resume) {
+    const { capture, start, release } = await project.groups.join(workTree, sessionId)
+    try {
+      const { directory, commit, ignoreRules, checkout, submodules } = capture
+      if (submodules.length > 0) throw new Error(`Cloud agents cannot work in a project with Git submodules: ${submodules.join(", ")}`)
+      await save(() => ({ start: { directory, commit, ignoreRules, checkout }, work: firstWorkState(commit), losses: 0 }))
+      let judged = false
+      return { release, from: [commit], start: async (image) => {
+        const prepared = await start(image)
+        if (!judged) project.judge(image, prepared, workTree)
+        judged = true
+        return prepared
+      } }
+    } catch (error) {
+      await release()
+      throw error
+    }
+  }
+
+  const { landings, now } = project
+  const { own, held } = resume
+  const { start, work: before } = own()
+  const { work } = resumePoint(before, held)
+  const files = held?.work ?? work.base
+  const commit = files === start.commit ? files
+    : await landings.restore({ directory: workTree, agent: sessionId, base: work.base, work: files, ...(held ? { pack: held.pack } : {}) }, start.commit)
+  await save(() => {
+    const { settled: _settled, ...agent } = own()
+    return { ...agent, work }
+  })
+  return { ...createStartSource({ landings, capture: start, commit, share: project.share, now }), from: [files, commit] }
+}
+
 export interface MachineLauncher {
   /** `met`: an earlier runtime reached the machine. */
   connect(hold: MachineHold, running: RunningMachine, met: boolean, events: MachineEvents): Machine
@@ -121,7 +170,7 @@ export function createMachineLauncher({ project, sessionId, place: at, workTree,
       machine: microvmId, met,
       // A name serves one connection, because the tool host refuses a runtime that another one replaced.
       runtime: randomUUID(),
-      projectRoot: project.projectRoot, workTree, skillPackages: project.skillPackages(),
+      projectRoot: project.projectRoot, stateDir: project.stateDir, workTree, skillPackages: project.skillPackages(),
       address: async () => await address().catch(failed),
       async lives(silentMs) {
         const found = await getMachine(aws, microvmId).catch(failed)

@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { inspectSkillLibrary, repairMovedPaths, type SkillFinding } from "../../../../src/workflows/skills/skill-health.js";
 import { publishSkillRevision } from "../../../../src/workflows/skills/skill-schema.js";
 import { loadSkillDefinitions, ownedSkillStoreDirs } from "../../../../src/workflows/skills/skills.js";
-import { fileTemporaryDirectory } from "../../../helpers/directories.js";
+import { fileTemporaryDirectory, projectFolders } from "../../../helpers/directories.js";
 
 const TMP = fileTemporaryDirectory("flywheel-skill-doctor-test-");
 const PROJECT = join(TMP, "project");
-const DIRS = { projectRoot: PROJECT, accountHome: join(TMP, "home"), userDataRoot: join(TMP, "home", ".flywheel") };
+const DIRS = { ...projectFolders(PROJECT), accountHome: join(TMP, "home"), userDataRoot: join(TMP, "home", ".flywheel") };
 
 function writeSkill(id: string, body: string, references: ReadonlyMap<string, string> = new Map(), description = `Use for ${id} work.`): void {
   const dir = join(ownedSkillStoreDirs(DIRS).project, id);

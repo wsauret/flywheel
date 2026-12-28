@@ -116,7 +116,7 @@ const createClient: AccessProviderFactory = async (build) => {
       reserveTransportRequest: build.reserveTransportRequest,
       availability: build.availability,
       candidate,
-      projectRoot: build.projectRoot,
+      stateDir: build.stateDir,
     });
   }, (client, { attribution }) => client.withModelInfo(requireModelMetadata(build.model, attribution.resolvedModelMetadata)));
 };

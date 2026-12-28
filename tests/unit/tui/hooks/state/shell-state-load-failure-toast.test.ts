@@ -8,6 +8,7 @@ import type { StatusView } from "../../../../../src/protocol/session/status-prot
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { snapshotResult } from "../../../../helpers/session-catalog.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
+import { onePlace } from "../../../../helpers/terminal-places.js"
 
 type ShellStateAppService = Parameters<typeof createShellState>[0]["appService"]
 
@@ -41,7 +42,7 @@ describe("foreground load failure toasts", () => {
           runtimeConfig: { view: () => undefined, settlePublication: async () => false },
           projectRoot: "/scratch/flywheel-test",
           now: () => 1000,
-          setTerminalTitle: () => {},
+          place: onePlace().place,
           showToast: (toast) => { toasts.push(toast) },
         })
 
@@ -87,7 +88,7 @@ describe("foreground load failure toasts", () => {
           runtimeConfig: { view: () => undefined, settlePublication: async () => false },
           projectRoot: "/scratch/flywheel-test",
           now: () => 1000,
-          setTerminalTitle: () => {},
+          place: onePlace().place,
           showToast: (toast) => { toasts.push(toast) },
           // Initial opens use the same bounded recovery lane as background repair;
           // collapse its existing injectable schedule so exhaustion is deterministic.
@@ -122,7 +123,7 @@ describe("foreground load failure toasts", () => {
           runtimeConfig: { view: () => undefined, settlePublication: async () => false },
           projectRoot: "/scratch/flywheel-test",
           now: () => 1000,
-          setTerminalTitle: () => {},
+          place: onePlace().place,
           showToast: (toast) => { toasts.push(toast) },
         })
 

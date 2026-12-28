@@ -1,10 +1,12 @@
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import type { RuntimeFaultReportOutcome } from "../../../protocol/runtime/app-service-types.js"
 
 /** A report that was not sent keeps its assembled text for an explicit Copy. */
 type RuntimeFaultReport =
   | Extract<RuntimeFaultReportOutcome, { readonly kind: "sent" }>
   | { readonly kind: Exclude<RuntimeFaultReportOutcome["kind"], "sent">; readonly reportText?: string }
-export type RuntimeFaultReporter = (error: Error, projectRoot?: string) => Promise<RuntimeFaultReport | undefined>
+/** `stateDir` is the data folder of the project that failed; absent for a fault of the account service. */
+export type RuntimeFaultReporter = (error: Error, stateDir?: ProjectStateDir) => Promise<RuntimeFaultReport | undefined>
 
 /** Publish fault state immediately, then attach one report result per episode.
  * Serving ends an episode. Its retained text is available only by an explicit read.

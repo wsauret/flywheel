@@ -17,8 +17,11 @@ export interface ComposerBorderLayoutDeps {
   chordFor: Keymap["chordFor"]
   /** True while the foreground session offers Resume. */
   resumeOffered: Accessor<boolean>
-  /** How many session tabs are open. */
-  activeSessionCount: Accessor<number>
+  /** How many tabs the terminal has, over every project. */
+  openTabs: Accessor<number>
+  /** How many listed chats of every project need the person, without the one
+   *  in front: they wait on a question or stopped unread (PI-INTERACTION-184). */
+  needsYouCount: Accessor<number>
 }
 
 export interface UpdateBorderStatus extends ComposerBorderUpdate {
@@ -32,10 +35,6 @@ export interface DismissibleUpdateStatus {
 
 export interface ComposerBorderLayoutController {
   readonly layout: Accessor<ComposerBorderLayout>
-  /** How many listed chats other than the one in front need the person: they
-   *  wait on a question or stopped unread. The border shows it, and so does a
-   *  docked question, which hides the border. */
-  readonly needsYouCount: Accessor<number>
   readonly dismissUpdate: () => void
 }
 
@@ -77,12 +76,6 @@ export function createDismissibleUpdateStatus(update: Accessor<UpdateStatusView 
 export function createComposerBorderLayout(deps: ComposerBorderLayoutDeps): ComposerBorderLayoutController {
   const { signals } = deps
   const updateStatus = createDismissibleUpdateStatus(signals.updateStatus)
-  // The listed chats other than the one in front that need the person
-  // (PI-INTERACTION-184).
-  const needsYouCount = createMemo(() => {
-    const foreground = signals.foregroundId()
-    return signals.needsYou().rows.filter((row) => row.sessionId !== foreground).length
-  })
   const watch = createMemo(() => {
     const unread = signals.outputTranscript().unreadWatch?.()
     return unread ? { lines: unread.newLines, processes: signals.activeBackgroundCommands().length } : undefined
@@ -93,19 +86,19 @@ export function createComposerBorderLayout(deps: ComposerBorderLayoutDeps): Comp
     modelLabel: signals.activeModelLabel(),
     update: updateStatus.current(),
     composerStatus: deps.composerStatus?.() ?? [],
-    needsYouCount: needsYouCount(),
+    needsYouCount: deps.needsYouCount(),
     primaryHints: primaryKeyHints({
       hasPendingQuestion: signals.pendingQuestion() !== undefined,
     }),
     showGlobalHints: shouldShowGlobalHints({
       hasPendingQuestion: signals.pendingQuestion() !== undefined,
     }),
-    activeSessionCount: deps.activeSessionCount(),
+    activeSessionCount: deps.openTabs(),
     sessionsHint: { key: deps.chordFor("sessions"), label: "sessions" },
     resumeHint: deps.resumeOffered() ? { key: deps.chordFor("resume"), label: "resume" } : undefined,
     newHint: { key: deps.chordFor("new"), label: "new" },
     closeHint: { key: deps.chordFor("tab.close"), label: "close tab" },
     switchHint: { key: deps.chordFor("tab.next"), label: "switch" },
   }))
-  return { layout, needsYouCount, dismissUpdate: updateStatus.dismiss }
+  return { layout, dismissUpdate: updateStatus.dismiss }
 }

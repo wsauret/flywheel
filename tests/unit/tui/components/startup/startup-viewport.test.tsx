@@ -24,6 +24,7 @@ it("shows each startup step on one bar and keeps it visible until a pending chat
     mode: "dark",
     get children() {
       return createComponent(StartupViewport, {
+        project: "alpha",
         get foregroundKind() { return foregroundKind() },
         get status() { return status() },
         get fault() { return fault() },
@@ -33,15 +34,15 @@ it("shows each startup step on one bar and keeps it visible until a pending chat
   try {
     await result.renderOnce()
     const startup = result.captureCharFrame()
-    expect(startup).toContain("Starting Flywheel")
+    expect(startup).toContain("Starting alpha")
     // A pass of the upgrade names itself in the label; the bar counts steps
     // of the whole start and stays at the upgrade step.
     expect(startup).toContain("Upgrading stored facts, pass 2 of 24: memory facts...")
-    expect(startup).toContain("█████████████░░░░░░░░░░░ 7/13")
+    expect(startup).toContain("██████████████░░░░░░░░░░ 8/14")
     expect(startup).not.toContain("Opening chat")
     const theme = resolveTheme(flywheelTheme, "dark")
     const spans = () => result.captureSpans().lines.flatMap((line) => line.spans)
-    const title = spans().find((span) => span.text === "Starting Flywheel")
+    const title = spans().find((span) => span.text === "Starting alpha")
     expect(title?.fg.equals(theme.primary)).toBe(true)
     expect((title?.attributes ?? 0) & BOLD).toBe(BOLD)
     expect(spans().find((span) => span.text === "Upgrading stored facts, pass 2 of 24: memory facts...")?.fg.equals(theme.textMuted)).toBe(true)
@@ -51,10 +52,10 @@ it("shows each startup step on one bar and keeps it visible until a pending chat
     setStatus({ kind: "phase", ...startupPhase({ step: "interrupted-sessions" }) })
     await result.renderOnce()
     expect(result.captureCharFrame()).toContain("Checking interrupted sessions...")
-    expect(result.captureCharFrame()).toContain("██████████████████░░░░░░ 10/13")
+    expect(result.captureCharFrame()).toContain("███████████████████░░░░░ 11/14")
     expect(spans().find((span) => span.text === "Checking interrupted sessions...")?.fg.equals(theme.textMuted)).toBe(true)
-    expect(spans().find((span) => span.text === "██████████████████░░░░░░")?.fg.equals(theme.primary)).toBe(true)
-    expect(spans().find((span) => span.text === "10/13")?.fg.equals(theme.textMuted)).toBe(true)
+    expect(spans().find((span) => span.text === "███████████████████░░░░░")?.fg.equals(theme.primary)).toBe(true)
+    expect(spans().find((span) => span.text === "11/14")?.fg.equals(theme.textMuted)).toBe(true)
 
     setFault({ tone: "fault", title: "Startup failed", remedy: "Restart Flywheel", detail: "Runtime stopped" })
     await result.renderOnce()
@@ -66,7 +67,7 @@ it("shows each startup step on one bar and keeps it visible until a pending chat
     setStatus(null)
     await result.renderOnce()
     expect(result.captureCharFrame()).toContain("Opening session...")
-    expect(result.captureCharFrame()).not.toContain("Starting Flywheel")
+    expect(result.captureCharFrame()).not.toContain("Starting alpha")
 
     setForegroundKind("session")
     setStatus({ kind: "phase", ...startupPhase({ step: "account-service" }) })
@@ -87,7 +88,7 @@ it("offers the act that ends a fault with its risk and its key, on a screen of 8
   }
   const result = await testRender(() => createComponent(ThemeProvider, {
     mode: "dark",
-    get children() { return createComponent(StartupViewport, { foregroundKind: undefined, status: null, fault }) },
+    get children() { return createComponent(StartupViewport, { project: "alpha", foregroundKind: undefined, status: null, fault }) },
   }), { width: 80, height: 20 })
   try {
     await result.renderOnce()

@@ -1,7 +1,8 @@
-import { createHash } from "node:crypto"
 import { join, posix, relative, resolve, sep } from "node:path"
 
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { projectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
+import { foldersAt } from "../../../../infra/projects/project-place.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import { parseRepository } from "../../../../protocol/git/repository-reference.js"
 import { canCreateProject, machineStatus, projectPlacements, type RemoteRuntimeSummary } from "../../../../protocol/modules/remote/machine-picker.js"
@@ -9,7 +10,7 @@ import { isMachinePlacement } from "../../../../protocol/modules/remote/project-
 import type { RemoteSelection } from "../../../../protocol/modules/remote/relay-device.js"
 import type { AuthProfileDescriptor } from "../../../../infra/providers/auth/store/auth-profile-store.js"
 import { selectedAuthProfile } from "../../../auth/auth-profile-manager.js"
-import type { KnownProject } from "../../../app-service/account/known-projects.js"
+import type { KnownProject } from "../../../app-service/account/known/known-projects.js"
 import type { CliCommandContext, MachineSetupHost } from "../../../module-contract/cli-contribution.js"
 import { releaseFit, type ReleaseSide } from "../../../module-contract/terminal-remote.js"
 import { confirm } from "../terminal/confirm.js"
@@ -17,14 +18,14 @@ import { shellQuoted, type SshCommand } from "../terminal/ssh-run.js"
 import { createProjectFrom, pairedMachineAwake } from "../terminal/terminal-remote.js"
 import type { MachineAccount, SentAccountProfile } from "./account/machine-account.js"
 import type { AdoptedProfile } from "./account/settings-adoption.js"
-import { buildClone, buildItems, clonePlan, exportDirectory, planLines, type ClonePlan, type ProjectProfiles } from "./clone/machine-clone.js"
+import { buildClone, buildItems, cloneLocation, clonePlan, exportDirectory, planLines, type ClonePlan, type ProjectProfiles } from "./clone/machine-clone.js"
 import { readExport, removeExport, type SealedExport } from "./clone/machine-export.js"
-import { accountFiles, awsSignInFile, environmentFiles, flywheelFiles, repositoryPrivateFiles, type SetupItem } from "./machine-files.js"
+import { accountFiles, awsSignInFile, environmentFiles, flywheelFiles, machinePath, repositoryPrivateFiles, type SetupItem } from "./machine-files.js"
 import { signInToGitHub } from "./machine-github-sign-in.js"
 import { askForSsh, machineInstaller, pairMachine, SSH_EXAMPLE, type PairingSteps, type SetupClient } from "./machine-pairing.js"
 import { localClone, machineProject, projectRepository, requestedRepositoryName } from "./machine-repository.js"
 import { installRepositoryTools, repositoryToolsCommand } from "./machine-repository-tools.js"
-import { sendExport, type TransferResult } from "./clone/machine-transfer.js"
+import { DATA_APART_REFUSED, sendExport, takesDataApart, type TransferResult } from "./clone/machine-transfer.js"
 import { projectToSendThrough } from "./profile-send.js"
 import { confirmAccount, machineOptions, type AwsDestination, type ManagedMachine, type ManagedMachineFactory } from "./aws/managed-machine.js"
 import { MACHINE_SETUP_USAGE } from "./usage.js"
@@ -224,6 +225,18 @@ interface ManagedSetup {
   readonly signInFile?: SetupItem
 }
 
+/** Continue only a copy of this project for this exact machine destination.
+ *  Older copies and markers identify a path alone and cannot prove ownership. */
+async function prepareClone(source: KnownProject, account: Pick<MachineAccount, "home"> & Partial<Pick<MachineAccount, "exists">>, runtimeId: string, request: SetupRequest, named: AuthProfileDescriptor | undefined, deps: SetupSteps) {
+  const location = cloneLocation(source, account.home, deps.directories)
+  const directory = exportDirectory(deps.directories, runtimeId, JSON.stringify([location.sourceMarker, location.target]))
+  const privateFiles = deps.interactive || request.copyEnv
+  const previous = readExport(directory)
+  const sealed = previous?.privateFiles.sent === privateFiles ? previous : undefined
+  const plan = await clonePlan(source, account, { ...deps, location, continued: sealed, privateFiles, extraProfile: named?.id })
+  return { plan, directory, sealed, sourceMarker: location.sourceMarker }
+}
+
 /** Plan locally: the machine may not exist, so its folder is checked after
  *  consent. A stopped upload is keyed by destination before pairing. */
 async function prepareManaged(request: SetupRequest, destination: AwsDestination, wanted: KnownProject | undefined, named: AuthProfileDescriptor | undefined, deps: SetupSteps): Promise<ManagedSetup | undefined> {
@@ -238,15 +251,9 @@ async function prepareManaged(request: SetupRequest, destination: AwsDestination
   let privatePaths: readonly string[] = []
   let signInFile: SetupItem | undefined
   if (source) {
-    const directory = exportDirectory(deps.directories, `aws:${account}:${destination.region}`, source.root)
-    const privateFiles = deps.interactive || request.copyEnv
-    const previous = readExport(directory)
-    const sealed = previous?.privateFiles.sent === privateFiles ? previous : undefined
-    const plan = await clonePlan(source, { home }, { ...deps, continued: sealed, privateFiles, extraProfile: named?.id })
+    const { plan, directory, sealed, sourceMarker } = await prepareClone(source, { home }, `aws:${account}:${destination.region}`, request, named, deps)
     for (const line of planLines(plan, "the AWS machine", sealed?.createdAt)) deps.print(line)
     deps.print("An existing project stays unchanged. Setup reuses its registered folder. Running sessions in a new copy wait for you to resume them.")
-    // Distinguish projects that map to the same folder, including non-Git projects.
-    const sourceMarker = "clone-" + createHash("sha256").update(source.root).digest("hex")
     clone = { plan: { ...plan, sourceMarker }, directory, sealed }
   } else {
     deps.print(repository ? `Clone or reuse ${repository} on the machine and install its tools.` : "Set up the machine without a repository.")
@@ -336,7 +343,7 @@ async function chooseLocalProject(projects: readonly KnownProject[], deps: Setup
 /** Clones `source` and the account around it to the machine. Answers nothing
  *  when the person did not start it. */
 async function cloneEnvironment(source: KnownProject, machine: RemoteRuntimeSummary, host: MachineSetupHost, ssh: SshCommand, request: SetupRequest, named: AuthProfileDescriptor | undefined, deps: SetupSteps, approved?: ManagedSetup["clone"]): Promise<Prepared | undefined> {
-  const directory = approved?.directory ?? exportDirectory(deps.directories, machine.runtimeId, source.root)
+  let directory: string
   let plan: ClonePlan
   let existing: string | undefined
   let sealed = approved?.sealed
@@ -344,37 +351,40 @@ async function cloneEnvironment(source: KnownProject, machine: RemoteRuntimeSumm
   const account = await deps.openAccount(host)
   try {
     if (approved) {
+      directory = approved.directory
       plan = approved.plan
       if (account.home !== plan.target.home) throw new Error("The machine's home differs from the transfer plan. Nothing was sent.")
-      const [occupied, matches] = await account.exists([plan.target.root, posix.join(plan.target.project, ".flywheel", approved.plan.sourceMarker)])
+      const [occupied, matches] = await account.exists([plan.target.root, machinePath(projectStateDir(plan.target.project), approved.plan.sourceMarker)])
       if (occupied) {
-        if (!matches) throw new Error(`Cannot verify that ${plan.target.project} came from this project. No account settings were sent.`)
+        let verified = matches
         for (const placement of projectPlacements(machine)) {
-          const { root, repository } = await machineProject(host, placement.id)
+          const { root, repository, stateDir } = await machineProject(host, placement.id)
           if (root !== plan.target.project) continue
+          // A first open can move the marker with the rest of the project data.
+          if (!verified && stateDir) [verified] = await account.exists([posix.join(stateDir, approved.plan.sourceMarker)])
           if ((await projectRepository(source.root, deps.runCommand)).repository !== repository) throw new Error(`The repository at ${root} differs from this project's repository. No account settings were sent.`)
           if (existing) throw new Error(`Several projects match ${root}. Check the machine's projects.`)
           existing = placement.id
         }
+        if (!verified) throw new Error(`Cannot verify that ${plan.target.project} came from this project. No account settings were sent.`)
         if (!existing && !sealed?.units.some(unit => unit.project)) throw new Error(`No registered project matches ${plan.target.project}. Check the folder on the machine before trying again.`)
         plan = { ...plan, occupied: true }
         deps.print(`${plan.target.root} exists on the machine and stays as it is.`)
       }
     } else {
-      const privateFiles = deps.interactive || request.copyEnv
-      sealed = readExport(directory)
-      if (sealed && sealed.privateFiles.sent !== privateFiles) {
-        removeExport(directory)
-        sealed = undefined
-      }
-      plan = await clonePlan(source, account, { ...deps, continued: sealed, privateFiles, extraProfile: named?.id })
+      ({ directory, sealed, plan } = await prepareClone(source, account, machine.runtimeId, request, named, deps))
+    }
+    if (plan.dataApart && !await takesDataApart(host)) throw new Error(DATA_APART_REFUSED)
+    if (!approved) {
       for (const line of planLines(plan, machine.label, sealed?.createdAt)) deps.print(line)
       if (deps.interactive && !await confirm(deps.prompt, "Start?")) {
         deps.print("Nothing was sent.")
         return undefined
       }
     }
+    plan.checkSource()
     await signIn(machine, host, ssh, deps)
+    plan.checkSource()
     complete = await sendAccount(account, plan.profiles, machine, host, deps)
   } finally {
     await account.close()
@@ -383,6 +393,7 @@ async function cloneEnvironment(source: KnownProject, machine: RemoteRuntimeSumm
     deps.print("Making the copy to send...")
     return await buildClone(plan, directory, deps)
   })
+  plan.checkSource()
   const sent = await sendExport(host, sealed, deps)
   for (const path of sent.kept) deps.print(`${path}: the machine keeps its own.`)
   for (const path of sealed.privateFiles.late) deps.error(`${path}: this private file was not in the list that you started with, so it was not sent.`)
@@ -479,8 +490,11 @@ async function startFresh(client: SetupClient, machine: RemoteRuntimeSummary, ho
     try {
       complete = await sendAccount(account, [{ id: named.id, displayName: named.displayName, retired: [] }], machine, host, deps)
       // The machine's project can be a folder inside the repository.
-      const local = clone && target?.repositoryRoot ? { ...deps.directories, projectRoot: join(clone, relative(target.repositoryRoot, target.root)) } : deps.directories
-      items.push(...flywheelFiles(local, account.home, clone && target?.root, deps.error), ...accountFiles(deps.directories, account.home))
+      const folders = clone && target?.repositoryRoot ? {
+        here: foldersAt(deps.directories.userDataRoot, join(clone, relative(target.repositoryRoot, target.root))),
+        there: target.stateDir ?? projectStateDir(target.root),
+      } : undefined
+      items.push(...flywheelFiles({ ...deps.directories, ...folders?.here }, account.home, folders?.there, deps.error), ...accountFiles(deps.directories, account.home))
     } finally {
       await account.close()
     }

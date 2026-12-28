@@ -19,6 +19,8 @@ import type { AttemptRow } from "../../../../src/workflows/view/types"
 import { testAuth } from "../chat/_chat-session-agent-runtime-fixtures"
 import { fixedAvailability, noSkills } from "../../../helpers/project-definitions"
 import { definition } from "../../workflows/vm/host-test-support"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 let projectRoot: string
 let store: LocalSqliteEventStore
@@ -26,7 +28,7 @@ const sessionId = "child-conversation-session"
 
 beforeEach(() => {
   projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-child-conversation-"))
-  store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
 })
 
 afterEach(() => {
@@ -72,7 +74,7 @@ describe("child conversation factory", () => {
       ]),
       emit: createEmit(new EventBus()),
       sessionId,
-      projectRoot,
+      ...projectFolders(projectRoot),
       userDataRoot: projectRoot,
       accountHome: projectRoot,
       executionCwd: projectRoot,

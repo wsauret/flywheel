@@ -180,11 +180,12 @@ describe("account project control client session holds", () => {
     await executor.bus.clear()
   })
 
-  test("release, tab close and disconnect wait for the pending activation of each session", async () => {
+  test("release, tab close, disconnect and the removal of an empty chat wait for the pending activation of each session", async () => {
     const executor = holdingExecutor()
     const f = fixture(executor.client)
     f.metadata.set("chat", durableRow("chat"))
     f.metadata.set("other", durableRow("other"))
+    f.metadata.set("empty", durableRow("empty"))
     const metadataRead = Promise.withResolvers<void>()
     const sessions: ProjectControlClientOptions["state"]["sessions"] = {
       ...f.options.state.sessions,
@@ -197,21 +198,25 @@ describe("account project control client session holds", () => {
     const activations = Promise.all([
       client.dispatch({ type: "session.activate", sessionId: "chat" }, terminal),
       client.dispatch({ type: "session.activate", sessionId: "other" }, browser),
+      client.dispatch({ type: "session.activate", sessionId: "empty" }, terminal),
     ])
     await client.dispatch({ type: "session.release", sessionId: "chat" }, terminal)
     const close = client.dispatch({ type: "session.close", sessionId: "chat", atRest: true }, terminal)
+    const discard = client.dispatch({ type: "session.discard_transient", sessionId: "empty" }, terminal)
     client.disconnect(browser)
     expect(clock.delays).toEqual([twentyMinutes])
     await settled()
     expect(executor.commands).toEqual([])
 
     metadataRead.resolve()
-    expect((await activations).map((result) => result.ok)).toEqual([true, true])
+    expect((await activations).map((result) => result.ok)).toEqual([true, true, true])
     expect(await close).toEqual({ ok: true, sessionId: "chat" })
+    expect(await discard).toEqual({ ok: true, sessionId: "empty", sessionRemoved: true })
     clock.runOut()
     await settled()
     expect(runnerChanges(executor, "chat")).toEqual(["session.activate", "session.release", "session.close"])
     expect(runnerChanges(executor, "other")).toEqual(["session.activate", "hide", "session.release"])
+    expect(runnerChanges(executor, "empty")).toEqual(["session.activate", "session.discard_transient"])
     expect(f.failures).toEqual([])
     await client.close()
     await executor.bus.clear()

@@ -18,6 +18,7 @@ import {
   makeSessionStores,
   contextEvent,
 } from "./_budget-store-fixtures";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 
 afterEach(() => {
   cleanupTmpRoot();
@@ -28,7 +29,7 @@ describe("SessionBudgetStore durable projection", () => {
     const baseDir = makeTmpDir();
     const sessionId = newSessionId();
     const aggregateId = `session:${sessionId}`;
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir));
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)));
     const common = { aggregateId, version: 1, timestamp: Date.now(), sessionId };
 
     store.append({
@@ -110,7 +111,7 @@ describe("SessionBudgetStore durable projection", () => {
 
   it("reads the compaction trigger of the latest context measurement, and none from a fact of the previous shape", async () => {
     const sessionId = newSessionId();
-    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTmpDir()));
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(makeTmpDir())));
     const common = { aggregateId: `session:${sessionId}`, version: 1, timestamp: Date.now(), sessionId, type: "model.context.measured", actor: "provider" } as const;
     const budgetStore = createSessionBudgetStore({ sessionId, emitter: noopEmitter, reader: asAsyncEventReadSurface(store), recorder: async () => null });
 
@@ -132,7 +133,7 @@ describe("SessionBudgetStore durable projection", () => {
 
   it.each([3, 30])("makes no state read for %p pushed facts that directly follow its history, and reads once at a gap another writer left", async (count) => {
     const sessionId = newSessionId();
-    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTmpDir()));
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(makeTmpDir())));
     const common = { aggregateId: `session:${sessionId}`, version: 1, timestamp: Date.now(), sessionId };
     const counter = countStateRequests(asAsyncEventReadSurface(store));
     const metrics: unknown[] = [];

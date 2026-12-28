@@ -5,8 +5,10 @@ export interface Wake {
   readonly resolve: () => void
 }
 
-/** Waits `milliseconds` on a timer, or less once `woken` settles. */
+/** Waits `milliseconds` on a timer, or less once `woken` settles. `Infinity` waits for `woken` alone. */
 export async function waitOrWake(milliseconds: number, woken: Promise<void>): Promise<void> {
+  // A timer takes no such delay, and would end at once.
+  if (milliseconds === Infinity) return woken
   let timer: ReturnType<typeof setTimeout> | undefined
   const delayed = new Promise<void>((resolve) => { timer = setTimeout(resolve, milliseconds) })
   try {

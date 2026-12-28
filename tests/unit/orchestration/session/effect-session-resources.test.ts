@@ -32,6 +32,7 @@ import { countStateRequests } from "../../../helpers/state-requests.js"
 import { createEmit, EventBus } from "../../../../src/infra/substrate/events/event-bus.js"
 import { wireSessionSubscribers, type MetricsWriter } from "../../../../src/orchestration/session/persistence/create-session-infra.js"
 import { discardingSessionFactWriter } from "../../../helpers/event-writer-doubles.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 // ---------------------------------------------------------------------------
 // Shared state per test — reset in beforeEach
@@ -253,7 +254,7 @@ describe("child execution resources", () => {
     let closed = false
     const resources = await acquireChildExecutionResources({
       sessionId: "child", conversationId: "child-conversation", description: "child", executionCwd: "/scratch",
-      projectRoot: storeDirectories.at(-1)!,
+      ...projectFolders(storeDirectories.at(-1)!),
       eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store),
       writer: {
         ...writer,
@@ -289,7 +290,7 @@ describe("child execution resources", () => {
     let closeCount = 0
     const resources = await acquireChildExecutionResources({
       sessionId: "child", conversationId: "child-conversation", description: "child", executionCwd: "/scratch",
-      projectRoot: storeDirectories.at(-1)!,
+      ...projectFolders(storeDirectories.at(-1)!),
       eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store),
       writer: asAsyncEventWriter(store),
       attachProjection: async () => ({
@@ -327,7 +328,7 @@ describe("child execution resources", () => {
     const contextPercents: number[] = []
     const resources = await acquireChildExecutionResources({
       sessionId: "child", conversationId: "child-conversation", description: "child", executionCwd: "/scratch",
-      projectRoot: storeDirectories.at(-1)!,
+      ...projectFolders(storeDirectories.at(-1)!),
       eventStore: asAsyncEventReadSurface(store), projectionReader: counter.reader,
       writer: asAsyncEventWriter(store),
       attachProjection: async () => ({
@@ -356,7 +357,7 @@ describe("child execution resources", () => {
     const store = createTempEventStore()
     const resources = await acquireChildExecutionResources({
       sessionId: "child", conversationId: "child-conversation", description: "child", executionCwd: "/scratch",
-      projectRoot: storeDirectories.at(-1)!,
+      ...projectFolders(storeDirectories.at(-1)!),
       eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store),
       writer: asAsyncEventWriter(store),
       attachProjection: async () => ({
@@ -379,7 +380,7 @@ describe("child execution resources", () => {
     let closed = false
     await expect(acquireChildExecutionResources({
       sessionId: "child", conversationId: "child-conversation", description: "child", executionCwd: "/scratch",
-      projectRoot: storeDirectories.at(-1)!,
+      ...projectFolders(storeDirectories.at(-1)!),
       eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store),
       writer: asAsyncEventWriter(store),
       attachProjection: async () => ({

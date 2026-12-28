@@ -3,6 +3,7 @@
 
 import { Redacted, Schema } from "effect"
 import type { CallData } from "../../../agent-runtime/tools/types.js"
+import { isProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import { FileChangeFactSchemas } from "../../../session/file-mutations/file-mutation-facts.js"
 import { MutationEvidenceSchema } from "../../../../infra/substrate/file-mutations/mutation-evidence-schema.js"
 import { LlmToolOutputPartSchema } from "../../../../infra/providers/llm/tool-output-part-schema.js"
@@ -22,7 +23,11 @@ const CallContextSchema = Schema.Struct({
   loopId: IdSchema,
   executionCwd: Schema.NonEmptyString,
   projectRoot: Schema.NonEmptyString,
+  stateDir: Schema.declare(isProjectStateDir),
   userDataRoot: Schema.NonEmptyString,
+  /** Where the project had its folder first, for a call that can name its data folder there. Null while something else
+   *  has that folder on the project's computer, so such a path means what it says. */
+  firstRoot: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
   scratchDir: Schema.optionalKey(Schema.NonEmptyString),
   toolUseId: Schema.optionalKey(IdSchema),
   modelRequestId: Schema.optionalKey(IdSchema),

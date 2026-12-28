@@ -73,7 +73,7 @@ interface LearningReviewModelSetting {
 }
 
 /** The directories a review child runs in. */
-type LearningReviewRoots = Pick<StartupDirectories, "projectRoot" | "userDataRoot" | "accountHome" | "executionCwd">;
+type LearningReviewRoots = Pick<StartupDirectories, "projectRoot" | "stateDir" | "userDataRoot" | "accountHome" | "executionCwd">;
 
 /** The chat that a review belongs to. The agent host of its tree serves the review's requests, and its session records
  *  them. */
@@ -222,6 +222,7 @@ export function createLearningReviewExecution(deps: Partial<LearningReviewModelS
         providerOptions: prepared.role.providerOptions,
         interactionProfile: resolveModelInteractionProfile(planned.model, planned.modelFamily),
         projectRoot: deps.projectRoot,
+        stateDir: deps.stateDir,
         userDataRoot: deps.userDataRoot,
         accountHome: deps.accountHome,
         executionCwd: deps.executionCwd,
@@ -293,6 +294,7 @@ function createOneShotChild(createRunner: AgentFactory, captureProviderConnectio
         purpose: { kind: "learning-review-audit", prompt: { kind: "literal", systemPrompt: request.systemPrompt } },
         executionCwd: request.executionCwd,
         projectRoot: request.projectRoot,
+        stateDir: request.stateDir,
         userDataRoot: request.userDataRoot,
         accountHome: request.accountHome,
         runtimeSurfaces: {},

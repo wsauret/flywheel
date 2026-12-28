@@ -1,30 +1,29 @@
+import { batch } from "solid-js"
 import type { SessionCatalogRow, SessionRow, RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import { resolveSessionRoute, type SessionRoute } from "../../../protocol/client/session/held-session-details.js"
 import { parseSessionLink } from "../../../protocol/client/session/session-links.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
-import { discardIfTransientForeground } from "./background-foreground.js"
-import type { DraftCache } from "../../components/composer/create-draft-cache.js"
+import { samePlace, type TerminalFrontMoves } from "../../terminal/terminal-places.js"
 import type { ShellServices, ShellSignals } from "../state/shell-state.js"
 import type { ChildPlaces } from "../../child-viewer/create-child-viewer-opener.js"
 
 interface SessionActivatorDeps {
-  signals: Pick<ShellSignals, "foregroundId" | "setForegroundId" | "pendingDiscards">
-  draftCache: Pick<DraftCache, "hasDraft">
-  appService: Pick<RuntimeClient, "dispatch">
+  /** The project whose chats this activator selects. */
+  project: string
+  signals: Pick<ShellSignals, "setForegroundId" | "pendingDiscards">
+  front: Pick<TerminalFrontMoves, "current" | "isTransient" | "retire">
   openSessionTab: (sessionId: string) => void
-  closeSessionTab: (sessionId: string) => void
-  isTransientSessionTab: (sessionId: string) => boolean
-  beginDiscard: ShellServices["beginDiscard"]
-  showToast: ShellServices["showToast"]
   dismissModalStack?: () => void
 }
 
 export type SessionActivationResult = { readonly ok: true } | { readonly ok: false; readonly error?: string }
 
 interface SessionActivatorByIdDeps {
+  signals: Pick<ShellSignals, "foregroundRevision">
   rows: () => readonly SessionCatalogRow[]
   appService: Pick<RuntimeClient, "query">
   activateSession: (session: SessionCatalogRow) => Promise<SessionActivationResult>
+  /** The chat in front, or undefined while it belongs to another project. */
   chatInFront: () => string | undefined
   openChild: ChildPlaces["openChild"]
   seedSessionCatalogRow: (row: SessionCatalogRow) => void
@@ -49,14 +48,18 @@ export function readSessionRoute(
  *  ARCH-PROTOCOL-048) opens over the chat at the top of its parent chain, after
  *  each child on the way to it; a listed session whose row has not reached this
  *  window activates from the row its detail carries, and only a session the
- *  runtime no longer has is reported. */
-export function createSessionActivatorById(deps: SessionActivatorByIdDeps): (sessionId: string) => Promise<void> {
-  return async function activateSessionById(sessionId: string): Promise<void> {
+ *  runtime no longer has is reported. When the terminal's front moved during
+ *  the read, in any project, the open is no longer wanted and changes nothing.
+ *  `arrived` runs once the chat at the top of the chain is in front. */
+export function createSessionActivatorById(deps: SessionActivatorByIdDeps): (sessionId: string, arrived?: () => void) => Promise<void> {
+  return async function activateSessionById(sessionId: string, arrived?: () => void): Promise<void> {
+    const revision = deps.signals.foregroundRevision()
     const route = await readSessionRoute(deps.appService, (id) => deps.rows().find((row) => row.id === id), sessionId)
     if (!route) {
       deps.showToast({ message: `Session ${sessionId} no longer exists`, variant: "error" })
       return
     }
+    if (deps.signals.foregroundRevision() !== revision) return
     const { root, children } = route
     if (!deps.rows().some((row) => row.id === root.id)) deps.seedSessionCatalogRow(root)
     const result = await deps.activateSession(root)
@@ -64,6 +67,7 @@ export function createSessionActivatorById(deps: SessionActivatorByIdDeps): (ses
       if (result.error) deps.showToast({ message: `Open failed for ${root.title || root.id}: ${result.error}`, variant: "error" })
       return
     }
+    arrived?.()
     for (const child of children) {
       // A view can read before it opens, and the person can go to another chat meanwhile.
       if (deps.chatInFront() !== root.id) return
@@ -110,19 +114,21 @@ export function createLinkNavigator(deps: LinkNavigatorDeps): (uri: string) => v
   }
 }
 
-/** Selects a listed session and replaces the prior empty untitled tab only
- *  when the runtime confirms its removal. A chat whose discard waits on the
+/** Selects a listed session and replaces the prior empty untitled tab, of any
+ *  project, only when the runtime confirms its removal. A chat whose discard waits on the
  *  runtime is refused without a message, as if already gone. */
 export function createSessionActivator(deps: SessionActivatorDeps): (session: SessionCatalogRow) => Promise<SessionActivationResult> {
   return async function selectSession(session: SessionCatalogRow): Promise<SessionActivationResult> {
     if (deps.signals.pendingDiscards().has(session.id)) return { ok: false }
-    deps.dismissModalStack?.()
-    const previousForegroundId = deps.signals.foregroundId()
-    deps.openSessionTab(session.id)
-    deps.signals.setForegroundId(session.id)
-    if (previousForegroundId !== session.id && previousForegroundId && deps.isTransientSessionTab(previousForegroundId)) {
-      await discardIfTransientForeground(deps, previousForegroundId)
-    }
+    const previous = deps.front.current()
+    // In one step, so that nothing reads the chat before as in view once the list over it closed.
+    batch(() => {
+      deps.dismissModalStack?.()
+      deps.openSessionTab(session.id)
+      deps.signals.setForegroundId(session.id)
+    })
+    const selected = { project: deps.project, target: { kind: "session", sessionId: session.id } } as const
+    if (previous && !samePlace(previous, selected) && deps.front.isTransient(previous)) void deps.front.retire(previous)
     return { ok: true }
   }
 }

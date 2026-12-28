@@ -1,3 +1,5 @@
+import { ownedCommandRunner } from "../infra/owned-command.js"
+import { openProject } from "../infra/projects/project-records.js"
 import { importComposing } from "./composition/module-registries.js"
 import { readAppVersion } from "../infra/update/distribution/app-version.js"
 import type { StartupDirectories } from "../infra/platform/files/directory-authorities.js"
@@ -12,7 +14,8 @@ import { HEADLESS_USAGE, hasHeadlessFlag, headlessChatAttaches, headlessAuthProf
 import { createCliLauncher } from "./account-service/runtime-launch.js"
 import type { CliLauncher, TerminalLaunch, TerminalRuntime } from "./account-service/runtime-launch.js"
 import type { TerminalHandoff } from "./account-service/terminal-handoff.js"
-import { publishFailedHeadlessTerminal, type CliStartup } from "./startup/startup.js"
+import { madeNamedData } from "./startup/named-project-data.js"
+import { openedDirectories, publishFailedHeadlessTerminal, type CliStartup } from "./startup/startup.js"
 import type { SubcommandDispatch } from "./subcommands.js"
 import type { HeadlessOutputObserver } from "../orchestration/app-service/headless/headless-output.js"
 import type { HeadlessTaskResult } from "../orchestration/app-service/headless/run-headless-task.js"
@@ -27,7 +30,7 @@ function isHeadlessResult(result: MutationResult): result is Exclude<MutationRes
 /** Composes one ordinary command from what the lightweight entry settled:
  *  the run's directories, its live build registration, and for the terminal
  *  run mode the account service that is already starting. */
-export async function runCliCommand({ action, directories, subcommand, allowPersistentProcesses, output, withdrawLiveBuild, attach, attached, handoff, launchState, timeline, remote }: CliStartup): Promise<void> {
+export async function runCliCommand({ action, directories, subcommand, allowPersistentProcesses, output, withdrawLiveBuild, project, attach, attached, handoff, launchState, timeline, remote }: CliStartup): Promise<void> {
   let launcher: CliLauncher | undefined
   let persistentProcessManager: PersistentProcessManager | undefined
   let commandResult: MutationResult = undefined
@@ -42,7 +45,7 @@ export async function runCliCommand({ action, directories, subcommand, allowPers
     handoff?.release(() => created.dispose())
     handoff?.release(() => Log.closeGlobal())
     persistentProcessManager = createPersistentProcessManager()
-    const terminal: TerminalLaunch | undefined = remote !== undefined ? { kind: "relay", remote } : attach !== undefined && attached !== undefined ? { kind: "local", attach, attached } : undefined
+    const terminal: TerminalLaunch | undefined = remote !== undefined ? { kind: "relay", remote } : project !== undefined && attach !== undefined && attached !== undefined ? { kind: "local", project, attach, attached } : undefined
     commandResult = await runCommand(action.args, subcommand, directories, launcher, persistentProcessManager, allowPersistentProcesses, output, terminal, handoff, launchState, timeline)
   } catch (err) {
     failure = err
@@ -82,9 +85,9 @@ export async function runCliCommand({ action, directories, subcommand, allowPers
 /** Every run mode of this CLI, inside the one launcher context. Returns the
  *  exit code for a mode that owns one, or undefined for a mode that ends by
  *  returning; the exit itself belongs to runCliCommand(), after the context closed. */
-async function runCommand(args: readonly string[], subcommand: SubcommandDispatch | undefined, directories: StartupDirectories, launcher: CliLauncher, persistentProcessManager: PersistentProcessManager, allowPersistentProcesses: boolean, output?: HeadlessOutputObserver, terminal?: TerminalLaunch, handoff?: TerminalHandoff, launchState?: LaunchState, timeline?: ReturnType<typeof createStartupTimeline>): Promise<MutationResult> {
+async function runCommand(args: readonly string[], subcommand: SubcommandDispatch | undefined, selected: StartupDirectories, launcher: CliLauncher, persistentProcessManager: PersistentProcessManager, allowPersistentProcesses: boolean, output?: HeadlessOutputObserver, terminal?: TerminalLaunch, handoff?: TerminalHandoff, launchState?: LaunchState, timeline?: ReturnType<typeof createStartupTimeline>): Promise<MutationResult> {
   if (subcommand) {
-    await subcommand(args.slice(1), directories, launcher, { persistentProcessManager, allowPersistentProcesses })
+    await subcommand(args.slice(1), await readable(selected, launcher), launcher, { persistentProcessManager, allowPersistentProcesses })
     return undefined
   }
 
@@ -94,10 +97,11 @@ async function runCommand(args: readonly string[], subcommand: SubcommandDispatc
     return 1
   }
 
-  // The terminal run mode opened its log in prepareCliStartup(), ahead of its runtime start.
+  // The terminal run mode opened its project and its log in prepareCliStartup(), ahead of its runtime start.
+  const directories = !hasHeadlessFlag(args) ? selected : selected.namesData ? await madeNamedData(await readable(selected, launcher)) : await openHeadlessProject(selected, launcher, headlessChatAttaches(args))
   if (!terminal) {
     await Log.init({
-      dir: directories.projectRoot,
+      stateDir: directories.stateDir,
       print: args.includes("--print-logs"),
     })
     startupTrace("log initialized")
@@ -129,6 +133,33 @@ async function runCommand(args: readonly string[], subcommand: SubcommandDispatc
 
   if (!terminal || !handoff) throw new Error("the terminal run mode has no project runtime attach")
   return await runTUI(directories, launcher, terminal, handoff, launchState, timeline)
+}
+
+/** The directories for a run that opens no project, whose store no repository brought (`readableDirectories`). */
+async function readable(directories: StartupDirectories, launcher: CliLauncher): Promise<StartupDirectories> {
+  const { readableDirectories } = await import("../orchestration/app-service/place/tracked-store.js")
+  return await readableDirectories(directories, ownedCommandRunner(launcher.scope))
+}
+
+/** Opens the project of a headless run before its log, so that the log is where
+ *  the data is. A run that hosts its runtime settles that place itself, which
+ *  can move the data first. For one that attaches, the account service does. */
+async function openHeadlessProject(directories: StartupDirectories, launcher: CliLauncher, attaches: boolean): Promise<StartupDirectories> {
+  const project = openProject(directories.userDataRoot, directories.projectRoot)
+  if (attaches) return openedDirectories(directories, project)
+  const { settleProjectPlace } = await importComposing(() => import("../orchestration/app-service/place/settle-project-place.js"))
+  const { runningBuildProved } = await importComposing(() => import("../orchestration/update/build-fallback.js"))
+  const settled = await settleProjectPlace(directories, project, {
+    run: ownedCommandRunner(launcher.scope),
+    buildProven: () => runningBuildProved(directories.userDataRoot),
+  })
+  const { earlierChatsUnowned } = await import("../orchestration/workspace-state/moved-store.js")
+  const earlier = await earlierChatsUnowned(settled.stateDir)
+  if (earlier !== undefined) {
+    const { earlierChatsText } = await import("../protocol/client/projects/project-data-copy.js")
+    process.stderr.write(`flywheel: ${earlierChatsText(earlier)}\n`)
+  }
+  return { ...settled, executionCwd: directories.executionCwd }
 }
 
 async function runHeadless(args: readonly string[], directories: StartupDirectories, launcher: LauncherContext, persistentProcessManager: PersistentProcessManager, allowPersistentProcesses: boolean, disabledTools: readonly string[], output?: HeadlessOutputObserver): Promise<MutationResult> {
@@ -201,7 +232,7 @@ async function runTUI(directories: StartupDirectories, launcher: CliLauncher, te
     exitTUI()
   }, RUNTIME_SHUTDOWN_HARD_EXIT_MS)
 
-  const { projectRoot, userDataRoot, accountHome } = directories
+  const { userDataRoot, accountHome } = directories
 
   const appVersion = await readAppVersion()
   startupTrace("app version resolved")
@@ -210,29 +241,16 @@ async function runTUI(directories: StartupDirectories, launcher: CliLauncher, te
   // the relay, and a relay launch none of the local attach.
   const launchers = terminal.kind === "relay"
     ? { kind: "relay" as const, remote: terminal.remote, module: await import("./remote-terminal.js") }
-    : { kind: "local" as const, terminal, modules: await Promise.all([import("./account-service/runtime-launch.js"), import("./account-service/runtime-identity-record.js")]) }
+    : { kind: "local" as const, terminal, module: await import("./account-service/runtime-launch.js") }
   startupTrace("runtime launcher imported")
   endImports?.()
   const endClientCreate = timeline?.begin("client.client_create")
-  let launchedRuntime: TerminalRuntime
-  if (launchers.kind === "relay") {
-    launchedRuntime = launchers.module.launchRelayRuntime(launchers.remote, directories, launcher, handoff)
-  } else {
-    const [{ launchRuntimeClient }, { displayedRuntimeIdentity }] = launchers.modules
-    const local = launchers.terminal
-    const { confirmEnded, ...launched } = await launchRuntimeClient({ ...directories, attach: local.attach })
-    launchedRuntime = {
-      ...launched,
-      attach: { kind: "local", lane: local.attach.lane, restart: local.attach.restart, confirmEnded },
-      projectRoot,
-      // An attach that fails shows its failure on the load screen; the card
-      // then waits for the first snapshot of the attach that succeeds.
-      attachedIdentity: local.attached.then((identity) => identity && displayedRuntimeIdentity(identity), () => undefined),
-    }
-  }
+  const launchedRuntime: TerminalRuntime = launchers.kind === "relay"
+    ? launchers.module.launchRelayRuntime(launchers.remote, directories, launcher, handoff)
+    : await launchers.module.launchLocalRuntime(userDataRoot, launchers.terminal)
   endClientCreate?.()
   startupTrace("runtime client launched")
-  // The runtime client ends when exit begins, not once the renderer is gone.
+  // Every connection ends when exit begins, not once the renderer is gone.
   // A signal can end the account service in the same instant, and a client
   // still attached while the exit finishes recovers its lane by launching a
   // new service that outlives this process.
@@ -270,7 +288,7 @@ async function runTUI(directories: StartupDirectories, launcher: CliLauncher, te
   }
   try {
     startupTrace("startTUI call")
-    await startTUI({ mode: "dark", projectRoot: launchedRuntime.projectRoot, stateRoot: projectRoot, userDataRoot, accountHome, appVersion, attach: launchedRuntime.attach, appService: launchedRuntime.client, launcher: launcher.scope, launchState, requestedSession, timeline, attachedIdentity: launchedRuntime.attachedIdentity });
+    await startTUI({ mode: "dark", project: launchedRuntime.project, connect: launchedRuntime.connect, feed: launchedRuntime.feed, accountProjects: launchedRuntime.accountProjects, userDataRoot, accountHome, appVersion, launcher: launcher.scope, launchState, requestedSession, timeline });
   } finally {
     // Renderer teardown can resolve without passing through exitTUI(), such as
     // when its terminal disappears. Every path into runtime disposal gets the

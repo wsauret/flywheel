@@ -12,7 +12,7 @@ import type { FrontendActivity, WorkflowDefinitionDrift } from "../../../runtime
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../session/workflow-view-protocol-types.js"
 import { workflowDriftExplanation } from "./workflow-drift-copy.js"
 import { childCardFinal, presentedWorkflowState, runStatusLabel, workflowParked, workflowStateLabel, CONDITIONAL_PHASE_LABEL, type ControlRow, type WorkflowStateRow } from "../session-controls.js"
-import { markdownPreview } from "../../markdown-preview.js"
+import { markdownPreview } from "../markdown-preview.js"
 import { formatActivity, formatElapsed } from "../../format.js"
 import { activeTimeMs } from "../session-time.js"
 import { summaryLine } from "../../../../infra/substrate/output/text/summary-line.js"

@@ -31,13 +31,15 @@ import { CONTEXT_FILE_THRESHOLD_BYTES, contextSections, type ContextFilesLocatio
 import type { ComposeAttemptBrief } from "../../../../src/workflows/vm/host/attempt-runner"
 import { createNestedToolFactPublisher } from "../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch"
 import { nestedContext, nestedTool } from "../agent-runtime/tools/dispatch/_nested-tool-dispatch-fixtures"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 let baseDir: string
 let store: LocalSqliteEventStore
 const sessionId = "s_worker_tree"
 
 beforeEach(() => {
   baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-worker-tree-"))
-  store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
 })
 
 afterEach(() => {
@@ -118,7 +120,7 @@ function makeWorker(createAgent: AgentFactory, workerSessionId = sessionId, even
     ]),
     emit: createEmit(bus),
     sessionId: workflowId,
-    projectRoot: baseDir,
+    ...projectFolders(baseDir),
     executionCwd: baseDir,
     moduleSelection: composeFirstPartyModules(),
     agentInputs: inputs ?? workflowAgentInputs(asAsyncEventReadSurface(store), workerSessionId).agentInputs,

@@ -18,6 +18,8 @@ import { createSessionFactWriter } from "../../../../../src/orchestration/sessio
 import { prepareFileMutationOperation } from "../../../../../src/orchestration/session/file-mutations/file-mutation-fact-writers.js"
 import { countStateRequests } from "../../../../helpers/state-requests.js"
 import { resolveRetainedPatch } from "../../../../../src/orchestration/session/metadata/catalog/session-change-sources.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 function fact(payload: { [key: string]: unknown } = {}): EventStoreAppend {
   return { aggregateId: "session:s", sessionId: "s", type: "test.fact", version: 1, timestamp: 1, actor: "test", payload }
@@ -25,13 +27,13 @@ function fact(payload: { [key: string]: unknown } = {}): EventStoreAppend {
 
 function fixture() {
   const projectRoot = mkdtempSync(join(tmpdir(), "execution-state-"))
-  const store = createRuntimeEventStore(resolveEventStoreDbFile(projectRoot))
+  const store = createRuntimeEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   const ready = Promise.withResolvers<void>()
   let receive: ((frame: ProjectStateResponseFrame) => boolean) | undefined
   let receiveStored: ((events: readonly StoredFact[]) => void) | undefined
   let receiveChange: ((change: SessionMetadataChange) => void) | undefined
   let refuses: (operation: ProjectStateOperation) => boolean = () => false
-  const sessions = createProjectStateSessionsService(createSessionManager({ projectRoot, executionCwd: projectRoot, store, writer: store }))
+  const sessions = createProjectStateSessionsService(createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store, writer: store }))
   const service = createProjectStateService({
     reader: store,
     recover: async () => { throw new Error("unexpected recovery") },

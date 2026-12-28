@@ -26,6 +26,7 @@ import { chatEntry } from "../_frontend-projection-fixtures.js"
 import { createKeptOutputProjection } from "../../../../../src/orchestration/app-service/projections/output/kept-output-projection.js"
 import { createShippedOutput } from "../../../../../src/orchestration/app-service/projections/output/shipped-output.js"
 import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporaryDirectory = temporaryDirectories()
 const jobs = createPrivateCopyJobs()
@@ -51,7 +52,7 @@ describe("the executor's keeper of handed-over commands", () => {
    *  the session deletions a test announces. */
   async function kept(options: { readonly handsOver?: () => boolean; readonly adopt?: () => AdoptionAnswer; readonly row?: Partial<CommandHandoverRow>; readonly writeOutput?: AsyncEventWriter["append"] } = {}) {
     const dir = temporaryDirectory("fw-command-keeper-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
     const reader = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
     const events: string[] = []

@@ -13,7 +13,7 @@ import type { ImageInputs } from "./refresh-rule.js"
  *  which lives until the reading is disposed of, and after a crash until the next reading. So it never meets the one that
  *  the project's executor lands into, which has one owner, and nothing of a project stays on the disk between two builds.
  *  It borrows the project's objects, so it holds only the files that the project has not committed, and an index. */
-export function createPrepareImage({ run, bundle }: { readonly run: OwnedCommandRunner; readonly bundle: () => Promise<ToolHostBundle> }): PrepareImage {
+export function createPrepareImage({ run, bundle, userDataRoot }: { readonly run: OwnedCommandRunner; readonly bundle: () => Promise<ToolHostBundle>; readonly userDataRoot: string }): PrepareImage {
   return async (projectRoot, allowedEnvironmentFiles, signal) => {
     const runs: OwnedCommandRunner = async (command, options) => {
       const result = await run(command, { ...options, signal })
@@ -43,7 +43,7 @@ export function createPrepareImage({ run, bundle }: { readonly run: OwnedCommand
         inputs,
         async archive() {
           const made = await inputs()
-          return { ...await createImageArchive({ landings, capture, bundle: await bundle() }), inputs: made }
+          return { ...await createImageArchive({ landings, capture, bundle: await bundle(), userDataRoot }), inputs: made }
         },
         [Symbol.asyncDispose]: dispose,
       }

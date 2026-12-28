@@ -8,7 +8,10 @@ import {
 } from "../../../../../src/tui/hooks/composer/create-composer-border-layout.js"
 import { createKeymap } from "../../../../../src/tui/terminal/keymap/keymap.js"
 import { createSignals, session } from "../_session-modal-fixtures.js"
+import { createTerminalChats } from "../../../../../src/tui/shell/terminal/terminal-chats.js"
 import { selectNeedsYou } from "../../../../../src/protocol/client/session/needs-you.js"
+import { countNeedsYou } from "../../../../../src/tui/shell/terminal/terminal-attention.js"
+import { PROJECT } from "../../../../helpers/terminal-places.js"
 
 const AUTO_INSTALL_ON = { persisted: true, forcedOff: false, effective: true } as const
 
@@ -59,13 +62,14 @@ describe("composer border hints", () => {
         terminalWidth: () => 54,
         chordFor: (commandId) => keymap().chordFor(commandId),
         resumeOffered: () => false,
-        activeSessionCount: () => 1,
+        openTabs: () => 1,
+        needsYouCount: () => 0,
       })
       const keys = (): readonly string[] => [...layout().hints, ...(layout().sessionsClickHint ? [layout().sessionsClickHint] : [])].map((hint) => hint?.key ?? "")
 
       expect(keys()).toEqual(expect.arrayContaining(["ctrl+n", "ctrl+s"]))
-      setOverrides({ new: "ctrl+t", sessions: "ctrl+o" })
-      expect(keys()).toEqual(expect.arrayContaining(["ctrl+t", "ctrl+o"]))
+      setOverrides({ new: "ctrl+t", sessions: "ctrl+g" })
+      expect(keys()).toEqual(expect.arrayContaining(["ctrl+t", "ctrl+g"]))
       expect(keys()).not.toContain("ctrl+n")
       expect(keys()).not.toContain("ctrl+s")
       setOverrides({ new: "ctrl+up" })
@@ -81,17 +85,20 @@ describe("composer border hints", () => {
       const signals = createSignals({}, "front")
       // A deleted session or a subagent in the set is not listed, so it never counts.
       const listed = ["front", "closed-a", "closed-b", "done"].map((id) => session({ id }))
+      signals.listedSessions = () => listed
       signals.needsYou = () => selectNeedsYou({
         waiting: { sessions: waiting().map((sessionId, index) => ({ sessionId, openedAt: index })) },
         unread: { stopped: stopped().map((sessionId, index) => ({ sessionId, ending: { kind: "completed" }, firstLine: "Done", stoppedAt: index, stopKey: `entry-${sessionId}` })), unread: ["working"], turns: {} },
         listed,
       })
+      const chats = createTerminalChats({ feed: undefined, connected: () => [{ id: PROJECT, projectRoot: PROJECT, name: "project", view: () => ({ signals }) }], ready: () => false })
       const { layout } = createComposerBorderLayout({
         signals,
         terminalWidth: () => 200,
         chordFor: (commandId) => createKeymap({}).keymap.chordFor(commandId),
         resumeOffered: () => false,
-        activeSessionCount: () => 1,
+        openTabs: () => 1,
+        needsYouCount: () => countNeedsYou(chats.needing(), { project: PROJECT, sessionId: signals.foregroundId() }),
       })
 
       setWaiting(["front"])

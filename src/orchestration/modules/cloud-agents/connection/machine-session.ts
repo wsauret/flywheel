@@ -5,6 +5,7 @@ import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-m
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { redactSecrets } from "../../../../infra/redact-secrets.js"
 import type { BackgroundWorkRegistry } from "../../../session/control/background-work/background-work.js"
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import type { ToolCallIdentity } from "../../../session/control/background-work/background-work-types.js"
 import type { ForegroundBashHold } from "../../../session/control/background-work/foreground-bash-hold.js"
 import { MalformedMessage } from "../messages/envelope.js"
@@ -40,6 +41,7 @@ interface SharedParts {
   readonly connection: MachineConnection
   readonly files: MachineFiles
   readonly paths: MachinePaths
+  readonly stateDir: ProjectStateDir
   readonly evidence: EvidencePaths
   readonly records: MachineRecordsInput["records"]
   /** Settles once the machine told everything from before this runtime. Rejects when it is lost or left before. */
@@ -71,7 +73,7 @@ export interface HostedSession {
   close(cause: "lost" | "left", error: Error): void
 }
 
-export function createMachineSession({ sessionId, writer, reader, registry }: MachineSessionInput, { calls, connection, files, paths, evidence, records: accepts, synced, offerAgainMs }: SharedParts): HostedSession {
+export function createMachineSession({ sessionId, writer, reader, registry }: MachineSessionInput, { calls, connection, files, paths, stateDir, evidence, records: accepts, synced, offerAgainMs }: SharedParts): HostedSession {
   const holds = new Map<string, ForegroundBashHold>()
   const shellCalls = new Map<string, ToolCallIdentity>()
   const rankings = new Set<OpenRanking>()
@@ -201,7 +203,7 @@ export function createMachineSession({ sessionId, writer, reader, registry }: Ma
   // Only a runtime that takes a machine over waits for it.
   takenOver.catch(() => {})
 
-  const tools = createMachineTools({ sessionId, calls, connection, files, paths, results, holds, shellCalls, rankings, recorded: held })
+  const tools = createMachineTools({ sessionId, calls, connection, files, paths, stateDir, results, holds, shellCalls, rankings, recorded: held })
 
   return {
     session: {

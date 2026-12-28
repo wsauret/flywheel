@@ -9,6 +9,7 @@ import { durationMs } from "../../../../../infra/diagnostics/operation-log.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import { redactSecrets } from "../../../../../infra/redact-secrets.js";
 import { LOG_DIR } from "../../../../../infra/platform/files/paths.js";
+import type { ProjectStateDir } from "../../../../../infra/platform/files/project-state-directory.js";
 import { applyWindowsPrivateDirectoryAcl, windowsDirectoryIsOwnerOnly } from "../../../../../infra/platform/files/windows/windows-private-directory-acl.js";
 import { refreshAccessToken } from "../../../../../infra/providers/llm/access/openai-oauth.js";
 import type { ProviderConnection } from "../../../../../infra/providers/auth/auth-context.js";
@@ -18,21 +19,21 @@ const log = Log.create({ service: "llm-openai-chatgpt" });
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
-/** Write an opted-in, redacted failed request and response under the client's project root (ARCH-DIRECTORIES-003).
+/** Write an opted-in, redacted failed request and response under the state directory of the client's project (ARCH-DIRECTORIES-003).
  * Windows requires verified owner-only directory access before any request bytes are written.
- * Missing project roots, unverified privacy, and write failures warn without throwing. */
-export function dumpFailedChatGptRequest(projectRoot: string | undefined, status: number | "websocket", requestBody: unknown, responseBody: unknown): void {
+ * Missing state directories, unverified privacy, and write failures warn without throwing. */
+export function dumpFailedChatGptRequest(stateDir: ProjectStateDir | undefined, status: number | "websocket", requestBody: unknown, responseBody: unknown): void {
   // Off by default: the request body is full prompt content and the response may
   // carry credential-bearing error envelopes, so persisting it unconditionally
   // leaks user data to disk. Only a developer who opts in gets a dump, and known
   // secret patterns are scrubbed from it even then.
   if (process.env.FLYWHEEL_DUMP_FAILED_REQUESTS !== "1") return;
-  if (projectRoot === undefined) {
+  if (stateDir === undefined) {
     log.warn("failed ChatGPT backend request not dumped: this client names no project root");
     return;
   }
   try {
-    const dir = path.join(projectRoot, LOG_DIR, "chatgpt-adapter-failures");
+    const dir = path.join(stateDir, LOG_DIR, "chatgpt-adapter-failures");
     fs.mkdirSync(dir, { recursive: true });
     if (process.platform === "win32") {
       applyWindowsPrivateDirectoryAcl(dir);

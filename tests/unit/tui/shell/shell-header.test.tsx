@@ -9,16 +9,16 @@ import { KERNEL_COMMAND_NAMES } from "../../../../src/protocol/commands/command-
 import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { readingChunks } from "../../../../src/tui/components/chrome/reading-text.js"
 import { ModalProvider, OverlayHost, useModal } from "../../../../src/tui/components/modal/modal.js"
-import { QuestionInputProvider } from "../../../../src/tui/components/modal/question-input.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
 import { TickPoolProvider } from "../../../../src/tui/context/tick-pool-context.js"
 import { ToastProvider } from "../../../../src/tui/context/toast.js"
-import type { TabInfo } from "../../../../src/tui/hooks/create-tabs.js"
+import type { TerminalTab } from "../../../../src/tui/hooks/create-tabs.js"
 import type { HeaderDisplay } from "../../../../src/tui/hooks/state/create-header-display.js"
 import { createShellState, ShellStateProvider } from "../../../../src/tui/hooks/state/shell-state.js"
 import { createHeaderEditor } from "../../../../src/tui/hooks/overlays/modals/header-editor.js"
-import { ShellHeader } from "../../../../src/tui/shell/shell-header.js"
+import { ShellHeader, ShellReadings } from "../../../../src/tui/shell/shell-header.js"
+import { chat, onePlace, placed } from "../../../helpers/terminal-places.js"
 import { testRender } from "../../../helpers/tui-render.js"
 import { chatRow, countedClient, headerDisplay, headerSettings, readyBudget } from "../header-fixtures.js"
 
@@ -52,7 +52,7 @@ async function renderHeader(options: {
   const [front, setFront] = createSignal("chat-1")
   const [elapsed, setElapsed] = createSignal(189_000)
   const [budget, setBudget] = createSignal(readyBudget({ cost: 0.97, billedCost: 0.74, averageGenerationTokensPerSecond: 101 }))
-  const tabs = (): readonly TabInfo[] => Array.from({ length: chats }, (_, index) => ({ kind: "session", id: `chat-${index + 1}`, title: `Chat ${index + 1}`, isForeground: front() === `chat-${index + 1}`, isBusy: false }))
+  const tabs = (): readonly TerminalTab[] => Array.from({ length: chats }, (_, index) => ({ ...placed(chat(`chat-${index + 1}`)), id: `chat-${index + 1}`, title: `Chat ${index + 1}`, isForeground: front() === `chat-${index + 1}`, isBusy: false }))
   const saved = headerSettings({ choice: options.choice, tabs: options.tabs })
   const activated: ModuleRowAction[] = []
   const links: string[] = []
@@ -70,7 +70,7 @@ async function renderHeader(options: {
     const { client } = countedClient()
     const shell = createShellState({
       appService: client, runtimeConfig: { view: () => undefined, settlePublication: async () => false },
-      now: () => 0, projectRoot: "/project", setTerminalTitle: () => {}, showToast: () => {},
+      now: () => 0, projectRoot: "/project", place: onePlace().place, showToast: () => {},
     })
     openChat = shell.signals.setForegroundId
     const display = headerDisplay({
@@ -88,14 +88,15 @@ async function renderHeader(options: {
       open({ push: modal.push })
     }
     return <ShellStateProvider value={shell}><box width={width} flexDirection="column">
-      <ShellHeader header={shown} chat={{ compactConversation: async () => { compactions += 1; return true } }}
-        places={{ tabs, switchForeground: async (id) => { setFront(id); openChat(id) }, openNew: async () => { newChats += 1; return { kind: "failed" } }, reorderTab: (id, beforeId) => { reorders.push([id, beforeId]) } }}
-        activate={(action) => { activated.push(action) }} openLink={(url) => { links.push(url) }} />
+      <ShellHeader tabs={tabs} tabsColumns={() => shown.layout().tabsColumns} onActivate={(id) => { setFront(id); openChat(id) }} onNewTab={() => { newChats += 1 }} onReorder={(id, beforeId) => { reorders.push([id, beforeId]) }}>
+        <ShellReadings header={shown} chat={{ compactConversation: async () => { compactions += 1; return true } }}
+          activate={(action) => { activated.push(action) }} openLink={(url) => { links.push(url) }} />
+      </ShellHeader>
     </box></ShellStateProvider>
   }
-  const result = await testRender(() => <ToastProvider><ThemeProvider mode="dark"><TickPoolProvider><QuestionInputProvider>
+  const result = await testRender(() => <ToastProvider><ThemeProvider mode="dark"><TickPoolProvider>
     <ModalProvider><Harness /><OverlayHost clipboard={{ copy: async () => "clipboard", readImage: async () => null }} /></ModalProvider>
-  </QuestionInputProvider></TickPoolProvider></ThemeProvider></ToastProvider>, { width, height: options.height ?? 28, kittyKeyboard: true })
+  </TickPoolProvider></ThemeProvider></ToastProvider>, { width, height: options.height ?? 28, kittyKeyboard: true })
   renders.push(result)
   await result.flush()
   const lines = () => result.captureCharFrame().split("\n")

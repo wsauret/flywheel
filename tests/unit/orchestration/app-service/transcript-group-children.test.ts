@@ -23,6 +23,7 @@ import { selectFileChangeBody } from "../../../../src/protocol/client/chat/trans
 import { toolRunCategoryFor } from "../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { buildMutationDiff } from "../../../../src/infra/substrate/file-mutations/mutation-diff.js"
 import { buildMutationDiffEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 function child(id: string): Extract<AnyBlock, { kind: "tool" }> {
   return { kind: "tool", id, name: "read", action: "file_read", presentation: { name: "Read", detail: `${id}.ts` }, status: "completed", timestamp: 1 }
@@ -161,7 +162,7 @@ describe("settled group holding a validation-failed child", () => {
       parent_tool_use_id: PARENT_TOOL_USE_ID,
     }))
 
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     openStores.push(store)
     appendSuccessfulSibling(store)
     appendMemoryValidationFailure(store)
@@ -181,7 +182,7 @@ describe("settled group holding a validation-failed child", () => {
 
 describe("shared visible-container child reads", () => {
   it("uses one cursor replay for one or many visible parents and preserves event order", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     openStores.push(store)
     appendSuccessfulSibling(store)
     appendMemoryValidationFailure(store)
@@ -214,7 +215,7 @@ describe("shared visible-container child reads", () => {
 
 describe("parent-indexed byte-budgeted child history", () => {
   it("uses the session aggregate index for parent reads without building payload indexes at open", () => {
-    const dbFile = resolveEventStoreDbFile(tmpDir)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(tmpDir))
     const store = createSqliteEventStore(dbFile)
     for (let index = 0; index < 1_000; index += 1) {
       appendFact(store, {
@@ -306,7 +307,7 @@ async function appendChildMemoryResult(store: LocalSqliteEventStore, outcome: "o
 
 describe("agent-update child of an agent group across settlement", () => {
   it("shows a pending update, rejects incomplete settlement, then shows the acknowledged mutation", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     openStores.push(store)
     appendChildMemoryCall(store)
     const replay = await createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID).replay()
@@ -339,7 +340,7 @@ describe("agent-update child of an agent group across settlement", () => {
     ["blocked", "blocked"],
     ["interrupted", "interrupted"],
   ] as const)("hydrates a %s update child after its result is acknowledged", async (outcome, status) => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     openStores.push(store)
     appendChildMemoryCall(store)
     await appendChildMemoryResult(store, outcome)
@@ -352,7 +353,7 @@ describe("agent-update child of an agent group across settlement", () => {
   })
 
   it("omits only children whose display contract hides them", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     openStores.push(store)
     for (const [toolUseId, toolName] of [["visible", "memory"], ["hidden", "process"]] as const) {
       appendFact(store, {
@@ -445,7 +446,7 @@ describe("historical nested children", () => {
   }
 
   it("names a running card's message row by the recipient its result states, and states a held outcome, as the live row does", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     openStores.push(store)
     appendFact(store, {
       type: "tool.input.completed", version: 2, actor: "agent",
@@ -466,7 +467,7 @@ describe("historical nested children", () => {
   })
 
   it("keeps completed Code Mode file changes standalone with their diffs on reopen", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     openStores.push(store)
     const file = "src/reports/note.txt"
     for (const [toolName, input] of [
@@ -504,7 +505,7 @@ describe("historical nested children", () => {
   })
 
   it("replays the same settlements in subagent and Code Mode rows with full Code Mode content", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     openStores.push(store)
     await recordCases(store)
     const replay = await createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID).replay()

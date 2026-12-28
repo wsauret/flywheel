@@ -13,6 +13,7 @@ import type { OwnedCommandOptions, OwnedCommandResult } from "../../../../../src
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { fakeOwnedCommandRunner, ownedCommandResult } from "../../../../helpers/owned-command-fake.js"
 import { makeContext } from "../../agent-runtime/tools/_fixtures.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const windowId = "w-42"
 interface Disposition { readonly delivery: string; readonly retry: string }
@@ -246,7 +247,7 @@ describe("desktop command boundary", () => {
       const result = await act(desktop, { ...input, windowId })
       expect(result.outcome).toBe("ok")
       const content = text(result)
-      const limited = await limitOutput({ content, projectRoot, executionCwd: projectRoot, artifactScopeId: "test", maxBytes: 40 })
+      const limited = await limitOutput({ content, stateDir: projectStateDir(projectRoot), executionCwd: projectRoot, artifactScopeId: "test", maxBytes: 40 })
       if (!limited.fullContentPath) throw new Error("missing recovery text")
       for (const shown of [content, readFileSync(limited.fullContentPath, "utf8")]) {
         expect(shown).toContain(`notes\\n${SECRET_REPLACEMENT}`)

@@ -23,7 +23,8 @@
 import "../../../scripts/shipped-modules.js"
 import { mkdirSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { canonicalDirectory, FLYWHEEL_DIR_NAME, type ProjectDirectories } from "../../../src/infra/platform/files/directory-authorities.js"
+import { canonicalDirectory, type ProjectDirectories } from "../../../src/infra/platform/files/directory-authorities.js"
+import { FLYWHEEL_DIR_NAME, projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter } from "../../../src/infra/substrate/store/event-store-types.js"
 import { resolveSessionSummaryDbFile } from "../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../src/infra/substrate/store/sqlite-event-store.js"
@@ -36,6 +37,7 @@ import { acquireSessionSummaryIndex } from "../../../src/orchestration/session/m
 import { createSessionFactWriter, prepareSessionFactAppend, type SessionFact } from "../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { prepareWorkspaceState } from "../../../src/orchestration/workspace-state/workspace-state.js"
 import { historicalWorkflowPublicationFacts } from "./historical-workflow-publication.js"
+import { projectFolders } from "../../helpers/directories.js"
 
 /** How much history the fixture writes. Every boundary in the writers is a
  *  fixed batch size, so a smaller workload exercises the same code paths. */
@@ -113,7 +115,7 @@ function filler(random: () => number, bytes: number): string {
 function fixtureDirectories(projectRoot: string, accountHome: string): ProjectDirectories {
   const canonicalHome = canonicalDirectory(accountHome, "release fixture account home")
   return {
-    projectRoot: canonicalDirectory(projectRoot, "release fixture workspace"),
+    ...projectFolders(canonicalDirectory(projectRoot, "release fixture workspace")),
     accountHome: canonicalHome,
     userDataRoot: join(canonicalHome, FLYWHEEL_DIR_NAME),
   }
@@ -162,7 +164,7 @@ export async function generateFixtureWorkspace(workDir: string, workload: Fixtur
       historyToolCalls: workload.historyHeavyToolCalls,
     }))
     const summaryIndex = acquireSessionSummaryIndex(
-      resolveSessionSummaryDbFile(projectRoot),
+      resolveSessionSummaryDbFile(projectStateDir(projectRoot)),
       asAsyncEventReadSurface(store),
       { shared: false },
     )

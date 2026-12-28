@@ -14,6 +14,7 @@ import * as debugLog from "../../../../../../src/infra/diagnostics/debug-log"
 import { formatEventSearchMatch } from "../../../../../../src/cli/events/event-search-format"
 import { promptAssembled, section } from "../../../../../helpers/shared-prompt-facts"
 import { DAMAGED_CONTENT, storeFrames } from "../../../../../helpers/stored-content"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const roots: string[] = []
 afterEach(() => {
@@ -24,7 +25,7 @@ afterEach(() => {
 function workspace() {
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "event-store-search-"))
   roots.push(baseDir)
-  const dbPath = resolveEventStoreDbFile(baseDir)
+  const dbPath = resolveEventStoreDbFile(projectStateDir(baseDir))
   return { baseDir, dbPath, store: createSqliteEventStore(dbPath) }
 }
 
@@ -52,7 +53,7 @@ describe("incremental event-store search", () => {
     append(store, 100, { sessionId: "other-session" })
     append(store, 100, { actor: "other-actor" })
     store.close()
-    const window = { baseDir, untilTimestamp: 81 }
+    const window = { stateDir: projectStateDir(baseDir), untilTimestamp: 81 }
     const all = searchEvents({ ...window, limit: 0 }).matches
     expect(all).toHaveLength(81)
     expect(searchEvents(window).matches).toEqual(all.slice(0, 80))
@@ -62,7 +63,7 @@ describe("incremental event-store search", () => {
     const decodeSpy = spyOn(JSON, "parse")
     try {
       const matches = searchEvents({
-        baseDir, sessionId: "session", actor: "actor", typePatterns: ["TARGET.NOTE"],
+        stateDir: projectStateDir(baseDir), sessionId: "session", actor: "actor", typePatterns: ["TARGET.NOTE"],
         sinceTimestamp: 50, untilTimestamp: 150, order: "desc", limit: 2,
       }).matches
       expect(matches.map(rowTimestamp)).toEqual([150, 149])
@@ -104,17 +105,17 @@ describe("incremental event-store search", () => {
     const querySpy = spyOn(Database.prototype, "query")
     const decodeSpy = spyOn(JSON, "parse")
     try {
-      expect(searchEvents({ baseDir, requestId: "wanted", pattern: "acquired", limit: 1 }).matches.map(rowTimestamp))
+      expect(searchEvents({ stateDir: projectStateDir(baseDir), requestId: "wanted", pattern: "acquired", limit: 1 }).matches.map(rowTimestamp))
         .toEqual([5])
       const sql = querySpy.mock.calls.map(([text]) => text).find((text) => text.includes("$afterPosition"))
       expect(sql).not.toContain("limit")
       expect(decodeSpy.mock.calls.filter(([text]) => text.includes("acquired-"))).toHaveLength(5)
-      expect(searchEvents({ baseDir, typePatterns: ["target.note"], limit: 0 }).matches.map(rowTimestamp))
+      expect(searchEvents({ stateDir: projectStateDir(baseDir), typePatterns: ["target.note"], limit: 0 }).matches.map(rowTimestamp))
         .toEqual([1, 2, 3, 4, 5])
-      expect(() => searchEvents({ baseDir, typePatterns: ["tool.input.completed"], limit: 1 })).toThrow("corrupt event row")
-      expect(() => searchEvents({ baseDir, limit: 0 })).toThrow("corrupt event row")
-      expect(() => searchEvents({ baseDir, requestId: "absent", limit: 1 })).toThrow("corrupt event row")
-      expect(() => searchEvents({ baseDir, errorsOnly: true, limit: 1 })).toThrow("corrupt event row")
+      expect(() => searchEvents({ stateDir: projectStateDir(baseDir), typePatterns: ["tool.input.completed"], limit: 1 })).toThrow("corrupt event row")
+      expect(() => searchEvents({ stateDir: projectStateDir(baseDir), limit: 0 })).toThrow("corrupt event row")
+      expect(() => searchEvents({ stateDir: projectStateDir(baseDir), requestId: "absent", limit: 1 })).toThrow("corrupt event row")
+      expect(() => searchEvents({ stateDir: projectStateDir(baseDir), errorsOnly: true, limit: 1 })).toThrow("corrupt event row")
     } finally {
       querySpy.mockRestore()
       decodeSpy.mockRestore()
@@ -128,9 +129,9 @@ describe("incremental event-store search", () => {
     }
     store.close()
     const queries = [
-      { baseDir, requestId: "wanted", limit: 0 },
-      { baseDir, requestId: "wanted", sessionId: "session", limit: 0 },
-      { baseDir, requestId: "wanted", typePatterns: ["target"], order: "desc" as const, limit: 2 },
+      { stateDir: projectStateDir(baseDir), requestId: "wanted", limit: 0 },
+      { stateDir: projectStateDir(baseDir), requestId: "wanted", sessionId: "session", limit: 0 },
+      { stateDir: projectStateDir(baseDir), requestId: "wanted", typePatterns: ["target"], order: "desc" as const, limit: 2 },
     ]
     const search = () => queries.map((query) => searchEvents(query).matches.map(rowTimestamp))
     const querySpy = spyOn(Database.prototype, "query")
@@ -296,14 +297,14 @@ describe("incremental event-store search", () => {
       contentRows: [extracted.row],
     })
     store.close()
-    const matches = searchEvents({ baseDir, pattern: "hidden-needle", limit: 1 }).matches
+    const matches = searchEvents({ stateDir: projectStateDir(baseDir), pattern: "hidden-needle", limit: 1 }).matches
     expect(matches.map(rowType)).toEqual(["tool.execution_output.recorded"])
     expect(matches[0]?.source === "store" && matches[0].fact.payload.output).toBe(text)
     const db = new Database(dbPath)
     db.run("delete from tool_content")
     db.close()
-    expect(searchEvents({ baseDir, pattern: "hidden-needle", limit: 1 }).matches).toEqual([])
-    const [marked] = searchEvents({ baseDir, pattern: "prefix", limit: 1 }).matches
+    expect(searchEvents({ stateDir: projectStateDir(baseDir), pattern: "hidden-needle", limit: 1 }).matches).toEqual([])
+    const [marked] = searchEvents({ stateDir: projectStateDir(baseDir), pattern: "prefix", limit: 1 }).matches
     if (marked?.source !== "store") throw new Error("expected the stored output")
     expect(marked.contentUnavailable).toContain("is missing")
     expect(marked.fact.payload.output).toEqual(extracted.reference)
@@ -315,7 +316,7 @@ describe("incremental event-store search", () => {
     const { baseDir, dbPath, store } = workspace()
     store.append(promptAssembled("session", "request", section("needle")))
     store.close()
-    const search = () => searchEvents({ baseDir, pattern: "needle|systemPromptHash", regex: true, limit: 1 }).matches[0]
+    const search = () => searchEvents({ stateDir: projectStateDir(baseDir), pattern: "needle|systemPromptHash", regex: true, limit: 1 }).matches[0]
     const found = search()
     expect(found?.source === "store" && found.fact.payload.systemPrompt).toBe(section("needle"))
     const db = new Database(dbPath)
@@ -368,12 +369,12 @@ describe("incremental event-store search", () => {
       yield { ts: 0, type: "log.info" }
     })
     try {
-      expect(searchEvents({ baseDir, requestId: "wanted", limit: 1 }).matches.map(rowTimestamp)).toEqual([2])
-      expect(searchEvents({ baseDir, errorsOnly: true, limit: 1 }).matches.map(rowTimestamp)).toEqual([2])
-      expect(searchEvents({ baseDir, limit: 1 }).matches.map(rowType)).toEqual(["log.info"])
+      expect(searchEvents({ stateDir: projectStateDir(baseDir), requestId: "wanted", limit: 1 }).matches.map(rowTimestamp)).toEqual([2])
+      expect(searchEvents({ stateDir: projectStateDir(baseDir), errorsOnly: true, limit: 1 }).matches.map(rowTimestamp)).toEqual([2])
+      expect(searchEvents({ stateDir: projectStateDir(baseDir), limit: 1 }).matches.map(rowType)).toEqual(["log.info"])
       expect(querySpy.mock.calls.some(([sql]) => sql.includes("from tool_content"))).toBe(false)
       const message = "resolved to sha256"
-      const [marked] = searchEvents({ baseDir, typePatterns: ["tool.execution_output"], limit: 1 }).matches
+      const [marked] = searchEvents({ stateDir: projectStateDir(baseDir), typePatterns: ["tool.execution_output"], limit: 1 }).matches
       if (marked?.source !== "store") throw new Error("expected the store row")
       expect(marked.contentUnavailable).toContain(message)
       expect(marked.fact.payload.output).toEqual(extracted.reference)
@@ -381,8 +382,8 @@ describe("incremental event-store search", () => {
       expect(line).toContain(`preview=${extracted.reference.preview.slice(0, 40)}`)
       expect(line).toContain(`[content unavailable: ${marked.contentUnavailable}]`)
       expect(JSON.parse(formatEventSearchMatch(marked, { json: true })).contentUnavailable).toContain(message)
-      expect(searchEvents({ baseDir, pattern: "not present", limit: 1 }).matches).toEqual([])
-      expect(searchEvents({ baseDir, limit: 0 }).matches.map(rowType)).toEqual(["log.info", "tool.execution_output.recorded", "target.note"])
+      expect(searchEvents({ stateDir: projectStateDir(baseDir), pattern: "not present", limit: 1 }).matches).toEqual([])
+      expect(searchEvents({ stateDir: projectStateDir(baseDir), limit: 0 }).matches.map(rowType)).toEqual(["log.info", "tool.execution_output.recorded", "target.note"])
     } finally {
       querySpy.mockRestore()
       logScan.mockRestore()
@@ -417,7 +418,7 @@ describe("incremental event-store search", () => {
     try {
       for (const query of [{ errorsOnly: true }, { pattern: "exact content" }]) {
         querySpy.mockClear()
-        const matches = searchEvents({ baseDir, ...query, limit: 1 }).matches
+        const matches = searchEvents({ stateDir: projectStateDir(baseDir), ...query, limit: 1 }).matches
         expect(matches[0]?.source === "store" && matches[0].fact.payload.content).toBe(text)
         expect(matches[0]?.source === "store" && matches[0].fact.version).toBe(3)
         expect(querySpy.mock.calls.filter(([sql]) => sql.includes("from tool_content"))).toHaveLength(1)
@@ -456,10 +457,10 @@ describe("incremental event-store search", () => {
     const connection = openEventSearch(dbPath)!
     try {
       const cases: [Parameters<typeof searchEvents>[0], string][] = [
-        [{ baseDir }, "1"],
-        [{ baseDir, errorsOnly: true }, "type = 'turn.failed' or json_extract(payload, '$.outcome') = 'error'"],
-        [{ baseDir, sessionId: "a", typePatterns: ["target"] }, "session_id = 'a' and type = 'target.note'"],
-        [{ baseDir, sinceTimestamp, untilTimestamp }, `timestamp between ${sinceTimestamp} and ${untilTimestamp}`],
+        [{ stateDir: projectStateDir(baseDir) }, "1"],
+        [{ stateDir: projectStateDir(baseDir), errorsOnly: true }, "type = 'turn.failed' or json_extract(payload, '$.outcome') = 'error'"],
+        [{ stateDir: projectStateDir(baseDir), sessionId: "a", typePatterns: ["target"] }, "session_id = 'a' and type = 'target.note'"],
+        [{ stateDir: projectStateDir(baseDir), sinceTimestamp, untilTimestamp }, `timestamp between ${sinceTimestamp} and ${untilTimestamp}`],
       ]
       for (const order of ["asc", "desc"] as const) {
         for (const [query, where] of cases) {
@@ -504,7 +505,7 @@ describe("incremental event-store search", () => {
       for (const order of ["asc", "desc"] as const) {
         identitiesRead = 0
         decodeSpy.mockClear()
-        expect(searchEvents({ baseDir, order, limit: 5 }).matches).toHaveLength(5)
+        expect(searchEvents({ stateDir: projectStateDir(baseDir), order, limit: 5 }).matches).toHaveLength(5)
         // Two rows a minute: the fifth match plus the ten-minute margin is
         // about 25 rows of the 402, wherever the read starts.
         expect(identitiesRead).toBeLessThan(40)

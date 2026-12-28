@@ -20,6 +20,8 @@ import {
 import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-reader.js";
 import { countStateRequests, factsRead } from "../../../../../helpers/state-requests.js";
 import { cleanupTmpRoot, finalizeTestSessionDeletion, makeDepsWithStore, makeTmpDir } from "../../../session/_session-manager-fixtures.js";
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 interface UnknownObject {
   [key: string]: unknown;
@@ -368,8 +370,8 @@ describe("collectSkillLoadRecords", () => {
     expect(await listed("erased")).toEqual([{ sessionId: "erased", timestamp: 7_200_000, modelRequestId: "erased" }]);
 
     await finalizeTestSessionDeletion(manager, "erased");
-    const dbPath = resolveEventStoreDbFile(root);
-    await eraseDeletedSessions(root, (ids) => eraseDeletedSessionsStep(dbPath, ids));
+    const dbPath = resolveEventStoreDbFile(projectStateDir(root));
+    await eraseDeletedSessions(projectFolders(root), (ids) => eraseDeletedSessionsStep(dbPath, ids));
 
     expect(store.read({ aggregateId: "session:erased", types: ["tool.input.completed"] })).toEqual([]);
     expect(await listed("erased")).toEqual([{ sessionId: "erased", timestamp: 7_200_001 }]);

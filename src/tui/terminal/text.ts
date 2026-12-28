@@ -82,6 +82,24 @@ export function nextGraphemeBoundary(text: string, offset: number): number {
   return text.length
 }
 
+/** The lines of `text` at most `width` columns wide, broken at spaces. A word
+ *  that is wider than a line breaks inside, so no part of the text is lost. */
+export function wrapToWidth(text: string, width: number): string[] {
+  const room = Math.max(1, width)
+  const lines: string[] = [""]
+  const put = (piece: string): void => { lines[lines.length - 1] += piece }
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const line = lines.at(-1) ?? ""
+    if (line !== "" && displayWidth(line) + 1 + displayWidth(word) <= room) { put(` ${word}`); continue }
+    if (line !== "") lines.push("")
+    for (const { segment } of graphemes(word)) {
+      if (lines.at(-1) !== "" && displayWidth(`${lines.at(-1)}${segment}`) > room) lines.push("")
+      put(segment)
+    }
+  }
+  return lines
+}
+
 /** Truncate text to a terminal display width without splitting grapheme clusters. */
 export function truncateToWidth(text: string, maxWidth: number, marker = "..."): string {
   if (maxWidth <= 0) return ""

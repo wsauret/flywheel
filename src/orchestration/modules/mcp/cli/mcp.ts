@@ -6,9 +6,10 @@ import { projectNameOf } from "../../../../protocol/client/format.js"
 import type { AccountDirectories, StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { openExternalUrl, type ExternalUrlOpener } from "../../../../infra/substrate/output/notify/open-external-url.js"
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
-import { accountAuthDir, globalConfigFile } from "../../../../infra/platform/files/paths.js"
+import { accountAuthDir, globalConfigFile, projectSettingsFile } from "../../../../infra/platform/files/paths.js"
 import { canonicalPathWithMissingTail } from "../../../../infra/platform/files/canonical-path.js"
-import { createRuntimeConfigOwner, type RuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
+import { foldersAt } from "../../../../infra/projects/project-place.js"
+import { createRuntimeConfigOwner, type RuntimeConfigOwner, type RuntimeConfigSnapshot } from "../../../config/runtime-config-owner.js"
 import { configSection } from "../../../config/schema/config-section.js"
 import type { ClaudeLoginHost } from "../../../../infra/providers/claude-engine.js"
 import { mcpConfigSection, mcpDescriptionScope, McpServerConfigSchema, resolveMcpConfig, resolveMcpTemplate, isMcpConnector, isMcpEnabledOverride, withMcpConnectors, type McpServerConfig, type McpConfig, type McpConfiguredServers, type McpProjectServer, type McpRegistryServer, type McpScope, type McpServerRegistry, type McpServerSource } from "../config.js"
@@ -67,7 +68,7 @@ export interface CommandClaudeLogins {
  *  root; stdio servers use the separate execution directory (ARCH-DIRECTORIES-001). */
 export async function runMcp(
   args: readonly string[],
-  directories: AccountDirectories & Pick<StartupDirectories, "executionCwd" | "projectRoot">,
+  directories: AccountDirectories & Pick<StartupDirectories, "executionCwd" | "projectRoot" | "settingsDir">,
   options: RunMcpOptions = {},
 ): Promise<void> {
   const launcher = options.launcher
@@ -80,16 +81,15 @@ export async function runMcp(
   if (action.kind === "help") { console.log(MCP_USAGE); return }
   if (action.kind === "error") { console.error(`${action.message}\n\n${MCP_USAGE}`); process.exitCode = 2; return }
   const configPath = options.configPath ?? globalConfigFile(directories.userDataRoot)
-  const runtimeConfig = await createRuntimeConfigOwner({ configPath, userDataRoot: directories.userDataRoot, watch: false })
-  const configStatus = runtimeConfig.snapshot().status
+  const runtimeConfig = await createRuntimeConfigOwner({ configPath, userDataRoot: directories.userDataRoot, project: directories, watch: false })
   const scope = action.local ? "project" : "global"
   const projectRoot = directories.projectRoot
   const local = action.local ? " --local" : ""
   try {
-    if (configStatus.kind === "malformed") throw new Error("Invalid Flywheel configuration. Check the configuration and try again.")
+    requireReadableConfig(runtimeConfig.snapshot(), action.local === true ? directories.settingsDir : undefined)
     const config = configSection(runtimeConfig.snapshot().config, mcpConfigSection)
     if (action.kind === "import") {
-      await importServers(runtimeConfig, config, action.path, action.local === true, projectRoot, options, accountAuthDir(directories.userDataRoot))
+      await importServers(runtimeConfig, action.path, action.local === true, directories, { ...options, configPath }, accountAuthDir(directories.userDataRoot))
       return
     }
     if (action.kind === "add") {
@@ -122,7 +122,7 @@ export async function runMcp(
       return
     }
     if (action.kind === "remove") {
-      await removeConfiguredServer(runtimeConfig, config, projectRoot, scope, action.name, options)
+      await removeConfiguredServer(runtimeConfig, config, projectRoot, scope, action.name, options, { configPath, userDataRoot: directories.userDataRoot })
       return
     }
     if (action.kind === "enabled") {
@@ -199,6 +199,13 @@ export async function runMcp(
   } finally {
     await runtimeConfig.dispose()
   }
+}
+
+/** Throws for a faulty configuration. A fault of the project's own settings file, which `settingsDir` holds, stops here
+ *  only a command that uses the project's servers. A global removal, which edits every such file, refuses it itself. */
+function requireReadableConfig({ status, projectStatus }: RuntimeConfigSnapshot, settingsDir: StartupDirectories["settingsDir"]): void {
+  if (status.kind === "malformed") throw new Error("Invalid Flywheel configuration. Check the configuration and try again.")
+  if (projectStatus?.kind === "malformed" && settingsDir !== undefined) throw new Error(`Invalid settings of this project. Check ${projectSettingsFile(settingsDir)} and try again.`)
 }
 
 /** The command's servers, with the connectors of the Claude logins that `claudeLogins` reads when it is given. The
@@ -359,9 +366,10 @@ async function importMachineServer(owner: RuntimeConfigOwner, config: McpConfig,
   console.log(`flywheel-mcp ${result}`)
 }
 
-/** `mcp import`: adds the new names of every group in one publication, skips the names that exist in their scope,
- *  and states where each server went. */
-async function importServers(owner: RuntimeConfigOwner, config: McpConfig, path: string, local: boolean, currentRoot: string, options: RunMcpOptions, credentials: string): Promise<void> {
+/** `mcp import`: adds the new names of every group, skips the names that exist in their scope, and states where each
+ *  server went. The groups of one settings file are one publication. A settings file with a fault refuses the import
+ *  before any file changes. */
+async function importServers(owner: RuntimeConfigOwner, path: string, local: boolean, { userDataRoot, projectRoot: currentRoot }: Pick<StartupDirectories, "userDataRoot" | "projectRoot">, options: RunMcpOptions, credentials: string): Promise<void> {
   const file = path === "/dev/stdin" ? Bun.stdin : Bun.file(path)
   if (path !== "/dev/stdin" && !(await file.exists())) throw new Error(`MCP import file not found: ${path}`)
   let source: unknown
@@ -373,10 +381,51 @@ async function importServers(owner: RuntimeConfigOwner, config: McpConfig, path:
   if (!local && isRecord(source) && source.flywheelServer !== undefined && source.mcpServers === undefined && source.projects === undefined) {
     const entry = Schema.decodeUnknownOption(MachineServerSchema, { onExcessProperty: "error" })(source.flywheelServer)
     if (entry._tag === "None") throw new Error("Invalid Flywheel server settings.")
-    await importMachineServer(owner, config, entry.value, currentRoot, options, credentials)
+    await importMachineServer(owner, configSection(owner.snapshot().config, mcpConfigSection), entry.value, currentRoot, options, credentials)
     return
   }
   const { groups, ignoredProjects } = importGroups(source, local, currentRoot)
+  // Another project can have a settings file of its own, and only an owner of that project's settings knows it.
+  const targets = groups.map((group) => {
+    const folders = group.scope === "project" && group.projectRoot !== currentRoot ? foldersAt(userDataRoot, group.projectRoot) : undefined
+    return { group, own: folders?.settingsDir === undefined ? undefined : folders }
+  })
+  // Every file is read before the first write. A fault found between two writes would end the import before it stores
+  // the secret headers, and the next import skips the servers that are already there.
+  await using owners = new AsyncDisposableStack()
+  const destinations: { readonly owner: RuntimeConfigOwner; readonly groups: readonly ImportGroup[] }[] = []
+  for (const members of Map.groupBy(targets, ({ own }) => own?.projectRoot).values()) {
+    const own = members[0]?.own
+    const destination = own === undefined ? owner : owners.adopt(
+      await createRuntimeConfigOwner({ configPath: options.configPath, userDataRoot, project: own, watch: false }),
+      (other) => other.dispose(),
+    )
+    requireReadableConfig(destination.snapshot(), own?.settingsDir)
+    destinations.push({ owner: destination, groups: members.map(({ group }) => group) })
+  }
+  const added: Awaited<ReturnType<typeof addGroups>> = []
+  for (const destination of destinations) added.push(...await addGroups(destination.owner, destination.groups))
+  for (const group of added) {
+    const label = scopeLabel(group.scope, group.projectRoot, currentRoot)
+    if (group.added.length > 0) console.log(`Imported ${group.added.length} MCP server(s) into ${label}: ${group.added.map(([name]) => name).join(", ")}`)
+    if (group.skipped.length > 0) console.log(`Skipped ${group.skipped.length} MCP server(s) that exist in ${label}: ${group.skipped.join(", ")}. To replace one, remove it first.`)
+  }
+  if (added.every((group) => group.added.length === 0 && group.skipped.length === 0)) console.log("The file has no MCP servers to import.")
+  if (ignoredProjects > 0) console.log(`Did not import the servers of ${ignoredProjects} other project(s). Run the import without --local to import them into their projects.`)
+  for (const warning of new Set(added.flatMap((group) => group.warning ?? []))) console.warn(warning)
+  for (const group of added) {
+    const flag = group.scope === "project" ? " --local" : ""
+    const where = group.scope === "project" && group.projectRoot !== currentRoot ? ` in ${group.projectRoot}` : ""
+    for (const [name, entry] of group.added) {
+      if (entry.config.oauth?.client_id !== undefined) console.log(`'${name}' uses a pre-registered OAuth client. If the client has a secret, store it${where} with: flywheel mcp login ${name}${flag} --client-secret`)
+      if (entry.config.url !== undefined && Object.keys(entry.secretHeaders).length > 0) await storeSecretHeaders(name, entry.config.url, entry.secretHeaders, options, credentials)
+    }
+  }
+}
+
+/** Adds the new names of the groups to what `owner` holds, and answers for each group which names were new. */
+async function addGroups(owner: RuntimeConfigOwner, groups: readonly ImportGroup[]) {
+  const config = configSection(owner.snapshot().config, mcpConfigSection)
   const added = groups.map((group) => {
     const existing = scopeServers(config, group.scope, group.projectRoot)
     const entries = Object.entries(group.servers)
@@ -388,23 +437,8 @@ async function importServers(owner: RuntimeConfigOwner, config: McpConfig, path:
     servers: Object.fromEntries(group.added.map(([name, entry]) => [name, entry.config])),
   })))
   if (!result.ok) throw new Error(mcpMutationMessage(result))
-  for (const group of added) {
-    const label = scopeLabel(group.scope, group.projectRoot, currentRoot)
-    if (group.added.length > 0) console.log(`Imported ${group.added.length} MCP server(s) into ${label}: ${group.added.map(([name]) => name).join(", ")}`)
-    if (group.skipped.length > 0) console.log(`Skipped ${group.skipped.length} MCP server(s) that exist in ${label}: ${group.skipped.join(", ")}. To replace one, remove it first.`)
-  }
-  if (added.every((group) => group.added.length === 0 && group.skipped.length === 0)) console.log("The file has no MCP servers to import.")
-  if (ignoredProjects > 0) console.log(`Did not import the servers of ${ignoredProjects} other project(s). Run the import without --local to import them into their projects.`)
   const warning = mcpMutationMessage(result)
-  if (warning) console.warn(warning)
-  for (const group of added) {
-    const flag = group.scope === "project" ? " --local" : ""
-    const where = group.scope === "project" && group.projectRoot !== currentRoot ? ` in ${group.projectRoot}` : ""
-    for (const [name, entry] of group.added) {
-      if (entry.config.oauth?.client_id !== undefined) console.log(`'${name}' uses a pre-registered OAuth client. If the client has a secret, store it${where} with: flywheel mcp login ${name}${flag} --client-secret`)
-      if (entry.config.url !== undefined && Object.keys(entry.secretHeaders).length > 0) await storeSecretHeaders(name, entry.config.url, entry.secretHeaders, options, credentials)
-    }
-  }
+  return added.map((group) => ({ ...group, warning }))
 }
 
 /** The groups of an import file. A `.mcp.json` file has `mcpServers`; a `~/.claude.json` file also has
@@ -438,7 +472,7 @@ function importedProjectRoot(root: string): string {
   }
 }
 
-async function removeConfiguredServer(owner: RuntimeConfigOwner, config: McpConfig, projectRoot: string, scope: McpScope, name: string, options: RunMcpOptions): Promise<void> {
+async function removeConfiguredServer(owner: RuntimeConfigOwner, config: McpConfig, projectRoot: string, scope: McpScope, name: string, options: RunMcpOptions, account: { readonly configPath: string; readonly userDataRoot: string }): Promise<void> {
   const selected = scope === "project" ? config.projects[projectRoot]?.servers[name] : config.servers[name]
   if (selected === undefined) throw new Error(`MCP server not found in ${scope} configuration: ${name}`)
   const expected = mcpExpectedToken(config, projectRoot, name)
@@ -448,7 +482,7 @@ async function removeConfiguredServer(owner: RuntimeConfigOwner, config: McpConf
     : mcpRemovalConfirmation({ name, definitionScope: scope, hasGlobalFallback: config.servers[name] !== undefined }, projectNameOf(projectRoot)).message
   const answer = await (options.prompt ?? promptFromTerminal)(`${confirmation} [y/N] `)
   if (!/^(?:y|yes)$/i.test(answer.trim())) { console.log("MCP removal canceled."); return }
-  const result = await removeMcpServer(owner, { projectRoot, server: name, scope, expected })
+  const result = await removeMcpServer(owner, { projectRoot, server: name, scope, expected }, account)
   if (!result.ok) throw new Error(mcpMutationMessage(result))
   console.log(`Removed ${scope} MCP server '${name}'.${scope === "project" && override ? " Restored inherited enabled state." : ""} Saved credentials are kept.`)
   const warning = mcpMutationMessage(result)

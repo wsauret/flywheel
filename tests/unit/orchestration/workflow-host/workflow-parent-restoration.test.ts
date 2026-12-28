@@ -21,6 +21,7 @@ import { createProcessTool } from "../../../../src/orchestration/agent-runtime/t
 import { createWaitToolPolicy } from "../../../../src/orchestration/agent-runtime/loop/agent-loop-wait.js"
 import { processSettled } from "../../../helpers/process-settled.js"
 import { dispatchedToolContext } from "../../../helpers/dispatched-tool-context.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 afterEach(cleanupProjectRoots)
 
@@ -71,14 +72,14 @@ describe("workflow parent restoration", () => {
         const replacement = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} })
         const children = createChildSessionControl({
           manager, reader: deps.eventReader, projectionReader: deps.projectionReader, writer: deps.eventWriter,
-          projectRoot: deps.projectRoot, modules: NO_MODULE_SERVICES, deliverNotification: async () => true,
+          ...projectFolders(deps.projectRoot), modules: NO_MODULE_SERVICES, deliverNotification: async () => true,
           hosts: () => composeModuleHosts([bindModuleHost(workflowLaunchHost, controller)]),
           interrupt: async () => false,
         })
         try {
           await children.restoreTracking("parent", replacement)
           const tool = createProcessTool(replacement)
-          const context = dispatchedToolContext({ executionCwd: deps.projectRoot, userDataRoot: `${deps.projectRoot}/.test-account`, projectRoot: deps.projectRoot, artifactScopeId: "parent", retrievalSessionId: "parent" })
+          const context = dispatchedToolContext({ executionCwd: deps.projectRoot, userDataRoot: `${deps.projectRoot}/.test-account`, ...projectFolders(deps.projectRoot), artifactScopeId: "parent", retrievalSessionId: "parent" })
           const result = await tool.execute({ action: "wait", soft_timeout: 60 }, context)
           expect(result.outcome).toBe("ok")
           let parked = false

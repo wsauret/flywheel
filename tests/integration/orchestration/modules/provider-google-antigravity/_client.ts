@@ -17,6 +17,7 @@ import { createEngineRegistry, type EnginePlace, type EngineRegistry } from "../
 import { createLoginObservations } from "../../../../../src/orchestration/modules/provider-google-antigravity/login/login-status.js"
 import { fakeAvailability } from "../../../../unit/orchestration/agent-runtime/llm/_provider-chain-harness.js"
 import type { HarnessLogin } from "./_engine.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 export const PROVIDER_ID = "google_antigravity"
 
@@ -72,7 +73,7 @@ export function openClientRig(logins: readonly HarnessLogin[]): ClientRig {
           auth: { providers: new Map(), credentialLineages: {}, droppedCredentials: [] },
           subscriptionCredentials: new Map([[PROVIDER_ID, [{ instanceId: accountId, identity: "person@example.com", lineageId: accountId, credential: { type: "external", configDir: owner.loginDir } }]]]),
         },
-        classifySlot: () => "subscription", availability: fakeAvailability({}).availability, projectRoot,
+        classifySlot: () => "subscription", availability: fakeAvailability({}).availability, ...projectFolders(projectRoot),
         attribution: { candidate, wireModelId: model, dataUse: "standard", resolvedModelMetadata: metadata },
         recordModelRefusal: () => {},
         providerSessionLifetime: { providerSessionKey: session, treeRootSessionId: tree, scope },

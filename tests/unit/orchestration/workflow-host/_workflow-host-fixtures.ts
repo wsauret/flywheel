@@ -22,6 +22,8 @@ import { queueFactsForState } from "../../../../src/workflows/view/view-diff.js"
 import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership.js"
 import { repoDefinitions } from "../../../helpers/project-definitions.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 /** Admits one callback test's attempt without bypassing member publication. */
 export async function publishWorkerAttempt(input: {
@@ -31,7 +33,7 @@ export async function publishWorkerAttempt(input: {
   /** How often a sibling's failed handoff tries again. */
   retry?: { readonly max: number; readonly stuck: boolean };
 }) {
-  const manager = createSessionManager({ projectRoot: input.projectRoot, executionCwd: input.projectRoot, projectionReader: input.reader, writer: input.writer })
+  const manager = createSessionManager({ ...projectFolders(input.projectRoot), executionCwd: input.projectRoot, projectionReader: input.reader, writer: input.writer })
   const workflow = loadedWorkflow({
     id: "worker-fixture", name: "Worker fixture",
     // A wide fan-out runs past the default attempt limit of 50.
@@ -70,7 +72,7 @@ export async function publishWorkerAttempt(input: {
  *  registers `wf-<n>` for each later entry of `profileIds` from wf-0's
  *  registration. The caller closes the store. */
 export async function seedWorkflowRuns(dir: string, profileIds: readonly string[]) {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
   const base = asAsyncEventReadSurface(store)
   const { manager, workflow } = await publishWorkerAttempt({ projectRoot: dir, reader: base, writer: asAsyncEventWriter(store), workflowId: "wf-0", attemptId: "a", conversationId: "conv-0" })
   const [registration] = (await base.readSlice({ aggregateId: "workflow:wf-0", types: ["workflow.run.registered"] })).facts

@@ -10,13 +10,14 @@ import { tryOpenConversationTree } from "../../../../../src/orchestration/sessio
 import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId } from "../../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import type { BackgroundWorkResult } from "../../../../../src/orchestration/session/control/background-work/background-work-types.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 const createHarness = subagentChildHarnesses()
 
 test.each(["runtime", "person"] as const)("a %s cut supplies the saved wait policy through child Resume", async (by) => {
   const harness = createHarness(heldRunner().createAgent)
   const root = await createRoot(harness.manager)
-  const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
+  const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
   const result = await harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas() }).execute({ persona: "general", prompt: "Inspect the saved assignment.", rationale: TEST_RATIONALE }, context)
   const child: string = JSON.parse(result.content).session_id
   await liveChildRun(harness.reader, child)?.child.interrupt(by)
@@ -71,7 +72,7 @@ test.each(["runtime", "person"] as const)("a %s cut supplies the saved wait poli
 test("an exit cut in the middle of a child's turn preserves its open wait when the run continues", async () => {
   const harness = createHarness(heldRunner().createAgent)
   const root = await createRoot(harness.manager)
-  const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
+  const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
   const result = await harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas() }).execute({ persona: "general", prompt: "Inspect the saved assignment.", rationale: TEST_RATIONALE }, context)
   const child: string = JSON.parse(result.content).session_id
   await liveChildRun(harness.reader, child)?.child.interrupt("runtime")

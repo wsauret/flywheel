@@ -1,4 +1,3 @@
-import { canonicalDirectory, resolveExecutionDirectoryInput } from "../../../infra/platform/files/directory-authorities.js"
 import { errorDetail, errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../../infra/diagnostics/operation-log.js"
@@ -7,7 +6,6 @@ import type { WorkflowPublication } from "../../session/control/children/child-s
 import { WorkflowParentRefusal } from "../../session/control/children/publication-refusals.js"
 import { workflowRunReader, workflowRunWriter, type FirstPartyModuleComposition } from "../../module-contract/module-catalog.js"
 import { executionCwdFromSession, requireSessionExecutionCwd } from "../../session/metadata/session-execution-directory.js"
-import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import type { CapabilityGrant, ModulePolicy } from "../../config/policy/module-policy.js"
 import type { SessionManager } from "../../session/manager.js"
@@ -32,6 +30,7 @@ import {
 import { describeDefinitionRefusal, launchStructureRefusal, launchWarningLines, loadPathWorkflow, WORKFLOW_FILE_RECOVERY, workflowFileName, type PathWorkflowLaunch } from "./path-workflow.js"
 import type { WorkflowLaunchApprovalSource } from "../../session/agent-input/agent-input-facts.js"
 import { resolveSessionDir } from "../../../infra/platform/files/paths.js"
+import { canonicalDirectory, type ProjectDirectories, resolveExecutionDirectoryInput } from "../../../infra/platform/files/directory-authorities.js"
 import { WorkflowStructureRejectedError } from "../../../workflows/vm/graph/structural-admission.js"
 import type { WorkflowDefinition } from "../../../workflows/schema/workflow-schema.js"
 import { readInheritedCheckpointIntent } from "../../session/conversation-records/conversation-checkpoint.js"
@@ -100,7 +99,7 @@ interface ModelLaunchApproval {
 }
 
 /** What the launch pipeline reads of the workflow host's composition. */
-export interface WorkflowLaunchPipelineDeps extends Pick<ProjectDirectories, "projectRoot"> {
+export interface WorkflowLaunchPipelineDeps extends Pick<ProjectDirectories, "projectRoot" | "stateDir"> {
   workflowHosts: WorkflowHosts
   manager: SessionManager
   /** Admission boundary of every new launch and resume. Read under the config
@@ -132,7 +131,7 @@ export function createWorkflowLaunchPipeline(
   lifecycle: WorkflowLaunchLifecycle,
   admit: AdmitWorkflowOperation,
 ): WorkflowLaunchPipeline {
-  const { manager, workflowHosts, projectRoot, projectionReader } = deps
+  const { manager, workflowHosts, projectRoot, stateDir, projectionReader } = deps
   const runs = workflowRunReader(projectionReader)
   const settings = workflowRunWriter(projectionReader, (input) => manager.commitWorkflow(input))
   /** Prepare one launch of the definition admission resolved. The launch names
@@ -232,6 +231,7 @@ export function createWorkflowLaunchPipeline(
       description,
       executionCwd,
       projectRoot,
+      stateDir,
       manager,
       workflowDeps: bindWorkflowDepsToSession(launch.workflowDeps, {
         capture: async () => (await deps.authAdmission.admitWorkflow(sessionId)).workflowDeps,
@@ -253,7 +253,7 @@ export function createWorkflowLaunchPipeline(
    *  within that chat's tools and personas. */
   function modelSource(request: ModelWorkflowLaunchRequest): ModelLaunchSource {
     const { source, origin } = request
-    const sessionDir = resolveSessionDir(origin.chatSessionId, projectRoot)
+    const sessionDir = resolveSessionDir(origin.chatSessionId, stateDir)
     return {
       operation: `the workflow file ${workflowFileName(source.path, sessionDir)}`,
       resolve: async (revision): Promise<WorkflowDefinitionResolution<ModelLaunchDefinition>> => {

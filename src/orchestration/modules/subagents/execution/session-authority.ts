@@ -36,6 +36,7 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
       description: publication.description,
       executionCwd: publication.executionCwd,
       projectRoot: input.projectRoot,
+      stateDir: input.stateDir,
       eventStore: input.reader,
       projectionReader: input.projectionReader,
       writer: input.writer,

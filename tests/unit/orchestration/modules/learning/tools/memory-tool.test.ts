@@ -20,10 +20,11 @@ import type { CapabilityGrant } from "../../../../../../src/orchestration/config
 import { composeFirstPartyModules, composeRealmModuleSnapshot } from "../../../../../../src/orchestration/module-contract/module-composition.js";
 import type { ModuleId } from "../../../../../../src/orchestration/module-contract/module-catalog.js";
 import { testKernelToolDeps, admitEveryTool, requestAdmission } from "../../../../../helpers/request-tool-surface.js";
-import { fileTemporaryDirectory } from "../../../../../helpers/directories.js";
+import { fileTemporaryDirectory, projectFolders } from "../../../../../helpers/directories.js";
 import { moduleDisabledReason } from "../../../../../../src/protocol/runtime/module-ids"
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js";
 import { discardingSessionFactWriter } from "../../../../../helpers/event-writer-doubles.js";
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js";
 
 type SessionFact = Parameters<NonNullable<ToolContext["sessionEventWriter"]>["record"]>[0];
 interface UnknownRecord { [key: string]: unknown }
@@ -73,7 +74,7 @@ function storedStub(): StoredFact {
 function makeContext(record?: (fact: SessionFact) => Promise<StoredFact | null>): DispatchedToolContext {
   return dispatchedToolContext({
     executionCwd: join(TMP, "project"),
-    userDataRoot: join(TMP, "account"), projectRoot: join(TMP, "project"),
+    userDataRoot: join(TMP, "account"), ...projectFolders(join(TMP, "project")),
     // The tool context's sessionId is the conversation id, never the session.
     sessionId: "conv-test",
     toolUseId: "memory-call",
@@ -95,7 +96,7 @@ function makeContext(record?: (fact: SessionFact) => Promise<StoredFact | null>)
 
 /** A context of a runtime that records nothing: no session event writer at all. */
 function makeWriterlessContext(): DispatchedToolContext {
-  return dispatchedToolContext({ executionCwd: join(TMP, "project"), userDataRoot: join(TMP, "account"), projectRoot: join(TMP, "project"), sessionId: "conv-test", artifactScopeId: "sess-test", retrievalSessionId: "sess-test" });
+  return dispatchedToolContext({ executionCwd: join(TMP, "project"), userDataRoot: join(TMP, "account"), ...projectFolders(join(TMP, "project")), sessionId: "conv-test", artifactScopeId: "sess-test", retrievalSessionId: "sess-test" });
 }
 
 function auditJournalEntries(): readonly string[] {
@@ -504,7 +505,7 @@ describe("memory tool apply_curation", () => {
 
   /** A recorded proposal that moves p2 to AGENTS.md and deletes p1. */
   async function proposal(): Promise<string> {
-    const config = createMemoryStoreConfig(join(TMP, "project"), join(TMP, "home"));
+    const config = createMemoryStoreConfig(projectStateDir(join(TMP, "project")), join(TMP, "home"));
     const read = readMemoryCurationState(config, { text: "# AGENTS.md\n\nKeep commits small.", labels: ["AGENTS.md"], userGlobalText: "" });
     if (read.kind !== "ready") throw new Error(read.reason);
     const writer = createSessionFactWriter({ sessionId: "sess-test", writer: asAsyncEventWriter(proposals) });
@@ -528,7 +529,7 @@ describe("memory tool apply_curation", () => {
 
   it("refuses a move whose entry changed since the proposal", async () => {
     const id = await proposal();
-    await applyMemoryBatch(createMemoryStoreConfig(join(TMP, "project"), join(TMP, "home")), "project", [{ action: "replace", oldText: "Release notes", content: "Release notes come from tags." }]);
+    await applyMemoryBatch(createMemoryStoreConfig(projectStateDir(join(TMP, "project")), join(TMP, "home")), "project", [{ action: "replace", oldText: "Release notes", content: "Release notes come from tags." }]);
 
     const result = await call(tool(), { action: "apply_curation", proposal_id: id, chosen: [1], moved: [1] });
     expect(result.outcome).toBe("error");

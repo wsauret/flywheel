@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileTemporaryDirectory } from "../../../../../helpers/directories.js";
+import { fileTemporaryDirectory, projectFolders } from "../../../../../helpers/directories.js";
 import { Schema } from "effect";
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js";
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types.js";
@@ -19,7 +19,7 @@ import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-co
 
 const TMP = fileTemporaryDirectory("flywheel-global-consent-test-");
 const CWD = join(TMP, "project");
-const DIRS = { projectRoot: CWD, accountHome: join(TMP, "home"), userDataRoot: join(TMP, "home", ".flywheel") };
+const DIRS = { ...projectFolders(CWD), accountHome: join(TMP, "home"), userDataRoot: join(TMP, "home", ".flywheel") };
 const SESSION = "sess-global";
 const AGENT: SkillWriteOrigin = { kind: "agent", sessionId: SESSION };
 let store: LocalSqliteEventStore;
@@ -35,7 +35,7 @@ function skillManage(origin: SkillWriteOrigin = AGENT) {
   return createSkillManageTool({ origin, registry, userDataRoot: DIRS.userDataRoot, store: asAsyncEventReadSurface(store), sessionId: SESSION });
 }
 function context(toolUseId: string): DispatchedToolContext {
-  return dispatchedToolContext({ executionCwd: CWD, userDataRoot: `${CWD}/.test-account`, projectRoot: CWD, toolUseId, artifactScopeId: SESSION, retrievalSessionId: SESSION, sessionId: SESSION, conversationId: "conv-1", sessionEventWriter: writer });
+  return dispatchedToolContext({ executionCwd: CWD, userDataRoot: `${CWD}/.test-account`, ...projectFolders(CWD), toolUseId, artifactScopeId: SESSION, retrievalSessionId: SESSION, sessionId: SESSION, conversationId: "conv-1", sessionEventWriter: writer });
 }
 function installGlobalSkill(managed = "flywheel") {
   const dir = join(roots().user, "global-notes");

@@ -1,11 +1,13 @@
 import type { StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
-import type { RuntimeStartupStatus } from "../../protocol/runtime/app-service-types.js"
+import { projectOfFolder } from "../../infra/projects/project-records.js"
+import type { AttachedRuntimeClient, RuntimeStartupStatus } from "../../protocol/runtime/app-service-types.js"
 import type { ChatSettlementOutcome } from "../../protocol/session/chat-settlement-protocol-types.js"
 import { AuthProfileManager } from "../../orchestration/auth/auth-profile-manager.js"
 import { acpFraming } from "../../orchestration/app-service/headless/acp-chat.js"
 import { runHeadlessChatChannel, type ChatTransport } from "../../orchestration/app-service/headless/headless-chat-channel.js"
+import { earlierChatsText } from "../../protocol/client/projects/project-data-copy.js"
 import { projectFailureText } from "../../protocol/client/copy/start-failure-copy.js"
-import { createAccountRuntimeAttach } from "./runtime-attach.js"
+import { type AccountRuntimeAttach, createAccountRuntimeAttach } from "./runtime-attach.js"
 import { launchRuntimeClient } from "./runtime-launch.js"
 
 const AUTH_PROFILE_ENV = "FLYWHEEL_AUTH_PROFILE"
@@ -16,6 +18,17 @@ interface AttachedAcpChatOptions extends Pick<ChatTransport, "input" | "write"> 
   /** The profile that `--auth-profile` names: an id or a unique display name. */
   readonly authProfile: string | undefined
   readonly progressWriter: (line: string) => void
+}
+
+/** Where the earlier chats of the project are, when this Flywheel cannot reach
+ *  them (PI-INTERACTION-258). The first answer of the project says that it is
+ *  open, and the store that this Flywheel started there says the place. */
+async function earlierChatsLine(client: Pick<AttachedRuntimeClient, "query">, attach: Pick<AccountRuntimeAttach, "projects">, { userDataRoot, projectRoot }: StartupDirectories): Promise<string | undefined> {
+  const project = projectOfFolder(userDataRoot, projectRoot)
+  if (project === undefined) return undefined
+  await client.query({ type: "snapshot" })
+  const about = await attach.projects.request({ kind: "about", project: project.id, empty: false })
+  return about.kind === "about" && about.earlierChats !== undefined ? earlierChatsText(about.earlierChats) : undefined
 }
 
 /** Runs an attended ACP chat as an ordinary interactive client of the
@@ -51,6 +64,8 @@ export async function runAttachedAcpChat(options: AttachedAcpChatOptions): Promi
     return 1
   }
   const runtime = await launchRuntimeClient({ ...directories, attach })
+  // Nothing waits for this line, because the chat does not depend on it.
+  void earlierChatsLine(runtime.client, attach, directories).then((line) => { if (line !== undefined) progressWriter(`Flywheel: ${line}`) }, () => {})
   const framing = acpFraming(directories.projectRoot)
   let outcome: ChatSettlementOutcome = "failed"
   try {

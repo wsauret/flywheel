@@ -14,6 +14,7 @@ import { createRuntimeFaultReporting } from "../../../../../src/orchestration/ap
 import { createRuntimeConfigOwner } from "../../../../../src/orchestration/config/runtime-config-owner.js"
 import { automaticReportsAnswer } from "../../../../../src/orchestration/modules/bug-reports/config.js"
 import type { RuntimeExecutorState } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 /** The person said yes to automatic crash reports, and DO_NOT_TRACK is unset. */
@@ -61,7 +62,7 @@ describe("account bug reports", () => {
     await writeFile(join(accountLog, "03.jsonl"), `${makeRecord("account", "log.error", 5)}\n`)
     const requests: Request[] = []
     const logs = await captureServiceRecords()
-    const service = createBugReportsService({ projectRoot, userDataRoot, enabled: () => true, ...consented, fetch: fakeFetch(async (request) => { requests.push(request); return Response.json({ reportId: "42" }) }) })
+    const service = createBugReportsService({ stateDir: projectStateDir(projectRoot), userDataRoot, enabled: () => true, ...consented, fetch: fakeFetch(async (request) => { requests.push(request); return Response.json({ reportId: "42" }) }) })
     const protocol = composeAccountModuleProtocolRuntimes([bugReportsModule], {
       modules: composeModuleServices([[bugReportsService.moduleId, service]]),
       publish: () => undefined, snapshotPosition: () => 0,

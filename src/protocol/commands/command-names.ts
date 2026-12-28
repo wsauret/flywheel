@@ -19,6 +19,7 @@ export const KERNEL_COMMAND_NAMES = {
   shortcuts: "Keyboard shortcuts",
   new: "New session",
   sessions: "Sessions",
+  projects: "Projects",
   compact: "Compact session",
   resume: "Resume",
   attach: "Attach files",

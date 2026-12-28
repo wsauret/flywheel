@@ -13,7 +13,7 @@ import type { CodeModeLimits } from "../../../../../src/orchestration/modules/co
 import type { CodeModeServiceOptions } from "../../../../../src/orchestration/modules/code-mode/service.js";
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
 import { codeModeServices, codeToolOver, InProcessInvocationWorker, scriptedWorker, workerLog } from "../../../../helpers/code-mode-worker.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js";
 import { capabilityAccessHolding } from "../../agent-runtime/tools/_fixtures.js";
 import { sharedTool } from "./_code-tool-fixtures.js";
@@ -50,7 +50,7 @@ function backgroundScripts(options: BackgroundOptions = {}) {
   });
   const root = canonicalDirectory(temporaryDirectory("flywheel-code-background-"), "test project root");
   const context = dispatchedToolContext({
-    executionCwd: root, userDataRoot: `${root}/.test-account`, projectRoot: root, artifactScopeId: "session", sessionId: "session", retrievalSessionId: "session", toolUseId: "outer",
+    executionCwd: root, userDataRoot: `${root}/.test-account`, ...projectFolders(root), artifactScopeId: "session", sessionId: "session", retrievalSessionId: "session", toolUseId: "outer",
     signal: turn.signal,
     capabilityAccess: capabilityAccessHolding(["background-commands"]),
     ...(options.registry === false ? {} : { backgroundTasks: registry }),

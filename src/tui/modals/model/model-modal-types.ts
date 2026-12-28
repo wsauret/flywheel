@@ -8,7 +8,7 @@ import type {
 } from "../../../protocol/auth/model-assignment-protocol-types.js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import type { WorkflowModelSettings } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
-import type { ModalDisclosureItem } from "../../components/modal/modal-disclosure.js"
+import type { ModalDisclosureItem } from "./modal-disclosure.js"
 
 export type ModelAssignmentContent =
   | { kind: "available" }

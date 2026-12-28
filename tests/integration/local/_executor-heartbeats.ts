@@ -5,6 +5,7 @@ import { listenInternalProcessChannel, type InternalProcessEndpoint } from "../.
 import { Log } from "../../../src/infra/diagnostics/log.js"
 import { withDeadline } from "../../../src/infra/timing/with-deadline.js"
 import { decodeProjectStateRequest, decodeProjectStateResponse } from "../../../src/orchestration/app-service/project-state/project-state-protocol.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 /** The heartbeat period of a test executor, which the account also counts
  *  in: thirty silent periods, 6 s, prove it wedged. The account counts them
@@ -123,7 +124,7 @@ export function holdStopAcknowledgement() {
  *  closes the log. */
 export async function recordAccountLog(dir: string) {
   mkdirSync(dir, { recursive: true })
-  await Log.init({ dir, level: "INFO" })
+  await Log.init({ stateDir: projectStateDir(dir), level: "INFO" })
   const logDir = join(dir, ".flywheel", "log")
   const records = (): { readonly [key: string]: unknown }[] =>
     [...scanDebugLogFiles(readdirSync(logDir).map((file) => join(logDir, file)), { types: ["log.error", "log.warn", "log.info"] })]

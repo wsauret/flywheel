@@ -13,7 +13,7 @@ const FORBIDDEN = [
 ] as const
 
 test("the TUI render root does not import runtime authorities", async () => {
-  for (const file of ["src/tui/shell/app.tsx", "src/tui/shell/shell.tsx", "src/tui/hooks/state/shell-state.ts", "src/tui/hooks/overlays/create-modals.tsx"]) {
+  for (const file of ["src/tui/shell/app.tsx", "src/tui/shell/terminal/terminal-shell.tsx", "src/tui/shell/terminal/project-shell.tsx", "src/tui/hooks/state/shell-state.ts", "src/tui/hooks/overlays/create-modals.tsx"]) {
     const imports = collectImportSpecifiers(await Bun.file(file).text())
     const violations = imports.filter(({ specifier }) => {
       const target = specifier.replace("@infra/", "infra/").replace(/\.[jt]sx?$/, "")

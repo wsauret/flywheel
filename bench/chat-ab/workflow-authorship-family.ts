@@ -13,6 +13,7 @@ import { captureWorkflowAuthorship, WorkflowAuthorshipMetricsSchema } from "./wo
 import { campaignArtifactReference } from "./campaign-artifacts.js";
 import { workflowAuthorshipLedger, type WorkflowAuthorshipCampaign, type WorkflowAuthorshipOutcome } from "./workflow-authorship-store.js";
 import { renderWorkflowAuthorshipReport } from "./workflow-authorship-report.js";
+import { projectStateDir } from "../../src/infra/platform/files/project-state-directory.js";
 
 /** Keep task messages identical. Only the reviewed treatment source patches change the authoring instruction. */
 
@@ -43,7 +44,7 @@ export function workflowAuthorshipFamily(design: CampaignDesign, tasksDir = TASK
     ledger: workflowAuthorshipLedger, requireWritable: () => {},
     async environmentIdentity() {
       const accountHome = await operatorAccountHome();
-      const external = loadSkillDefinitions({ roots: skillStoreRoots({ projectRoot: REPO_ROOT, accountHome, userDataRoot: join(accountHome, ".flywheel") })
+      const external = loadSkillDefinitions({ roots: skillStoreRoots({ projectRoot: REPO_ROOT, stateDir: projectStateDir(REPO_ROOT), accountHome, userDataRoot: join(accountHome, ".flywheel") })
         .filter(({ reach }) => reach === "global").map(({ dir, reach, owned }) => ({ authority: "external", dir, reach, owned })) });
       return structuredIdentity({
         skills: [...external.skills].map(([id, skill]) => ({ id, packageIdentity: skill.packageIdentity })).sort((a, b) => a.id.localeCompare(b.id)),

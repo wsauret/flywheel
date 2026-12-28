@@ -16,11 +16,12 @@ import {
   type CommandHandoverRow,
 } from "../../../../src/orchestration/session/command-handover"
 import { temporaryDirectories } from "../../../helpers/directories"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
 function openStore() {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(temporary("command-handover-row-")))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(temporary("command-handover-row-"))))
   return { store, writer: asAsyncEventWriter(store) }
 }
 

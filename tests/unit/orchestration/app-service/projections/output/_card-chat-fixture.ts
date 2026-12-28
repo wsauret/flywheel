@@ -4,6 +4,7 @@ import type { createSqliteEventStore } from "../../../../../../src/infra/substra
 import { createSessionManager } from "../../../../../../src/orchestration/session/manager.js"
 import type { Session } from "../../../../../../src/orchestration/session/metadata/schemas.js"
 import { publishTestWorkflow, startTestWorkflowMember, succeedTestWorkflowMember } from "../../../session/_session-manager-fixtures.js"
+import { projectFolders } from "../../../../../helpers/directories.js"
 
 /** A chat whose transcript holds real cards, as its parent's builder left them. */
 export interface CardChat {
@@ -19,7 +20,7 @@ export interface CardChat {
  *  completed workflow cards. The child of subagent card `index` recorded
  *  `1_000 + index` ms of active time. `prompt` is the assignment of each subagent. */
 export async function createCardChat(store: ReturnType<typeof createSqliteEventStore>, baseDir: string, cards: number, prompt = "Read files"): Promise<CardChat> {
-  const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+  const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store })
   const sessionId = await manager.createChat({ name: "Chat" })
   const session = await manager.read(sessionId)
   if (session?.kind !== "chat") throw new Error("missing chat")

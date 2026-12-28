@@ -72,7 +72,7 @@ const SCREENS: readonly Screen[] = [
     close: escape(2),
   },
   {
-    name: "sessions", crop: { dialog: "Sessions", before: "enter open" },
+    name: "sessions", crop: { before: "ctrl+d delete" },
     wide: { columns: 72, rows: 46 }, narrow: { columns: PHONE_COLUMNS, rows: 52 },
     prepare: async (client) => {
       await askInNewChat(client, SECRET_REQUEST, "Keep the old secret valid for a while?")
@@ -81,7 +81,7 @@ const SCREENS: readonly Screen[] = [
     },
     open: async (client) => {
       await press(client, "C-s")
-      await shows(client, "ctrl+e rename")
+      await shows(client, "Preview · ")
       await Bun.sleep(1_500)
     },
     close: escape(1),

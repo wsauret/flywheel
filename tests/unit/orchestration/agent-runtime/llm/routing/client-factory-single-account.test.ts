@@ -11,7 +11,7 @@ import type { AdmittedModelRequestExecution, ProviderSessionLifetime } from "../
 import { accessProviderRegistry } from "../../../../../../src/orchestration/config/models/access-provider-registry.js";
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js";
 import { authProviders } from "../../../../../helpers/auth-context.js";
-import { testDirectories } from "../../../../../helpers/directories.js";
+import { testDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { fakeModelsClient } from "../../../../../helpers/model-tier-fixtures.js";
 import { testEligibility, testProviderSessionLifetime } from "../../../../../helpers/provider-authority.js";
 import { failoverFailure, fakeAvailability, fakeClient, preparedRequest, textStream } from "../_provider-chain-harness.js";
@@ -59,7 +59,7 @@ function singleAccountClient(fixture: Fixture, lifetime: ProviderSessionLifetime
   const connection = captureProviderConnection({ profileId: "default", authDir: AUTH_DIR, auth, subscriptionCredentials: new Map([[SINGLE, [external("a"), external("b")]]]) });
   const client = createClient(MODEL, fakeModelsClient, auth, {
     notify: () => {}, providerSessionLifetime: lifetime, authDir: AUTH_DIR, profileId: "default", allowTrainingRoutes: false, connection,
-    projectRoot: testDirectories("/scratch").projectRoot,
+    ...projectFolders(testDirectories("/scratch").projectRoot),
     availability: { forCandidates: () => availability },
     requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }),
     providers: { ...registry, selection: createAccessProviderSelection(definitions), factories: new Map([[SINGLE, fake], ["openai_api", fake]]) },

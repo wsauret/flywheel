@@ -14,7 +14,7 @@ import { machinePlacementId } from "../../../../../../src/protocol/modules/remot
 import type { Placement } from "../../../../../../src/protocol/modules/remote/relay-protocol.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../../../src/protocol/runtime-liveness.js"
 import { remoteProjectStateRoot } from "../../../../../../src/infra/platform/files/paths.js"
-import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { accountAt, temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js"
 import { startRelayStub, type RelayStub } from "../relay-stub.js"
 
 /** A terminal on another machine pairs with the machine from the link that
@@ -36,7 +36,7 @@ describe("a terminal paired with a remote machine", () => {
 
   /** The machine's remote access, serving its project at `version`. */
   function startMachine(version = "test"): RemoteAccess {
-    return createRemoteAccess({ projectRegistry: registry, userDataRoot: machineData, lane: "installed", accountHome: "/account", projectRoot, version, publish: () => {}, relayUrl: stub.url, appOrigin: "https://remote.example.test" })
+    return createRemoteAccess({ projectRegistry: registry, userDataRoot: machineData, lane: "installed", accountHome: "/account", project: registry.open(projectRoot), version, publish: () => {}, relayUrl: stub.url, appOrigin: "https://remote.example.test" })
   }
 
   async function connected(access: RemoteAccess): Promise<void> {
@@ -51,7 +51,7 @@ describe("a terminal paired with a remote machine", () => {
     machineData = temporary("fw-machine-")
     projectRoot = temporary("fw-project-")
     laptop = join(temporary("fw-laptop-"), ".flywheel")
-    registry = createAccountProjectRegistry({ userDataRoot: machineData })
+    registry = createAccountProjectRegistry(accountAt(machineData))
   })
 
   afterEach(async () => {
@@ -104,7 +104,7 @@ describe("a terminal paired with a remote machine", () => {
     const fragment = (await machineCode()).split("#")[1] ?? ""
     const lines: string[] = []
     const io = { log: (line: string) => { lines.push(line) }, error: (line: string) => { lines.push(line) } }
-    const directories = { userDataRoot: laptop, accountHome: join(laptop, ".."), projectRoot: laptop, executionCwd: laptop }
+    const directories = { userDataRoot: laptop, accountHome: join(laptop, ".."), ...projectFolders(laptop), executionCwd: laptop }
     await runMachines(["add", fragment], directories, io)
     expect(lines.at(-2)).toMatch(/^Paired with .+\. Run `flywheel --remote` to open one of its projects\.$/)
     expect(lines.at(-1)).toBe("To use an auth profile of this machine there, run `flywheel remote profile send <profile>`.")
@@ -124,7 +124,7 @@ describe("a terminal paired with a remote machine", () => {
 
   test("with no paired machine offering a project, Enter checks again and lists the machine once it is back", async () => {
     const fragment = (await machineCode()).split("#")[1] ?? ""
-    const directories = { userDataRoot: laptop, accountHome: join(laptop, ".."), projectRoot: laptop, executionCwd: laptop }
+    const directories = { userDataRoot: laptop, accountHome: join(laptop, ".."), ...projectFolders(laptop), executionCwd: laptop }
     await runMachines(["add", fragment], directories, { log: () => {}, error: () => {} })
     await machine!.dispose()
     const questions: string[] = []

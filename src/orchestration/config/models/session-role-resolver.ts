@@ -1,5 +1,5 @@
 import { resolveCurrentRoles } from "./model-selection.js"
-import { normalizeRoleAssignments, REMOVED_ROLE_IDS } from "../retired-config-names.js"
+import { normalizeRoleAssignments, REMOVED_ROLE_IDS } from "../conversion/retired-config-names.js"
 import { parentRoleId, type ResolvedRole, type ResolvedRoles, type RoleId } from "../roles.js"
 import { parseBriefRoleId, briefPersonaRoleId, briefAtRoleId, briefRoleId } from "../../../protocol/auth/brief-role-id.js"
 import type { FlywheelConfig } from "../schema/schema.js"

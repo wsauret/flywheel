@@ -131,7 +131,7 @@ function confirmed({ confirmedSubmissionIds }: { readonly confirmedSubmissionIds
 
 export function createWorkflowController(deps: WorkflowControllerDeps): WorkflowController {
   const { workflowHosts, manager } = deps
-  const { projectRoot } = deps
+  const { projectRoot, stateDir } = deps
   const projectionReader = deps.projectionReader
   const runs = workflowRunReader(projectionReader)
   const settings = workflowRunOwner().writer(projectionReader, manager.commitWorkflow)
@@ -424,6 +424,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
         description,
         executionCwd,
         projectRoot,
+        stateDir,
         manager,
         workflowDeps: wfDeps,
         onPrepared: async () => { await lifecycle.track(sessionId, admission.workflow.name, "new") },

@@ -154,7 +154,7 @@ export function createAntigravityClient(build: AccessProviderBuild, deps: Antigr
                 // The agent loop names the owners of every request that delivers a result; the project root stands in otherwise.
                 const savedOutputPath = await options.savedOutputPath?.(call.toolUseId)
                 return projectToolResult(content, {
-                  executionCwd: options.executionCwd ?? build.projectRoot, projectRoot: build.projectRoot,
+                  executionCwd: options.executionCwd ?? build.projectRoot, stateDir: build.stateDir,
                   artifactScopeId: options.artifactScopeId ?? lifetime.providerSessionKey, toolName: call.toolName,
                   ...savedOutputPath === undefined ? {} : { savedOutputPath },
                 })

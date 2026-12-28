@@ -33,7 +33,7 @@ export async function runHeadlessChat(options: HeadlessChatOptions): Promise<num
   const invocation = options.unattended ? createChatInvocationCompletion((content) => { handoff = content }, true) : undefined
   const framing = acpFraming(options.executionCwd)
   try {
-    releaseExecution = await claimHeadlessProjectExecution(options.projectRoot)
+    releaseExecution = await claimHeadlessProjectExecution(options)
     runtime = await assembleProjectRuntime({
       ...options,
       ...(invocation ? { rootChatCompletion: (id: string) => id === root ? invocation : undefined } : {}),

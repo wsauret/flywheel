@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { HydratedOutputRange, RuntimeTranscriptWindow, OutputRangeRequest } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
-import type { SessionPreviewAppService, SessionPreviewReader } from "../../../../../src/tui/modals/session-picker/use-session-preview.js"
+import type { PreviewSubject, SessionPreviewAppService, SessionPreviewReader } from "../../../../../src/tui/modals/session-picker/use-session-preview.js"
 import { hydrateDerivedOutputRange } from "../../../../../src/orchestration/app-service/projections/output/transcript-queries.js"
 import { indexOutputBlocks } from "../../../../../src/orchestration/session/conversation/transcript/branch-history-builder.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
@@ -9,7 +9,7 @@ import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 const { createRoot, createSignal } = await import("solid-js")
 const { useSessionPreview } = await import("../../../../../src/tui/modals/session-picker/use-session-preview.js")
 
-const waitForPreviewDebounce = (): Promise<void> => Bun.sleep(1)
+const laneDebounce = (): Promise<void> => Bun.sleep(1)
 const flushMicrotasks = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve() }
 
 interface PendingRangeCall {
@@ -34,7 +34,7 @@ function createFakeAppService() {
   }
 
   return {
-    client,
+    subject: (sessionId: string | undefined): PreviewSubject | undefined => sessionId === undefined ? undefined : { id: sessionId, sessionId, client: () => client },
     calls,
     lanes,
     settle: (index: number, range: HydratedOutputRange) => {
@@ -89,34 +89,25 @@ function blockContent(block: FrontendOutputBlock): string {
 }
 
 describe("useSessionPreview", () => {
-  it("fetches only the last rapid selection and clears its preview on the next change", async () => {
+  it("reads the newest messages at once, and clears them when another chat is selected", async () => {
     await createRoot(async (dispose) => {
       try {
         const [selected, setSelected] = createSignal<string | undefined>("a")
         const fake = createFakeAppService()
-        const preview = useSessionPreview(selected, () => 6, fake.client, 0)
-
+        const preview = useSessionPreview(() => fake.subject(selected()), () => 6)
         await flushMicrotasks()
         expect(preview().status).toBe("loading")
-        setSelected("b")
-        await flushMicrotasks()
-        await waitForPreviewDebounce()
-
         expect(fake.calls).toHaveLength(1)
-        const call = fake.calls.at(0)
-        if (!call) throw new Error("missing outputRange call")
-        expect(call.sessionId).toBe("b")
-        expect(call.request).toMatchObject({ anchor: { kind: "tail" }, maxBlocks: 6 })
+        expect(fake.calls[0]).toMatchObject({ sessionId: "a", request: { anchor: { kind: "tail" }, maxBlocks: 6 } })
         expect(fake.lanes.listeners).toBe(1)
-        fake.settle(0, rangeOk([textBlock("b", "old")]))
+        fake.settle(0, rangeOk([textBlock("a", "old")]))
         await flushMicrotasks()
-        expect(preview().status).toBe("ready")
+        expect(preview()).toMatchObject({ status: "ready", sessionId: "a" })
         expect(preview().blocks.map(blockContent)).toEqual(["old"])
 
         setSelected("c")
         await flushMicrotasks()
         expect(preview().status).toBe("loading")
-        expect(preview().sessionId).toBe("c")
         expect(preview().blocks).toEqual([])
       } finally {
         dispose()
@@ -128,15 +119,15 @@ describe("useSessionPreview", () => {
     await createRoot(async (dispose) => {
       const [selected, setSelected] = createSignal<string | undefined>("a")
       const fake = createFakeAppService()
-      const preview = useSessionPreview(selected, () => 4, fake.client, 0)
+      const preview = useSessionPreview(() => fake.subject(selected()), () => 4, 0)
 
       await flushMicrotasks()
-      await waitForPreviewDebounce()
+      await laneDebounce()
       expect(fake.calls).toHaveLength(1)
 
       setSelected("b")
       await flushMicrotasks()
-      await waitForPreviewDebounce()
+      await laneDebounce()
       expect(fake.calls).toHaveLength(2)
 
       fake.settle(1, rangeOk([textBlock("b", "new")]))
@@ -145,7 +136,6 @@ describe("useSessionPreview", () => {
       await flushMicrotasks()
 
       expect(preview().status).toBe("ready")
-      expect(preview().sessionId).toBe("b")
       expect(preview().blocks.map(blockContent)).toEqual(["new"])
       dispose()
     })
@@ -156,29 +146,29 @@ describe("useSessionPreview", () => {
       const [selected, setSelected] = createSignal({ id: "a" })
       const [height, setHeight] = createSignal(4)
       const fake = createFakeAppService()
-      const preview = useSessionPreview(() => selected().id, height, fake.client, 0)
+      const preview = useSessionPreview(() => fake.subject(selected().id), height, 0)
       await flushMicrotasks()
-      await waitForPreviewDebounce()
+      await laneDebounce()
       const streamingToolText = { running: { content: "held process output" } }
       fake.settle(0, { ...rangeOk([textBlock("a", "held")]), streamingToolText })
       await flushMicrotasks()
       setHeight(20)
       setSelected({ id: "a" })
-      await waitForPreviewDebounce()
+      await laneDebounce()
       expect(fake.calls).toHaveLength(1)
       expect(preview().status).toBe("ready")
 
       fake.lanes.open()
       expect(preview().blocks.map(blockContent)).toEqual(["held"])
       expect(preview().streamingToolText).toEqual(streamingToolText)
-      await waitForPreviewDebounce()
+      await laneDebounce()
       fake.calls.at(1)?.reject(new Error("lane failed"))
       await flushMicrotasks()
       expect(preview().status).toBe("unavailable")
       expect(preview().blocks.map(blockContent)).toEqual(["held"])
       expect(preview().streamingToolText).toEqual(streamingToolText)
       fake.lanes.open()
-      await waitForPreviewDebounce()
+      await laneDebounce()
       fake.settle(2, rangeUnavailable())
       await flushMicrotasks()
       expect(preview().blocks.map(blockContent)).toEqual(["held"])
@@ -192,17 +182,17 @@ describe("useSessionPreview", () => {
     await createRoot(async (dispose) => {
       const fake = createFakeAppService()
       const [selected, setSelected] = createSignal("a")
-      const preview = useSessionPreview(selected, () => 4, fake.client, 0)
+      const preview = useSessionPreview(() => fake.subject(selected()), () => 4, 0)
       await flushMicrotasks()
-      await waitForPreviewDebounce()
+      await laneDebounce()
       expect(fake.calls).toHaveLength(1)
       fake.lanes.end()
       setSelected("b")
       await flushMicrotasks()
-      await waitForPreviewDebounce()
+      await laneDebounce()
       expect(fake.calls).toHaveLength(1)
       fake.lanes.open()
-      await waitForPreviewDebounce()
+      await laneDebounce()
       expect(fake.calls).toHaveLength(2)
       expect(fake.calls[1]?.sessionId).toBe("b")
       dispose()
@@ -215,14 +205,14 @@ describe("useSessionPreview", () => {
   it("recovers the exact resident identities instead of replacing them with a disjoint new tail", async () => {
     await createRoot(async (dispose) => {
       const fake = createFakeAppService()
-      const preview = useSessionPreview(() => "a", () => 2, fake.client, 0)
+      const preview = useSessionPreview(() => fake.subject("a"), () => 2, 0)
       await flushMicrotasks()
-      await waitForPreviewDebounce()
+      await laneDebounce()
       const held = [textBlock("old-1", "reading"), textBlock("old-2", "place")]
       fake.settle(0, rangeOk(held))
       await flushMicrotasks()
       fake.lanes.open()
-      await waitForPreviewDebounce()
+      await laneDebounce()
       const call = fake.calls.at(1)
       if (!call) throw new Error("missing recovery")
       expect(call.request.anchor).toEqual({ kind: "residentSpan", blockIds: ["text:old-1", "text:old-2"], candidates: [] })
@@ -244,15 +234,15 @@ describe("useSessionPreview", () => {
     await createRoot(async (dispose) => {
       const fake = createFakeAppService()
       const [reader, setReader] = createSignal<SessionPreviewReader>()
-      const preview = useSessionPreview(() => "subject", () => 1, fake.client, 0, reader)
+      const preview = useSessionPreview(() => fake.subject("subject"), () => 1, 0, reader)
       await flushMicrotasks()
-      await waitForPreviewDebounce()
+      await laneDebounce()
       const held = [textBlock("a", "first reading"), textBlock("b", "current reading")]
       fake.settle(0, rangeOk(held))
       await flushMicrotasks()
       setReader({ kind: "residentSpan", blockIds: ["text:a"], candidates: [] })
       fake.lanes.open()
-      await waitForPreviewDebounce()
+      await laneDebounce()
       const call = fake.calls[1]
       if (!call) throw new Error("missing recovery")
       expect(call.request.anchor).toEqual({ kind: "residentSpan", blockIds: ["text:a"], candidates: [] })
@@ -273,10 +263,10 @@ describe("useSessionPreview", () => {
     await createRoot(async (dispose) => {
       const [selected, setSelected] = createSignal<string | undefined>("a")
       const fake = createFakeAppService()
-      const preview = useSessionPreview(selected, () => 4, fake.client, 0)
+      const preview = useSessionPreview(() => fake.subject(selected()), () => 4, 0)
 
       await flushMicrotasks()
-      await waitForPreviewDebounce()
+      await laneDebounce()
       fake.settle(0, rangeUnavailable())
       await flushMicrotasks()
       expect(preview().status).toBe("unavailable")
@@ -284,12 +274,11 @@ describe("useSessionPreview", () => {
 
       setSelected("b")
       await flushMicrotasks()
-      await waitForPreviewDebounce()
+      await laneDebounce()
       fake.settle(1, rangeOk([]))
       await flushMicrotasks()
 
       expect(preview().status).toBe("ready")
-      expect(preview().sessionId).toBe("b")
       expect(preview().blocks).toEqual([])
       dispose()
     })

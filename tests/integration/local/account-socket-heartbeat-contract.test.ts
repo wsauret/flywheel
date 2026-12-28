@@ -12,6 +12,7 @@ import { readOrCreateAccountAttachToken } from "../../../src/orchestration/app-s
 import { nodeSocketLayer } from "../../../vscode/src/runtime/connection/node-socket.js"
 import { createIsolatedAccountRuntimeAttach } from "./_account-service.js"
 import { stopProjectRuntime } from "./_project-runtime.js"
+import { projectFolders } from "../../helpers/directories.js"
 
 // The isolated account service is started through this process's bun, so it serves this process's lane.
 const LANE = serveLaneFor(process.execPath)
@@ -40,7 +41,7 @@ test("the account socket delivers runtime heartbeats to the VS Code client", asy
   const projectRoot = join(dir, "project")
   mkdirSync(join(projectRoot, ".git"), { recursive: true })
   mkdirSync(userDataRoot, { recursive: true })
-  const directories = { accountHome, userDataRoot, projectRoot, executionCwd: projectRoot }
+  const directories = { accountHome, userDataRoot, ...projectFolders(projectRoot), executionCwd: projectRoot }
   const attach = createIsolatedAccountRuntimeAttach(directories)
   await attach.ensure(() => {})
   const diagnostics: string[] = []

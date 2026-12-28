@@ -11,6 +11,7 @@ import { authDir } from "../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../src/infra/substrate/store/sqlite-event-store.js"
 import { createSessionManager } from "../../src/orchestration/session/manager.js"
 import { prepareWorkspaceState } from "../../src/orchestration/workspace-state/workspace-state.js"
+import { projectFolders } from "../helpers/directories.js"
 
 function requireUserDataRoot(value: string | undefined): string {
   if (!value) throw new Error("usage: seed-usage.ts <user-data-root>")
@@ -19,7 +20,7 @@ function requireUserDataRoot(value: string | undefined): string {
 
 const userDataRoot = requireUserDataRoot(process.argv[2])
 const projectRoot = dirname(userDataRoot)
-const workspace = prepareWorkspaceState({ projectRoot, userDataRoot, accountHome: projectRoot })
+const workspace = prepareWorkspaceState({ ...projectFolders(projectRoot), userDataRoot, accountHome: projectRoot })
 
 const now = Date.now()
 const hour = 60 * 60_000
@@ -116,7 +117,7 @@ await new AuthProfileStore(userDataRoot).writeStickyProfile("usage-primary")
 const eventStore = createSqliteEventStore(workspace.dbFile)
 try {
   const sessionId = "usage-incomplete-fixture"
-  const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store: eventStore })
+  const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store: eventStore })
   await manager.createChat({ id: sessionId, conversationId: "usage-incomplete-conversation", name: "Usage Incomplete", executionCwd: projectRoot, initialState: "inactive", authProfileId: "usage-primary" })
   const profileDir = authDir(userDataRoot, "usage-primary")
   const lineage = loadAuthStoreWithDiagnostics(profileDir, undefined, classifySlot).credentialLineages.anthropic_api

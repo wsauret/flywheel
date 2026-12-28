@@ -9,9 +9,10 @@ const log = Log.create({ service: "store-files" })
 
 export const EVENT_STORE_MEMBER = "flywheel.sqlite"
 
+export const withSideFiles = (name: string): readonly string[] => [name, `${name}-wal`, `${name}-shm`]
+
 /** Primary state and every rebuildable database belong to one source generation. */
-export const DATABASE_MEMBERS = [EVENT_STORE_MEMBER, "session-summary.sqlite", "conversation-search.sqlite", "projection-folds.sqlite"]
-  .flatMap((name) => [name, `${name}-wal`, `${name}-shm`])
+export const DATABASE_MEMBERS = [EVENT_STORE_MEMBER, "session-summary.sqlite", "conversation-search.sqlite", "projection-folds.sqlite"].flatMap(withSideFiles)
 
 /** Makes the database files of the held `.flywheel` directory read as they are
  *  now, before SQLite opens one of them.

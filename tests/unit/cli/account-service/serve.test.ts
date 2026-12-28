@@ -24,7 +24,7 @@ import { decodeServeStatusLine, ServeStartupFailure } from "../../../../src/prot
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../src/protocol/runtime-liveness.js"
 import { runningBuildId } from "../../../../src/orchestration/app-service/runtime-executable.js"
 import { countStart, heldSamplers, IDLE_SERVE, INSTALLED, startRecordText, statusRecords, unprobedLoginShellPath, unusedLauncher, waitFor } from "./_serve-fixtures.js"
-import { socketTemporaryRoot } from "../../../helpers/directories.js"
+import { socketTemporaryRoot, projectFolders } from "../../../helpers/directories.js"
 import { SHELL_RESTRICTED_HARNESS_ID, shellRestrictionEnvironment } from "../../../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 
 // A serve run in this test process serves the lane of this process's executable.
@@ -207,7 +207,7 @@ describe("flywheel serve", () => {
     await countStart(userDataRoot)
     const serving = runServe([], {
       executionCwd: projectRoot,
-      projectRoot,
+      ...projectFolders(projectRoot),
       accountHome,
       userDataRoot,
     }, launcher, manager, false, {
@@ -260,14 +260,14 @@ describe("flywheel serve", () => {
       // extension, asks this build to find or start the service. It finds
       // this one listening, starts nothing, and prints its listening record.
       const printed = output.length
-      expect(await runServe(["ensure"], { executionCwd: projectRoot, projectRoot, accountHome, userDataRoot }, launcher, manager, false)).toBe(0)
+      expect(await runServe(["ensure"], { executionCwd: projectRoot, ...projectFolders(projectRoot), accountHome, userDataRoot }, launcher, manager, false)).toBe(0)
       expect(statusRecords(output.slice(printed))).toEqual([{ flywheel: "serve.listening", pid: process.pid, version: handshake?.flywheel === "serve.listening" ? handshake.version : "", protocolVersion: RUNTIME_PROTOCOL_VERSION, lane }])
 
       // A second start finds this owner serving and parks, so no service
       // manager restarts it in a loop. Parking is not a failed start, so it
       // takes its count back.
       await countStart(userDataRoot)
-      expect(await runServe([], { executionCwd: projectRoot, projectRoot, accountHome, userDataRoot }, launcher, manager, false)).toBe(SERVE_EXIT.parked)
+      expect(await runServe([], { executionCwd: projectRoot, ...projectFolders(projectRoot), accountHome, userDataRoot }, launcher, manager, false)).toBe(SERVE_EXIT.parked)
       expect(JSON.parse(startRecordText(userDataRoot))).toEqual({ version: 2 })
       expect(output.join("")).toContain('"flywheel":"serve.already-listening"')
 
@@ -277,7 +277,7 @@ describe("flywheel serve", () => {
       const published = fs.readFileSync(identityPath, "utf8")
       const identity = readRuntimeIdentity(identityPath)
       fs.writeFileSync(identityPath, `${JSON.stringify({ pid: identity?.pid, version: identity?.version })}\n`)
-      expect(await runServe([], { executionCwd: projectRoot, projectRoot, accountHome, userDataRoot }, launcher, manager, false)).toBe(SERVE_EXIT.parked)
+      expect(await runServe([], { executionCwd: projectRoot, ...projectFolders(projectRoot), accountHome, userDataRoot }, launcher, manager, false)).toBe(SERVE_EXIT.parked)
       expect(output.join("")).toContain("A running account service did not publish a compatible identity record. Run `flywheel kill`, then start Flywheel again.")
       fs.writeFileSync(identityPath, published)
     } finally {
@@ -317,7 +317,7 @@ describe("flywheel serve", () => {
     try {
       // No client ever connects: the startup grace passes, then the idle grace,
       // and the serve resolves its own stop without a signal.
-      exitCode = await runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, launcher, manager, false, {
+      exitCode = await runServe([], { executionCwd: temporaryRoot, ...projectFolders(temporaryRoot), accountHome, userDataRoot }, launcher, manager, false, {
         drainWatchdog: () => ({ arm() {}, dispose: async () => {} }),
         collectorRaiser: () => undefined,
         loginShellPath: unprobedLoginShellPath(),
@@ -362,7 +362,7 @@ describe("flywheel serve", () => {
     const addressHeld = () => fs.existsSync(accountServeSocketPath(userDataRoot, lane)) || fs.existsSync(accountServeRecordPath(userDataRoot, lane))
     let exitCode: number | undefined
     try {
-      exitCode = await runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, unusedLauncher(), manager, false, {
+      exitCode = await runServe([], { executionCwd: temporaryRoot, ...projectFolders(temporaryRoot), accountHome, userDataRoot }, unusedLauncher(), manager, false, {
         drainWatchdog: () => ({ arm() {}, dispose: async () => { events.push("drain watchdog disposed") } }),
         collectorRaiser: () => undefined,
         loginShellPath: unprobedLoginShellPath(),
@@ -406,7 +406,7 @@ describe("flywheel serve", () => {
     // nothing listening, which is while this service still drains.
     let successor: ReturnType<typeof Bun.listen> | undefined
     try {
-      const exitCode = await runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, unusedLauncher(), manager, false, {
+      const exitCode = await runServe([], { executionCwd: temporaryRoot, ...projectFolders(temporaryRoot), accountHome, userDataRoot }, unusedLauncher(), manager, false, {
         drainWatchdog: () => ({ arm() {}, dispose: async () => {} }),
         collectorRaiser: () => undefined,
         loginShellPath: unprobedLoginShellPath(),
@@ -448,7 +448,7 @@ describe("flywheel serve", () => {
     const write = spyOn(process.stdout, "write").mockImplementation((chunk) => { output.push(String(chunk)); return true })
     const launcher = unusedLauncher()
     const manager = createPersistentProcessManager()
-    const serving = runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, launcher, manager, false, {
+    const serving = runServe([], { executionCwd: temporaryRoot, ...projectFolders(temporaryRoot), accountHome, userDataRoot }, launcher, manager, false, {
       drainWatchdog: () => ({ arm() {}, dispose: async () => {} }),
       collectorRaiser: () => undefined,
       loginShellPath: unprobedLoginShellPath(),
@@ -493,7 +493,7 @@ describe("flywheel serve", () => {
     const launcher = parkedLauncher()
     const manager = createPersistentProcessManager()
     try {
-      const exitCode = await runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, launcher, manager, false, {
+      const exitCode = await runServe([], { executionCwd: temporaryRoot, ...projectFolders(temporaryRoot), accountHome, userDataRoot }, launcher, manager, false, {
         registrationRefresh: () => ({ atStart: async () => decision, afterListening: async () => {}, atBuildTick: async () => false, startedByManager: () => false }),
       })
       expect(exitCode).toBe(expected)
@@ -526,7 +526,7 @@ describe("flywheel serve", () => {
         const released: string[] = []
         using _samplers = heldSamplers(released)
         await countStart(userDataRoot)
-        await expect(runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, unusedLauncher(), createPersistentProcessManager(), false, {
+        await expect(runServe([], { executionCwd: temporaryRoot, ...projectFolders(temporaryRoot), accountHome, userDataRoot }, unusedLauncher(), createPersistentProcessManager(), false, {
           drainWatchdog: () => ({ arm() {}, dispose: async () => {} }),
           startHub: () => { throw fail() },
         })).rejects.toThrow(printed.error)
@@ -554,7 +554,7 @@ describe("flywheel serve", () => {
     await countStart(userDataRoot)
     let exitCode: number | undefined
     try {
-      exitCode = await runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, unusedLauncher(), createPersistentProcessManager(), false, { startLockBaseDelayMs: 1 })
+      exitCode = await runServe([], { executionCwd: temporaryRoot, ...projectFolders(temporaryRoot), accountHome, userDataRoot }, unusedLauncher(), createPersistentProcessManager(), false, { startLockBaseDelayMs: 1 })
     } finally {
       write.mockRestore()
     }
@@ -581,7 +581,7 @@ describe("flywheel serve", () => {
     const manager = createPersistentProcessManager()
     let exitCode: number | undefined
     try {
-      exitCode = await runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, unusedLauncher(), manager, false, { ...IDLE_SERVE, startLockBaseDelayMs: 1 })
+      exitCode = await runServe([], { executionCwd: temporaryRoot, ...projectFolders(temporaryRoot), accountHome, userDataRoot }, unusedLauncher(), manager, false, { ...IDLE_SERVE, startLockBaseDelayMs: 1 })
     } finally {
       manager.releaseAll()
       write.mockRestore()
@@ -607,7 +607,7 @@ describe("flywheel serve", () => {
     await countStart(userDataRoot)
     let exitCode: number | undefined
     try {
-      exitCode = await runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, unusedLauncher(), manager, false, IDLE_SERVE)
+      exitCode = await runServe([], { executionCwd: temporaryRoot, ...projectFolders(temporaryRoot), accountHome, userDataRoot }, unusedLauncher(), manager, false, IDLE_SERVE)
       expect(fs.existsSync(socketPath)).toBe(true)
     } finally {
       manager.releaseAll()
@@ -629,7 +629,7 @@ describe("flywheel serve", () => {
     fs.mkdirSync(userDataRoot, { recursive: true })
     const write = spyOn(process.stdout, "write").mockImplementation(() => true)
     const launcher = parkedLauncher()
-    const directories = { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }
+    const directories = { executionCwd: temporaryRoot, ...projectFolders(temporaryRoot), accountHome, userDataRoot }
     const seams = { registrationRefresh: () => ({ atStart: async () => "park" as const, afterListening: async () => {}, atBuildTick: async () => false, startedByManager: () => true }) }
     try {
       expect(await runServe(["--scheduled-task"], directories, launcher, createPersistentProcessManager(), false, seams)).toBe(SERVE_EXIT.parked)
@@ -642,7 +642,7 @@ describe("flywheel serve", () => {
   test("serve install --update, which an update runs, reaches the registration refresh, and serve install refuses any other option", async () => {
     // A test process runs the dev lane from source, and this home is not the
     // login home, so the refresh registers nothing and runs no command.
-    const directories = { executionCwd: "/scratch", projectRoot: "/scratch", accountHome: "/scratch/home", userDataRoot: "/scratch/home/.flywheel" }
+    const directories = { executionCwd: "/scratch", ...projectFolders("/scratch"), accountHome: "/scratch/home", userDataRoot: "/scratch/home/.flywheel" }
     const serve = (args: readonly string[]) => runServe(args, directories, unusedLauncher(), createPersistentProcessManager(), false)
 
     expect(await refusal(() => serve(["install", "--update"]))).toEqual({ code: 0, stderr: "" })
@@ -675,7 +675,7 @@ describe("flywheel serve", () => {
     // The reload first asks launchd which process runs the helper job, and a
     // question that cannot be asked proves nothing, so the reload refuses.
     const uid = process.getuid?.()
-    expect(await refusal(() => runServe(["reload-registration"], { executionCwd: root, projectRoot: root, accountHome, userDataRoot }, launcher, createPersistentProcessManager(), false)))
+    expect(await refusal(() => runServe(["reload-registration"], { executionCwd: root, ...projectFolders(root), accountHome, userDataRoot }, launcher, createPersistentProcessManager(), false)))
       .toEqual({ code: 1, stderr: expect.stringContaining(uid === undefined ? "launchd needs the account's user id" : "a unit test launches no service manager command") })
     // No registration is on disk in this home, so the reload is Process
     // initiation Off's unload, which starts nothing after a failure and
@@ -684,7 +684,7 @@ describe("flywheel serve", () => {
     // lane's helper.
     expect(launched).toEqual(uid === undefined ? [] : [["launchctl", "print", `gui/${uid}/${SERVICE_NAMES.dev.reloadHelper}`]])
     expect(fs.existsSync(path.join(accountServeDir(userDataRoot, "dev"), "registration-reload.json"))).toBe(false)
-    expect(await refusal(() => runServe(["reload-registration", "extra"], { executionCwd: root, projectRoot: root, accountHome, userDataRoot }, launcher, createPersistentProcessManager(), false)))
+    expect(await refusal(() => runServe(["reload-registration", "extra"], { executionCwd: root, ...projectFolders(root), accountHome, userDataRoot }, launcher, createPersistentProcessManager(), false)))
       .toEqual({ code: 1, stderr: expect.stringContaining("unknown argument: extra") })
   })
 })

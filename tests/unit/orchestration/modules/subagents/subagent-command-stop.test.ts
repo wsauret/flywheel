@@ -7,6 +7,7 @@ import type { BackgroundWorkResult } from "../../../../../src/orchestration/sess
 import { bindSessionStops } from "../../../../../src/orchestration/session/control/module-session-operations.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext, supervisorBaseDeps } from "../../../../fixtures/runtime-supervisor-fixtures.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
 import { publishTestWorkflow, startTestWorkflowMember } from "../../session/_session-manager-fixtures.js"
@@ -28,7 +29,7 @@ async function stops() {
     keeper: { ...base.keeper, terminate: (sessionId, toolUseId) => kept.delete(`${sessionId}/${toolUseId}`) },
     sessionStops: bindSessionStops({
       hosts: composeModuleHosts([]), modules: NO_MODULE_SERVICES, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer,
-      projectRoot: harness.projectRoot, read: harness.manager.read, deliverNotification: async () => false,
+      ...projectFolders(harness.projectRoot), read: harness.manager.read, deliverNotification: async () => false,
     }),
   })
   /** Launches a subagent from `parent` and answers its session and its run's own background registry. */

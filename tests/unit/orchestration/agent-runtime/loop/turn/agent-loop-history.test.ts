@@ -31,7 +31,8 @@ import { createModelReminders } from "../../../../../../src/orchestration/agent-
 import { parseRuntimeReminder } from "../../../../../../src/infra/providers/llm/runtime-reminder-format.js"
 import { LOCAL_ENVIRONMENT } from "../../../../../../src/orchestration/agent-runtime/tools/environment/local-environment.js"
 import { SHELL_CAPABILITIES } from "../../../../../helpers/prompt-capabilities.js"
-import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const attempt: ServingAttempt = {
   accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model",
@@ -164,9 +165,9 @@ describe("assistant append", () => {
 describe("provider cap save point", () => {
   it("retains text-only failure through real canonical writes, replacement, and the next user turn", async () => {
     const projectRoot = mkdtempSync(join(tmpdir(), "assistant-attempt-history-"))
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const writer = createConversationTreeWriterController({
-      conversationId: "conversation", sessionId: "session", projectRoot, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store),
+      conversationId: "conversation", sessionId: "session", ...projectFolders(projectRoot), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store),
     })
     try {
       await writer.commitUserTurn("work")
@@ -195,7 +196,7 @@ describe("provider cap save point", () => {
       })
       const result = await runAgentLoop({
         client, tools: await fixedRequestToolSurface(new RequestToolMap()), systemPrompt: () => stableSystemPrompt("test"),
-        instruction: null, executionCwd: projectRoot, userDataRoot: `${projectRoot}/.test-account`, projectRoot, providerSessionKey: "conversation", promptCacheKey: "conversation",
+        instruction: null, executionCwd: projectRoot, userDataRoot: `${projectRoot}/.test-account`, ...projectFolders(projectRoot), providerSessionKey: "conversation", promptCacheKey: "conversation",
         artifactScopeId: "session", retrievalSessionId: "session",
         persistence: { history: { append: writer.recordCanonicalMessage } },
         seed: { kind: "resume", priorMessages: [...initial.messages] }, onEvent: () => {},
@@ -293,7 +294,7 @@ describe("provider cap save point", () => {
     })
     const result = await runAgentLoop({
       client, tools: await fixedRequestToolSurface(new RequestToolMap([[name, tool]])),
-      systemPrompt: () => stableSystemPrompt("test"), instruction: "work", executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+      systemPrompt: () => stableSystemPrompt("test"), instruction: "work", executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
       providerSessionKey: "test", promptCacheKey: "test", artifactScopeId: "test", retrievalSessionId: "test",
       persistence: { history: { append: (message) => { history.push(message) } } },
       seed: { kind: "fresh" }, onEvent: () => {}, flushCanonicalMessages: async () => {},
@@ -343,7 +344,7 @@ describe("provider cap save point", () => {
 
     await expect(runAgentLoop({
       client, tools: await fixedRequestToolSurface(new RequestToolMap([["probe", tool]])),
-      systemPrompt: () => stableSystemPrompt("test"), instruction: "work", executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(), providerSessionKey: "test", promptCacheKey: "test", artifactScopeId: "test",
+      systemPrompt: () => stableSystemPrompt("test"), instruction: "work", executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()), providerSessionKey: "test", promptCacheKey: "test", artifactScopeId: "test",
       retrievalSessionId: "test",
       persistence: { history: { append: (message) => { history.push(message) } } },
       seed: { kind: "fresh" }, onEvent: () => {},
@@ -400,7 +401,7 @@ describe("provider cap save point", () => {
           systemPrompt: () => stableSystemPrompt("test"),
           instruction: "work",
           executionCwd: tmpdir(),
-          userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+          userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
           providerSessionKey: "test", promptCacheKey: "test",
           artifactScopeId: "test",
           retrievalSessionId: "test",
@@ -448,7 +449,7 @@ describe("provider cap save point", () => {
 
     await expect(runAgentLoop({
       client, tools: await fixedRequestToolSurface(new RequestToolMap()),
-      systemPrompt: () => stableSystemPrompt("test"), instruction: null, executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(), providerSessionKey: "test", promptCacheKey: "test", artifactScopeId: "test",
+      systemPrompt: () => stableSystemPrompt("test"), instruction: null, executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()), providerSessionKey: "test", promptCacheKey: "test", artifactScopeId: "test",
       retrievalSessionId: "test",
       persistence: { history: { append: (message) => { history.push(message) } } },
       seed: { kind: "resume", priorMessages: history }, onEvent: () => {},
@@ -481,7 +482,7 @@ describe("provider cap save point", () => {
 
     await expect(runAgentLoop({
       client, tools: await fixedRequestToolSurface(new RequestToolMap([["probe", tool]])),
-      systemPrompt: () => stableSystemPrompt("test"), instruction: null, executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(), providerSessionKey: "test", promptCacheKey: "test", artifactScopeId: "test",
+      systemPrompt: () => stableSystemPrompt("test"), instruction: null, executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()), providerSessionKey: "test", promptCacheKey: "test", artifactScopeId: "test",
       retrievalSessionId: "test",
       persistence: { history: { append: (message) => { history.push(message) } } },
       seed: { kind: "resume", priorMessages: history }, onEvent: () => {},

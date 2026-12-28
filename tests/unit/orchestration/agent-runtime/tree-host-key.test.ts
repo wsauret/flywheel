@@ -21,7 +21,7 @@ import { SUBAGENT_HANDOFF_SCHEMA } from "../../../../src/orchestration/modules/s
 import { noAccountRequests } from "../../../helpers/account-requests.js"
 import { unusedSessionMessaging } from "../../../helpers/child-session-control.js"
 import { repoDefinitions } from "../../../helpers/project-definitions.js"
-import { temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { testRuntimeConfigCapture } from "../../../helpers/request-tool-surface.js"
 import { forwardDiagnostics, payloads } from "../modules/provider-claude-agent-sdk/_bridge-harness.js"
 import { asModelClient } from "./_model-client.js"
@@ -111,7 +111,7 @@ async function claudeClient(model: string, lifetime: ProviderSessionLifetime, pl
       auth: { providers: new Map(), credentialLineages: {}, droppedCredentials: [] },
       subscriptionCredentials: new Map([[candidate.providerId, [{ instanceId: candidate.instanceId, identity: "person@example.com", lineageId: candidate.instanceId, credential: { type: "external", configDir: login.configDir ?? CONFIG_DIR } }]]]),
     },
-    classifySlot: () => "subscription", availability: fakeAvailability({}).availability, projectRoot: process.cwd(),
+    classifySlot: () => "subscription", availability: fakeAvailability({}).availability, ...projectFolders(process.cwd()),
     attribution: { candidate, wireModelId: model, dataUse: "standard", resolvedModelMetadata: info },
     recordModelRefusal: () => {},
     launcher: {

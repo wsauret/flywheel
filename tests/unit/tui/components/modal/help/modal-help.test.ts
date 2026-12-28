@@ -29,9 +29,11 @@ describe("ModalHelp shortcuts", () => {
         "/help - Commands",
       ]],
       ["App navigation", [
-        "ctrl+p - Commands",
+        "ctrl+p - Pin or unpin session",
         "ctrl+n - New session",
         "ctrl+s - Sessions",
+        "ctrl+o - Last session (quick presses go further back)",
+        "ctrl+l - Next session that needs you",
         "ctrl+f - Find in transcripts",
         "ctrl+w - Close tab",
         "ctrl+r - Resume an interrupted session",
@@ -42,14 +44,23 @@ describe("ModalHelp shortcuts", () => {
         "home / end - Jump to top / bottom",
       ]],
       ["Sessions", [
-        "ctrl+d - Delete",
+        "ctrl+d - Delete or remove project from the list",
         "ctrl+e - Rename",
         "ctrl+y - Copy session ID",
+        "ctrl+p - Pin or unpin",
         "ctrl+r - Resume",
         "ctrl+g - Interrupt",
         "ctrl+t - Mark read or mark unread",
         "ctrl+x - Close session",
-        "enter - Open",
+        "ctrl+n - Start a session in the selected project",
+        "enter - Open, start a session on a project heading, view all, search more projects, or join the waiting sessions",
+        "esc - Close",
+        "left arrow (right for a left drawer) - Back to projects or close the overview when search is empty",
+      ]],
+      ["Projects", [
+        "enter - Start a session or give it another folder",
+        "ctrl+r - Give it another folder",
+        "ctrl+d - Delete its data",
         "esc - Close",
       ]],
       ["Text editing", [
@@ -126,14 +137,18 @@ describe("ModalHelp shortcuts", () => {
       scroll.scrollIntoView(row!)
       await rendered.renderOnce()
       const y = row!.y
-      publish(configView({ keybindings: { "tab.close": "ctrl+q", help: "ctrl+g", "tab.4": "meta+4" } }))
+      publish(configView({ keybindings: { "tab.close": "ctrl+q", help: "ctrl+g", "tab.4": "meta+4", new: "ctrl+shift+e" } }))
       await rendered.renderOnce()
       const rows = shortcutRows()
       expect(rows.find((node) => node.plainText === "ctrl+q")).toBe(row)
       expect(rendered.captureCharFrame()).toMatch(/ctrl\+q +Close tab/)
       expect(row!.y).toBe(y)
       expect(rows.some((node) => node.plainText.includes("meta+4"))).toBe(true)
-      expect(rows.map((node) => node.plainText)).toContain("ctrl+g")
+      const labelsFor = (key: string) => rows.filter(node => node.plainText === key)
+        .map(node => node.parent?.getChildren()[1])
+        .map(node => node instanceof TextRenderable ? node.plainText : undefined)
+      expect(labelsFor("ctrl+g")).toContain("Commands")
+      expect(labelsFor("ctrl+shift+e")).toContain("Start a session in the selected project")
       const selection = rows.find(node => node.plainText === "Selection")!
       scroll.scrollIntoView(selection)
       await rendered.renderOnce()

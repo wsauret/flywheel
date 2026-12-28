@@ -2,9 +2,9 @@
 
 This file states how the account, project, and execution directory authorities divide Flywheel's state and path meaning, and how a project is selected.
 
-## ARCH-DIRECTORIES-001: Three directory authorities own distinct state
+## ARCH-DIRECTORIES-001: Each directory authority owns distinct state
 
-The account data root owns account-global state, the project root owns one project's durable and definitional state, and the execution directory is only where tools and subprocesses operate and where relative paths get their meaning. The three never substitute for one another: a global path never infers a project, an execution directory never becomes project identity, and project-scoped state and mutations use the project root only. Project-relative inputs resolve from the project root, never from the process directory or the execution directory.
+The account data root owns account-global state and one entry for each project. A project's data directory owns that project's durable and definitional state. The project root identifies the project, and its work starts there. The execution directory is only where tools and subprocesses operate and where relative paths get their meaning. None substitutes for another: a global path never infers a project, an execution directory never becomes project identity, and project-scoped state and mutations use the data directory only. Project-relative inputs resolve from the project root, never from the process directory or the execution directory.
 
 Because: A starting directory, a Git root, and a tool directory answer different questions, and conflating them fragments stores or sends tools to the wrong package.
 Not: Using the starting directory or the Git root as an unconditional project identity.
@@ -17,16 +17,16 @@ Because: A redirected home must move every account-global path together, and a s
 
 ## ARCH-DIRECTORIES-003: Project identity is selected once at the composition boundary
 
-The composition root of a project, and a client for each project that it connects to, selects and canonicalizes its root before any project-scoped log, store, configuration, registry, migration, worker, runtime, or client service starts. After that, the project root is an injected value. No downstream consumer reads the project-root environment value, searches for a state directory, or derives project identity from the execution directory or from a Git repository. A consumer that needs the repository of a file or directory finds it from that path, and a repository is not a fourth directory authority.
+The composition root of a project, and a client for each project that it connects to, selects and canonicalizes its root before any project-scoped log, store, configuration, registry, migration, worker, runtime, or client service starts. After that, the project root and its data directory are injected values. No downstream consumer reads the project-root environment value, searches for a state directory, or derives project identity from the execution directory or from a Git repository. A consumer that needs the repository of a file or directory finds it from that path, and a repository is not a fourth directory authority.
 Because: Repeated discovery can disagree with an explicit or interactive selection and lets a nested sandbox escape to an enclosing repository.
 Not: Rediscovering the project at each consumer.
 
-## ARCH-DIRECTORIES-004: The state directory is the only remembered project choice
+## ARCH-DIRECTORIES-004: A project's record is the only remembered project choice
 
-The presence of the project state directory at a project root is the sole durable record that the directory was chosen as a project. Flywheel keeps no global binding, marker file, or project configuration field for project selection, because project selection is startup input, not project configuration. A terminal started in the account home, which is no project, opens the known project that the account registry records as used last (PI-INTERACTION-069).
+One record in a project's entry is the sole durable record that a directory was chosen as a project, and these records are the one list of known projects. A record names the directory and what recognizes it elsewhere. The entry's name never changes and is the project's identity for every other owner. One owner answers which project a directory is: by the directory itself, then by its path, then by the person's answer. A read creates no entry. A terminal started in the account home, which is no project, opens the project used last (PI-INTERACTION-069).
 
-Because: A project-configuration field is circular, since the project must be selected before its configuration loads, and any separate record must be kept in sync when state moves or is deleted.
-Not: Persisting a separate project choice in a global binding, a marker, or project configuration.
+Because: A path changes, and a mark inside the project is copied, cloned, and deleted with it.
+Not: An identity file in the project or its repository, or a second list of projects.
 
 ## ARCH-DIRECTORIES-005: The state directory's exclusion lives outside it
 
@@ -78,11 +78,11 @@ Because: Windows exposes no handle-relative no-follow operations and no portable
 
 ## ARCH-DIRECTORIES-014: Account-level override metadata does not own override content
 
-The definition-override baseline manifest lives under the account data root so that one authority can reconcile physical overrides across projects. It records only reconciliation metadata; project override content stays under its project root and global override content stays in its global location.
+The definition-override baseline manifest lives under the account data root so that one authority can reconcile physical overrides across projects. It records only reconciliation metadata; project override content stays in its project's data directory and global override content stays in its global location.
 
 ## ARCH-DIRECTORIES-015: Benchmark trials keep state in the task workspace
 
-A benchmark trial maps both the project root and the execution directory to the workspace that the benchmark harness supplies for that trial, and its settings, persistent processes included, come from the trial's Flywheel config. A trial never runs in the live checkout: its workspace holds a copy of the task's fixture source. That source is a pinned commit limited to an explicit list of paths, the files inside the task, or an empty tree. The trial's store is exported as evidence only after the headless host settles, and that export is a copy, not another durable authority.
+A benchmark trial keeps the project root, its data directory, and the execution directory in the workspace that the benchmark harness supplies for that trial. Its settings, persistent processes included, come from the trial's Flywheel config. A trial never runs in the live checkout: its workspace holds a copy of the task's fixture source. That source is a pinned commit limited to an explicit list of paths, the files inside the task, or an empty tree. The trial's store is exported as evidence only after the headless host settles, and that export is a copy, not another durable authority.
 
 ## ARCH-DIRECTORIES-016: The agent that makes a worktree owns its lifecycle
 
@@ -174,5 +174,17 @@ Flywheel never pushes a commit, branch, or ref that it made to move an agent's w
 
 ## ARCH-DIRECTORIES-031: The choice of a cloud account is account authority
 
-The account configuration on this computer holds the confirmed global AWS destination and the choices for each canonical project root. Only the person chooses a destination. A project that follows the global setting uses its original account and region while they match the active default. Project content never sets these choices, and copying a project never copies an exception or permission to send an environment file.
+The account configuration on this computer holds the confirmed global AWS destination and the choices for each project. The key is the lasting name in its record: the original path, or the entry name if another project has that path. A folder rename keeps the choice. Only the person chooses a destination. A project that follows the global setting uses its original account and region while they match the active default. Project content never sets these choices, and copying a project never copies an exception or permission to send an environment file.
 Because: A cloned repository must not choose the account that pays for its agents or receives its files.
+
+## ARCH-DIRECTORIES-040: A project's data is where a rename can bring it
+
+A headless run can name its project's data directory. Otherwise it is the project's entry, when the entry holds the store or the account chose the entries and the project root is on the same disk. Else it is the state directory in the project root. After that choice, a proven build moves a project's data at its open, by rename, before any reader and under the exclusive state lease. A file that earlier releases refuse takes its place. What cannot be renamed stays and works there, and the next open tries again.
+Because: A copy takes minutes and the space twice, and only the person can give up the way back to an earlier release.
+Not: A copy between disks, a place chosen for each project, or a move that starts by itself.
+
+## ARCH-DIRECTORIES-041: Chats in a second store join as whole histories
+
+When the entry holds the store and the project root holds another one, each history that only the other store has is copied whole, with its facts unchanged. A history that both hold keeps the entry's version, and a store with more of it stays as a file. The file that earlier releases refuse comes back last, so a cut join runs again at the next open. A store that the repository tracks is never read or changed.
+Because: An earlier release or a container cannot reach the entry, and its chats belong to the project.
+Not: Merging two versions of one history, which gives its facts an order that never happened.

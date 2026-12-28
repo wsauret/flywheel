@@ -8,7 +8,7 @@ import { createGitAiAttributionService } from "../../../../../../src/orchestrati
 import { createBashDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
 import { loadBashParser } from "../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js";
 import type { RuntimeToolInput, ToolAttributionIdentity } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
-import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { recordingAttribution } from "../../../../../helpers/git-ai-attribution.js";
 import { ownedCommandResult } from "../../../../../helpers/owned-command-fake.js";
 import { capabilityAccessHolding, makeContext } from "../_fixtures.js";
@@ -31,7 +31,7 @@ describe("Git AI credit of a plain bash command", () => {
   function run(root: string, input: RuntimeToolInput, effect: () => void, attributionIdentity?: ToolAttributionIdentity, signal?: AbortSignal) {
     const spawn = ownedSpawnProbe(() => { effect(); return makeMockOwnedProcess(); });
     return dispatchTool(createBashDefinition({ ...bashExecution(), operations: makeMockOps(), postExitDrainGraceMs: 0, executionOutputThrottleMs: 0 }), input, makeContext({
-      executionCwd: root, projectRoot: root, spawnOwned: spawn.spawnOwned, capabilityAccess: capabilityAccessHolding(["background-commands"]), ...(attributionIdentity ? { attributionIdentity } : {}),
+      executionCwd: root, ...projectFolders(root), spawnOwned: spawn.spawnOwned, capabilityAccess: capabilityAccessHolding(["background-commands"]), ...(attributionIdentity ? { attributionIdentity } : {}),
     }), signal);
   }
 

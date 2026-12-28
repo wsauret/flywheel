@@ -25,7 +25,7 @@ const log = Log.create({ service: "cloned-project-state" })
  *  not settled stay for the first open, which knows the final folder.
  *  Answers how much work it interrupted. A second call finds nothing to do. */
 export async function settleClonedProjectState(directories: ProjectDirectories, moved: (folder: string) => string | undefined): Promise<number> {
-  const prepared = prepareWorkspaceState(directories)
+  const prepared = prepareWorkspaceState(directories, undefined, { isCopy: true })
   try {
     const { interrupted, unread } = await interruptCopiedWork(directories, prepared.dbFile)
     // The folders move last. The machine's folders are no valid ones on

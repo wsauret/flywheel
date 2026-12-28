@@ -13,6 +13,7 @@ import { withPackageLocks } from "../../../../../../src/infra/process/locks/pack
 import type { SkillMutationPublication } from "../../../../../../src/orchestration/modules/learning/skills/skill-mutation-publisher.js";
 import { publishSkillRevision, SKILL_FILE, type SkillRegistryRevision } from "../../../../../../src/workflows/skills/skill-schema.js";
 import { loadSkillDefinitions } from "../../../../../../src/workflows/skills/skills.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 const TMP = join(tmpdir(), `flywheel-skill-corpus-cleanup-${randomUUID()}`);
 const PROJECT_SKILLS = join(TMP, ".flywheel", "skills");
@@ -73,7 +74,7 @@ function campaign(
 ) {
   const state = createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(store), writer: store, ownerId: "owner", now: () => now });
   return runSkillCorpusCleanup({
-    config: { projectRoot: TMP, userDataRoot: join(TMP, "home"), registry: revision },
+    config: { ...projectFolders(TMP), userDataRoot: join(TMP, "home"), registry: revision },
     state,
     classify: async (captured, coreIds, candidates) => {
       const requests = coreIds.flatMap((id) => createSkillCorpusCleanupRequests(captured, id, candidates, { contextLimit: 200_000, framingReserveTokens: 256, safetyReserveTokens: 2_048, outputReserveTokens: 4_096, estimateTokens: (text) => Math.ceil(text.length / 4) }));
@@ -91,7 +92,7 @@ describe("skill corpus cleanup campaign", () => {
     const controller = new AbortController();
     const firstState = createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(store), writer: store, ownerId: "first", now: () => now });
     const result = await runSkillCorpusCleanup({
-      config: { projectRoot: TMP, userDataRoot: join(TMP, "home"), registry: revision },
+      config: { ...projectFolders(TMP), userDataRoot: join(TMP, "home"), registry: revision },
       state: firstState,
       signal: controller.signal,
       classify: async (_captured, _coreIds, _candidates, signal) => {
@@ -155,7 +156,7 @@ describe("skill corpus cleanup campaign", () => {
     let classifyCalls = 0;
     const state = createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(store), writer: store, ownerId: "owner", now: () => now });
     const input = {
-      config: { projectRoot: TMP, userDataRoot: join(TMP, "home"), registry: revision },
+      config: { ...projectFolders(TMP), userDataRoot: join(TMP, "home"), registry: revision },
       state,
       classify: async () => { classifyCalls += 1; return []; },
       record: async () => null,
@@ -175,7 +176,7 @@ describe("skill corpus cleanup campaign", () => {
     const state = createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(store), writer: store, ownerId: "owner", now: () => now });
     let scans = 0;
     const result = await runSkillCorpusCleanup({
-      config: { projectRoot: TMP, userDataRoot: join(TMP, "home"), registry: revision }, state,
+      config: { ...projectFolders(TMP), userDataRoot: join(TMP, "home"), registry: revision }, state,
       classify: async () => { throw new Error("classification is forbidden"); }, record: async () => null,
       eligibleAll: (input) => {
         if (++scans !== 2) return eligibleLearnedSkills(input);
@@ -193,7 +194,7 @@ describe("skill corpus cleanup campaign", () => {
   ] as const)("does not archive or complete for %s child output", async (_label, malformed) => {
     install(BUNDLED_SKILLS, "core"); install(PROJECT_SKILLS, "candidate", [], true);
     const state = createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(store), writer: store, ownerId: "owner", now: () => now });
-    const result = await runSkillCorpusCleanup({ config: { projectRoot: TMP, userDataRoot: join(TMP, "home"), registry: revision }, state,
+    const result = await runSkillCorpusCleanup({ config: { ...projectFolders(TMP), userDataRoot: join(TMP, "home"), registry: revision }, state,
       classify: async (captured, coreIds, candidates) => coreIds.flatMap((id) => createSkillCorpusCleanupRequests(captured, id, candidates, { contextLimit: 200_000, framingReserveTokens: 256, safetyReserveTokens: 2_048, outputReserveTokens: 4_096, estimateTokens: (text) => Math.ceil(text.length / 4) })).map((request) => ({ request, output: malformed })), record: async () => null });
     expect(result.kind).toBe("campaign-deferred"); expect(existsSync(join(PROJECT_SKILLS, "candidate"))).toBe(true); await completionAbsent(state);
   });
@@ -201,7 +202,7 @@ describe("skill corpus cleanup campaign", () => {
   it.each(["identity", "membership"] as const)("withholds archive and completion for fresh %s drift before mutation", async (drift) => {
     install(BUNDLED_SKILLS, "core"); install(PROJECT_SKILLS, "candidate", [], true);
     const state = createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(store), writer: store, ownerId: "owner", now: () => now });
-    const result = await runSkillCorpusCleanup({ config: { projectRoot: TMP, userDataRoot: join(TMP, "home"), registry: revision }, state,
+    const result = await runSkillCorpusCleanup({ config: { ...projectFolders(TMP), userDataRoot: join(TMP, "home"), registry: revision }, state,
       classify: async (captured, coreIds, candidates) => {
         const requests = coreIds.flatMap((id) => createSkillCorpusCleanupRequests(captured, id, candidates, { contextLimit: 200_000, framingReserveTokens: 256, safetyReserveTokens: 2_048, outputReserveTokens: 4_096, estimateTokens: (text) => Math.ceil(text.length / 4) }));
         if (drift === "identity") writeFileSync(join(PROJECT_SKILLS, "candidate", SKILL_FILE), "---\ndescription: Changed candidate.\nmanaged: flywheel\n---\nChanged.\n");
@@ -240,7 +241,7 @@ describe("skill corpus cleanup campaign", () => {
     install(BUNDLED_SKILLS, "core"); for (const id of ["a", "b", "c"]) install(PROJECT_SKILLS, id, [], true);
     let all = 0; let one = 0;
     const result = await runSkillCorpusCleanup({
-      config: { projectRoot: TMP, userDataRoot: join(TMP, "home"), registry: revision }, state: createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(store), writer: store, ownerId: "owner", now: () => now }),
+      config: { ...projectFolders(TMP), userDataRoot: join(TMP, "home"), registry: revision }, state: createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(store), writer: store, ownerId: "owner", now: () => now }),
       classify: async (captured, coreIds, candidates) => coreIds.flatMap((id) => createSkillCorpusCleanupRequests(captured, id, candidates, { contextLimit: 200_000, framingReserveTokens: 256, safetyReserveTokens: 2_048, outputReserveTokens: 4_096, estimateTokens: (text) => Math.ceil(text.length / 4) })).map((request) => ({ request, output: response(request, () => "conflict") })),
       eligibleAll: (input) => { all += 1; return eligibleLearnedSkills(input); }, eligibleOne: (input, id) => { one += 1; return eligibleLearnedSkill(input, id); }, record: async (fact) => store.append({ aggregateId: "audit", ...fact, timestamp: now, sessionId: "test" }),
     });
@@ -254,7 +255,7 @@ describe("skill corpus cleanup campaign", () => {
     install(BUNDLED_SKILLS, "core"); install(PROJECT_SKILLS, "candidate", [], true);
     let release!: () => void; const held = new Promise<void>((resolve) => { release = resolve; }); let entered!: () => void; const pending = new Promise<void>((resolve) => { entered = resolve; });
     const state = createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(store), writer: store, ownerId: "owner-a", now: () => now });
-    const run = runSkillCorpusCleanup({ config: { projectRoot: TMP, userDataRoot: join(TMP, "home"), registry: revision }, state, classify: async () => { entered(); await held; return []; }, record: async () => null });
+    const run = runSkillCorpusCleanup({ config: { ...projectFolders(TMP), userDataRoot: join(TMP, "home"), registry: revision }, state, classify: async () => { entered(); await held; return []; }, record: async () => null });
     await pending;
     const secondStore = createSqliteEventStore(join(TMP, "events.sqlite"));
     const second = createSkillCorpusCleanupState({ reader: asAsyncEventReadSurface(secondStore), writer: secondStore, ownerId: "owner-b", now: () => now });

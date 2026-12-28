@@ -1,6 +1,6 @@
-import { canonicalDirectory, directoryExists } from "../../../infra/platform/files/directory-authorities.js"
 import type { Session, SessionMetadataReader } from "./schemas.js"
 import { HashMap, Option, Schema } from "effect"
+import { canonicalDirectory, directoryExists } from "../../../infra/platform/files/directory-authorities.js"
 import type { AsyncEventReadSurface, AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 import { createEventProjection, parseProjectionFact, type EventProjection } from "../../../infra/substrate/projection/event-projection.js"
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"

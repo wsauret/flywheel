@@ -1,4 +1,5 @@
 import { createStoreReadCounter } from "../../../../infra/diagnostics/store-read-counter.js"
+import { resolveEventStoreDbFile } from "../../../../infra/platform/files/paths.js"
 import { isStorageFailure } from "../../../../infra/platform/files/system-error.js"
 import type { WorkerSelf } from "../../../../infra/process/workers/bun-worker-rpc.js"
 import { openReadonlyEventReader } from "../../../../infra/substrate/store/sqlite-event-store.js"
@@ -13,9 +14,9 @@ import { createProjectStateReads } from "./project-state-reads.js"
  *  one at a time and each from one snapshot. An answer carries no head: a
  *  commit that the snapshot holds can still be on its way to the client. */
 export function runProjectStateReadWorker(worker: WorkerSelf, init: ProjectStateReadWorkerInit): Promise<void> {
-  return runProjectStatePort(worker, { port: init.port, logBase: init.projectRoot, role: "read" }, async () => {
+  return runProjectStatePort(worker, { port: init.port, stateDir: init.stateDir, role: "read" }, async () => {
     const counter = createStoreReadCounter()
-    const reader = openReadonlyEventReader(init.dbFile, { counter })
+    const reader = openReadonlyEventReader(resolveEventStoreDbFile(init.stateDir), { counter })
     const read = createProjectStateReads(reader)
     const scheduler = createProjectStateScheduler(async (operation) => {
       if (!isProjectStateRead(operation)) throw new Error(`the read Worker does not serve ${operation.kind}`)

@@ -15,7 +15,7 @@ import type { ChildSessionConversation } from "../../../../../src/orchestration/
 import { createConversationTreeWriterController } from "../../../../../src/orchestration/chat/tree-writer.js"
 import { childTask, makeContext, makeDeps, TEST_RATIONALE } from "./_fixtures.js"
 import { createDurableHarness, notificationRegistry, completed, childId } from "./_durable-harness.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { noAccountRequests } from "../../../../helpers/account-requests.js"
 import { workCopyEnvironment } from "../../../../helpers/work-copy.js"
 
@@ -57,7 +57,7 @@ describe("subagent durable conversation", () => {
     const realSleep = abort.abortableSleep
     const sleep = spyOn(abort, "abortableSleep").mockImplementation((ms, signal) => ms < 5_000 ? realSleep(ms, signal) : Promise.resolve())
     try {
-      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "build it" }, makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot }))
+      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "build it" }, makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot }))
       await notifications.next
       expect(attempts).toHaveLength(2)
       const recovered = attempts[1]!.conversation
@@ -72,7 +72,7 @@ describe("subagent durable conversation", () => {
     const harness = createDurableHarness(temporaryDirectory("flywheel-subagent-durable-"))
     const reader = asAsyncEventReadSurface(harness.store)
     const writer = asAsyncEventWriter(harness.store)
-    const manager = createSessionManager({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, projectionReader: reader, writer })
+    const manager = createSessionManager({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, projectionReader: reader, writer })
     await manager.createChat({ id: "root", conversationId: "root-conversation", name: "Root" })
     let failHeldRead = false
     const faultReader = {
@@ -85,7 +85,7 @@ describe("subagent durable conversation", () => {
         return reader.readInFlight(...args)
       },
     }
-    const authority = createSubagentSessionAuthority({ manager, reader, projectionReader: faultReader, writer, projectRoot: harness.projectRoot })
+    const authority = createSubagentSessionAuthority({ manager, reader, projectionReader: faultReader, writer, ...projectFolders(harness.projectRoot) })
     const attempts: AgentOptions[] = []
     const notification = notificationRegistry()
     const tool = createSubagentDispatch(makeDeps({
@@ -97,12 +97,12 @@ describe("subagent durable conversation", () => {
         return { send() {}, abort() { done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } }) }, done: done.promise }
       },
     }))
-    const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: "root-conversation" })
+    const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: "root-conversation" })
     try {
       const launched = JSON.parse((await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "inspect" }, context)).content)
       const run = (await readSubagentRuns(reader, launched.session_id))[0]!
       if (!run.conversationId) throw new Error("expected a saved child conversation")
-      const held = createConversationTreeWriterController({ sessionId: launched.session_id, conversationId: run.conversationId, projectRoot: harness.projectRoot, store: reader, projectionReader: reader, writer, recall: async () => ({ hits: [] }) })
+      const held = createConversationTreeWriterController({ sessionId: launched.session_id, conversationId: run.conversationId, ...projectFolders(harness.projectRoot), store: reader, projectionReader: reader, writer, recall: async () => ({ hits: [] }) })
       await held.holdBackgroundNotification("held completion marker", "subagent-completions:grandchild")
       await held.holdBackgroundNotification("second held marker", "subagent-completions:second")
       await held.dispose()
@@ -115,7 +115,7 @@ describe("subagent durable conversation", () => {
       expect(await readConversationBackgroundNotifications(reader, launched.session_id, run.conversationId)).toHaveLength(2)
       let failedRun: Awaited<ReturnType<typeof readSubagentRuns>>[number] | undefined
       if (injectFailure) {
-        const steering = createConversationTreeWriterController({ sessionId: launched.session_id, conversationId: run.conversationId, projectRoot: harness.projectRoot, store: reader, projectionReader: reader, writer, recall: async () => ({ hits: [] }) })
+        const steering = createConversationTreeWriterController({ sessionId: launched.session_id, conversationId: run.conversationId, ...projectFolders(harness.projectRoot), store: reader, projectionReader: reader, writer, recall: async () => ({ hits: [] }) })
         await steering.holdQueuedUserInput("saved steering marker")
         await steering.dispose()
         const heldInputs = await readConversationQueuedUserInputs(reader, launched.session_id, run.conversationId)
@@ -155,9 +155,9 @@ describe("subagent durable conversation", () => {
     const harness = createDurableHarness(temporaryDirectory("flywheel-subagent-durable-"))
     const reader = asAsyncEventReadSurface(harness.store)
     const writer = asAsyncEventWriter(harness.store)
-    const manager = createSessionManager({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, projectionReader: reader, writer })
+    const manager = createSessionManager({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, projectionReader: reader, writer })
     await manager.createChat({ id: "root", conversationId: "root-conversation", name: "Root" })
-    const authority = createSubagentSessionAuthority({ manager, reader, projectionReader: reader, writer, projectRoot: harness.projectRoot })
+    const authority = createSubagentSessionAuthority({ manager, reader, projectionReader: reader, writer, ...projectFolders(harness.projectRoot) })
     const cutBeforeTask = {
       ...authority,
       async publish(publication: Parameters<typeof authority.publish>[0]) {
@@ -173,7 +173,7 @@ describe("subagent durable conversation", () => {
       return { send() {}, abort() { done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } }) }, done: done.promise }
     }
     const shared = { sessionId: "root", sessionDir: harness.projectRoot, sessionEventStore: reader, backgroundTasks: notification.backgroundTasks, createRunner }
-    const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: "root-conversation" })
+    const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: "root-conversation" })
     const tool = createSubagentDispatch(makeDeps({ ...shared, subagentSessions: authority }))
     try {
       const launched = JSON.parse((await createSubagentDispatch(makeDeps({ ...shared, subagentSessions: cutBeforeTask })).execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "inspect" }, context)).content)
@@ -198,9 +198,9 @@ describe("subagent durable conversation", () => {
     const harness = createDurableHarness(temporaryDirectory("flywheel-subagent-durable-"))
     const reader = asAsyncEventReadSurface(harness.store)
     const writer = asAsyncEventWriter(harness.store)
-    const manager = createSessionManager({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, projectionReader: reader, writer })
+    const manager = createSessionManager({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, projectionReader: reader, writer })
     await manager.createChat({ id: "root", conversationId: "root-conversation", name: "Root" })
-    const authority = createSubagentSessionAuthority({ manager, reader, projectionReader: reader, writer, projectRoot: harness.projectRoot })
+    const authority = createSubagentSessionAuthority({ manager, reader, projectionReader: reader, writer, ...projectFolders(harness.projectRoot) })
     const machineOnly = join(harness.projectRoot, "machine-only")
     const executionEnvironment = { ...workCopyEnvironment({ holds: (directory) => directory === machineOnly }).environment, directory: async (from: string, requested: string) => resolve(from, requested) }
     const attempts: AgentOptions[] = []
@@ -252,7 +252,7 @@ describe("subagent durable conversation", () => {
 
     const acknowledgement = await tool.execute(
       { persona: "explorer", rationale: TEST_RATIONALE, prompt: "Trace the compaction trigger" },
-      makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot }),
+      makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot }),
     )
     await notifications.next
 
@@ -309,7 +309,7 @@ describe("subagent durable conversation", () => {
 
     const acknowledgement = await tool.execute(
       { persona: "explorer", rationale: TEST_RATIONALE, prompt: "wait" },
-      makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, toolUseId: "tc_cancel_durable" }),
+      makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, toolUseId: "tc_cancel_durable" }),
     )
     await started.promise
     notifications.backgroundTasks.terminate("tc_cancel_durable")

@@ -37,6 +37,7 @@ import { firstThreatMessage, scanForThreats } from "./threat-patterns.js";
 import { withMutationQueueKey } from "../../../infra/process/locks/file-mutation-queue.js";
 import { ContainedPathError, type ContainedDirectory } from "../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
 import { withContainedDirectory } from "../../../infra/platform/files/descriptor-directory.js";
+import { stateDirLocation, type ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js";
 import {
   directoryComponents,
   readFileUnder,
@@ -88,8 +89,8 @@ function containedPath(...components: readonly string[]): string {
   return components.join("/");
 }
 
-/** Project memory lives with the project; global memory lives under the
- *  account home that follows the user.
+/** Project memory lives in the data folder of the project; global memory lives
+ *  under the account home that follows the user.
  *
  *  Each trusted base is a directory that already exists, and the Flywheel
  *  directory below it is created on demand by the first write, so a fresh
@@ -97,10 +98,10 @@ function containedPath(...components: readonly string[]): string {
  *  That is why the global store is contained by the startup-selected account
  *  home rather than by `userDataRoot`, which a fresh account has not created
  *  yet; the file still lands at the same `<userDataRoot>/memory/USER.json`. */
-export function createMemoryStoreConfig(projectRoot: string, accountHome: string): MemoryStoreConfig {
+export function createMemoryStoreConfig(stateDir: ProjectStateDir, accountHome: string): MemoryStoreConfig {
   return {
     locations: {
-      project: { baseDir: projectRoot, relativePath: memoryFiles.project },
+      project: stateDirLocation(stateDir, memoryFiles.project),
       global: { baseDir: accountHome, relativePath: memoryFiles.global },
     },
   };

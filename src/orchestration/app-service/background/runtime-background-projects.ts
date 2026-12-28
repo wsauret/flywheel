@@ -1,10 +1,13 @@
 /** The lifetimes of the work that the runtime background Worker serves: one
- *  open project per root until its release, and the operations that a project or
+ *  open project per data folder until its release, and the operations that a project or
  *  the Worker itself accepted, which its close joins before it disposes. */
 
+import type { ProjectFolders } from "../../../infra/platform/files/directory-authorities.js"
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
+
 interface RuntimeBackgroundProjectMap<Project> {
-  get(projectRoot: string): Project
-  release(projectRoot: string): Promise<void>
+  get(folders: ProjectFolders): Project
+  release(stateDir: ProjectStateDir): Promise<void>
   dispose(): Promise<void>
 }
 
@@ -34,43 +37,46 @@ export function createRuntimeBackgroundOperations(owner: "project" | "Worker") {
   }
 }
 
-/** Opens one project per root on its first read. A release closes it, and a
- *  later read opens it again; disposal closes every project, joins a release
- *  in progress, and refuses every later read. */
+/** Opens one project per data folder on its first read. The path of a project
+ *  does not identify it: another repository can take the folder of a project
+ *  that is still open. A release closes the project, and a later read opens it
+ *  again; disposal closes every project, joins a release in progress, and
+ *  refuses every later read. */
 export function createRuntimeBackgroundProjectMap<Project extends { close(): Promise<void> }>(
-  createProject: (projectRoot: string) => Project,
+  createProject: (folders: ProjectFolders) => Project,
 ): RuntimeBackgroundProjectMap<Project> {
-  const projects = new Map<string, Project>()
-  const releases = new Map<string, { project: Project; promise: Promise<void> }>()
+  const projects = new Map<ProjectStateDir, Project>()
+  const releases = new Map<ProjectStateDir, { project: Project; promise: Promise<void> }>()
   let disposal: Promise<void> | undefined
-  const closeProject = (projectRoot: string, project: Project): Promise<void> => {
-    const existing = releases.get(projectRoot)
+  const closeProject = (stateDir: ProjectStateDir, project: Project): Promise<void> => {
+    const existing = releases.get(stateDir)
     if (existing?.project === project) return existing.promise
     const promise = project.close().finally(() => {
-      if (projects.get(projectRoot) === project) projects.delete(projectRoot)
-      if (releases.get(projectRoot)?.project === project) releases.delete(projectRoot)
+      if (projects.get(stateDir) === project) projects.delete(stateDir)
+      if (releases.get(stateDir)?.project === project) releases.delete(stateDir)
     })
-    releases.set(projectRoot, { project, promise })
+    releases.set(stateDir, { project, promise })
     return promise
   }
   return {
-    get(projectRoot) {
+    get(folders) {
+      const { stateDir } = folders
       if (disposal) throw new Error("Runtime background Worker is shutting down")
-      let project = projects.get(projectRoot)
+      let project = projects.get(stateDir)
       if (!project) {
-        project = createProject(projectRoot)
-        projects.set(projectRoot, project)
+        project = createProject(folders)
+        projects.set(stateDir, project)
       }
       return project
     },
-    async release(projectRoot) {
-      const project = projects.get(projectRoot)
+    async release(stateDir) {
+      const project = projects.get(stateDir)
       if (!project) return
-      await closeProject(projectRoot, project)
+      await closeProject(stateDir, project)
     },
     async dispose() {
       disposal ??= (async () => {
-        await Promise.all([...projects].map(([projectRoot, project]) => closeProject(projectRoot, project)))
+        await Promise.all([...projects].map(([stateDir, project]) => closeProject(stateDir, project)))
       })()
       await disposal
     },

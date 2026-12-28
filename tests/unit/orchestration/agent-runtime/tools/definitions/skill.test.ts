@@ -12,7 +12,7 @@ import { publishSkillRevision, SKILL_FILE } from "../../../../../../src/workflow
 import { loadSkillDefinitions } from "../../../../../../src/workflows/skills/skills.js";
 import { buildSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
 import { renderSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
-import { fileTemporaryDirectory, temporaryDirectories } from "../../../../../helpers/directories.js";
+import { fileTemporaryDirectory, temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { promptOptions } from "../../../../../helpers/prompt-capabilities.js";
 import { moduleDisabledReason } from "../../../../../../src/protocol/runtime/module-ids.js";
 import { agentCapabilityCheck } from "../../../../../../src/orchestration/agent-runtime/request/prompt/capability-checks.js";
@@ -378,7 +378,7 @@ describe("skill tool resource containment", () => {
     await observed;
     let archiveSettled = false;
     // The pruner's archive: its guard runs under the package lock that the load holds.
-    const planned = planSkillMutation({ projectRoot: TMP, userDataRoot: join(TMP, "home", ".flywheel"), registry: () => revision }, { kind: "pruner" }, { kind: "archive", name: "pdf" });
+    const planned = planSkillMutation({ ...projectFolders(TMP), userDataRoot: join(TMP, "home", ".flywheel"), registry: () => revision }, { kind: "pruner" }, { kind: "archive", name: "pdf" });
     if (planned.kind !== "planned") throw new Error(planned.error);
     const archiving = applyPlannedMutation(planned.plan, () => false)
       .finally(() => { archiveSettled = true; });

@@ -1,6 +1,7 @@
 import * as os from "node:os";
 import { Redacted } from "effect";
 import OpenAI from "openai";
+import type { ProjectStateDir } from "../../../../../infra/platform/files/project-state-directory.js";
 import type { OAuthPersistencePolicy } from "../../../../../infra/providers/auth/auth-context.js";
 import { CHATGPT_BACKEND_API_BASE, type OpenAIAuth } from "../../../../../infra/providers/auth/openai/openai-auth-types.js";
 import { extractAccountIdFromJwt } from "../../../../../infra/providers/auth/openai/openai-jwt.js";
@@ -26,19 +27,19 @@ const CHATGPT_SSE_ZSTD_MAX_BYTES = 1_048_576;
  *  The adapter forwards the binding the composition root injected; a client
  *  built outside it names no account and states nothing.
  *  Profile token rotations use the candidate-bound compare-and-set capability.
- *  `projectRoot` is the startup-selected project root a failed-request dump is
+ *  `stateDir` is the project's state directory, which a failed-request dump is
  *  written under; it is absent only for a client built outside the composition
  *  root, which has no project to write under and so writes no dump. */
 export function createChatGPTClient(options: {
   readonly auth: Extract<OpenAIAuth, { kind: "chatgpt" }>;
-  readonly projectRoot?: string;
+  readonly stateDir?: ProjectStateDir;
   readonly oauthPersistence: OAuthPersistencePolicy;
   readonly tokenAccessor?: ChatGPTTokenAccessor;
   readonly transportFetch?: (url: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   readonly availability?: ProviderAvailability;
   readonly candidate?: AccessProviderCandidate;
 }): OpenAI {
-  const { auth, oauthPersistence, projectRoot, transportFetch = fetch, availability, candidate } = options;
+  const { auth, oauthPersistence, stateDir, transportFetch = fetch, availability, candidate } = options;
   const tokenAccessor = options.tokenAccessor ?? createChatGPTTokenAccessor({ seed: auth, persistence: oauthPersistence });
   // ChatGPT backend expects these on every request. Without `OpenAI-Beta:
   // responses=experimental`, some endpoint variants 400 or silently downgrade.
@@ -63,7 +64,7 @@ export function createChatGPTClient(options: {
       const headers = chatGPTRequestHeaders(init?.headers, staticHeaders, tokens.accessToken, accountId);
       const compressed = compressedChatGptSseRequest(init, headers);
       const res = await transportFetch(url, compressed);
-      const backendError = await chatGptBackendErrorResponse(res, url, init?.body, projectRoot);
+      const backendError = await chatGptBackendErrorResponse(res, url, init?.body, stateDir);
       // Terminal quota bodies own their observation in the common stream catch,
       // where the durable transition can travel with the typed failure.
       if (availability && candidate && backendError?.quotaExhausted !== true) {
@@ -121,7 +122,7 @@ async function chatGptBackendErrorResponse(
   res: Response,
   url: RequestInfo | URL,
   requestBody: BodyInit | null | undefined,
-  projectRoot: string | undefined,
+  stateDir: ProjectStateDir | undefined,
 ): Promise<ChatGptBackendError | null> {
   if (res.ok) return null;
 
@@ -134,7 +135,7 @@ async function chatGptBackendErrorResponse(
   log.warn("ChatGPT backend API error", { status: res.status, ...(parsed.code ? { code: parsed.code } : {}) });
   if (res.status >= 400) {
     logRejectedChatGptRequest(typeof requestBody === "string" ? requestBody : null, "http");
-    if (res.status < 500) dumpFailedChatGptRequest(projectRoot, res.status, requestBody, body);
+    if (res.status < 500) dumpFailedChatGptRequest(stateDir, res.status, requestBody, body);
   }
   return friendlyMessage
     ? { response: friendlyChatGptAdapterErrorResponse(res, friendlyMessage, parsed.code, parsed.resetsAtSeconds), quotaExhausted: parsed.quotaExhausted }

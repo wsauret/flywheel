@@ -3,17 +3,28 @@ import { Redacted } from "effect";
 import { join } from "node:path";
 import { createAccountSocketRouter } from "../../../../../../src/orchestration/app-service/account/connections/account-socket-router";
 import { createAccountAttachResponseReader, encodeAccountAttach, newAccountAttachCredential } from "../../../../../../src/protocol/runtime/account-attach";
+import type { AccountProjectRequest } from "../../../../../../src/protocol/runtime/project-acts";
 import { ServeStartupFailure } from "../../../../../../src/protocol/runtime/serve-handshake";
 
 const encoder = new TextEncoder();
 const remainBusy = async (): Promise<"busy"> => "busy";
-// No module service serves these routers; a test that sends a module request supplies its own.
-const noModules = async (): Promise<void> => { throw new Error("no module service in this test"); };
-const noWord = async (): Promise<void> => { throw new Error("no person's word in this test"); };
 const browserLink = async (): Promise<string> => "http://127.0.0.1:41000/#code=one";
 const identity = "b".repeat(64);
 const clientRoot = "/opt/flywheel/webview";
 const client = async () => ({ kind: "resolved", root: clientRoot, identity } as const);
+/** The answers to what most of these tests never ask for. A test that does states its own. */
+const unserved = {
+  answerCutover: remainBusy,
+  answerRestart: remainBusy,
+  browserLink,
+  client,
+  confirmEnded: async (): Promise<void> => { throw new Error("no person's word in this test"); },
+  moduleRequest: async (): Promise<void> => { throw new Error("no module service in this test"); },
+  feed: async (): Promise<void> => { throw new Error("no feed in this test"); },
+  forgetProject: (): "unknown" => "unknown",
+  projectRows: async (): Promise<void> => { throw new Error("no Projects view in this test"); },
+  projectAct: async (): Promise<never> => { throw new Error("no act on a project in this test"); },
+};
 
 describe("account socket router", () => {
   it("answers an authenticated cutover or restart through its own answer, before project canonicalization or opening", async () => {
@@ -29,18 +40,15 @@ describe("account socket router", () => {
       return outcome;
     };
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
       canonicalizeProjectRoot: (root) => {
         pathWork += 1;
         return root;
       },
       send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
-      client,
       answerCutover: answer("cutover", ["busy", "retiring"]),
       answerRestart: answer("restart", ["busy", "retiring"]),
-      browserLink,
-      confirmEnded: noWord,
-      moduleRequest: noModules,
       openProject: async () => {
         projectOpens += 1;
         return { receive: async () => {}, release() {} };
@@ -70,19 +78,14 @@ describe("account socket router", () => {
     const released: number[] = [];
     const responses: string[] = [];
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
-      browserLink,
-      confirmEnded: noWord,
-      moduleRequest: noModules,
-      client,
       canonicalizeProjectRoot: (root) => `/real${root}`,
       send: async (_connection, bytes) => {
         await Promise.resolve();
         responses.push(new TextDecoder().decode(bytes));
       },
-      openProject: async (root, intent, connection, onStartupStep) => {
+      openProject: async ({ projectRoot: root }, intent, connection, onStartupStep) => {
         opened.push(`${intent}:${root}`);
         onStartupStep?.({ step: "stored-facts", pass: { label: "memory facts", step: 1, total: 2 } });
         expect(String(connection)).toBe(opened.length === 1 ? "first" : "second");
@@ -117,10 +120,10 @@ describe("account socket router", () => {
     ]);
     expect(responses).toEqual([
       '{"flywheel":"account.attach.starting"}\n',
-      '{"flywheel":"serve.startup.phase","label":"Upgrading stored facts, pass 1 of 2: memory facts","progress":{"step":7,"total":13}}\n',
+      '{"flywheel":"serve.startup.phase","label":"Upgrading stored facts, pass 1 of 2: memory facts","progress":{"step":8,"total":14}}\n',
       '{"flywheel":"account.attach.ready"}\n',
       '{"flywheel":"account.attach.starting"}\n',
-      '{"flywheel":"serve.startup.phase","label":"Upgrading stored facts, pass 1 of 2: memory facts","progress":{"step":7,"total":13}}\n',
+      '{"flywheel":"serve.startup.phase","label":"Upgrading stored facts, pass 1 of 2: memory facts","progress":{"step":8,"total":14}}\n',
       '{"flywheel":"account.attach.ready"}\n',
     ]);
     router.close("first");
@@ -128,19 +131,63 @@ describe("account socket router", () => {
     expect(released).toEqual([1, 2]);
   });
 
-  it("keeps different project handlers isolated", async () => {
+  it("hands on which project the client expects at the folder", async () => {
     const credential = newAccountAttachCredential();
-    const routed = new Map<string, number[]>();
+    const expected: unknown[] = [];
     const router = createAccountSocketRouter({
+      ...unserved,
+      credential: Redacted.make(credential),
+      canonicalizeProjectRoot: (root) => `/real${root}`,
+      openProject: async (folder) => {
+        expected.push([folder.projectRoot, folder.project]);
+        return { receive: async () => {}, release: () => {} };
+      },
+    });
+    await router.receive("a", encoder.encode(encodeAccountAttach({ intent: "runtime", projectRoot: "/a", project: "a-1", credential })));
+    await router.receive("b", encoder.encode(encodeAccountAttach({ intent: "runtime", projectRoot: "/b", credential })));
+    await router.receive("c", encoder.encode(encodeAccountAttach({ intent: "look", projectRoot: "/c", project: "c-1", credential })));
+    expect(expected).toEqual([["/real/a", "a-1"], ["/real/b", undefined], ["/real/c", "c-1"]]);
+  });
+
+  it("carries the protocol of a look at an open project, and says why a project that is not open refuses one", async () => {
+    const credential = newAccountAttachCredential();
+    const received: number[] = [];
+    let releases = 0;
+    const responses: string[] = [];
+    const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
       answerCutover: remainBusy,
       answerRestart: remainBusy,
       browserLink,
-      confirmEnded: noWord,
-      moduleRequest: noModules,
       client,
       canonicalizeProjectRoot: (root) => root,
-      openProject: async (root) => ({
+      send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
+      openProject: async ({ projectRoot }, intent) => {
+        if (intent !== "look" || projectRoot !== "/open") throw new Error("The project is not open");
+        return { receive: async (bytes) => { received.push(...bytes); }, release: () => { releases += 1; } };
+      },
+    });
+    const look = (projectRoot: string) => encoder.encode(encodeAccountAttach({ intent: "look", projectRoot, credential }));
+    expect(await router.receive("open", Uint8Array.of(...look("/open"), 1, 2))).toBe("accepted");
+    expect(await router.receive("open", Uint8Array.of(3))).toBe("accepted");
+    expect(received).toEqual([1, 2, 3]);
+    expect(responses.at(-1)).toBe('{"flywheel":"account.attach.ready"}\n');
+    router.close("open");
+    expect(releases).toBe(1);
+    await router.receive("asleep", look("/asleep"));
+    const answer = createAccountAttachResponseReader();
+    expect(answer.push(encoder.encode(responses.at(-1)))).toEqual({ kind: "failed", error: "The project is not open" });
+  });
+
+  it("keeps different project handlers isolated", async () => {
+    const credential = newAccountAttachCredential();
+    const routed = new Map<string, number[]>();
+    const router = createAccountSocketRouter({
+      ...unserved,
+      credential: Redacted.make(credential),
+      canonicalizeProjectRoot: (root) => root,
+      openProject: async ({ projectRoot: root }) => ({
         receive: async (bytes) => {
           routed.set(root, [...(routed.get(root) ?? []), ...bytes]);
         },
@@ -157,13 +204,8 @@ describe("account socket router", () => {
   it("closes rejected connections without opening a project", async () => {
     let opens = 0;
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(newAccountAttachCredential()),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
-      browserLink,
-      confirmEnded: noWord,
-      moduleRequest: noModules,
-      client,
       canonicalizeProjectRoot: (root) => root,
       openProject: async () => {
         opens += 1;
@@ -187,13 +229,8 @@ describe("account socket router", () => {
     }>();
     let releases = 0;
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
-      browserLink,
-      confirmEnded: noWord,
-      moduleRequest: noModules,
-      client,
       canonicalizeProjectRoot: (root) => root,
       send: () => {},
       openProject: () => opened.promise,
@@ -218,13 +255,8 @@ describe("account socket router", () => {
     const sent = Promise.withResolvers<void>();
     const received: Uint8Array[] = [];
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
-      browserLink,
-      confirmEnded: noWord,
-      moduleRequest: noModules,
-      client,
       canonicalizeProjectRoot: (root) => root,
       send: () => sent.promise,
       openProject: async () => ({
@@ -248,13 +280,8 @@ describe("account socket router", () => {
     const credential = newAccountAttachCredential();
     const responses: string[] = [];
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
-      browserLink,
-      confirmEnded: noWord,
-      moduleRequest: noModules,
-      client,
       canonicalizeProjectRoot: (root) => root,
       send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
       openProject: async () => { throw new Error("preparation failed"); },
@@ -276,13 +303,8 @@ describe("account socket router", () => {
     const responses: string[] = [];
     const opened = Promise.withResolvers<void>();
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
-      browserLink,
-      confirmEnded: noWord,
-      moduleRequest: noModules,
-      client,
       canonicalizeProjectRoot: (root) => root,
       heartbeatIntervalMs: 1,
       send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
@@ -308,13 +330,8 @@ describe("account socket router", () => {
     const responses: string[] = [];
     const refusal = { kind: "state-from-newer-release", stateEpoch: 99, readableEpoch: 2 } as const;
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
-      browserLink,
-      confirmEnded: noWord,
-      moduleRequest: noModules,
-      client,
       canonicalizeProjectRoot: (root) => root,
       send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
       openProject: async () => { throw new Error("project state is unavailable", { cause: new ServeStartupFailure("newer state", refusal) }); },
@@ -330,16 +347,12 @@ describe("account socket router", () => {
     const responses: string[] = [];
     const confirmed: (readonly [string, number])[] = [];
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
-      browserLink,
       confirmEnded: async (root, since) => {
         confirmed.push([root, since]);
         if (root === "/real/busy") throw new Error("the project's gate is held");
       },
-      moduleRequest: noModules,
-      client,
       canonicalizeProjectRoot: (root) => `/real${root}`,
       send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
       openProject: async () => expect.unreachable("a confirmation opened the project"),
@@ -361,16 +374,11 @@ describe("account socket router", () => {
     const received: Uint8Array[] = [];
     const responses: string[] = [];
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
-      browserLink,
-      confirmEnded: noWord,
-      moduleRequest: noModules,
-      client,
       canonicalizeProjectRoot: (root) => `/real${root}`,
       send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
-      openProject: async (root, intent) => {
+      openProject: async ({ projectRoot: root }, intent) => {
         demands.push(`${intent}:${root}`);
         return { receive: async (bytes) => { received.push(bytes); }, release: () => {} };
       },
@@ -394,13 +402,9 @@ describe("account socket router", () => {
     const responses: string[] = [];
     let released = 0;
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
       browserLink: async () => { throw new Error("the key cannot be kept"); },
-      confirmEnded: noWord,
-      moduleRequest: noModules,
-      client,
       canonicalizeProjectRoot: (root) => root,
       send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
       openProject: async () => ({ receive: async () => {}, release: () => { released += 1; } }),
@@ -419,12 +423,8 @@ describe("account socket router", () => {
     const build = Promise.withResolvers<void>();
     const opening = Promise.withResolvers<void>();
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
-      browserLink,
-      confirmEnded: noWord,
-      moduleRequest: noModules,
       client: async () => {
         await build.promise;
         return client();
@@ -434,7 +434,7 @@ describe("account socket router", () => {
       send: (connection, bytes) => {
         if (connection === "client") responses.push(new TextDecoder().decode(bytes));
       },
-      openProject: async (root) => {
+      openProject: async ({ projectRoot: root }) => {
         openedRoots.push(root);
         await opening.promise;
         return { receive: async () => {}, release: () => {} };
@@ -460,13 +460,8 @@ describe("account socket router", () => {
     const credential = newAccountAttachCredential();
     const responses: string[] = [];
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
-      browserLink,
-      confirmEnded: noWord,
-      moduleRequest: noModules,
-      client,
       canonicalizeProjectRoot: (root) => root,
       send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
       openProject: async () => ({ receive: async () => {}, release: () => {} }),
@@ -485,12 +480,8 @@ describe("account socket router", () => {
     const responses: string[] = [];
     let opens = 0;
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
-      browserLink,
-      confirmEnded: noWord,
-      moduleRequest: noModules,
       client: async () => ({ kind: "failed", error: "the web client is not at /opt/webview" }),
       canonicalizeProjectRoot: (root) => root,
       send: (_connection, bytes) => { responses.push(new TextDecoder().decode(bytes)); },
@@ -514,11 +505,8 @@ describe("account socket router", () => {
     let opens = 0;
     let pathWork = 0;
     const router = createAccountSocketRouter({
+      ...unserved,
       credential: Redacted.make(credential),
-      answerCutover: remainBusy,
-      answerRestart: remainBusy,
-      browserLink,
-      confirmEnded: noWord,
       moduleRequest: async (module, request, answer, signal) => {
         requests.push({ module, request });
         if (request.type === "fail") throw new Error("the remote module is off for this account");
@@ -530,7 +518,6 @@ describe("account socket router", () => {
           await answer({ step: 2 });
         }
       },
-      client,
       canonicalizeProjectRoot: (root) => { pathWork += 1; return root; },
       send: (connection, bytes) => { responses.push(`${String(connection)} ${new TextDecoder().decode(bytes)}`); },
       openProject: async () => {
@@ -557,5 +544,74 @@ describe("account socket router", () => {
     ]);
     expect(opens).toBe(0);
     expect(pathWork).toBe(0);
+  });
+
+  it("streams the feed or the rows of the Projects view until its connection closes, answers one forget and one act, and opens no project", async () => {
+    const credential = newAccountAttachCredential();
+    const responses: string[] = [];
+    const admitted: string[] = [];
+    const forgotten: string[] = [];
+    const feeds: AbortSignal[] = [];
+    const views: AbortSignal[] = [];
+    let opens = 0;
+    const router = createAccountSocketRouter({
+      ...unserved,
+      credential: Redacted.make(credential),
+      canonicalizeProjectRoot: (root) => root,
+      admitted: (connection) => { admitted.push(String(connection)); },
+      send: (connection, bytes) => { responses.push(`${String(connection)} ${new TextDecoder().decode(bytes)}`); },
+      feed: async (write, closed) => {
+        if (feeds.push(closed) > 1) throw new Error("the known projects could not be read");
+        await write(encoder.encode("line\n"));
+        const ended = Promise.withResolvers<void>();
+        closed.addEventListener("abort", () => ended.resolve(), { once: true });
+        if (!closed.aborted) await ended.promise;
+      },
+      forgetProject: (project) => {
+        forgotten.push(project);
+        return "in-use";
+      },
+      projectRows: async (write, closed) => {
+        views.push(closed);
+        await write(encoder.encode("row\n"));
+      },
+      projectAct: async (request) => {
+        if (request.kind !== "delete") throw new Error("only a deletion is answered");
+        return { kind: "refused", refusal: { kind: "open-here" } };
+      },
+      openProject: async () => {
+        opens += 1;
+        return { receive: async () => {}, release: () => {} };
+      },
+    });
+    const attach = encoder.encode(encodeAccountAttach({ intent: "feed", credential }));
+    const served = router.receive("feed", attach);
+    router.close("feed");
+    expect(await served).toBe("accepted");
+    expect(feeds[0]?.aborted).toBe(true);
+    expect(await router.receive("broken", attach)).toBe("accepted");
+    expect(await router.receive("forget", encoder.encode(encodeAccountAttach({ intent: "forget", project: "opaque-a", credential })))).toBe("accepted");
+    const view = router.receive("view", encoder.encode(encodeAccountAttach({ intent: "projects", credential })));
+    router.close("view");
+    expect(await view).toBe("accepted");
+    expect(views[0]?.aborted).toBe(true);
+    const act = (request: AccountProjectRequest) => encoder.encode(encodeAccountAttach({ intent: "project", request, credential }));
+    expect(await router.receive("act", act({ kind: "delete", project: "opaque-a" }))).toBe("accepted");
+    expect(await router.receive("failed act", act({ kind: "decline", project: "opaque-a", other: "opaque-b" }))).toBe("accepted");
+    expect(await router.receive("trailing", Uint8Array.of(...attach, 1))).toBe("rejected");
+    expect(await router.receive("stranger", encoder.encode(encodeAccountAttach({ intent: "feed", credential: newAccountAttachCredential() })))).toBe("rejected");
+
+    expect(responses).toEqual([
+      "feed line\n",
+      'broken {"flywheel":"account.attach.failed","error":"the known projects could not be read"}\n',
+      'forget {"flywheel":"account.forget","outcome":"in-use"}\n',
+      "view row\n",
+      'act {"flywheel":"account.project","answer":{"kind":"refused","refusal":{"kind":"open-here"}}}\n',
+      'failed act {"flywheel":"account.attach.failed","error":"only a deletion is answered"}\n',
+    ]);
+    expect(forgotten).toEqual(["opaque-a"]);
+    expect(admitted).toEqual(["feed", "broken", "forget", "view", "act", "failed act", "trailing"]);
+    expect(feeds).toHaveLength(2);
+    expect(opens).toBe(0);
   });
 });

@@ -2,15 +2,10 @@ import { describe, expect, test } from "bun:test"
 import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import path, { join, relative, resolve } from "node:path"
 
-import {
-  containingRepositoryRoot,
-  resolveExecutionDirectoryInput,
-  selectInteractiveStartupDirectories,
-  selectStartupDirectories,
-  type StartupDirectoryFallbackCandidate,
-} from "../../../../src/infra/platform/files/directory-authorities.js"
+import { containingRepositoryRoot, resolveExecutionDirectoryInput } from "../../../../src/infra/platform/files/directory-authorities.js"
+import { selectInteractiveStartupProject, selectStartupDirectories, type StartupDirectoryFallbackCandidate } from "../../../../src/infra/projects/startup-selection.js"
 import { rootCliAction } from "../../../../src/cli/root-args.js"
-import { temporaryDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories.js"
 
 const temporaryDirectory = temporaryDirectories()
 
@@ -96,7 +91,7 @@ describe("selectStartupDirectories", () => {
     expect(selectStartupDirectories({ env: {}, cwd: nested, home: SOME_HOME })).toEqual({
       userDataRoot: join(SOME_HOME, ".flywheel"),
       accountHome: SOME_HOME,
-      projectRoot: root,
+      ...projectFolders(root),
       executionCwd: nested,
     })
   })
@@ -114,7 +109,7 @@ describe("selectStartupDirectories", () => {
     mkdirSync(chosen, { recursive: true })
     mkdirSync(selected)
     const env = { FLYWHEEL_PROJECT_ROOT: selected }
-    expect(selectStartupDirectories({ env, cwd: root }).projectRoot).toBe(selected)
+    expect(selectStartupDirectories({ env, cwd: root, home: SOME_HOME }).projectRoot).toBe(selected)
 
     const directories = selectStartupDirectories({
       projectRootOption: chosen,
@@ -126,7 +121,7 @@ describe("selectStartupDirectories", () => {
     expect(directories).toEqual({
       userDataRoot: join(SOME_HOME, ".flywheel"),
       accountHome: SOME_HOME,
-      projectRoot: chosen,
+      ...projectFolders(chosen),
       executionCwd: root,
     })
   })
@@ -136,7 +131,7 @@ describe("selectStartupDirectories", () => {
     const nested = join(root, "packages")
     mkdirSync(nested)
 
-    expect(selectStartupDirectories({ env: { FLYWHEEL_PROJECT_ROOT: "" }, cwd: nested }).projectRoot).toBe(root)
+    expect(selectStartupDirectories({ env: { FLYWHEEL_PROJECT_ROOT: "" }, cwd: nested, home: SOME_HOME }).projectRoot).toBe(root)
   })
 
   test("an explicit project root is exact, so a directory inside a repository keeps its own state", () => {
@@ -144,7 +139,7 @@ describe("selectStartupDirectories", () => {
     const sandbox = join(outer, ".flywheel", "sessions", "test", "scratch", "uat")
     mkdirSync(sandbox, { recursive: true })
 
-    expect(selectStartupDirectories({ projectRootOption: sandbox, env: {}, cwd: sandbox }).projectRoot).toBe(sandbox)
+    expect(selectStartupDirectories({ projectRootOption: sandbox, env: {}, cwd: sandbox, home: SOME_HOME }).projectRoot).toBe(sandbox)
   })
 
   test("both selections are canonicalized through symlinks", () => {
@@ -154,7 +149,7 @@ describe("selectStartupDirectories", () => {
     mkdirSync(real)
     symlinkSync(real, link)
 
-    expect(selectStartupDirectories({ projectRootOption: link, env: {}, cwd: link })).toMatchObject({
+    expect(selectStartupDirectories({ projectRootOption: link, env: {}, cwd: link, home: SOME_HOME })).toMatchObject({
       projectRoot: real,
       executionCwd: real,
     })
@@ -163,7 +158,7 @@ describe("selectStartupDirectories", () => {
   test("a project root that does not exist is rejected", () => {
     const missing = join(tempDir(), "absent")
 
-    expect(() => selectStartupDirectories({ projectRootOption: missing, env: {}, cwd: process.cwd() }))
+    expect(() => selectStartupDirectories({ projectRootOption: missing, env: {}, cwd: process.cwd(), home: SOME_HOME }))
       .toThrow(/project directory does not exist/)
   })
 
@@ -171,7 +166,7 @@ describe("selectStartupDirectories", () => {
     const file = join(tempDir(), "file.txt")
     writeFileSync(file, "")
 
-    expect(() => selectStartupDirectories({ projectRootOption: file, env: {}, cwd: process.cwd() }))
+    expect(() => selectStartupDirectories({ projectRootOption: file, env: {}, cwd: process.cwd(), home: SOME_HOME }))
       .toThrow(/project directory is not a directory/)
   })
 })
@@ -186,7 +181,7 @@ describe("monorepo-aware startup directory selection", () => {
     mkdirSync(nested, { recursive: true })
     writeFileSync(join(nested, ".flywheel"), "not a directory")
 
-    expect(selectStartupDirectories({ env: {}, cwd: nested }).projectRoot).toBe(subproject)
+    expect(selectStartupDirectories({ env: {}, cwd: nested, home: SOME_HOME }).projectRoot).toBe(subproject)
   })
 
   test("discovery does not inspect sibling projects or ancestors above the nearest Git root", () => {
@@ -199,7 +194,7 @@ describe("monorepo-aware startup directory selection", () => {
     mkdirSync(join(sibling, ".flywheel"), { recursive: true })
     mkdirSync(nested, { recursive: true })
 
-    expect(selectStartupDirectories({ env: {}, cwd: nested }).projectRoot).toBe(root)
+    expect(selectStartupDirectories({ env: {}, cwd: nested, home: SOME_HOME }).projectRoot).toBe(root)
   })
 
   test("interactive selection receives canonical distinct candidates and can choose the starting directory", async () => {
@@ -210,7 +205,7 @@ describe("monorepo-aware startup directory selection", () => {
     symlinkSync(real, link)
     let received: readonly StartupDirectoryFallbackCandidate[] = []
 
-    const directories = await selectInteractiveStartupDirectories({ env: {}, cwd: link }, async (candidates) => {
+    const { directories } = await selectInteractiveStartupProject({ env: {}, cwd: link, home: SOME_HOME }, async (candidates) => {
       received = candidates
       return "starting-directory"
     })
@@ -227,7 +222,7 @@ describe("monorepo-aware startup directory selection", () => {
     const nested = join(root, "packages", "app")
     mkdirSync(nested, { recursive: true })
 
-    await expect(selectInteractiveStartupDirectories({ env: {}, cwd: nested }, async () => { throw new Error("cancelled") }))
+    await expect(selectInteractiveStartupProject({ env: {}, cwd: nested, home: SOME_HOME }, async () => { throw new Error("cancelled") }))
       .rejects.toThrow("cancelled")
   })
 
@@ -235,7 +230,7 @@ describe("monorepo-aware startup directory selection", () => {
     const root = repository()
     const nested = join(root, "packages", "app")
     mkdirSync(nested, { recursive: true })
-    const directories = await selectInteractiveStartupDirectories({ projectRootOption: nested, env: {}, cwd: nested }, async () => { throw new Error("unexpected choice") })
+    const { directories } = await selectInteractiveStartupProject({ projectRootOption: nested, env: {}, cwd: nested, home: SOME_HOME }, async () => { throw new Error("unexpected choice") })
     expect(directories.projectRoot).toBe(nested)
   })
 
@@ -243,7 +238,7 @@ describe("monorepo-aware startup directory selection", () => {
     const root = repository()
     let calls = 0
 
-    const directories = await selectInteractiveStartupDirectories({ env: {}, cwd: root }, async () => {
+    const { directories } = await selectInteractiveStartupProject({ env: {}, cwd: root, home: SOME_HOME }, async () => {
       calls += 1
       return "starting-directory"
     })
@@ -257,16 +252,16 @@ describe("monorepo-aware startup directory selection", () => {
     const project = join(root, "packages", "app")
     const marker = join(project, ".flywheel")
     mkdirSync(marker, { recursive: true })
-    expect((await selectInteractiveStartupDirectories({ env: {}, cwd: project }, async () => { throw new Error("not called") })).projectRoot).toBe(project)
+    expect((await selectInteractiveStartupProject({ env: {}, cwd: project, home: SOME_HOME }, async () => { throw new Error("not called") })).directories.projectRoot).toBe(project)
 
     rmSync(marker, { recursive: true })
     let asked = false
-    const selected = await selectInteractiveStartupDirectories({ env: {}, cwd: project }, async () => {
+    const selected = await selectInteractiveStartupProject({ env: {}, cwd: project, home: SOME_HOME }, async () => {
       asked = true
       return "git-root"
     })
     expect(asked).toBe(true)
-    expect(selected.projectRoot).toBe(root)
+    expect(selected.directories.projectRoot).toBe(root)
   })
 })
 

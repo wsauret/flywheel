@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { isRuntimeListening } from "../../../src/cli/account-service/runtime-attach.js"
 import { readRuntimeIdentity } from "../../../src/cli/account-service/runtime-identity-record.js"
 import { openExistingContainedDirectory } from "../../../src/infra/platform/files/descriptor-directory.js"
-import { FLYWHEEL_DIR_NAME } from "../../../src/infra/platform/files/directory-authorities.js"
+import { FLYWHEEL_DIR_NAME, projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 import { sharedHoldersIn } from "../../../src/infra/process/locks/lock-steps.js"
 import { accountServeRecordPath, accountServeSocketPath, resolveOwnerPidPath } from "../../../src/infra/platform/files/paths.js"
 import { unixProcessIdentity, windowsProcessIdentity } from "../../../src/infra/process/container/process-container.js"
@@ -20,7 +20,7 @@ import { attachAccountProject, joinIsolatedAccountService, startIsolatedAccountS
 import { writeFixtureAccountConfig } from "./_fixture-account.js"
 import { LANE, requestAccountCutover, sessionRow, sessionStatus, systemRows, until } from "./_replacement-harness.js"
 import { descendantProcesses } from "../../helpers/real-process-fixture.js"
-import { socketTemporaryRoot } from "../../helpers/directories.js"
+import { socketTemporaryRoot, projectFolders } from "../../helpers/directories.js"
 import { isSessionTitleRequest } from "./_session-title-request.js"
 
 // Canonical, because the service address is a hash of the account data root
@@ -204,7 +204,7 @@ function liveHolders(projectRoot: string, gate: string): readonly number[] {
 
 /** The pid a session's `owner.pid` names, or undefined when there is no lock. */
 function ownerPid(sessionId: string, projectRoot: string): number | undefined {
-  const pidPath = resolveOwnerPidPath(sessionId, projectRoot)
+  const pidPath = resolveOwnerPidPath(sessionId, projectStateDir(projectRoot))
   if (!fs.existsSync(pidPath)) return undefined
   return decodeHolderText(fs.readFileSync(pidPath, "utf8"))?.pid
 }
@@ -258,8 +258,8 @@ describe("process recovery across two projects", () => {
     process.env.FLYWHEEL_TEST_INSTALLED_BUILD_FILE = buildFile
 
     const base = { accountHome, userDataRoot, allowPersistentProcesses: false }
-    const firstA = await attachAccountProject({ ...base, executionCwd: projectA, projectRoot: projectA })
-    const firstB = await attachAccountProject({ ...base, executionCwd: projectB, projectRoot: projectB })
+    const firstA = await attachAccountProject({ ...base, executionCwd: projectA, ...projectFolders(projectA) })
+    const firstB = await attachAccountProject({ ...base, executionCwd: projectB, ...projectFolders(projectB) })
     let chatA: string
     let chatB: string
     let predecessorTree: readonly number[]
@@ -285,7 +285,7 @@ describe("process recovery across two projects", () => {
         const owner = ownerPid(chat, project)
         if (owner === undefined) throw new Error(`session ${chat} has no owner.pid before the kill`)
         expect(predecessorTree).toContain(owner)
-        expect(isSessionOwnerGone(chat, project)).toBe(false)
+        expect(isSessionOwnerGone(chat, projectStateDir(project))).toBe(false)
       }
 
       // The kill lands while both clients still hold their chats open and
@@ -301,18 +301,18 @@ describe("process recovery across two projects", () => {
     // waiting for a reap.
     const processIdentity = process.platform === "win32" ? windowsProcessIdentity : unixProcessIdentity
     for (const pid of predecessorTree) expect(processIdentity(pid)).toEqual({ kind: "absent" })
-    expect(isSessionOwnerGone(chatA, projectA)).toBe(true)
-    expect(isSessionOwnerGone(chatB, projectB)).toBe(true)
+    expect(isSessionOwnerGone(chatA, projectStateDir(projectA))).toBe(true)
+    expect(isSessionOwnerGone(chatB, projectStateDir(projectB))).toBe(true)
 
     // No client, project directory or query tells the successor which projects to open.
-    await startIsolatedAccountService({ ...base, executionCwd: TMP, projectRoot: TMP })
+    await startIsolatedAccountService({ ...base, executionCwd: TMP, ...projectFolders(TMP) })
     for (const key of ["a", "b"] as const) {
       await until(`project ${key} continued without a client`, async () => provider.requests(key), (count) => count === 2)
       expect(provider.continuedRequests(key)).toBe(1)
     }
 
-    const secondA = await attachAccountProject({ ...base, executionCwd: projectA, projectRoot: projectA })
-    const secondB = await attachAccountProject({ ...base, executionCwd: projectB, projectRoot: projectB })
+    const secondA = await attachAccountProject({ ...base, executionCwd: projectA, ...projectFolders(projectA) })
+    const secondB = await attachAccountProject({ ...base, executionCwd: projectB, ...projectFolders(projectB) })
     const clientA = secondA.client
     const clientB = secondB.client
     try {
@@ -332,7 +332,7 @@ describe("process recovery across two projects", () => {
         const successorTree = await serviceTree(successor.pid)
         for (const pid of generationHolders) expect(successorTree).toContain(pid)
         for (const pid of generationHolders) expect(predecessorTree).not.toContain(pid)
-        expect(isSessionOwnerGone(chat, project)).toBe(false)
+        expect(isSessionOwnerGone(chat, projectStateDir(project))).toBe(false)
         const resumedOwner = ownerPid(chat, project)
         if (resumedOwner === undefined) throw new Error(`session ${chat} has no owner.pid after resume`)
         expect(successorTree).toContain(resumedOwner)

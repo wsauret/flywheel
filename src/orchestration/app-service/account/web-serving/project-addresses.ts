@@ -2,7 +2,8 @@ import type { Server } from "bun"
 
 import { errnoCode } from "../../../../infra/platform/files/system-error.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
-import { projectWebPort } from "../../../../infra/platform/files/paths.js"
+import type { ProjectId } from "../../../../infra/projects/project-records.js"
+import type { AccountProject } from "../account-project-registry.js"
 import { brandTileSvg } from "../../../../protocol/client/brand.js"
 import { applyControlUiSecurityHeaders } from "./control-ui-csp.js"
 import { isReadHttpMethod, respondPlainText } from "./control-ui-http-utils.js"
@@ -22,26 +23,27 @@ export type ProjectAddressReading =
   | { readonly kind: "held" }
 
 export interface ProjectAddressOptions {
-  /** Every known project, with the name its page shows. */
-  readonly listProjects: () => Promise<readonly { readonly projectRoot: string; readonly label: string }[]>
-  readonly reading: (projectRoot: string) => ProjectAddressReading
-  /** Calls the listener with a project's root each time its reading can have changed. */
-  readonly watch: (listener: (projectRoot: string) => void) => () => void
+  /** Every known project, with the name its page shows and the port of its address. */
+  readonly list: () => readonly AddressedProject[]
+  /** The project while the lists show it. */
+  readonly read: (id: ProjectId) => AddressedProject | undefined
+  readonly reading: (id: ProjectId) => ProjectAddressReading
+  /** Calls the listener with a project each time its reading, or whether the lists show it, can have changed. */
+  readonly watch: (listener: (id: ProjectId) => void) => () => void
   /** Starts the project. A failure shows in the reading, so this never throws. */
-  readonly wake: (projectRoot: string) => void
+  readonly wake: (id: ProjectId) => void
   /** The project list, which a failed project's page links to for a retry. */
   readonly hubOrigin: string
-  /** The port a project's address binds among the known projects: the
-   *  project's own unless a test says otherwise. */
-  readonly port?: (projectRoot: string, knownProjectRoots: readonly string[]) => number
 }
+
+type AddressedProject = Pick<AccountProject, "id" | "label" | "address">
 
 export interface ProjectAddresses {
   /** The origin this answers a project's address at, while it keeps it. */
-  readonly origin: (projectRoot: string) => string | undefined
+  readonly origin: (id: ProjectId) => string | undefined
   /** Lets go of one project's address: for the project's own endpoint, which
    *  binds it next, or for a project that left the registry. */
-  readonly release: (projectRoot: string) => void
+  readonly release: (id: ProjectId) => void
   /** Lets go of every address at once, for a successor to bind. */
   readonly stop: () => void
 }
@@ -55,47 +57,33 @@ export interface ProjectAddresses {
  *  opens, and the project's endpoint takes it over when it binds, so the
  *  page's next reload lands on the client at the same address. */
 export function keepProjectAddresses(options: ProjectAddressOptions): ProjectAddresses {
-  const servers = new Map<string, Server<undefined>>()
-  const refused = new Set<string>()
-  const portOf = options.port ?? projectWebPort
+  const servers = new Map<ProjectId, Server<undefined>>()
+  const refused = new Set<ProjectId>()
   let stopped = false
   const icon = brandTileSvg(512, { corners: "rounded" })
 
-  const release = (projectRoot: string): void => {
-    const server = servers.get(projectRoot)
+  const release = (id: ProjectId): void => {
+    const server = servers.get(id)
     if (server === undefined) return
-    servers.delete(projectRoot)
+    servers.delete(id)
     server.stop(true)
   }
-  const hold = (projectRoot: string, label: string, port: number): void => {
-    if (stopped || servers.has(projectRoot) || options.reading(projectRoot).kind === "held") return
+  const hold = ({ id, address: { port } }: AddressedProject): void => {
+    if (stopped || servers.has(id) || options.reading(id).kind === "held") return
     let server: Server<undefined>
     try {
-      server = Bun.serve({ hostname: HOSTNAME, port, fetch: (request) => answer(request, projectRoot, label, `http://${HOSTNAME}:${server.port}`) })
+      server = Bun.serve({ hostname: HOSTNAME, port, fetch: (request) => answer(request, id, `http://${HOSTNAME}:${server.port}`) })
     } catch (error) {
       // Another program, or another lane's service, holds the port. The
       // project still binds an address of its own when it opens.
-      if (!refused.has(projectRoot)) log.info("a project's address is held by another program", { projectRoot, port, code: errnoCode(error) })
-      refused.add(projectRoot)
+      if (!refused.has(id)) log.info("a project's address is held by another program", { projectId: id, port, code: errnoCode(error) })
+      refused.add(id)
       return
     }
-    refused.delete(projectRoot)
-    servers.set(projectRoot, server)
+    refused.delete(id)
+    servers.set(id, server)
   }
-  const reconcile = async (only?: string): Promise<void> => {
-    let projects: Awaited<ReturnType<ProjectAddressOptions["listProjects"]>>
-    try {
-      projects = await options.listProjects()
-    } catch (error) {
-      log.warn("the known projects could not be read, so their addresses wait for the next change", { error: errnoCode(error) ?? (error instanceof Error ? error.name : typeof error) })
-      return
-    }
-    const known = projects.map((project) => project.projectRoot)
-    for (const project of projects) {
-      if (only === undefined || project.projectRoot === only) hold(project.projectRoot, project.label, portOf(project.projectRoot, known))
-    }
-  }
-  const answer = (request: Request, projectRoot: string, label: string, origin: string): Response => {
+  const answer = (request: Request, id: ProjectId, origin: string): Response => {
     const headers = applyControlUiSecurityHeaders(new Headers())
     headers.set("Cache-Control", "no-store")
     // Only this address itself starts the project, never another site or name.
@@ -105,11 +93,11 @@ export function keepProjectAddresses(options: ProjectAddressOptions): ProjectAdd
       headers.set("Content-Type", "image/svg+xml")
       return new Response(icon, { headers })
     }
-    const reading = options.reading(projectRoot)
+    const reading = options.reading(id)
     // A browser loads a page asking for HTML by name; a script or an image
     // asks for anything, and starts nothing.
     const page = isReadHttpMethod(request.method) && url.pathname !== "/socket" && /\btext\/html\b/.test(request.headers.get("Accept") ?? "")
-    const name = escapeHtml(label)
+    const name = escapeHtml(options.read(id)?.label ?? "This project")
     if (reading.kind === "failed") {
       if (!page) return respondPlainText(503, `The project did not open: ${reading.error}`, headers)
       headers.set("Content-Type", "text/html; charset=utf-8")
@@ -122,7 +110,7 @@ export function keepProjectAddresses(options: ProjectAddressOptions): ProjectAdd
     // The page's own client knocks at the socket when it reattaches, and the
     // browser names the page's origin there, so that knock is the client
     // asking for its project.
-    if (page || (url.pathname === "/socket" && isServedOrigin(request.headers.get("Origin"), origin))) options.wake(projectRoot)
+    if (page || (url.pathname === "/socket" && isServedOrigin(request.headers.get("Origin"), origin))) options.wake(id)
     headers.set("Retry-After", "1")
     if (!page) return respondPlainText(503, "The project is starting. Try again shortly.", headers)
     headers.set("Content-Type", "text/html; charset=utf-8")
@@ -133,13 +121,20 @@ export function keepProjectAddresses(options: ProjectAddressOptions): ProjectAdd
     }), { status: 503, headers })
   }
 
-  const unwatch = options.watch((projectRoot) => {
-    if (options.reading(projectRoot).kind !== "held") void reconcile(projectRoot)
+  const unwatch = options.watch((id) => {
+    const { kind } = options.reading(id)
+    if (kind === "held") return
+    const project = options.read(id)
+    if (project !== undefined) hold(project)
+    // The lists also leave out a project whose folder is gone, and after an
+    // open failed for that reason, the address is where its page says so.
+    else if (kind === "asleep") release(id)
   })
-  void reconcile()
+  // The account service that these readings ask is composed once this call has returned.
+  queueMicrotask(() => { for (const project of options.list()) hold(project) })
   return {
-    origin: (projectRoot) => {
-      const server = servers.get(projectRoot)
+    origin: (id) => {
+      const server = servers.get(id)
       return server === undefined ? undefined : `http://${HOSTNAME}:${server.port}`
     },
     release,
@@ -147,7 +142,7 @@ export function keepProjectAddresses(options: ProjectAddressOptions): ProjectAdd
       stopped = true
       unwatch()
       // A Map skips entries deleted while it iterates, so release can delete.
-      for (const projectRoot of servers.keys()) release(projectRoot)
+      for (const id of servers.keys()) release(id)
     },
   }
 }

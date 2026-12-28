@@ -10,6 +10,7 @@ import { FUNCTION_TOOL_PRESENTATION, type LLMClient, type ProviderStreamEvent } 
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { asModelClient, ownHistoryTarget } from "../_model-client.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 describe("turnHasVisibleText across turns", () => {
   it("tracks visible replies across turns without changing tool results", async () => {
@@ -59,7 +60,7 @@ describe("turnHasVisibleText across turns", () => {
       systemPrompt: () => stableSystemPrompt("test"),
       instruction: "work",
       executionCwd: tmpdir(),
-      userDataRoot: join(tmpdir(), ".test-account"), projectRoot: tmpdir(),
+      userDataRoot: join(tmpdir(), ".test-account"), ...projectFolders(tmpdir()),
       providerSessionKey: "visible-text", promptCacheKey: "visible-text", artifactScopeId: "visible-text", retrievalSessionId: "visible-text",
       humanFacing: true,
       persistence: { history: { append: (message) => { history.push(message) } } },

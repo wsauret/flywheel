@@ -1,3 +1,4 @@
+import type { SESSION_LIST_PREVIEWS } from "./setting-catalog.js"
 import type { Effort } from "../../infra/definitions/workflow/workflow-types.js"
 import type { RuntimePosition } from "../runtime/runtime-ui-protocol-types.js"
 import type { WriteSyntaxThemeId } from "./write-syntax-theme.js"
@@ -36,6 +37,9 @@ export interface RuntimeConfigValues {
   readonly requireWorkflowConfirmation: boolean
   readonly diffColors: "theme" | "standard"
   readonly compatibleRendering: "auto" | "on" | "off"
+  readonly sessionListPreview: typeof SESSION_LIST_PREVIEWS[number]
+  readonly sessionListSide: "right" | "left"
+  readonly reduceMotion: boolean
   readonly webSearchProvider: "chatgpt" | "exa"
   readonly fontTipDismissed: boolean
   readonly tabsHintDismissed: boolean
@@ -47,6 +51,9 @@ export interface RuntimeConfigValues {
   readonly showBuild: boolean
   /** Days after which the attached project's unused chats are deleted; 0 is off (PI-INTERACTION-065). */
   readonly autoDeleteSessionDays: number
+  /** Where the data of new projects goes (PI-INTERACTION-260): the person's choice, or without one the place that holds
+   *  for the account. A mutation can state this value as expected also while no one chose. */
+  readonly projectData: "project-folder" | "flywheel-folder"
   /** Only declared account keys from UI-safe module sections. */
   readonly moduleSections: RuntimeConfigDictionary<RuntimeConfigDictionary<boolean | readonly number[]>>
   readonly autoInstall: boolean
@@ -68,6 +75,9 @@ export type RuntimeConfigStatusView =
   | { readonly kind: "missing"; readonly message: "The configuration file is missing. Default values are active." }
   | { readonly kind: "malformed"; readonly fallback: "defaults"; readonly message: "The configuration is malformed. Default values are active." }
   | { readonly kind: "malformed"; readonly fallback: "last-valid"; readonly message: "The configuration is malformed. The last valid values remain active." }
+  /** The project's own settings file has the fault, and every account setting is in force. A fault of the account's file is stated first. */
+  | { readonly kind: "malformed"; readonly fallback: "defaults"; readonly message: "This project's settings.toml, in its folder under ~/.flywheel/projects, is malformed. The project's settings have their default values." }
+  | { readonly kind: "malformed"; readonly fallback: "last-valid"; readonly message: "This project's settings.toml, in its folder under ~/.flywheel/projects, is malformed. The project's last valid settings remain active." }
   | { readonly kind: "disposed"; readonly message: "The configuration owner is disposed." }
 
 interface RuntimeConfigWarning {
@@ -77,10 +87,10 @@ interface RuntimeConfigWarning {
 
 type RuntimeConfigSettingId =
   | "theme" | "header" | "moduleSelection" | "disabledPromptSections" | "allowPersistentProcesses" | "shellWriteGuard" | "foregroundBashHoldSeconds"
-  | "showThinking" | "idleCompaction" | "writeSyntaxTheme" | "requireWorkflowConfirmation" | "diffColors" | "compatibleRendering"
+  | "showThinking" | "idleCompaction" | "writeSyntaxTheme" | "requireWorkflowConfirmation" | "diffColors" | "compatibleRendering" | "sessionListPreview" | "sessionListSide" | "reduceMotion"
   | "webSearchProvider" | "fontTipDismissed" | "tabsHintDismissed" | "acknowledgedReleaseVersion"
   | "proactiveCompactionThreshold" | "gitAiAttribution" | "allowTrainingRoutes"
-  | "autoInstall" | "notificationsDesktop" | "showBuild" | "autoDeleteSessionDays"
+  | "autoInstall" | "notificationsDesktop" | "showBuild" | "autoDeleteSessionDays" | "projectData"
 
 export type RuntimeConfigDiagnostic = {
   readonly kind: "setting"
@@ -130,11 +140,15 @@ type RuntimeConfigWorkspaceSetting =
   | RuntimeConfigSettingMutation<"requireWorkflowConfirmation", boolean>
   | RuntimeConfigSettingMutation<"diffColors", "theme" | "standard">
   | RuntimeConfigSettingMutation<"compatibleRendering", "auto" | "on" | "off">
+  | RuntimeConfigSettingMutation<"sessionListPreview", RuntimeConfigValues["sessionListPreview"]>
+  | RuntimeConfigSettingMutation<"sessionListSide", "right" | "left">
+  | RuntimeConfigSettingMutation<"reduceMotion", boolean>
   | RuntimeConfigSettingMutation<"webSearchProvider", "chatgpt" | "exa">
   | RuntimeConfigSettingMutation<"fontTipDismissed", boolean>
   | RuntimeConfigSettingMutation<"tabsHintDismissed", boolean>
   | RuntimeConfigSettingMutation<"acknowledgedReleaseVersion", string>
   | RuntimeConfigSettingMutation<"proactiveCompactionThreshold", number>
+  | RuntimeConfigSettingMutation<"projectData", RuntimeConfigValues["projectData"]>
   | RuntimeConfigModuleSetting
   | RuntimeConfigSettingMutation<"autoInstall", boolean>
   | RuntimeConfigSettingMutation<"notificationsDesktop", boolean>

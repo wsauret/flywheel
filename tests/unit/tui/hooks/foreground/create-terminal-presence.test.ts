@@ -36,11 +36,12 @@ function build(options: { focusTracking?: boolean; multiplexed?: boolean }) {
   const lanes = fakeLanes()
   let time = 0
   let timer: { run: () => void; at: number } | undefined
+  const client = { dispatch: recordedDispatch((command) => reports.push(command), runtimeDispatch({ "chat.presence": async () => ({ ok: true }) })), onLane: lanes.onLane }
   const [front, setFront] = createSignal<string | undefined>("chat-a")
   createTerminalPresence({
     renderer: { on: renderer.on, off: renderer.off, capabilities: options.focusTracking === undefined ? null : { focus_tracking: options.focusTracking }, keyInput, stdin },
-    client: { dispatch: recordedDispatch((command) => reports.push(command), runtimeDispatch({ "chat.presence": async () => ({ ok: true }) })), onLane: lanes.onLane },
-    frontChat: front,
+    clients: () => [client],
+    frontChat: () => { const sessionId = front(); return sessionId === undefined ? undefined : { client, sessionId } },
     multiplexed: options.multiplexed ?? false,
     now: () => time,
     schedule: (run, ms) => {
@@ -161,11 +162,12 @@ describe("createTerminalPresence", () => {
     )
     const reports: FrontendMutation[] = []
     const lanes = fakeLanes()
+    const client = { dispatch: recordedDispatch((command) => reports.push(command), runtimeDispatch({ "chat.presence": async () => ({ ok: true }) })), onLane: lanes.onLane }
     const dispose = createRoot((disposeRoot) => {
       createTerminalPresence({
         renderer: result.renderer,
-        client: { dispatch: recordedDispatch((command) => reports.push(command), runtimeDispatch({ "chat.presence": async () => ({ ok: true }) })), onLane: lanes.onLane },
-        frontChat: front,
+        clients: () => [client],
+        frontChat: () => ({ client, sessionId: front() }),
         multiplexed: false,
       })
       return disposeRoot
@@ -181,6 +183,41 @@ describe("createTerminalPresence", () => {
       dispose()
       result.renderer.destroy()
     }
+  })
+
+  it("tells the project that the front leaves that the person is at no chat, and names the chat again only on its own project's lane", () => {
+    const [clients, setClients] = createSignal<readonly ReturnType<typeof recording>[]>([])
+    const [front, setFront] = createSignal<{ readonly client: ReturnType<typeof recording>; readonly sessionId: string } | undefined>()
+    function recording() {
+      const reports: FrontendMutation[] = []
+      const lanes = fakeLanes()
+      return { reports, lanes, dispatch: recordedDispatch((command) => reports.push(command), runtimeDispatch({ "chat.presence": async () => ({ ok: true }) })), onLane: lanes.onLane }
+    }
+    const left = recording()
+    const right = recording()
+    const renderer = emitter()
+    const keyInput = emitter()
+    const stdin = emitter<Buffer | string>()
+    setClients([left])
+    setFront({ client: left, sessionId: "same" })
+    const dispose = createRoot((disposeRoot) => {
+      createTerminalPresence({ renderer: { on: renderer.on, off: renderer.off, capabilities: { focus_tracking: true }, keyInput, stdin }, clients, frontChat: front, multiplexed: false })
+      return disposeRoot
+    })
+    renderer.emit("focus", undefined)
+    setClients([left, right])
+    // A copied project folder holds the same id.
+    setFront({ client: right, sessionId: "same" })
+    expect(left.reports).toEqual([at("same"), away])
+    expect(right.reports).toEqual([at("same")])
+    left.lanes.open()
+    right.lanes.open()
+    expect(left.reports).toHaveLength(2)
+    expect(right.reports).toEqual([at("same"), at("same")])
+    setClients([right])
+    left.lanes.open()
+    expect(left.reports).toHaveLength(2)
+    dispose()
   })
 
   it("names the chat again on a new lane, and says nothing on a lane while the person is away", () => {

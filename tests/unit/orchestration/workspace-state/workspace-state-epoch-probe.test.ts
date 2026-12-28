@@ -36,7 +36,7 @@ function prepareAndRelease(directories: ProjectDirectories): void {
  *  `write` runs in WAL mode. */
 function stoppedStore(epoch: number, write: (db: Database) => void) {
   const directories = makeWorkspace()
-  const dbFile = resolveEventStoreDbFile(directories.projectRoot)
+  const dbFile = resolveEventStoreDbFile(directories.stateDir)
   fs.mkdirSync(path.dirname(dbFile))
   const source = path.join(directories.projectRoot, "source.sqlite")
   const db = new Database(source)
@@ -90,7 +90,7 @@ describe("the generation epoch probe", () => {
   it("classifies a WAL store whose stale shm blocks a readonly open instead of refusing the workspace", () => {
     const directories = makeWorkspace()
     prepareAndRelease(directories)
-    const dbFile = resolveEventStoreDbFile(directories.projectRoot)
+    const dbFile = resolveEventStoreDbFile(directories.stateDir)
 
     // Rebuild the state a crash or copy leaves: a WAL-flagged main file with
     // a stale -shm and no -wal. SQLite then refuses a readonly open with
@@ -125,7 +125,7 @@ describe("the generation epoch probe", () => {
   it("opens a store whose checkpoint was cut after its first page", () => {
     const directories = makeWorkspace()
     prepareAndRelease(directories)
-    const dbFile = resolveEventStoreDbFile(directories.projectRoot)
+    const dbFile = resolveEventStoreDbFile(directories.stateDir)
     const members = ["", "-wal", "-shm"].map((suffix) => dbFile + suffix)
     const db = new Database(dbFile)
     let cut: Buffer[]
@@ -151,7 +151,7 @@ describe("the generation epoch probe", () => {
 
   it("still refuses a damaged store that has a log", () => {
     const directories = makeWorkspace()
-    const dbFile = resolveEventStoreDbFile(directories.projectRoot)
+    const dbFile = resolveEventStoreDbFile(directories.stateDir)
     fs.mkdirSync(path.dirname(dbFile))
     const main = Buffer.alloc(8192, 7)
     const log = Buffer.alloc(4152, 9)

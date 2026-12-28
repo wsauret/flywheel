@@ -1,10 +1,11 @@
 import { Database } from "bun:sqlite"
 import { afterEach, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, sep } from "node:path"
 
 import { createKeyedLanes } from "../../../../../../src/infra/async/ordered-lane.js"
+import { openProject } from "../../../../../../src/infra/projects/project-records.js"
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
 import { snapshotEventStore } from "../../../../../../src/infra/substrate/store/event-store-snapshot.js"
 import { asAsyncEventReadSurface, readCapturedFacts } from "../../../../../../src/infra/substrate/store/event-store-types.js"
@@ -25,12 +26,14 @@ import { SAVED_WORK_IN_FLIGHT_KIND, writeSavedWork } from "../../../../../../src
 import { USAGE_SETTLEMENT_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/history/usage-settlement.js"
 import { buildChatExecutionDirectoryMoved } from "./_cloned-project-fixture.js"
 import { CREATED_STATE_EPOCH } from "../../../../../../src/orchestration/workspace-state/workspace-state-generation.js"
+import { prepareWorkspaceState } from "../../../../../../src/orchestration/workspace-state/workspace-state.js"
 import { testDirectories } from "../../../../../helpers/directories.js"
 import { resumeDispatch } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
 import { openProjectState } from "../../../../../helpers/project-recovery.js"
 import { publishTestWorkflow, startTestWorkflowMember } from "../../../session/_session-manager-fixtures.js"
 import { cleanup, closeFixtures } from "./_project-state-recovery-fixture.js"
 import { cutChat, laneFixture, launchSubagent } from "./_project-state-recovery-lane-fixture.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 afterEach(closeFixtures)
 
@@ -43,9 +46,9 @@ const PENDING_USAGE = {
 async function copyOf(source: ReturnType<typeof laneFixture>) {
   const projectRoot = mkdtempSync(join(tmpdir(), "cloned-project-"))
   cleanup.push(() => { rmSync(projectRoot, { recursive: true, force: true }) })
-  const dbFile = resolveEventStoreDbFile(projectRoot)
+  const dbFile = resolveEventStoreDbFile(projectStateDir(projectRoot))
   mkdirSync(dirname(dbFile), { recursive: true, mode: 0o700 })
-  await snapshotEventStore(resolveEventStoreDbFile(source.directories.projectRoot), dbFile)
+  await snapshotEventStore(resolveEventStoreDbFile(source.directories.stateDir), dbFile)
   // The fixture opens a bare store. A served project's store carries its epoch.
   using db = new Database(dbFile)
   db.exec(`pragma user_version = ${CREATED_STATE_EPOCH}`)
@@ -55,7 +58,7 @@ async function copyOf(source: ReturnType<typeof laneFixture>) {
 /** Opens the copy as an account service that serves the project does, and
  *  answers every piece of work that it would start. */
 async function openAndContinue(directories: ReturnType<typeof testDirectories>) {
-  const store = createRuntimeEventStore(resolveEventStoreDbFile(directories.projectRoot))
+  const store = createRuntimeEventStore(resolveEventStoreDbFile(directories.stateDir))
   const raw = asAsyncEventReadSurface(store)
   const { gate, open, manager, projectionReader: reader } = openProjectState({ directories, reader: raw, writer: store })
   const started: string[] = []
@@ -120,7 +123,7 @@ test("everything that ran or waited rests as a person's interrupt in the copy, a
   expect(await settleClonedProjectState(directories, () => undefined)).toBeGreaterThan(0)
 
   expect(store.currentPosition()).toBe(before)
-  const copy = createRuntimeEventStore(resolveEventStoreDbFile(directories.projectRoot))
+  const copy = createRuntimeEventStore(resolveEventStoreDbFile(directories.stateDir))
   try {
     const copied = asAsyncEventReadSurface(copy)
     for (const { sessionId, conversationId } of [chat, child, waiting, ...members]) {
@@ -164,7 +167,7 @@ test("folders where work runs move with the project, and text and other folders 
   const moved = (folder: string) => folder === projectRoot || folder.startsWith(projectRoot + sep) ? `/home/me/app${folder.slice(projectRoot.length).split(sep).join("/")}` : undefined
   expect(await settleClonedProjectState(directories, moved)).toBeGreaterThan(0)
 
-  const copy = createRuntimeEventStore(resolveEventStoreDbFile(directories.projectRoot))
+  const copy = createRuntimeEventStore(resolveEventStoreDbFile(directories.stateDir))
   try {
     const copied = asAsyncEventReadSurface(copy)
     const payloads = async (type: string, sessionId?: string) => (await readCapturedFacts(copied, { types: [type], ...(sessionId ? { sessionId } : {}) })).map(({ payload }) => payload)
@@ -181,5 +184,32 @@ test("folders where work runs move with the project, and text and other folders 
     expect(records).toHaveLength(1)
   } finally {
     await copy.close()
+  }
+})
+
+test("a received project whose folder is renamed before its first open keeps its chats", async () => {
+  const source = laneFixture()
+  const chat = await cutChat(source, "traveller")
+  const { projectRoot } = source.directories
+  const staged = await copyOf(source)
+  const received = `${staged.projectRoot}-received`
+  const renamed = `${staged.projectRoot}-renamed`
+  cleanup.push(() => { for (const folder of [received, renamed]) rmSync(folder, { recursive: true, force: true }) })
+  // The sender stages the copy with a private account folder, so the receiver first sees the project at its own path.
+  const accountHome = join(staged.projectRoot, "sender")
+  await settleClonedProjectState({ ...staged, accountHome, userDataRoot: join(accountHome, ".flywheel") }, (folder) => folder === projectRoot ? received : undefined)
+  renameSync(staged.projectRoot, received)
+  openProject(staged.userDataRoot, received)
+  renameSync(received, renamed)
+
+  const { dbFile, generation } = prepareWorkspaceState(testDirectories(renamed))
+
+  generation.release()
+  const store = createRuntimeEventStore(dbFile)
+  try {
+    const created = await readCapturedFacts(asAsyncEventReadSurface(store), { types: ["session.created"], sessionId: chat.sessionId })
+    expect(created.map(({ payload }) => payload)).toMatchObject([{ executionCwd: renamed }])
+  } finally {
+    await store.close()
   }
 })

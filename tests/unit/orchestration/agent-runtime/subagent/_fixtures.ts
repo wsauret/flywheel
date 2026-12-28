@@ -13,7 +13,7 @@ import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { fakeModelsClient } from "../../../../helpers/model-tier-fixtures.js";
 import { createChildSlotRegistry } from "../../../../../src/orchestration/agent-runtime/request/module-services/child-slot-registry.js";
 import { fixedAvailability, repoDefinitions } from "../../../../helpers/project-definitions.js";
-import { testDirectories } from "../../../../helpers/directories.js";
+import { testDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { capabilityAccessFor, type CapabilityAccess } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import type { CapabilityAdmission, CapabilityGrant, CapabilityRequest } from "../../../../../src/orchestration/config/policy/module-policy.js";
 import type { ModuleId } from "../../../../../src/orchestration/module-contract/module-catalog.js";
@@ -36,6 +36,7 @@ import type { CapabilityCheck } from "../../../../../src/infra/definitions/capab
 import { discardingSessionFactWriter } from "../../../../helpers/event-writer-doubles.js";
 import { uncommittedContext } from "../../chat/_chat-session-agent-runtime-fixtures.js";
 import { chatInputContent } from "../../../../../src/infra/substrate/events/chat-input.js";
+import type { ProjectFolders } from "../../../../../src/infra/platform/files/directory-authorities.js";
 
 interface UnknownRecord { [key: string]: unknown }
 let nextTestChildId = 0;
@@ -66,9 +67,8 @@ export function buildRegistry(): Map<string, AgentDefinition> {
 export const TEST_RATIONALE =
   "test fixture: dispatch rationale long enough to pass the 30-char minimum";
 
-export interface SubagentContext {
+export interface SubagentContext extends ProjectFolders {
   executionCwd: string;
-  projectRoot: string;
   artifactScopeId: string;
   conversationId?: string;
   signal?: AbortSignal;
@@ -122,7 +122,7 @@ export function grantOf(capabilities: readonly ModuleId[]): CapabilityGrant {
 export function makeContext(overrides?: Partial<SubagentContext>): SubagentContext {
   return {
     executionCwd: os.tmpdir(),
-    projectRoot: os.tmpdir(),
+    ...projectFolders(os.tmpdir()),
     artifactScopeId: "test-session",
     toolUseId: "test-tool-use",
     conversationId: "test-parent-conversation",

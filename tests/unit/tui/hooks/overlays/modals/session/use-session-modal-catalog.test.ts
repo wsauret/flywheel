@@ -1,12 +1,12 @@
 import { describe, expect, it, mock } from "bun:test"
 import { createRenderEffect, createRoot, createSignal } from "solid-js"
-import { createModal, pressCtrl, rowLabels, session } from "../../../_session-modal-fixtures.js"
+import { createModal, LIST_PROJECT, pressCtrl, rowLabels, rowOf, session } from "../../../_session-modal-fixtures.js"
 import type { UnreadChatsView } from "../../../../../../../src/protocol/session/unread-protocol-types.js"
 import type { StatusView } from "../../../../../../../src/protocol/session/status-protocol-types.js"
 import { statusView } from "../../../../../../helpers/runtime-views.js"
 
 describe("useSessionModal catalog lifecycle", () => {
-  it("keeps the selected session through prepend, a minute tick, and the presentation cap", () => {
+  it("keeps the selected session through prepend and a minute tick past row 200", () => {
     createRoot((dispose) => {
       try {
         const [now, setNow] = createSignal(Date.parse("2026-05-22T23:59:00.000Z"))
@@ -14,17 +14,17 @@ describe("useSessionModal catalog lifecycle", () => {
           id: `session-${index}`,
           lastUpdated: new Date(Date.parse("2026-05-22T23:58:00.000Z") - index * 60_000).toISOString(),
         })))
-        const { hook, modals, activateSession } = createModal({ get sessions() { return catalog() }, now })
+        const { hook, modals, openChat } = createModal({ get sessions() { return catalog() }, now })
         hook.openSessionsModal()
-        hook.selectModalItem(hook.sessionModalResult().rows.findIndex((row) => row.kind === "session" && row.session.id === "session-199"))
+        hook.selectModalItem(rowOf(hook, "session-199"))
         const revision = hook.modalNavigationRevision()
         setCatalog((rows) => [session({ id: "new", lastUpdated: "2026-05-22T23:59:00.000Z" }), ...rows])
         setNow((value) => value + 60_000)
         expect(hook.modalNavigationRevision()).toBe(revision)
-        expect(hook.sessionModalResult().rows.filter((row) => row.kind === "session")).toHaveLength(200)
-        expect(hook.sessionModalResult().rows[hook.modalCursor()]).toMatchObject({ session: { id: "session-199" } })
+        expect(hook.sessionModalResult().rows.filter((row) => row.kind === "session")).toHaveLength(201)
+        expect(hook.sessionModalResult().rows[hook.modalCursor()]).toMatchObject({ chat: { id: "session-199" } })
         modals.input({ name: "return" })
-        expect(activateSession).toHaveBeenCalledWith(expect.objectContaining({ id: "session-199" }))
+        expect(openChat).toHaveBeenCalledWith(LIST_PROJECT, "session-199", "session-199", undefined)
       } finally { dispose() }
     })
   })
@@ -44,21 +44,19 @@ describe("useSessionModal catalog lifecycle", () => {
       } finally { dispose() }
     })
   })
-  it("keeps every chat that waits on the person reachable past the 200-row cap", () => {
+  it("keeps every chat reachable in large Needs you and Recent groups", () => {
     createRoot((dispose) => {
       try {
         const rows = Array.from({ length: 450 }, (_, index) => session({ id: `session-${index}`, lastUpdated: new Date(Date.parse("2026-05-22T23:58:00.000Z") - index * 60_000).toISOString() }))
-        // The 210 oldest chats wait, more than the cap holds on its own, and
-        // the 240 others still exceed it.
         const waiting = rows.slice(240).map((row) => row.id)
         const { hook } = createModal({ sessions: rows, waitingSessions: waiting })
         hook.openSessionsModal()
         const result = hook.sessionModalResult()
         const shown = result.rows.flatMap((row) => row.kind === "session" ? [row] : [])
-        expect(shown.filter((row) => row.group === "Needs you").map((row) => row.session.id).sort()).toEqual([...waiting].sort())
-        expect(shown.filter((row) => row.group !== "Needs you")).toHaveLength(200)
+        expect(shown.filter((row) => row.group === "Needs you").map((row) => row.chat.id).sort()).toEqual([...waiting].sort())
+        expect(shown.filter((row) => row.group !== "Needs you")).toHaveLength(240)
         expect(result.rows[0]).toMatchObject({ kind: "header", label: "Needs you" })
-        expect(result.capped).toBe(true)
+        expect(result.capped).toBe(false)
       } finally { dispose() }
     })
   })
@@ -71,7 +69,7 @@ describe("useSessionModal catalog lifecycle", () => {
         const { hook, modals, appService } = createModal({ sessions: rows, waitingSessions: ["asks"], unreadChats: unread })
         hook.openSessionsModal()
         expect(rowLabels(hook).slice(0, 3)).toEqual(["Needs you", "asks", "done"])
-        const select = (id: string) => hook.selectModalItem(hook.sessionModalResult().rows.findIndex((row) => row.kind === "session" && row.session.id === id))
+        const select = (id: string) => hook.selectModalItem(rowOf(hook, id))
 
         // A question needs its answer, so it offers no mark.
         select("asks")
@@ -87,7 +85,7 @@ describe("useSessionModal catalog lifecycle", () => {
         const revision = hook.modalNavigationRevision()
         setUnread({ stopped: [], unread: [], turns: {} })
         expect(rowLabels(hook).slice(0, 2)).toEqual(["Needs you", "asks"])
-        expect(hook.sessionModalResult().rows[hook.modalCursor()]).toMatchObject({ session: { id: "other" } })
+        expect(hook.sessionModalResult().rows[hook.modalCursor()]).toMatchObject({ chat: { id: "other" } })
         expect(hook.modalNavigationRevision()).toBe(revision)
 
         select("done")
@@ -96,7 +94,7 @@ describe("useSessionModal catalog lifecycle", () => {
         expect(appService.dispatch).toHaveBeenCalledWith({ type: "chat.mark_unread", sessionId: "done" })
         setUnread({ stopped: [done], unread: [], turns: {} })
         expect(rowLabels(hook).slice(0, 3)).toEqual(["Needs you", "asks", "done"])
-        expect(hook.sessionModalResult().rows[hook.modalCursor()]).toMatchObject({ session: { id: "done" } })
+        expect(hook.sessionModalResult().rows[hook.modalCursor()]).toMatchObject({ chat: { id: "done" } })
         await Promise.resolve()
       } finally { dispose() }
     })
@@ -140,7 +138,6 @@ describe("useSessionModal catalog lifecycle", () => {
         expect(readCatalog).not.toHaveBeenCalled()
         hook.openSessionsModal()
         expect(rowLabels(hook)).toEqual(["Recent", "latest"])
-        expect(readCatalog).toHaveBeenCalledTimes(1)
         hook.handleSessionFilter("task")
         // The list orders by turns, not by the clock, so a minute tick reads nothing.
         const beforeTick = readCatalog.mock.calls.length
@@ -201,9 +198,9 @@ describe("useSessionModal catalog lifecycle", () => {
         const { hook } = createModal({ sessions, foregroundId: "session-249" })
         hook.openSessionsModal()
         expect(hook.sessionModalResult().totalMatches).toBe(250)
-        expect(hook.sessionModalResult().capped).toBe(true)
-        expect(hook.sessionModalResult().rows.filter((row) => row.kind === "session")).toHaveLength(200)
-        expect(hook.modalCursor()).toBe(1)
+        expect(hook.sessionModalResult().capped).toBe(false)
+        expect(hook.sessionModalResult().rows.filter((row) => row.kind === "session")).toHaveLength(250)
+        expect(hook.modalCursor()).toBe(250)
         hook.handleSessionFilter("Needle")
         expect(rowLabels(hook)).toEqual(["session-249"])
         expect(hook.modalCursor()).toBe(0)

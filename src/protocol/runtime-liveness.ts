@@ -441,8 +441,23 @@
  *  Successful `chat.resume` and `chat.mark_unread` results can carry
  *  `nothingToResume: true` and `notice`, respectively. Older clients miss
  *  these notices.
+ *  Version 131: a `feed` attach on the account socket streams every known
+ *  project and its listed sessions, and a `forget` attach removes one known
+ *  project. A title that is too long for one line of the feed comes in
+ *  `chat.title` lines ahead of its chat line, and an older client would show
+ *  only the end of that title. A `look` attach reads a project that is open
+ *  without using it. A `runtime` or `look` attach can name the project that
+ *  the client has open, and a refused one can name `project-moved`,
+ *  `project-replaced`, or `project-ended`. A `projects` attach streams every
+ *  project with its data, and a `project` attach carries one act on a project.
+ *  An older service refuses these attaches. The configuration view carries
+ *  `projectData`, `sessionListSide`, the side of the terminal's session list,
+ *  and `reduceMotion`, and a setting mutation can change each. An older client
+ *  rejects the view, and an older runtime rejects the mutations.
+ *  Version 132: the configuration view requires `sessionListPreview`.
+ *  An older service omits it and rejects the mutation that sets it.
  */
-export const RUNTIME_PROTOCOL_VERSION = 130
+export const RUNTIME_PROTOCOL_VERSION = 132
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

@@ -61,7 +61,7 @@ test("one worker snapshot lets Flywheel move a request to the next listed provid
       providers.selection.plan(MODEL, connection, eligibility),
       createModelsClient(modelsSnapshotFile(DIRECTORIES.userDataRoot)),
       connection,
-      { notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), projectRoot: DIRECTORIES.projectRoot, providers, eligibility, allowTrainingRoutes: false, requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }), availability: { forCandidates: () => fakeAvailability({}).availability } },
+      { notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), projectRoot: DIRECTORIES.projectRoot, stateDir: DIRECTORIES.stateDir, providers, eligibility, allowTrainingRoutes: false, requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }), availability: { forCandidates: () => fakeAvailability({}).availability } },
     );
     const events = await requestEvents(client, {
       messages: [{ kind: "user", content: "hi" }], tools: [], systemPrompt: stableSystemPrompt(""), providerSessionKey: "session", cacheRetention: "none",

@@ -6,7 +6,7 @@ import { createSkillManageTool } from "../../../../../src/orchestration/modules/
 import type { DispatchedToolContext } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { publishSkillRevision } from "../../../../../src/workflows/skills/skill-schema.js";
 import { loadSkillDefinitions, ownedSkillStoreDirs } from "../../../../../src/workflows/skills/skills.js";
-import { fileTemporaryDirectory } from "../../../../helpers/directories.js";
+import { fileTemporaryDirectory, projectFolders } from "../../../../helpers/directories.js";
 import { createRecordingFileMutationStore, makeContext } from "./_fixtures.js";
 
 // A runner whose tools execute outside the project it owns state for: the
@@ -17,14 +17,14 @@ const PROJECT = join(TMP, "project");
 const EXECUTION = join(TMP, "elsewhere");
 const HOME = join(TMP, "home");
 // The directory authorities of this test's project and account state (ARCH-DIRECTORIES-001).
-const DIRS = { projectRoot: PROJECT, accountHome: HOME, userDataRoot: join(HOME, ".flywheel") };
+const DIRS = { ...projectFolders(PROJECT), accountHome: HOME, userDataRoot: join(HOME, ".flywheel") };
 
 /** A recording runtime: a memory write reports success only once its audit fact
  *  is recorded, so the context carries an accepting writer. */
 function context(): DispatchedToolContext {
   return makeContext({
     executionCwd: EXECUTION,
-    projectRoot: PROJECT,
+    ...projectFolders(PROJECT),
     userDataRoot: DIRS.userDataRoot,
     sessionId: "conv-1",
     sessionEventWriter: createRecordingFileMutationStore().writer,

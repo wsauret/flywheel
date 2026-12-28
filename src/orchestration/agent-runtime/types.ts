@@ -1,4 +1,5 @@
 import type { LearningReviewRun } from "./request/module-services/review-types.js";
+import type { ProjectStateDir } from "../../infra/platform/files/project-state-directory.js";
 import type { AgentDefinition } from "../../infra/definitions/agent-definition.js";
 import type { AuthContext } from "../../infra/providers/auth/auth-context.js";
 import type { AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js";
@@ -360,6 +361,8 @@ interface AgentBaseOptions {
    *  the project still reads and writes exactly this project. Every caller
    *  states it, so nothing downstream derives a project root again. */
   projectRoot: string;
+  /** The directory that holds the state of this project. */
+  stateDir: ProjectStateDir;
   /** Startup-selected account data root (ARCH-DIRECTORIES-001): the account-global skill
    *  store, agent registry, and provider state this runner reads. */
   userDataRoot: string;

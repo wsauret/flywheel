@@ -1,10 +1,11 @@
 import type { CliRenderer } from "@opentui/core"
-import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, mapArray, onCleanup, untrack, type Accessor } from "solid-js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { redactSecrets } from "../../infra/redact-secrets.js"
-import { createDesktopPages } from "../../protocol/client/chat/desktop-pages.js"
+import { createDesktopPages, feedNotice, type DesktopNotice, type DesktopPageDecision } from "../../protocol/client/chat/desktop-pages.js"
+import type { FeedChatChange } from "../../protocol/client/session/account-feed-reader.js"
+import type { NeedingChat, NeedingChats } from "../../protocol/client/session/needing-chats.js"
 import type { StoppedChat } from "../../protocol/session/unread-protocol-types.js"
-import type { NeedsYou } from "../../protocol/client/session/needs-you.js"
 import { effectiveSessionShortTitle, type AttachedRuntimeClient, type SessionRow } from "../../protocol/runtime/app-service-types.js"
 import { registerPreExitCleanup } from "./exit.js"
 import { createTerminalWriter, type NativeOutput } from "./terminal-writer.js"
@@ -76,8 +77,32 @@ function advertisedStates(reply: string): ReadonlySet<string> {
   return states
 }
 
-function alertState(stop: StoppedChat | undefined) {
+function alertState(stop: Pick<StoppedChat, "ending"> | undefined) {
   return !stop ? "blocked" : stop.ending.kind === "completed" ? "done" : "error"
+}
+
+/** The chats that need the person, of the projects that this terminal reports for. */
+export interface ReportedNeeds {
+  readonly count: number
+  /** The first one in the order of Needs you. */
+  readonly first: NeedingChat | undefined
+}
+
+/** One project whose questions and stops page the person. */
+export interface PagedProject {
+  readonly id: string
+  /** The project's short name, which a page from behind starts with. */
+  readonly name: string
+  readonly inFront: Accessor<boolean>
+  readonly paging: Accessor<boolean>
+}
+
+/** A connected project that the account feed does not list, which pages from its own connection. */
+interface LivePagedProject extends PagedProject {
+  readonly listed: (sessionId: string) => boolean
+  readonly client: Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane">
+  /** The row the terminal holds for a session, which names a page without a read. */
+  readonly row: (sessionId: string) => Pick<SessionRow, "title"> | undefined
 }
 
 /** Query the host once per attach. Report one aggregate of supported alerts
@@ -88,13 +113,13 @@ export function createTerminalReports(deps: {
   readonly output: NativeOutput
   readonly renderer: Pick<CliRenderer, "isDestroyed" | "subscribeOsc">
   readonly desktopOnly: Accessor<boolean | undefined>
-  readonly listed: (sessionId: string) => boolean
-  readonly client: Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane">
-  /** The row the terminal holds for a session, which names a page or a
-   *  status without a read. */
-  readonly row: (sessionId: string) => Pick<SessionRow, "title" | "shortTitle"> | undefined
-  readonly paging: Accessor<boolean>
-  readonly needsYou: Accessor<NeedsYou>
+  readonly live: Accessor<readonly LivePagedProject[]>
+  readonly feed: {
+    readonly observe: (observer: (changes: readonly FeedChatChange[]) => void) => () => void
+    /** The project of a change, or nothing for one that another window pages for. */
+    readonly pagedProject: (id: string) => (PagedProject & { readonly needing: NeedingChats }) | undefined
+  }
+  readonly needsYou: (accepts?: (chat: NeedingChat) => boolean) => ReportedNeeds
   readonly tabs: Accessor<readonly { readonly title: string; readonly isBusy: boolean }[]>
 }): () => void {
   const writer = createTerminalWriter(deps.output, deps.renderer)
@@ -104,38 +129,71 @@ export function createTerminalReports(deps: {
   let closed = false
   let cancelProbe: (() => void) | undefined
 
-  createEffect(() => {
-    if (!deps.paging()) return
-    onCleanup(createDesktopPages({
-      client: deps.client,
-      heldRow: deps.row,
-      shouldPage: (id, stop) => {
-        // Question patches can precede the waiting set. The listing rule,
-        // not the title cache, distinguishes chats from hidden child agents.
-        const fallback = () => !closed && (!alertStates()?.has(alertState(stop)) || !deps.listed(id))
-        return states() ? fallback() : detection.promise.then(fallback)
-      },
-      show: (notice) => { if (!closed) writer.append(pageSequence(notice.title, notice.body)) },
-      // At most one record for each question or stop: about ten stops a day.
-      decided: ({ decision, sessionId, kind }) => { log.info(decision === "shown" ? "desktop page shown" : "desktop page suppressed", { sessionId, kind }) },
-    }))
+  const show = (project: PagedProject, notice: DesktopNotice): void => {
+    if (closed) return
+    writer.append(pageSequence(notice.title, untrack(project.inFront) ? notice.body : `${project.name}: ${notice.body}`))
+  }
+  // At most one record for each question or stop: about ten stops a day.
+  const record = ({ id }: PagedProject, { decision, sessionId, kind }: DesktopPageDecision): void => {
+    log.info(decision === "shown" ? "desktop page shown" : "desktop page suppressed", { sessionId, kind, projectId: id })
+  }
+  const pagers = mapArray(deps.live, (project) => {
+    createEffect(() => {
+      if (!project.paging()) return
+      onCleanup(createDesktopPages({
+        client: project.client,
+        heldRow: project.row,
+        shouldPage: (id, stop) => {
+          // Question patches can precede the waiting set. The title cache also holds hidden children.
+          const fallback = () => !closed && (!alertStates()?.has(alertState(stop)) || !project.listed(id))
+          return states() ? fallback() : detection.promise.then(fallback)
+        },
+        show: (notice) => { show(project, notice) },
+        decided: (decision) => { record(project, decision) },
+      }))
+    })
   })
+  createEffect(pagers)
+  function pageChange(change: FeedChatChange): void {
+    const page = feedNotice(change.before, change.chat)
+    const project = page && deps.feed.pagedProject(change.project)
+    if (!page || !project || !untrack(project.paging)) return
+    const deliver = () => {
+      if (closed) return
+      const { kind, notice } = page
+      const current = deps.feed.pagedProject(change.project)
+      const chat = current?.needing.get(notice.sessionId)
+      const pending = kind === "question"
+        ? chat?.question?.openedAt === change.chat.question?.openedAt
+        : chat?.stopped?.stopKey === change.chat.stopped?.stopKey
+      const covered = alertStates()?.has(alertState(kind === "question" ? undefined : change.chat.stopped))
+      const allowed = pending && !covered && current?.paging()
+      if (allowed) show(project, notice)
+      record(project, { decision: allowed ? "shown" : "suppressed", sessionId: notice.sessionId, kind })
+    }
+    if (untrack(states)) untrack(deliver)
+    else void detection.promise.then(deliver)
+  }
+  function pageChanges(changes: readonly FeedChatChange[]): void {
+    for (const change of changes) pageChange(change)
+  }
+  const stopObservingFeed = deps.feed.observe(pageChanges)
+  onCleanup(stopObservingFeed)
 
   // A string memo, so an equal report reruns nothing downstream.
   const status = createMemo(() => {
     const supported = states()
     if (!supported?.size) return undefined
-    const rows = alertStates() ? deps.needsYou().rows : []
-    const alerts = supported.has("blocked") && supported.has("done") && supported.has("error")
-      ? rows
-      : rows.filter((row) => supported.has(alertState(row.kind === "stopped" ? row.stopped : undefined)))
-    const first = alerts[0]
-    if (first !== undefined) {
-      const state = first.kind === "question" ? "blocked:kind=question" : alertState(first.stopped)
-      if (alerts.length > 1) return statusPairs(state, `${alerts.length} sessions need you`)
-      const row = deps.row(first.sessionId)
-      const name = chatName(row && effectiveSessionShortTitle(row.title, row.shortTitle))
-      return statusPairs(state, `${name} ${first.kind === "question" ? "asks a question" : state === "done" ? "finished" : "failed"}`)
+    const alerts = alertStates()
+    if (alerts && (alerts.has("blocked") || alerts.has("done") || alerts.has("error"))) {
+      const all = alerts.has("blocked") && alerts.has("done") && alerts.has("error")
+      const { count, first } = deps.needsYou(all ? undefined : (chat) => alerts.has(alertState(chat.question ? undefined : chat.stopped)))
+      if (first !== undefined) {
+        const state = first.question ? "blocked:kind=question" : alertState(first.stopped)
+        if (count > 1) return statusPairs(state, `${count} sessions need you`)
+        const name = chatName(effectiveSessionShortTitle(first.title, first.shortTitle))
+        return statusPairs(state, `${name} ${first.question ? "asks a question" : state === "done" ? "finished" : "failed"}`)
+      }
     }
     if (supported.has("working")) {
       const busy = deps.tabs().filter((tab) => tab.isBusy)

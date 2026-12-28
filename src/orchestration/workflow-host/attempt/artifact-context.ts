@@ -1,5 +1,5 @@
-import { join, relative } from "node:path";
-import { FLYWHEEL_DIR_NAME } from "../../../infra/platform/files/directory-authorities.js";
+import { relative } from "node:path";
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js";
 import { isSessionWorkFile } from "../../../protocol/client/session/session-work-files.js";
 import { Result, Schema } from "effect";
 import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js";
@@ -73,7 +73,7 @@ export interface ArtifactContextDeps {
   readonly executionCwd: string;
   /** Directory that owns the project's durable state. Edits to Flywheel's own
    *  files under it, such as session notes, are not shown. */
-  readonly projectRoot: string;
+  readonly stateDir: ProjectStateDir;
   readonly reader: AsyncEventStateReadSurface;
   readonly workflowId: string;
 }
@@ -227,7 +227,7 @@ async function writerEdits(
   const byPath = new Map<string, SourcedChange[]>();
   for (const source of sources) {
     for (const file of source.edits.files()) {
-      if (!isSessionWorkFile(file.path, canonicalMutationPath(join(deps.projectRoot, FLYWHEEL_DIR_NAME)))) continue;
+      if (!isSessionWorkFile(file.path, canonicalMutationPath(deps.stateDir))) continue;
       for (const change of file.changes) {
         if (!source.owns(change)) continue;
         const changes = byPath.get(file.path) ?? [];

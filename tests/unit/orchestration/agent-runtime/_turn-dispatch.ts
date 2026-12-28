@@ -7,7 +7,7 @@ import { fixedTurnOutputBound, type TurnOutputBound } from "../../../../src/orch
 import type { AgentLoopPersistence } from "../../../../src/orchestration/agent-runtime/agent-loop-types.js"
 import type { StreamEvent, ToolCall } from "../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { RuntimeTool, ToolContext } from "../../../../src/orchestration/agent-runtime/tools/types.js"
-import { temporaryDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories.js"
 
 /** The turn dispatcher of one test file, with its tool context. Call it at the top of the file: the project roots
  *  that its contexts use are the file's own temporary directories, which a replaced result writes its breadcrumb
@@ -23,7 +23,7 @@ export function turnDispatchHarnesses() {
     return {
       executionCwd: root,
       artifactScopeId: "test-session", retrievalSessionId: "test-session",
-      userDataRoot: `${root}/.test-account`, projectRoot: root,
+      userDataRoot: `${root}/.test-account`, ...projectFolders(root),
     }
   }
 

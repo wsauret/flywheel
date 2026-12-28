@@ -11,6 +11,7 @@ import { buildSubagentPaused, buildSubagentPrompted } from "../../../../../src/o
 import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { tryOpenConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { createConversationTreeWriter } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-writer.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 const createHarness = subagentChildHarnesses()
 
 describe("explicit child Resume", () => {
@@ -20,7 +21,7 @@ describe("explicit child Resume", () => {
     const root = await createRoot(harness.manager)
     const launch = await harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas() }).execute(
       { persona: "general", prompt: "Inspect the saved assignment.", rationale: TEST_RATIONALE },
-      makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) }),
+      makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) }),
     )
     const child: string = JSON.parse(launch.content).session_id
     const control = liveChildRun(harness.reader, child)!
@@ -67,7 +68,7 @@ describe("explicit child Resume", () => {
     })
     try {
       const root = await createRoot(harness.manager)
-      const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, toolUseId: "original-tool" })
+      const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId, toolUseId: "original-tool" })
       const tool = harness.tool(root.sessionId)
       await tool.execute({ persona: "delegator", description: "resume-child", rationale: TEST_RATIONALE, prompt: "continue this assignment" }, context)
       const child = (await childIds(harness.manager, root.sessionId))[0]!

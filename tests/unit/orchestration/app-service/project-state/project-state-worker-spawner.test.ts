@@ -5,6 +5,7 @@ import { decodeProjectStateRequest, encodeProjectStateClosed } from "../../../..
 import { WorkerGenerationBudgetExhausted, WorkerRoleAlreadyLive } from "../../../../../src/infra/process/workers/bounded-worker-spawner.js"
 import { startProjectStateStandby } from "../../../../../src/orchestration/app-service/project-state/project-state-standby.js"
 import { ServeStartupFailure, startRefusalOf } from "../../../../../src/protocol/runtime/serve-handshake.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 /** Installs a recording Worker constructor for one test; the caller restores
  *  it. Each Worker hands the port it would serve to `serve`, which closes it
@@ -34,7 +35,7 @@ function recordingWorkers(serve = (port: MessagePort) => { port.close() }) {
   return { workers, restore: () => Object.defineProperty(globalThis, "Worker", { configurable: true, value: original }) }
 }
 
-const PROJECT = { projectRoot: "project", userDataRoot: "user-data", accountHome: "account-home" }
+const PROJECT = { ...projectFolders("project"), userDataRoot: "user-data", accountHome: "account-home" }
 
 test("a project acquisition retains its generation budget and replacement waits for joined termination", async () => {
   const { workers, restore } = recordingWorkers()

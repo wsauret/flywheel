@@ -3,7 +3,7 @@ import { RGBA } from "@opentui/core"
 import { okhslToRgb, rgbToOkhsl, oklabToOkhslLightness, type RgbColor } from "./oklab.js"
 import { rgbToOklch, oklchToRgb } from "./oklch.js"
 import { contrastRatio, rgbContrastRatio as wcagContrast, correctContrast, TEXT_MINIMUM_CONTRAST } from "../../../protocol/settings/color-contrast.js"
-import { readableTheme } from "./readable-theme.js"
+import { drawerSurface, readableTheme } from "./readable-theme.js"
 import { resolveTheme } from "./resolve.js"
 import type { TuiTheme } from "./tui-theme.js"
 import { workflowNameColors } from "./name-colors.js"
@@ -30,7 +30,7 @@ const FAMILIES = {
   calamine: { hue: 202.43, saturation: { min: 0.1, max: 0.74 }, slot: 6 },
 } satisfies { [Name in FamilyName]: Family }
 
-type ThemeToken = Exclude<keyof TuiTheme, "thinkingOpacity" | "background" | "textBright" | "selectionBackground" | "selectionForeground" | "phaseName" | "agentName">
+type ThemeToken = Exclude<keyof TuiTheme, "thinkingOpacity" | "background" | "backgroundDrawer" | "backgroundDrawerSelected" | "textBright" | "selectionBackground" | "selectionForeground" | "phaseName" | "agentName">
 const TOKEN_FAMILIES = {
   backgroundRaised: "neutral",
   backgroundPanel: "neutral",
@@ -393,7 +393,10 @@ export function generateSystemTheme(input: SystemThemeInput): SystemThemeResult 
   const black = RGBA.fromInts(0, 0, 0)
   const white = RGBA.fromInts(255, 255, 255)
   const selectionForeground = contrastRatio(black, primary) >= TEXT_MINIMUM_CONTRAST ? black : white
+  const ground = RGBA.fromInts(background.r, background.g, background.b)
   return { mode: appearance, theme: readableTheme({
+      backgroundDrawer: drawerSurface(ground),
+      backgroundDrawerSelected: color("backgroundElement"),
       backgroundRaised: color("backgroundRaised"),
       backgroundPanel: color("backgroundPanel"),
       backgroundElement: color("backgroundElement"),
@@ -450,7 +453,7 @@ export function generateSystemTheme(input: SystemThemeInput): SystemThemeResult 
       chatCodeOperator: color("chatCodeOperator"),
       chatCodePunctuation: color("chatCodePunctuation"),
     primary,
-    background: RGBA.fromInts(background.r, background.g, background.b),
+    background: ground,
     textBright: lighter ? white : black,
     selectionBackground: primary,
     selectionForeground,

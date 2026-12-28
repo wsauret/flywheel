@@ -7,6 +7,7 @@ import { buildSessionMetadataAppend, createSessionMetadataStore } from "../../..
 import { createSessionAuthAdmission, ensureSessionAuthProfile, resolveSessionAuthProfile } from "../../../../src/orchestration/auth/session-auth-profile.js"
 import type { AuthProfileResolution } from "../../../../src/orchestration/auth/auth-profile-manager.js"
 import { cleanupTmpRoot, makeTmpDir, minimalSession } from "../session/_session-manager-fixtures.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const stores: LocalSqliteEventStore[] = []
 const T1 = "2026-03-20T10:00:00.000Z"
@@ -31,7 +32,7 @@ afterEach(() => {
 describe("session auth profile authority", () => {
   test("retires session profiles and writes supplied roles as settings before the next immutable capture", async () => {
     const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     stores.push(store)
     const metadata = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await metadata.create(minimalSession({ authProfileId: "default" }), "saved")
@@ -66,7 +67,7 @@ describe("session auth profile authority", () => {
   // agent, so the agent never holds a copy that can drift from its run.
   test("admits a workflow agent on its run's profile without writing a selection onto the agent", async () => {
     const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     stores.push(store)
     const metadata = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await metadata.create({
@@ -97,7 +98,7 @@ describe("session auth profile authority", () => {
 
   test("does not replace an explicit selection with a delayed retirement snapshot", async () => {
     const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     stores.push(store)
     const metadata = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await metadata.create(minimalSession({ authProfileId: "old" }), "saved")
@@ -128,7 +129,7 @@ describe("session auth profile authority", () => {
 
   test("materializes a successor retired again while its roles are prepared", async () => {
     const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     stores.push(store)
     const metadata = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await metadata.create(minimalSession({ authProfileId: "old" }), "saved")
@@ -160,7 +161,7 @@ describe("session auth profile authority", () => {
 
   test.each(["session.created", "session.auth.profile.selected"])("reads the mixed-case id that an earlier release recorded in %s without recording it again", async (recorded) => {
     const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     stores.push(store)
     const metadata = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     const fact = { aggregateId: "session:saved", timestamp: Date.parse(T1), actor: "flywheel", sessionId: "saved" } as const
@@ -180,7 +181,7 @@ describe("session auth profile authority", () => {
 
   test("captures a legacy session profile at its first admission and keeps it after the default changes", async () => {
     const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     stores.push(store)
     const metadata = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await metadata.create(minimalSession({ lastUpdated: T1 }), "legacy")
@@ -207,7 +208,7 @@ describe("session auth profile authority", () => {
 
   test("rejects profile and role selection when deletion wins the publication race", async () => {
     const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     stores.push(store)
     const seed = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await seed.create(minimalSession({ lastUpdated: T1 }), "doomed")
@@ -268,7 +269,7 @@ describe("session auth profile authority", () => {
 
   test("strictly quarantines malformed selected facts", async () => {
     const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     stores.push(store)
     store.append({
       aggregateId: "session:broken",
@@ -296,7 +297,7 @@ describe("session auth profile authority", () => {
 
   test("awaits batch projection application before reporting success", async () => {
     const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     stores.push(store)
     const metadata = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     const projection = createSessionMetadataProjection(asAsyncEventReadSurface(store))
@@ -312,7 +313,7 @@ describe("session auth profile authority", () => {
 
   test("concurrent legacy captures keep the first committed profile", async () => {
     const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     stores.push(store)
     const metadata = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await metadata.create(minimalSession({ lastUpdated: T1 }), "race")
@@ -326,7 +327,7 @@ describe("session auth profile authority", () => {
 
   test("creates one complete metadata batch when duplicate ids race", async () => {
     const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     stores.push(store)
     const first = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     const second = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
@@ -352,7 +353,7 @@ describe("session auth profile authority", () => {
 
   test("concurrent lifecycle transitions publish only one change", async () => {
     const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     stores.push(store)
     const metadata = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await metadata.create(minimalSession({ lastUpdated: T1, lifecycleState: "inactive" }), "race")
@@ -365,7 +366,7 @@ describe("session auth profile authority", () => {
 
   test("captures the auth sequence before a suspended read", async () => {
     const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     stores.push(store)
     const metadata = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await metadata.create(minimalSession({ lastUpdated: T1 }), "race")
@@ -396,7 +397,7 @@ describe("session auth profile authority", () => {
 
   test("arbitrates user titles and reads the scoped catalog without replaying the workspace", async () => {
     const root = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     stores.push(store)
     const metadata = createSessionMetadataStore({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await metadata.create(minimalSession({ lastUpdated: T1 }), "session")

@@ -10,13 +10,14 @@ import { formatStorageBytes } from "../../../../../src/protocol/store-reclaim.js
 import { createStorageService } from "../../../../../src/orchestration/modules/reclaim-storage/service.js"
 import { refusingEventWriter } from "../../../../helpers/event-writer-doubles.js"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
-import { canonicalTestDirectory, temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
+import { projectAt, canonicalTestDirectory, temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js"
 import { prepareWorkspaceState } from "../../../../../src/orchestration/workspace-state/workspace-state.js"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
 import { join } from "node:path"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import type { DebugLogRecordInput } from "../../../../../src/infra/diagnostics/debug-log.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
@@ -50,7 +51,7 @@ function reclaims() {
   // The hosts the run's reopens made, as an open makes its host while it opens.
   const reopenHosts: StorageReclaimHost[] = []
   const projects: Pick<AccountService<{ dispose(): Promise<void> }>, "closeFor" | "open"> = {
-    closeFor: async (root, _reason, _step, work) => { closes.push(root); return work() },
+    closeFor: async (root, _reason, _step, work) => { closes.push(root); return work(() => {}) },
     open: async () => {
       reopenHosts.push(open())
       if (reopenHosts.length === 2) secondReopen.resolve()
@@ -60,7 +61,7 @@ function reclaims() {
   }
   const created = createStorageReclaims({ projects: () => projects, maintenance: { reclaim: () => ended.promise } })
   /** The host one open of the project gets. */
-  const open = (): StorageReclaimHost => created.host("/work/alpha", testDirectories("/work/alpha"))
+  const open = (): StorageReclaimHost => created.host(projectAt("/work/alpha"), testDirectories("/work/alpha"))
   return { host: open(), open, reopenHosts, closes, ended, reopened, secondReopen: secondReopen.promise }
 }
 
@@ -185,7 +186,7 @@ describe("the storage module service", () => {
   test("the preview counts the superseded bytes the last idle plan reported, without planning them itself, and asks for one copy of the live data", () => {
     const projectRoot = canonicalTestDirectory(temporary("flywheel-storage-preview-"))
     prepareWorkspaceState(testDirectories(projectRoot)).generation.release()
-    const storage = createProjectStorage(resolveEventStoreDbFile(projectRoot), undefined)
+    const storage = createProjectStorage(resolveEventStoreDbFile(projectStateDir(projectRoot)), undefined)
     // The store holds superseded rows that only the reported plan counts.
     storage.report({ ...usage, supersededBytes: 3 * 1024 ** 3 })
 

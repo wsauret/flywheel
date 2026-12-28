@@ -18,6 +18,7 @@ import { openAIResponsesTarget } from "../../../../../src/orchestration/agent-ru
 import { anthropicHistoryTarget } from "../../../../../src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic-adapter-helpers"
 import type { ProviderRequestAuditEntry } from "../../../../../src/orchestration/session/runtime-facts/provider-request-audit-types"
 import { ENGINE_INSTRUCTIONS } from "../../../../helpers/hosted-engine-text.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 let tmpDir: string
 
@@ -36,7 +37,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     const sessionId = "recon-compact"
     const conversationId = "conv-recon-compact"
 
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     const dedup = {}
     const request = {
@@ -105,7 +106,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     const sessionId = "recon-masked"
     const conversationId = "conv-recon-masked"
 
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await tree.appendMessage({ kind: "user", content: "inspect the repo" })
     const edit = { type: "tool_use", id: "tu-1", name: "edit" } as const
@@ -224,7 +225,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
   test("replays recorded cross-model tool-history lowering", async () => {
     const sessionId = "recon-tool-history"
     const conversationId = "conv-recon-tool-history"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await tree.appendMessage({
       kind: "assistant",
@@ -265,7 +266,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
   test("replays recorded provider-history lowering after a model switch", async () => {
     const sessionId = "recon-history-lowering"
     const conversationId = "conv-recon-history-lowering"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await tree.appendMessage({ kind: "user", content: "Fix it." })
     await tree.appendMessage({ kind: "user", origin: "system", framing: "agent-host", content: ENGINE_INSTRUCTIONS })
@@ -311,7 +312,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     const conversationId = "conv-recon-repair"
     const withholdNote = "The provider refused the image of read shot.png, so it is withheld."
     const removeNote = "The provider refused the call bad-call and its result, so both are removed."
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await tree.appendMessage({ kind: "user", content: "look" })
     await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "shot", name: "read", input: { path: "shot.png" } }] })
@@ -358,7 +359,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     const sessionId = "recon-tamper"
     const conversationId = "conv-recon-tamper"
 
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await tree.appendMessage({ kind: "user", content: "hello" })
     const leafEntryId = await tree.getLeafId()
@@ -392,7 +393,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     const sessionId = "recon-subagent"
     const conversationId = "conv-recon-subagent"
 
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     await appendProviderRequestFacts(store, sessionId, {
       identity: { providerSessionKey: conversationId, conversationId }, turn: 1, promptKind: "subagent",
       systemPrompt: "assembled subagent system prompt",
@@ -423,7 +424,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
   test("rejects doctored v3 subagent bodies before no-tree-pointer reconstruction", async () => {
     const sessionId = "recon-subagent-doctored"
     const conversationId = "conv-recon-subagent-doctored"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     await appendProviderRequestFacts(store, sessionId, {
       identity: { providerSessionKey: conversationId, conversationId }, turn: 1, promptKind: "subagent",
       systemPrompt: "authentic system prompt",
@@ -450,7 +451,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     const sessionId = "recon-lost-body"
     const conversationId = "conv-recon-lost-body"
 
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await tree.appendMessage({ kind: "user", content: "hello" })
     const leafEntryId = await tree.getLeafId()
@@ -489,7 +490,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
       identity: { providerSessionKey: "provider-no-prompt", conversationId: "conv-no-prompt" },
       turn: 1,
     }
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     try {
       await expect(
         reconstructProviderRequestPrompt({ entry, store, sessionEvents: [] }),
@@ -503,7 +504,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     const sessionId = "recon-v1"
     const conversationId = "conv-recon-v1"
 
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     await tree.appendMessage({ kind: "user", content: "legacy question" })
     const leafEntryId = await tree.getLeafId()

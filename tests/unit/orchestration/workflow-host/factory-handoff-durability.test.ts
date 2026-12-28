@@ -7,6 +7,7 @@ import { LOCAL_ENVIRONMENT } from "../../../../src/orchestration/agent-runtime/t
 import { fixture } from "../session/_session-change-fixtures.js"
 import { acceptAgentOutput } from "../../../../src/workflows/output-contract/accept.js"
 import { compileOutput } from "../../../../src/workflows/output-contract/compile.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const research = compileOutput({ fields: { file_path: { type: "path", description: "The research document." } } })
 
@@ -33,7 +34,7 @@ describe("workflow host handoff authority", () => {
       const artifactContext = await buildArtifactContext([{ agentName: "Research", conversationIds: [], handoffs: [{
         summary: "done",
         files_modified: ["src/marker.ts"],
-      }] }], { executionCwd, projectRoot, reader: fixture([]).projectionReader, workflowId: "s" }, new AbortController().signal)
+      }] }], { executionCwd, stateDir: projectStateDir(projectRoot), reader: fixture([]).projectionReader, workflowId: "s" }, new AbortController().signal)
       expect(artifactContext.currentFiles).toContain("WORKER")
       expect(artifactContext.currentFiles).not.toContain("PARENT")
     } finally {

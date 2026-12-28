@@ -11,6 +11,7 @@ import { useWin32ContainedDirectories } from "../../../helpers/win32-contained-d
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../src/protocol/runtime-liveness.js"
 import { installedBuildId } from "../../../../src/orchestration/app-service/runtime-executable.js"
 import type { RunningBuild } from "../../../../src/infra/update/distribution/running-build.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 describe("account runtime attach at a protocol boundary", () => {
   const NEXT = RUNTIME_PROTOCOL_VERSION + 1
@@ -18,7 +19,7 @@ describe("account runtime attach at a protocol boundary", () => {
 
   function boundaryAttach(root: string, seams: Parameters<typeof createAccountRuntimeAttach>[1], followed: TerminalSuccessor[]) {
     return createAccountRuntimeAttach({
-      projectRoot: root,
+      ...projectFolders(root),
       executionCwd: root,
       accountHome: root,
       userDataRoot: join(root, ".flywheel"),

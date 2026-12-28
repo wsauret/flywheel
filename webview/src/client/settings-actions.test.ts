@@ -5,6 +5,7 @@ import type { ModelAssignmentRow } from "../../../src/protocol/auth/model-assign
 import type { FrontendMutation, MutationResult } from "../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { RuntimeConfigMutationResult } from "../../../src/protocol/settings/runtime-config-protocol-types.js"
+import { PROJECT_DATA_COPY } from "../../../src/protocol/client/projects/project-data-copy.js"
 import type { HostCapabilities } from "../host.js"
 import { actionKey } from "./action-key.js"
 import { createClientActions } from "./actions.js"
@@ -60,6 +61,7 @@ const nordSettings: PanelSettings = {
   compactionThreshold: 50_000,
   idleCompaction: true, shellWriteGuard: true,
   autoDeleteSessionDays: 0,
+  projectData: "project-folder",
   webSearchProvider: "chatgpt",
   header: ["context", "from-a-newer-build", "time"],
   headerTabs: 1,
@@ -68,7 +70,7 @@ const nordSettings: PanelSettings = {
   showBuild: false,
   writeSyntaxTheme: "nord",
   diffColors: "theme",
-  compatibleRendering: "auto",
+  compatibleRendering: "auto", sessionListPreview: 5, sessionListSide: "right", reduceMotion: false,
   fontTipDismissed: false,
   profileId: "default",
   providerSettings: [],
@@ -235,10 +237,24 @@ test("automatic deletion writes whole days with the published value as its expec
   assert.equal(fixture.mutations.length, 1)
 })
 
+test("a choice of the place of project data states the published value and says what follows, but keeps a refusal", async () => {
+  const fixture = settingsActionsFixture({ kind: "committed", revision: 2 }, { ...nordSettings, projectData: "flywheel-folder" })
+  const said = { kind: "notice", severity: "info", message: PROJECT_DATA_COPY.chosen["flywheel-folder"] }
+  assert.deepEqual(await fixture.actions.applySetting({ kind: "set-project-data", place: "flywheel-folder" }), said)
+  assert.deepEqual(fixture.reports, [{ severity: "info", message: said.message }])
+  assert.deepEqual(fixture.mutations, [{ type: "config.mutate", setting: { id: "projectData", expected: { kind: "value", value: "project-folder" }, desired: "flywheel-folder" } }])
+  assert.deepEqual(await fixture.actions.applySetting({ kind: "set-project-data", place: "flywheel-folder" }), { kind: "applied" })
+  assert.equal(fixture.mutations.length, 1)
+  const refused = settingsActionsFixture({ kind: "stale", message: "The configuration changed before this update. Try again." })
+  assert.deepEqual(await refused.actions.applySetting({ kind: "set-project-data", place: "flywheel-folder" }),
+    { kind: "notice", severity: "warning", message: "The setting did not change. The configuration changed before this update. Try again." })
+})
+
 /** The workspace switches that the browser writes directly, each through its own action and setting. */
 const WORKSPACE_SWITCHES = [
   { name: "Idle compaction", kind: "set-idle-compaction", id: "idleCompaction" },
   { name: "Show build", kind: "set-show-build", id: "showBuild" },
+  { name: "Reduce motion", kind: "set-reduce-motion", id: "reduceMotion" },
   { name: "Restrict Bash writes", kind: "set-shell-write-guard", id: "shellWriteGuard" },
 ] as const
 
@@ -270,6 +286,15 @@ for (const { name, kind, id } of WORKSPACE_SWITCHES) describe(`${name} settings 
     }])
     assert.equal(fixture.settings()[id], true)
   })
+})
+
+test("writes the terminal preview size as an account setting", async () => {
+  const fixture = settingsActionsFixture({ kind: "committed", revision: 2 }, { ...nordSettings, sessionListPreview: 10 })
+  assert.deepEqual(await fixture.actions.applySetting({ kind: "set-session-list-preview", count: 10 }), { kind: "applied" })
+  assert.deepEqual(fixture.mutations, [{
+    type: "config.mutate",
+    setting: { id: "sessionListPreview", expected: { kind: "value", value: 5 }, desired: 10 },
+  }])
 })
 
 describe("Write syntax settings actions", () => {

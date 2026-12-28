@@ -15,6 +15,7 @@ import { temporaryDirectories } from "../../../../helpers/directories.ts"
 import { createExperimentChatObserver } from "../../../../../src/orchestration/modules/experiments/chat-observer.ts"
 import type { ExperimentSnapshot } from "../../../../../src/orchestration/modules/experiments/state/projection.js"
 import type { ExperimentFact } from "../../../../../src/orchestration/modules/experiments/state/facts.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 function snapshot(overrides: Partial<ExperimentSnapshot> = {}): ExperimentSnapshot {
   return {
@@ -199,7 +200,7 @@ describe("experiment chat observer seam", () => {
 
   it("A compaction of a waiting chat opens its fresh context with the run record and leaves the chat waiting", async () => {
     const projectRoot = temporary("experiment-reset-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const sessionId = "experiment-reset"
     const facts: ExperimentFact[] = [
       { type: "experiment.mode.changed", version: 1, actor: "flywheel", payload: { active: true, workDir: "/repo" } },

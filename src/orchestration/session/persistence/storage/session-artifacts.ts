@@ -1,13 +1,13 @@
 /** Session-scoped filesystem artifacts: the session tree
- *  (`.flywheel/sessions/<id>`) and the tool-output breadcrumb tree
- *  (`.flywheel/agent-outputs/<id>`). This module is the only writer, sweeper,
+ *  (`sessions/<id>`) and the tool-output breadcrumb tree
+ *  (`agent-outputs/<id>`) of a data folder. This module is the only writer, sweeper,
  *  lister, and deleter of both.
  *
  *  Every operation walks each level relative to its parent's descriptor and
- *  follows no link, including the project root the walk starts at, so a project
- *  root, `sessions`, `agent-outputs`, id, or in-tree component another writer
- *  replaced is refused where it stands instead of redirecting the operation out
- *  of the project.
+ *  follows no link, including the folder that holds the data folder, where the
+ *  walk starts, so a data folder, `sessions`, `agent-outputs`, id, or in-tree
+ *  component another writer replaced is refused where it stands instead of
+ *  redirecting the operation out of the data folder.
  *
  *  A runner names its breadcrumb tree by the conversation it serves, which is
  *  the session id only for a runner the session owns; a subagent or a replaced
@@ -24,15 +24,15 @@ import { lstat, readdir, readFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { decodeGitDirectory } from "../../../../infra/platform/git-metadata.js"
 import type { ContainedDirectory } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
-import { openExistingContainedDirectory } from "../../../../infra/platform/files/descriptor-directory.js"
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { runInTaskSlices, type TaskSliceScheduling } from "../../../../infra/process/task-scheduling.js"
 import { isAbortError } from "../../../../infra/timing/abort.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
-import { AGENT_OUTPUTS_DIR, PRIVATE_COPY_RECORD, requireSessionIdComponent, SCRATCH_MUTATION_GIT_DIR, SCRATCH_MUTATIONS_DIR, savedWorkRelativeDir, SESSIONS_DIR, sessionRelativeDir, workflowRelativeDir } from "../../../../infra/platform/files/paths.js"
-import { directoryComponents, removeTreeUnder, writeFileUnder } from "../../../../infra/platform/files/write-file-under.js"
+import { AGENT_OUTPUTS_DIR, PRIVATE_COPY_RECORD, requireSessionIdComponent, SCRATCH_MUTATION_GIT_DIR, SCRATCH_MUTATIONS_DIR, savedWorkRelativeDir, SESSIONS_DIR, sessionRelativeDir, sessionScratchRelativeDir, WORKFLOWS_DIR } from "../../../../infra/platform/files/paths.js"
+import { openExistingStateDirectory, stateDirLocation, type ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
+import { removeTreeUnder, writeFileUnder } from "../../../../infra/platform/files/write-file-under.js"
 
 const log = Log.create({ service: "session-artifacts" })
 
@@ -45,7 +45,7 @@ const BREADCRUMB_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
  *  walk per window, never one per runner completion. */
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000
 
-/** How every operation below opens the project root: Flywheel owns that
+/** How every operation below opens the folder that holds the data folder: Flywheel owns that
  *  component of the path, so a link put in its place is refused rather than
  *  followed into another tree. */
 const OWNED_ROOT = { noFollowBase: true } as const
@@ -54,8 +54,12 @@ function breadcrumbRelativeDir(artifactScopeId: string): string {
   return `${AGENT_OUTPUTS_DIR}/${requireSessionIdComponent(artifactScopeId)}`
 }
 
+function workflowRelativeDir(workflowId: string): string {
+  return `${WORKFLOWS_DIR}/${requireSessionIdComponent(workflowId)}`
+}
+
 export interface ArtifactBreadcrumbWrite {
-  readonly projectRoot: string
+  readonly stateDir: ProjectStateDir
   /** Identity of the runner's breadcrumb tree; exactly one path component. */
   readonly artifactScopeId: string
   /** Breadcrumb filename prefix, so one tree's files stay attributable. */
@@ -67,16 +71,17 @@ export interface ArtifactBreadcrumbWrite {
 
 /** Write one breadcrumb into its artifact scope and return its absolute path.
  * The file is owner-only, as is every directory this creates. A write that was
- * not published throws its error. An id that is not one path component, and a replaced component anywhere below the project root,
+ * not published throws its error. An id that is not one path component, and a replaced component anywhere on the path from the data folder,
  * both throw: those are defects of the caller or attacks on the tree, never
  * conditions to degrade past. */
 export function writeArtifactBreadcrumb(write: ArtifactBreadcrumbWrite): string {
   const safeTool = write.toolName.replace(/[^a-zA-Z0-9_-]/g, "_")
   const name = `${safeTool}_${breadcrumbStamp(Date.now())}_${randomUUID().slice(0, 6)}.${write.extension ?? "txt"}`
   const relativePath = `${breadcrumbRelativeDir(write.artifactScopeId)}/${name}`
-  const failure = writeFileUnder(write.projectRoot, relativePath, write.content, { ...OWNED_ROOT, privateDirectories: true })
+  const location = stateDirLocation(write.stateDir, relativePath)
+  const failure = writeFileUnder(location.baseDir, location.relativePath, write.content, { ...OWNED_ROOT, privateDirectories: true })
   if (failure) throw failure
-  return join(write.projectRoot, relativePath)
+  return join(write.stateDir, relativePath)
 }
 
 /** One session id that still owns filesystem artifacts, and which trees it owns.
@@ -89,9 +94,9 @@ interface SessionArtifactTrees {
 }
 
 /** Every session id with a session tree, a breadcrumb tree, or both, sorted. */
-function sessionArtifactInventory(projectRoot: string): readonly SessionArtifactTrees[] {
-  const sessions = childNames(projectRoot, SESSIONS_DIR)
-  const breadcrumbs = childNames(projectRoot, AGENT_OUTPUTS_DIR)
+function sessionArtifactInventory(stateDir: ProjectStateDir): readonly SessionArtifactTrees[] {
+  const sessions = childNames(stateDir, SESSIONS_DIR)
+  const breadcrumbs = childNames(stateDir, AGENT_OUTPUTS_DIR)
   return [...new Set([...sessions, ...breadcrumbs])].sort().map((sessionId) => ({
     sessionId,
     hasSessionDir: sessions.has(sessionId),
@@ -129,27 +134,27 @@ interface BreadcrumbSweepOptions {
  *  (ARCH-RUNTIME-087). An aborted `signal` ends the pass before its next tree,
  *  and the next pass sweeps the rest. It writes one `session.breadcrumbs.swept`
  *  record with what it returns, whose duration includes those turns. */
-export async function sweepBreadcrumbs(projectRoot: string, now: number, { signal, scheduling }: BreadcrumbSweepOptions = {}): Promise<BreadcrumbSweep> {
+export async function sweepBreadcrumbs(stateDir: ProjectStateDir, now: number, { signal, scheduling }: BreadcrumbSweepOptions = {}): Promise<BreadcrumbSweep> {
   const started = performance.now()
-  const counts = await runInTaskSlices("breadcrumb-sweep", sweepBreadcrumbTrees(projectRoot, now - BREADCRUMB_RETENTION_MS, signal), scheduling)
+  const counts = await runInTaskSlices("breadcrumb-sweep", sweepBreadcrumbTrees(stateDir, now - BREADCRUMB_RETENTION_MS, signal), scheduling)
   const swept = { ...counts, durationMs: Math.round(performance.now() - started) }
   DebugLog.record({ type: "session.breadcrumbs.swept", payload: swept })
   return swept
 }
 
-function* sweepBreadcrumbTrees(projectRoot: string, cutoff: number, signal?: AbortSignal): Generator<void, Omit<BreadcrumbSweep, "durationMs">> {
+function* sweepBreadcrumbTrees(stateDir: ProjectStateDir, cutoff: number, signal?: AbortSignal): Generator<void, Omit<BreadcrumbSweep, "durationMs">> {
   const counts = { trees: 0, removedTrees: 0, removedFiles: 0, keptEntries: 0, failures: 0 }
-  for (const entry of sessionArtifactInventory(projectRoot)) {
+  for (const entry of sessionArtifactInventory(stateDir)) {
     if (!entry.hasBreadcrumbDir) continue
     yield
     if (signal?.aborted) break
     counts.trees += 1
     try {
-      const tree = sweepBreadcrumbTree(projectRoot, entry.sessionId, cutoff)
+      const tree = sweepBreadcrumbTree(stateDir, entry.sessionId, cutoff)
       counts.removedFiles += tree.removed
       counts.keptEntries += tree.kept
       counts.failures += tree.failures
-      if (tree.kept === 0 && removeEmptiedBreadcrumbTree(projectRoot, entry.sessionId)) counts.removedTrees += 1
+      if (tree.kept === 0 && removeEmptiedBreadcrumbTree(stateDir, entry.sessionId)) counts.removedTrees += 1
     } catch (err) {
       counts.failures += 1
       log.warn("breadcrumb tree sweep failed", { sessionId: entry.sessionId, error: errorMessage(err) })
@@ -161,8 +166,8 @@ function* sweepBreadcrumbTrees(projectRoot: string, cutoff: number, signal?: Abo
  *  into again where it stands: this is a single directory removal against the
  *  held parent, never a recursive deletion of whatever the tree holds now.
  *  Returns whether it removed the tree. */
-function removeEmptiedBreadcrumbTree(projectRoot: string, sessionId: string): boolean {
-  const outputs = openExistingContainedDirectory(projectRoot, directoryComponents(AGENT_OUTPUTS_DIR), OWNED_ROOT)
+function removeEmptiedBreadcrumbTree(stateDir: ProjectStateDir, sessionId: string): boolean {
+  const outputs = openExistingStateDirectory(stateDir, AGENT_OUTPUTS_DIR, OWNED_ROOT)
   if (!outputs) return false
   try {
     return outputs.removeEmptyChild(requireSessionIdComponent(sessionId))
@@ -173,8 +178,8 @@ function removeEmptiedBreadcrumbTree(projectRoot: string, sessionId: string): bo
 
 /** Remove the aged breadcrumbs of one tree and report how many it removed, how
  *  many entries remain, and how many of those it could not sweep. */
-function sweepBreadcrumbTree(projectRoot: string, sessionId: string, cutoff: number) {
-  const directory = openExistingContainedDirectory(projectRoot, directoryComponents(breadcrumbRelativeDir(sessionId)), OWNED_ROOT)
+function sweepBreadcrumbTree(stateDir: ProjectStateDir, sessionId: string, cutoff: number) {
+  const directory = openExistingStateDirectory(stateDir, breadcrumbRelativeDir(sessionId), OWNED_ROOT)
   if (!directory) return { removed: 0, kept: 0, failures: 0 }
   let removed = 0
   let kept = 0
@@ -228,8 +233,8 @@ export interface BreadcrumbMaintenance {
  *  its host fails is recorded and waits for the next window, and a pass that the
  *  host's shutdown withdrew is not a failure. */
 export function createBreadcrumbMaintenance(
-  projectRoot: string,
-  sweep: (projectRoot: string) => Promise<void> = async (root) => { await sweepBreadcrumbs(root, Date.now()) },
+  stateDir: ProjectStateDir,
+  sweep: (stateDir: ProjectStateDir) => Promise<void> = async (root) => { await sweepBreadcrumbs(root, Date.now()) },
 ): BreadcrumbMaintenance {
   const pass: ProjectSweep = { running: false, lastPassAt: 0 }
   let stopped = false
@@ -240,7 +245,7 @@ export function createBreadcrumbMaintenance(
       pass.running = true
       pass.lastPassAt = now
       void Promise.resolve()
-        .then(() => sweep(projectRoot))
+        .then(() => sweep(stateDir))
         .catch((err: unknown) => {
           if (!isAbortError(err)) log.warn("breadcrumb sweep failed", { error: errorMessage(err) })
         })
@@ -317,7 +322,7 @@ export interface ScratchSweep {
  *  A linked worktree inside a removed entry is removed through Git first, so
  *  its repository does not keep the registration. Failures are per entry: one
  *  that cannot be measured or removed is logged and kept. */
-export async function sweepIdleScratch(input: { readonly projectRoot: string; readonly now: number; readonly signal: AbortSignal; readonly runGit: OwnedCommandRunner; readonly mutationGit: MutationGitRetention }): Promise<ScratchSweep> {
+export async function sweepIdleScratch(input: { readonly stateDir: ProjectStateDir; readonly now: number; readonly signal: AbortSignal; readonly runGit: OwnedCommandRunner; readonly mutationGit: MutationGitRetention }): Promise<ScratchSweep> {
   let removedEntries = 0
   let removedBytes = 0
   let mutationGitRemovals = 0
@@ -359,7 +364,7 @@ export async function sweepIdleScratch(input: { readonly projectRoot: string; re
     }
   }
   const sweepSession = async (sessionId: string): Promise<void> => {
-    const scratch = openExistingContainedDirectory(input.projectRoot, directoryComponents(`${sessionRelativeDir(sessionId)}/scratch`), OWNED_ROOT)
+    const scratch = openExistingStateDirectory(input.stateDir, sessionScratchRelativeDir(sessionId), OWNED_ROOT)
     if (!scratch) return
     try {
       for (const name of scratch.entryNames()) {
@@ -383,7 +388,7 @@ export async function sweepIdleScratch(input: { readonly projectRoot: string; re
       scratch.close()
     }
   }
-  for (const { sessionId, hasSessionDir } of sessionArtifactInventory(input.projectRoot)) {
+  for (const { sessionId, hasSessionDir } of sessionArtifactInventory(input.stateDir)) {
     if (!hasSessionDir) continue
     try {
       await sweepSession(sessionId)
@@ -469,22 +474,27 @@ async function removeLinkedWorktree(worktree: LinkedWorktree, runGit: OwnedComma
  *  breadcrumb directory, and the files of its saved work. Absence of each is success. Callers delete only after
  *  the session's runner is disposed, so nothing is writing into a tree while it
  *  is walked. */
-export function deleteSessionArtifacts(sessionId: string, projectRoot: string): void {
-  removeTreeUnder(projectRoot, sessionRelativeDir(sessionId), OWNED_ROOT)
-  removeTreeUnder(projectRoot, breadcrumbRelativeDir(sessionId), OWNED_ROOT)
-  removeTreeUnder(projectRoot, savedWorkRelativeDir(sessionId), OWNED_ROOT)
+export function deleteSessionArtifacts(sessionId: string, stateDir: ProjectStateDir): void {
+  removeOwnedTree(stateDir, sessionRelativeDir(sessionId))
+  removeOwnedTree(stateDir, breadcrumbRelativeDir(sessionId))
+  removeOwnedTree(stateDir, savedWorkRelativeDir(sessionId))
 }
 
 /** Removes only aggregate-owned resources. Member resources have their own session deletion. */
-export function deleteWorkflowArtifacts(workflowId: string, projectRoot: string): void {
-  removeTreeUnder(projectRoot, workflowRelativeDir(workflowId), OWNED_ROOT)
+export function deleteWorkflowArtifacts(workflowId: string, stateDir: ProjectStateDir): void {
+  removeOwnedTree(stateDir, workflowRelativeDir(workflowId))
   // Imported conversation resources stay here until the whole workflow settles.
-  removeTreeUnder(projectRoot, sessionRelativeDir(workflowId), OWNED_ROOT)
+  removeOwnedTree(stateDir, sessionRelativeDir(workflowId))
+}
+
+function removeOwnedTree(stateDir: ProjectStateDir, relativeDir: string): void {
+  const { baseDir, relativePath } = stateDirLocation(stateDir, relativeDir)
+  removeTreeUnder(baseDir, relativePath, OWNED_ROOT)
 }
 
 /** The entry names one contained directory holds, or none when it is absent. */
-function childNames(baseDir: string, relativeDir: string): ReadonlySet<string> {
-  const directory = openExistingContainedDirectory(baseDir, directoryComponents(relativeDir), OWNED_ROOT)
+function childNames(stateDir: ProjectStateDir, relativeDir: string): ReadonlySet<string> {
+  const directory = openExistingStateDirectory(stateDir, relativeDir, OWNED_ROOT)
   if (!directory) return new Set()
   try {
     // Directories only: a session id names a tree, and a stray regular file in

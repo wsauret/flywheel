@@ -1,6 +1,7 @@
 /** The machine of one agent, from its request to its end (ARCH-RUNTIME-099 to 101): it starts one, replaces it after a
  *  loss, lets it rest while the agent waits for a Resume, and keeps what did not land. */
 
+import { isDeepStrictEqual } from "node:util"
 import { createOrderedLane } from "../../../../../infra/async/ordered-lane.js"
 import { DebugLog } from "../../../../../infra/diagnostics/debug-log.js"
 import type { MachineMemory } from "../../../../../protocol/modules/cloud-agents.js"
@@ -18,12 +19,12 @@ import type { Machine } from "../../connection/machine.js"
 import type { AgentWork } from "../../landing/work-landings.js"
 import { LONGEST_LIFE_MS } from "../machine-limits.js"
 import { createMachineWork, firstWorkState, landHeld, nextAttempt, type HeldCapture, type Landed, type MachineWorkCopy } from "../files/machine-work.js"
-import { afterLoss, notePlacement, resumePoint, type AgentState } from "./agent-state.js"
+import { afterLoss, notePlacement, resumePoint, type AgentState, type MachineFolders } from "./agent-state.js"
+import { formerCommandsText, formerFilesText, projectAt, stayingFor } from "./former-machine.js"
 import { changeText, memoryText, setupFailureText, type ChangeCause } from "./loss-text.js"
 import type { MachineHold } from "./machine-holds.js"
-import { createMachineLauncher, type MachineEvents, type MachineProject } from "./machine-launch.js"
+import { createMachineLauncher, prepareAgentSource, type MachineEvents, type MachineProject } from "./machine-launch.js"
 import { refusesIdentity } from "./request-machine.js"
-import { createStartSource, type StartSource } from "./start-groups.js"
 
 const log = Log.create({ service: "cloud-agents" })
 
@@ -36,7 +37,7 @@ const FORCED_RENEW_MS = LONGEST_LIFE_MS - 5 * 60_000
 /** The wait before AWS is asked again for a machine, after a question that failed. */
 const ASK_AGAIN_MS = 5_000
 
-/** The machine under a call changed. The message tells the agent what became of its files. */
+/** The machine under a call changed, or must change first. The message tells the agent what became of its files. */
 export class MachineChanged extends Error {}
 
 /** A machine that has the agent's files. */
@@ -44,6 +45,8 @@ interface Placed {
   readonly machine: Machine
   readonly hold: MachineHold
   readonly work: MachineWorkCopy
+  /** When this runtime found the machine, for one with the former paths of the project (`former-machine.ts`). */
+  readonly formerSince?: number
 }
 
 /** Where the agent's files are. `unseen`: an earlier runtime left a state, and nobody looked for its machine yet.
@@ -86,7 +89,8 @@ export interface AgentMachine {
   /** Asks the machine about its files, once it has them. The machine does not rest before the answer. */
   inspect<T>(question: (machine: Machine) => Promise<T>): Promise<T>
   /** Runs one tool call of a session on the machine, and waits until there is one.
-   *  @throws {MachineChanged} For a call that a loss cut. */
+   *  @throws {MachineChanged} For a call that a loss cut, and for one that cannot run yet after the project moved: commands
+   *  still run on the machine with the former paths, or its files did not get here. */
   call<T>(sessionId: string, registry: BackgroundWorkRegistry, call: AgentMachineCall, act: (session: MachineSession) => Promise<T>): Promise<T>
   /** What a session did not learn yet of a change of the machine. Each text is told once. */
   news(sessionId: string): string | undefined
@@ -124,6 +128,7 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
   /** Aborts when this object lets go of the agent. */
   const left = new AbortController()
   const aws = project.awsOf(place)
+  const folders: MachineFolders = { workTree, stateDir: project.stateDir }
   const launcher = createMachineLauncher({ project, sessionId, place, workTree, ends, signal: left.signal })
   const members = new Map<string, Member>()
   const story: Told[] = []
@@ -182,10 +187,14 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
 
   const identify = async (): Promise<void> => { conversationId ??= await project.conversationOf(sessionId) }
 
+  /** Takes the commands of each session that is back from its registry. A session that is not back yet keeps its record. */
+  const countCommands = ({ machine }: Placed): void => {
+    for (const [id, member] of members) if (member.on?.machine === machine && member.on.complete) running.set(id, commandsOf(member).map(({ meta }) => meta.summary ?? meta.description))
+  }
   const commandsOf = ({ registry }: Member) => [...registry.liveCommands().values()].filter(({ owner }) => owner === "machine")
   const commandsRun = (): boolean => commandCalls > 0 || [...members.values()].some((member) => commandsOf(member).length > 0)
 
-  const settleMemory = ({ machine, hold }: Placed, cause: "lost" | "limit" | "rested" | "settled"): MachineMemory | undefined => {
+  const settleMemory = ({ machine, hold }: Placed, cause: "lost" | "limit" | "moved" | "rested" | "settled"): MachineMemory | undefined => {
     const memory = reports.get(machine)
     if (memory) DebugLog.record({ type: "cloud_machine.memory.settled", sessionId, payload: { machineId: hold.machineId, cause, ...memory } })
     return memory
@@ -240,7 +249,9 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
   }
 
   const workOn = (machine: Machine): MachineWorkCopy => createMachineWork({
-    machine, landings, turns, directory: workTree, agent: sessionId, state: own().work, newest: held,
+    // What the agent wrote into a scratch folder comes to where that folder is now.
+    machine: { work: machine.work, scratch: { send: machine.scratch.send, take: async (signal) => await machine.scratch.take(signal, project.stateDir) } },
+    landings, turns, directory: workTree, agent: sessionId, state: own().work, newest: held,
     save: async (work, landed) => {
       await save(() => ({ ...own(), work }))
       if (landed) await states.dropCapture(sessionId)
@@ -291,12 +302,15 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
       return { kind: "absent" }
     }
     live.add(request, { agent: await project.nameOf(sessionId), region: place.region, id: found.microvmId, startedAt: hold.requestedAtMs }, "working")
-    const machine = launcher.connect(hold, found, true, events)
+    const at = agent.placedOn.folders ?? folders
+    const former = !isDeepStrictEqual(at, folders)
+    const { connect } = former ? createMachineLauncher({ project: projectAt(project, at), sessionId, place, workTree: at.workTree, ends, signal: left.signal }) : launcher
+    const machine = connect(hold, found, true, events)
     const previous = live.memory(request)
     if (previous) reports.set(machine, previous)
-    log.info("cloud machine found again", { sessionId, machine: found.microvmId, state: found.state })
+    log.info("cloud machine found again", { sessionId, machine: found.microvmId, state: found.state, former })
     await note({ phase: "works" })
-    return { kind: "placed", placed: { machine, hold, work: workOn(machine) } }
+    return { kind: "placed", placed: { machine, hold, work: workOn(machine), ...(former ? { formerSince: now() } : {}) } }
   }
 
   /** Reaches a machine again that rested. */
@@ -319,40 +333,6 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
     return { kind: "absent" }
   }
 
-  /** The files of the directory as they are now, together with the other agents that start there. */
-  const fromDirectory = async (): Promise<StartSource & { readonly from: readonly string[] }> => {
-    const { capture, start, release } = await project.groups.join(workTree, sessionId)
-    try {
-      const { directory, commit, ignoreRules, checkout, submodules } = capture
-      if (submodules.length > 0) throw new Error(`Cloud agents cannot work in a project with Git submodules: ${submodules.join(", ")}`)
-      await save(() => ({ start: { directory, commit, ignoreRules, checkout }, work: firstWorkState(commit), losses: 0 }))
-      let judged = false
-      return { release, from: [commit], start: async (image) => {
-        const prepared = await start(image)
-        if (!judged) project.judge(image, prepared, workTree)
-        judged = true
-        return prepared
-      } }
-    } catch (error) {
-      await release()
-      throw error
-    }
-  }
-
-  /** The files that the agent's last machine had, as far as this computer has them. */
-  const fromHeld = async (): Promise<StartSource & { readonly from: readonly string[] }> => {
-    const { start, work: before } = own()
-    const { work } = resumePoint(before, held)
-    const files = held?.work ?? work.base
-    const commit = files === start.commit ? files
-      : await landings.restore({ directory: workTree, agent: sessionId, base: work.base, work: files, ...(held ? { pack: held.pack } : {}) }, start.commit)
-    await save(() => {
-      const { settled: _settled, ...agent } = own()
-      return { ...agent, work }
-    })
-    return { ...createStartSource({ landings, capture: start, commit, share: project.share, now }), from: [files, commit] }
-  }
-
   /** Brings the agent a machine with its files. */
   const start = async (): Promise<Stand> => {
     if (unneeded.aborted) return { kind: "absent" }
@@ -360,7 +340,7 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
     const again = state?.placedOn !== undefined
     const text = again ? "Replacing machine" : "Starting machine"
     onWait(text)
-    const source = state === undefined ? fromDirectory() : fromHeld()
+    const source = prepareAgentSource({ project, sessionId, workTree, save, resume: state === undefined ? undefined : { own, held } })
     try {
       const placed = await launcher.launch<Placed>({
         source, events, used: state?.placedOn?.request, signal: over.signal,
@@ -368,11 +348,11 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
         async place(machine, hold, files, fresh) {
           await identify()
           const work = workOn(machine)
-          const { setupFailure } = await work.start(files, sessionScratchDir(resolveSessionDir(sessionId, project.projectRoot)), unneeded)
+          const { setupFailure } = await work.start(files, sessionScratchDir(resolveSessionDir(sessionId, project.stateDir)), unneeded)
           const access = await project.access(place, fresh ? machine.installAccess : undefined, unneeded)
           const { from } = await source
           running.clear()
-          await save(() => ({ ...own(), placedOn: { request: hold.clientToken, from, phase: "works", commands: {} } }))
+          await save(() => ({ ...own(), placedOn: { request: hold.clientToken, from, phase: "works", folders, commands: {} } }))
           if (access) story.push({ refuses: false, text: () => access })
           if (setupFailure !== undefined) story.push({ refuses: false, text: () => setupFailureText(setupFailure) })
           return { machine, hold, work }
@@ -393,9 +373,9 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
 
   /** Takes the agent off a machine: `take` stops its files, and `then` decides what follows once the agent's story holds the
    *  change. */
-  const takeOff = (take: () => Promise<void>, then: () => Promise<Stand>): void => {
+  const takeOff = (take: () => Promise<void>, then: () => Promise<Stand>): Promise<void> => {
     for (const limit of limits) clearTimeout(limit)
-    void turn(async () => {
+    return turn(async () => {
       const taken = take()
       changed = taken.catch(() => {})
       await taken
@@ -428,7 +408,7 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
     const commands = new Map(running)
     const { hold, work } = placed
     const reason = loss instanceof MachineLost ? loss.reason : "refused"
-    takeOff(async () => {
+    void takeOff(async () => {
       await work.stop()
       keepFrom(placed)
       log.warn("cloud machine lost", { sessionId, machine: hold.machineId, reason, losses: own().losses + 1, captureAgeMs: held && now() - held.atMs, commands: commands.get(sessionId)?.length ?? 0 })
@@ -446,24 +426,50 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
     })
   }
 
-  /** Replaces a machine shortly before AWS ends it for its age (PI-CLOUD-016). */
-  const renew = (placed: Placed): void => {
+  /** Brings the files of a machine here, because another one replaces it as planned.
+   *  @throws {Error} With `moved`, for files that did not get here, because that machine can go on and keep them. */
+  const takeFiles = async (placed: Placed, cause: "limit" | "moved"): Promise<void> => {
     const commands = new Map(running)
-    takeOff(async () => {
-      const whole = await awaitWithAbortSignal(placed.work.capture(), left.signal).then(() => true, () => false)
-      if (left.signal.aborted) placed.machine.close()
-      await placed.work.stop()
-      // The machine stays for the next runtime, which replaces it.
-      left.signal.throwIfAborted()
-      keepFrom(placed)
-      log.info("cloud machine reached its longest life", { sessionId, machine: placed.hold.machineId, whole, commands: commands.get(sessionId)?.length ?? 0 })
-      const phase = whole ? "limit" : "lost"
-      tell(phase, commands, settleMemory(placed, "limit"))
-      await note({ phase })
-    }, async () => {
-      await end(placed)
-      return await start()
-    })
+    const brought = await awaitWithAbortSignal(placed.work.bring(), left.signal).catch(() => undefined)
+    if (cause === "moved" && brought?.failure) throw brought.failure
+    if (left.signal.aborted) placed.machine.close()
+    await placed.work.stop()
+    // The machine stays for the next runtime, which replaces it.
+    left.signal.throwIfAborted()
+    keepFrom(placed)
+    const { captured: whole = false, lost = [] } = brought ?? {}
+    log.info("cloud machine gives its files to another one", { sessionId, machine: placed.hold.machineId, cause, whole, scratchLost: lost.length, commands: commands.get(sessionId)?.length ?? 0 })
+    const phase = whole ? cause : "lost"
+    tell(phase, commands, settleMemory(placed, cause))
+    if (lost.length > 0) story.push({ refuses: false, text: () => ["[These scratch files were only on the earlier machine and are lost:", ...lost].join("\n") + "]" })
+    await note({ phase })
+  }
+
+  const replace = async (placed: Placed): Promise<Stand> => {
+    await end(placed)
+    return await start()
+  }
+
+  /** Replaces a machine shortly before AWS ends it for its age (PI-CLOUD-016). */
+  const renew = (placed: Placed): void => { void takeOff(async () => { await takeFiles(placed, "limit") }, async () => await replace(placed)) }
+
+  /** Replaces a machine with the former paths of the project, once no command runs there and it gave all its files.
+   *  @throws {MachineChanged} Before that. The machine then goes on as it is, and the next call tries again. */
+  const leaveFormer = async (placed: Placed, signal: AbortSignal | undefined): Promise<void> => {
+    // Another call can have begun it meanwhile.
+    if (stand.kind !== "placed" || stand.placed !== placed) return
+    countCommands(placed)
+    const commands = stayingFor(running, (id) => members.has(id), now() - (placed.formerSince ?? 0))
+    if (commands.length > 0) throw new MachineChanged(formerCommandsText(commands))
+    let failure: { readonly error: unknown } | undefined
+    await awaitWithAbortSignal(takeOff(async () => {
+      await takeFiles(placed, "moved").catch((error: unknown) => {
+        if (left.signal.aborted) throw error
+        failure = { error }
+      })
+    }, async () => failure ? { kind: "placed", placed } : await replace(placed)), signal)
+    // A loss of the machine is the reason of a failure too, and then another machine comes by itself.
+    if (failure && !losses.has(placed.machine)) throw new MachineChanged(formerFilesText(errorMessage(failure.error)))
   }
 
   function watchLimit({ hold }: Placed): void {
@@ -481,7 +487,7 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
     const { placed } = stand
     const runs = commandsRun()
     placed.work.commandRuns(runs)
-    for (const [id, member] of members) if (member.on?.machine === placed.machine && member.on.complete) running.set(id, commandsOf(member).map(({ meta }) => meta.summary ?? meta.description))
+    countCommands(placed)
     const rests = paused && calls === 0 && [...members.keys()].every((id) => id === sessionId)
     void note({ commands: Object.fromEntries([...running].filter(([, commands]) => commands.length > 0)), ...(rests ? { phase: "rested" } : {}) })
     const age = now() - placed.hold.requestedAtMs
@@ -511,10 +517,11 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
   const use = async (signal?: AbortSignal): Promise<Placed> => {
     for (;;) {
       const placed = await reach(signal)
-      if (placed) return placed
-      if (stand.kind === "failed") throw stand.error
-      if (unneeded.aborted) throw new Error("The agent does not use a cloud machine any more.")
-      if (stand.kind === "absent") void turn(start)
+      if (placed?.formerSince !== undefined) await leaveFormer(placed, signal)
+      else if (placed) return placed
+      else if (stand.kind === "failed") throw stand.error
+      else if (unneeded.aborted) throw new Error("The agent does not use a cloud machine any more.")
+      else if (stand.kind === "absent") void turn(start)
     }
   }
 
@@ -630,10 +637,11 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
       await awaitWithAbortSignal(takenOver, signal).catch((error: unknown) => { if (!(error instanceof MachineLost)) throw error })
     }),
     leaves(id) {
+      // The run can end before the child came back to the machine.
+      running.delete(id)
       const member = members.get(id)
       if (!member) return
       members.delete(id)
-      running.delete(id)
       member.unobserve()
       if (member.on && member.on.machine === placedNow()?.machine) void member.on.session.end().catch((error: unknown) => { log.info("the commands of a child could not be ended on its cloud machine", { sessionId: id, error: errorMessage(error) }) })
       settle()

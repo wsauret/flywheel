@@ -16,6 +16,7 @@ import {
   userMessage,
   type SavePointTestContext,
 } from "./_save-point-fixtures";
+import { projectFolders } from "../../../helpers/directories.js";
 
 let ctx: SavePointTestContext;
 let tree: ConversationTree;
@@ -86,7 +87,7 @@ describe("raw live conversation capture", () => {
 
   it("captures pending user and assistant history through the chat dependency port after compaction", async () => {
     const controller = createConversationTreeWriterController({
-      conversationId: ctx.conversationId, sessionId: ctx.sessionId, projectRoot: ctx.baseDir,
+      conversationId: ctx.conversationId, sessionId: ctx.sessionId, ...projectFolders(ctx.baseDir),
       store: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store),
       writer: asAsyncEventWriter(ctx.store),
     });
@@ -110,7 +111,7 @@ describe("ConversationTreeWriterController — commit ids", () => {
     const controller = createConversationTreeWriterController({
       conversationId: ctx.conversationId,
       sessionId: ctx.sessionId,
-      projectRoot: ctx.baseDir,
+      ...projectFolders(ctx.baseDir),
       store: asAsyncEventReadSurface(ctx.store),
       projectionReader: asAsyncEventReadSurface(ctx.store),
       writer: asAsyncEventWriter(ctx.store),

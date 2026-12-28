@@ -11,6 +11,7 @@ import { createConversationTree } from "../../../../../src/orchestration/session
 import { readParentMessages } from "../../../../../src/orchestration/workflow-host/attempt/request-addenda"
 import { conversationHoldsEntries, readConversationToolUseIds } from "../../../../../src/orchestration/session/conversation/session-message-entries"
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const sessionId = "workflow-session"
 const conversationId = "step-conversation"
@@ -19,7 +20,7 @@ let store: LocalSqliteEventStore
 
 beforeEach(() => {
   baseDir = mkdtempSync(join(tmpdir(), "flywheel-request-addenda-"))
-  store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
 })
 afterEach(() => {
   store.close()

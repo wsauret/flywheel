@@ -18,6 +18,8 @@ import { publishSkillRevision, type SkillDefinition } from "../../../../../src/w
 import { unusedSessionMessaging } from "../../../../helpers/child-session-control.js";
 import { makeContext } from "../tools/_fixtures.js";
 import { renderToolContract } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/short-form.js";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 // The system prompt of an unattended chat (PI-AGENT-121) beside the interactive chat's, both built the way a live
 // request builds them (`requestSystemPromptOptions`): the unattended chat keeps the core prompt and the checkpoint, and
@@ -26,7 +28,7 @@ import { renderToolContract } from "../../../../../src/orchestration/agent-runti
 const root = mkdtempSync(join(tmpdir(), "flywheel-unattended-chat-prompt-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const definitions = createProjectDefinitionRegistry({ projectRoot: root, userDataRoot: root, accountHome: root, skillRoots: [], bundles: installedDefinitionBundles(), personaToolEntries: installedPersonaToolEntries() }).captureRevision();
+const definitions = createProjectDefinitionRegistry({ ...projectFolders(root), userDataRoot: root, accountHome: root, skillRoots: [], bundles: installedDefinitionBundles(), personaToolEntries: installedPersonaToolEntries() }).captureRevision();
 function runtimeConfig(configPath?: string) {
   const loaded = loadConfig(configPath, {}, root);
   return captureRuntimeConfigRequest({ revision: 0, config: loaded.config, warnings: loaded.warnings, diagnostics: loaded.diagnostics, sourceIdentity: "unattended-chat-prompt", status: { kind: "missing" } }, "default");
@@ -40,8 +42,8 @@ const assembly: PromptAssembly = {
   capture: modules, live: modules, workflowsMode: "off", servingModel: { model: "prompt-model", modelFamily: "anthropic" }, hosts: false,
 };
 const sources = {
-  corePrompt: loadSystemPrompt({ projectRoot: root, userDataRoot: root }),
-  engineeringDoctrine: loadEngineeringDoctrine({ projectRoot: root, userDataRoot: root }),
+  corePrompt: loadSystemPrompt({ stateDir: projectStateDir(root), userDataRoot: root }),
+  engineeringDoctrine: loadEngineeringDoctrine({ stateDir: projectStateDir(root), userDataRoot: root }),
   agentsMd: undefined,
   memory: () => null,
 };

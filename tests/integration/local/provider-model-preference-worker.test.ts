@@ -3,7 +3,7 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import { AuthProfileStore } from "../../../src/infra/providers/auth/store/auth-profile-store.js"
 import { withProjectRuntime } from "./_project-runtime.js"
-import { socketTemporaryRoot } from "../../helpers/directories.js"
+import { socketTemporaryRoot, projectFolders } from "../../helpers/directories.js"
 
 // Short on purpose: the runtime binds a unix socket under this account home,
 // and a socket path is bounded (104 bytes on macOS).
@@ -35,7 +35,7 @@ describe("provider-model preferences through the account service runtime", () =>
     const profiles = new AuthProfileStore(userDataRoot)
     await profiles.withOperation((operation) => { operation.create("default").close() })
 
-    await withProjectRuntime({ executionCwd: projectRoot, projectRoot, accountHome, userDataRoot }, async (client) => {
+    await withProjectRuntime({ executionCwd: projectRoot, ...projectFolders(projectRoot), accountHome, userDataRoot }, async (client) => {
       const target = { kind: "singleton", providerId: "openai_api" } as const
       const view = await client.query({ type: "provider_models.query", profileId: "default", target })
       expect(view.profileId).toBe("default")
@@ -72,7 +72,7 @@ describe("provider-model preferences through the account service runtime", () =>
       operation.create("work").close()
     })
 
-    await withProjectRuntime({ executionCwd: projectRoot, projectRoot, accountHome, userDataRoot }, async (client) => {
+    await withProjectRuntime({ executionCwd: projectRoot, ...projectFolders(projectRoot), accountHome, userDataRoot }, async (client) => {
       const target = { kind: "singleton", providerId: "openai_api" } as const
       const initial = await client.query({ type: "provider_models.query", profileId: "default", target })
       const settledDefault = await waitFor(

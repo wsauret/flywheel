@@ -5,6 +5,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { buildSessionMetadataAppend, createSessionMetadataStore } from "../../../../src/orchestration/session/metadata/catalog/session-metadata-store"
 import { cleanupTmpRoot, makeTmpDir, minimalSession } from "./_session-manager-fixtures"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 
 const ownedStores: LocalSqliteEventStore[] = []
@@ -14,7 +15,7 @@ afterEach(() => {
 })
 
 function makeStore(baseDir: string): ReturnType<typeof createSessionMetadataStore> {
-  const eventStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+  const eventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
   ownedStores.push(eventStore)
   return createSessionMetadataStore({ reader: asAsyncEventReadSurface(eventStore), writer: asAsyncEventWriter(eventStore) })
 }
@@ -94,7 +95,7 @@ describe("SessionMetadataStore writes", () => {
 
   it("transitionLifecycle carries its transition past another fact of the session that lands during it", async () => {
     const baseDir = makeTmpDir()
-    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     ownedStores.push(eventStore)
     const store = createSessionMetadataStore({ reader: asAsyncEventReadSurface(eventStore), writer: asAsyncEventWriter(eventStore) })
     const id = await store.create(minimalSession({ lifecycleState: "active" }))

@@ -8,8 +8,8 @@ import type { SpinnerStatusSource } from "../../../../../src/tui/components/acti
 const { testRender } = await import("@opentui/solid")
 const { createComponent } = await import("solid-js/web")
 const { Composer } = await import("../../../../../src/tui/components/composer/composer.js")
-const { QuestionInputProvider } = await import("../../../../../src/tui/components/modal/question-input.js")
-const { QuestionDock } = await import("../../../../../src/tui/shell/question-dock.js")
+const { QuestionInputProvider } = await import("../../../../../src/tui/shell/question/question-input.js")
+const { QuestionDock } = await import("../../../../../src/tui/shell/question/question-dock.js")
 const { ThemeProvider } = await import("../../../../../src/tui/context/theme.js")
 const { TickPoolProvider } = await import("../../../../../src/tui/context/tick-pool-context.js")
 

@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test"
 import { Redacted } from "effect"
 
+import type { StartupDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
 import { createAccountService } from "../../../../src/orchestration/app-service/account/account-service.js"
 import { createAccountSocketRouter } from "../../../../src/orchestration/app-service/account/connections/account-socket-router.js"
 import { createProjectRuntime, type ProjectRuntime } from "../../../../src/orchestration/app-service/account/projects/project-runtime.js"
 import { createRuntimeOwnership } from "../../../../src/orchestration/app-service/runtime/runtime-ownership.js"
 import { runRuntimeShutdownBarrier } from "../../../../src/orchestration/app-service/runtime/runtime-shutdown.js"
 import { encodeAccountAttach, newAccountAttachCredential } from "../../../../src/protocol/runtime/account-attach.js"
+import { claimedAt, projectAt, testDirectories } from "../../../helpers/directories.js"
 
 const deferred = <T>() => Promise.withResolvers<T>()
 
@@ -18,10 +20,11 @@ describe("AccountService monotonic lifecycle", () => {
     let opens = 0
     let disposals = 0
     const service = createAccountService({
-      canonicalizeProjectRoot: (root) => root,
-      claimProject: async () => { events.push("claim"); return { continues: false, release() { events.push("release") }, leave() {} } },
-      recordTrustedAttach: async () => {},
-      openProject: async (_root, _phase, _claim, own) => {
+      selectDirectories: testDirectories,
+      isAt: () => true,
+      claimProject: async (id) => { events.push("claim"); return claimedAt(id, { continues: false, release() { events.push("release") }, leave() {} }) },
+      recordTrustedAttach: () => {},
+      openProject: async (_id, _root, _phase, _claim, own) => {
         opens++
         const runtime = { dispose: async () => { events.push("dispose"); if (++disposals === 1) throw rollback } }
         own(runtime)
@@ -30,13 +33,13 @@ describe("AccountService monotonic lifecycle", () => {
       },
     })
     service.openAdmission()
-    const failure = await service.open("/project").catch((error: unknown) => error)
+    const failure = await service.open(projectAt("/project")).catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(AggregateError)
     if (!(failure instanceof AggregateError)) throw new TypeError("expected both open and rollback errors")
     expect(failure.errors).toEqual([transport, rollback])
     expect(events).toEqual(["claim", "dispose"])
-    expect(service.state("/project")).toBe("failed")
-    await service.open("/project")
+    expect(service.state(projectAt("/project"))).toBe("failed")
+    await service.open(projectAt("/project"))
     expect(events).toEqual(["claim", "dispose", "dispose", "release", "claim"])
     await service.dispose()
     expect(events).toEqual(["claim", "dispose", "dispose", "release", "claim", "dispose", "release"])
@@ -51,16 +54,17 @@ describe("AccountService monotonic lifecycle", () => {
     const events: string[] = []
     let disposals = 0
     const service = createAccountService({
-      canonicalizeProjectRoot: (root) => root,
-      claimProject: async () => { events.push("claim"); return { continues: false, release() { events.push("release") }, leave() {} } },
-      recordTrustedAttach: async () => {},
-      openProject: async (root, _phase, _claim, own) => {
+      selectDirectories: testDirectories,
+      isAt: () => true,
+      claimProject: async (id) => { events.push("claim"); return claimedAt(id, { continues: false, release() { events.push("release") }, leave() {} }) },
+      recordTrustedAttach: () => {},
+      openProject: async (_id, { projectRoot: root }, _phase, _claim, own) => {
         const runtime = createProjectRuntime({
           projectRoot: root,
           idleGraceMs: 1,
           blockers: async () => [],
           onIdle: () => {
-            const closing = service.close(root, "idle")
+            const closing = service.close(projectAt(root), "idle")
             void closing.then(() => closed.resolve(undefined), closed.resolve)
             idle.resolve()
             return closing
@@ -78,38 +82,42 @@ describe("AccountService monotonic lifecycle", () => {
       },
     })
     service.openAdmission()
-    const opened = service.open("/project").catch((error: unknown) => error)
+    const opened = service.open(projectAt("/project")).catch((error: unknown) => error)
     try {
       await idle.promise
-      expect(service.state("/project")).toBe("closing")
+      expect(service.state(projectAt("/project"))).toBe("closing")
       startup.reject(transport)
       const failure = await opened
       expect(failure).toBeInstanceOf(AggregateError)
       if (!(failure instanceof AggregateError)) throw new TypeError("expected startup and rollback errors")
       expect(failure.errors).toEqual([transport, rollback])
       expect(await closed.promise).toBe(failure)
-      expect(service.state("/project")).toBe("failed")
+      expect(service.state(projectAt("/project"))).toBe("failed")
       expect(events).toEqual(["claim", "dispose"])
-      await service.close("/project")
+      await service.close(projectAt("/project"))
       expect(events).toEqual(["claim", "dispose", "dispose", "release"])
-      expect(service.state("/project")).toBeUndefined()
+      expect(service.state(projectAt("/project"))).toBeUndefined()
     } finally {
       await service.dispose()
     }
   })
 
-  test.each([true, false])("a project claim is held through close and passes continues=%s to open", async (continues) => {
+  test.each([true, false])("a project claim is held through close and passes continues=%s to an open with the same directories", async (continues) => {
     const events: string[] = []
+    const received: StartupDirectories[] = []
     const service = createAccountService({
-      canonicalizeProjectRoot: (root) => root,
-      claimProject: async (root) => { events.push(`claim ${root}`); return { continues, release() { events.push(`release ${root}`) }, leave() {} } },
-      openProject: async (root, _phase, claim) => { events.push(`open ${root} ${claim.continues}`); return { dispose: async () => { events.push(`dispose ${root}`) } } },
-      recordTrustedAttach: async () => {},
+      selectDirectories: testDirectories,
+      isAt: () => true,
+      claimProject: async (id) => { const claimed = claimedAt(id, { continues, release() { events.push(`release ${id}`) }, leave() {} }); received.push(claimed.directories); events.push(`claim ${id}`); return claimed },
+      openProject: async (_id, directories, _phase, claim) => { const root = directories.projectRoot; received.push(directories); events.push(`open ${root} ${claim.continues}`); return { dispose: async () => { events.push(`dispose ${root}`) } } },
+      recordTrustedAttach: () => {},
     })
     service.openAdmission()
-    await service.open("/project")
+    await service.open(projectAt("/project"))
     expect(events).toEqual(["claim /project", `open /project ${continues}`])
-    await service.close("/project")
+    expect(received).toHaveLength(2)
+    expect(received[1]).toBe(received[0])
+    await service.close(projectAt("/project"))
     expect(events).toEqual(["claim /project", `open /project ${continues}`, "dispose /project", "release /project"])
   })
 
@@ -117,45 +125,43 @@ describe("AccountService monotonic lifecycle", () => {
     const events: string[] = []
     let refuse = true
     const service = createAccountService({
-      canonicalizeProjectRoot: (root) => root,
-      claimProject: async (root) => {
-        if (refuse) throw new Error(`${root} is open in the dev lane (pid 4242)`)
+      selectDirectories: testDirectories,
+      isAt: () => true,
+      claimProject: async (id) => {
+        if (refuse) throw new Error(`${id} is open in the dev lane (pid 4242)`)
         events.push("claim")
-        return { continues: false, release() { events.push("release") }, leave() {} }
+        return claimedAt(id, { continues: false, release() { events.push("release") }, leave() {} })
       },
       openProject: async () => { events.push("open"); throw new Error("no runtime today") },
-      recordTrustedAttach: async () => {},
+      recordTrustedAttach: () => {},
     })
     service.openAdmission()
-    await expect(service.open("/project")).rejects.toThrow("is open in the dev lane (pid 4242)")
+    await expect(service.open(projectAt("/project"))).rejects.toThrow("is open in the dev lane (pid 4242)")
     expect(events).toEqual([])
-    expect(service.state("/project")).toBe("failed")
+    expect(service.state(projectAt("/project"))).toBe("failed")
 
     refuse = false
-    await expect(service.open("/project")).rejects.toThrow("no runtime today")
+    await expect(service.open(projectAt("/project"))).rejects.toThrow("no runtime today")
     expect(events).toEqual(["claim", "open", "release"])
   })
 
-  test("a close during trusted-attach recording cannot be overwritten by the delayed open", async () => {
-    const recording = deferred<void>()
+  test("a close that arrives while the open is recorded cannot be overwritten by that open", async () => {
     const disposing = deferred<void>()
+    let closing: Promise<void> | undefined
     let opens = 0
     const service = createAccountService({
-      canonicalizeProjectRoot: (root) => root,
+      selectDirectories: testDirectories,
+      isAt: () => true,
       openProject: async () => ({ dispose: async () => { await disposing.promise } }),
-      recordTrustedAttach: async () => { opens += 1; await recording.promise },
+      recordTrustedAttach: (id) => { opens += 1; closing = service.close(id) },
     })
     service.openAdmission()
 
-    const opening = service.open("/project")
-    await Promise.resolve()
-    const closing = service.close("/project")
-    recording.resolve()
-    await opening
-    expect(service.state("/project")).toBe("closing")
+    await service.open(projectAt("/project"))
+    expect(service.state(projectAt("/project"))).toBe("closing")
     disposing.resolve()
     await closing
-    expect(service.state("/project")).toBeUndefined()
+    expect(service.state(projectAt("/project"))).toBeUndefined()
     expect(opens).toBe(1)
   })
 
@@ -163,22 +169,23 @@ describe("AccountService monotonic lifecycle", () => {
     const disposing = deferred<void>()
     let stops = 0
     const service = createAccountService({
-      canonicalizeProjectRoot: (root) => root,
+      selectDirectories: testDirectories,
+      isAt: () => true,
       openProject: async () => ({ dispose: async () => { await disposing.promise } }),
-      recordTrustedAttach: async () => {},
+      recordTrustedAttach: () => {},
       startHub: () => ({ stop: () => { stops += 1 } }),
     })
     service.openAdmission()
 
-    await service.open("/project")
+    await service.open(projectAt("/project"))
     service.closeAdmission()
     expect(stops).toBe(1)
-    await expect(service.open("/other")).rejects.toThrow("Account service is closing")
+    await expect(service.open(projectAt("/other"))).rejects.toThrow("Account service is closing")
 
     const disposal = service.dispose()
     disposing.resolve()
     await disposal
-    expect(service.state("/project")).toBeUndefined()
+    expect(service.state(projectAt("/project"))).toBeUndefined()
     expect(stops).toBe(1)
   })
 
@@ -187,23 +194,24 @@ describe("AccountService monotonic lifecycle", () => {
     let opens = 0
     let releases = 0
     const service = createAccountService({
-      canonicalizeProjectRoot: (root) => root,
-      claimProject: async () => ({ continues: false, release() { releases++ }, leave() {} }),
+      selectDirectories: testDirectories,
+      isAt: () => true,
+      claimProject: async (id) => claimedAt(id, { continues: false, release() { releases++ }, leave() {} }),
       openProject: async () => {
         opens += 1
         return { dispose: async () => { disposals += 1; if (disposals === 1) throw new Error("release failed") } }
       },
-      recordTrustedAttach: async () => {},
+      recordTrustedAttach: () => {},
     })
     service.openAdmission()
 
-    await service.open("/project")
-    await expect(service.close("/project")).rejects.toThrow("release failed")
-    expect(service.state("/project")).toBe("failed")
+    await service.open(projectAt("/project"))
+    await expect(service.close(projectAt("/project"))).rejects.toThrow("release failed")
+    expect(service.state(projectAt("/project"))).toBe("failed")
     expect(releases).toBe(0)
-    await service.close("/project")
+    await service.close(projectAt("/project"))
     expect(releases).toBe(1)
-    await service.open("/project")
+    await service.open(projectAt("/project"))
     expect({ opens, disposals }).toEqual({ opens: 2, disposals: 2 })
   })
 
@@ -211,20 +219,21 @@ describe("AccountService monotonic lifecycle", () => {
     const expired = deferred<string>()
     const disposed: string[] = []
     const service = createAccountService<ProjectRuntime>({
-      canonicalizeProjectRoot: (root) => root,
-      openProject: async (root) => createProjectRuntime({
+      selectDirectories: testDirectories,
+      isAt: () => true,
+      openProject: async (_id, { projectRoot: root }) => createProjectRuntime({
         projectRoot: root,
         idleGraceMs: 1,
         blockers: async () => [],
         onIdle: async (): Promise<void> => {
-          await service.close(root, "idle")
+          await service.close(projectAt(root), "idle")
           expired.resolve(root)
         },
         closeEndpoint: async () => {},
         closeTransports: async () => {},
         runShutdownBarrier: async () => { disposed.push(root) },
       }),
-      recordTrustedAttach: async () => {},
+      recordTrustedAttach: () => {},
     })
     service.openAdmission()
     const credential = newAccountAttachCredential()
@@ -235,18 +244,22 @@ describe("AccountService monotonic lifecycle", () => {
       browserLink: async () => { throw new Error("no browser in this test") },
       confirmEnded: async () => {},
       moduleRequest: async () => { throw new Error("no module service in this test") },
+      feed: async () => { throw new Error("no feed in this test") },
+      forgetProject: () => "unknown",
+      projectRows: () => Promise.reject(new Error("no Projects view in this test")),
+      projectAct: () => Promise.reject(new Error("no act on a project in this test")),
       client: async () => ({ kind: "failed", error: "no client in this test" }),
       canonicalizeProjectRoot: (root) => root,
-      openProject: async (root) => {
-        const runtime = await service.open(root)
+      openProject: async ({ projectRoot }) => {
+        const runtime = await service.open(projectAt(projectRoot))
         return { receive: async () => {}, release: runtime.holdClient() }
       },
     })
     const attach = new TextEncoder().encode(encodeAccountAttach({ projectRoot: "/a", credential, intent: "runtime" }))
     try {
-      const releaseB = (await service.open("/b")).holdClient()
+      const releaseB = (await service.open(projectAt("/b"))).holdClient()
       expect(await router.receive("first", attach)).toBe("accepted")
-      const a = await service.open("/a")
+      const a = await service.open(projectAt("/a"))
       expect(a.held()).toBe(true)
       expect(await router.receive("second", attach)).toBe("accepted")
       router.close("first")
@@ -255,11 +268,11 @@ describe("AccountService monotonic lifecycle", () => {
       expect(a.held()).toBe(false)
       expect(await expired.promise).toBe("/a")
       expect(disposed).toEqual(["/a"])
-      expect(service.state("/a")).toBeUndefined()
-      expect(service.state("/b")).toBe("open")
+      expect(service.state(projectAt("/a"))).toBeUndefined()
+      expect(service.state(projectAt("/b"))).toBe("open")
 
       expect(await router.receive("reopen", attach)).toBe("accepted")
-      const reopened = await service.open("/a")
+      const reopened = await service.open(projectAt("/a"))
       expect(reopened).not.toBe(a)
       expect(reopened.held()).toBe(true)
       router.close("reopen")
@@ -276,13 +289,14 @@ describe("AccountService monotonic lifecycle", () => {
     let barriers = 0
     try {
       const service = createAccountService({
-        canonicalizeProjectRoot: (root) => root,
-        openProject: async (root) => {
+        selectDirectories: testDirectories,
+        isAt: () => true,
+        openProject: async (_id, { projectRoot: root }) => {
           const runtime = createProjectRuntime({
             projectRoot: "/project",
             idleGraceMs: 1,
             blockers: async () => [],
-            onIdle: () => service.close(root),
+            onIdle: () => service.close(projectAt(root)),
             closeEndpoint: async () => {},
             closeTransports: async () => {},
             // The first close fails, as a failed recovery rerun fails it.
@@ -290,16 +304,16 @@ describe("AccountService monotonic lifecycle", () => {
           })
           return { holdClient: () => runtime.holdClient(), dispose: () => runtime.dispose() }
         },
-        recordTrustedAttach: async () => {},
+        recordTrustedAttach: () => {},
       })
       service.openAdmission()
 
-      const project = await service.open("/a")
+      const project = await service.open(projectAt("/a"))
       project.holdClient()()
       await Bun.sleep(10)
 
       expect(unhandled).toEqual([])
-      expect(service.state("/a")).toBe("failed")
+      expect(service.state(projectAt("/a"))).toBe("failed")
       await service.dispose()
       expect(barriers).toBe(2)
     } finally {
@@ -315,8 +329,9 @@ describe("AccountService monotonic lifecycle", () => {
     let executorCloses = 0
     let opens = 0
     const service = createAccountService({
-      canonicalizeProjectRoot: (root) => root,
-      openProject: async (root) => {
+      selectDirectories: testDirectories,
+      isAt: () => true,
+      openProject: async (_id, { projectRoot: root }) => {
         opens += 1
         const scope = createRuntimeOwnership(() => {})
         scope.own("executor", {}, async () => {
@@ -331,7 +346,7 @@ describe("AccountService monotonic lifecycle", () => {
           projectRoot: "/project",
           idleGraceMs: 1,
           blockers: async () => [],
-          onIdle: () => service.close(root),
+          onIdle: () => service.close(projectAt(root)),
           closeEndpoint: async () => {},
           closeTransports: async () => {},
           async runShutdownBarrier() {
@@ -341,19 +356,19 @@ describe("AccountService monotonic lifecycle", () => {
         })
         return { holdClient: () => runtime.holdClient(), dispose: () => runtime.dispose() }
       },
-      recordTrustedAttach: async () => {},
+      recordTrustedAttach: () => {},
     })
     service.openAdmission()
 
-    await service.open("/a")
+    await service.open(projectAt("/a"))
     await Bun.sleep(10)
-    expect(service.state("/a")).toBe("failed")
+    expect(service.state(projectAt("/a"))).toBe("failed")
     expect(executorCloses).toBe(1)
 
     recoveryFails = false
-    const reopened = await service.open("/a")
+    const reopened = await service.open(projectAt("/a"))
     const release = reopened.holdClient()
-    expect(service.state("/a")).toBe("open")
+    expect(service.state(projectAt("/a"))).toBe("open")
     expect(executorCloses).toBe(2)
     expect(opens).toBe(2)
     release()

@@ -14,7 +14,7 @@ import { machinePlacementId } from "../../../../../src/protocol/modules/remote/p
 import type { FrontendEvent, FrontendMutation } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../../src/protocol/runtime-liveness.js"
 import { browserLoginPage } from "../../../../helpers/browser-login-return.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 
 /** A terminal sends one of its auth profiles to a paired machine through a
@@ -384,7 +384,7 @@ describe("flywheel remote profile send", () => {
     const access = await manager.acquireAccess()
     const release = { version: "test", protocolVersion: RUNTIME_PROTOCOL_VERSION }
     const selection = { runtimeId: "machine", placementId: "project" }
-    const directories = { userDataRoot, accountHome: join(userDataRoot, ".."), projectRoot, executionCwd: projectRoot }
+    const directories = { userDataRoot, accountHome: join(userDataRoot, ".."), ...projectFolders(projectRoot), executionCwd: projectRoot }
     const ids = ["first", "second"]
     const accounts = ids.map((instanceId) => ({ account: { kind: "subscription", providerId: "chatgpt", instanceId }, disabled: [instanceId] }))
     const legacy = JSON.stringify({ version: 4, autoEnableNewModels: false, accounts })
@@ -429,7 +429,7 @@ describe("flywheel remote profile send", () => {
     const stored = (key: string) => ({ type: "api_key", key, lineageId: crypto.randomUUID() })
     access.writeFile("auth.json", JSON.stringify({ anthropic_api: stored("$CORP_KEY"), openai_api: stored("sk-$abc"), openrouter: stored("!print-key") }))
     access.close()
-    const profile = readProfile({ userDataRoot, accountHome: join(userDataRoot, ".."), projectRoot, executionCwd: projectRoot }, "Work")
+    const profile = readProfile({ userDataRoot, accountHome: join(userDataRoot, ".."), ...projectFolders(projectRoot), executionCwd: projectRoot }, "Work")
     const providers = typeof profile === "string" ? [] : profile.providers
     expect(Object.fromEntries(providers.map(({ providerId, credential }) => [providerId, credential]))).toEqual({
       anthropic_api: { kind: "variable", name: "CORP_KEY" },
@@ -452,7 +452,7 @@ describe("flywheel remote profile send", () => {
     restores.push(() => watch.mockRestore())
     const errors: string[] = []
     const { io } = terminal()
-    const directories = { userDataRoot: laptop, accountHome: join(laptop, ".."), projectRoot, executionCwd: projectRoot }
+    const directories = { userDataRoot: laptop, accountHome: join(laptop, ".."), ...projectFolders(projectRoot), executionCwd: projectRoot }
     const status = await runProfileSend(["send", "Work"], directories, { ...io, error: (line) => { errors.push(line) }, release: { version: "test", protocolVersion: RUNTIME_PROTOCOL_VERSION } })
     expect(status).toBe(1)
     expect(errors).toEqual(["box has no project. Open or create a project on it first with `flywheel --remote`, then send the profile again."])

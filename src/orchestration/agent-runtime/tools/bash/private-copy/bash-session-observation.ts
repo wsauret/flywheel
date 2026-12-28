@@ -1,8 +1,8 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import type { MutationFileEvidence, UndiffedPatch } from "../../../../../infra/substrate/file-mutations/mutation-evidence.js";
 import { MUTATION_EVIDENCE_BUDGET } from "../../../../../infra/substrate/file-mutations/mutation-evidence-schema.js";
-import { BACKGROUND_COMMAND_FILE_PREFIX, SCRATCH_MUTATIONS_DIR, SESSIONS_DIR } from "../../../../../infra/platform/files/paths.js";
+import { BACKGROUND_COMMAND_FILE_PREFIX, pathBelowSessions, SCRATCH_MUTATIONS_DIR } from "../../../../../infra/platform/files/paths.js";
 import { fileFingerprint, sameObservedState, type FileFingerprint } from "../../file-edits/file-state.js";
 import { cloneEntry, mirrorTree, RACY_WINDOW_NS, type MirrorPlan, type MirrorState, type MirrorTally } from "./bash-private-copy-mirror.js";
 import { removedDirectories, type RemovedDirectory } from "./bash-private-copy-tree.js";
@@ -137,7 +137,7 @@ function sessionFolder(home: string): string | undefined {
   const scratch = dirname(mutations);
   const session = dirname(scratch);
   // Only a real session folder qualifies: anything else would observe runtime stores such as flywheel.sqlite.
-  return basename(mutations) === SCRATCH_MUTATIONS_DIR && basename(scratch) === "scratch" && dirname(session).endsWith(`${sep}${join(SESSIONS_DIR)}`) ? session : undefined;
+  return basename(mutations) === SCRATCH_MUTATIONS_DIR && basename(scratch) === "scratch" && pathBelowSessions(dirname(session)) === "" ? session : undefined;
 }
 
 function sessionPlan(directory: string, name: string): MirrorPlan {

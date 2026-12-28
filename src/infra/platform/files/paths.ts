@@ -5,9 +5,9 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ServeLane } from "../cli-subprocess.js";
 import { authProfileId } from "../auth-profile-id.js";
-import { FLYWHEEL_DIR_NAME } from "./directory-authorities.js";
+import { FLYWHEEL_DIR_NAME, openStateDirectory, type ProjectSettingsDir, type ProjectStateDir } from "./project-state-directory.js";
 import { heldDirectoryDerivation } from "./watched-directory-values.js";
-import { ensureDirectoryUnder, type ContainedFileLocation } from "./write-file-under.js";
+import type { ContainedFileLocation } from "./write-file-under.js";
 
 // Account-global state (shared across projects). Every helper here is a pure
 // derivation from the `userDataRoot` the CLI selected once at startup
@@ -16,10 +16,10 @@ import { ensureDirectoryUnder, type ContainedFileLocation } from "./write-file-u
 export const globalConfigFile = (userDataRoot: string): string => path.join(userDataRoot, "flywheel.toml");
 export const configurationReferenceFile = (userDataRoot: string): string => path.join(userDataRoot, "configuration.md");
 export const accountAuthDir = (userDataRoot: string): string => path.join(userDataRoot, "auth");
-/** POSIX paths relative to the project root and account home respectively,
- *  as the contained file boundary takes them on every platform. */
+/** POSIX paths relative to the project's data folder and the account home
+ *  respectively, as the contained file boundary takes them on every platform. */
 export const memoryFiles = {
-  project: `${FLYWHEEL_DIR_NAME}/memory/MEMORY.json`,
+  project: "memory/MEMORY.json",
   global: `${FLYWHEEL_DIR_NAME}/memory/USER.json`,
 } as const;
 /** The terminal's device store under the account's auth directory: its
@@ -29,12 +29,14 @@ export const TERMINAL_DEVICE_STORE_FILE = "remote-device.json";
 export const terminalDeviceStoreFile = (userDataRoot: string): string => path.join(accountAuthDir(userDataRoot), TERMINAL_DEVICE_STORE_FILE);
 /** Where a terminal keeps its own state for one project on a remote machine,
  *  keyed by the machine's runtime id and the project's placement id: the
- *  terminal's log and prompt history live below it as they live below a
- *  local project root. Nothing of it is ever in a local project directory. */
+ *  terminal's log and prompt history live in the data folder of this root, as
+ *  they do for a local project. Nothing of it is ever in a local project directory. */
 export const remoteProjectStateRoot = (userDataRoot: string, runtimeId: string, placementId: string): string => path.join(userDataRoot, "machines", runtimeId, placementId);
 /** Account-global slash-command usage log: the single ranking source for the
  *  slash popup, shared by every project. */
 export const commandUsageFile = (userDataRoot: string): string => path.join(userDataRoot, "command_usage.jsonl");
+/** Disposable folds of the closed projects listed by the account service. */
+export const accountClosedChatsDbFile = (userDataRoot: string): string => path.join(userDataRoot, "closed-chats.sqlite");
 /** Account-global event store for facts shared by every project runtime. */
 export const accountEventStoreDbFile = (userDataRoot: string): string => path.join(userDataRoot, "account", "flywheel.sqlite");
 /** Private rendezvous state for the one serving process of a lane. The
@@ -149,29 +151,17 @@ export const modelsSnapshotFile = (userDataRoot: string): string => path.join(us
 export const availabilityAuthorityDbFile = (userDataRoot: string, protocolVersion: number): string => path.join(userDataRoot, `availability-authority-v${protocolVersion}.sqlite`);
 /** Profile-local usage authority. Schema migrations retain this established file. */
 export const subscriptionUsageAuthorityDbFile = (profileDir: string): string => path.join(profileDir, "subscription-usage-authority-v2.sqlite");
-/** Where an editor runtime for one project listens, and where a client looks
- *  for it. Both sides derive it from the same two values, so the address is a
- *  rendezvous nothing has to publish, discover, or keep in sync.
- *
- *  The name is a digest of the project root rather than the root itself. A unix
- *  socket path is bounded by the platform (104 bytes on macOS) and a project
- *  path is not, so a nested checkout would otherwise fail to bind for a reason
- *  no user could act on. Keeping it account-global rather than a `.flywheel`
- *  entry also keeps a transport artifact out of the user's tree.
- *
- *  This is an address, never a lock. One project's durable state is guarded by
- *  the generation lease in `project-state-lease.ts`, which already admits
- *  concurrent owners; nothing here adds a second claim over the same state. */
-const projectDigest = (projectRoot: string): string => createHash("sha256").update(projectRoot).digest("hex").slice(0, 16);
+/** Stable digest for a project's cache key or its recorded browser address name. */
+export const projectDigest = (name: string): string => createHash("sha256").update(name).digest("hex").slice(0, 16);
 
 /** Where a project's browser token lives: the installed lane's runtime
- *  directory, keyed by the project digest, owner-only. The token belongs to
+ *  directory, keyed by the address digest, owner-only. The token belongs to
  *  the project, not to the lane that serves it: the project's web port is the
  *  same in both lanes, so a browser tab or bookmark opens the project again
  *  after a restart in either lane, and a project that moves between the
  *  installed service and a dev serve keeps its link. */
-export function projectWebTokenPath(userDataRoot: string, projectRoot: string): string {
-  return path.join(accountServeDir(userDataRoot, "installed"), `${projectDigest(projectRoot)}.web-token`);
+export function projectWebTokenPath(userDataRoot: string, addressName: string): string {
+  return path.join(accountServeDir(userDataRoot, "installed"), `${projectDigest(addressName)}.web-token`);
 }
 
 /** Where a lane's hub keeps its browser key, owner-only. Each lane's hub has an
@@ -192,26 +182,18 @@ export const accountHubOrigin = (lane: ServeLane): string => `http://${ACCOUNT_H
 const PROJECT_WEB_PORT_FIRST = ACCOUNT_HUB_PORT + 1;
 const PROJECT_WEB_PORT_COUNT = 8_000;
 
-/** The loopback port a project serves its browser page at, the same on
- *  every start so a bookmark or a tab left open reaches the project again.
- *  Each project prefers the port its digest names. The known projects claim
- *  their ports in registration order, and a project whose preferred port an
- *  earlier one claimed takes the next free port in the range. So two known
- *  projects never share a port, which would also share the browser's origin
- *  and the key it stores for that origin. A project keeps its port while the
- *  projects registered before it stay known. The range sits below the
- *  ephemeral ports the OS hands out, so an unrelated program rarely holds
- *  one; a runtime that finds its port taken binds an ephemeral one instead. */
-export function projectWebPort(projectRoot: string, knownProjectRoots: readonly string[] = []): number {
-  const preferred = (root: string): number => Number.parseInt(projectDigest(root).slice(0, 8), 16) % PROJECT_WEB_PORT_COUNT;
-  const claimed = new Set<number>();
-  let offset = 0;
-  for (const root of knownProjectRoots.includes(projectRoot) ? knownProjectRoots : [...knownProjectRoots, projectRoot]) {
-    offset = preferred(root);
-    while (claimed.has(offset)) offset = (offset + 1) % PROJECT_WEB_PORT_COUNT;
-    if (root === projectRoot) break;
-    claimed.add(offset);
-  }
+/** The loopback port of the browser page of the project whose addresses follow
+ *  from `addressName` (`project-records.ts`): the one that the name's digest
+ *  prefers, or the next one in the range that `claimed` does not hold. So two
+ *  known projects never share a port, which would also share the browser's
+ *  origin and the key it stores for that origin. The project's record keeps the
+ *  answer, so a bookmark reaches the project on every later start. The range
+ *  sits below the ephemeral ports the OS hands out, so an unrelated program
+ *  rarely holds one; a runtime that finds its port taken binds an ephemeral one
+ *  instead. */
+export function claimProjectWebPort(addressName: string, claimed: ReadonlySet<number>): number {
+  let offset = Number.parseInt(projectDigest(addressName).slice(0, 8), 16) % PROJECT_WEB_PORT_COUNT;
+  while (claimed.has(PROJECT_WEB_PORT_FIRST + offset)) offset = (offset + 1) % PROJECT_WEB_PORT_COUNT;
   return PROJECT_WEB_PORT_FIRST + offset;
 }
 
@@ -251,42 +233,55 @@ export const globalAgentsFile = (accountHome: string): string => path.join(share
  *  every surface, an editor over SSH among them. */
 export const accountProjectsDir = (accountHome: string): string => path.join(accountHome, "flywheel-projects");
 
-// Project state, under the project root the caller was given.
-export const SESSIONS_DIR = `${FLYWHEEL_DIR_NAME}/sessions`;
-export const LOG_DIR = `${FLYWHEEL_DIR_NAME}/log`;
-const AGENT_OUTPUTS_NAME = "agent-outputs";
-/** The tool-output breadcrumb tree, `.flywheel/agent-outputs/<id>`, whose only writer is `session-artifacts`. */
-export const AGENT_OUTPUTS_DIR = `${FLYWHEEL_DIR_NAME}/${AGENT_OUTPUTS_NAME}`;
-/** Every entry of `.flywheel` that holds session-scoped artifacts, named as the
- *  entry it is. They belong to the project's state generation. */
-export const SESSION_ARTIFACT_ROOTS = [path.basename(SESSIONS_DIR), AGENT_OUTPUTS_NAME, "workflows", "saved-work"] as const;
-/** The private files of work that one build saves for the next, `.flywheel/saved-work/<session>/<process>.snapshot`. The
+// Project state, under the data folder the caller was given.
+export const SESSIONS_DIR = "sessions";
+/** The debug log, below the data folder of a project or of the account. */
+export const LOG_DIR = "log";
+/** The tool-output breadcrumb tree, `agent-outputs/<id>`, whose only writer is `session-artifacts`. */
+export const AGENT_OUTPUTS_DIR = "agent-outputs";
+export const WORKFLOWS_DIR = "workflows";
+/** The private files of work that one build saves for the next, `saved-work/<session>/<process>.snapshot`. The
  *  tree is beside the session directories, so no observation of a session's files copies it. */
-export const SAVED_WORK_DIR = `${FLYWHEEL_DIR_NAME}/saved-work`;
+export const SAVED_WORK_DIR = "saved-work";
 /** The private Git directories and the captures of the project's agents on cloud machines. Their objects can hold an
  *  environment file that the person did not allow to leave this computer, so no copy for another computer takes the tree. */
-export const CLOUD_WORK_DIR = `${FLYWHEEL_DIR_NAME}/cloud-agents`;
-const EVENT_STORE_FILE = `${FLYWHEEL_DIR_NAME}/flywheel.sqlite`;
-const PROMPT_HISTORY_FILE = `${FLYWHEEL_DIR_NAME}/prompt_history.json`;
+export const CLOUD_WORK_DIR = "cloud-agents";
+/** Every entry of a data folder that holds session-scoped artifacts. They
+ *  belong to the project's state generation. */
+export const SESSION_ARTIFACT_ROOTS = [SESSIONS_DIR, AGENT_OUTPUTS_DIR, WORKFLOWS_DIR, SAVED_WORK_DIR] as const;
+/** The project's own skills, which the learning store writes. */
+export const PROJECT_SKILLS_DIR = "skills";
+/** The project's own agent personas, which the person writes. */
+export const PROJECT_AGENTS_DIR = "agents";
 
-export function resolveComposerHistoryPath(projectRoot: string): string {
-  return path.resolve(projectRoot, PROMPT_HISTORY_FILE);
+export const PROMPT_HISTORY_FILE = "prompt_history.json";
+
+export function resolveComposerHistoryPath({ stateDir, settingsDir }: { readonly stateDir: ProjectStateDir; readonly settingsDir?: ProjectSettingsDir | undefined }): string {
+  return path.join(settingsDir ?? stateDir, PROMPT_HISTORY_FILE);
 }
 
-export function resolveEventStoreDbFile(projectRoot: string): string {
-  return path.resolve(projectRoot, EVENT_STORE_FILE);
+/** The settings of a project that has its own file for them. It is in the entry only: a repository could bring one in the project's folder. */
+export const PROJECT_SETTINGS_FILE = "settings.toml";
+export const projectSettingsFile = (settingsDir: ProjectSettingsDir): string => path.join(settingsDir, PROJECT_SETTINGS_FILE);
+
+export function resolveEventStoreDbFile(stateDir: ProjectStateDir): string {
+  return path.resolve(stateDir, "flywheel.sqlite");
 }
 
-export function resolveConversationSearchDbFile(projectRoot: string): string {
-  return path.resolve(projectRoot, ".flywheel", "conversation-search.sqlite");
+export function resolveConversationSearchDbFile(stateDir: ProjectStateDir): string {
+  return path.resolve(stateDir, "conversation-search.sqlite");
 }
 
-export function resolveProjectionFoldCacheDbFile(projectRoot: string): string {
-  return path.resolve(projectRoot, ".flywheel", "projection-folds.sqlite");
+export function resolveProjectionFoldCacheDbFile(stateDir: ProjectStateDir): string {
+  return path.resolve(stateDir, "projection-folds.sqlite");
 }
 
-export function resolveSessionSummaryDbFile(projectRoot: string): string {
-  return path.resolve(projectRoot, ".flywheel", "session-summary.sqlite");
+export function resolveSessionSummaryDbFile(stateDir: ProjectStateDir): string {
+  return path.resolve(stateDir, "session-summary.sqlite");
+}
+
+export function projectSkillsDir(stateDir: ProjectStateDir): string {
+  return path.join(stateDir, PROJECT_SKILLS_DIR);
 }
 
 /**
@@ -304,13 +299,25 @@ export function toFileUri(filePath: string, cwd = process.cwd()): string {
   return pathToFileURL(resolved).href;
 }
 
-export function isHandoffPath(filePath: string | undefined): boolean {
-  if (!filePath) return false;
+/** Matches the folder that holds the session folders of a project, in the
+ *  project's own folder or in its entry, in a path that says nothing else of
+ *  its project. */
+const SESSIONS_FOLDER = /(?:^|\/)\.flywheel\/(?:projects\/[^/]+\/)?sessions(?=\/|$)/;
+
+/** What a path says below the folder that holds the session folders of a
+ *  project, such as `<session>/scratch/a.txt`, or undefined for a path that
+ *  names no such folder. */
+export function pathBelowSessions(filePath: string): string | undefined {
   const normalized = filePath.replaceAll("\\", "/");
-  return /(^|\/)\.flywheel\/sessions\/[^/]+\/[^/]+\.json$/.test(normalized);
+  const found = SESSIONS_FOLDER.exec(normalized);
+  return found === null ? undefined : normalized.slice(found.index + found[0].length).replace(/^\//, "");
 }
 
-/** One session's directory below the project root, and the entries Flywheel owns
+export function isHandoffPath(filePath: string | undefined): boolean {
+  return filePath !== undefined && /^[^/]+\/[^/]+\.json$/.test(pathBelowSessions(filePath) ?? "");
+}
+
+/** One session's directory below the data folder, and the entries Flywheel owns
  *  inside it. Every one is a relative path a contained walk resolves component by
  *  component, so `sessionId` must be exactly one path component: a session id
  *  that carried a separator, an empty name, a `..`, or a NUL would name a
@@ -326,24 +333,20 @@ export function sessionRelativeDir(sessionId: string): string {
   return `${SESSIONS_DIR}/${requireSessionIdComponent(sessionId)}`;
 }
 
-export function workflowRelativeDir(workflowId: string): string {
-  return `${FLYWHEEL_DIR_NAME}/workflows/${requireSessionIdComponent(workflowId)}`;
-}
-
 export function savedWorkRelativeDir(sessionId: string): string {
   return `${SAVED_WORK_DIR}/${requireSessionIdComponent(sessionId)}`;
 }
 
-export function resolveSavedWorkFile(projectRoot: string, sessionId: string, processId: string): string {
-  return path.resolve(projectRoot, savedWorkRelativeDir(sessionId), `${processId}.snapshot`);
+export function resolveSavedWorkFile(stateDir: ProjectStateDir, sessionId: string, processId: string): string {
+  return path.resolve(stateDir, savedWorkRelativeDir(sessionId), `${processId}.snapshot`);
 }
 
 export function ownerPidRelativePath(sessionId: string): string {
   return `${sessionRelativeDir(sessionId)}/owner.pid`;
 }
 
-export function resolveSessionDir(sessionId: string, projectRoot: string): string {
-  return path.resolve(projectRoot, sessionRelativeDir(sessionId));
+export function resolveSessionDir(sessionId: string, stateDir: ProjectStateDir): string {
+  return path.resolve(stateDir, sessionRelativeDir(sessionId));
 }
 
 /** The scratch child that holds one private project copy per bash `mutates` command. */
@@ -389,19 +392,19 @@ export function sessionScratchDir(sessionDir: string): string {
 }
 
 /** The scratch directory of one session, as a POSIX path relative to the
- *  project root, for a contained write below that root. */
+ *  data folder, for a contained write below it. */
 export function sessionScratchRelativeDir(sessionId: string): string {
   return `${sessionRelativeDir(sessionId)}/${SCRATCH_DIR_NAME}`;
 }
 
-/** Create one session directory as a contained tree: every component below the
- *  project root is created relative to its parent's descriptor, so a replaced
- *  `.flywheel`, `sessions`, or session-id component cannot redirect the session
- *  tree out of the project. */
-export function ensureSessionDir(sessionId: string, projectRoot: string): void {
-  ensureDirectoryUnder(projectRoot, sessionRelativeDir(sessionId));
+/** Create one session directory as a contained tree: the data folder and every
+ *  component below it are created relative to their parent's descriptor, so a
+ *  replaced data folder, `sessions`, or session-id component cannot redirect the
+ *  session tree. */
+export function ensureSessionDir(sessionId: string, stateDir: ProjectStateDir): void {
+  openStateDirectory(stateDir, sessionRelativeDir(sessionId)).close();
 }
 
-export function resolveOwnerPidPath(sessionId: string, projectRoot: string): string {
-  return path.resolve(projectRoot, ownerPidRelativePath(sessionId));
+export function resolveOwnerPidPath(sessionId: string, stateDir: ProjectStateDir): string {
+  return path.resolve(stateDir, ownerPidRelativePath(sessionId));
 }

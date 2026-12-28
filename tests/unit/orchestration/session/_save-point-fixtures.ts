@@ -11,6 +11,8 @@ import { tryOpenConversationTree } from "../../../../src/orchestration/session/c
 import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage";
 import { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree";
 import type { ConversationEntry, MessageEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../helpers/directories.js";
 
 export interface SavePointTestContext {
   baseDir: string;
@@ -24,8 +26,8 @@ export interface SavePointTestContext {
 
 export async function createSavePointContext(): Promise<SavePointTestContext> {
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-save-point-"));
-  const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir));
-  const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)));
+  const mgr = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store });
   const sessionId = await mgr.createChat({ name: "Chat" });
   const conversationId = (await mgr.listMetadata()).sessions.find((s) => s.id === sessionId)?.conversationId ?? "";
   const storage = await ConversationTreeStorage.tryOpen({

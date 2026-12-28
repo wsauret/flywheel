@@ -9,6 +9,7 @@ import { prepareFileMutationOperation } from "../../../../src/orchestration/sess
 import { parseFileMutationFact } from "../../../../src/orchestration/session/file-mutations/file-mutation-facts.js"
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { snapshotToFileObjectProof } from "../../../../src/orchestration/session/file-mutations/file-mutation-operation.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const MUTATION_TYPES = ["file.mutation.prepared", "file.mutation.settled", "file.changed", "file.artifact.recorded"] as const
 const MUTATION_TYPE_SET: ReadonlySet<string> = new Set(MUTATION_TYPES)
@@ -26,7 +27,7 @@ export async function withStore(run: (fixture: ReturnType<typeof createFixture>)
 
 function createFixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-file-mutation-")))
-  const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
   const sessionId = "mutation-session"
   const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
   return { root, store, writer, sessionId }

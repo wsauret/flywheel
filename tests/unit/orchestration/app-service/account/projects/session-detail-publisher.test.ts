@@ -17,7 +17,7 @@ import type { RuntimeSessionDetailResult, RuntimeSessionDetailView } from "../..
 import type { RuntimeUiPatch } from "../../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { statusCursor, type StatusView } from "../../../../../../src/protocol/session/status-protocol-types.js"
 import { budgetCursor } from "../../../../../../src/protocol/session/budget-protocol-types.js"
-import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js"
 import { durableRow, storedEvents, workflowEntry } from "../../_frontend-projection-fixtures.js"
 import { phaseBindings, phaseControl } from "../../../../workflows/vm/_tree-fixtures.js"
 import { flattenWorkflowView } from "../../../../../../src/workflows/vm/view/view-flatten.js"
@@ -33,6 +33,7 @@ import { workflowMembershipReader } from "../../../../../../src/orchestration/se
 import { composeWorkflowCompanions } from "../../../../../../src/workflows/vm/control/companions.js"
 import { readyAttempt } from "../../../../../../src/workflows/vm/graph/frontier.js"
 import { loadingSummaries } from "../../../../../helpers/session-detail-projection.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const RESTING: StatusView = {
   activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0,
@@ -103,10 +104,10 @@ describe("session detail publisher", () => {
 
   test("a step turn end publishes Resume while its concurrent sibling stays interruptible without a status edge", async () => {
     const projectRoot = tmp("detail-workflow-park-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const reader = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
-    const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+    const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
     const control = phaseControl(true)
     const initialQueue = queueFactsForState(null, flattenWorkflowView(control, phaseBindings(true)))
     await manager.publishWorkflow({
@@ -174,7 +175,7 @@ describe("session detail publisher", () => {
 
   test("plain appends to a held chat and subagent read nothing; a turn end and a rename each read once", async () => {
     const projectRoot = tmp("detail-appends-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const reader = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
     const p = publisher({ onStored: store.onStored })
@@ -213,7 +214,7 @@ describe("session detail publisher", () => {
 
   test("a parent's result whose large text is stored by reference settles its held child", async () => {
     const projectRoot = tmp("detail-reference-result-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const p = publisher({ onStored: store.onStored })
     const writer = createSessionFactWriter({ sessionId: "chat", writer: asAsyncEventWriter(store) })
     try {

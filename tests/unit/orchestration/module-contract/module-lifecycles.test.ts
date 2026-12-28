@@ -6,11 +6,12 @@ import { installedWorkspaceMigrations, reconcileModuleDefinitions, recoverSessio
 import type { ToolHistorySummary } from "../../../../src/orchestration/module-contract/module-seams.js"
 import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js"
 import { refusingEventWriter } from "../../../helpers/event-writer-doubles.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 function owner(id: string, hooks: Partial<Pick<FirstPartyModule, "sessionHistory" | "maintenance" | "definitionReconciliation" | "workspaceMigrations">>): FirstPartyModule {
   return { id, dependencies: [], contributions: [], ...hooks }
 }
-const directories = { userDataRoot: "/scratch/module-lifecycle/.flywheel", accountHome: "/scratch/module-lifecycle", projectRoot: "/scratch/module-lifecycle/project", executionCwd: "/scratch/module-lifecycle/project" }
+const directories = { userDataRoot: "/scratch/module-lifecycle/.flywheel", accountHome: "/scratch/module-lifecycle", ...projectFolders("/scratch/module-lifecycle/project"), executionCwd: "/scratch/module-lifecycle/project" }
 const reader = asAsyncEventReadSurface(inMemoryEventReader([]))
 const writer = refusingEventWriter()
 const launcher: LauncherScope = {
@@ -39,7 +40,7 @@ test("history recovery joins every installed owner's admitted work before report
       throw failures[1]
     } } }),
   ]
-  const completed = recoverSessionHistory({ sessionId: "session", reader, projectionReader: reader, writer, projectRoot: directories.projectRoot }, catalog)
+  const completed = recoverSessionHistory({ sessionId: "session", reader, projectionReader: reader, writer, ...projectFolders(directories.projectRoot) }, catalog)
     .catch((cause: unknown) => { error = cause }).finally(() => { settled = true })
   await started.promise
   await Promise.resolve()

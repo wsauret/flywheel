@@ -26,6 +26,19 @@ export async function descendantProcesses(pid: number): Promise<readonly Process
   return descendants(pid)
 }
 
+/** The working directory of a live process, which for a project executor is its project. Windows has no answer. */
+export function processCwd(pid: number): string | undefined {
+  if (process.platform === "linux") {
+    try {
+      return fs.readlinkSync(`/proc/${pid}/cwd`)
+    } catch {
+      return undefined
+    }
+  }
+  const listed = Bun.spawnSync(["lsof", "-a", "-d", "cwd", "-p", String(pid), "-Fn"], { windowsHide: true }).stdout.toString()
+  return listed.split("\n").find((line) => line.startsWith("n"))?.slice(1)
+}
+
 /** Real containers with no crash backstop: the payload is admitted at once and
  *  ownership is surrendered to nobody. It is what a test needs when it wants a
  *  real process and not a guardian; production never launches this way. The

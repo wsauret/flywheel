@@ -10,6 +10,7 @@ import {
   userMessage,
   type SavePointTestContext,
 } from "./_save-point-fixtures";
+import { projectFolders } from "../../../helpers/directories.js";
 
 let ctx: SavePointTestContext;
 
@@ -26,7 +27,7 @@ describe("save-point identity reservations", () => {
     const eventWriter = asAsyncEventWriter(ctx.store);
     let refuse = false;
     const controller = createConversationTreeWriterController({
-      conversationId: ctx.conversationId, sessionId: ctx.sessionId, projectRoot: ctx.baseDir,
+      conversationId: ctx.conversationId, sessionId: ctx.sessionId, ...projectFolders(ctx.baseDir),
       store: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store),
       writer: {
         ...eventWriter,

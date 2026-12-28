@@ -235,6 +235,8 @@ export function Composer(props: ComposerProps) {
   onMount(() => props.ref?.({
     persistDraft: persistCurrentDraft,
     appendInput: (sessionId, input) => mergeIntoDraft(input, sessionId),
+    loadsAttachment: promptAttachments.loading,
+    isEmpty: () => textWithPendingPaste(inputText()) === "",
     adoptDraft(pendingKey, sessionId) {
       if (promptRef.current() && (bufferOwnerId === pendingKey || bufferOwnerId === sessionId)) {
         pasteBurst.flushBeforeModifiedInput()

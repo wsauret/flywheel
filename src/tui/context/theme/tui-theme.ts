@@ -39,6 +39,13 @@ export type TuiTheme = {
    *  read as subtly elevated in every theme. `backgroundPanel` varies too
    *  much across theme files to serve this role. */
   backgroundRaised: RGBA
+  /** Resolver-derived surface of the session list beside the chat: `background`
+   *  one lightness step darker, or lighter where a darker one has no room. The
+   *  step alone separates the two, so no line stands between them. */
+  backgroundDrawer: RGBA
+  /** The fill of the selected row on `backgroundDrawer`: `backgroundElement`,
+   *  moved where the two are too close to tell apart, as in light themes. */
+  backgroundDrawerSelected: RGBA
   backgroundPanel: RGBA
   backgroundElement: RGBA
   backgroundMenu: RGBA

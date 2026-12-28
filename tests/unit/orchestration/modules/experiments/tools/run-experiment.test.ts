@@ -8,7 +8,7 @@ import type { ExperimentSnapshot } from "../../../../../../src/orchestration/mod
 import { realpath, symlink } from "node:fs/promises"
 import { join } from "node:path"
 import type { ExperimentProxyMeasuredFact } from "../../../../../../src/orchestration/modules/experiments/state/facts.js"
-import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js"
 import { experimentInterruptionMessage, makeContext, stoppableExperimentOperation, testExperimentOperation } from "../../../agent-runtime/tools/_fixtures.js"
 
 const snapshot: ExperimentSnapshot = {
@@ -39,8 +39,8 @@ const snapshot: ExperimentSnapshot = {
   initializedSinceStart: true, guardRevision: 2,
 }
 
-const context = makeContext({ executionCwd: "/experiment", projectRoot: "/experiment" })
-const inDirectory = (workDir: string) => makeContext({ executionCwd: workDir, projectRoot: workDir })
+const context = makeContext({ executionCwd: "/experiment", ...projectFolders("/experiment") })
+const inDirectory = (workDir: string) => makeContext({ executionCwd: workDir, ...projectFolders(workDir) })
 
 function cappedRun(runNumber: number): ExperimentRun {
   return { run: runNumber, segment: 1, commit: "abc", metric: 10, metrics: {}, status: "keep", description: "kept", timestamp: runNumber, confidence: null, durationMs: null }

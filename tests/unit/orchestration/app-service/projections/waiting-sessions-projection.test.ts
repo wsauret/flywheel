@@ -9,7 +9,7 @@ import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import { asAsyncEventReadSurface, StateRequestNotServedError, type AsyncEventReadSurface, type LocalSqliteEventStore, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import type { WaitingSession } from "../../../../../src/protocol/session/question-protocol-types.js"
-import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
+import { countStateRequests } from "../../../../helpers/state-requests.js"
 
 const opened: Array<{ readonly store: LocalSqliteEventStore; readonly directory: string }> = []
 
@@ -31,14 +31,17 @@ function openStore() {
   return { store, path }
 }
 
-function requested(store: LocalSqliteEventStore, sessionId: string, interactionId: string, timestamp = 2, questions = ["Continue?"]): StoredFact {
-  const request = questions.map((question) => ({ question, choices: [{ kind: "option", choiceId: "continue", label: "Yes" }], multiSelect: false }))
-  return store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "agent_input.requested", version: 3, actor: "agent", timestamp, payload: { interactionId, conversationId: "conv-1", toolUseId: interactionId, request } })
+function request(sessionId: string, interactionId: string, timestamp = 2, questions = ["Continue?"]) {
+  const asked = questions.map((question) => ({ question, choices: [{ kind: "option", choiceId: "continue", label: "Yes" }], multiSelect: false }))
+  return { aggregateId: `session:${sessionId}`, sessionId, type: "agent_input.requested", version: 3, actor: "agent", timestamp, payload: { interactionId, conversationId: "conv-1", toolUseId: interactionId, request: asked } } as const
 }
 
-function answered(store: LocalSqliteEventStore, sessionId: string, interactionId: string, timestamp = 3): void {
-  store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "agent_input.answered", version: 3, actor: "user", timestamp, payload: { interactionId, answers: { "Continue?": { kind: "choice", selections: [{ choiceId: "continue" }], text: "Yes" } } } })
+function answer(sessionId: string, interactionId: string, timestamp = 3) {
+  return { aggregateId: `session:${sessionId}`, sessionId, type: "agent_input.answered", version: 3, actor: "user", timestamp, payload: { interactionId, answers: { "Continue?": { kind: "choice", selections: [{ choiceId: "continue" }], text: "Yes" } } } } as const
 }
+
+const requested = (store: LocalSqliteEventStore, ...args: Parameters<typeof request>): StoredFact => store.append(request(...args))
+const answered = (store: LocalSqliteEventStore, ...args: Parameters<typeof answer>): StoredFact => store.append(answer(...args))
 
 function project(store: LocalSqliteEventStore, reader: AsyncEventReadSurface = asAsyncEventReadSurface(store)) {
   const patches: RuntimeUiPatchInput[] = []
@@ -82,27 +85,30 @@ describe("waiting sessions projection", () => {
     projection.dispose()
   })
 
-  test("a question that a session asks while the baseline reads reaches the set", async () => {
+  test("a question stored while the baseline reads reaches the set once, on either side of the baseline's ceiling", async () => {
     const { store } = openStore()
     requested(store, "early", "tool-1")
     const base = asAsyncEventReadSurface(store)
-    const gate = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    const captured = Promise.withResolvers<void>()
     const paused: AsyncEventReadSurface = {
       ...base,
-      // The baseline captures its ceiling, then waits while a fact lands above it.
       capturePosition: async () => {
+        await started.promise
         const position = await base.capturePosition()
-        await gate.promise
+        await captured.promise
         return position
       },
     }
     const { projection, sessionIds } = project(store, paused)
     const first = sessionIds()
-    await Promise.resolve()
-    requested(store, "late", "tool-2")
-    gate.resolve()
+    requested(store, "below", "tool-2")
+    started.resolve()
+    await Bun.sleep(0)
+    requested(store, "above", "tool-3")
+    captured.resolve()
 
-    expect(await first).toEqual(["early", "late"])
+    expect(await first).toEqual(["early", "below", "above"])
     projection.dispose()
   })
 
@@ -112,16 +118,13 @@ describe("waiting sessions projection", () => {
     requested(store, "duplicate", "tool-2")
     requested(store, "duplicate", "tool-2")
     requested(store, "healthy", "tool-3")
-    const later = requested(store, "later", "tool-6")
-    const corruptPayload = (position: number) => {
-      const db = new Database(path)
-      try {
-        db.query("UPDATE event SET payload = ? WHERE position = ?").run("{\"question\": storedsecret", position)
-      } finally {
-        db.close()
-      }
+    requested(store, "later", "tool-6")
+    const db = new Database(path)
+    try {
+      db.query("UPDATE event SET payload = ? WHERE position = ?").run("{\"question\": storedsecret", corrupt.position)
+    } finally {
+      db.close()
     }
-    corruptPayload(corrupt.position)
     const warn = spyOn(Log.create({ service: "waiting-sessions-projection" }), "warn")
     try {
       const { projection, sessionIds } = project(store)
@@ -131,9 +134,8 @@ describe("waiting sessions projection", () => {
       requested(store, "duplicate", "tool-4")
       requested(store, "other", "tool-5")
       expect(await sessionIds()).toEqual(["healthy", "later", "other"])
-      // Damage found after the baseline, by the read of one session.
-      corruptPayload(later.position)
-      answered(store, "later", "tool-6")
+      // Damage that a fact stored after the baseline brings.
+      requested(store, "later", "tool-6")
       expect(await sessionIds()).toEqual(["healthy", "other"])
       projection.dispose()
 
@@ -144,76 +146,68 @@ describe("waiting sessions projection", () => {
     }
   })
 
-  test("the first request silently loads closed chats and a refused read rebuilds that baseline on retry", async () => {
+  test("the first request silently loads closed chats, and the request after a refused baseline reads it again", async () => {
     const { store } = openStore()
     requested(store, "closed", "tool-1", 5, ["  Which\n  branch? ", "Which commit?"])
     requested(store, "answered", "tool-2")
     answered(store, "answered", "tool-2")
-    const closed = { sessionId: "closed", openedAt: 5, question: "Which branch?" }
     const base = asAsyncEventReadSurface(store)
-    let refuse = false
-    const notServed = () => Promise.reject(new StateRequestNotServedError("not served"))
-    const reader: AsyncEventReadSurface = {
-      ...base,
-      capturePosition: () => refuse ? notServed() : base.capturePosition(),
-      readPage: (...args) => refuse ? notServed() : base.readPage(...args),
-    }
-    const warn = spyOn(Log.create({ service: "waiting-sessions-projection" }), "warn")
-    try {
-      const counter = countStateRequests(reader)
-      const { projection, patches, sessions } = project(store, counter.reader)
-      expect(counter.take()).toEqual([])
-      expect(await sessions()).toEqual([closed])
-      expect(patches).toEqual([])
+    let refuse = true
+    const counter = countStateRequests<AsyncEventReadSurface>({ ...base, readPage: (...args) => refuse ? Promise.reject(new StateRequestNotServedError("not served")) : base.readPage(...args) })
+    const { projection, patches, sessions } = project(store, counter.reader)
+    expect(counter.take()).toEqual([])
 
-      refuse = true
-      requested(store, "asks", "tool-2", 9)
-      await expect(sessions()).rejects.toBeInstanceOf(StateRequestNotServedError)
-      refuse = false
+    await expect(sessions()).rejects.toBeInstanceOf(StateRequestNotServedError)
+    requested(store, "asks", "tool-3", 9)
+    refuse = false
 
-      expect(await sessions()).toEqual([closed, { sessionId: "asks", openedAt: 9, question: "Continue?" }])
-      // The session whose read was refused advances again from its next fact.
-      answered(store, "asks", "tool-2", 12)
-      expect(await sessions()).toEqual([closed])
-      expect(warn.mock.calls.flatMap(([, fields]) => Array.isArray(fields?.sessionIds) ? fields.sessionIds : [])).toEqual([])
-      projection.dispose()
-    } finally {
-      warn.mockRestore()
-    }
+    expect(await sessions()).toEqual([{ sessionId: "closed", openedAt: 5, question: "Which branch?" }, { sessionId: "asks", openedAt: 9, question: "Continue?" }])
+    expect(patches).toEqual([])
+    projection.dispose()
   })
 
-  test("advancing the set reads what one change costs, whatever the session count or history length", async () => {
-    async function costPerChange(sessions: number, history: number): Promise<Array<readonly [number, number]>> {
-      const { store } = openStore()
-      let timestamp = 1
-      for (let index = 0; index < sessions; index += 1) {
-        for (let turn = 0; turn < history; turn += 1) {
-          requested(store, `chat-${index}`, `tool-${turn}`, timestamp++)
-          answered(store, `chat-${index}`, `tool-${turn}`, timestamp++)
-        }
-      }
-      const counter = countStateRequests(asAsyncEventReadSurface(store))
-      const { projection, sessionIds } = project(store, counter.reader)
-      await sessionIds()
-      // The first change to a session folds it once; later changes advance that fold.
-      requested(store, "chat-0", "warm", timestamp++)
-      await sessionIds()
-      counter.take()
-      const costs: Array<readonly [number, number]> = []
-      for (let change = 0; change < 4; change += 1) {
-        if (change % 2 === 0) answered(store, "chat-0", change === 0 ? "warm" : `next-${change - 1}`, timestamp++)
-        else requested(store, "chat-0", `next-${change}`, timestamp++)
-        expect(await sessionIds()).toEqual(change % 2 === 0 ? [] : ["chat-0"])
-        const requests = counter.take()
-        costs.push([requests.length, factsRead(requests)])
-      }
-      projection.dispose()
-      return costs
-    }
+  test("a watcher hears every session that one commit moved, until it stops", async () => {
+    const { store } = openStore()
+    requested(store, "early", "tool-1", 5)
+    requested(store, "behind", "tool-2", 6)
+    const { projection } = project(store)
+    await projection.load()
+    const heard: string[][] = []
+    const stop = projection.watch((sessionIds) => { heard.push([...sessionIds]) })
 
-    const small = await costPerChange(3, 2)
-    expect(small.every(([, facts]) => facts <= 1)).toBe(true)
-    expect(await costPerChange(30, 2)).toEqual(small)
-    expect(await costPerChange(3, 20)).toEqual(small)
+    // A second question waits behind the docked one, so that chat did not move.
+    store.appendBatch([answer("early", "tool-1", 9), request("behind", "tool-3", 9), request("asks", "tool-4", 9)])
+    await projection.load()
+    expect(heard).toEqual([["early", "asks"]])
+    expect(projection.waiting("early")).toBeUndefined()
+    expect(projection.waiting("asks")).toEqual({ sessionId: "asks", openedAt: 9, question: "Continue?" })
+
+    stop()
+    answered(store, "asks", "tool-4", 15)
+    await projection.load()
+    expect(heard).toHaveLength(1)
+    projection.dispose()
+  })
+
+  test("no change after the baseline reads the store, the first one of a chat with a long history included", async () => {
+    const { store } = openStore()
+    let timestamp = 1
+    for (const sessionId of ["chat-0", "chat-1", "chat-2"]) {
+      for (let turn = 0; turn < 20; turn += 1) {
+        requested(store, sessionId, `tool-${turn}`, timestamp++)
+        answered(store, sessionId, `tool-${turn}`, timestamp++)
+      }
+    }
+    const counter = countStateRequests(asAsyncEventReadSurface(store))
+    const { projection, sessionIds } = project(store, counter.reader)
+    expect(await sessionIds()).toEqual([])
+    counter.take()
+
+    requested(store, "chat-0", "next", timestamp++)
+    expect(await sessionIds()).toEqual(["chat-0"])
+    answered(store, "chat-0", "next", timestamp++)
+    expect(await sessionIds()).toEqual([])
+    expect(counter.take()).toEqual([])
+    projection.dispose()
   })
 })

@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FLYWHEEL_DIR_NAME } from "../../platform/files/directory-authorities.js";
+import type { ProjectStateDir } from "../../platform/files/project-state-directory.js";
 import type { DefinitionResolution } from "../definition-resolution.js";
 import { loadAssetResolution, readAssetResolution, type AgentAssetRoot } from "./loader.js";
 import { engineeringDoctrineText as bundledEngineeringDoctrine, systemPromptText as bundledSystemPrompt } from "./manifest.js";
@@ -13,7 +13,7 @@ import { engineeringDoctrineText as bundledEngineeringDoctrine, systemPromptText
 const sourceRoot = dirname(fileURLToPath(import.meta.url));
 
 interface AssetDirectories {
-  readonly projectRoot: string;
+  readonly stateDir: ProjectStateDir;
   readonly userDataRoot: string;
 }
 
@@ -23,7 +23,7 @@ interface AssetDirectories {
  *  startup-selected directory authorities (ARCH-DIRECTORIES-003), so this resolves no path
  *  of its own. */
 const agentAssetRoots = (directories: AssetDirectories): readonly AgentAssetRoot[] => [
-  { dir: join(directories.projectRoot, FLYWHEEL_DIR_NAME), layer: "project" },
+  { dir: directories.stateDir, layer: "project" },
   { dir: directories.userDataRoot, layer: "user" },
   { dir: sourceRoot, layer: "bundled" },
 ];

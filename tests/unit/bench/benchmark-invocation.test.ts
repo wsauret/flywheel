@@ -3,6 +3,7 @@ import type { UsageEntry } from "../../../src/infra/providers/llm/usage/usage-en
 import type { Agent, AgentFactory, AgentOptions, AgentRunResult, OmitAgentOptions, HostToolSurfaces } from "../../../src/orchestration/agent-runtime/types.js";
 import { createBenchmarkAccounting } from "../../../src/orchestration/modules/development/benchmark/accounting/accounting.js";
 import { invokeBenchmarkAgent } from "../../../src/orchestration/modules/development/benchmark/execution/invocation.js";
+import { projectFolders } from "../../helpers/directories.js";
 
 const BASE_USAGE: UsageEntry = {
   attemptId: "00000000-0000-4000-8000-000000000001",
@@ -23,7 +24,7 @@ function options(onEvent: AgentOptions["onEvent"] = () => undefined): OmitAgentO
     model: "model",
     purpose: { kind: "persona-benchmark" },
     executionCwd: "/project",
-    projectRoot: "/project",
+    ...projectFolders("/project"),
     userDataRoot: "/user-data",
     accountHome: "/home",
     onEvent,

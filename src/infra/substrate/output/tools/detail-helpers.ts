@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { isHandoffPath } from "../../../platform/files/paths.js";
 import { deslugify } from "../../../providers/canonical-name.js";
 import { ShellScanner, type ShellCommand, type ShellScanStep } from "./shell-words.js";
 
@@ -57,8 +58,7 @@ export function formatRelativePath(filePath: string | undefined | null, executio
 export function formatDisplayPath(filePath: string | undefined | null, executionCwd: string): string | null {
   const relative = formatRelativePath(filePath, executionCwd);
   if (relative === null) return null;
-  const sessionHandoffMatch = relative.match(/\.flywheel\/sessions\/[^/]+\/([^/]+\.json)$/);
-  return sessionHandoffMatch ? `[handoff] ${sessionHandoffMatch[1]}` : relative;
+  return isHandoffPath(relative) ? `[handoff] ${path.posix.basename(relative)}` : relative;
 }
 
 /** What one step of a `ShellDetailStream` adds. */

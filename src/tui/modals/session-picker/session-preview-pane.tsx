@@ -1,14 +1,15 @@
 /** @jsxImportSource @opentui/solid */
 
-import type { Accessor, JSX } from "solid-js"
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js"
+import type { Accessor, JSX, ParentProps } from "solid-js"
+import { createEffect, createSignal, on, onCleanup, Show, untrack } from "solid-js"
 import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core"
-import { formatCostSplit } from "../../../protocol/client/format.js"
-import type { SessionCatalogRow } from "../../../protocol/runtime/app-service-types.js"
 import type { DiffColorMode } from "../../../orchestration/config/schema/schema.js"
+import { QuestionImagesProvider } from "../../context/attachment-images.js"
+import { ClientExtensionsProvider } from "../../context/agent-cards/client-extensions.js"
+import { SubagentControlsProvider } from "../../context/agent-cards/subagent-controls.js"
+import { NavigationProvider } from "../../context/navigation.js"
 import { TranscriptRows } from "../../transcript/output-blocks/transcript-rows.js"
 import { useTheme } from "../../context/theme.js"
-import { displayWidth, truncateToWidth } from "../../terminal/text.js"
 import { plainScroll, ScrollPreserveProvider } from "../../context/transcript/scroll-preserve.js"
 import { BlockDisclosureProvider, createBlockDisclosureChannel } from "../../context/transcript/block-disclosure.js"
 import type { SessionPreviewReader, SessionPreviewState } from "./use-session-preview.js"
@@ -18,7 +19,14 @@ import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 import type { PresentedTerminalRow } from "../../transcript/output-blocks/visible-output-blocks.js"
 
 interface SessionPreviewPaneProps {
-  readonly session?: SessionCatalogRow
+  /** The identity of the chat that shows. */
+  readonly subject: string
+  /** The id of the chat's project, where its links lead. */
+  readonly project: string
+  /** Whether another project is in front, whose controls and images do not reach the chat. */
+  readonly foreign: boolean
+  /** Follows a link in a project. */
+  readonly onFollowLink: (project: string, uri: string) => void
   readonly preview: SessionPreviewState
   readonly width: number
   readonly height: number
@@ -27,30 +35,36 @@ interface SessionPreviewPaneProps {
   readonly onReader?: (reader: SessionPreviewReader | undefined) => void
 }
 
+/** The messages of a chat to read only, at their newest output. */
 export function SessionPreviewPane(props: SessionPreviewPaneProps): JSX.Element {
-  const { theme } = useTheme()
-  const selectedSessionId = createMemo(() => props.session?.id ?? props.preview.sessionId)
-  const stats = createMemo(() => props.session ? sessionStats(props.session, props.width) : "")
-
   return (
     <box width={props.width} height={props.height} flexDirection="column">
-      <Show when={selectedSessionId()} keyed>
+      <Show when={props.subject} keyed>
         {(_id) => {
-          // A late first reading must not push the reader down during this visit.
-          const hasReading = untrack(stats) !== ""
-          const heading = () => props.preview.status === "unavailable" && props.preview.blocks.length
-            ? "Preview is out of date" : hasReading ? stats() : ""
-          return <>
-            <Show when={heading()}>{line => <text fg={theme.textMuted} wrapMode="none" truncate>{line()}</text>}</Show>
-            <PreviewTranscript {...props} bodyHeight={Math.max(1, props.height - (heading() ? 1 : 0))} />
-          </>
+          // A link is followed once the list closed, when no row is selected any more.
+          const [initialProject, initiallyForeign] = untrack(() => [props.project, props.foreign] as const)
+          const followLink = (uri: string): void => { props.onFollowLink(initialProject, uri) }
+          return (
+            <NavigationProvider value={followLink}>
+              {initiallyForeign ? <OutsideProject><PreviewTranscript {...props} /></OutsideProject> : <PreviewTranscript {...props} />}
+            </NavigationProvider>
+          )
         }}
       </Show>
     </box>
   )
 }
 
-function PreviewTranscript(props: SessionPreviewPaneProps & { bodyHeight: number }): JSX.Element {
+/** Takes away what the project in front gives its transcripts. */
+function OutsideProject(props: ParentProps): JSX.Element {
+  return (
+    <SubagentControlsProvider value={undefined}><ClientExtensionsProvider value={[]}><QuestionImagesProvider value={undefined}>
+      {props.children}
+    </QuestionImagesProvider></ClientExtensionsProvider></SubagentControlsProvider>
+  )
+}
+
+function PreviewTranscript(props: SessionPreviewPaneProps): JSX.Element {
   const { theme } = useTheme()
   const disclosure = createBlockDisclosureChannel()
   const registry = createMountedRowRegistry()
@@ -62,7 +76,9 @@ function PreviewTranscript(props: SessionPreviewPaneProps & { bodyHeight: number
   let frameExtent = 0
   let viewportWidth = 0
   let viewportHeight = 0
-  let initialized = false
+  // Tables and code get their height after the first frame, so the newest
+  // output stays in view until the person scrolls.
+  let followsEnd = true
   untrack(() => props.onReader?.(undefined))
   onCleanup(() => props.onReader?.(undefined))
   createEffect(on(scrollbox, scroll => {
@@ -75,10 +91,9 @@ function PreviewTranscript(props: SessionPreviewPaneProps & { bodyHeight: number
     if (scroll.content.height <= 0 || scroll.viewport.height <= 0) return
     const reflow = scroll.scrollHeight !== frameExtent || scroll.viewport.width !== viewportWidth || scroll.viewport.height !== viewportHeight
     frameExtent = scroll.scrollHeight
-    if (!initialized) {
-      scroll.scrollTo(Math.max(0, scroll.content.height - scroll.viewport.height))
-      initialized = true
-    } else if (anchor && (reflow || scroll.scrollTop === placedOffset)) {
+    if (!reflow && scroll.scrollTop !== placedOffset) followsEnd = false
+    if (followsEnd) scroll.scrollTo(Math.max(0, scroll.content.height - scroll.viewport.height))
+    else if (anchor && (reflow || scroll.scrollTop === placedOffset)) {
       const top = rows.get(anchor.key)?.el.getLayout().top
       if (top !== undefined) scroll.scrollTo((anchor.text ? registry.resolveText(anchor.key, anchor.text) : undefined) ?? top + anchor.offset)
     } else anchor = undefined
@@ -121,7 +136,7 @@ function PreviewTranscript(props: SessionPreviewPaneProps & { bodyHeight: number
       <ScrollPreserveProvider value={plainScroll}>
         <scrollbox
           ref={setScrollbox}
-          maxHeight={props.bodyHeight}
+          maxHeight={props.height}
           viewportOptions={{ paddingRight: 1 }}
           verticalScrollbarOptions={{ paddingLeft: 1, trackOptions: { foregroundColor: theme.border, backgroundColor: theme.backgroundElement } }}
         >
@@ -140,22 +155,4 @@ function PreviewTranscript(props: SessionPreviewPaneProps & { bodyHeight: number
       </ScrollPreserveProvider>
     </BlockDisclosureProvider>
   </Show>
-}
-
-const UPDATING_MARK = " · totals updating"
-
-/** The statistics line of `session` for a pane with `width` columns of text. */
-function sessionStats(session: SessionCatalogRow, width: number): string {
-  if (session.totalsLoading) return ""
-  const parts: string[] = []
-  const context = Math.min(100, Math.round(session.contextPercent))
-  if (context > 0) parts.push(`${context}% context`)
-  const cost = formatCostSplit(session.totalCost, session.totalBilledCost)
-  if (cost) parts.push(cost)
-  if (session.priceUnavailable) parts.push("price unavailable")
-  if (!parts.length) return ""
-  const totals = parts.join(" · ")
-  if (!session.totalsUpdating) return totals
-  // A narrow pane cuts the totals before the mark, so no total shows as exact.
-  return `${truncateToWidth(totals, width - displayWidth(UPDATING_MARK), "…")}${UPDATING_MARK}`
 }

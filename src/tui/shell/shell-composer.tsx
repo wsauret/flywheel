@@ -1,24 +1,21 @@
 /** @jsxImportSource @opentui/solid */
-import { useKeyboard } from "@opentui/solid"
 import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { createMemo, Show, type Accessor } from "solid-js"
-import { useOverlay } from "@tui/components/modal/modal"
-import { useQuestionInput } from "@tui/components/modal/question-input"
 import { useKeymap } from "@tui/context/keymap"
 import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
 import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import type { ProviderSetup } from "../../protocol/client/providers/provider-setup.js"
 import type { Clipboard } from "../terminal/clipboard.js"
 import type { TuiFaultAction, TuiFaultNotice } from "../tui-module.js"
+import { createAsyncReporter } from "../context/toast-presenter.js"
 import { createCommandDispatch, createCommandUsageRecorder } from "../commands/command-dispatch.js"
-import { exitTUI } from "../terminal/exit.js"
 import { Composer } from "../components/composer/composer.js"
 import { CapacityWaitNotice } from "../components/notices/capacity-wait-notice.js"
 import { RuntimeNotice } from "../components/notices/runtime-notice.js"
-import { QuestionDock } from "./question-dock.js"
+import { QuestionDock } from "./question/question-dock.js"
 import type { OutputWindowCommandType } from "../transcript/output-window/output-window.js"
 import { createComposerBorderLayout } from "../hooks/composer/create-composer-border-layout.js"
-import { createKeyboardHandler } from "./create-keyboard-handler.js"
+import type { ProjectKeys } from "./create-keyboard-handler.js"
 import { onceWhen } from "../hooks/wiring/once-when.js"
 import { useShellState } from "../hooks/state/shell-state.js"
 import { projectShellPrompt, useCommands } from "../hooks/composer/use-commands.js"
@@ -38,13 +35,10 @@ interface ShellCommandsDeps {
   readonly faultAction: Accessor<TuiFaultAction | undefined>
 }
 
-/** The composer's command line and the shell's keys: slash command dispatch,
- *  composer submission, and the key handler. */
+/** The composer's command line and the project's keys: slash command dispatch,
+ *  composer submission, and what the terminal's key handler reaches here. */
 export function createShellCommands(deps: ShellCommandsDeps) {
   const { signals, services } = useShellState()
-  const { keymap } = useKeymap()
-  const overlay = useOverlay()
-  const questionInput = useQuestionInput()
   const { composer, places, overlays } = deps
   const { modals } = overlays
   const dispatch = createCommandDispatch({
@@ -76,31 +70,29 @@ export function createShellCommands(deps: ShellCommandsDeps) {
     providerSetup: deps.providerSetup,
     openSubscriptionSpendReview: modals.openSubscriptionSpendReview,
   })
-  const { handleKey, promptBarActions } = createKeyboardHandler({
+  const keys: ProjectKeys = {
     signals,
-    keymap,
-    showToast: services.showToast,
-    exit: exitTUI,
-    tabs: places.tabs,
-    startNewChat: places.startNewChat,
     chat: composer.chat,
     openSessionsModal: modals.openSessionsModal,
+    openCommandPalette: modals.openCommandPalette,
     sessionControls: composer.sessionControls,
     faultAction: deps.faultAction,
-    overlay,
-    questionInput,
     promptPopup: composer.popupKeySlot,
-    openCommandPalette: modals.openCommandPalette,
+    messageBoxEmpty: () => composer.handle().isEmpty(),
     findBar: deps.findBar,
-    switchForeground: places.switchForeground,
     dispatchOutputCommand: deps.dispatchOutputCommand,
-    closeTab: places.closeTab,
-  })
-  useKeyboard(handleKey)
-  return { dispatch, handleComposerSubmit: commands.handleComposerSubmit, promptBarActions }
+  }
+  return { dispatch, handleComposerSubmit: commands.handleComposerSubmit, keys }
 }
 
 type ShellCommands = ReturnType<typeof createShellCommands>
+
+/** What the prompt's buttons do with the tabs of the terminal. */
+interface PromptTabMoves {
+  readonly newChatInFront: () => Promise<void>
+  readonly closeFront: () => void
+  readonly next: () => void
+}
 
 /** The prompt area: the runtime fault notice, the module strips, the capacity
  *  wait, and the composer with its border. */
@@ -110,18 +102,24 @@ export function ShellComposer(props: {
   readonly commands: ShellCommands
   readonly places: ShellPlaces
   readonly overlays: ShellOverlays
+  /** The fault notice, while it belongs above the prompt. */
   readonly runtimeFault: Accessor<TuiFaultNotice | null>
   readonly captureFocus: Accessor<boolean>
   readonly clipboard: Clipboard
+  readonly navigation: PromptTabMoves
+  /** How many tabs, and how many chats other than the one in front that need the person, over every project. */
+  readonly openTabs: Accessor<number>
+  readonly needsYouCount: Accessor<number>
 }) {
   /* eslint-disable solid/reactivity -- the shell's owners are static for the shell's lifetime */
-  const { composer, commands, places, overlays, runtimeFault } = props
+  const { composer, commands, places, overlays, runtimeFault, navigation } = props
   /* eslint-enable solid/reactivity */
   const { modals, slots } = overlays
   const { signals, services } = useShellState()
   const { keymap } = useKeymap()
   const dimensions = useTerminalSize()
   const lineWidth = createMemo(() => Math.max(dimensions().width, 40))
+  const reportAsync = createAsyncReporter(services.showToast)
   const inChat = createMemo(() => signals.sessionKind() === "chat")
   // eslint-disable-next-line solid/reactivity -- onceWhen evaluates this condition inside its createEffect scope
   onceWhen(() => Boolean(signals.foregroundId()) && inChat(), () => startupTrace("chat input mode ready"))
@@ -129,18 +127,21 @@ export function ShellComposer(props: {
     const target = signals.foregroundTarget()
     return target?.kind === "pending" ? target.key : target?.sessionId
   }
-  const { layout: promptBorderLayout, needsYouCount, dismissUpdate: dismissUpdateStatus } = createComposerBorderLayout({
+  const { layout: promptBorderLayout, dismissUpdate: dismissUpdateStatus } = createComposerBorderLayout({
     signals,
     terminalWidth: lineWidth,
     composerStatus: slots.composerStatus,
     chordFor: keymap.chordFor,
     resumeOffered: () => composer.sessionControls.offered().primary === "resume",
-    activeSessionCount: places.activeSessionCount,
+    // eslint-disable-next-line solid/reactivity -- the terminal's accessors are static for the shell's lifetime
+    openTabs: props.openTabs,
+    // eslint-disable-next-line solid/reactivity -- the terminal's accessors are static for the shell's lifetime
+    needsYouCount: props.needsYouCount,
   })
   const ModuleStrips = slots.Strips
   return (
     <box flexShrink={1} minHeight={0}>
-      <Show when={signals.foregroundId() ? runtimeFault() : null}>
+      <Show when={runtimeFault()}>
         {(fault) => <RuntimeNotice notice={fault()} placement="composer" />}
       </Show>
       <Show when={signals.sessionState() !== null && signals.foregroundId()} keyed>
@@ -164,7 +165,7 @@ export function ShellComposer(props: {
         promptAttachSlot={composer.attachSlot}
         spinnerSource={signals.spinnerStatusSource}
         promptBorderLayout={promptBorderLayout}
-        needsYouCount={needsYouCount}
+        needsYouCount={props.needsYouCount}
         onDismissUpdate={dismissUpdateStatus}
         history={composer.promptHistory}
         commandFrequency={composer.commandUses}
@@ -188,9 +189,9 @@ export function ShellComposer(props: {
         onOpenSessions={modals.openSessionsModal}
         onModuleAction={overlays.activateModuleRow}
         onOpenModel={() => { void modals.openActiveModelPicker() }}
-        onNew={commands.promptBarActions.newChat}
-        onClose={commands.promptBarActions.closeTab}
-        onNextTab={commands.promptBarActions.nextTab}
+        onNew={() => { reportAsync(navigation.newChatInFront) }}
+        onClose={navigation.closeFront}
+        onNextTab={navigation.next}
         onOpenBackground={modals.openBackgroundModal}
         onRevealWatch={() => {
           const watch = signals.outputTranscript().unreadWatch?.()

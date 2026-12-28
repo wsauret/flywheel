@@ -286,7 +286,7 @@ Terminal spinners stay vertically centered beside the text throughout each rotat
 
 A session appears active in tab and session indicators while Flywheel owes work for it, including while its parent agent waits for running background commands, subagents, or workflows. It appears idle only after Flywheel yields the turn to the user.
 
-The terminal session picker marks a working session with the spinner of its tab and an open session that waits for work with a muted dot. A closed session has no mark. Nothing in a closed session's row suggests an error or that it cannot open.
+In the terminal session picker, a question or stop mark comes first. Otherwise, a working session shows its tab spinner and an open session waiting for work shows a muted dot. A closed session shows a yellow star if pinned and no mark otherwise. Nothing suggests that a closed session cannot open.
 
 ## PI-INTERACTION-105: A session's prompt shows its activity in every view
 
@@ -432,13 +432,13 @@ On every client, Find can match every occurrence of text or a regular expression
 
 On every client, typing finds sessions whose title, short title, or id has a word starting with each typed word. Below those, sessions with a person or agent message containing every typed word appear best first, each with the matching words and when the session was last active. Where the session stands shows below, unless that line already holds the matching words. Opening a row lands on the best match and briefly marks it. Across projects, messages match in projects with an open tab, and one row searches the others.
 
-## PI-INTERACTION-180: Typing in the Sessions modal always searches
+## PI-INTERACTION-180: Typing in the terminal session list always searches
 
-In the terminal Sessions modal, letters always go to the search box. Each row action uses ctrl with a letter, works while the box has text, and the footer names it.
+In the terminal session list, letters always go to the search box. Each row action uses ctrl with a letter, works while the box has text, and the footer names it.
 
 ## PI-INTERACTION-190: Session list actions are never hidden for space
 
-On every client, the session list shows every action a row offers, and the user can see each action's name and, in the terminal, its key. A narrow layout shortens the names and then wraps them onto more lines. It never drops or cuts an action. In the terminal, the shortcuts list also names every Sessions modal key.
+On every client, the session list shows every action a row offers, and the user can see each action's name and, in the terminal, its key. A narrow layout shortens the names and then wraps them onto more lines. It never drops or cuts an action. In the terminal, the shortcuts list also names every key of the Sessions drawer.
 
 ## PI-INTERACTION-192: Terminal key hints are never cut
 
@@ -736,7 +736,7 @@ A subagent or workflow agent ends once its handoff is admitted and its changes a
 
 ## PI-INTERACTION-052: Desktop notifications page the person when a session asks or stops
 
-With desktop notifications on, the web client, desktop app and terminal use the same words for each new question, even in the open session, and each unread stop. The terminal uses a desktop notification only when program status does not cover the alert. Workflow outcomes and turns with work still running never page. A stop does not page someone at that session. Clicking a terminal notification opens no view.
+With desktop notifications on, the web client, desktop app and terminal use the same words for each new question, even in the open session, and each unread stop. The terminal uses a desktop notification only when program status does not cover the alert. Workflow outcomes and turns with work still running never page. A stop does not page someone at that session. Terminals with the project open page for it. If no client has it open, every terminal pages for it. Clicking a terminal notification opens no view.
 
 ## PI-INTERACTION-090: A web page notifies only with browser permission and opens the asking session on click
 
@@ -776,7 +776,19 @@ The web session list shows Needs you, then Working, then Recent. Needs you holds
 
 ## PI-INTERACTION-184: The terminal session picker leads with sessions that need an answer
 
-The terminal session picker shows Needs you, then one group for each project. Needs you holds every session of every project with a question that waits for the person's answer, then every session that stopped unread, closed sessions included. Its rows name their project. A project's group shows Working, then its newest sessions with a row for the rest, and offers a new session there. Each row carries the mark that a tab in that state carries. While a session other than the one in front needs the person, the terminal shows how many do.
+The terminal session picker shows Needs you, then one group for each project. Needs you holds every session of every project with a question that waits for the person's answer, then every session that stopped unread, closed sessions included. Its rows name their project. Each project shows Working, a preview of Recent, and a new session action. Each row carries the mark that a tab in that state carries. While a session other than the one in front needs the person, the terminal shows how many do.
+
+## PI-INTERACTION-288: Each project preview keeps every active session in Recent
+
+In the terminal drawer overview, each project shows every active session in Recent. Inactive sessions fill the preview up to five sessions by default, with pinned sessions first. The person can choose five or ten in the account's appearance settings. Working and Needs you do not count toward this number.
+
+## PI-INTERACTION-287: New session follows the selected project in the terminal drawer
+
+Each project heading has a New action. Clicking New or pressing Enter on the heading starts a session there. The heading also offers removal when the project can leave the list. In a project view, New stays opposite Back to projects, even with no search results. In the drawer, the new session shortcut, Ctrl+N by default, uses the highlighted project. The footer names it. With no clear project, the shortcut does nothing. Outside the drawer it uses the project in front.
+
+## PI-INTERACTION-286: View all opens one project in the terminal drawer
+
+View all shows the project's session count and opens every session of that project in the same list, with the first hidden session selected. The project name and Back to projects stay above the list. Search checks titles, IDs, and messages only in that project. Back to projects returns to the selected View all row at the previous scroll position. With an empty search, the arrow toward the session does the same. Escape and the drawer shortcut close the drawer from either view, even during a search.
 
 ## PI-INTERACTION-196: The terminal tells its terminal program what needs the person
 
@@ -794,9 +806,25 @@ A session's messages are read when the session is in front of a client and the p
 
 A session with agent messages that the person has not read shows an unread mark on its row and its tab while its agent still works. The row keeps its place, and nothing notifies the person. Messages from before read tracking existed count as read.
 
+## PI-INTERACTION-282: The terminal session list stands beside the session that it shows
+
+The full-height terminal session list opens on the right unless the person chose the left. Each session shows its full title above changed line counts, its project under Needs you, and its time. Selection highlights every title line, leaving the details below on the drawer background. Muted counts for additions, changes, and removals brighten on selection. A read-only preview beside the list names the selected session's project, title, and statistics. Enter opens that session. Escape closes the list. The preview opens no tab, marks nothing read, and starts no project. A narrow terminal shows the list above the session.
+
+## PI-INTERACTION-283: One key returns to the last session, one goes to the next that waits
+
+In the terminal, one key returns to the session that the person left last, in any project. Quick presses go further back through the last five sessions. A deleted session is skipped. Another key goes to the next session that needs the person, in the order of the session list, and says so when none does. An unsent message stays with its session. The shortcuts list names both keys, and the person can change them.
+
+## PI-INTERACTION-284: The terminal session list slides like a drawer
+
+The terminal session list slides in over the session and slides out again. Keys work during the slide, and the same key turns it around. The text of the session wraps once for each opening and each closing. The right arrow in an empty message box opens the list, and the left arrow closes the overview when its search is empty. For a list on the left, the two arrows change places. A slow connection, a narrow terminal, and the person's setting for less motion show the list in its place at once.
+
+## PI-INTERACTION-285: The terminal remembers pinned sessions
+
+Ctrl+P pins or unpins the session in front, or the selected session when the drawer is open. The terminal briefly confirms the change and keeps the selection on the same session. Pins stay with their project across restarts and changes between active and inactive. The help command opens the command palette.
+
 ## PI-INTERACTION-189: Session lists order sessions by their latest turn
 
-In Working and Recent, every client lists sessions by the time their latest turn started or stopped, newest first. Opening, closing, or reading a session does not move it, and neither does a restart of the service. A session with no recorded turn takes the time of its newest message. The terminal lists the project of the session in front first, then the other projects by their latest turn.
+The terminal puts active sessions first in Recent, then pinned inactive sessions, then other inactive sessions. Within each part, in Working and in other clients' Recent, the latest turn to start or stop comes first. Opening, closing, reading and restarting do not change that time. A session with no recorded turn takes the time of its newest message. The terminal lists the project of the session in front first, then the other projects by their latest turn.
 
 ## PI-INTERACTION-084: The web header names the open session and where it works
 
@@ -888,7 +916,7 @@ Command and Settings searches accept command names and aliases with or without a
 
 ## PI-INTERACTION-068: A launch opens the nearest established project
 
-A launch with the project root option, else a nonempty matching environment setting, opens that existing directory as the project. Otherwise Flywheel opens the nearest directory with a Flywheel state folder. It searches up from the starting directory through the nearest Git root, or only that directory outside Git. A monorepo package with its own folder stays its own project. When none exists and the Git root differs from the starting directory, an interactive terminal launch asks which to use. Otherwise it uses the Git root, else the starting directory. Deleting the state folder makes a later launch choose again.
+A launch with the project root option, else a nonempty matching environment setting, opens that existing directory as the project. Otherwise Flywheel opens the nearest directory that this machine knows as a project or that has a Flywheel state folder. It searches up from the starting directory through the nearest Git root, or only that directory outside Git. A monorepo package that is a project stays its own project. When none exists and the Git root differs from the starting directory, an interactive terminal launch asks which to use. Otherwise it uses the Git root, else the starting directory.
 
 ## PI-INTERACTION-069: The account home opens as a project only when named
 
@@ -900,7 +928,7 @@ One terminal lists the sessions of every project that this machine has opened, a
 
 ## PI-INTERACTION-243: A project that is asleep keeps its sessions in the list
 
-The terminal lists the sessions of a project that is asleep as they are now, also after another Flywheel process changed them. Showing them starts nothing. Opening a session there, or another action on its row, starts the project. When a project cannot open, its group says why, such as another Flywheel that has it open, and its sessions stay listed. A project that is asleep can be removed from the list until this machine opens it again.
+The terminal lists the sessions of a project that is asleep as they are now, also after another Flywheel process changed them. Reopening a terminal or restarting the service does not reconstruct unchanged lists from history when a current index is available. Showing them starts nothing. Opening a session there, or another action on its row, starts the project. When a project cannot open, its group says why, such as another Flywheel that has it open, and its sessions stay listed. A project that is asleep can be removed from the list until this machine opens it again.
 
 ## PI-INTERACTION-259: Two systems never use the same sessions at once
 
@@ -1017,3 +1045,23 @@ The transcript shows who ran the command, the command, its starting directory an
 ## PI-INTERACTION-221: Command search puts command names first
 
 On every client, a typed command search ranks every match on a command's name or alias ahead of every match on its title or description. An exact match comes first. A name or alias that starts with the typed text comes next, then one that contains it.
+
+## PI-INTERACTION-280: The data of every project is in one place
+
+Flywheel keeps the sessions, saved files, memory, skills, prompts, and settings of each project in one folder inside the person's Flywheel folder. That folder names the directory where the project's work runs. Flywheel takes no sessions or settings from a repository. A project on another disk keeps its data, except settings and prompt history, in its own directory, and every client treats both alike.
+
+## PI-INTERACTION-256: A project is found again after its directory moves
+
+A renamed or moved project directory opens with its sessions and settings. When Flywheel cannot be sure, such as after a move to another disk, the terminal asks whether the directory is that project. The person can also give a project another directory. A copy, a linked worktree, and a second clone start as projects of their own.
+
+## PI-INTERACTION-257: A project's sessions outlive its directory
+
+Deleting a project directory keeps the project's sessions and settings. One view shows every project with its directory, number of sessions, size, and last use, also a project whose directory is gone. There the person can delete the data of a project after a confirmation that names it. Forgetting a project takes it out of the other lists and keeps its data.
+
+## PI-INTERACTION-258: Sessions of a Flywheel in a container join the project
+
+A Flywheel that cannot reach the person's Flywheel folder, such as one in a container, keeps its sessions in the project directory and says where the earlier sessions are. After it closes, its sessions join the project when the person's own Flywheel next opens it. Until then, the terminal says how many wait there. A session that went on in both places keeps the project's version, and the other version stays on disk.
+
+## PI-INTERACTION-260: The person starts the move of older project data
+
+Project data of an earlier release stays in the project directories, and that release can still open it, until the person starts the move. Flywheel says before the move that an earlier release can no longer open these projects. Then each project moves at its next open. One small file stays in its directory, so that an earlier release refuses it instead of starting without its sessions.

@@ -46,14 +46,17 @@ import type { AgentDefinition } from "../src/infra/definitions/agent-definition.
 import { agentCapabilityCheck } from "../src/orchestration/agent-runtime/request/prompt/capability-checks.js";
 import { grantedSubagentTypes, personaToolNames } from "../src/workflows/agents/subagent-reachability.js";
 import { planPromptRequest, plannedCapabilities, promptParts, type PlanInput, type PlannedRequest, type PromptAssembly } from "./prompt-assembly.js";
+import { foldersAt } from "../src/infra/projects/project-place.js";
 
 const repoRoot = resolve(import.meta.dir, "..");
 const accountHome = homedir();
 const userDataRoot = join(accountHome, ".flywheel");
+const { stateDir } = foldersAt(userDataRoot, repoRoot);
 /** One explicit owner for this dump: the definitions and packages a run in
  *  this repository composes from. */
 const definitions = createInstalledDefinitionRegistry({
   projectRoot: repoRoot,
+  stateDir,
   userDataRoot,
   accountHome,
 });
@@ -66,7 +69,7 @@ const assembly: PromptAssembly = {
   projectRoot: repoRoot,
   userDataRoot,
   accountHome,
-  scratchDir: join(repoRoot, ".flywheel", "sessions", "<sessionId>", "scratch"),
+  scratchDir: join(stateDir, "sessions", "<sessionId>", "scratch"),
   definitions: definitions.captureRevision(),
   // The default configuration, captured the way a request captures it.
   runtimeConfig: (() => {
@@ -103,10 +106,10 @@ interface PromptResult {
  *  prompt layer. */
 async function compile(purpose: AgentPurpose, planned: PlannedRequest) {
   const parts = await promptParts(assembly, purpose, planned, {
-    corePrompt: loadSystemPrompt({ projectRoot: repoRoot, userDataRoot }),
-    engineeringDoctrine: loadEngineeringDoctrine({ projectRoot: repoRoot, userDataRoot }),
-    agentsMd: await loadAgentInstructions({ executionCwd: repoRoot, projectRoot: repoRoot, accountHome, userDataRoot }),
-    memory: (snapshot) => readModuleMemory(snapshot, { projectRoot: repoRoot, accountHome }),
+    corePrompt: loadSystemPrompt({ stateDir, userDataRoot }),
+    engineeringDoctrine: loadEngineeringDoctrine({ stateDir, userDataRoot }),
+    agentsMd: await loadAgentInstructions({ executionCwd: repoRoot, projectRoot: repoRoot, stateDir, accountHome, userDataRoot }),
+    memory: (snapshot) => readModuleMemory(snapshot, { stateDir, accountHome }),
   });
   return {
     systemPrompt: parts.map((p) => p.text).join(SYSTEM_PROMPT_SEPARATOR),
@@ -121,7 +124,7 @@ function loadRegistry(skills: SkillRegistryRevision): Map<string, AgentDefinitio
     join(repoRoot, "src", "workflows", "agents", "personas"),
     skills,
     personaToolEntries(toolRegistryFromComposition(moduleSnapshot)),
-    join(repoRoot, ".flywheel", "agents"),
+    join(stateDir, "agents"),
   ));
 }
 

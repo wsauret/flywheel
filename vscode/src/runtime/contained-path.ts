@@ -1,4 +1,7 @@
-import { isAbsolute, join, normalize, relative, resolve } from "node:path"
+import { realpathSync } from "node:fs"
+import { isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
+
+import type { ProjectDataFolder } from "../../../src/protocol/runtime/project-acts.js"
 
 /** Resolves a path the extension was handed against the directory it is
  *  supposed to be inside, and refuses anything that lands outside.
@@ -43,3 +46,36 @@ export function isContainedPath(base: string, candidate: string): boolean {
   return resolveContainedPath(base, candidate) !== undefined
 }
 
+const SCRATCH_FILE = /[\\/]\.flywheel[\\/](?:projects[\\/][^\\/]+[\\/])?sessions[\\/][^\\/]+[\\/]scratch[\\/]./
+
+/** Whether an absolute path can name a file in the scratch folder of a session
+ *  of some project, whose data is in the project's folder or in the Flywheel
+ *  folder. It compares names alone, so a link to any other file asks the
+ *  runtime nothing. */
+export const namesScratchFile = (path: string): boolean => SCRATCH_FILE.test(path)
+
+/** Resolves an absolute path to a file in the scratch folder of a session,
+ *  and answers undefined for every other path. A project whose data moved has
+ *  its scratch files in `directory`, among the settings and the store, which
+ *  no transcript may open. Older transcripts still name the `former` folders.
+ *
+ *  A link in a scratch folder can lead anywhere, and an agent can make one, so
+ *  the real path of the file decides and is the answer. A file that is not
+ *  there is answered as it was named, and the editor says that it is gone. */
+export function resolveScratchPath({ directory, former }: Pick<ProjectDataFolder, "directory" | "former">, candidate: string): string | undefined {
+  for (const folder of [directory, ...former]) {
+    const inside = resolveContainedPath(folder, candidate)
+    if (inside === undefined) continue
+    const [sessions, sessionId, scratch, ...file] = relative(folder, inside).split(sep)
+    if (sessions !== "sessions" || sessionId === undefined || scratch !== "scratch" || file.length === 0) return undefined
+    const place = join(sessions, sessionId, scratch)
+    const named = join(directory, place, ...file)
+    try {
+      return resolveContainedPath(join(realpathSync(directory), place), realpathSync(named))
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return named
+      throw cause
+    }
+  }
+  return undefined
+}

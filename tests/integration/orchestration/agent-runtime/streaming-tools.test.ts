@@ -32,6 +32,8 @@ import {
   EAGER_WRITE_TOOL_USE_ID,
   FINALIZED_RESULT_CRASH_MODE,
 } from "../../../helpers/eager-tool-visibility-provider.js";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../helpers/directories.js";
 
 const CRASH_HELPER = join(import.meta.dir, "..", "..", "..", "helpers", "eager-tool-visibility-provider.ts");
 const roots: string[] = [];
@@ -174,8 +176,8 @@ describe("deterministic provider streaming and recovery", () => {
     });
     output.dispose();
 
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root));
-    const manager = createSessionManager({ projectRoot: root, executionCwd: root, store });
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)));
+    const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store });
     const sessionId = await manager.createChat({ name: "Proposal recovery" });
     const conversationId = (await manager.listMetadata()).sessions.find((session) => session.id === sessionId)?.conversationId;
     if (!conversationId) throw new Error("missing proposal recovery conversation");
@@ -197,7 +199,7 @@ describe("deterministic provider streaming and recovery", () => {
     await tree.dispose();
     store.close();
 
-    const reopenedStore = createSqliteEventStore(resolveEventStoreDbFile(root));
+    const reopenedStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)));
     const reopened = await tryOpenConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(reopenedStore), writer: asAsyncEventWriter(reopenedStore) });
     if (!reopened) throw new Error("missing reopened proposal recovery tree");
     const reconstructed = toolBlock(branchBlocks(await reopened.getBranch(), { executionCwd: root }), "kept");
@@ -259,8 +261,8 @@ describe("deterministic provider streaming and recovery", () => {
         }
       },
     });
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root));
-    const manager = createSessionManager({ projectRoot: root, executionCwd: root, store });
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)));
+    const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store });
     const sessionId = await manager.createChat({ name: "Streaming" });
     const conversationId = (await manager.listMetadata()).sessions.find((session) => session.id === sessionId)?.conversationId;
     if (!conversationId) throw new Error("missing fixture conversation");
@@ -305,7 +307,7 @@ describe("deterministic provider streaming and recovery", () => {
       ]);
       const context: ToolContext = {
         executionCwd: root,
-        userDataRoot: `${root}/.test-account`, projectRoot: root,
+        userDataRoot: `${root}/.test-account`, ...projectFolders(root),
         artifactScopeId: "streaming-tools",
         retrievalSessionId: "streaming-tools",
         sessionEventWriter: factWriter,
@@ -383,7 +385,7 @@ describe("deterministic provider streaming and recovery", () => {
 
       await tree.dispose();
       store.close();
-      const reopenedStore = createSqliteEventStore(resolveEventStoreDbFile(root));
+      const reopenedStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)));
       const reopened = await tryOpenConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(reopenedStore), writer: asAsyncEventWriter(reopenedStore) });
       if (!reopened) throw new Error("missing reopened tree");
       const recoveredResults = (await reopened.buildContext()).messages.filter((message) => message.kind === "toolResult");
@@ -407,9 +409,9 @@ describe("deterministic provider streaming and recovery", () => {
 
   it("recovers a killed process after display facts but before budgeted history without rerunning", async () => {
     const root = temporaryRoot("streaming-crash");
-    const dbPath = resolveEventStoreDbFile(root);
+    const dbPath = resolveEventStoreDbFile(projectStateDir(root));
     const store = createSqliteEventStore(dbPath);
-    const manager = createSessionManager({ projectRoot: root, executionCwd: root, store });
+    const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store });
     const sessionId = await manager.createChat({ name: "Crash" });
     const conversationId = (await manager.listMetadata()).sessions.find((session) => session.id === sessionId)?.conversationId;
     if (!conversationId) throw new Error("missing crash conversation");
@@ -444,6 +446,7 @@ describe("deterministic provider streaming and recovery", () => {
     expect(reopenedStore.readInFlight(sessionId, "finalized-tool-result")).toHaveLength(1);
 
     await recoverFinalizedToolResultCheckpoints({
+      ...projectFolders(root),
       conversationId,
       sessionId,
       store: asAsyncEventReadSurface(reopenedStore),

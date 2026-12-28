@@ -57,7 +57,7 @@ export async function runProjectExecutorMain(): Promise<void> {
   if (!init) throw new Error("project executor initialization is invalid")
   // Execution diagnostics belong to the project log beside the account's and
   // the interface's records, so `flywheel events search` reads one directory.
-  await Log.init({ dir: init.directories.projectRoot, openSink: startLogWriter })
+  await Log.init({ stateDir: init.directories.stateDir, openSink: startLogWriter })
   prioritizeEventLoop()
   const log = Log.create({ service: "project-executor-main" }).with({ projectId: init.projectId, generation: init.generation })
   let runtime: RuntimeComposition | undefined
@@ -94,7 +94,7 @@ export async function runProjectExecutorMain(): Promise<void> {
   let publicationWorker: PublicationWorker | undefined
   // Held until this process is done, so no later service opens the project
   // while a command or a turn of this executor can still run.
-  const releaseProject = await registerProjectExecutor(init.directories.projectRoot, serveLaneFor(process.execPath), init.accountPid)
+  const releaseProject = await registerProjectExecutor(init.directories, serveLaneFor(process.execPath), init.accountPid)
   const endpoints = new Map<ProjectExecutorEndpointKind, ReattachableProcessEndpoint<unknown, unknown>>()
   const footprintSampler = ensureProcessMemorySampler(heldProjectionCounts)
   const connect = async (kind: ProjectExecutorEndpointKind): Promise<InternalProcessEndpoint<unknown, unknown>> => {
@@ -228,7 +228,7 @@ export async function runProjectExecutorMain(): Promise<void> {
           if (stopping) throw new Error("project executor is stopping")
           starting = (async () => {
             runtime = await createProjectExecutionRuntime({
-              ...init.directories, projectLabel: init.projectLabel, workerUrl: init.workerUrl, state, accountPid: init.accountPid, launcher,
+              ...init.directories, projectId: init.projectId, projectLabel: init.projectLabel, addressName: init.addressName, workerUrl: init.workerUrl, state, accountPid: init.accountPid, launcher,
               persistentProcesses, allowPersistentProcesses: init.allowPersistentProcesses,
               notify, interactive: true, chatDefault, recordCapacityWake,
             })

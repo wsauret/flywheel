@@ -14,7 +14,7 @@ import { createProviderAvailability } from "../../../../../src/orchestration/age
 import type { DispatchedToolContext } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { createBackgroundWorkRegistry, type BackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
 import { repoDefinitions } from "../../../../helpers/project-definitions.js";
-import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js";
+import { temporaryDirectories, testDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { testProviderRegistry } from "../../../../helpers/provider-authority.js";
 import { testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js";
 import { authProviders } from "../../../../helpers/auth-context.js";
@@ -90,7 +90,7 @@ function toolDeps(auth: AuthContext | (() => AuthContext) = AUTH) {
 
 function context(projectRoot: string, backgroundTasks?: BackgroundWorkRegistry, executionCwd = projectRoot): DispatchedToolContext {
   return makeContext({
-    projectRoot,
+    ...projectFolders(projectRoot),
     executionCwd,
     toolUseId: "tc_1",
     modelRequestId: "req_1",

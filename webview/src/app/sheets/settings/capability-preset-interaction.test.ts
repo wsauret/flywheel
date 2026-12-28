@@ -7,6 +7,7 @@ import { loadSolidFixture } from "../../../test-support/solid-transform.js"
 import { readWorkspaceSettings } from "../../../client/session-settings.js"
 import { configView, modulesView } from "../../../../../tests/helpers/runtime-views.js"
 import { runtimeQuery } from "../../../../../tests/helpers/runtime-dispatch.js"
+import { PROJECT_DATA_COPY } from "../../../../../src/protocol/client/projects/project-data-copy.js"
 import { settingSections } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { mixedPanelSettings } from "../../../../test-support/mixed-panel-settings.js"
 
@@ -44,7 +45,7 @@ test("a scope search reads the profile name on changes, not on unrelated frames"
   } finally { mounted.dispose() }
 })
 
-test("Settings keeps terminal order and drops disabled module options, not their switches", async () => {
+test("Settings keeps the catalog order and drops disabled module options, not their switches", async () => {
   const mounted = mountCapabilityPreset("settings")
   const { capabilities } = mixedPanelSettings()
   try {
@@ -57,7 +58,7 @@ test("Settings keeps terminal order and drops disabled module options, not their
         configSnapshot: async () => ({ snapshotPosition: 1, config: configView() }),
       }) })
       mounted.publishSettings({ ...workspace, ...workspace.forProfile({ id: "default", displayName: "Default", source: "default", availableProfiles: [] }) })
-      const expected = settingSections("terminal", modules).flatMap(section => section.entries.map(entry => entry.label))
+      const expected = settingSections("browser", modules).flatMap(section => section.entries.map(entry => entry.label))
       assert.deepEqual(mounted.rowLabels(), expected)
     }
   } finally { mounted.dispose() }
@@ -140,6 +141,37 @@ test("terminal rendering changes in place using the published expectation", asyn
     mounted.publishSettings(workspace)
     assert.equal(mounted.button("Auto"), auto)
     assert.equal(mounted.button("On")?.properties["aria-checked"], true)
+  } finally { mounted.dispose() }
+})
+
+test("project data moves to the Flywheel folder only after its question, with Cancel focused, and back at once", async () => {
+  const mounted = mountCapabilityPreset("settings")
+  const { places, confirmation } = PROJECT_DATA_COPY
+  try {
+    mounted.search("Project data")
+    assert.equal(mounted.button(places["project-folder"])?.properties["aria-checked"], true)
+    mounted.choose(places["flywheel-folder"])
+    assert.equal(mounted.confirmations.length, 1)
+    assert.equal(mounted.confirmations[0]?.title, confirmation.title)
+    assert.equal(mounted.confirmations[0]?.detail, confirmation.detail)
+    mounted.answerDefault()
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [])
+
+    mounted.choose(places["flywheel-folder"])
+    mounted.answer(true)
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [{
+      type: "config.mutate", setting: { id: "projectData", expected: { kind: "value", value: "project-folder" }, desired: "flywheel-folder" },
+    }])
+
+    mounted.publishSettings({ projectData: "flywheel-folder" })
+    mounted.choose(places["project-folder"])
+    await mounted.ready()
+    assert.equal(mounted.confirmations.length, 2)
+    assert.deepEqual(mounted.mutations.at(-1), {
+      type: "config.mutate", setting: { id: "projectData", expected: { kind: "value", value: "flywheel-folder" }, desired: "project-folder" },
+    })
   } finally { mounted.dispose() }
 })
 

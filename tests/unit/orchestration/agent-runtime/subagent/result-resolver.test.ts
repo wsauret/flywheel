@@ -10,6 +10,7 @@ import { createSubagentStats } from "../../../../../src/orchestration/modules/su
 import { createSubagentTurnLog } from "../../../../../src/orchestration/modules/subagents/execution/result/work-log.js";
 import type { AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
 
 const temporaryDirectory = temporaryDirectories();
 const CAP = 2_000;
@@ -28,7 +29,7 @@ function baseCtx(overrides: Partial<SubagentResultContext> = {}): SubagentResult
     parentToolUseId: undefined,
     stats: createSubagentStats(),
     turnLog: createSubagentTurnLog(),
-    budget: { cap: CAP, executionCwd: "/scratch/project", projectRoot: "/scratch/project", artifactScopeId: "session-1", agentType: "general-purpose" },
+    budget: { cap: CAP, executionCwd: "/scratch/project", stateDir: projectStateDir("/scratch/project"), artifactScopeId: "session-1", agentType: "general-purpose" },
     ...overrides,
   };
 }
@@ -102,7 +103,7 @@ describe("resolveSubagentResult — status derives from the typed result, not pr
     const text = `Opening conclusion.\n${"detail ".repeat(2_000)}\nClosing outcome.`;
     const out = await resolveSubagentResult(result, baseCtx({
       textState: { finalAssistantText: text },
-      budget: { cap: CAP, executionCwd: dir, projectRoot: dir, artifactScopeId: "session-1", agentType: "general-purpose" },
+      budget: { cap: CAP, executionCwd: dir, stateDir: projectStateDir(dir), artifactScopeId: "session-1", agentType: "general-purpose" },
     }));
     expect(out.status).toBe("completed");
     expect(out.content.length).toBeLessThanOrEqual(CAP);
@@ -122,7 +123,7 @@ describe("resolveSubagentResult — status derives from the typed result, not pr
     }
     const out = await failedRunResult(new Error("owner closed"), "run", baseCtx({
       turnLog,
-      budget: { cap: CAP, executionCwd: dir, projectRoot: dir, artifactScopeId: "session-1", agentType: "general-purpose" },
+      budget: { cap: CAP, executionCwd: dir, stateDir: projectStateDir(dir), artifactScopeId: "session-1", agentType: "general-purpose" },
     }));
     expect(out.status).toBe("failed");
     expect(out.content).toStartWith("Subagent 'general-purpose' (do a thing) failed mid-run: owner closed.");

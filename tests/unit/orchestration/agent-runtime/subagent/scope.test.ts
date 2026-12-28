@@ -10,6 +10,7 @@ import type { AgentRunResult, Agent, AgentOptions } from "../../../../../src/orc
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js";
 import { fixedAvailability } from "../../../../helpers/project-definitions.js";
 import { grantOf, makeCapabilityAccess, makeDeps, settleDispatchedWork } from "./_fixtures.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 function agent(name: string, tools: readonly string[], role = name): AgentDefinition {
   return {
@@ -26,7 +27,7 @@ function agent(name: string, tools: readonly string[], role = name): AgentDefini
 function context() {
   return {
     executionCwd: os.tmpdir(),
-    projectRoot: os.tmpdir(),
+    ...projectFolders(os.tmpdir()),
     availableTools: new Set(["read", "search", "list", "bash", "subagent"]),
     // Scope is the subject here, so the dispatch carries the boundary a
     // production dispatch is admitted on.

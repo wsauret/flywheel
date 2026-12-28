@@ -16,13 +16,15 @@ import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/ses
 import type { AgentOptions } from "../../../../src/orchestration/agent-runtime/types"
 import { initialFacts, testHost, fixtureSkills, workflow } from "../../workflows/vm/host-test-support"
 import { makeWorkflowDeps } from "./_workflow-controller-fixtures"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).toReversed()) await cleanup() })
 
 test("a completed workflow runner returns to its parent and refuses new conversation input", async () => {
   const root = mkdtempSync(join(tmpdir(), "workflow-read-only-"))
-  const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(root)))
+  const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(projectStateDir(root))))
   const store = await runtime.runPromise(EventStoreService)
   const base = makeWorkflowDeps()
   const definitionRevision = {
@@ -31,7 +33,7 @@ test("a completed workflow runner returns to its parent and refuses new conversa
     // The launch facts compile against no personas, so Resume reads the same empty registry.
     personas: new Map(),
   }
-  const manager = createSessionManager({ projectRoot: root, executionCwd: root, projectionReader: store, writer: store })
+  const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, projectionReader: store, writer: store })
   await manager.publishWorkflow({
     id: "session", workflowDefinitionId: workflow.id, description: "task", executionCwd: root,
     launchedFrom: await workflowParentBinding(manager, { workflowDefinitionId: workflow.id }),
@@ -73,7 +75,7 @@ test("a completed workflow runner returns to its parent and refuses new conversa
     workflow,
     description: "task",
     startMode: "operator_resume",
-    projectRoot: root,
+    ...projectFolders(root),
     executionCwd: root,
     runtime,
     manager,

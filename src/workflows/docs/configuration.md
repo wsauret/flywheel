@@ -2735,6 +2735,21 @@ example = 0
 speed = "fast"
 ```
 
+## `project_data`
+
+### `project_data`
+
+- Type: `string`
+- Allowed values: `"project-folder"`, `"flywheel-folder"`
+- Default: unset
+- Application: `next-use`. Applies the next time Flywheel reads this setting.
+
+Where each project's sessions and memory are. A move cannot be undone.
+
+```toml
+project_data = "project-folder"
+```
+
 ## `projects`
 
 ### `projects."*".auto_delete_session_days`
@@ -2785,6 +2800,20 @@ header = ["project", "context", "money-spent", "subscription-value", "time", "to
 header_tabs = 0
 ```
 
+## `reduce_motion`
+
+### `reduce_motion`
+
+- Type: `boolean`
+- Default: `false`
+- Application: `live`. Applies to the running interface immediately.
+
+Show the terminal's session list at once, without its slide.
+
+```toml
+reduce_motion = false
+```
+
 ## `remote`
 
 ### `remote.keep_awake`
@@ -2812,6 +2841,36 @@ Require confirmation before a workflow starts.
 
 ```toml
 require_workflow_confirmation = false
+```
+
+## `session_list_preview`
+
+### `session_list_preview`
+
+- Type: `number`
+- Allowed values: `5`, `10`
+- Default: `5`
+- Application: `live`. Applies to the running interface immediately.
+
+Show 5 or 10 sessions per project, always including all active ones.
+
+```toml
+session_list_preview = 5
+```
+
+## `session_list_side`
+
+### `session_list_side`
+
+- Type: `string`
+- Allowed values: `"right"`, `"left"`
+- Default: `"right"`
+- Application: `live`. Applies to the running interface immediately.
+
+Open the terminal's session list at the right or the left.
+
+```toml
+session_list_side = "right"
 ```
 
 ## `shell_write_guard`

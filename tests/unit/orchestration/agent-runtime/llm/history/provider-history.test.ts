@@ -18,6 +18,7 @@ import type { AccessProviderBuild } from "../../../../../../src/orchestration/ag
 import { openrouterModule } from "../../../../../../src/orchestration/modules/provider-openrouter/module.js";
 import { fakeAvailability } from "../_provider-chain-harness.js";
 import { testProviderSessionLifetime } from "../../../../../helpers/provider-authority.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 const openai = { sharedHost: false, accessProvider: "openai_api" as const, provider: "openai" as const, api: "openai-responses" as const, model: "o4" };
 const anthropic = { sharedHost: false, accessProvider: "anthropic_api" as const, provider: "anthropic" as const, api: "anthropic-messages" as const, model: "claude-sonnet-5-5" };
@@ -105,7 +106,7 @@ describe("Claude framing", () => {
         auth: { providers: new Map([["openrouter", { kind: "api_key", key: Redacted.make("sk-or-test") }]]), credentialLineages: {}, droppedCredentials: [] },
         subscriptionCredentials: new Map(),
       },
-      classifySlot: () => "metered", availability: fakeAvailability({}).availability, projectRoot: "/scratch",
+      classifySlot: () => "metered", availability: fakeAvailability({}).availability, ...projectFolders("/scratch"),
       attribution: { candidate, wireModelId: `openai/${metadata.id}`, dataUse: "standard", resolvedModelMetadata: metadata },
       recordModelRefusal: () => {},
     };

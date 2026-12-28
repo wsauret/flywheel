@@ -1,73 +1,220 @@
 /** @jsxImportSource @opentui/solid */
 
-import { StyledText, bold as stBold, fg as stFg, type TextChunk, type TextRenderable } from "@opentui/core"
+import { StyledText, bg as stBg, bold as stBold, fg as stFg, type RGBA, type TextChunk, type TextRenderable } from "@opentui/core"
+import { blendToward } from "@tui/context/theme/color-contrast.js"
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
-import { chunksWidth, displayWidth, fitChunks, nextGraphemeBoundary, truncateToWidth } from "@tui/terminal/text.js"
+import { chunksWidth, displayWidth, fitChunks, nextGraphemeBoundary, truncateToWidth, wrapToWidth } from "@tui/terminal/text.js"
 import { createEffect, createMemo, For, type JSX } from "solid-js"
-import { snippetParts } from "../../../protocol/transcript/search-snippet.js"
-import { DETAIL_INDENT, foundExcerpt, formatCompactTimeAgo, pickerRowLastActive, buildDiffStatChunks, stopDetail } from "./picker-helpers.js"
+import { contrastRatio, correctContrast, TEXT_MINIMUM_CONTRAST } from "../../../protocol/settings/color-contrast.js"
+import { excerptRepeatsSnippet, snippetParts } from "../../../protocol/transcript/search-snippet.js"
+import type { AccountFeedChat } from "../../../protocol/rpc/account-feed.js"
+import { buildDiffStatChunks, chatDiffStats, chatName, commandRowText, diffLabels, pickerRowTime, projectNameToWidth, stopDetail } from "./picker-helpers.js"
+import { hitsLabel } from "../../terminal/content-hit.js"
 import { MARK_GLYPHS, markColor, type ChatMark } from "../../components/notices/chat-marks.js"
-import type { PickerFoundRow, PickerSessionRow, SelectablePickerRow } from "./picker-types.js"
+import type { PickerChatRow, PickerCommandRow, PickerCorruptRow, PickerRow, SelectablePickerRow } from "./picker-types.js"
 
+export const NEW_SESSION_LABEL = "+ New"
 const DELETE_PROMPT = "Press ctrl+d again to delete "
+const compactCount = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 0 })
 const TITLE_ELLIPSIS = "…"
+const DIFF_DIMMING = 0.15
+/** The columns before a title: the cursor, the unread mark, the status dot, and a space. */
+const TITLE_INDENT = "    "
+/** Between the facts of a chat on a line of their own, and beside its title. */
+const UNDER_SEPARATOR = " · "
+const BESIDE_SEPARATOR = "  "
+
+/** How the list lays out its rows. Every line count comes from these alone,
+ *  so the cursor or a delete never changes the height of a row. */
+export interface PickerRowLayout {
+  readonly rowWidth: number
+  /** Whether a chat's facts stand beside its title when both fit in the line. */
+  readonly factsBeside: boolean
+  /** The identity of the row of the chat in front. */
+  readonly frontRow?: string
+  readonly now: number
+  readonly timeAgoWidth: number
+}
+
+/** A row in a layout: the lines that it takes, and the measured parts of a chat. */
+export interface MeasuredPickerRow<Row extends PickerRow = PickerRow> {
+  readonly row: Row
+  readonly layout: PickerRowLayout
+  readonly lines: number
+  readonly heading?: { readonly name: string; readonly beside: string; readonly below: readonly string[] }
+  readonly chat?: MeasuredChat
+}
+
+interface MeasuredChat {
+  readonly name: string
+  /** The columns that a line of the title has. */
+  readonly room: number
+  readonly title: readonly string[]
+  readonly detail: string | undefined
+  readonly facts: readonly ChatFact[]
+  /** Whether the facts stand beside the title. */
+  readonly beside: boolean
+}
 
 interface BuildSessionRowChunksInput {
-  row: SelectablePickerRow
+  measured: MeasuredPickerRow<SelectablePickerRow>
   theme: TuiTheme
-  rowWidth: number
   selected: boolean
-  foregroundId?: string
   isWorking: boolean
+  spinner: string
   /** What the chat holds for the person. The row carries the mark that its
    *  tab carries (PI-INTERACTION-184). */
   mark?: ChatMark
-  spinner: string
-  now: number
-  timeAgoWidth: number
-  confirmDeleteSessionId?: string
+  /** Whether the delete of this row waits on a second press. */
+  confirming?: boolean
+  /** Whether the row was deleted and waits to leave the list. */
+  deleting?: boolean
 }
 
 interface SessionPickerRowProps extends BuildSessionRowChunksInput {
   rowIndex: number
-  onRowClick: (rowIndex: number) => void
+  onRowClick: (rowIndex: number, start?: boolean) => void
 }
 
-/** The styled lines of one row: one for a session, for a chat found by its
- *  messages also the matching words and where it stands, and for a chat that
- *  stopped unread also what it stopped with. */
+/** What a row says of its chat, in reading order. The time stands last. */
+type ChatFact =
+  | { readonly kind: "current" | "project" | "time"; readonly text: string }
+  | { readonly kind: "diff"; readonly text: string; readonly format: (count: number) => string; readonly diff: NonNullable<AccountFeedChat["diffStats"]> }
+
+function chatFacts(row: PickerChatRow, { frontRow, now, rowWidth }: PickerRowLayout): readonly ChatFact[] {
+  const diff = chatDiffStats(row)
+  const others: ChatFact[] = []
+  const time: ChatFact = { kind: "time", text: pickerRowTime(row, now) }
+  if (row.id === frontRow) others.push({ kind: "current", text: "current" })
+  if (diff && diff.added + diff.modified + diff.removed > 0) {
+    const labels = (format: (count: number) => string) => diffLabels(diff, format).map(label => label.text).join(" ")
+    const full = labels(String)
+    const taken = TITLE_INDENT.length + (others.length ? "current".length + UNDER_SEPARATOR.length : 0)
+      + (row.projectName ? 1 + UNDER_SEPARATOR.length : 0) + UNDER_SEPARATOR.length + time.text.length
+    const compact = taken + full.length > rowWidth
+    others.push({ kind: "diff", text: compact ? labels(compactCount.format) : full, diff, format: compact ? compactCount.format : String })
+  }
+  if (row.projectName === undefined) return [...others, time]
+  const taken = [...others, time].reduce((sum, { text }) => sum + displayWidth(text) + UNDER_SEPARATOR.length, TITLE_INDENT.length)
+  return [...others, { kind: "project", text: projectNameToWidth(row.projectName, Math.max(1, rowWidth - taken)) }, time]
+}
+
+/** Where the title and the facts of a chat stand. The title is never cut
+ *  (PI-INTERACTION-282): it goes on in the next line. */
+function measureChat(row: PickerChatRow, layout: PickerRowLayout, before: MeasuredChat | undefined): MeasuredChat {
+  const room = layout.rowWidth - TITLE_INDENT.length
+  const name = chatName(row.chat)
+  const facts = chatFacts(row, layout)
+  const besideWidth = facts.reduce((sum, fact) => sum + BESIDE_SEPARATOR.length + (fact.kind === "time" ? Math.max(layout.timeAgoWidth, displayWidth(fact.text)) : displayWidth(fact.text)), 1)
+  const beside = layout.factsBeside && displayWidth(name) + besideWidth <= room
+  const wrapped = before !== undefined && !before.beside && before.name === name && before.room === room ? before.title : undefined
+  let detail: string | undefined
+  if (row.kind === "found") {
+    const excerpt = row.found.excerpt?.text.replace(/\s+/g, " ").trim()
+    if (excerpt && !excerptRepeatsSnippet(row.found.snippet, excerpt, line => displayWidth(line) <= room)) detail = excerpt
+  } else if (row.stopped) detail = stopDetail(row.stopped)
+  return { name, room, detail, title: beside ? [name] : wrapped ?? wrapToWidth(name, room), facts, beside }
+}
+
+/** Measures a row: its title, its facts, and what the search found in it or
+ *  what the chat stopped with. `before` is the last measure of the same row.
+ *  It stands while the row and the layout do, and its title stands while the
+ *  name and the width do, because to wrap a title is the costly part. */
+export function measurePickerRow<Row extends PickerRow>(row: Row, layout: PickerRowLayout, before?: MeasuredPickerRow): MeasuredPickerRow<Row>
+export function measurePickerRow(row: PickerRow, layout: PickerRowLayout, before?: MeasuredPickerRow): MeasuredPickerRow {
+  if (before?.row === row && before.layout === layout) return before
+  if (row.kind === "new") {
+    // A long state belongs under the name rather than crowding it off the line.
+    const room = Math.max(1, layout.rowWidth - 2 - NEW_SESSION_LABEL.length - 2)
+    const name = projectNameToWidth(commandRowText(row), room)
+    const state = row.state ? `  ${row.state}` : ""
+    const beside = displayWidth(name + state) <= room
+    const below = beside ? [] : wrapToWidth(state.trim(), Math.max(1, layout.rowWidth - 3))
+    return { row, layout, lines: 1 + below.length, heading: { name, beside: beside ? state : "", below } }
+  }
+  if (row.kind !== "session" && row.kind !== "found") return { row, layout, lines: 1 }
+  const chat = measureChat(row, layout, before?.chat)
+  const details = (row.kind === "found" ? 1 : 0) + (chat.detail ? 1 : 0)
+  return { row, layout, lines: chat.title.length + (chat.beside ? 0 : 1) + details, chat }
+}
+
 function buildSessionRowLines(input: BuildSessionRowChunksInput): TextChunk[][] {
-  const width = Math.max(0, input.rowWidth)
+  const { theme } = input
+  const width = Math.max(0, input.measured.layout.rowWidth)
   if (width === 0) return []
-  const fit = (chunks: readonly TextChunk[]) => fitChunks(padChunks(chunks, input.theme, width), width)
-  const { row } = input
-  const name = row.kind === "corrupt" ? row.sessionId : row.session.title || row.session.shortTitle || row.session.id
-  const first = isConfirming(input)
-    ? [stFg(input.theme.background)(deletePrompt(name, width))]
-    : fit(row.kind === "corrupt" ? corruptRowChunks(input, name) : sessionRowChunks(input, row, name))
-  const lines = [first]
-  if (row.kind === "found") lines.push(...foundDetailLines(input, row).map(fit))
-  const stopped = row.kind === "session" ? row.stopped : undefined
-  const detail = stopped ? stopDetail(stopped) : undefined
-  if (stopped && detail !== undefined) lines.push(fit([
-    stFg(input.theme.textMuted)(DETAIL_INDENT),
-    stFg(stopped.ending.kind === "completed" ? input.theme.textMuted : input.theme.error)(detail),
-  ]))
+  const rows = rowChunks(input)
+  const { row, chat } = input.measured
+  if (input.confirming) {
+    const name = row.kind === "corrupt" ? row.sessionId : chat?.name
+    if (name) rows[0] = [stFg(theme.background)(deletePrompt(name, width))]
+  }
+  const lines = rows.map((line) => fitChunks(padChunks(line, theme, width), width))
   // A row that waits on its delete confirmation is painted in the error
   // colour, so every line of it takes the background colour to stay legible.
-  return isConfirming(input) ? lines.map((line) => line.map((chunk) => ({ ...chunk, fg: input.theme.background }))) : lines
+  return input.confirming ? lines.map((line) => line.map((chunk) => ({ ...chunk, fg: theme.background }))) : lines
 }
 
-function deletePrompt(name: string, width: number): string {
-  const room = width - displayWidth(DELETE_PROMPT)
-  const first = name.slice(0, nextGraphemeBoundary(name, 0))
-  const compact = displayWidth(name) > room && displayWidth(first + TITLE_ELLIPSIS) > room
-  return titleToWidth((compact ? "ctrl+d delete " : DELETE_PROMPT) + name, width)
+function rowChunks(input: BuildSessionRowChunksInput): TextChunk[][] {
+  const { row, chat, heading, layout } = input.measured
+  const { theme } = input
+  if (heading) {
+    const name = stBold(stFg(input.selected ? theme.selectedListItemText : theme.text)(heading.name))
+    const gap = layout.rowWidth - displayWidth(heading.name + heading.beside) - 3 - NEW_SESSION_LABEL.length
+    const label = stBold(stFg(theme.primary)(NEW_SESSION_LABEL))
+    return [
+      [...rowPrefix(input), name, stFg(theme.textMuted)(heading.beside + " ".repeat(Math.max(0, gap))), label],
+      ...heading.below.map((line) => [stFg(theme.textMuted)(`  ${line}`)]),
+    ]
+  }
+  switch (row.kind) {
+    case "session":
+    case "found": return chat ? [...chatRowLines(input, row, chat), ...detailLines(input, row, chat.detail)] : []
+    case "corrupt": return [corruptRowChunks(input, row)]
+    default: return [commandRowChunks(input, row)]
+  }
 }
 
-function isConfirming(input: BuildSessionRowChunksInput): boolean {
-  const id = input.row.kind === "corrupt" ? input.row.sessionId : input.row.session.id
-  return input.confirmDeleteSessionId === id
+function chatRowLines(input: BuildSessionRowChunksInput, row: PickerChatRow, { title, facts, beside }: MeasuredChat): TextChunk[][] {
+  const { theme, measured: { layout }, selected } = input
+  const words = input.deleting ? "Deleting…" : input.confirming ? "" : undefined
+  const shown = words === undefined ? title : title.map((_, line) => line === 0 ? words : "")
+  // No other row has the colour of the chat in front.
+  const paint = (text: string) => row.id === layout.frontRow ? stBold(stFg(theme.primary)(text)) : stFg(selected ? theme.selectedListItemText : theme.text)(text)
+  const [first = "", ...rest] = shown
+  const titles = [[...rowPrefix(input), ...statusDot(input, row), paint(first)], ...rest.map((text) => [stFg(theme.text)(TITLE_INDENT), paint(text)])]
+  const lines = selected && !input.confirming
+    ? titles.map(line => (beside ? line : padChunks(line, theme, layout.rowWidth)).map(stBg(theme.backgroundDrawerSelected)))
+    : titles
+  if (!beside) return [...lines, [stFg(theme.textMuted)(TITLE_INDENT), ...joinFacts(facts, UNDER_SEPARATOR, input)]]
+  const right = [...joinFacts(facts, BESIDE_SEPARATOR, input), stFg(theme.textMuted)(" ")]
+  const gap = layout.rowWidth - TITLE_INDENT.length - displayWidth(first) - chunksWidth(right)
+  return [[...(lines[0] ?? []), stFg(theme.textMuted)(" ".repeat(Math.max(0, gap))), ...right]]
+}
+
+function joinFacts(facts: readonly ChatFact[], separator: string, { theme, measured: { layout }, selected }: BuildSessionRowChunksInput): TextChunk[] {
+  const muted = theme.textMuted
+  const tone = (color: RGBA) => {
+    if (selected) return color
+    const quiet = blendToward(color, muted, 0.4)
+    const dim = (amount: number) => blendToward(quiet, theme.backgroundDrawer, amount)
+    const readable = (candidate: RGBA) => contrastRatio(candidate, theme.backgroundDrawer) >= TEXT_MINIMUM_CONTRAST
+    return correctContrast(dim(DIFF_DIMMING), readable, dim, DIFF_DIMMING, 0)
+  }
+  return facts.flatMap((fact, index) => {
+    const text = fact.kind === "time" && separator === BESIDE_SEPARATOR ? fact.text.padStart(layout.timeAgoWidth) : fact.text
+    const chunks = fact.kind === "diff"
+      ? buildDiffStatChunks(fact.diff, { success: tone(theme.success), warning: tone(theme.warning), error: tone(theme.error), muted }, fact.format)
+      : [stFg(fact.kind === "current" ? theme.success : muted)(text)]
+    return index === 0 ? chunks : [stFg(muted)(separator), ...chunks]
+  })
+}
+
+function statusDot(input: BuildSessionRowChunksInput, { chat, pinned }: PickerChatRow): TextChunk[] {
+  const { theme, mark } = input
+  if (mark !== undefined && mark !== "unread") return [stFg(markColor(theme, mark))(`${MARK_GLYPHS[mark]} `)]
+  if (input.isWorking) return [stBold(stFg(theme.success)(input.spinner + " "))]
+  if (chat.active) return [stFg(theme.textMuted)("● ")]
+  return [pinned ? stFg(theme.warning)("★ ") : stFg(theme.textMuted)("  ")]
 }
 
 /** The cursor and, in the column after it, the unread mark. The mark keeps
@@ -80,74 +227,62 @@ function rowPrefix(input: BuildSessionRowChunksInput): TextChunk[] {
   return [cursor(input.selected ? ">" : " "), stFg(markColor(input.theme, "unread"))(MARK_GLYPHS.unread)]
 }
 
+function deletePrompt(name: string, width: number): string {
+  const room = width - displayWidth(DELETE_PROMPT)
+  const first = name.slice(0, nextGraphemeBoundary(name, 0))
+  const compact = displayWidth(name) > room && displayWidth(first + TITLE_ELLIPSIS) > room
+  return titleToWidth((compact ? "ctrl+d delete " : DELETE_PROMPT) + name, width)
+}
+
 export function SessionPickerRow(props: SessionPickerRowProps): JSX.Element {
   const lines = createMemo(() => buildSessionRowLines(props))
   const backgroundColor = createMemo(() => {
-    if (isConfirming(props)) return props.theme.error
-    return props.selected ? props.theme.backgroundElement : undefined
+    if (props.confirming) return props.theme.error
+    return props.selected && !props.measured.chat ? props.theme.backgroundDrawerSelected : undefined
   })
+  const height = createMemo(() => props.measured.lines)
+  let firstLine: TextRenderable | undefined
 
-  const height = createMemo(() => lines().length)
+  // The row always takes the lines its kind states, so the list can place
+  // rows by line before they render.
   return (
-    <box selectable={false} width={props.rowWidth} height={height()} flexDirection="column" backgroundColor={backgroundColor()} onMouseDown={() => props.onRowClick(props.rowIndex)}>
+    <box selectable={false} width={props.measured.layout.rowWidth} height={height()} flexDirection="column" backgroundColor={backgroundColor()}
+      onMouseDown={(event) => {
+        const start = props.measured.row.kind === "new" && hitsLabel(event, firstLine, firstLine?.plainText ?? "", NEW_SESSION_LABEL)
+        props.onRowClick(props.rowIndex, start)
+      }}>
       <For each={Array.from({ length: height() }, (_, line) => line)}>
-        {(line) => <text ref={(el: TextRenderable) => { createEffect(() => { el.content = new StyledText(lines()[line] ?? []) }) }} overflow="hidden" wrapMode="none" />}
+        {(line) => <text ref={(el: TextRenderable) => {
+          if (line === 0) firstLine = el
+          createEffect(() => { el.content = new StyledText(lines()[line] ?? []) })
+        }} overflow="hidden" wrapMode="none" />}
       </For>
     </box>
   )
 }
 
-function sessionRowChunks(input: BuildSessionRowChunksInput, row: PickerSessionRow | PickerFoundRow, title: string): TextChunk[] {
-  const { theme } = input
-  const { session } = row
-  const leftChunks: TextChunk[] = rowPrefix(input)
-
-  if (input.mark !== undefined && input.mark !== "unread") leftChunks.push(stFg(markColor(theme, input.mark))(`${MARK_GLYPHS[input.mark]} `))
-  else if (input.isWorking) leftChunks.push(stBold(stFg(theme.success)(input.spinner + " ")))
-  else leftChunks.push(stFg(theme.textMuted)(session.lifecycleState === "active" ? "● " : "  "))
-
-  const current = session.id === input.foregroundId ? "  current" : ""
-  const rightChunks = sessionRightChunks(input, row, input.rowWidth - chunksWidth(leftChunks) - current.length)
-  const titleWidth = Math.max(0, input.rowWidth - chunksWidth(leftChunks) - chunksWidth(rightChunks) - current.length)
-  const titleColor = input.selected ? theme.selectedListItemText : theme.text
-  const name = truncateToWidth(title, titleWidth, TITLE_ELLIPSIS)
-  const padding = " ".repeat(Math.max(0, titleWidth - displayWidth(name)))
-  return [...leftChunks, stFg(titleColor)(name), stFg(theme.textMuted)(current + padding), ...rightChunks]
+/** What the search found in a chat, with the matches marked and where the chat stands, or what the chat stopped with. */
+function detailLines({ theme }: BuildSessionRowChunksInput, row: PickerChatRow, detail: string | undefined): TextChunk[][] {
+  const indent = stFg(theme.textMuted)(TITLE_INDENT)
+  if (row.kind === "found") {
+    const snippet = snippetParts(row.found.snippet.replace(/\s+/g, " ")).map((part) => part.match ? stBold(stFg(theme.accent)(part.text)) : stFg(theme.textMuted)(part.text))
+    return [[indent, ...snippet], ...(detail ? [[indent, stFg(theme.textMuted)(detail)]] : [])]
+  }
+  return row.stopped === undefined || detail === undefined ? [] : [[indent, stFg(row.stopped.ending.kind === "completed" ? theme.textMuted : theme.error)(detail)]]
 }
 
-function sessionRightChunks(input: BuildSessionRowChunksInput, row: PickerSessionRow | PickerFoundRow, room: number): TextChunk[] {
+/** A row that Enter runs. It has no status, so its words start at the cursor. */
+function commandRowChunks(input: BuildSessionRowChunksInput, row: PickerCommandRow): TextChunk[] {
   const { theme } = input
-  const { session } = row
-  const timeLabel = formatCompactTimeAgo(input.now, pickerRowLastActive(row)).padStart(input.timeAgoWidth)
-  const time = stFg(theme.textMuted)(timeLabel)
-  const gap = stFg(theme.textMuted)("  ")
-  if (session.totalsLoading || !session.diffStats) return [gap, time]
-  const colors = { success: theme.success, warning: theme.warning, error: theme.error, muted: theme.textMuted }
-  const counts = buildDiffStatChunks(session.diffStats, colors)
-  if (!counts.length) return [gap, time]
-  // Keep room for a wide first letter and the ellipsis, even for a large generated change.
-  if (chunksWidth(counts) + timeLabel.length + 4 + 3 <= room) return [gap, ...counts, gap, time]
-  const narrow = stFg(theme.textMuted)(" ")
-  const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 0 })
-  return [narrow, ...buildDiffStatChunks(session.diffStats, colors, compact.format), narrow, time]
+  return [...rowPrefix(input), stFg(input.selected ? theme.selectedListItemText : theme.textMuted)(truncateToWidth(commandRowText(row), Math.max(0, input.measured.layout.rowWidth - 2), TITLE_ELLIPSIS))]
 }
 
-
-/** The matching words, with the matches marked, and then where the chat stands. */
-function foundDetailLines(input: BuildSessionRowChunksInput, row: PickerFoundRow): TextChunk[][] {
+function corruptRowChunks(input: BuildSessionRowChunksInput, row: PickerCorruptRow): TextChunk[] {
   const { theme } = input
-  const snippet = snippetParts(row.found.snippet.replace(/\s+/g, " ")).map((part) => part.match ? stBold(stFg(theme.accent)(part.text)) : stFg(theme.textMuted)(part.text))
-  const lines = [[stFg(theme.textMuted)(DETAIL_INDENT), ...snippet]]
-  const excerpt = foundExcerpt(row, input.rowWidth)
-  if (excerpt) lines.push([stFg(theme.textMuted)(DETAIL_INDENT), stFg(theme.textMuted)(excerpt)])
-  return lines
-}
-
-function corruptRowChunks(input: BuildSessionRowChunksInput, title: string): TextChunk[] {
-  const { theme } = input
+  const title = input.deleting ? "Deleting…" : row.sessionId
   const leftChunks: TextChunk[] = [...rowPrefix(input), stFg(theme.error)("! ")]
   const rightChunks: TextChunk[] = [stFg(theme.textMuted)("  "), stFg(theme.error)("unreadable")]
-  const titleWidth = Math.max(0, input.rowWidth - chunksWidth(leftChunks) - chunksWidth(rightChunks))
+  const titleWidth = Math.max(0, input.measured.layout.rowWidth - chunksWidth(leftChunks) - chunksWidth(rightChunks))
   const titleColor = input.selected ? theme.selectedListItemText : theme.text
   return [...leftChunks, stFg(titleColor)(titleToWidth(title, titleWidth)), ...rightChunks]
 }

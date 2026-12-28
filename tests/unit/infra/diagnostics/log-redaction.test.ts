@@ -6,6 +6,7 @@ import { Schema } from "effect"
 
 import { scanDebugLogFiles } from "../../../../src/infra/diagnostics/debug-log.js"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const TMP_ROOT = path.join(os.tmpdir(), `flywheel-log-redaction-${process.pid}`)
 const roots = new Set<string>()
@@ -31,7 +32,7 @@ describe("Log secret redaction", () => {
   it("scrubs known secret patterns from stream records and diagnostic stderr output", async () => {
     const baseDir = makeTmpDir()
     const secret = "sk-proj-abcdefghijklmnopqrstuvwxyz123456"
-    await Log.init({ dir: baseDir })
+    await Log.init({ stateDir: projectStateDir(baseDir) })
 
     Log.create({ service: "redaction-test" }).error("auth failed", { apiKey: secret })
     await Log.closeGlobal()
@@ -60,7 +61,7 @@ describe("Log secret redaction", () => {
 describe("Log record content", () => {
   it("writes an error nested in a field object as structured detail, never its schema tree", async () => {
     const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir })
+    await Log.init({ stateDir: projectStateDir(baseDir) })
     let decodeError: unknown
     try {
       Schema.decodeUnknownSync(Schema.Struct({ kind: Schema.Literal("tool") }))({ kind: "workflowRoster" })

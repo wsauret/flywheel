@@ -6,7 +6,7 @@ import { createBashDefinition } from "../../../../../../../src/orchestration/age
 import { loadBashParser } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js";
 import * as mutationGuard from "../../../../../../../src/orchestration/agent-runtime/tools/bash/private-copy/bash-mutation-guard.js";
 import { createForegroundBashHoldController } from "../../../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
-import { temporaryDirectories } from "../../../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../../../helpers/directories.js";
 import { bashExecution, mutationSpawnProbe, makeMockOps } from "../_bash-fixtures.js";
 import { capabilityAccessHolding, createRecordingFileMutationStore, makeContext } from "../../_fixtures.js";
 import { bashMutationHarness } from "./_bash-mutations-harness.js";
@@ -80,7 +80,7 @@ describe("bash tool: mutation capture failures", () => {
     try {
       const result = await createBashDefinition({ shell: caseShell(registry), foregroundBashHold: createForegroundBashHoldController(() => {}), operations: makeMockOps({ ensureDir: (dir) => { fs.mkdirSync(dir, { recursive: true }); } }) })
         .execute({ command: "reshape", mutates: true, background: mode === "background" }, makeContext({
-          projectRoot: root, executionCwd: root, scratchDir, spawnOwned: spawn.spawnOwned, toolUseId: "bash-1", sessionEventWriter: store.writer,
+          ...projectFolders(root), executionCwd: root, scratchDir, spawnOwned: spawn.spawnOwned, toolUseId: "bash-1", sessionEventWriter: store.writer,
           capabilityAccess: capabilityAccessHolding(["background-commands"]),
         }));
 
@@ -120,7 +120,7 @@ describe("bash tool: mutation capture failures", () => {
       operations: makeMockOps(),
       ...(failure === "missing git" ? { loginShellPath: () => path.join(root, "absent-bin") } : {}),
     }).execute({ command: "reshape", mutates: true }, makeContext({
-      projectRoot: root, executionCwd: root, scratchDir, spawnOwned: spawn.spawnOwned,
+      ...projectFolders(root), executionCwd: root, scratchDir, spawnOwned: spawn.spawnOwned,
     }));
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("could not prepare the mutation Git wrapper");

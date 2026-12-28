@@ -33,7 +33,7 @@ describe("built-in command availability", () => {
       const commands = await publishedBuiltIns(modules)
       for (const [surface, ...tokens] of [
         ["theme", "theme"], ["header", "header", "statusline"], ["font", "font"], ["clear", "clear", "reset"], ["restart", "restart"],
-        ["exit", "exit", "quit"], ["keyboard-shortcuts", "shortcuts", "hotkeys", "keybindings"],
+        ["exit", "exit", "quit"], ["keyboard-shortcuts", "shortcuts", "hotkeys", "keybindings"], ["projects", "projects"],
       ]) {
         for (const token of tokens) {
           const matches = commands.filter(command => command.id === token || command.aliases.includes(token))

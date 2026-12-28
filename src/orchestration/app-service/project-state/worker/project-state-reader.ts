@@ -2,7 +2,6 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { durationMs } from "../../../../infra/diagnostics/operation-log.js"
 import { embeddedEntrySpecifier, runsThroughBun } from "../../../../infra/platform/cli-subprocess.js"
-import { resolveEventStoreDbFile } from "../../../../infra/platform/files/paths.js"
 import { createBoundedWorkerSpawner } from "../../../../infra/process/workers/bounded-worker-spawner.js"
 import { terminateWorker } from "../../../../infra/process/workers/worker-termination.js"
 import { decodeProjectStateClosed, decodeProjectStateMessage, isProjectStateReaderReady, type ProjectStateReadWorkerInit, type ProjectStateResponseFrame } from "../project-state-protocol.js"
@@ -22,7 +21,7 @@ export interface ProjectStateReader {
  *  holds open. `answered` takes each response and answers false for one it
  *  cannot read. `failed` takes, once, the encoded reads that a failed Worker
  *  left unanswered. */
-export function startProjectStateReader({ projectRoot, moduleDeletionFacts }: Pick<ProjectStateReadWorkerInit, "projectRoot" | "moduleDeletionFacts">, owner: {
+export function startProjectStateReader({ projectRoot, stateDir, moduleDeletionFacts }: Pick<ProjectStateReadWorkerInit, "projectRoot" | "stateDir" | "moduleDeletionFacts">, owner: {
   readonly answered: (frame: ProjectStateResponseFrame) => boolean
   readonly failed: (unanswered: readonly Uint8Array[]) => void
 }): ProjectStateReader {
@@ -88,7 +87,7 @@ export function startProjectStateReader({ projectRoot, moduleDeletionFacts }: Pi
   })
   channel.port1.start()
   worker.postMessage({
-    flywheel: "state.read.init", projectRoot, dbFile: resolveEventStoreDbFile(projectRoot),
+    flywheel: "state.read.init", projectRoot, stateDir,
     moduleDeletionFacts, port: channel.port2,
   } satisfies ProjectStateReadWorkerInit, [channel.port2])
 

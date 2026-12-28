@@ -25,6 +25,7 @@ import { writeFixtureAccountConfig } from "./_fixture-account.js"
 import { until } from "./_replacement-harness.js"
 import { isSessionTitleRequest } from "./_session-title-request.js"
 import { descendantProcesses } from "../../helpers/real-process-fixture.js"
+import { projectFolders } from "../../helpers/directories.js"
 
 // A dev service runs from a snapshot of its checkout's source, fixed at its
 // start, so an edit to the checkout never changes or breaks the running
@@ -268,7 +269,7 @@ const clients: Client[] = []
  *  as a client that already made its first attach never asks again. It
  *  starts a service the way a client of the copy does, from the copy. */
 async function attachClient(projectRoot: string): Promise<Client> {
-  const directories = { accountHome: HOME, userDataRoot: USER_DATA_ROOT, projectRoot, executionCwd: projectRoot }
+  const directories = { accountHome: HOME, userDataRoot: USER_DATA_ROOT, ...projectFolders(projectRoot), executionCwd: projectRoot }
   const attach = createAccountRuntimeAttach({ ...directories, allowPersistentProcesses: false }, {
     launchRuntime: (options: ProjectRuntimeOptions) => serveEnsure(options.projectRoot),
   })

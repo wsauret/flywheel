@@ -17,9 +17,11 @@
  *  refuses a global package, and a background origin is refused everywhere. */
 
 import { existsSync, mkdirSync, renameSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { ContainedPathError } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
 import { removeFileUnder, requireContainedDirectory, writeFileUnder } from "../../../../infra/platform/files/write-file-under.js";
+import { PROJECT_SKILLS_DIR } from "../../../../infra/platform/files/paths.js";
+import { stateDirLocation } from "../../../../infra/platform/files/project-state-directory.js";
 import { planLockPaths, planSkillMutation, planStaleness } from "./skill-mutation-plan.js";
 import { skillSemanticAuditEvidenceIsCurrent } from "./skill-semantic-audit.js";
 import { withPackageLocks } from "../../../../infra/process/locks/package-directory-lock.js";
@@ -49,9 +51,8 @@ export async function restoreSkill(config: SkillStoreConfig, origin: SkillWriteO
 export function refuseUncontainedSkillStores(config: SkillStoreConfig): string | undefined {
   const stores = [
     {
-      baseDir: config.projectRoot,
-      relativePath: ".flywheel/skills",
-      error: "The project skill store .flywheel/skills is a symlink or not a directory, so this repository controls where a managed write would land. Nothing was read or written. Replace it with a real directory inside the project.",
+      ...stateDirLocation(config.stateDir, PROJECT_SKILLS_DIR),
+      error: `The project skill store ${join(config.stateDir, PROJECT_SKILLS_DIR)} is a symlink or not a directory, so Flywheel cannot prove where a managed write would land. Nothing was read or written. Replace it with a real directory.`,
     },
     {
       baseDir: config.userDataRoot,

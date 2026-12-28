@@ -2,7 +2,7 @@ import { Result, Schema } from "effect";
 import { EFFORT_VALUES, EffortSchema, TierConfigSchema } from "../../infra/definitions/workflow/workflow-types.js";
 import { validateRoleIds, WORKFLOW_AGENT_ROLE_ID } from "./roles.js";
 import type { FlywheelConfig } from "./schema/schema.js";
-import { canonicalRoleId, REMOVED_ROLE_IDS, withRoleSpeed } from "./retired-config-names.js";
+import { canonicalRoleId, REMOVED_ROLE_IDS, withRoleSpeed } from "./conversion/retired-config-names.js";
 import { isRecord } from "../../infra/guards/record.js";
 import { canonicalModelId } from "../../infra/providers/model-id.js";
 

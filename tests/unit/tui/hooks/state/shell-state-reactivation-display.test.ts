@@ -13,6 +13,7 @@ import { buildShellState, createSessionMetadata, runtime, waitForAssertion } fro
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { snapshotResult } from "../../../../helpers/session-catalog.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
+import { onePlace } from "../../../../helpers/terminal-places.js"
 
 /** Re-activation display path: the supervisor opens the shell with the
  *  reconstructed prior history as DISPLAY blocks (openSessionRuntime priorBlocks). The
@@ -69,7 +70,7 @@ describe("foreground durable chat activation", () => {
           runtimeConfig: { view: () => undefined, settlePublication: async () => false },
           projectRoot: "/scratch/flywheel-test",
           now: () => 1000,
-          setTerminalTitle: () => {},
+          place: onePlace().place,
           showToast: () => {},
         })
 
@@ -116,7 +117,7 @@ describe("foreground catalog row updates", () => {
           runtimeConfig: { view: () => undefined, settlePublication: async () => false },
           projectRoot: "/scratch/flywheel-test",
           now: () => 1000,
-          setTerminalTitle: () => {},
+          place: onePlace().place,
           showToast: () => {},
         })
 

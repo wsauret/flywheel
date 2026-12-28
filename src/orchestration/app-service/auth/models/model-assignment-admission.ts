@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import type { AsyncEventWriter, AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
 import type { KeyResolver } from "../../../../infra/providers/auth/resolve-key.js"
 import { authDir } from "../../../../infra/platform/files/paths.js"
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import type { ModelAssignmentRow, RuntimeGlobalDefaultRolesResult, RuntimeModelAssignmentScope, RuntimeModelAssignmentWriteScope, RuntimeSessionModelPlanQuery, RuntimeSessionModelPlanResult } from "../../../../protocol/auth/model-assignment-protocol-types.js"
 import { modelScopeRestriction } from "../../../../protocol/client/format.js"
 import { canonicalModelId } from "../../../../infra/providers/model-id.js"
@@ -37,6 +38,7 @@ import type { CapacityServingCheck, CapacityWaitLedger } from "../../../session/
 interface ModelAssignmentAdmissionDeps {
   readonly userDataRoot: string
   readonly projectRoot: string
+  readonly stateDir: ProjectStateDir
   readonly manager: RoleCaptureStore & Pick<SessionManager, "read" | "createChat" | "commitWorkflow">
   readonly sessionStore: Pick<SessionStore, "get">
   readonly eventReader: AsyncEventStateReadSurface
@@ -212,6 +214,7 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
     roleCaptureStore: deps.manager,
     sessionStore: deps.sessionStore,
     projectRoot: deps.projectRoot,
+    stateDir: deps.stateDir,
     eventStore: deps.eventReader,
     eventWriter: deps.eventWriter,
     availability: deps.availability,

@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Schema, Redacted } from "effect";
 import { createRuntimeConfigOwner } from "../../../../../src/orchestration/config/runtime-config-owner.js";
 import { addMcpServers, mcpExpectedToken, mcpMutationMessage, removeMcpServer, setMcpClient, setMcpDescription, setMcpEnabled } from "../../../../../src/orchestration/modules/mcp/config-mutation.js";
 import { McpConfigSchema, mcpConfigSection, resolveMcpConfig } from "../../../../../src/orchestration/modules/mcp/config.js";
 import { configSection } from "../../../../../src/orchestration/config/schema/config-section.js";
 import { createMcpCredentialStore } from "../../../../../src/orchestration/modules/mcp/oauth/credentials.js";
+import { projectSettingsFile } from "../../../../../src/infra/platform/files/paths.js";
+import { projectEntryDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
+import { openProject } from "../../../../../src/infra/projects/project-records.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 
 const temporaryDirectory = temporaryDirectories();
@@ -27,7 +30,7 @@ describe("scoped MCP mutations", () => {
     const stop = owner.subscribeAll(() => { publications++; });
     try {
       const expected = mcpExpectedToken(currentMcpConfig(owner), "/a", "work");
-      const result = await removeMcpServer(owner, { projectRoot: "/a", server: "work", scope: "global", expected });
+      const result = await removeMcpServer(owner, { projectRoot: "/a", server: "work", scope: "global", expected }, { userDataRoot: dirname(file) });
       expect(result.ok).toBe(true);
       expect(publications).toBe(1);
       const reopened = await createRuntimeConfigOwner({ configPath: file, watch: false });
@@ -54,12 +57,12 @@ describe("scoped MCP mutations", () => {
     try {
       expect((await setMcpEnabled(owner, { projectRoot: "/c", server: "work", scope: "project", enabled: false, expected: token() })).ok).toBe(true);
       expect(resolveMcpConfig(currentMcpConfig(owner), "/b").servers.work?.enabled).toBe(true);
-      expect((await removeMcpServer(owner, { projectRoot: "/c", server: "work", scope: "project", expected: token() })).ok).toBe(true);
+      expect((await removeMcpServer(owner, { projectRoot: "/c", server: "work", scope: "project", expected: token() }, { userDataRoot: root })).ok).toBe(true);
       expect(resolveMcpConfig(currentMcpConfig(owner), "/c").servers.work).toMatchObject({ url: "https://example.test/mcp" });
       const stale = token();
       writeFileSync(file, readFileSync(file, "utf8").replace('https://example.test/mcp', 'https://changed.test/mcp'));
       const admitted = readFileSync(file);
-      expect(await removeMcpServer(owner, { projectRoot: "/c", server: "work", scope: "global", expected: stale })).toMatchObject({ ok: false, kind: "stale" });
+      expect(await removeMcpServer(owner, { projectRoot: "/c", server: "work", scope: "global", expected: stale }, { userDataRoot: dirname(file) })).toMatchObject({ ok: false, kind: "stale" });
       expect(readFileSync(file)).toEqual(admitted);
     } finally { await owner.dispose(); }
   });
@@ -88,7 +91,7 @@ describe("scoped MCP mutations", () => {
       const definitions = currentMcpConfig(owner).servers;
       const stale = mcpExpectedToken(currentMcpConfig(owner), "/a", "work");
       expect((await describeIn("/a", "global", 'Orders "and" refunds')).ok).toBe(true);
-      expect(await removeMcpServer(owner, { projectRoot: "/a", server: "work", scope: "global", expected: stale })).toMatchObject({ ok: false, kind: "stale" });
+      expect(await removeMcpServer(owner, { projectRoot: "/a", server: "work", scope: "global", expected: stale }, { userDataRoot: dirname(file) })).toMatchObject({ ok: false, kind: "stale" });
       expect((await describeIn("/b", "project", "Orders here")).ok).toBe(true);
       expect((await describeIn("/c", "project", "Local orders")).ok).toBe(true);
       expect(texts()).toEqual(['Orders "and" refunds', "Orders here", "Local orders"]);
@@ -108,7 +111,7 @@ describe("scoped MCP mutations", () => {
     const file = join(temporaryDirectory("mcp-mutation-"), "flywheel.toml");
     writeFileSync(file, `${source}[mcp.descriptions]\nwork = "Global"\nother = "Kept"\n[mcp.projects."/b".descriptions]\nwork = "Override"\n[mcp.projects."/c".descriptions]\nwork = "Local"\n[mcp.projects."/d".descriptions]\nwork = "Here"\n`);
     const owner = await createRuntimeConfigOwner({ configPath: file, watch: false });
-    const remove = (scope: "global" | "project") => removeMcpServer(owner, { projectRoot: "/c", server: "work", scope, expected: mcpExpectedToken(currentMcpConfig(owner), "/c", "work") });
+    const remove = (scope: "global" | "project") => removeMcpServer(owner, { projectRoot: "/c", server: "work", scope, expected: mcpExpectedToken(currentMcpConfig(owner), "/c", "work") }, { userDataRoot: dirname(file) });
     const texts = () => [currentMcpConfig(owner).descriptions, ...["/b", "/c", "/d"].map((root) => currentMcpConfig(owner).projects[root]?.descriptions ?? {})];
     try {
       expect((await remove("global")).ok).toBe(true);
@@ -137,13 +140,117 @@ describe("scoped MCP mutations", () => {
         expect(resolveMcpConfig(currentMcpConfig(owner), "/a").servers.work?.enabled).toBe(true);
         expect((await setMcpEnabled(owner, { projectRoot: "/a", server: "work", scope: "global", enabled: false, expected: mcpExpectedToken(currentMcpConfig(owner), "/a", "work") })).ok).toBe(true);
         expect(resolveMcpConfig(currentMcpConfig(owner), "/a").servers.work?.enabled).toBe(true);
-        expect((await removeMcpServer(owner, { projectRoot: "/b", server: "work", scope: "project", expected: mcpExpectedToken(currentMcpConfig(owner), "/b", "work") })).ok).toBe(true);
+        expect((await removeMcpServer(owner, { projectRoot: "/b", server: "work", scope: "project", expected: mcpExpectedToken(currentMcpConfig(owner), "/b", "work") }, { userDataRoot: dirname(file) })).ok).toBe(true);
         expect(resolveMcpConfig(currentMcpConfig(owner), "/b").metadata.work?.enabledScope).toBe("global");
-        expect((await removeMcpServer(owner, { projectRoot: "/a", server: "work", scope: "global", expected: mcpExpectedToken(currentMcpConfig(owner), "/a", "work") })).ok).toBe(true);
+        expect((await removeMcpServer(owner, { projectRoot: "/a", server: "work", scope: "global", expected: mcpExpectedToken(currentMcpConfig(owner), "/a", "work") }, { userDataRoot: dirname(file) })).ok).toBe(true);
         expect(resolveMcpConfig(currentMcpConfig(owner), "/a").servers.work?.command).toBe("local");
         expect(resolveMcpConfig(currentMcpConfig(owner), "/b").servers.work).toBeUndefined();
       } finally { await owner.dispose(); }
     }
+  });
+
+  test("edits a project with its own settings file in that file, and additions for another project stay in the account's file", async () => {
+    const userDataRoot = join(temporaryDirectory("mcp-mutation-"), ".flywheel");
+    const settingsDir = projectEntryDir(userDataRoot, "a-1");
+    mkdirSync(settingsDir, { recursive: true, mode: 0o700 });
+    const [file, own] = [join(userDataRoot, "flywheel.toml"), projectSettingsFile(settingsDir)];
+    writeFileSync(file, source);
+    const open = () => createRuntimeConfigOwner({ userDataRoot, project: { projectRoot: "/a", settingsDir }, env: {}, watch: false });
+    const owner = await open();
+    const stated = () => Bun.TOML.parse(readFileSync(own, "utf8"));
+    const request = (scope: "global" | "project", server: string) => ({ projectRoot: "/a", server, scope, expected: mcpExpectedToken(currentMcpConfig(owner), "/a", server) });
+    const server = { command: "local", args: [], env: {}, enabled: true };
+    try {
+      // The leftover table of /a in the account's file has no effect.
+      expect(resolveMcpConfig(currentMcpConfig(owner), "/a").servers.work?.enabled).toBe(true);
+      expect((await setMcpEnabled(owner, { ...request("project", "work"), enabled: false })).ok).toBe(true);
+      expect((await setMcpDescription(owner, { ...request("project", "work"), description: "Orders" })).ok).toBe(true);
+      expect((await setMcpEnabled(owner, { ...request("project", "docs"), connector: true, expected: mcpExpectedToken(currentMcpConfig(owner), "/a", "docs", "connectors"), enabled: false })).ok).toBe(true);
+      expect(stated()).toEqual({ mcp: { servers: { work: { enabled: false } }, descriptions: { work: "Orders" }, connectors: { docs: { enabled: false } } } });
+      expect(readFileSync(file, "utf8")).toBe(source);
+
+      expect((await addMcpServers(owner, [{ projectRoot: "/a", scope: "project", servers: { tool: server } }, { projectRoot: "/d", scope: "project", servers: { tool: server } }, { projectRoot: "/a", scope: "global", servers: { shared: server } }])).ok).toBe(true);
+      expect(stated()).toMatchObject({ mcp: { servers: { tool: { command: "local" } } } });
+      expect(Bun.TOML.parse(readFileSync(file, "utf8"))).toMatchObject({ mcp: { servers: { shared: { command: "local" } }, projects: { "/d": { servers: { tool: { command: "local" } } } } } });
+      const files = [file, own].map((path) => readFileSync(path, "utf8"));
+      expect(await addMcpServers(owner, [{ projectRoot: "/a", scope: "project", servers: { fresh: server } }, { projectRoot: "/a", scope: "global", servers: { shared: server } }])).toMatchObject({ ok: false, kind: "stale" });
+      expect([file, own].map((path) => readFileSync(path, "utf8"))).toEqual(files);
+
+      expect((await removeMcpServer(owner, request("project", "tool"), { userDataRoot })).ok).toBe(true);
+      expect(stated()).toEqual({ mcp: { servers: { work: { enabled: false } }, descriptions: { work: "Orders" }, connectors: { docs: { enabled: false } } } });
+    } finally { await owner.dispose(); }
+  });
+
+  /** An account in which each named project has a settings file of its own with the given text. */
+  const accountOf = (settings: { readonly [project: string]: string }) => {
+    const parent = realpathSync(temporaryDirectory("mcp-mutation-"));
+    const userDataRoot = join(parent, ".flywheel");
+    const projects = Object.fromEntries(Object.entries(settings).map(([name, text]) => {
+      const projectRoot = join(parent, name);
+      mkdirSync(projectRoot);
+      const settingsDir = projectEntryDir(userDataRoot, openProject(userDataRoot, projectRoot).id);
+      writeFileSync(projectSettingsFile(settingsDir), text);
+      return [name, { projectRoot, settingsDir, file: projectSettingsFile(settingsDir) }];
+    }));
+    const file = join(userDataRoot, "flywheel.toml");
+    writeFileSync(file, source);
+    return { file, projects, open: (name: string) => createRuntimeConfigOwner({ userDataRoot, project: projects[name]!, env: {}, watch: false }),
+      remove: (owner: Awaited<ReturnType<typeof createRuntimeConfigOwner>>, expected?: string) => {
+        const { projectRoot } = owner.project!;
+        return removeMcpServer(owner, { projectRoot, server: "work", scope: "global", expected: expected ?? mcpExpectedToken(currentMcpConfig(owner), projectRoot, "work") }, { userDataRoot });
+      } };
+  };
+  const OVERRIDE = 'auth_profile = "own" # kept\n[mcp.servers.work]\nenabled = false\n[mcp.descriptions]\nwork = "Orders"\n';
+
+  test("removing a global server removes what depends on it from each project's own settings file, so a later server of that name is on everywhere", async () => {
+    const definition = '[mcp.servers.work]\ncommand = "local"\n[mcp.descriptions]\nwork = "Local"\n';
+    const unrelated = 'mcp = { servers = { other = { enabled = false } } } # as written\n';
+    const account = accountOf({ current: OVERRIDE, another: OVERRIDE, defines: definition, unrelated });
+    const owner = await account.open("current");
+    let publications = 0;
+    const stop = owner.subscribeAll(() => { publications++; });
+    const text = (name: string) => readFileSync(account.projects[name]!.file, "utf8");
+    try {
+      expect((await account.remove(owner)).ok).toBe(true);
+      expect(publications).toBe(1);
+      for (const name of ["current", "another"]) {
+        expect(text(name)).toContain('auth_profile = "own" # kept');
+        expect(text(name)).not.toContain("work");
+      }
+      expect(text("defines")).toBe(definition);
+      expect(text("unrelated")).toBe(unrelated);
+      expect(readFileSync(account.file, "utf8")).not.toContain('"/b"');
+
+      expect((await addMcpServers(owner, [{ projectRoot: "/unused", scope: "global", servers: { work: { command: "new", args: [], env: {}, enabled: true } } }])).ok).toBe(true);
+      const resolved = await Promise.all(Object.keys(account.projects).map(async (name) => {
+        const reopened = await account.open(name);
+        try { return resolveMcpConfig(currentMcpConfig(reopened), reopened.project!.projectRoot).servers.work; } finally { await reopened.dispose(); }
+      }));
+      expect(resolved).toMatchObject([{ command: "new", enabled: true }, { command: "new", enabled: true }, { command: "local" }, { command: "new", enabled: true }]);
+    } finally { await stop(); await owner.dispose(); }
+  });
+
+  test("a stale review or a faulty settings file of another project refuses a global removal and changes no file", async () => {
+    const account = accountOf({ current: OVERRIDE, another: OVERRIDE });
+    const owner = await account.open("current");
+    const files = [account.file, ...Object.values(account.projects).map(({ file }) => file)];
+    const texts = () => files.map((file) => readFileSync(file, "utf8"));
+    try {
+      const reviewed = mcpExpectedToken(currentMcpConfig(owner), owner.project!.projectRoot, "work");
+      writeFileSync(account.file, source.replace("https://example.test/mcp", "https://changed.test/mcp"));
+      const changed = texts();
+      expect(await account.remove(owner, reviewed)).toMatchObject({ ok: false, kind: "stale" });
+      expect(texts()).toEqual(changed);
+
+      await owner.refresh();
+      writeFileSync(account.projects.another!.file, "private_marker = = 1\n");
+      const faulty = texts();
+      const refused = await account.remove(owner);
+      expect(refused).toMatchObject({ ok: false, kind: "parse-or-decode-failed" });
+      expect(mcpMutationMessage(refused)).toContain(account.projects.another!.file);
+      expect(mcpMutationMessage(refused)).not.toContain("private_marker");
+      expect(texts()).toEqual(faulty);
+    } finally { await owner.dispose(); }
   });
 
   test("refuses malformed current bytes without exposing source content or publishing a candidate", async () => {
@@ -156,7 +263,7 @@ describe("scoped MCP mutations", () => {
       const expected = mcpExpectedToken(currentMcpConfig(owner), "/a", "work");
       const invalid = 'mcp = { private_auth_marker = [ }';
       writeFileSync(file, invalid);
-      const result = await removeMcpServer(owner, { projectRoot: "/a", server: "work", scope: "global", expected });
+      const result = await removeMcpServer(owner, { projectRoot: "/a", server: "work", scope: "global", expected }, { userDataRoot: dirname(file) });
       expect(result).toMatchObject({ ok: false, kind: "parse-or-decode-failed" });
       expect(mcpMutationMessage(result)).not.toContain("private_auth_marker");
       expect(readFileSync(file, "utf8")).toBe(invalid);
@@ -178,7 +285,7 @@ describe("scoped MCP mutations", () => {
         const before = readFileSync(file);
         for (const scope of ["global", "project"] as const) {
           expect((await setMcpEnabled(owner, { ...request(scope), enabled: false })).ok).toBe(false);
-          expect((await removeMcpServer(owner, request(scope))).ok).toBe(false);
+          expect((await removeMcpServer(owner, request(scope), { userDataRoot: dirname(file) })).ok).toBe(false);
         }
         expect(readFileSync(file)).toEqual(before);
         expect((await addMcpServers(owner, [{ projectRoot: name, scope: "global", servers: Object.fromEntries([[name, server]]) }])).ok).toBe(true);
@@ -186,11 +293,11 @@ describe("scoped MCP mutations", () => {
         expect(resolveMcpConfig(currentMcpConfig(owner), name).servers[name]).toMatchObject({ command: "local", enabled: false });
         expect((await addMcpServers(owner, [{ projectRoot: "/full", scope: "project", servers: Object.fromEntries([[name, server]]) }])).ok).toBe(true);
         expect((await addMcpServers(owner, [{ projectRoot: "/full", scope: "project", servers: Object.fromEntries([[name, server]]) }])).ok).toBe(false);
-        expect((await removeMcpServer(owner, request("global"))).ok).toBe(true);
+        expect((await removeMcpServer(owner, request("global"), { userDataRoot: dirname(file) })).ok).toBe(true);
         expect(Object.hasOwn(currentMcpConfig(owner).projects[name]?.servers ?? {}, name)).toBe(false);
         expect(resolveMcpConfig(currentMcpConfig(owner), "/full").servers[name]).toMatchObject({ command: "local" });
         expect((await setMcpEnabled(owner, { ...request("project", "/full"), enabled: false })).ok).toBe(true);
-        expect((await removeMcpServer(owner, request("project", "/full"))).ok).toBe(true);
+        expect((await removeMcpServer(owner, request("project", "/full"), { userDataRoot: dirname(file) })).ok).toBe(true);
         expect(Object.keys(resolveMcpConfig(currentMcpConfig(owner), "/full").servers)).toEqual([]);
         expect(readFileSync(file, "utf8")).toContain("# retained");
       } finally { await owner.dispose(); }

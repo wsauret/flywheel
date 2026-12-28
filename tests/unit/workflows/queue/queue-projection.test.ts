@@ -17,6 +17,7 @@ import { buildWorkflowControlInitializedFact } from "../../../../src/workflows/c
 import { createMemoryStore, initialFacts, testHost } from "../vm/host-test-support.js"
 import type { WorkflowTree } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 /** Fact literals below carry the registered version of their type, so a queue
  *  fact version bump stays a migration concern instead of a test edit. */
@@ -124,7 +125,7 @@ describe("queue projection invariants", () => {
     expect(aggregateReads).toBe(1)
   })
   test("queue.mutated before queue.created throws InvariantViolation kind=missing-producer-event", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTempDir("flywheel-queue-projection-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(makeTempDir("flywheel-queue-projection-"))))
     const sessionId = "queue-orphan-mutated"
     appendFact(store, sessionId, queueFact("queue.mutated", { mutation: sampleMutation }))
 
@@ -143,7 +144,7 @@ describe("queue projection invariants", () => {
   })
 
   test("step.status.changed for an unknown attempt id after queue.created throws InvariantViolation with the id in detail", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTempDir("flywheel-queue-projection-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(makeTempDir("flywheel-queue-projection-"))))
     const sessionId = "queue-unknown-step"
     appendFact(store, sessionId, queueFact("queue.created", {
       rows: { attempts: [sampleAttempt("s1")], cursor: 0, status: "idle", mutationLog: [] },
@@ -167,7 +168,7 @@ describe("queue projection invariants", () => {
   })
 
   test("live queue view seeds once and folds pushed facts: same reference until apply, fresh queue after", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTempDir("flywheel-queue-projection-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(makeTempDir("flywheel-queue-projection-"))))
     const sessionId = "queue-live-view"
     appendFact(store, sessionId, queueFact("queue.created", {
       rows: { attempts: [sampleAttempt("s1")], cursor: 0, status: "idle", mutationLog: [] },
@@ -198,7 +199,7 @@ describe("queue projection invariants", () => {
   })
 
   test("store onStored broadcast fires post-commit with the stored batch", () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTempDir("flywheel-queue-projection-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(makeTempDir("flywheel-queue-projection-"))))
     const sessionId = "queue-on-stored"
     const batches: number[] = []
     const unsubscribe = store.onStored((events) => { batches.push(events.length) })
@@ -239,7 +240,7 @@ describe("queue projection invariants", () => {
   })
 
   test("the registered queue.created rejects an attempt row without resumeRevertCount", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTempDir("flywheel-queue-projection-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(makeTempDir("flywheel-queue-projection-"))))
     const sessionId = "queue-missing-resume-revert-count"
     const { resumeRevertCount: _omitted, ...invalidAttempt } = sampleAttempt("s1")
     store.append({
@@ -267,7 +268,7 @@ describe("queue projection invariants", () => {
     // The pull-fed sibling. A background lane holds one of these per session;
     // rebuilding instead replayed the whole aggregate from zero on every pass,
     // which is what spun one runtime for sixteen hours.
-    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTempDir("flywheel-queue-projection-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(makeTempDir("flywheel-queue-projection-"))))
     const sessionId = "queue-replaying-view"
     appendFact(store, sessionId, queueFact("queue.created", {
       rows: { attempts: [sampleAttempt("s1")], cursor: 0, status: "idle", mutationLog: [] },

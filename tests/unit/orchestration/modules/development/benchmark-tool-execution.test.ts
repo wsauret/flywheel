@@ -28,7 +28,7 @@ import type { Agent, AgentRunResult, AgentOptions } from "../../../../../src/orc
 import { isRecord, type UnknownRecord } from "../../../../../src/infra/guards/record.js";
 import { fixedDefinitions } from "../../../../helpers/project-definitions.js";
 import { makeContext } from "../../agent-runtime/tools/_fixtures.js";
-import { testDirectories } from "../../../../helpers/directories.js";
+import { testDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js";
 import { SHIPPED_MODULES } from "../../../../../scripts/shipped-modules.js";
 import { DEVELOPMENT_MODULES } from "../../../../../src/orchestration/development-modules.js";
@@ -233,7 +233,7 @@ async function plannedBenchmarkTool(deps: BenchmarkAdmissionDeps, owner: Backgro
 
 function toolContext(projectRoot: string, owner: BackgroundExecutionOwner): DispatchedToolContext {
   return makeContext({
-    projectRoot,
+    ...projectFolders(projectRoot),
     executionCwd: projectRoot,
     toolUseId: "tc_bench",
     backgroundTasks: owner.tasks,

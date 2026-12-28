@@ -18,7 +18,7 @@ import { createForegroundBashHoldController } from "../../../../../src/orchestra
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js"
 import { checkpointTestPersistences } from "../../../../helpers/checkpoint-store.js"
 import { codeModeServices } from "../../../../helpers/code-mode-worker.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { projectFolders, temporaryDirectories } from "../../../../helpers/directories.js"
 import { refusingEventWriter } from "../../../../helpers/event-writer-doubles.js"
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
@@ -39,7 +39,7 @@ async function servedProject(cleanup: AsyncDisposableStack) {
   cleanup.defer(async () => { await config.dispose() })
   const persistence = checkpointTestPersistence()
   const served = executionEnvironmentsFromComposition(composeFirstPartyModules())!.serve({
-    directories: { projectRoot, userDataRoot }, projectionReader: persistence.sessionEventReader, eventWriter: refusingEventWriter(), config, skillPackages: () => [],
+    addressName: projectRoot, directories: { ...projectFolders(projectRoot), userDataRoot }, projectionReader: persistence.sessionEventReader, eventWriter: refusingEventWriter(), config, skillPackages: () => [],
     launcher: refusingLauncher, deliverNotification: async () => false,
   })
   cleanup.defer(async () => { await served.dispose() })

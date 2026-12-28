@@ -1,3 +1,4 @@
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import type { AsyncEventStateReadSurface, GuardedAppendResult, GuardedEventStoreAppend } from "../../../infra/substrate/store/event-store-types.js"
 import { parseWorkflowSessionFact } from "../../../workflows/vm/facts/session-facts.js"
 import { workflowRunOwner } from "../../module-contract/module-catalog.js"
@@ -15,7 +16,7 @@ export interface WorkflowCommitPublication {
   readonly localRoles?: RoleSettings
 }
 interface WorkflowPublicationPorts {
-  readonly projectRoot: string
+  readonly stateDir: ProjectStateDir
   readonly reader: AsyncEventStateReadSurface
   readonly allocateId: () => string
   readonly read: (sessionId: string) => Promise<Session | null>
@@ -85,7 +86,7 @@ export function createWorkflowPublication(ports: WorkflowPublicationPorts) {
       { ...buildSessionMetadataAppend(parentId, buildSessionChildLinkedFact(sessionId, now), Date.parse(now)), expectedSeq: parentSeq },
       ...(localRoles ? [buildSessionMetadataAppend(sessionId, buildSessionRolesSnapshottedFact({}, now, localRoles), Date.parse(now))] : []),
     ]
-    const owner = prepareChildExecutionOwner(sessionId, ports.projectRoot)
+    const owner = prepareChildExecutionOwner(sessionId, ports.stateDir)
     let result: GuardedAppendResult
     try {
       result = await ports.append([...input.events, ...companions])

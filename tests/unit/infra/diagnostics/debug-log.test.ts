@@ -4,6 +4,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { DebugLog, listDebugLogFiles, scanDebugLogFiles } from "../../../../src/infra/diagnostics/debug-log.js"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const TMP_ROOT = path.join(os.tmpdir(), `flywheel-debug-log-test-${process.pid}`)
 const roots = new Set<string>()
@@ -142,7 +143,7 @@ describe("DebugLog sink and reader", () => {
     // not lose a record the thread already wrote, so the read below awaits
     // nothing between the call and the file.
     const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir })
+    await Log.init({ stateDir: projectStateDir(baseDir) })
 
     Log.create({ service: "durable" }).warn("before a kill", { turn: 4 })
 
@@ -155,7 +156,7 @@ describe("DebugLog sink and reader", () => {
 
   it("drops a record whose file cannot open with one warning, and opens the file at a later record", async () => {
     const baseDir = makeTmpDir()
-    await DebugLog.init({ dir: baseDir })
+    await DebugLog.init({ stateDir: projectStateDir(baseDir) })
     const logDir = path.join(baseDir, ".flywheel", "log")
     fs.rmSync(logDir, { recursive: true })
     const stderr = spyOn(process.stderr, "write").mockImplementation(() => true)
@@ -174,7 +175,7 @@ describe("DebugLog sink and reader", () => {
 
   it("a write that fails after part of a line is written leaves every later record on a line of its own", async () => {
     const baseDir = makeTmpDir()
-    await openSink({ dir: baseDir })
+    await openSink({ stateDir: projectStateDir(baseDir) })
     const write = fs.writeSync
     let writes = 0
     // The disk fills after the first few bytes of the line. A record never
@@ -199,7 +200,7 @@ describe("DebugLog sink and reader", () => {
 
   it("filters by sessionId and type", async () => {
     const baseDir = makeTmpDir()
-    await DebugLog.init({ dir: baseDir })
+    await DebugLog.init({ stateDir: projectStateDir(baseDir) })
     DebugLog.record({ sessionId: "session-a", type: "startup.finished" })
     DebugLog.record({ sessionId: "session-a", type: "agent.workflow_link.published" })
     DebugLog.record({ sessionId: "session-b", type: "startup.finished" })
@@ -239,7 +240,7 @@ describe("DebugLog sink and reader", () => {
 describe("unified Log and DebugLog stream", () => {
   it("lands a Log call and a record() fact in the same file, in write order", async () => {
     const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir })
+    await Log.init({ stateDir: projectStateDir(baseDir) })
 
     Log.runWithSession("session-z", () => Log.create({ service: "unified-test" }).info("stream check", { turn: 7 }))
     DebugLog.record({ sessionId: "session-a", actor: "runner", type: "startup.finished", payload: { model: "test-model", turn: 3 } })
@@ -261,7 +262,7 @@ describe("unified Log and DebugLog stream", () => {
 
   it("carries an error field as structured detail", async () => {
     const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir })
+    await Log.init({ stateDir: projectStateDir(baseDir) })
 
     Log.create({ service: "unified-error" }).error("turn failed", { error: new Error("boom") })
     await Log.closeGlobal()
@@ -274,7 +275,7 @@ describe("unified Log and DebugLog stream", () => {
     // One service, two executor generations of two projects: the base logger
     // is shared, and each instance still says which generation wrote it.
     const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir })
+    await Log.init({ stateDir: projectStateDir(baseDir) })
 
     const first = Log.create({ service: "instance-context" }).with({ projectId: "project-a", generation: 1 })
     const second = Log.create({ service: "instance-context" }).with({ projectId: "project-b", generation: 2 })
@@ -335,7 +336,7 @@ describe("retention sweep", () => {
     const workerOpen = plant(logDir, threadName(process.pid, 5, 1), 2 * 60_000, 100)
     const otherWorkerOpen = plant(logDir, threadName(process.pid, 6, 2), 60_000, 100)
 
-    await openSink({ dir: baseDir, retentionBytes: 100 })
+    await openSink({ stateDir: projectStateDir(baseDir), retentionBytes: 100 })
     await DebugLog.close()
 
     const remaining = fs.readdirSync(logDir)
@@ -356,7 +357,7 @@ describe("retention sweep", () => {
     expect(marked).toHaveLength(1)
 
     // Six files with the one this launch opens, and room for four.
-    await openSink({ dir: baseDir, retentionFiles: 4 })
+    await openSink({ stateDir: projectStateDir(baseDir), retentionFiles: 4 })
     await DebugLog.close()
 
     const remaining = fs.readdirSync(logDir)
@@ -374,7 +375,7 @@ describe("retention sweep", () => {
     // A crash-looping executor leaves one small file per launch.
     const planted = Array.from({ length: 40 }, (_, index) => plant(logDir, launchName(otherDeadPid + index, index), DAY_MS, 100))
 
-    await openSink({ dir: baseDir })
+    await openSink({ stateDir: projectStateDir(baseDir) })
     // Opening the file does not wait on the sweep; closing the sink does.
     expect(fs.readdirSync(logDir)).toContain(expired)
     await DebugLog.close()
@@ -390,7 +391,7 @@ describe("retention sweep", () => {
     const logDir = logDirOf(baseDir)
     const planted = [0, 1, 2, 3, 4].map((index) => plant(logDir, launchName(deadPid, index), (10 - index) * 60_000, 1_000))
 
-    await openSink({ dir: baseDir, retentionBytes: 2_500 })
+    await openSink({ stateDir: projectStateDir(baseDir), retentionBytes: 2_500 })
     await DebugLog.close()
 
     const remaining = fs.readdirSync(logDir).filter((name) => name.includes(`-${deadPid}-`)).sort()
@@ -407,7 +408,7 @@ describe("retention sweep", () => {
 
     const marked = DebugLog.markUnexpectedExit(logDir, deadPid)
     expect(marked).toHaveLength(2)
-    await openSink({ dir: baseDir, retentionBytes: 2_500 })
+    await openSink({ stateDir: projectStateDir(baseDir), retentionBytes: 2_500 })
     await DebugLog.close()
 
     const remaining = fs.readdirSync(logDir)
@@ -425,7 +426,7 @@ describe("retention sweep", () => {
     plant(logDir, launchName(deadPid, 3), 60_000, 1_000)
     const marked = DebugLog.markUnexpectedExit(logDir, deadPid).sort()
 
-    await openSink({ dir: baseDir, retentionBytes: 2_500 })
+    await openSink({ stateDir: projectStateDir(baseDir), retentionBytes: 2_500 })
     await DebugLog.close()
 
     const remaining = fs.readdirSync(logDir).filter((name) => name.includes(`-${deadPid}-`)).sort()
@@ -459,7 +460,7 @@ describe("retention sweep with a live writer", () => {
     fs.writeFileSync(path.join(logDir, live), "x".repeat(500))
     fs.utimesSync(path.join(logDir, live), new Date(2025, 0, 1), new Date(2025, 0, 1))
 
-    await openSink({ dir: baseDir, retentionBytes: 100 })
+    await openSink({ stateDir: projectStateDir(baseDir), retentionBytes: 100 })
     await DebugLog.close()
 
     expect(fs.readdirSync(logDir)).toContain(live)
@@ -482,7 +483,7 @@ describe("retention sweep with a live writer", () => {
       fs.utimesSync(path.join(logDir, name), mtime, mtime)
     }
 
-    await openSink({ dir: baseDir, retentionBytes: 2_500 })
+    await openSink({ stateDir: projectStateDir(baseDir), retentionBytes: 2_500 })
     await DebugLog.close()
 
     const kept = fs.readdirSync(logDir).filter((name) => name.endsWith("-roll.jsonl")).sort()
@@ -495,7 +496,7 @@ describe("retention sweep with a live writer", () => {
 describe("DebugLog file size cap", () => {
   it("rolls to a new file once the open one reaches the byte cap", async () => {
     const baseDir = makeTmpDir()
-    await DebugLog.init({ dir: baseDir, maxFileBytes: 2048 })
+    await DebugLog.init({ stateDir: projectStateDir(baseDir), maxFileBytes: 2048 })
 
     for (let i = 0; i < 40; i += 1) {
       DebugLog.record({ type: "startup.finished", payload: { filler: "x".repeat(100), i } })
@@ -515,7 +516,7 @@ describe("DebugLog file size cap", () => {
     // One line is under the cap and two lines are over it, so the second
     // record rolls the file and the third opens the next one.
     const baseDir = makeTmpDir()
-    await DebugLog.init({ dir: baseDir, maxFileBytes: 200 })
+    await DebugLog.init({ stateDir: projectStateDir(baseDir), maxFileBytes: 200 })
 
     for (const order of [1, 2, 3]) {
       DebugLog.record({ type: "startup.finished", payload: { order, filler: "y".repeat(50) } })
@@ -536,7 +537,7 @@ describe("DebugLog file size cap", () => {
 describe("registry-driven verbosity", () => {
   it("at INFO keeps info and marked notable records, but drops routine and debug records", async () => {
     const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(baseDir), level: "INFO" })
 
     DebugLog.record({ type: "model.stream.completed", payload: { requestId: "fast", outcome: "ok" } })
     DebugLog.record({ type: "startup.finished", payload: { owner: "o1" } })
@@ -552,7 +553,7 @@ describe("registry-driven verbosity", () => {
 
   it("writes debug and unmarked notable records at DEBUG", async () => {
     const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir, level: "DEBUG" })
+    await Log.init({ stateDir: projectStateDir(baseDir), level: "DEBUG" })
 
     DebugLog.record({ type: "model.stream.completed", payload: { requestId: "fast", outcome: "ok" } })
     DebugLog.record({ type: "model.stream.event_observed", payload: { requestId: "fast", sequence: 1 } })
@@ -563,11 +564,11 @@ describe("registry-driven verbosity", () => {
 
   it("detaches its file before a new init closes it, so a record during the re-init never writes to a closed descriptor", async () => {
     const first = makeTmpDir()
-    await Log.init({ dir: first, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(first), level: "INFO" })
     DebugLog.record({ type: "log.warn", payload: { message: "before the re-init" } })
     const stderr = spyOn(process.stderr, "write").mockImplementation(() => true)
     try {
-      const reinit = DebugLog.init({ dir: makeTmpDir() })
+      const reinit = DebugLog.init({ stateDir: projectStateDir(makeTmpDir()) })
       DebugLog.record({ type: "log.warn", payload: { message: "during the re-init" } })
       await reinit
       await DebugLog.close()
@@ -586,7 +587,7 @@ describe("registry-driven verbosity", () => {
     // search reads.
     expect(() => DebugLog.record({ type: "startup.finished" })).not.toThrow()
     const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(baseDir), level: "INFO" })
     Log.create({ service: "quiet" }).debug("routine step")
     DebugLog.record({ type: "some.family.nobody.declared", payload: { n: 1 } })
     DebugLog.record({ type: "model.stream.event_observed", payload: { requestId: "r1", sequence: 1 } })
@@ -599,8 +600,8 @@ describe("registry-driven verbosity", () => {
 describe("high volume reporting", () => {
   it("names an info-tier family that floods, once", async () => {
     const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir, level: "INFO" })
-    await DebugLog.init({ dir: baseDir, highVolumeRecords: 5 })
+    await Log.init({ stateDir: projectStateDir(baseDir), level: "INFO" })
+    await DebugLog.init({ stateDir: projectStateDir(baseDir), highVolumeRecords: 5 })
 
     for (let i = 0; i < 12; i += 1) {
       DebugLog.record({ type: "startup.finished", payload: { i } })
@@ -618,8 +619,8 @@ describe("high volume reporting", () => {
 
   it("stays quiet for a debug-tier family, which is voluminous by design", async () => {
     const baseDir = makeTmpDir()
-    await Log.init({ dir: baseDir, level: "DEBUG" })
-    await DebugLog.init({ dir: baseDir, highVolumeRecords: 5 })
+    await Log.init({ stateDir: projectStateDir(baseDir), level: "DEBUG" })
+    await DebugLog.init({ stateDir: projectStateDir(baseDir), highVolumeRecords: 5 })
     DebugLog.setVerbose(true)
 
     for (let i = 0; i < 12; i += 1) {

@@ -75,7 +75,9 @@ describe("migrateMemoryWrittenFacts", () => {
   })
 
   it("upgrades a version-3 write in a workspace that the version-3 pass already settled", () => {
-    const directories = testDirectories(path.join(tmpRoot, crypto.randomUUID()))
+    const projectRoot = path.join(tmpRoot, crypto.randomUUID())
+    fs.mkdirSync(projectRoot, { recursive: true })
+    const directories = testDirectories(projectRoot)
     const seeded = prepareWorkspaceState(directories)
     const dbFile = seeded.dbFile
     seeded.generation.release()
@@ -98,7 +100,9 @@ describe("migrateMemoryWrittenFacts", () => {
   })
 
   it("makes the migrated fact readable by the strict session fact parser", () => {
-    const directories = testDirectories(path.join(tmpRoot, crypto.randomUUID()))
+    const projectRoot = path.join(tmpRoot, crypto.randomUUID())
+    fs.mkdirSync(projectRoot, { recursive: true })
+    const directories = testDirectories(projectRoot)
     const seeded = prepareWorkspaceState(directories)
     const dbFile = seeded.dbFile
     const store = createSqliteEventStore(dbFile)

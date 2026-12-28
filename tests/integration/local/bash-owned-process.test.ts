@@ -15,6 +15,7 @@ import { createRealProcessFixture, processAlive, type RealProcessFixture } from 
 import { capabilityAccessHolding } from "../../unit/orchestration/agent-runtime/tools/_fixtures.js"
 import { dispatchedToolContext } from "../../helpers/dispatched-tool-context.js"
 import { bashExecution } from "../../unit/orchestration/agent-runtime/tools/bash/_bash-fixtures.js"
+import { projectFolders } from "../../helpers/directories.js"
 
 const bashDefinition = createBashDefinition(bashExecution())
 
@@ -52,7 +53,7 @@ afterEach(() => {
 function toolContext(scratch: RealProcessFixture, generation: LauncherScope, overrides: Partial<ToolContext> = {}): DispatchedToolContext {
   return dispatchedToolContext({
     executionCwd: scratch.dir,
-    userDataRoot: `${scratch.dir}/.test-account`, projectRoot: scratch.dir,
+    userDataRoot: `${scratch.dir}/.test-account`, ...projectFolders(scratch.dir),
     scratchDir: scratch.dir,
     spawnOwned: generation.spawnOwned,
     artifactScopeId: "bash-ownership",

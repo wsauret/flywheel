@@ -40,6 +40,8 @@ import { createSessionManager } from "../../../../src/orchestration/session/mana
 import { newTestRunner } from "../../../helpers/agent-runner"
 import { asModelClient } from "../agent-runtime/_model-client"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 afterEach(cleanupProjectRoots)
 
@@ -53,13 +55,13 @@ async function fixtureWorkflowRun(root: string, streamWithTools: (options: Strea
   const selectedWorkflow = reenter === "later_phase"
     ? loadedWorkflow({ ...workflow, phases: [...workflow.phases, { phase: "again", runs: "work" }] })
     : workflow
-  const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(root)))
+  const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(projectStateDir(root))))
   const store = await runtime.runPromise(EventStoreService)
   const base = makeWorkflowDeps()
   const definitionRevision = {
     ...base.definitions.captureRevision(), skills: fixtureSkills,
   }
-  const manager = createSessionManager({ projectRoot: root, executionCwd: root, projectionReader: store, writer: store })
+  const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, projectionReader: store, writer: store })
   const parentId = parentSessionId ?? "parent"
   await manager.createChat({ id: parentId, conversationId: `${parentId}-conversation`, name: "Parent" })
   const prepared = await prepareWorkflowLaunch({ workflow: selectedWorkflow, description: "task", deps: base, authProfileId: "default", projectRoot: root, definitionRevision })
@@ -90,7 +92,7 @@ async function fixtureWorkflowRun(root: string, streamWithTools: (options: Strea
   const injected: unknown[] = []
   const placed: { readonly text: string; readonly runId?: string }[] = []
   const runner = createWorkflowRunner({
-    sessionId: "session", workflow: selectedWorkflow, description: "task", startMode: reenter ? "operator_resume" : "launch", projectRoot: root, executionCwd: root, runtime, projectionReader: store,
+    sessionId: "session", workflow: selectedWorkflow, description: "task", startMode: reenter ? "operator_resume" : "launch", ...projectFolders(root), executionCwd: root, runtime, projectionReader: store,
     manager,
     attachChildProjection: async ({ sessionId }) => {
       const session = await manager.read(sessionId)
@@ -162,7 +164,7 @@ describe("workflow interruption ownership", () => {
 
   it.each([["person", 2], ["runtime", 0]] as const)("a %s interrupt cuts every step worker that runs at the same time without involving workflow control, and puts the saves of %i of them first", async (by, windows) => {
     const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-worker-interrupt-"))
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
 
     try {
       const emit = createEmit(new EventBus())
@@ -192,7 +194,7 @@ describe("workflow interruption ownership", () => {
         auth: testAuth, moduleSelection: composeFirstPartyModules(),
         proactiveCompactionThreshold: () => 270_000,
         resolveRoles: async () => new Map([["workflow-agent", { roleId: "workflow-agent", model: "test", effort: "high" }]]),
-        emit, sessionId: "workflow-worker-interrupt", projectRoot, executionCwd: projectRoot,
+        emit, sessionId: "workflow-worker-interrupt", ...projectFolders(projectRoot), executionCwd: projectRoot,
         agentInputs,
         updateLifecycleState: (id, state) => manager.updateLifecycleState(id, state),
         sessionEventWriter: createSessionFactWriter({ sessionId: "workflow-worker-interrupt", writer }),

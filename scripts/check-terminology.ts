@@ -232,7 +232,7 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
   { pattern: /\bWorkerOutcome\b/, replacement: "AgentOutcome", slice: 6, active: true },
   { pattern: /\bWorkerOutput\b/, replacement: "AgentOutput", slice: 6, active: true },
   { pattern: /\bWorkerFailureKind\b/, replacement: "AgentFailureKind", slice: 6, active: true },
-  { pattern: /\bstep-worker\b/, replacement: "workflow-agent", slice: 6, active: true, allowPaths: ["src/orchestration/config/retired-config-names.ts"] },
+  { pattern: /\bstep-worker\b/, replacement: "workflow-agent", slice: 6, active: true, allowPaths: ["src/orchestration/config/conversion/retired-config-names.ts"] },
   { pattern: /\bOrchestrator\b/, replacement: "Workflow Agent (the label names the workflow-agent role)", slice: 6, active: true },
   { pattern: /\bChatHostPorts\b/, replacement: "ChatPorts", slice: 6, active: true },
   { pattern: /\bopenChatShell\b/, replacement: "openSessionRuntime", slice: 6, active: true },
@@ -284,7 +284,7 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
   { pattern: /\breflect(Session|Conversation|Chat)\b/, replacement: "learn verb", slice: 11, active: true },
   { pattern: /\bchat\.reflect\b/, replacement: "chat.learn", slice: 11, active: true },
   { pattern: /self[-_]improvement/i, replacement: "learning review", slice: 11, active: true },
-  { pattern: /\bskill-review\b/, replacement: "learning-review", slice: 11, active: true, allowPaths: ["src/orchestration/config/retired-config-names.ts"] },
+  { pattern: /\bskill-review\b/, replacement: "learning-review", slice: 11, active: true, allowPaths: ["src/orchestration/config/conversion/retired-config-names.ts"] },
   { pattern: /\bLearningReach\b/, replacement: "LearningScope", slice: 11, active: true },
   { pattern: /audit-journal/, replacement: "learning-journal", slice: 11, active: true },
 
@@ -350,7 +350,7 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
     [/\bstep-agent\b/, "workflow-agent", [
       PROTOCOL_VERSION_NOTES,
       // The config reader converts the role ids that earlier releases saved.
-      "src/orchestration/config/retired-config-names.ts",
+      "src/orchestration/config/conversion/retired-config-names.ts",
     ]],
     [/\bstepBoundary\b/, "divider", [PROTOCOL_VERSION_NOTES]],
     [/\bleafId\b/, "agentNodeId or nodeId", [

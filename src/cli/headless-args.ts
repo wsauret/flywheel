@@ -18,6 +18,7 @@ export const HEADLESS_USAGE =
   "  --model          Use a model ID or an enabled-model tier (cheap, mid, powerful) instead of the model of the Main agent role.\n" +
   "  --effort         Reasoning effort for --model (defaults to the effort of the Main agent role).\n" +
   "  --auth-profile   Profile ID or unique display name.\n" +
+  "  --project-data   Folder for the project's sessions, memory, settings, and logs of this run, instead of the project's own data folder. Only for a run that hosts its own session. Overrides FLYWHEEL_PROJECT_DATA.\n" +
   "  --auth-snapshot  Absolute path to a matching one-use snapshot from a trusted source.\n" +
   "  --disable-tool   Disable one active first-party tool for this invocation. Repeatable.\n" +
   "  --deadline-seconds\n" +

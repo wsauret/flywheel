@@ -27,7 +27,9 @@ const CREATED_FACT_TYPE = "session.created"
  *  entry batches give a chat that records no turn its latest turn time. */
 const BASELINE_FACT_TYPES = ["chat.turn.stopped", "chat.turn.started", "chat.read.recorded", CREATED_FACT_TYPE, DELETED_FACT_TYPE] as const
 const ENTRIES_FACT_TYPE = "chat.entries.appended"
-const FOLDED_TYPES = new Set<string>([...BASELINE_FACT_TYPES, ENTRIES_FACT_TYPE])
+/** Every fact type that the set folds. */
+export const UNREAD_CHATS_FACT_TYPES: readonly string[] = [...BASELINE_FACT_TYPES, ENTRIES_FACT_TYPE]
+const FOLDED_TYPES = new Set(UNREAD_CHATS_FACT_TYPES)
 /** The newest entry batches of each conversation that work at the baseline:
  *  enough for the turn's newest answer and cut, never its history. */
 const TAIL_BATCHES = 16
@@ -37,12 +39,37 @@ const NOTHING_TO_MARK_UNREAD = "This session has nothing to mark unread."
 
 const conversationAggregate = (conversationId: string) => `conversation:${conversationId}`
 
+/** What the set holds of one chat. */
+interface ChatReadState {
+  /** The time of the chat's latest turn. */
+  readonly turnAt?: number
+  /** Whether the chat works and holds unread messages. */
+  readonly unread: boolean
+  readonly stopped?: StoppedChat
+  /** The position of the fact that recorded the stop in `stopped`. Absent
+   *  when the person marked that stop unread, because a mark never makes a
+   *  stop new. */
+  readonly stopPosition?: number
+  /** The key of the newest stop that a patch announced in `newStops`. It
+   *  stays when the chat is read or marked. */
+  readonly announcedStop?: string
+}
+
 /** `Connection` names one client connection, the owner of its presence. */
 export interface UnreadChatsProjection<Connection> {
   /** The stopped unread chats and the chats with unread messages, and the
    *  position of the cursor that the answer covers. The first call reads
    *  the baseline, which publishes nothing. */
   snapshot(): Promise<RuntimeUnreadChatsSnapshotResult>
+  /** Reads the baseline, unless the set holds it. */
+  load(): Promise<void>
+  /** What the loaded set holds of one chat, with no scan, or nothing once it
+   *  heard that the chat was deleted. */
+  chat(sessionId: string): ChatReadState | undefined
+  /** Tells the listener the chats that a change of the loaded set moved. */
+  watch(listener: (sessionIds: ReadonlySet<string>) => void): () => void
+  /** The position of the newest fact that the set has seen. */
+  position(): number
   /** Serves a presence report of `connection`, or a mark. A report says that
    *  the person is at its chat, or at no chat; when the last connection at a
    *  chat leaves it, the chat's receipt is recorded. A report with no
@@ -68,6 +95,16 @@ export interface UnreadChatsProjectionDeps {
     readonly unserved: readonly string[]
   }>
   readonly writer: Pick<AsyncEventAppender, "append">
+  /** The baseline moves with the store: a chat with no receipt has read
+   *  everything stored so far, as a baseline read at any later time says. A
+   *  reader of a project that nothing serves sets it, so what it says never
+   *  depends on when it began to read. */
+  readonly movingBaseline?: true
+  /** Receives each readable session creation in store order on a cold scan,
+   *  before unread-state filtering. Restores and later changes do not call it. */
+  readonly onBaselineCreation?: (fact: StoredFact) => void
+  /** A proved fold and the facts since it, all part of the new baseline. */
+  readonly restored?: { readonly state: UnreadBaseline; readonly tail: readonly StoredFact[] }
   readonly onStored: (listener: (events: readonly StoredFact[]) => void) => () => void
   readonly bus: {
     publish(input: RuntimeUiPatchInput): void
@@ -107,10 +144,12 @@ interface ChatRead {
   assistantAt?: number
   answerId?: string
   cutAt?: number
-  /** The key of the newest stop that this set judged for a page. A stop
-   *  recorded again with the same key, as a compaction or a turn that says
-   *  nothing new does, is not new. */
-  judgedKey?: string
+}
+
+/** The durable inputs to the view. Announcement decisions belong to its reader. */
+export interface UnreadBaseline {
+  readonly chats: Map<string, ChatRead>
+  readonly unreadable: Set<string>
 }
 
 /** The chat's place in the published view. */
@@ -137,7 +176,9 @@ type ViewEntry = { readonly kind: "stopped"; readonly position: number; readonly
  *  newest facts cannot be decoded is left out and recorded once. A chat with
  *  no receipt has read its messages through the baseline
  *  (PI-INTERACTION-188). */
-export function createUnreadChatsProjection<Connection>(deps: UnreadChatsProjectionDeps): UnreadChatsProjection<Connection> {
+export function createUnreadChatsProjection<Connection>(options: UnreadChatsProjectionDeps): UnreadChatsProjection<Connection> & { checkpoint(): UnreadBaseline } {
+  const { restored: initial, ...deps } = options
+  let restored = initial
   let chats: Map<string, ChatRead> | undefined
   let baseline: Promise<Map<string, ChatRead>> | undefined
   // Facts stored while the baseline read ran. Each applies once the baseline
@@ -148,8 +189,12 @@ export function createUnreadChatsProjection<Connection>(deps: UnreadChatsProject
   const entries = new Map<string, ViewEntry>()
   // The latest turn time that clients hold for each chat.
   const turns = new Map<string, number>()
-  const unreadable = new Set<string>()
+  const unreadable = restored?.state.unreadable ?? new Set<string>()
+  const judged = new Map<string, string>()
+  const announced = new Map<string, string>()
+  const deleted = new Set<string>()
   const at = new Map<Connection, { readonly sessionId: string; counts: boolean }>()
+  const watchers = new Set<(sessionIds: ReadonlySet<string>) => void>()
   const writes = createBackgroundLane(log, "unread-chats")
   let failedWrites = 0
   let disposed = false
@@ -180,7 +225,9 @@ export function createUnreadChatsProjection<Connection>(deps: UnreadChatsProject
       }
       if (fact.aggregateId !== `${SESSION_AGGREGATE_PREFIX}${sessionId}`) return undefined
       if (fact.type === DELETED_FACT_TYPE) {
-        held.delete(sessionId)
+        if (held.delete(sessionId)) deleted.add(sessionId)
+        judged.delete(sessionId)
+        announced.delete(sessionId)
         return sessionId
       }
       if (fact.type === CREATED_FACT_TYPE) {
@@ -230,7 +277,7 @@ export function createUnreadChatsProjection<Connection>(deps: UnreadChatsProject
       if (stop.finalEntryId !== undefined) return receipt?.finalEntryId !== stop.finalEntryId
       return stop.ending.kind !== "completed" && stop.position > (receipt?.readThrough ?? -1)
     }
-    return isWorking(chat) && chat.assistantAt !== undefined && chat.assistantAt > (receipt?.readThrough ?? baselinePosition)
+    return isWorking(chat) && chat.assistantAt !== undefined && chat.assistantAt > (receipt?.readThrough ?? (deps.movingBaseline ? latestPosition : baselinePosition))
   }
 
   function entryOf(sessionId: string, chat: ChatRead | undefined): ViewEntry | undefined {
@@ -245,15 +292,15 @@ export function createUnreadChatsProjection<Connection>(deps: UnreadChatsProject
   }
 
   /** Moves each chat of `sessionIds` to its place in the view, and answers
-   *  whether any place changed. */
-  function place(held: Map<string, ChatRead>, sessionIds: Iterable<string>): boolean {
-    let changed = false
+   *  the chats whose place changed. */
+  function place(held: Map<string, ChatRead>, sessionIds: Iterable<string>): Set<string> {
+    const changed = new Set<string>()
     for (const sessionId of sessionIds) {
       const next = entryOf(sessionId, held.get(sessionId))
       if (JSON.stringify(next) === JSON.stringify(entries.get(sessionId))) continue
       if (next) entries.set(sessionId, next)
       else entries.delete(sessionId)
-      changed = true
+      changed.add(sessionId)
     }
     return changed
   }
@@ -278,8 +325,9 @@ export function createUnreadChatsProjection<Connection>(deps: UnreadChatsProject
    *  moved: the view when a place changed, and the latest turn times that
    *  changed. `stoppedNow` names the chats whose live stop
    *  fact this change folded: each one that the view now lists with a stop
-   *  it did not judge before is announced in the patch, so a pager pages
-   *  for a real stop and never for a read, a mark, or a baseline. */
+   *  it did not judge before, and that no mark lists, is announced in the
+   *  patch, so a pager pages for a real stop and never for a read, a mark,
+   *  or a baseline. */
   function refresh(sessionIds: Iterable<string>, stoppedNow: Iterable<string> = []): void {
     if (!chats) return
     const ids = [...sessionIds]
@@ -290,13 +338,18 @@ export function createUnreadChatsProjection<Connection>(deps: UnreadChatsProject
       const chat = chats.get(sessionId)
       if (!chat?.stop) continue
       const key = stopKeyOf(chat.stop)
-      if (chat.judgedKey === key) continue
-      chat.judgedKey = key
+      if (judged.get(sessionId) === key) continue
+      judged.set(sessionId, key)
       const entry = entries.get(sessionId)
-      if (entry?.kind === "stopped") newStops.push(entry.chat)
+      if (entry?.kind !== "stopped" || isStopMarkedUnread(chat)) continue
+      announced.set(sessionId, key)
+      newStops.push(entry.chat)
     }
-    if ((!changed && moved.size === 0) || disposed) return
-    deps.bus.publish({ cursor: unreadChatsCursor(), payload: { kind: "unreadChats.changed", ...(changed ? { places: places() } : {}), turns: Object.fromEntries(moved), newStops } })
+    if ((changed.size === 0 && moved.size === 0) || disposed) return
+    deps.bus.publish({ cursor: unreadChatsCursor(), payload: { kind: "unreadChats.changed", ...(changed.size > 0 ? { places: places() } : {}), turns: Object.fromEntries(moved), newStops } })
+    if (watchers.size === 0) return
+    const touched = new Set([...changed, ...moved.keys()])
+    for (const watcher of watchers) watcher(touched)
   }
 
   function places(): Omit<UnreadChatsView, "turns"> {
@@ -365,6 +418,14 @@ export function createUnreadChatsProjection<Connection>(deps: UnreadChatsProject
   }
 
   async function readBaseline(): Promise<Map<string, ChatRead>> {
+    if (restored) {
+      const { state, tail } = restored
+      restored = undefined
+      baselinePosition = await deps.reader.capturePosition()
+      latestPosition = baselinePosition
+      for (const fact of tail) if (FOLDED_TYPES.has(fact.type)) fold(state.chats, fact)
+      return state.chats
+    }
     const held = new Map<string, ChatRead>()
     // The newest row of each session and type decides, and only it is folded.
     // A row that a newer one superseded is never decoded, so it cannot hide a
@@ -377,6 +438,7 @@ export function createUnreadChatsProjection<Connection>(deps: UnreadChatsProject
     for (let position = 0; position < upper;) {
       const page = await deps.reader.readPage(query, upper, position, true, "deferred")
       for (const fact of page.facts) {
+        if (!(fact instanceof CorruptEventRowError) && fact.type === CREATED_FACT_TYPE) deps.onBaselineCreation?.(fact)
         const row = rowOf(fact)
         newest.set(`${row.aggregateId}\u0000${row.type}`, fact)
       }
@@ -439,7 +501,7 @@ export function createUnreadChatsProjection<Connection>(deps: UnreadChatsProject
       place(held, held.keys())
       moveTurns(held, held.keys())
       // The stops that the baseline holds are judged: none of them pages.
-      for (const chat of held.values()) if (chat.stop) chat.judgedKey = stopKeyOf(chat.stop)
+      for (const [id, chat] of held) if (chat.stop) judged.set(id, stopKeyOf(chat.stop))
       chats = held
       const pending = heldDuringBaseline
       heldDuringBaseline = undefined
@@ -499,6 +561,10 @@ export function createUnreadChatsProjection<Connection>(deps: UnreadChatsProject
   }
 
   return {
+    checkpoint() {
+      if (!chats) throw new Error("The unread fold has not loaded")
+      return { chats, unreadable }
+    },
     async snapshot() {
       await load()
       await writes.settled()
@@ -506,6 +572,25 @@ export function createUnreadChatsProjection<Connection>(deps: UnreadChatsProject
       // client skips.
       return { ...places(), turns: Object.fromEntries(turns), snapshotPosition: deps.bus.snapshotPosition({ kind: "cursor", cursor: unreadChatsCursor() }) }
     },
+    load: () => load().then(() => {}),
+    chat(sessionId) {
+      if (deleted.has(sessionId)) return undefined
+      const chat = chats?.get(sessionId)
+      const entry = entries.get(sessionId)
+      const turnAt = turns.get(sessionId)
+      const announcedStop = announced.get(sessionId)
+      return {
+        unread: entry?.kind === "unread",
+        ...(turnAt === undefined ? {} : { turnAt }),
+        ...(entry?.kind === "stopped" ? { stopped: entry.chat, ...(chat && isStopMarkedUnread(chat) ? {} : { stopPosition: entry.position }) } : {}),
+        ...(announcedStop === undefined ? {} : { announcedStop }),
+      }
+    },
+    watch(listener) {
+      watchers.add(listener)
+      return () => { watchers.delete(listener) }
+    },
+    position: () => latestPosition,
     async dispatch(command, connection) {
       if (command.type === "chat.presence") {
         if (connection !== undefined) await report(connection, command.sessionId)
@@ -551,8 +636,11 @@ function foldEntries(chat: ChatRead, batch: readonly StoredConversationEntry[], 
   }
 }
 
-/** The conversation of a root chat that `fact`, a session's creation, names. */
+/** The conversation of a root chat that `fact`, a session's creation, names.
+ *  Most creations of a large project are of agents, so the kind is read
+ *  before the payload is decoded. */
 function rootChatConversation(fact: StoredFact): string | undefined {
+  if (fact.payload.kind !== "chat") return undefined
   try {
     const created = parseProjectionFact(fact, (value) => decodeSessionMetadataFactForReplay(value))
     return created?.type === CREATED_FACT_TYPE && created.payload.kind === "chat" ? created.payload.conversationId : undefined
@@ -576,6 +664,12 @@ function stopKeyOf(stop: ChatStop): string {
 
 function isStopped(chat: ChatRead): boolean {
   return chat.stop !== undefined && chat.stop.position > (chat.started?.position ?? -1)
+}
+
+/** Whether the person marked the chat unread after its newest stop, which
+ *  they had then already dealt with. */
+function isStopMarkedUnread({ stop, receipt }: ChatRead): boolean {
+  return stop !== undefined && receipt?.cause === "marked_unread" && receipt.position > stop.position
 }
 
 /** Whether the chat's agent still works: its newest start is newer than its

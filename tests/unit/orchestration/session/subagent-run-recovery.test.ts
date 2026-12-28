@@ -10,6 +10,8 @@ import { prepareSessionFactAppend } from "../../../../src/orchestration/session/
 import { buildDurableSubagentCreated } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers"
 import { recoverStaleSubagentRuns } from "../../../../src/orchestration/modules/subagents/history/subagent-run-recovery"
 import { loadSubagentRunsFromEvents } from "../../../../src/orchestration/modules/subagents/history/subagent-run-projection"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 let tmpDir: string
 
@@ -25,7 +27,7 @@ describe("stale subagent run recovery", () => {
   test("a durable child run becomes crash-paused without rewriting its conversation", async () => {
     const sessionId = "durable-child"
     const conversationId = "conv-durable-child"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const writer = asAsyncEventWriter(store)
     const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer })
     await tree.appendMessage({ kind: "user", content: "delegated task" })
@@ -58,9 +60,9 @@ describe("stale subagent run recovery", () => {
     })))
 
     const projectionReader = asAsyncEventReadSurface(store)
-    const before = await readReconciledBranch({ conversationId, sessionId, store: projectionReader, writer, projectRoot: tmpDir })
-    await recoverStaleSubagentRuns({ sessionId, reader: projectionReader, projectionReader, writer, projectRoot: tmpDir })
-    const after = await readReconciledBranch({ conversationId, sessionId, store: projectionReader, writer, projectRoot: tmpDir })
+    const before = await readReconciledBranch({ conversationId, sessionId, store: projectionReader, writer, stateDir: projectStateDir(tmpDir) })
+    await recoverStaleSubagentRuns({ sessionId, reader: projectionReader, projectionReader, writer, ...projectFolders(tmpDir) })
+    const after = await readReconciledBranch({ conversationId, sessionId, store: projectionReader, writer, stateDir: projectStateDir(tmpDir) })
 
     expect(after).toEqual(before)
     expect(loadSubagentRunsFromEvents(store.read({ aggregateId: `session:${sessionId}` })).at(-1)).toMatchObject({

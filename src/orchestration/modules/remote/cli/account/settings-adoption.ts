@@ -3,7 +3,7 @@ import { Redacted } from "effect"
 import { isRecord, type UnknownRecord } from "../../../../../infra/guards/record.js"
 import { hasInlineTableAncestor, quoteTomlKey, upsertSemanticAssignment } from "../../../../config/config-assignment.js"
 import { moduleSelectionFromConfig } from "../../../../config/module-descriptor.js"
-import { withCurrentValues, withMovedAccountSettings } from "../../../../config/retired-config-tables.js"
+import { withCurrentValues, withMovedAccountSettings } from "../../../../config/conversion/retired-config-tables.js"
 import { installedConfigSections, profileModuleSectionKeys } from "../../../../config/schema/config-section.js"
 import { CONFIG_DEFAULTS } from "../../../../config/schema/schema.js"
 import { settingDefinitions } from "../../../../config/schema/setting-definitions.js"
@@ -130,7 +130,7 @@ function statedSettings(config: UnknownRecord): readonly StatedSetting[] {
     if (definition.kind !== "retained-section") {
       // Flywheel writes a runtime-owned value itself, about what it showed on this computer.
       const value = valueAt(config, definition.path)
-      return value === undefined || definition.kind === "runtime-owned" ? [] : [{ path: definition.path, value, seeded: "seed" in definition }]
+      return value === undefined || definition.kind === "runtime-owned" || "machineOnly" in definition ? [] : [{ path: definition.path, value, seeded: "seed" in definition }]
     }
     const section = moduleSections.get(definition.key)
     if (PROJECT_KEYED_SECTIONS.has(definition.key) || section?.machineOnly === true) return []

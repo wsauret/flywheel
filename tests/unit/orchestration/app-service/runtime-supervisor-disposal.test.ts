@@ -15,6 +15,8 @@ import { publishTestSubagent } from "../session/_session-manager-fixtures.js"
 import { createDeferred, createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorBaseDeps, type SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
 import { unusedChildSessionControl } from "../../../helpers/child-session-control.js"
 import { dispatchedToolContext } from "../../../helpers/dispatched-tool-context.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 let ctx: SupervisorTestContext
 beforeEach(() => { ctx = createSupervisorTestContext() })
@@ -27,7 +29,7 @@ async function pausedChatWithMessages(messages: number): Promise<string> {
   const chat = await ctx.manager.read(id)
   if (chat?.kind !== "chat") throw new Error("expected a chat")
   for (let turn = 0; turn < messages; turn += 1) {
-    await writePreReadinessTurn({ sessionId: id, projectRoot: ctx.baseDir, manager: ctx.manager, eventStore: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), eventWriter: asAsyncEventWriter(ctx.store) }, chat.conversationId, `keep me ${turn}`)
+    await writePreReadinessTurn({ sessionId: id, ...projectFolders(ctx.baseDir), manager: ctx.manager, eventStore: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), eventWriter: asAsyncEventWriter(ctx.store) }, chat.conversationId, `keep me ${turn}`)
   }
   return id
 }
@@ -168,7 +170,7 @@ describe("RuntimeSupervisor disposal", () => {
     // that is not JSON, and a batch that no fact schema or salvage decodes.
     const unreadable = await pausedChatWithMessages(1)
     const undecodable = await pausedChatWithMessages(1)
-    const db = new Database(resolveEventStoreDbFile(ctx.baseDir))
+    const db = new Database(resolveEventStoreDbFile(projectStateDir(ctx.baseDir)))
     try {
       const damage = async (id: string, payload: string): Promise<void> => {
         const chat = await ctx.manager.read(id)
@@ -273,7 +275,7 @@ describe("RuntimeSupervisor disposal", () => {
     const unregister = registerLiveSessionControl(reader, { sessionId: waiter, state: async () => "running", deliver: async (_input, decide) => decide("running"), notify: async () => true })
     try {
       const sent = await createMessageSessionTool(messaging, tasks).execute({ target: "session", to: addressee, text: "Which file?", wait: true }, dispatchedToolContext({
-        executionCwd: ctx.baseDir, userDataRoot: `${ctx.baseDir}/.test-account`, projectRoot: ctx.baseDir, artifactScopeId: waiter, retrievalSessionId: waiter, sessionId: waiter, conversationId: `${waiter}-conversation`, toolUseId: "ask-1",
+        executionCwd: ctx.baseDir, userDataRoot: `${ctx.baseDir}/.test-account`, ...projectFolders(ctx.baseDir), artifactScopeId: waiter, retrievalSessionId: waiter, sessionId: waiter, conversationId: `${waiter}-conversation`, toolUseId: "ask-1",
       }))
       expect(sent.content).toStartWith(`Waiting on ${addressee}`)
 

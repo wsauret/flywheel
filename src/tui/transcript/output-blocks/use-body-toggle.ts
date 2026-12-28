@@ -1,7 +1,7 @@
 import type { MouseEvent, Renderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { useScrollPreserve } from "@tui/context/transcript/scroll-preserve.js"
-import { hitsArea, hitsDrawnContent } from "@tui/terminal/content-hit.js"
+import { hitsDrawnContent } from "@tui/terminal/content-hit.js"
 import { hasSelectedCells } from "@tui/terminal/selection.js"
 import { useHoverHighlight, type HoverHandlers, type HoverHighlightHook } from "../../components/controls/use-hover-highlight.js"
 
@@ -19,6 +19,17 @@ export interface ClickToggleHook extends Omit<HoverHighlightHook, "handlers"> {
    *  short line, padding, and a rail toggle as its text does. A toggle that
    *  binds no body, or whose body is not mounted, takes only drawn content. */
   body: (box: Renderable) => void
+}
+
+/** Whether a pointer event lands on any cell of `area`: its padding, border, and
+ *  blank space, and everything it contains, whether drawn or blank. The leaf under
+ *  the pointer decides, so a box that is no longer mounted is never hit, and an
+ *  `area` of `undefined` is a miss. */
+function hitsArea(event: MouseEvent, area: Renderable | undefined): boolean {
+  for (let node: Renderable | null = event.target; node !== null; node = node.parent) {
+    if (node === area) return true
+  }
+  return false
 }
 
 /** A point hovers and clicks when `hits` accepts it or it lies in the bound

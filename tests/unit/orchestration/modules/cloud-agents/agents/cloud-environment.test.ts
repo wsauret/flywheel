@@ -8,7 +8,7 @@ import { createChatEnvironment } from "../../../../../../src/orchestration/modul
 import { createCloudEnvironment } from "../../../../../../src/orchestration/modules/cloud-agents/agents/cloud-environment.js"
 import { MachineChanged, type AgentMachine } from "../../../../../../src/orchestration/modules/cloud-agents/agents/life/agent-machine.js"
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js"
-import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { projectFolders, temporaryDirectories } from "../../../../../helpers/directories.js"
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js"
 import { testKernelToolDeps } from "../../../../../helpers/request-tool-surface.js"
 import { createNestedToolDispatchBatch } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js"
@@ -260,7 +260,7 @@ function testAgent(agent: Partial<AgentMachine>): AgentMachine {
 }
 const kernel = testKernelToolDeps({ sessionId: "agent", backgroundTasks: createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }) })
 const bash = createBashDefinition(bashExecution())
-const context = dispatchedToolContext({ executionCwd: "/project", projectRoot: "/project", userDataRoot: "/account", sessionId: "agent", artifactScopeId: "agent", retrievalSessionId: "agent", scratchDir: "/scratch", readLedger: new FileReadLedger(), capabilityAccess: { available: () => true, admit: async () => { throw new Error("not asked") } } })
+const context = dispatchedToolContext({ executionCwd: "/project", ...projectFolders("/project"), userDataRoot: "/account", sessionId: "agent", artifactScopeId: "agent", retrievalSessionId: "agent", scratchDir: "/scratch", readLedger: new FileReadLedger(), capabilityAccess: { available: () => true, admit: async () => { throw new Error("not asked") } } })
 
 test("the agent's facts state the machine, and no model request waits for it", async () => {
   const made = environment()

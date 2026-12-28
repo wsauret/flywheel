@@ -268,7 +268,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
       const links = moduleRows("settings", reader, moduleIds);
       for (const host of ["terminal", "browser"] as const) {
         const entries = settingSections(host, modules, links).flatMap((section) => section.entries);
-        const expected = [...settingCatalogRows(), ...links].map((row) => row.label);
+        const expected = [...settingCatalogRows(host), ...links].map((row) => row.label);
         for (const module of modules) {
           if (module.setting?.control === "binary") expected.push(module.setting.label);
           if (!module.effective) continue;
@@ -278,6 +278,8 @@ describe("catalog-exhaustive complete-off behavior", () => {
           for (const setting of module.providerSettings ?? []) expected.push(setting.label);
         }
         expect(entries.map((entry) => entry.label).sort()).toEqual(expected.sort());
+        // Projects opens a view that only the terminal has.
+        expect(entries.some((entry) => entry.label === "Projects")).toBe(host === "terminal");
         expect(new Set(entries.map((entry) => entry.id)).size).toBe(entries.length);
         expect(entries.filter((entry) => entry.label === "Available models")).toEqual([
           expect.objectContaining({ topic: "Accounts & models", scope: "profile" }),
@@ -332,7 +334,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
       const tools = settingSections(host, renamed).find((section) => section.title === "Tools & permissions")!;
       expect(tools.entries.map((entry) => entry.label).join("|")).toContain("Allow web search|Web search provider|ChatGPT web search|Exa web search");
     }
-    expect(labels("Appearance & notifications").join("|")).toContain("Notifications|Desktop notifications|Show build");
+    expect(labels("Appearance & notifications").join("|")).toContain("Notifications|Desktop notifications|Reduce motion|Session list preview|Session list side|Show build");
     expect(labels("Privacy & reporting")).toEqual(["Allow training routes", "Bug reports", "Automatic crash reports", "Git AI attribution"]);
     expect(labels("Remote devices")).toEqual(["Machines", "Remote access pairing", "Enable remote access", "Keep awake for phone"]);
     expect(labels("Presets & reset")).toEqual(["Capabilities preset", "Reset to defaults"]);

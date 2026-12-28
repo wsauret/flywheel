@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { CLIENT_IDENTITY_PATTERN } from "../runtime/client-identity.js"
 import { RuntimeClientDiagnosticSchema } from "../runtime/runtime-client-diagnostics.js"
 import { RuntimeCursorIdentitySchema } from "./runtime-cursor-schemas.js"
+import { ClosedChatsAnswerSchema, ClosedChatsRequestSchema } from "./closed-chats-schemas.js"
 import { AuthProfileIdSchema } from "../../infra/platform/auth-profile-id-schema.js"
 import { ChatInputObjectSchema } from "../../infra/substrate/events/chat-input-schema.js"
 import { BackgroundWorkRowSchema, SessionBackgroundWorkQuerySchema, SessionBackgroundWorkResultSchema } from "../session/background-index-protocol-types.js"
@@ -104,8 +105,13 @@ const RuntimeRestartReadinessSchema: Schema.Codec<RuntimeRestartReadiness> = Sch
 
 const ConnectionStateSchema = Schema.Union([Schema.Literal("connected"), Schema.Literal("retrying"), Schema.Literal("connecting"), Schema.Literal("reconnecting"), Schema.Literal("down")])
 const RuntimeUiSnapshotSchema: Schema.Codec<RuntimeUiSnapshot> = SessionCatalogSnapshotSchema.pipe(Schema.fieldsAssign({ snapshotPosition: RuntimePositionSchema, projectRoot: Schema.String, projectShell: ProjectShellSchema, runtimeVersion: Schema.String, runtimeBuildId: Schema.NullOr(Schema.String), chatDefault: RuntimeChatDefaultSchema, executor: RuntimeExecutorStateSchema, service: RuntimeServiceStateSchema }))
+// The project whose store a background request reads: its root and its data
+// folder, which the Worker takes as the owner selected them. The data folder is
+// a plain string here because clients share this file and its type's module
+// opens directories; the Worker checks it.
+const RuntimeBackgroundProjectFields = { projectRoot: Schema.NonEmptyString, stateDir: Schema.NonEmptyString }
 const RuntimeBackgroundSummaryRequestSchema = Schema.Struct({
-  projectRoot: Schema.NonEmptyString,
+  ...RuntimeBackgroundProjectFields,
   sessionIds: Schema.Array(Schema.String),
 })
 
@@ -614,23 +620,26 @@ export const RuntimeProtocolRpc = RpcGroup.make(
 const strictParse = { onExcessProperty: "error" } as const
 
 export const RuntimeBackgroundRpc = RpcGroup.make(
-  Rpc.make("RuntimeBackgroundRecall", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, conversationId: Schema.NonEmptyString, contract: RecallInputSchema }), success: RecallResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
-  Rpc.make("RuntimeBackgroundTranscriptSearch", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, request: TranscriptSearchRequestSchema }), success: TranscriptSearchResultSchema, error: RuntimeProtocolError }),
-  Rpc.make("RuntimeBackgroundChatSearch", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, request: ChatSearchRequestSchema }), success: ChatSearchResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
-  Rpc.make("RuntimeBackgroundSnapshot", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString }), success: RuntimeBackgroundSummaryResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
+  Rpc.make("RuntimeBackgroundRecall", { payload: Schema.Struct({ ...RuntimeBackgroundProjectFields, conversationId: Schema.NonEmptyString, contract: RecallInputSchema }), success: RecallResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
+  Rpc.make("RuntimeBackgroundTranscriptSearch", { payload: Schema.Struct({ ...RuntimeBackgroundProjectFields, request: TranscriptSearchRequestSchema }), success: TranscriptSearchResultSchema, error: RuntimeProtocolError }),
+  Rpc.make("RuntimeBackgroundChatSearch", { payload: Schema.Struct({ ...RuntimeBackgroundProjectFields, request: ChatSearchRequestSchema }), success: ChatSearchResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
+  Rpc.make("RuntimeBackgroundSnapshot", { payload: Schema.Struct({ ...RuntimeBackgroundProjectFields }), success: RuntimeBackgroundSummaryResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
   Rpc.make("RuntimeBackgroundSessionSummaryImmediate", { payload: RuntimeBackgroundSummaryRequestSchema, success: RuntimeBackgroundSummaryResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
   Rpc.make("RuntimeBackgroundWaitForTotals", { payload: Schema.Struct({ ...RuntimeBackgroundSummaryRequestSchema.fields, wanted: Schema.Literals(["now", "rebuilt"]) }), success: RuntimeBackgroundSummaryResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
-  Rpc.make("RuntimeBackgroundSessionDetail", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, sessionId: Schema.String }), success: RuntimeSessionDetailResultSchema, error: RuntimeProtocolError }),
+  Rpc.make("RuntimeBackgroundSessionDetail", { payload: Schema.Struct({ ...RuntimeBackgroundProjectFields, sessionId: Schema.String }), success: RuntimeSessionDetailResultSchema, error: RuntimeProtocolError }),
   // One RPC serves every module domain that declares a background codec; the
   // Worker encodes and the client decodes with `protocolBackgroundSchema(domain)`.
-  Rpc.make("RuntimeBackgroundModuleSnapshot", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, domain: Schema.Literals(PROTOCOL_BACKGROUND_DOMAINS), sessionId: Schema.String }), success: Schema.Unknown, error: RuntimeProtocolError }),
+  Rpc.make("RuntimeBackgroundModuleSnapshot", { payload: Schema.Struct({ ...RuntimeBackgroundProjectFields, domain: Schema.Literals(PROTOCOL_BACKGROUND_DOMAINS), sessionId: Schema.String }), success: Schema.Unknown, error: RuntimeProtocolError }),
+  // The listed chats of the projects that the account does not have open, for its feed.
+  Rpc.make("RuntimeBackgroundClosedChats", { payload: Schema.Struct({ projects: Schema.Array(ClosedChatsRequestSchema) }), success: Schema.Array(ClosedChatsAnswerSchema), error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
+  Rpc.make("RuntimeBackgroundReleaseClosedChats", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString }), success: Schema.Void, error: RuntimeProtocolError }),
   // Every module query that reads durable history alone; the client decodes the
   // answer with `protocolBackgroundQueryResultSchema(query.type)`.
-  Rpc.make("RuntimeBackgroundModuleQuery", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, query: Schema.Union(PROTOCOL_BACKGROUND_QUERY_SCHEMAS) }), success: Schema.Unknown, error: RuntimeProtocolError }),
-  Rpc.make("RuntimeBackgroundReleaseProject", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString }), success: Schema.Void, error: RuntimeProtocolError }),
+  Rpc.make("RuntimeBackgroundModuleQuery", { payload: Schema.Struct({ ...RuntimeBackgroundProjectFields, query: Schema.Union(PROTOCOL_BACKGROUND_QUERY_SCHEMAS) }), success: Schema.Unknown, error: RuntimeProtocolError }),
+  Rpc.make("RuntimeBackgroundReleaseProject", { payload: Schema.Struct({ stateDir: Schema.NonEmptyString }), success: Schema.Void, error: RuntimeProtocolError }),
   // Two jobs that an executor runs on this Worker so that they never block its
   // event loop (ARCH-RUNTIME-011). Neither reads history or opens the project's store.
-  Rpc.make("RuntimeBackgroundSweepBreadcrumbs", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString }), success: Schema.Void, error: RuntimeProtocolError }),
+  Rpc.make("RuntimeBackgroundSweepBreadcrumbs", { payload: Schema.Struct({ stateDir: Schema.NonEmptyString }), success: Schema.Void, error: RuntimeProtocolError }),
   Rpc.make("RuntimeBackgroundPrepareToolLibraries", { success: Schema.Void, error: RuntimeProtocolError }),
   Rpc.make("RuntimeBackgroundShutdown", { success: Schema.Void, error: RuntimeProtocolError }),
 )

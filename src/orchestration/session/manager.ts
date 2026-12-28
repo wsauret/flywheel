@@ -1,5 +1,6 @@
 import { UNTITLED_SESSION_TITLE } from "../../protocol/runtime/untitled-session.js"
 import { canonicalDirectory } from "../../infra/platform/files/directory-authorities.js"
+import type { ProjectStateDir } from "../../infra/platform/files/project-state-directory.js"
 import { historyCorrected } from "./conversation/tree/conversation-history-correction-pass.js"
 import { workflowRunOwner } from "../module-contract/module-catalog.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface, type AsyncEventWriter, type EventStoreAppend, type EventStoreReadSurface, type LocalEventWrites, type GuardedAppendResult, type GuardedEventStoreAppend } from "../../infra/substrate/store/event-store-types.js"
@@ -50,6 +51,7 @@ const PARENT_PUBLICATION_ATTEMPTS = 3
 
 export type SessionManagerDeps = {
   projectRoot: string
+  stateDir: ProjectStateDir
   /** Canonical directory sessions this process creates execute in (ARCH-DIRECTORIES-006).
    *  It is the default placement only: a launched child inherits its parent's
    *  directory, and an explicit placement overrides both. */
@@ -147,7 +149,7 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
   /** Whether an admitted deletion holds a session and prevents its activation. */
   isPendingDeletion(id: string): Promise<boolean>
 } {
-  const { projectRoot } = deps
+  const { projectRoot, stateDir } = deps
   const projectionReader = "store" in deps ? deps.projectionReader ?? asAsyncEventReadSurface(deps.store) : deps.projectionReader
   const writer = "store" in deps ? deps.writer ?? asAsyncEventWriter(deps.store) : deps.writer
   const metadata = createSessionMetadataStore({ reader: projectionReader, writer })
@@ -156,7 +158,7 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
   const notifyDeleted = (sessionId: string) => { for (const fn of listeners) fn({ kind: "deleted", sessionId }) }
   const notifyIfChanged = (sessionId: string, changed: boolean): boolean => { if (changed) notifyChanged([sessionId]); return changed }
   const lifecycle = createSessionLifecyclePublication({
-    projectRoot,
+    stateDir,
     reader: projectionReader,
     writer,
     metadata,
@@ -173,7 +175,7 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
     },
     deleteOne: deleteOneSession,
     deleteWorkflow: async (workflowId) => {
-      deleteWorkflowArtifacts(workflowId, projectRoot)
+      deleteWorkflowArtifacts(workflowId, stateDir)
       const settled = await settleUnreadMessages({ reader: projectionReader, writer }, {
         recipientSessionId: workflowId, reason: "deleted",
         end: async () => { await writer.appendBatch(workflowRunOwner().deletion(workflowId, Date.now())); return true },
@@ -212,12 +214,12 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
   }
 
   async function persistNewSession(opts: { id: string; sessionData: Session; initialRoles?: RoleAssignments; beforePersist?: () => Promise<void> }): Promise<string> {
-    ensureSessionDir(opts.id, projectRoot)
+    ensureSessionDir(opts.id, stateDir)
     startupTrace("session manager create dir ensured")
     await opts.beforePersist?.()
     const persistedId = await metadata.create(opts.sessionData, opts.id, opts.initialRoles)
     startupTrace("session manager create metadata persisted")
-    if (opts.sessionData.lifecycleState === "active") writeOwnerPid(persistedId, projectRoot)
+    if (opts.sessionData.lifecycleState === "active") writeOwnerPid(persistedId, stateDir)
     startupTrace("session manager create owner pid written")
     notifyChanged([opts.id])
     return persistedId
@@ -266,7 +268,7 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
   }
 
   const childPublication = createChildSessionPublication({
-    projectRoot,
+    stateDir,
     executionCwd: deps.executionCwd,
     reader: projectionReader,
     metadata,
@@ -298,7 +300,7 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
   }
 
   const workflowPublication = createWorkflowPublication({
-    projectRoot, reader: projectionReader, allocateId: metadata.allocateId, read: metadata.read,
+    stateDir, reader: projectionReader, allocateId: metadata.allocateId, read: metadata.read,
     blocksLaunch: childDeletion.blocksLaunch, append: metadata.appendGuardedFacts,
     notifyChanged: (ids) => {
       try { notifyChanged(ids) } catch (error) {
@@ -520,7 +522,7 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
         // no listed session names any more, and nothing else walks those trees.
         // The other order is recoverable, because a session whose directories are
         // gone is a session whose directories a later start creates again.
-        deleteSessionArtifacts(id, projectRoot)
+        deleteSessionArtifacts(id, stateDir)
         // Through the metadata store, not the raw writer: the store applies the
         // tombstone to its long-lived projection inside the same await, so a
         // listMetadata() after this call can never list the session again (a raw

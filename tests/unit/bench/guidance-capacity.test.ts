@@ -5,6 +5,7 @@ import { terminalProviderLimit, watchGuidanceCapacity } from "../../../bench/cha
 import { formatDebugLogLine, resolveDebugLogDirectory } from "../../../src/infra/diagnostics/debug-log.js";
 import type { ProviderErrorDiagnostic } from "../../../src/infra/providers/llm/errors/provider-error-diagnostic.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js";
 
 const ROOT = "root";
 const temporary = temporaryDirectories();
@@ -42,7 +43,7 @@ describe("guidance capacity", () => {
 
   test("watches only a current hold in the trial's launch tree", async () => {
     const directory = temporary("guidance-capacity-");
-    const log = resolveDebugLogDirectory(directory);
+    const log = resolveDebugLogDirectory({ stateDir: projectStateDir(directory) });
     await mkdir(log, { recursive: true });
     const path = join(log, "recovery.jsonl");
     const append = (sessionId: string, caller: string, reset: number, hold = "usage_limit") => formatDebugLogLine({
@@ -74,7 +75,7 @@ describe("guidance capacity", () => {
 
   test("rechecks an observed hold after reading the session's evidence", async () => {
     const directory = temporary("guidance-recovery-");
-    const log = resolveDebugLogDirectory(directory);
+    const log = resolveDebugLogDirectory({ stateDir: projectStateDir(directory) });
     await mkdir(log, { recursive: true });
     const path = join(log, "recovery.jsonl");
     const future = Date.now() + 60_000;

@@ -158,6 +158,7 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
           createRunner: deps.createAgent,
           auth: deps.auth,
           projectRoot,
+          stateDir: deps.stateDir,
           userDataRoot: deps.userDataRoot,
           accountHome: deps.accountHome,
           // A chat is the root of its tree.

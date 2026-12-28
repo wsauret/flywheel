@@ -2,6 +2,7 @@ import { isAbsolute, parse, relative, sep } from "node:path"
 import { InFlightSwapConflictError, type AsyncEventStateReadSurface, type GuardedAppendResult, type GuardedEventStoreAppend } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { ContainedFileTooLargeError } from "../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import { withMutationQueueKeys } from "../../../infra/process/locks/file-mutation-queue.js"
 import { readFileSnapshotUnder } from "../../../infra/platform/files/write-file-under.js"
 import { FILE_MUTATION_IN_FLIGHT_KIND, fileMutationSettledFact, type FileMutationOutcome } from "./file-mutation-fact-writers.js"
@@ -86,13 +87,13 @@ export async function reconcilePendingFileMutations(options: {
 }
 
 export async function reconcileWorkspacePendingFileMutations(options: {
-  projectRoot: string
+  stateDir: ProjectStateDir
   store: AsyncEventStateReadSurface
   writer: FileMutationRecoveryWriter
 }): Promise<readonly WorkspaceFileMutationRecoveryResult[]> {
   const results: WorkspaceFileMutationRecoveryResult[] = []
   for (const sessionId of (await options.store.sessionsWithInFlight(FILE_MUTATION_IN_FLIGHT_KIND)).toSorted()) {
-    if (!isSessionOwnerGone(sessionId, options.projectRoot)) continue
+    if (!isSessionOwnerGone(sessionId, options.stateDir)) continue
     if (await options.store.readLatestPayloadByAggregateAndType(`session:${sessionId}`, "session.deleted") !== null) continue
     results.push({ sessionId, failures: await reconcilePendingFileMutations({ sessionId, store: options.store, writer: options.writer }) })
   }

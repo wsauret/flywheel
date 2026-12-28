@@ -7,6 +7,7 @@ import { reconcileChildSessionCompletions } from "../../../../../../src/orchestr
 import { temporaryDirectories } from "../../../../../helpers/directories"
 import { reconcileChatLaunchedWorkflowCompletions, setupWorkflowParent } from "../../_child-session-reconciliation-fixtures"
 import { createConversationTreeProjection } from "../../../../../../src/orchestration/session/conversation/conversation-projection"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporaryDirectory = temporaryDirectories()
 const stores: LocalSqliteEventStore[] = []
@@ -14,7 +15,7 @@ afterEach(() => { for (const store of stores.splice(0)) store.close() })
 
 test("a parent that a settling reader cannot read before the sweep shows the fault on the parent", async () => {
   const projectRoot = temporaryDirectory("child-reconciliation-fault-")
-  const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   stores.push(store)
   const { writer, parentSessionId } = await setupWorkflowParent(store, projectRoot, "completed", "", {})
   const local = asAsyncEventReadSurface(store)
@@ -40,7 +41,7 @@ test("a parent that a settling reader cannot read before the sweep shows the fau
 
 test("a contended completion retries without another input and commits its original keyed result once", async () => {
   const projectRoot = temporaryDirectory("child-reconciliation-retry-")
-  const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   stores.push(store)
   const { writer, parentSessionId, conversationId } = await setupWorkflowParent(store, projectRoot, "completed", "", {})
   const reader = asAsyncEventReadSurface(store)

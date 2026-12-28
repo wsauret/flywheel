@@ -23,7 +23,7 @@ import { connectProjectExecutionChannel, serveProjectExecutionChannel } from "..
 import { parseConversationTreeFact } from "../../../src/orchestration/session/conversation/conversation-facts.js"
 import { turnEndOfEntry } from "../../../src/orchestration/session/conversation/turn-end-record.js"
 import { quotePowerShell } from "../../../src/orchestration/agent-runtime/tools/bash/bash-script.js"
-import { temporaryDirectories } from "../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../helpers/directories.js"
 import { servingAccountService } from "../../helpers/account-service-state.js"
 import { idleAccountUpdates } from "../../helpers/account-updates.js"
 import { frameKind, holdStopAcknowledgement, recordAccountLog, TEST_EXECUTOR_HEARTBEAT_INTERVAL_MS } from "./_executor-heartbeats.js"
@@ -61,7 +61,7 @@ async function withExecutor(use: (probe: ExecutorProbe) => Promise<void>, option
   const root = temporaryDirectory("executor-")
   const cwd = process.cwd()
   const workerUrl = runtimeWorkerUrl()
-  const directories = { projectRoot: root, executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
+  const directories = { ...projectFolders(root), executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
   await mkdir(join(root, ".git"))
   await mkdir(directories.userDataRoot, { recursive: true })
   if (providerPort !== undefined) await writeFixtureAccountConfig(directories.userDataRoot, { port: providerPort, model: FIXTURE_MODEL })
@@ -75,7 +75,7 @@ async function withExecutor(use: (probe: ExecutorProbe) => Promise<void>, option
     await state.capturePosition()
     executor = createProjectExecutorClient({
       async admit() { expect(await state.execution({ kind: "generation.admit", projectId: "probe", generation: 1 })).toEqual({ kind: "ok" }) },
-      projectId: "probe", projectLabel: "probe", generation: 1, directories, state, launcher, persistentProcesses,
+      projectId: "probe", projectLabel: "probe", addressName: directories.projectRoot, generation: 1, directories, state, launcher, persistentProcesses,
       workerUrl, allowPersistentProcesses: false, allowPersistentLaunch: async () => false,
       chatDefault: (): RuntimeChatDefault => ({ kind: "pending" }),
       loginShellPath: createLoginShellPath(), processorAdmission: createProcessorGovernor(),
@@ -200,7 +200,7 @@ async function withControlRuntime(
 ): Promise<void> {
   const root = temporaryDirectory("control-stop-")
   const cwd = process.cwd()
-  const directories = { projectRoot: root, executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
+  const directories = { ...projectFolders(root), executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
   await mkdir(join(root, ".git"))
   await writeFixtureAccountConfig(directories.userDataRoot, { port: options.providerPort, model: FIXTURE_MODEL })
   const resources = new AsyncDisposableStack()
@@ -211,13 +211,13 @@ async function withControlRuntime(
     resources.defer(() => account.close())
     const launcher = await createCliLauncher()
     resources.defer(() => launcher.dispose())
-    const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
+    const registry = createAccountProjectRegistry(directories)
     resources.defer(() => registry.dispose())
-    const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome, rebuildsSummaries: true })
+    const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logHome: { userDataRoot: directories.userDataRoot }, rebuildsSummaries: true })
     resources.defer(() => background.dispose())
     const runtime = await createProjectControlRuntime({
-      directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
-      createBackgroundClient: (projectRoot) => background.acquire(projectRoot),
+      projectId: registry.open(directories.projectRoot).id, directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
+      createBackgroundClient: () => background.acquire(directories),
       persistentProcesses: createPersistentProcessManager(), allowPersistentProcesses: false,
       updates: idleAccountUpdates(), service: servingAccountService(), loginShellPath: createLoginShellPath(), processorAdmission: createProcessorGovernor(), sessionHolds: { holdProject: () => undefined, projectIdleGraceMs: undefined }, clientsHold: () => true,
       maintenance: createMaintenanceQueue({ workerUrl: runtimeWorkerUrl(), guardian: launcher.guardian }),
@@ -626,18 +626,18 @@ test(process.platform === "win32" ? "a message sent after a forced Windows exit 
   const executorPid = listenForExecutorPid()
   const root = temporaryDirectory("control-signal-")
   const cwd = process.cwd()
-  const directories = { projectRoot: root, executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
+  const directories = { ...projectFolders(root), executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
   await mkdir(join(root, ".git"))
   await writeFixtureAccountConfig(directories.userDataRoot, { port: provider.port, model: FIXTURE_MODEL })
   // Relative socket names keep this probe valid under long sandbox scratch paths.
   process.chdir(root)
   const account = await recordAccountLog(join(root, "account-log"))
   const launcher = await createCliLauncher()
-  const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
-  const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome, rebuildsSummaries: true })
+  const registry = createAccountProjectRegistry(directories)
+  const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logHome: { userDataRoot: directories.userDataRoot }, rebuildsSummaries: true })
   const runtime = await createProjectControlRuntime({
-    directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
-    createBackgroundClient: (projectRoot) => background.acquire(projectRoot),
+    projectId: registry.open(directories.projectRoot).id, directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
+    createBackgroundClient: () => background.acquire(directories),
     persistentProcesses: createPersistentProcessManager(), allowPersistentProcesses: false,
     updates: idleAccountUpdates(), service: servingAccountService(), loginShellPath: createLoginShellPath(), processorAdmission: createProcessorGovernor(), sessionHolds: { holdProject: () => undefined, projectIdleGraceMs: undefined }, clientsHold: () => false,
     maintenance: createMaintenanceQueue({ workerUrl: runtimeWorkerUrl(), guardian: launcher.guardian }),

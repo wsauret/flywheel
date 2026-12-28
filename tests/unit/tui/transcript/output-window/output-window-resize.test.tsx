@@ -39,4 +39,25 @@ describe("OutputWindow resize", () => {
       expect(slot.scroll?.textPosition).toEqual(saved)
     } finally { result.renderer.destroy(); await result.renderer.closed }
   })
+
+  it.each(["following the end", "reading older output"] as const)("fills every frame when it gets narrower while %s", async (place) => {
+    // Heights that the width changes stand beside heights that it keeps, as in a real chat.
+    const blocks = Array.from({ length: 300 }, (_, i) => textBlock(`b${i}`, `block${i}${i % 3 === 0 ? "" : " word".repeat(i % 3 === 1 ? 30 : 70)}`))
+    const { view } = makeView(snapshot({
+      blocks, totalBlocks: blocks.length, heightEstimates: heightEstimatesFromBlocks(blocks, 0, false),
+      window: windowOf({ startBlockIndex: 0, endBlockIndex: blocks.length - 1, hasBefore: false, hasAfter: false }),
+    }))
+    const { result, scrollbox, setCommand } = await renderWindow(view, 40, 174, "workflow-agent")
+    const written = () => result.captureCharFrame().split("\n").slice(scrollbox.viewport.y, scrollbox.viewport.y + scrollbox.viewport.height).filter((line) => /[a-z]/.test(line)).length
+    try {
+      if (place === "reading older output") for (let id = 1; id <= 6; id++) { setCommand({ id, type: "page-up" }); await result.renderOnce() }
+      for (let frame = 0; frame < 3; frame++) await result.renderOnce()
+      const before = written()
+      const painted: number[] = []
+      result.renderer.on("frame", () => { painted.push(written()) })
+      result.resize(122, 40)
+      for (let frame = 0; frame < 4; frame++) await result.renderOnce()
+      expect(Math.min(...painted), `written rows of each frame, ${before} before: ${painted.join(" ")}`).toBeGreaterThanOrEqual(before - 6)
+    } finally { result.renderer.destroy(); await result.renderer.closed }
+  })
 })

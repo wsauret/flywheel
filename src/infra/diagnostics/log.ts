@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import { DebugLog, formatDebugLogLine, type DebugLogRecordInput } from "./debug-log.js"
+import { DebugLog, formatDebugLogLine, type DebugLogRecordInput, type LogHome } from "./debug-log.js"
 import type { OpenLogSink } from "./log-file.js"
+import { join } from "node:path"
 import { environmentAccountHome } from "../platform/files/directory-authorities.js"
+import { FLYWHEEL_DIR_NAME } from "../platform/files/project-state-directory.js"
 import { errorDetail, errorMessage } from "./error-message.js"
 import { redactSecrets } from "../redact-secrets.js"
 import { coalesceRepeats } from "./repeat-coalescer.js"
@@ -149,7 +151,7 @@ export namespace Log {
   const openAccountLog = (): boolean => {
     if (unconfigured !== "account-log") return false
     try {
-      DebugLog.openDirectory({ dir: environmentAccountHome(process.env) })
+      DebugLog.openDirectory({ userDataRoot: join(environmentAccountHome(process.env), FLYWHEEL_DIR_NAME) })
       return true
     } catch (error) {
       unconfigured = "none"
@@ -158,12 +160,12 @@ export namespace Log {
     }
   }
 
-  /** Where this realm's records go: a file of its own under `dir`, which
+  /** Where this realm's records go: a file of its own in the log of a data folder, which
    *  `openSink` can give to a writer thread, or stderr in print mode, or
    *  `forward`, which hands each record to the thread that owns the file, for a
    *  Worker that must open no log file. */
   type Options = { readonly level?: Level } & (
-    | { readonly dir: string; readonly print?: boolean; readonly openSink?: OpenLogSink }
+    | LogHome & { readonly print?: boolean; readonly openSink?: OpenLogSink }
     | { readonly forward: (record: DebugLogRecordInput) => void }
   )
 
@@ -296,7 +298,7 @@ export namespace Log {
       await DebugLog.close()
       return
     }
-    await DebugLog.init({ dir: options.dir, openSink: options.openSink })
+    await DebugLog.init(options)
   }
 
   const isLevel = (value: string): value is Level => VALID_LEVELS.has(value)

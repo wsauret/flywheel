@@ -5,7 +5,7 @@ import { heldProjection } from "../../../infra/substrate/projection/projection-r
 import { CorruptEventRowError, type AsyncEventReadSurface, type AsyncEventStateReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { isRetiredFactVersion } from "../../../infra/substrate/store/fact-retention-registry.js"
-import { normalizeRoleAssignments } from "../../config/retired-config-names.js"
+import { normalizeRoleAssignments } from "../../config/conversion/retired-config-names.js"
 import { installedConversationDeletionFacts } from "../../module-contract/module-catalog.js"
 import { normalizeRoleAssignmentSnapshot, type Session } from "./schemas.js"
 import { decodeSessionMetadataFactForReplay, type SessionMetadataFact } from "./session-metadata-facts.js"
@@ -269,6 +269,29 @@ function draftState(state: SessionMetadataProjectionState): SessionMetadataProje
   return { sessions: { ...state.sessions }, deleted: { ...state.deleted }, errors: { ...state.errors } }
 }
 
+/** Only these fields decide the title and order of a closed chat. */
+export type SessionTitle = Pick<Session, "label" | "name" | "shortLabel" | "userNamed" | "lifecycleState" | "createdAt" | "lastUpdated">
+
+function updateTitle<T extends SessionTitle>(existing: T, fact: Extract<SessionMetadataFact, { type: "session.label.updated" | "session.lifecycle.changed" }>): T {
+  // A generated title can race the writer's pre-append gate. User naming wins.
+  if (fact.type === "session.label.updated" && existing.userNamed && !fact.payload.userNamed) return existing
+  return { ...existing, ...fact.payload }
+}
+
+/** Fold a creation or title decoration without retaining provider or execution
+ *  metadata. An unreadable decoration leaves the last readable title intact. */
+export function reduceSessionTitle(existing: SessionTitle | undefined, event: StoredFact): SessionTitle | undefined {
+  if (event.type === "session.created") {
+    const session = reduceSessionMetadataEvent(initialState(), event).sessions[event.sessionId]
+    if (!session) return undefined
+    const { label, name, shortLabel, userNamed, lifecycleState, createdAt, lastUpdated } = session
+    return { label, name, shortLabel, userNamed, lifecycleState, createdAt, lastUpdated }
+  }
+  const fact = decodeStoredSessionMetadataFactForReplay(event)
+  if (existing && (fact?.type === "session.label.updated" || fact?.type === "session.lifecycle.changed")) return updateTitle(existing, fact)
+  return existing
+}
+
 // Total over arbitrary stored events: anything malformed lands in
 // `state.errors` instead of throwing, so one corrupt session cannot poison
 // the workspace-wide projection or block listing the rest. A creation or
@@ -309,14 +332,9 @@ export function reduceSessionMetadataEvent(
       if (!existing) return withoutProducer(state, event)
       return putSession(state, id, { ...existing, authProfileId: fact.payload.authProfileId })
     case "session.label.updated":
-      if (!existing) return withoutProducer(state, event)
-      // User naming wins at replay: a generated title fact that raced past the
-      // writer's pre-append gate is refused here too, whatever the commit order.
-      if (existing.userNamed && fact.payload.userNamed !== true) return state
-      return putSession(state, id, { ...existing, ...fact.payload })
     case "session.lifecycle.changed":
       if (!existing) return withoutProducer(state, event)
-      return putSession(state, id, { ...existing, ...fact.payload })
+      return putSession(state, id, updateTitle(existing, fact))
     case "session.chat_metadata.updated":
       if (!existing) return withoutProducer(state, event)
       return putSession(state, id, { ...existing, ...fact.payload })

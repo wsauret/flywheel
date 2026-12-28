@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import type { ProjectStateDir } from "../../infra/platform/files/project-state-directory.js"
 import type { ConversationMessage } from "../../infra/providers/llm/conversation/conversation-message.js"
 import { historyCorrected } from "../session/conversation/tree/conversation-history-correction-pass.js"
 import { carriedTurnEndRecord, contextResetRecordId, isRuntimeInterruption, type TurnInterruption } from "../session/conversation/turn-end-record.js"
@@ -35,6 +36,7 @@ interface ConversationTreeWriterDeps {
    *  the cells in which the workflow held their messages. */
   workflowId?: string
   projectRoot: string
+  stateDir: ProjectStateDir
   store: AsyncEventStateReadSurface
   projectionReader: AsyncEventStateReadSurface
   writer: AsyncEventWriter
@@ -295,7 +297,7 @@ export function createConversationTreeWriterController(
   }
 
   async function resolveWriter(): Promise<ResolvedWriter> {
-    const handle = { conversationId: deps.conversationId, sessionId: deps.sessionId, ...(deps.workflowId ? { workflowId: deps.workflowId } : {}), projectRoot: deps.projectRoot, store: deps.projectionReader, writer: deps.writer }
+    const handle = { conversationId: deps.conversationId, sessionId: deps.sessionId, ...(deps.workflowId ? { workflowId: deps.workflowId } : {}), store: deps.projectionReader, writer: deps.writer }
     // The turn context reads the corrected history (ARCH-SUBSTRATE-048).
     await historyCorrected(deps.projectionReader, deps.conversationId, deps.sessionId)
     const tree = await tryOpenConversationTree(handle) ?? await createConversationTree(handle)
@@ -324,6 +326,7 @@ export function createConversationTreeWriterController(
         writer: deps.writer,
         tree,
         projectRoot: deps.projectRoot,
+        stateDir: deps.stateDir,
       })),
       onCommitted: noteCommitted,
     })

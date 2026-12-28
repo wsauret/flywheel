@@ -23,6 +23,8 @@ import { items, itemList } from "../../workflows/vm/_map-fixtures"
 import { fixtureSkills } from "../../workflows/vm/host-test-support"
 import { asModelClient } from "../agent-runtime/_model-client"
 import { createCapabilities, makeWorkflowDeps } from "./_workflow-controller-fixtures"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 interface HoldFixtureOptions {
   readonly items: number
@@ -46,10 +48,10 @@ export async function heldItems({ items: count, maxParallel, failsFirst = false 
     const store = await runtime.runPromise(EventStoreService)
     return {
       dbFile, runtime, store, eventReader: runtime.runSync(EventReaderService), localStore: runtime.runSync(LocalEventStoreService),
-      manager: createSessionManager({ projectRoot: root, executionCwd: root, projectionReader: store, writer: store }),
+      manager: createSessionManager({ ...projectFolders(root), executionCwd: root, projectionReader: store, writer: store }),
     }
   }
-  let { dbFile, runtime, store, eventReader, localStore, manager } = await open(resolveEventStoreDbFile(root))
+  let { dbFile, runtime, store, eventReader, localStore, manager } = await open(resolveEventStoreDbFile(projectStateDir(root)))
   await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
   const base = makeWorkflowDeps()
   const capabilities = createCapabilities()
@@ -83,7 +85,7 @@ export async function heldItems({ items: count, maxParallel, failsFirst = false 
   const heldTurnEnds = new Set<() => void>()
   let failNext = failsFirst
   const makeRunner = (startMode: "launch" | "operator_resume", wake?: WorkflowWake) => createWorkflowRunner({
-    sessionId: "session", workflow: definition, startMode, wake, description: "task", projectRoot: root, executionCwd: root, runtime, projectionReader: store, manager,
+    sessionId: "session", workflow: definition, startMode, wake, description: "task", ...projectFolders(root), executionCwd: root, runtime, projectionReader: store, manager,
     attachChildProjection: async ({ sessionId }) => {
       await onAttach()
       return { onEvent({ type }) { if (type === "agent.turn.interrupted") shown.push(sessionId) }, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, dispose: async () => {} }

@@ -30,8 +30,8 @@ export interface LiveRecorder {
   leave(): Promise<void>
 }
 
-export function createLiveRecorder({ store, projectRoot, now = Date.now }: { readonly store: LiveStore; readonly projectRoot: string; readonly now?: () => number }): LiveRecorder {
-  const before = store.read().get(projectRoot)
+export function createLiveRecorder({ store, addressName, now = Date.now }: { readonly store: LiveStore; readonly addressName: string; readonly now?: () => number }): LiveRecorder {
+  const before = store.read().get(addressName)
   const machines = new Map<string, LiveMachine>()
   let { ended, refused, outdated } = before ?? { ended: { day: midnightBefore(now()), ranMs: {} }, refused: undefined, outdated: undefined }
   let written = before !== undefined
@@ -40,7 +40,7 @@ export function createLiveRecorder({ store, projectRoot, now = Date.now }: { rea
     const project: LiveProject = { machines: Object.fromEntries(machines), ended: endedToday(), ...(refused ? { refused } : {}), ...(outdated ? { outdated } : {}) }
     written = true
     // The view is no authority, so a file that cannot be written stops no agent.
-    await store.write(projectRoot, project).catch((error: unknown) => log.warn("the live view of cloud machines could not be written", { error: errorMessage(error) }))
+    await store.write(addressName, project).catch((error: unknown) => log.warn("the live view of cloud machines could not be written", { error: errorMessage(error) }))
   })
   const changed = (): void => { void save() }
 

@@ -13,7 +13,7 @@ import { modelWorkflowLaunchOrigin, workflowLaunchTargets } from "../../../../sr
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
 import { createSessionAuthAdmission, createWorkflowAuthOwner } from "../../../../src/orchestration/auth/session-auth-profile.js"
 import { workflowRunOwner, workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
-import { testDirectories } from "../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { fullAuthority } from "../../../helpers/launch-authority.js"
 import { fixtureDefinitions } from "../../../helpers/project-definitions.js"
 import {
@@ -25,6 +25,7 @@ import {
   trackEventStore,
   trackProjectRoot,
 } from "./_workflow-controller-fixtures.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 /** A self-contained workflow file that a chat agent could write. */
 export const FILE = `id: survey-routes
@@ -41,14 +42,14 @@ phases:
 export async function pathSetup(mode: "on" | "ask" = "on", suppliedDeps?: WorkflowDeps) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-path-launch-")))
   trackProjectRoot(root)
-  const store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(root)))
+  const store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root))))
   const reader = asAsyncEventReadSurface(store)
   const writer = asAsyncEventWriter(store)
-  const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+  const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
   const chatSessionId = await manager.createChat({ name: "Parent" })
   const parent = await manager.read(chatSessionId)
   if (parent?.kind !== "chat") throw new Error("the parent is not a chat")
-  const sessionDir = resolveSessionDir(chatSessionId, root)
+  const sessionDir = resolveSessionDir(chatSessionId, projectStateDir(root))
   // The session's workflow directory, where an agent writes a file it launches.
   const dir = join(sessionDir, "scratch", "workflows")
   mkdirSync(dir, { recursive: true })

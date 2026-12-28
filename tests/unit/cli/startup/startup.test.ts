@@ -1,28 +1,35 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs"
+import * as fs from "node:fs"
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { prepareCliStartup, publishFailedHeadlessTerminal, type StartupBoundaries } from "../../../../src/cli/startup/startup.js"
 import { keepServiceErrorLogBounded } from "../../../../src/cli/account-service/service-error-log.js"
-import { selectRunDirectories, shouldSelectStartupInteractively } from "../../../../src/cli/startup/startup-directories.js"
+import { selectRunProject, shouldSelectStartupInteractively } from "../../../../src/cli/startup/startup-directories.js"
 import { createHeadlessOutputObserver } from "../../../../src/orchestration/app-service/headless/headless-output.js"
 import type { AccountRuntimeAttach } from "../../../../src/cli/account-service/runtime-attach.js"
 import type { StartupDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
+import { AccountHomeRefusal } from "../../../../src/infra/projects/startup-selection.js"
+import { openProject, projectLookup, projectsDir, type RecordedProject } from "../../../../src/infra/projects/project-records.js"
 import { writeLaunchState, type LaunchState } from "../../../../src/infra/update/distribution/launch-state.js"
 import { LAUNCH_STATE_ENV } from "../../../../src/cli/account-service/terminal-handoff.js"
-import { AccountHomeRefusal } from "../../../../src/infra/platform/files/directory-authorities.js"
 import { REMOTE_HANDOFF_ENV, type RemoteAttach, type TerminalRemoteRequest } from "../../../../src/orchestration/module-contract/terminal-remote.js"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
 import { startLogWriter } from "../../../../src/infra/process/workers/log-writer.js"
 import { DebugLog } from "../../../../src/infra/diagnostics/debug-log.js"
-import { temporaryDirectories } from "../../../helpers/directories.js"
+import { projectAt, temporaryDirectories, projectFolders } from "../../../helpers/directories.js"
 
 const DIRECTORIES: StartupDirectories = {
   userDataRoot: "/scratch/flywheel-startup-test/home/.flywheel",
   accountHome: "/scratch/flywheel-startup-test/home",
-  projectRoot: "/scratch/flywheel-startup-test/project",
+  ...projectFolders("/scratch/flywheel-startup-test/project"),
   executionCwd: "/scratch/flywheel-startup-test/project",
+}
+
+const PROJECT: RecordedProject = {
+  id: projectAt("project-1a2b3c4d"), version: 1, root: DIRECTORIES.projectRoot, label: "project",
+  folder: { number: "1", birth: "1" }, address: { name: DIRECTORIES.projectRoot, port: 41_001 },
 }
 
 /** Boundaries that record the order they are crossed in and touch nothing. A
@@ -35,6 +42,9 @@ function recordingBoundaries(order: string[], env: { [name: string]: string | un
     restart: () => Promise.reject(new Error("a startup never restarts")),
     confirmEnded: () => Promise.reject(new Error("a startup takes no person's word")),
     requestModule: () => Promise.reject(new Error("a startup sends no module request")),
+    connectFeed: () => Promise.reject(new Error("a startup reads no feed")),
+    forgetProject: () => Promise.reject(new Error("a startup forgets no project")),
+    projects: { connect: () => Promise.reject(new Error("a startup shows no Projects view")), request: () => Promise.reject(new Error("a startup acts on no project")) },
     ensure: () => {
       order.push("account service launch")
       return Promise.resolve(undefined)
@@ -44,19 +54,23 @@ function recordingBoundaries(order: string[], env: { [name: string]: string | un
   }
   return {
     env,
-    selectDirectories: async () => {
+    selectProject: async () => {
       order.push("directories selected")
-      return DIRECTORIES
+      return { directories: DIRECTORIES, projects: projectLookup(DIRECTORIES.userDataRoot) }
     },
     registerLiveBuild: (userDataRoot) => {
       order.push(`live build registered ${userDataRoot}`)
       return () => order.push("live build withdrawn")
     },
-    initLog: async ({ dir, print, openSink }) => {
-      order.push(`log initialized ${dir} print=${print}${openSink === startLogWriter ? " on the writer thread" : ""}`)
+    initLog: async ({ print, openSink, ...home }) => {
+      order.push(`log initialized ${dirname(home.stateDir ?? home.userDataRoot)} print=${print}${openSink === startLogWriter ? " on the writer thread" : ""}`)
     },
     installCrashPolicy: () => {
       order.push("crash policy installed")
+    },
+    openProject: (userDataRoot, root) => {
+      order.push(`project opened ${root} in ${userDataRoot}`)
+      return PROJECT
     },
     createAttach: async ({ projectRoot, allowPersistentProcesses, follow }) => {
       order.push(`attach created ${projectRoot} persistent=${allowPersistentProcesses}${follow === undefined ? "" : " follows"}`)
@@ -75,6 +89,8 @@ function recordingBoundaries(order: string[], env: { [name: string]: string | un
 }
 
 describe("prepareCliStartup", () => {
+  const temporary = temporaryDirectories()
+
   test("a plain terminal start needs no handoff and keeps pre-log stages in the client timeline", async () => {
     const order: string[] = []
     const records: unknown[] = []
@@ -123,15 +139,48 @@ describe("prepareCliStartup", () => {
     expect(order).toEqual([
       "directories selected",
       `live build registered ${DIRECTORIES.userDataRoot}`,
+      `project opened ${DIRECTORIES.projectRoot} in ${DIRECTORIES.userDataRoot}`,
       `log initialized ${DIRECTORIES.projectRoot} print=true`,
       `attach created ${DIRECTORIES.projectRoot} persistent=false follows`,
       "account service launch",
     ])
     expect(startup?.attach).toBeDefined()
     expect(startup?.subcommand).toBeUndefined()
-    expect(startup?.directories).toBe(DIRECTORIES)
+    expect(startup?.directories).toEqual(DIRECTORIES)
     startup?.withdrawLiveBuild()
     expect(order.at(-1)).toBe("live build withdrawn")
+  })
+
+  test("a terminal start in a new account keeps its log in the project's entry and leaves nothing in its folder, and the next one reads its record once", async () => {
+    const home = realpathSync(temporary("fw-startup-home-"))
+    const root = join(home, "code", "app")
+    mkdirSync(join(root, ".git"), { recursive: true })
+    const boundaries = recordingBoundaries([])
+    const start = async () => await prepareCliStartup({ kind: "run", args: [] }, {
+      ...boundaries,
+      selectProject: (action) => selectRunProject(action, {
+        env: { HOME: home }, cwd: root, interactive: false,
+        choose: async () => { throw new Error("a run that does not ask the person chooses nothing") },
+        pairedMachines: async () => 0, lastUsedProject: async () => undefined, enterDirectory: () => {},
+      }),
+      openProject,
+      initLog: (options) => Log.init(options),
+    })
+    try {
+      const startup = await start()
+      Log.Default.warn("a record of the start")
+
+      const entry = join(projectsDir(join(home, ".flywheel")), startup?.project?.id ?? "none")
+      expect(startup?.directories).toMatchObject({ projectRoot: root, stateDir: entry, executionCwd: root })
+      expect(readdirSync(join(entry, "log"))).toHaveLength(1)
+      expect(readdirSync(root)).toEqual([".git"])
+
+      using reads = spyOn(fs, "readFileSync")
+      await start()
+      expect(reads.mock.calls.map(([path]) => String(path)).filter((path) => path.endsWith("project.json"))).toEqual([join(entry, "project.json")])
+    } finally {
+      await Log.closeGlobal()
+    }
   })
 
   test("the terminal run mode forwards --allow-persistent-processes to the service launch", async () => {
@@ -200,16 +249,16 @@ describe("prepareCliStartup", () => {
   test("a terminal handed a place by its predecessor takes it once, and consumes the variable so no child inherits it", async () => {
     const dir = mkdtempSync(join(tmpdir(), "flywheel-startup-launch-state-"))
     try {
-      const place: LaunchState = { version: 3, projectRoot: DIRECTORIES.projectRoot, foreground: "s", tabs: ["s"], scroll: {}, disclosure: {}, drafts: {}, questionDrafts: {}, modal: { kind: "sessions" } }
-      const path = writeLaunchState(dir, place)
+      const place: LaunchState = { version: 4, front: PROJECT.id, tabs: [{ project: PROJECT.id, sessionId: "s" }], places: [{ project: PROJECT.id, foreground: "s", scroll: {}, disclosure: {}, drafts: {}, questionDrafts: {} }], modal: { kind: "sessions" } }
+      const path = writeLaunchState(dir, place, PROJECT.root)
       const env: StartupBoundaries["env"] = { [LAUNCH_STATE_ENV]: path }
       const restored = await prepareCliStartup({ kind: "run", args: [] }, recordingBoundaries([], env))
       expect(restored?.launchState).toEqual(place)
-      expect(existsSync(path)).toBe(false)
+      expect(readdirSync(dir)).toEqual([])
       expect(LAUNCH_STATE_ENV in env).toBe(false)
 
       const future = join(dir, "future.json")
-      writeFileSync(future, JSON.stringify({ ...place, version: 4 }))
+      writeFileSync(future, JSON.stringify({ ...place, version: 5 }))
       const plain = await prepareCliStartup({ kind: "run", args: [] }, recordingBoundaries([], { [LAUNCH_STATE_ENV]: future }))
       expect(plain?.launchState).toBeUndefined()
       expect(plain?.attach).toBeDefined()
@@ -294,7 +343,7 @@ describe("which runs open a project", () => {
   test("a launch, web and sessions list open a project, and account subcommands and sessions help do not", async () => {
     const home = realpathSync(temporary("fw-startup-home-"))
     mkdirSync(join(home, ".flywheel"))
-    const select = (args: readonly string[]) => selectRunDirectories({ kind: "run", args }, {
+    const select = (args: readonly string[]) => selectRunProject({ kind: "run", args }, {
       env: { HOME: home },
       cwd: home,
       interactive: false,
@@ -346,7 +395,7 @@ describe("a launch in the account home", () => {
     mkdirSync(join(project, ".git"), { recursive: true })
     const asked: string[] = []
     const entered: string[] = []
-    const io: Parameters<typeof selectRunDirectories>[1] = {
+    const io: Parameters<typeof selectRunProject>[1] = {
       env: { HOME: home },
       cwd: home,
       interactive,
@@ -360,9 +409,9 @@ describe("a launch in the account home", () => {
 
   test.each([true, false])("the terminal opens the project used last as if it had started there (asks the person: %p)", async (interactive) => {
     const { home, project, io, asked, entered } = fixture(interactive)
-    const directories = await selectRunDirectories({ kind: "run", args: ["--print-logs"] }, io)
-    expect(directories).toEqual(await selectRunDirectories({ kind: "run", args: [] }, { ...io, cwd: project }))
-    expect(directories).toEqual({ accountHome: home, userDataRoot: join(home, ".flywheel"), projectRoot: project, executionCwd: project })
+    const directories = { accountHome: home, userDataRoot: join(home, ".flywheel"), ...projectFolders(project), executionCwd: project }
+    expect(await selectRunProject({ kind: "run", args: ["--print-logs"] }, io)).toMatchObject({ directories })
+    expect(await selectRunProject({ kind: "run", args: [] }, { ...io, cwd: project })).toMatchObject({ directories })
     expect(entered).toEqual([project])
     // The launch in the project's own folder read no known project.
     expect(asked).toEqual([join(home, ".flywheel")])
@@ -372,9 +421,9 @@ describe("a launch in the account home", () => {
     const { home, io, asked } = fixture(true)
     const other = join(home, "other")
     mkdirSync(other)
-    expect(await selectRunDirectories({ kind: "run", args: [], projectRootOption: other }, io)).toMatchObject({ projectRoot: other, executionCwd: home })
-    expect(await selectRunDirectories({ kind: "run", args: [] }, { ...io, env: { HOME: home, FLYWHEEL_PROJECT_ROOT: other } })).toMatchObject({ projectRoot: other })
-    expect(await selectRunDirectories({ kind: "run", args: [], projectRootOption: home }, io)).toMatchObject({ projectRoot: home })
+    expect(await selectRunProject({ kind: "run", args: [], projectRootOption: other }, io)).toMatchObject({ directories: { projectRoot: other, executionCwd: home } })
+    expect(await selectRunProject({ kind: "run", args: [] }, { ...io, env: { HOME: home, FLYWHEEL_PROJECT_ROOT: other } })).toMatchObject({ directories: { projectRoot: other } })
+    expect(await selectRunProject({ kind: "run", args: [], projectRootOption: home }, io)).toMatchObject({ directories: { projectRoot: home } })
     expect(asked).toEqual([])
   })
 
@@ -385,7 +434,7 @@ describe("a launch in the account home", () => {
     ["sessions list", ["sessions", "list"], false],
   ] as const)("%s is refused and reads no known project", async (_run, args, interactive) => {
     const { io, asked } = fixture(interactive)
-    await expect(selectRunDirectories({ kind: "run", args }, io)).rejects.toBeInstanceOf(AccountHomeRefusal)
+    await expect(selectRunProject({ kind: "run", args }, io)).rejects.toBeInstanceOf(AccountHomeRefusal)
     expect(asked).toEqual([])
   })
 })
@@ -401,7 +450,7 @@ describe("a terminal paired with another machine", () => {
     return realpathSync(home)
   }
 
-  function io(home: string, pairedMachines: number, asked: string[] = []): Parameters<typeof selectRunDirectories>[1] {
+  function io(home: string, pairedMachines: number, asked: string[] = []): Parameters<typeof selectRunProject>[1] {
     return {
       env: { HOME: home },
       cwd: home,
@@ -416,18 +465,18 @@ describe("a terminal paired with another machine", () => {
   test("the terminal in the account home with no known project opens the remote picker once the terminal is paired, and is refused before", async () => {
     const home = accountHome()
     const asked: string[] = []
-    expect(await selectRunDirectories({ kind: "run", args: [] }, io(home, 1, asked))).toEqual({ kind: "another-machine", account: { accountHome: home, userDataRoot: join(home, ".flywheel") } })
+    expect(await selectRunProject({ kind: "run", args: [] }, io(home, 1, asked))).toEqual({ kind: "another-machine", account: { accountHome: home, userDataRoot: join(home, ".flywheel") } })
     expect(asked).toEqual([join(home, ".flywheel")])
-    expect(await selectRunDirectories({ kind: "run", args: ["--print-logs"] }, io(home, 1))).toEqual({ kind: "another-machine", account: { accountHome: home, userDataRoot: join(home, ".flywheel") } })
-    await expect(selectRunDirectories({ kind: "run", args: [] }, io(home, 0))).rejects.toBeInstanceOf(AccountHomeRefusal)
+    expect(await selectRunProject({ kind: "run", args: ["--print-logs"] }, io(home, 1))).toEqual({ kind: "another-machine", account: { accountHome: home, userDataRoot: join(home, ".flywheel") } })
+    await expect(selectRunProject({ kind: "run", args: [] }, io(home, 0))).rejects.toBeInstanceOf(AccountHomeRefusal)
     // A terminal that cannot ask the person opens no picker.
-    await expect(selectRunDirectories({ kind: "run", args: [] }, { ...io(home, 1), interactive: false })).rejects.toBeInstanceOf(AccountHomeRefusal)
+    await expect(selectRunProject({ kind: "run", args: [] }, { ...io(home, 1), interactive: false })).rejects.toBeInstanceOf(AccountHomeRefusal)
   })
 
   test("flywheel web in the account home of a paired terminal is still refused, and reads no device store", async () => {
     const home = accountHome()
     const asked: string[] = []
-    await expect(selectRunDirectories({ kind: "run", args: ["web"] }, io(home, 1, asked))).rejects.toBeInstanceOf(AccountHomeRefusal)
+    await expect(selectRunProject({ kind: "run", args: ["web"] }, io(home, 1, asked))).rejects.toBeInstanceOf(AccountHomeRefusal)
     expect(asked).toEqual([])
   })
 
@@ -447,7 +496,7 @@ describe("a terminal paired with another machine", () => {
   function remoteBoundaries(order: string[], env: { [name: string]: string | undefined }, home: string, choice: Awaited<ReturnType<StartupBoundaries["chooseRemote"]>>, requests: Omit<TerminalRemoteRequest, "prompt" | "print">[] = []): StartupBoundaries {
     return {
       ...recordingBoundaries(order, env),
-      selectDirectories: async () => ({ kind: "another-machine", account: { accountHome: home, userDataRoot: join(home, ".flywheel") } }),
+      selectProject: async () => ({ kind: "another-machine", account: { accountHome: home, userDataRoot: join(home, ".flywheel") } }),
       chooseRemote: async (request) => { requests.push(request); return choice },
       installRelease: async (_account, version) => { order.push(`install ${version}`); return { command: ["/account/bin/flywheel-0.3.0"], env: {} } },
       handoffSeams: {
@@ -491,7 +540,7 @@ describe("a terminal paired with another machine", () => {
     expect(env[REMOTE_HANDOFF_ENV]).toBeUndefined()
     expect(startup?.remote).toBe(remote)
     expect(startup?.attach).toBeUndefined()
-    expect(startup?.directories).toEqual({ accountHome: home, userDataRoot: join(home, ".flywheel"), projectRoot: stateRoot, executionCwd: stateRoot })
+    expect(startup?.directories).toEqual({ accountHome: home, userDataRoot: join(home, ".flywheel"), ...projectFolders(stateRoot), executionCwd: stateRoot })
     expect(existsSync(stateRoot)).toBe(true)
     expect(order).toContain(`log initialized ${stateRoot} print=false`)
     expect(closed).toEqual([])

@@ -1,4 +1,5 @@
 /** Journal-before-publication boundary for managed skill mutations. */
+import { projectSkillsDir } from "../../../../infra/platform/files/paths.js";
 import { randomUUID } from "node:crypto";
 import type { FactRecorder } from "../../../../infra/substrate/facts/fact-recorder.js";
 import type { AsyncEventReadSurface, AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
@@ -52,7 +53,7 @@ export async function publishSkillMutation(input: PublishSkillMutationInput): Pr
           previous: packageDigestAt(destination) ?? null,
         };
     pending = openPendingAudit({
-      storeDir: input.plan.root === "project" ? `${input.config.projectRoot}/.flywheel/skills` : `${input.config.userDataRoot}/skills`,
+      storeDir: input.plan.root === "project" ? projectSkillsDir(input.config.stateDir) : `${input.config.userDataRoot}/skills`,
       workspace: input.config.projectRoot,
       fact: skillWrittenFact({
         name: input.plan.name,

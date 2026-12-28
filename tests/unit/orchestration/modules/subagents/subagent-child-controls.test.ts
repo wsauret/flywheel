@@ -27,6 +27,8 @@ import { finalizeTestSessionDeletion } from "../../session/_session-manager-fixt
 import { executeChildSessionDeletionPlan } from "../../../../../src/orchestration/session/control/children/child-session-deletion";
 import { unusedChildSessionControl } from "../../../../helpers/child-session-control.js";
 import { processSettled } from "../../../../helpers/process-settled.js";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 const createHarness = subagentChildHarnesses();
 
@@ -41,8 +43,8 @@ describe("durable child controls", () => {
 
   beforeEach(async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-child-controls-"));
-    store = createSqliteEventStore(resolveEventStoreDbFile(root));
-    manager = createSessionManager({ projectRoot: root, executionCwd: root, store });
+    store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)));
+    manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store });
     ({ parentSessionId, parentConversationId, childSessionId, childConversationId } = await createUnstartedChild(manager, root));
   });
 
@@ -124,7 +126,7 @@ describe("durable child controls", () => {
     const writer = createConversationTreeWriterController({
       conversationId: childConversationId,
       sessionId: childSessionId,
-      projectRoot: root,
+      ...projectFolders(root),
       store: asAsyncEventReadSurface(store),
       projectionReader: asAsyncEventReadSurface(store),
       writer: asAsyncEventWriter(store),
@@ -199,7 +201,7 @@ describe("durable child controls", () => {
     const tree = createConversationTreeWriterController({
       conversationId: childConversationId,
       sessionId: childSessionId,
-      projectRoot: root,
+      ...projectFolders(root),
       store: asAsyncEventReadSurface(store),
       projectionReader: asAsyncEventReadSurface(store),
       writer,
@@ -443,7 +445,7 @@ describe("live child messages", () => {
       // The project-state Worker owns the session manager in its own
       // process, so its reader is not the one that the live runs registered with.
       const stateReader = { ...harness.reader };
-      const state = createSessionManager({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, projectionReader: stateReader, writer: harness.writer });
+      const state = createSessionManager({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, projectionReader: stateReader, writer: harness.writer });
       await executeChildSessionDeletionPlan({
         projectRoot: harness.projectRoot, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer, read: harness.manager.read,
         finalizeDeletionTarget: state.finalizeDeletionTarget,
@@ -484,7 +486,7 @@ describe("live child messages", () => {
       expect(["completed", "failed"]).toContain((await readSubagentRuns(harness.reader, lima)).at(-1)?.status ?? "none");
 
       // No later run of the settled sibling reads a held notice.
-      const state = createSessionManager({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, projectionReader: { ...harness.reader }, writer: harness.writer });
+      const state = createSessionManager({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, projectionReader: { ...harness.reader }, writer: harness.writer });
       await executeChildSessionDeletionPlan({
         projectRoot: harness.projectRoot, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer, read: harness.manager.read,
         finalizeDeletionTarget: state.finalizeDeletionTarget,
@@ -521,7 +523,7 @@ describe("live child messages", () => {
       const tree = createConversationTreeWriterController({
         conversationId: childSession.conversationId,
         sessionId: child,
-        projectRoot: harness.projectRoot,
+        ...projectFolders(harness.projectRoot),
         store: harness.reader,
         projectionReader: harness.reader,
         writer: harness.writer,

@@ -36,6 +36,8 @@ const EXPECTED_KEYS: (keyof TuiTheme)[] = [
   "selectionForeground",
   "background",
   "backgroundRaised",
+  "backgroundDrawer",
+  "backgroundDrawerSelected",
   "backgroundPanel",
   "backgroundElement",
   "backgroundMenu",

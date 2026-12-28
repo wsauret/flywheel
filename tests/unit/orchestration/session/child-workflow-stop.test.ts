@@ -24,6 +24,8 @@ import { recordCompletionEntry, replaceWorkflowState, terminalWorkflowFacts } fr
 import { createConversationTreeWriterController, type ConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer"
 import { createBackgroundNotificationDelivery } from "../../../../src/orchestration/workflow-host/execution/background-notification-delivery"
 import { WorkflowInjectionQueue } from "../../../../src/orchestration/workflow-host/execution/injection-queue"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 let tmpDir: string
 let stores: LocalSqliteEventStore[]
@@ -42,7 +44,7 @@ afterEach(async () => {
 })
 
 function openStore() {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
   stores.push(store)
   return { store, writer: asAsyncEventWriter(store) }
 }
@@ -54,7 +56,7 @@ const LAUNCH = { parentSessionId: "parent", toolUseId: TOOL_USE_ID }
  *  paused: the shape a Stop leaves behind before it records the stop. */
 async function setup(description = "Implement the reviewed change") {
   const { store, writer } = openStore()
-  const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
+  const manager = createSessionManager({ ...projectFolders(tmpDir), executionCwd: tmpDir, store })
   await manager.createChat({ id: "parent", conversationId: "conversation", name: "Parent" })
   const input = { source: { kind: "path", path: "workflow.workflow.yaml" }, summary: "Reviewed change", description }
   const evidence = contentEvidence(JSON.stringify(input))
@@ -83,7 +85,7 @@ function stop(store: LocalSqliteEventStore, writer: AsyncEventWriter, stoppedBy:
 
 function parentNotifications(store: LocalSqliteEventStore, writer: AsyncEventWriter) {
   const reader = asAsyncEventReadSurface(store)
-  const tree = createConversationTreeWriterController({ sessionId: "parent", conversationId: "conversation", projectRoot: tmpDir, store: reader, projectionReader: reader, writer })
+  const tree = createConversationTreeWriterController({ sessionId: "parent", conversationId: "conversation", ...projectFolders(tmpDir), store: reader, projectionReader: reader, writer })
   trees.push(tree)
   tree.beginTurn()
   const queue = new WorkflowInjectionQueue()
@@ -348,7 +350,7 @@ describe("a workflow that cannot start", () => {
     expect((await reconcile()).durableTerminalChildSessionIds).toContain("child")
     expect(store.readInFlight("parent", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toEqual([])
     expect(notifications.queue.drainPending()).toBeNull()
-    const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
+    const manager = createSessionManager({ ...projectFolders(tmpDir), executionCwd: tmpDir, store })
     expect(await workflowRunReader(asAsyncEventReadSurface(store)).read("child")).toMatchObject({ launchedFrom: { parentSessionId: "parent", toolUseId: TOOL_USE_ID } })
     expect(await manager.read("child")).toBeNull()
     expect((await manager.read("parent"))?.childSessionIds).toBeUndefined()

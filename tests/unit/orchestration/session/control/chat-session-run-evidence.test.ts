@@ -13,6 +13,7 @@ import { chatTurnEndOf, interruptedTurnEnd, interruptedTurnMessage, turnEndEntry
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../helpers/state-requests.js"
 import { holdReplyWait } from "../../../../../src/orchestration/session/conversation/reply-wait-cells.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const interrupted = { end: { reason: "paused", pausedBy: "person" }, recorded: true } as const
 
@@ -141,7 +142,7 @@ describe("chat turn-end read", () => {
   const tmp = temporaryDirectories()
 
   test("detail tail reads stay bounded as repeated runtime cuts accumulate", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmp("runtime-cut-read-count-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmp("runtime-cut-read-count-"))))
     const reader = asAsyncEventReadSurface(store)
     const tree = await createConversationTree({ conversationId: "wait", sessionId: "chat", store: reader, writer: asAsyncEventWriter(store) })
     try {
@@ -166,7 +167,7 @@ describe("chat turn-end read", () => {
   })
 
   test("a turn end reads the waiter's reply waits only when its tail asks which calls hold one", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmp("reply-wait-evidence-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmp("reply-wait-evidence-"))))
     const reader = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
     const tree = await createConversationTree({ conversationId: "asks", sessionId: "chat", store: reader, writer })
@@ -195,7 +196,7 @@ describe("chat turn-end read", () => {
   })
 
   test("reads each pending concurrent attempt's actor and original timestamp after abort, excluding finished attempts", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmp("workflow-attempt-ends-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmp("workflow-attempt-ends-"))))
     try {
       const queue = flattenWorkflowView(interrupt(startNext(startNext(phaseControl(true)))), phaseBindings(true))
       // A launch writes its root before any queue fact, and the queue reads from the newest root.
@@ -232,7 +233,7 @@ describe("chat turn-end read", () => {
   })
 
   test("the pending turn ends of many conversations read together answer as each conversation's own read does", async () => {
-    const path = resolveEventStoreDbFile(tmp("flywheel-pending-turn-ends-"))
+    const path = resolveEventStoreDbFile(projectStateDir(tmp("flywheel-pending-turn-ends-")))
     const store = createSqliteEventStore(path)
     try {
       const reader = asAsyncEventReadSurface(store)
@@ -281,7 +282,7 @@ describe("chat turn-end read", () => {
   /** A store whose conversation's last turn ended by a person's interrupt,
    *  with `notices` system notices committed after it, one batch each. */
   async function withInterruptedConversation(use: (reader: AsyncEventStateReadSurface, conversationId: string) => Promise<void>, notices = 0): Promise<void> {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmp("flywheel-turn-end-read-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmp("flywheel-turn-end-read-"))))
     try {
       const conversationId = "conversation-turn-end"
       const reader = asAsyncEventReadSurface(store)
@@ -325,7 +326,7 @@ describe("chat turn-end read", () => {
   })
 
   test("the tail pages back past every message other sessions sent after the interrupt, as the whole-branch read does", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmp("flywheel-turn-end-read-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmp("flywheel-turn-end-read-"))))
     try {
       const conversationId = "conversation-held-message"
       const reader = asAsyncEventReadSurface(store)
@@ -348,7 +349,7 @@ describe("chat turn-end read", () => {
   })
 
   test("the pending record names the parent's interrupt past a person's message queued behind it, which the turn-end read sees as unanswered", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmp("flywheel-turn-end-read-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmp("flywheel-turn-end-read-"))))
     try {
       const conversationId = "conversation-queued-behind-agent"
       const reader = asAsyncEventReadSurface(store)
@@ -373,7 +374,7 @@ describe("chat turn-end read", () => {
   })
 
   test("the tail pages back past a settled record to the tool result that still waits for the model's answer", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmp("flywheel-turn-end-read-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmp("flywheel-turn-end-read-"))))
     try {
       const conversationId = "conversation-settled-mid-turn"
       const reader = asAsyncEventReadSurface(store)

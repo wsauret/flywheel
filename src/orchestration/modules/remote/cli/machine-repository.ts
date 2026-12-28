@@ -4,8 +4,9 @@ import { isAbsolute } from "node:path"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import { serveLaneFor } from "../../../../infra/platform/cli-subprocess.js"
 import { containingRepositoryRoot, type StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
+import { foldersAt } from "../../../../infra/projects/project-place.js"
 import { parseRepository } from "../../../../protocol/git/repository-reference.js"
-import { createAccountProjectRegistry } from "../../../app-service/account/account-project-registry.js"
+import { listedProjects } from "../../../app-service/account/known/known-projects.js"
 import type { MachineSetupHost } from "../../../module-contract/cli-contribution.js"
 import { remoteIdentityFrom } from "../pairing/remote-identity.js"
 import { readRemotePairingStore } from "../remote-pairing-store.js"
@@ -13,6 +14,10 @@ import { readRemotePairingStore } from "../remote-pairing-store.js"
 const Project = Schema.Struct({
   home: Schema.NonEmptyString,
   root: Schema.NonEmptyString,
+  /** The data folder of the project on the machine. A release without entries
+   *  leaves it out, and has it in the project's folder.
+   *  Compatibility: last written by v0.1.7. */
+  stateDir: Schema.optionalKey(Schema.NonEmptyString),
   repositoryRoot: Schema.optionalKey(Schema.NonEmptyString),
   repository: Schema.optionalKey(Schema.String),
 })
@@ -61,19 +66,15 @@ export async function projectRepository(root: string, run: OwnedCommandRunner): 
 }
 
 /** On the machine, resolve the relay's opaque placement id against its own
- *  registry. Labels are not unique and a second clone can have a numbered root.
+ *  list of projects. Labels are not unique and a second clone can have a numbered root.
  *  No path or Git URL needs to enter the relay protocol. */
 export async function inspectMachineProject(placement: string, directories: StartupDirectories, run: OwnedCommandRunner): Promise<MachineProject> {
   const { userDataRoot, accountHome: home } = directories
   const identity = await remoteIdentityFrom(readRemotePairingStore(userDataRoot, serveLaneFor(process.execPath)))
-  const registry = createAccountProjectRegistry({ userDataRoot })
-  try {
-    const root = (await registry.list()).find(({ projectRoot }) => identity.placementId(projectRoot) === placement)?.projectRoot
-    if (root === undefined) throw new Error("The machine no longer offers that project.")
-    return { home, root, ...await projectRepository(root, run) }
-  } finally {
-    await registry.dispose()
-  }
+  const root = listedProjects(userDataRoot).find(({ addressName }) => identity.placementId(addressName) === placement)?.root
+  if (root === undefined) throw new Error("The machine no longer offers that project.")
+  const { stateDir } = foldersAt(userDataRoot, root)
+  return { home, root, stateDir, ...await projectRepository(root, run) }
 }
 
 /** Read the machine's project through SSH, never by guessing from its label. */

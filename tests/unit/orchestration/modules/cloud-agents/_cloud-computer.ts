@@ -58,6 +58,9 @@ export function noun(account: CloudAgentsAccount, projectRoot = PROJECT) {
 
 interface ComputerOptions {
   readonly managedMachine?: () => Promise<string>
+  /** The two names of each project. By default both are its folder. */
+  readonly nameOf?: (projectRoot: string) => string
+  readonly rootOf?: (addressName: string) => string | undefined
   readonly machines?: LiveMachines
   readonly prepareImage?: PrepareImage
   readonly writeScript?: WriteScript
@@ -93,7 +96,7 @@ export function cloudComputers() {
     }
     /** What a control needs beside the account service. */
     const ports = {
-      prepareImage, machines: options.machines ?? NO_MACHINES, buildRole: BUILD_ROLE, setups: createSetupStore(userDataRoot, "installed"),
+      prepareImage, rootOf: options.rootOf ?? ((name: string) => name), machines: options.machines ?? NO_MACHINES, buildRole: BUILD_ROLE, setups: createSetupStore(userDataRoot, "installed"),
       access: createAccessStore(userDataRoot, "installed"),
       writeScript: options.writeScript ?? (async (_root: string, request: Parameters<WriteScript>[1]) => request.failedBuild ? { kind: "blocked" as const, reason: "Correct the script." } : { kind: "kept" as const }), ...(options.now === undefined ? {} : { now: options.now }),
     }
@@ -104,7 +107,7 @@ export function cloudComputers() {
         ...(options.managedMachine ? { managedMachine: options.managedMachine } : { signIn: () => signIn() }), fetch: aws.fetch, openBucket: aws.openBucket, sleep: async (_ms, signal) => { await Bun.sleep(0); signal.throwIfAborted() },
       })
       const control = createCloudAgentsControl({ ...ports, account: service })
-      const account = createCloudAgentsAccount(service, control)
+      const account = createCloudAgentsAccount(service, control, options.nameOf ?? ((projectRoot) => projectRoot))
       running.push(account)
       return { service, control, account }
     }

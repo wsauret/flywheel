@@ -19,7 +19,7 @@
  *  account-service boundary after publication. */
 
 import * as path from "node:path"
-import { selectStartupDirectories } from "../infra/platform/files/directory-authorities.js"
+import { selectStartupDirectories } from "../infra/projects/startup-selection.js"
 import { errorMessage } from "../infra/diagnostics/error-message.js"
 import { Log } from "../infra/diagnostics/log.js"
 import { buildPlatformArch } from "../infra/platform/native-assets.js"
@@ -32,7 +32,7 @@ import { createCliLauncher } from "./account-service/runtime-launch.js"
 export async function runBinaryInstall(): Promise<number> {
   const directories = selectStartupDirectories({ env: process.env, cwd: process.cwd() })
   try {
-    await Log.init({ dir: directories.accountHome })
+    await Log.init({ userDataRoot: directories.userDataRoot })
     const installation = {
       userDataRoot: directories.userDataRoot,
       wrapperDir: wrapperDirectory(process.env.FLYWHEEL_INSTALL_DIR, directories.accountHome),

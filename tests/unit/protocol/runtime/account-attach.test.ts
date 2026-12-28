@@ -121,6 +121,14 @@ describe("AccountAttach", () => {
     expect(pathWork).toBe(0);
   });
 
+  it("accepts a look at a project and keeps the protocol bytes that follow it", () => {
+    const credential = newAccountAttachCredential();
+    const reader = createAccountAttachReader({ credential: Redacted.make(credential), canonicalizeProjectRoot: (root) => `/canonical${root}` });
+    const payload = Uint8Array.of(0, 255, 10, 4);
+    expect(reader.push(Uint8Array.of(...encoder.encode(encodeAccountAttach({ intent: "look", projectRoot: "/project", project: "a-1", credential })), ...payload)))
+      .toEqual({ kind: "accepted", intent: "look", projectRoot: "/canonical/project", project: "a-1", remainder: payload });
+  });
+
   it("requires an explicit supported intent", () => {
     const credential = newAccountAttachCredential();
     const reader = createAccountAttachReader({
@@ -221,5 +229,28 @@ describe("AccountAttach", () => {
       .toEqual([{ kind: "failed", error: "the remote module is off" }]);
     expect(createAccountModuleAnswerReader().push(encoder.encode(encodeAccountAttachResponse({ kind: "ready" }))))
       .toEqual([{ kind: "failed", error: "Account module answer is malformed" }]);
+  });
+
+  it("authenticates a feed and a forget attach without a project root, and answers a forget once", () => {
+    const credential = newAccountAttachCredential();
+    const read = (line: string) => createAccountAttachReader({ credential: Redacted.make(credential), canonicalizeProjectRoot: () => { throw new Error("no project root crosses here"); } }).push(encoder.encode(line));
+    expect(read(encodeAccountAttach({ intent: "feed", credential }))).toEqual({ kind: "accepted", intent: "feed", remainder: new Uint8Array() });
+    expect(read(encodeAccountAttach({ intent: "forget", project: "opaque-a", credential }))).toEqual({ kind: "accepted", intent: "forget", project: "opaque-a", remainder: new Uint8Array() });
+    expect(read(encodeAccountAttach({ intent: "forget", project: "", credential }))).toEqual({ kind: "rejected" });
+    expect(createAccountAttachResponseReader().push(encoder.encode(encodeAccountAttachResponse({ kind: "forgot", outcome: "removed" })))).toEqual({ kind: "forgot", outcome: "removed" });
+    expect(createAccountAttachResponseReader().push(encoder.encode('{"flywheel":"account.forget","outcome":"later"}\n')).kind).toBe("failed");
+  });
+
+  it("carries the acts of the Projects view and their answers, and refuses an act that this build does not know", () => {
+    const credential = newAccountAttachCredential();
+    const read = (line: string) => createAccountAttachReader({ credential: Redacted.make(credential), canonicalizeProjectRoot: () => { throw new Error("no project root crosses here"); } }).push(encoder.encode(line));
+    expect(read(encodeAccountAttach({ intent: "projects", credential }))).toEqual({ kind: "accepted", intent: "projects", remainder: new Uint8Array() });
+    for (const request of [{ kind: "connect", project: "a", into: "b" }, { kind: "place", project: "a", folder: "/work/a", joins: true }, { kind: "join-waiting", project: "a", since: 1.5 }] as const) {
+      expect(read(encodeAccountAttach({ intent: "project", request, credential }))).toEqual({ kind: "accepted", intent: "project", request, remainder: new Uint8Array() });
+    }
+    expect(read(`${JSON.stringify({ flywheel: "account.attach", intent: "project", request: { kind: "rename", project: "a" }, credential })}\n`)).toEqual({ kind: "rejected" });
+    const answer = { kind: "refused", refusal: { kind: "held", by: "another-system", label: "app" } } as const;
+    expect(createAccountAttachResponseReader().push(encoder.encode(encodeAccountAttachResponse({ kind: "project", answer })))).toEqual({ kind: "project", answer });
+    expect(createAccountAttachResponseReader().push(encoder.encode('{"flywheel":"account.project","answer":{"kind":"later"}}\n')).kind).toBe("failed");
   });
 });

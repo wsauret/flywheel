@@ -23,6 +23,7 @@ import { processSettled } from "../../../../helpers/process-settled.js"
 import { resumeWithinDeadline } from "../../../../../src/orchestration/session/control/resume-deadline.js"
 import { maxLLMCallsOf } from "../../../../../src/infra/definitions/turn-budget.js"
 import { PersistenceWriteRefused } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 const createHarness = subagentChildHarnesses()
 
 function localClient(model: string) {
@@ -41,7 +42,7 @@ function localClient(model: string) {
 
 async function pausedGeneral(harness: ReturnType<typeof createHarness>) {
   const root = await createRoot(harness.manager)
-  const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
+  const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
   const result = await harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas() }).execute({ persona: "general", prompt: "Inspect the saved assignment.", rationale: TEST_RATIONALE }, context)
   const child: string = JSON.parse(result.content).session_id
   await liveChildRun(harness.reader, child)?.child.interrupt("person")
@@ -57,7 +58,7 @@ describe("explicit child Resume", () => {
     const harness = createHarness(runner.createAgent)
     const root = await createRoot(harness.manager)
     const rootHost = continuationParentHost(harness, root.sessionId, root.conversationId, runner.createAgent)
-    const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
+    const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
     const first = await harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas(), inheritableRuntimeSurfaces: rootHost.surfaces }).execute(
       { persona: "general", prompt: "Inspect the assignment.", rationale: TEST_RATIONALE }, context,
     )
@@ -315,7 +316,7 @@ describe("explicit child Resume", () => {
     })
     try {
       const root = await createRoot(harness.manager)
-      const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, toolUseId: "original-tool" })
+      const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId, toolUseId: "original-tool" })
       const tool = harness.tool(root.sessionId)
       await tool.execute({ persona: "delegator", description: "resume-child", rationale: TEST_RATIONALE, prompt: "continue this assignment" }, context)
       const child = (await childIds(harness.manager, root.sessionId))[0]!
@@ -429,7 +430,7 @@ describe("explicit child Resume", () => {
     })
     try {
       const root = await createRoot(harness.manager)
-      const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, toolUseId: "original-tool" })
+      const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId, toolUseId: "original-tool" })
       const tool = harness.tool(root.sessionId)
       await tool.execute({ persona: "delegator", description: "build", rationale: TEST_RATIONALE, prompt: "build it" }, context)
       const child = (await childIds(harness.manager, root.sessionId))[0]!
@@ -525,7 +526,7 @@ describe("explicit child Resume", () => {
             return harness.reader.readPage(...args)
           },
         },
-        writer: harness.writer, projectRoot: harness.projectRoot,
+        writer: harness.writer, ...projectFolders(harness.projectRoot),
         attachProjection: async () => {
           if (status === "attach_failure") throw new Error("attachment failed")
           return { onEvent() {}, applyProjectionEvent() {}, queueUserMessage() {}, setStreaming() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, async dispose() { disposed += 1 } }
@@ -562,7 +563,7 @@ describe("explicit child Resume", () => {
       let fresh: Awaited<ReturnType<typeof harness.authority.publishNewAttempt>> | undefined
       const superseded = createSubagentSessionAuthority({
         manager: harness.manager, reader: harness.reader, projectionReader: harness.reader,
-        writer: harness.writer, projectRoot: harness.projectRoot,
+        writer: harness.writer, ...projectFolders(harness.projectRoot),
         attachProjection: async () => {
           await harness.writer.append(prepareSessionFactAppend(childSessionId, { type: "subagent.paused", version: 1, actor: "flywheel", payload: { childRunId: "opening-stale", pausedBy: "person" } }))
           await harness.manager.updateLifecycleState(childSessionId, "inactive")
@@ -589,7 +590,7 @@ describe("explicit child Resume", () => {
     const release = Promise.withResolvers<void>()
     const openingAuthority = createSubagentSessionAuthority({
       manager: harness.manager, reader: harness.reader, projectionReader: harness.reader,
-      writer: harness.writer, projectRoot: harness.projectRoot,
+      writer: harness.writer, ...projectFolders(harness.projectRoot),
       attachProjection: async () => {
         entered.resolve()
         await release.promise

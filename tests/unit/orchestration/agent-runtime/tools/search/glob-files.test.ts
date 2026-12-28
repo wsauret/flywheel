@@ -4,7 +4,7 @@ import { dirname, join, win32 } from "node:path"
 import { globFilesDefinition, planGlob } from "../../../../../../src/orchestration/agent-runtime/tools/search/glob-files.js"
 import * as ripgrep from "../../../../../../src/orchestration/agent-runtime/tools/files/ripgrep.js"
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js"
-import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js"
 
 const directories = temporaryDirectories()
 
@@ -20,7 +20,7 @@ function tree(paths: readonly string[]): string {
 interface ScanOptions { readonly dot?: boolean; readonly onlyFiles?: boolean; readonly cwd?: string }
 
 async function scan(root: string, pattern: string, { cwd, dot, onlyFiles }: ScanOptions = {}, protectedTraversalRoots: readonly string[] = []) {
-  const context = dispatchedToolContext({ executionCwd: root, projectRoot: root, userDataRoot: "/scratch/test-account", artifactScopeId: "session", retrievalSessionId: "session", protectedTraversalRoots })
+  const context = dispatchedToolContext({ executionCwd: root, ...projectFolders(root), userDataRoot: "/scratch/test-account", artifactScopeId: "session", retrievalSessionId: "session", protectedTraversalRoots })
   const result = await globFilesDefinition.execute({
     pattern, ...(cwd === undefined ? {} : { path: cwd }), ...(dot === undefined ? {} : { dot }), ...(onlyFiles === undefined ? {} : { only_files: onlyFiles }),
   }, context)

@@ -1,6 +1,6 @@
 import { useOverlay } from "@tui/components/modal/modal"
 import { useKeymap } from "@tui/context/keymap"
-import type { LaunchState } from "../../infra/update/distribution/launch-state.js"
+import type { LaunchModalRoute, LaunchProjectPlace } from "../../infra/update/distribution/launch-state.js"
 import { effectiveSessionShortTitle, type AttachedRuntimeClient, type SessionRow } from "../../protocol/runtime/app-service-types.js"
 import type { BackgroundWorkTarget } from "../../protocol/session/background-index-protocol-types.js"
 import { sessionServingLabel } from "../../protocol/auth/role-protocol-types.js"
@@ -11,6 +11,7 @@ import { createTuiModuleClients, moduleNavigation } from "../modules.js"
 import { createChildViewerOpener } from "../child-viewer/create-child-viewer-opener.js"
 import { confirmChildCancel } from "../modals/child-cancel-confirmation.js"
 import { createLaunchState } from "../hooks/create-launch-state.js"
+import type { ProjectPlace } from "../terminal/terminal-places.js"
 import { createLateBinding } from "../hooks/wiring/late-binding.js"
 import { createLinkNavigator, createSessionActivatorById, readSessionRoute } from "../hooks/foreground/session-activation.js"
 import { useShellState } from "../hooks/state/shell-state.js"
@@ -25,8 +26,12 @@ type SharedSessionIntro = Pick<SessionIntroProps, "runtimeIdentity" | "showBuild
 
 interface ShellNavigationDeps {
   readonly appService: AttachedRuntimeClient
-  readonly stateRoot: string
-  readonly launchState: LaunchState | undefined
+  /** The id that names the project in this terminal. */
+  readonly project: string
+  readonly place: ProjectPlace
+  /** What this view takes over, and the modal that was open over its chat in front. */
+  readonly handed: LaunchProjectPlace | undefined
+  readonly modal: LaunchModalRoute | undefined
   readonly composer: Pick<ShellComposerCore, "draftCache" | "submissions" | "composerReturns" | "handle" | "attachSlot" | "promptHistory" | "commandUses" | "agentSlashCatalog" | "projectFiles">
   readonly dispatchableNames: () => string[]
   readonly clipboard: Clipboard
@@ -40,8 +45,7 @@ interface ShellNavigationDeps {
 }
 
 /** How the shell reaches a place that a link, an id, or a module names: the
- *  child viewers, the module clients, and the place a predecessor terminal
- *  handed this one. */
+ *  child viewers, the module clients, and the place that this view took over. */
 export function createShellNavigation(deps: ShellNavigationDeps) {
   const { signals, services } = useShellState()
   const overlay = useOverlay()
@@ -89,6 +93,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
     openModuleSession: openModuleSession.call,
   })
   const activateSessionById = createSessionActivatorById({
+    signals,
     rows: signals.sessionCatalogRows,
     appService: deps.appService,
     activateSession: places.activateSession,
@@ -124,8 +129,9 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
     else await modules.openTarget(target)
   }
   const place = createLaunchState({
-    projectRoot: deps.stateRoot, handed: deps.launchState, catalogReady: signals.catalogReady, signals, tabs: places.tabs, openSessionTab: places.openSessionTab, activateSession: places.activateSession,
-    draftCache: composer.draftCache, outbox: composer.submissions, composer: composer.handle, transcripts: services.transcripts, layout: deps.transcriptLayout, overlay, activateSessionById,
+    project: deps.project, handed: deps.handed, modal: deps.modal, place: deps.place, dropTab: places.dropTab, catalogReady: signals.catalogReady, signals, activateSession: places.activateSession,
+    draftCache: composer.draftCache, outbox: composer.submissions, composer: composer.handle, transcripts: services.transcripts, layout: deps.transcriptLayout,
+    showToast: services.showToast,
     openChild: childPlaces.openChild, restoreModule: modules.restore,
     resolveSessionRoute: (id) => readSessionRoute(deps.appService, signals.sessionRow, id),
     reopen: { sessions: openSessionsModal, theme: openThemeModal },

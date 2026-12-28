@@ -15,6 +15,7 @@ import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runti
 import { loginWaitingRequest } from "../_login-wait-fixture.js";
 import { ownHistoryTarget } from "../_model-client.js";
 import { waitUntil } from "./_loop-fixtures.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 /** A chat's mailbox and a workflow step's injection queue: the two input
  *  sources a parked loop takes a person's Resume from. */
@@ -79,7 +80,7 @@ function startLoop(
     systemPrompt: stableSystemPrompt("test"),
     instruction: "do the work",
     executionCwd: "/scratch",
-    userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     providerSessionKey: "interrupt-carryover", promptCacheKey: "interrupt-carryover", artifactScopeId: "interrupt-carryover", retrievalSessionId: "interrupt-carryover",
     persistence: {
       history: { append: (message) => { history.push(message); } },

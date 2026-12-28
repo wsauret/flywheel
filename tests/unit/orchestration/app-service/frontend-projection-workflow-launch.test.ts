@@ -10,6 +10,8 @@ import { cleanupTmpRoot, makeTmpDir } from "../session/_session-manager-fixtures
 import { chatEntry, fakeSessionStore, fileChanged } from "./_frontend-projection-fixtures"
 import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
 import { testSessionDetailProjection } from "../../../helpers/session-detail-projection.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 const ownedStores: LocalSqliteEventStore[] = []
 afterEach(() => {
@@ -20,9 +22,9 @@ afterEach(() => {
 describe("frontend projection on an agent-launched workflow", () => {
   test("publishWorkflow binds an aggregate without a workflow session or a chat child link", async () => {
     const baseDir = makeTmpDir()
-    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     ownedStores.push(eventStore)
-    const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store: eventStore })
+    const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store: eventStore })
     const parentId = await manager.createChat({ name: "parent chat", executionCwd: baseDir })
     const sessionStore = fakeSessionStore(new Map([[parentId, chatEntry()]]))
     const projection = createFrontendProjection({ projectRoot: baseDir, sessionStore, manager, maxSnapshotHz: 1000 })
@@ -52,9 +54,9 @@ describe("frontend projection on an agent-launched workflow", () => {
 
   test("SQLite file.changed commits do not make the foreground projection fold summaries", async () => {
     const baseDir = makeTmpDir()
-    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     ownedStores.push(eventStore)
-    const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store: eventStore })
+    const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store: eventStore })
     const changedId = await manager.createChat({ name: "changed", executionCwd: baseDir })
     const stableId = await manager.createChat({ name: "stable", executionCwd: baseDir })
     const sessionStore = fakeSessionStore(new Map([[changedId, chatEntry()], [stableId, chatEntry()]]))

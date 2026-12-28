@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { runMemoryShow } from "../../../src/orchestration/modules/learning/cli/memory.js"
+import { runMemoryHistory, runMemoryShow } from "../../../src/orchestration/modules/learning/cli/memory.js"
 import type { ProjectDirectories } from "../../../src/infra/platform/files/directory-authorities.js"
 import {
   applyMemoryOperation,
   createMemoryStoreConfig,
   memoryStorePath,
 } from "../../../src/orchestration/modules/learning/memory-store.js"
+import { projectFolders } from "../../helpers/directories.js"
 
 const created: string[] = []
 
@@ -19,14 +20,14 @@ function projectDirectories(): ProjectDirectories {
   mkdirSync(join(projectRoot, ".git"), { recursive: true })
   mkdirSync(accountHome)
   return {
-    projectRoot,
+    ...projectFolders(projectRoot),
     accountHome,
     userDataRoot: join(accountHome, ".flywheel"),
   }
 }
 
 function configFor(directories: ProjectDirectories) {
-  return createMemoryStoreConfig(directories.projectRoot, directories.accountHome)
+  return createMemoryStoreConfig(directories.stateDir, directories.accountHome)
 }
 
 interface CliOutput {
@@ -94,6 +95,16 @@ describe("memory CLI", () => {
       protected: true,
       content: "Uses Bun.",
     }])
+  })
+
+  test("history answers in an unknown folder and leaves it and the account as they were", async () => {
+    const directories = projectDirectories()
+    const entries = () => readdirSync(directories.projectRoot, { recursive: true, encoding: "utf8" }).sort()
+    const before = entries()
+
+    expect(await captureCli(() => runMemoryHistory(["--json"], directories))).toEqual({ log: ["[]"], error: [] })
+
+    expect(entries()).toEqual(before)
   })
 
   test("keeps one project's memory out of another project's output", async () => {

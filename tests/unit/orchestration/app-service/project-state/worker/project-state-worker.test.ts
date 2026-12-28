@@ -18,6 +18,7 @@ import { loadSubagentRunsFromEvents, SUBAGENT_RUN_FACT_TYPES } from "../../../..
 import { prepareSessionFactAppend } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { buildSessionContent } from "../../../../../../src/infra/substrate/session-content.js"
 import { CAPACITY_WAIT_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/control/capacity-wait-cell.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 afterEach(closeFixtures)
 
@@ -231,7 +232,7 @@ describe("project state read and write boundary", () => {
         name: "damaged",
         initialState: "active",
       })
-      removeOwnerPid("damaged-active", directory)
+      removeOwnerPid("damaged-active", projectStateDir(directory))
       seedStore.append({
         aggregateId: "session:damaged-active",
         sessionId: "damaged-active",
@@ -287,7 +288,7 @@ describe("project state read and write boundary", () => {
         })),
       })
       await seedManager.updateLifecycleState("orphan", "inactive")
-      removeOwnerPid("orphan", directory)
+      removeOwnerPid("orphan", projectStateDir(directory))
     }, true)
 
     expect(await client.control({ kind: "position.capture" })).toMatchObject({ kind: "position" })

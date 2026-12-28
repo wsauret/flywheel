@@ -5,7 +5,8 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { createConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer"
 import { createConversationTreeProjection } from "../../../../src/orchestration/session/conversation/conversation-projection"
 import { readConversationBackgroundNotifications } from "../../../../src/orchestration/session/conversation/queued-background-notifications"
-import { temporaryDirectories } from "../../../helpers/directories"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const makeDirectory = temporaryDirectories()
 let store: LocalSqliteEventStore | undefined
@@ -17,9 +18,9 @@ afterEach(() => {
 
 function writerDeps() {
   const projectRoot = makeDirectory("flywheel-tree-writer-")
-  store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   const reader = asAsyncEventReadSurface(store)
-  return { sessionId: "s_writer", conversationId: "c_writer", projectRoot, store: reader, projectionReader: reader, writer: asAsyncEventWriter(store) }
+  return { sessionId: "s_writer", conversationId: "c_writer", ...projectFolders(projectRoot), store: reader, projectionReader: reader, writer: asAsyncEventWriter(store) }
 }
 
 describe("conversation tree writer controller", () => {

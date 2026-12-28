@@ -19,7 +19,7 @@ import {
   type OperationManifest,
 } from "../../../../../../src/orchestration/modules/learning/skills/skill-operation-manifest.js";
 import type { SkillMutationPlan, SkillStoreConfig } from "../../../../../../src/orchestration/modules/learning/skills/skill-store-types.js";
-import { fileTemporaryDirectory } from "../../../../../helpers/directories.js";
+import { fileTemporaryDirectory, projectFolders } from "../../../../../helpers/directories.js";
 import { publishSkillRevision } from "../../../../../../src/workflows/skills/skill-schema.js";
 
 const TMP = fileTemporaryDirectory("flywheel-operation-records-");
@@ -90,7 +90,7 @@ describe("the recovery walk enumerates records, not directory entries", () => {
 describe("persisted record verification and recovery", () => {
   const CWD = join(TMP, "project");
   const HOME = join(TMP, "home");
-  const CONFIG: SkillStoreConfig = { projectRoot: CWD, userDataRoot: join(HOME, ".flywheel"), registry: () => publishSkillRevision(1, new Map()) };
+  const CONFIG: SkillStoreConfig = { ...projectFolders(CWD), userDataRoot: join(HOME, ".flywheel"), registry: () => publishSkillRevision(1, new Map()) };
   const ORIGIN = { sessionId: "sess-1", interactionId: "call-1" };
 
   function currentPlan(name: string = "global-notes"): SkillMutationPlan {

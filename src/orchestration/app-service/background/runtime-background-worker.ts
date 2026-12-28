@@ -2,6 +2,7 @@ import { Effect, Layer, ManagedRuntime, Schema } from "effect"
 import { RpcServer } from "effect/rpc"
 import { installCrashPolicy, recordFatal } from "../../../infra/process/crash-policy.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
+import type { LogHome } from "../../../infra/diagnostics/debug-log.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { openReadonlyEventReader } from "../../../infra/substrate/store/sqlite-event-store.js"
 import { createStoreReadCounter } from "../../../infra/diagnostics/store-read-counter.js"
@@ -20,19 +21,23 @@ import type { RuntimeSessionDetailResult } from "../../../protocol/session/sessi
 import type { ProtocolBackgroundDomain, ProtocolBackgroundQuery, ProtocolBackgroundQueryResult, ProtocolBackgroundSnapshot } from "../../../protocol/modules.js"
 import { acquireConversationSearchIndex, type ConversationSearchIndex } from "../../../infra/substrate/store/conversation-fts.js"
 import { asAsyncEventReadSurface } from "../../../infra/substrate/store/event-store-types.js"
-import { resolveConversationSearchDbFile, resolveSessionSummaryDbFile } from "../../../infra/platform/files/paths.js"
+import { openProjectionFoldCache } from "../../../infra/substrate/projection/projection-fold-cache.js"
+import { accountClosedChatsDbFile, resolveConversationSearchDbFile, resolveSessionSummaryDbFile } from "../../../infra/platform/files/paths.js"
+import type { ProjectFolders } from "../../../infra/platform/files/directory-authorities.js"
+import { isProjectStateDir, type ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import { createConversationRecall } from "../../session/conversation-records/conversation-recall.js"
 import type { RecallInput, RecallResult } from "../../../protocol/transcript/conversation-recall.js"
 import { createTranscriptSearch, searchableSessions } from "../../session/conversation-records/transcript-search.js"
 import type { ChatSearchRequest, ChatSearchResult, TranscriptSearchRequest, TranscriptSearchResult } from "../../../protocol/transcript/transcript-protocol-types.js"
 import { catalogSessionKinds, createSessionMetadataProjection, sessionsFromProjection } from "../../session/metadata/session-metadata-projection.js"
 import { acquireSessionSummaryIndex, type SessionSummaryIndex, type TotalsWanted } from "../../session/metadata/catalog/summary-index/session-summary-index.js"
+import { createClosedProjects } from "./closed-project-chats.js"
 import { createRuntimeBackgroundOperations, createRuntimeBackgroundProjectMap } from "./runtime-background-projects.js"
 import type { RuntimeBackgroundSummaryResult } from "../../../protocol/rpc/runtime-protocol-schemas.js"
 
 export interface RuntimeBackgroundWorkerInit {
   readonly flywheel: "background.init"
-  readonly logBase: string
+  readonly logHome: LogHome
   readonly logLevel: Log.Level
   /** Whether this Worker replays the whole history when a project's session
    *  summary index must be rebuilt. */
@@ -66,16 +71,16 @@ interface RuntimeBackgroundProject {
   readonly close: () => Promise<void>
 }
 
-function openRuntimeBackgroundProject(projectRoot: string, { rebuildsSummaries, countsReads }: RuntimeBackgroundWorkerInit): RuntimeBackgroundProject {
+function openRuntimeBackgroundProject({ projectRoot, stateDir }: ProjectFolders, { rebuildsSummaries, countsReads }: RuntimeBackgroundWorkerInit): RuntimeBackgroundProject {
   const readCounter = countsReads ? createStoreReadCounter() : undefined
-  const reader = openReadonlyEventReader(openWorkspaceState(projectRoot), { counter: readCounter })
+  const reader = openReadonlyEventReader(openWorkspaceState({ projectRoot, stateDir }), { counter: readCounter })
   let conversationIndex: ConversationSearchIndex | null = null
   let summaryIndex: SessionSummaryIndex | null = null
   const operations = createRuntimeBackgroundOperations("project")
   const projectionReader = asAsyncEventReadSurface(reader)
   const readReport = readCounter && reportStoreReads({ counter: readCounter, sessionKinds: () => catalogSessionKinds(projectionReader), role: "history", projectRoot })
   const summaries = (): SessionSummaryIndex => {
-    summaryIndex ??= acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectRoot), projectionReader, { rebuilds: rebuildsSummaries })
+    summaryIndex ??= acquireSessionSummaryIndex(resolveSessionSummaryDbFile(stateDir), projectionReader, { rebuilds: rebuildsSummaries })
     return summaryIndex
   }
   const summaryReads = {
@@ -95,7 +100,7 @@ function openRuntimeBackgroundProject(projectRoot: string, { rebuildsSummaries, 
   const snapshotProjector = createRuntimeBackgroundSnapshotProjector(projectionReader, summaryReads, projectRoot)
   const sessionMetadata = createSessionMetadataProjection(projectionReader)
   const index = (): ConversationSearchIndex => {
-    conversationIndex ??= acquireConversationSearchIndex(resolveConversationSearchDbFile(projectRoot), projectionReader, installedConversationDeletionFacts())
+    conversationIndex ??= acquireConversationSearchIndex(resolveConversationSearchDbFile(stateDir), projectionReader, installedConversationDeletionFacts())
     return conversationIndex
   }
   const sessions = async () => searchableSessions(sessionsFromProjection(await sessionMetadata.replay()))
@@ -140,14 +145,21 @@ function openRuntimeBackgroundProject(projectRoot: string, { rebuildsSummaries, 
 }
 
 export async function runRuntimeBackgroundWorker(worker: WorkerSelf, init: RuntimeBackgroundWorkerInit): Promise<void> {
-  await Log.init({ dir: init.logBase, level: init.logLevel })
-  const projects = createRuntimeBackgroundProjectMap((projectRoot) => openRuntimeBackgroundProject(projectRoot, init))
+  await Log.init({ ...init.logHome, level: init.logLevel })
+  const projects = createRuntimeBackgroundProjectMap((folders) => openRuntimeBackgroundProject(folders, init))
+  const projectOf = ({ projectRoot, stateDir }: { readonly projectRoot: string; readonly stateDir: string }): RuntimeBackgroundProject =>
+    projects.get({ projectRoot, stateDir: requestStateDir(stateDir) })
+  // Only the account asks for the chats of closed projects, and its Worker logs into the account's data folder.
+  const { userDataRoot } = init.logHome
+  const index = userDataRoot === undefined ? undefined : openProjectionFoldCache(accountClosedChatsDbFile(userDataRoot), null)
+  const closedProjects = userDataRoot === undefined ? undefined : createClosedProjects(userDataRoot, undefined, index)
   // The jobs that belong to no project. They write records, so the log closes only after the last one ended.
   const jobs = createRuntimeBackgroundOperations("Worker")
   const stopping = new AbortController()
   let shutdown: Promise<void> | undefined
   const close = (): Promise<void> => {
-    shutdown ??= jobs.close(() => stopping.abort(), () => projects.dispose()).then(() => Log.closeGlobal())
+    closedProjects?.dispose()
+    shutdown ??= jobs.close(() => stopping.abort(), async () => { await Promise.all([projects.dispose(), index?.close()]) }).then(() => Log.closeGlobal())
     return shutdown
   }
   installCrashPolicy({
@@ -160,23 +172,25 @@ export async function runRuntimeBackgroundWorker(worker: WorkerSelf, init: Runti
   const rpcRuntime = ManagedRuntime.make(
     RpcServer.layer(RuntimeBackgroundRpc).pipe(
       Layer.provide(RuntimeBackgroundRpc.toLayer(Effect.succeed(RuntimeBackgroundRpc.of({
-        RuntimeBackgroundSnapshot: ({ projectRoot }) => fromPromise(projects.get(projectRoot).snapshot),
-        RuntimeBackgroundSessionSummaryImmediate: ({ projectRoot, sessionIds }) => fromPromise(() => projects.get(projectRoot).sessionSummaryImmediate(sessionIds)),
-        RuntimeBackgroundWaitForTotals: ({ projectRoot, sessionIds, wanted }) => fromPromise(() => projects.get(projectRoot).waitForTotals(sessionIds, wanted)),
-        RuntimeBackgroundSessionDetail: ({ projectRoot, sessionId }) => fromPromise(() => projects.get(projectRoot).sessionDetail(sessionId)),
+        RuntimeBackgroundSnapshot: (project) => fromPromise(async () => projectOf(project).snapshot()),
+        RuntimeBackgroundSessionSummaryImmediate: ({ sessionIds, ...project }) => fromPromise(() => projectOf(project).sessionSummaryImmediate(sessionIds)),
+        RuntimeBackgroundWaitForTotals: ({ sessionIds, wanted, ...project }) => fromPromise(() => projectOf(project).waitForTotals(sessionIds, wanted)),
+        RuntimeBackgroundSessionDetail: ({ sessionId, ...project }) => fromPromise(() => projectOf(project).sessionDetail(sessionId)),
         // Encoded with the domain's own background codec, so the wire carries
         // exactly the declared shape.
-        RuntimeBackgroundModuleSnapshot: ({ projectRoot, domain, sessionId }) => fromPromise(async () => projects.get(projectRoot).moduleSnapshot(domain, sessionId)),
-        RuntimeBackgroundModuleQuery: ({ projectRoot, query }) => fromPromise(async () => projects.get(projectRoot).moduleQuery(query)),
-        RuntimeBackgroundRecall: ({ projectRoot, conversationId, contract }) => fromPromise(() => projects.get(projectRoot).recall(conversationId, contract)),
-        RuntimeBackgroundTranscriptSearch: ({ projectRoot, request }) => fromPromise(() => projects.get(projectRoot).transcriptSearch(request)),
-        RuntimeBackgroundChatSearch: ({ projectRoot, request }) => fromPromise((signal) => projects.get(projectRoot).findChats(request, signal)),
-        RuntimeBackgroundReleaseProject: ({ projectRoot }) => fromPromise(() => projects.release(projectRoot)),
+        RuntimeBackgroundModuleSnapshot: ({ domain, sessionId, ...project }) => fromPromise(async () => projectOf(project).moduleSnapshot(domain, sessionId)),
+        RuntimeBackgroundModuleQuery: ({ query, ...project }) => fromPromise(async () => projectOf(project).moduleQuery(query)),
+        RuntimeBackgroundRecall: ({ conversationId, contract, ...project }) => fromPromise(() => projectOf(project).recall(conversationId, contract)),
+        RuntimeBackgroundTranscriptSearch: ({ request, ...project }) => fromPromise(() => projectOf(project).transcriptSearch(request)),
+        RuntimeBackgroundChatSearch: ({ request, ...project }) => fromPromise((signal) => projectOf(project).findChats(request, signal)),
+        RuntimeBackgroundClosedChats: ({ projects: requests }) => fromPromise(async () => await closedProjects?.read(requests) ?? []),
+        RuntimeBackgroundReleaseClosedChats: ({ projectRoot }) => fromPromise(async () => { closedProjects?.release(projectRoot) }),
+        RuntimeBackgroundReleaseProject: ({ stateDir }) => fromPromise(async () => projects.release(requestStateDir(stateDir))),
         // The pass gives the other requests of this thread a turn between its trees, so a shutdown can begin while it
         // runs. The shutdown stops it there and waits for its record.
-        RuntimeBackgroundSweepBreadcrumbs: ({ projectRoot }) => fromPromise(() => jobs.run(async () => {
+        RuntimeBackgroundSweepBreadcrumbs: ({ stateDir }) => fromPromise(() => jobs.run(async () => {
           const { sweepBreadcrumbs } = await import("../../session/persistence/storage/session-artifacts.js")
-          await sweepBreadcrumbs(projectRoot, Date.now(), { signal: stopping.signal })
+          await sweepBreadcrumbs(requestStateDir(stateDir), Date.now(), { signal: stopping.signal })
         })),
         RuntimeBackgroundPrepareToolLibraries: () => fromPromise(() => jobs.run(prepareToolLibraries)),
         RuntimeBackgroundShutdown: () => fromPromise(close),
@@ -186,8 +200,8 @@ export async function runRuntimeBackgroundWorker(worker: WorkerSelf, init: Runti
     ),
   )
   await rpcRuntime.context()
-  // The protocol value is the canonical project directory the owner resolved;
-  // this thread never re-derives it.
+  // The folders of an open project arrive as the owner selected them; this
+  // thread never derives them again.
   // A startup step the startup summary covers.
   log.debug("runtime background Worker ready")
 }
@@ -204,6 +218,12 @@ async function prepareToolLibraries(): Promise<void> {
   await yieldToNextTask()
   const imageDecoder = await (await import("../../agent-runtime/tools/read/image-resize.js")).loadImageDecoder()
   log.info("tool libraries prepared", { searchAddon, imageDecoder, durationMs: Math.round(performance.now() - started) })
+}
+
+/** The data folder that a request names. */
+function requestStateDir(stateDir: string): ProjectStateDir {
+  if (!isProjectStateDir(stateDir)) throw new Error(`The runtime background request names no project data folder: ${stateDir}`)
+  return stateDir
 }
 
 /** `signal` aborts when the caller interrupts the call. */

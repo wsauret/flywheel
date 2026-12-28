@@ -13,7 +13,7 @@ describe("override chord parsing", () => {
     expect(issues).toEqual([])
     expect(keymap.chordFor("help")).toBe("ctrl+shift+g")
     expect(keymap.resolve({ name: "g", ctrl: true, shift: true })).toBe("help")
-    expect(keymap.resolve({ name: "p", ctrl: true })).toBeNull()
+    expect(keymap.resolve({ name: "p", ctrl: true })).toBe("chat.pin")
     expect(keymap.chordFor("sessions")).toBe("ctrl+meta+home")
     expect(keymap.resolve({ name: "space" })).toBe("new")
   })
@@ -26,8 +26,8 @@ describe("override chord parsing", () => {
       expect(issues[0]).toStartWith(prefix)
       // A non-empty parse reason sits between the prefix and the ". " before the usage hint.
       expect(issues[0]!.slice(prefix.length)).toMatch(/^[^.]+\. /)
-      expect(keymap.chordFor("help")).toBe("ctrl+p")
-      expect(keymap.resolve({ name: "p", ctrl: true })).toBe("help")
+      expect(keymap.chordFor("help")).toBe("")
+      expect(keymap.resolve({ name: "p", ctrl: true })).toBe("chat.pin")
     }
   })
 })
@@ -35,8 +35,8 @@ describe("override chord parsing", () => {
 describe("createKeymap defaults", () => {
   const { keymap } = createKeymap()
 
-  it("resolves the palette, jump keys and first and last tab shortcuts", () => {
-    expect(keymap.resolve({ name: "p", ctrl: true })).toBe("help")
+  it("resolves pin, jump keys and first and last tab shortcuts", () => {
+    expect(keymap.resolve({ name: "p", ctrl: true })).toBe("chat.pin")
     expect(keymap.resolve({ name: "home" })).toBe("output.top")
     expect(keymap.resolve({ name: "end" })).toBe("output.bottom")
     expect(keymap.resolve({ name: "1", ctrl: true })).toBe("tab.1")
@@ -51,7 +51,7 @@ describe("createKeymap defaults", () => {
   })
 
   it("leaves unbound keys, unmatched modifiers and empty events unresolved", () => {
-    expect(keymap.resolve({ name: "o", ctrl: true })).toBeNull()
+    expect(keymap.resolve({ name: "g", ctrl: true })).toBeNull()
     expect(keymap.resolve({ name: "home", ctrl: true })).toBeNull()
     expect(keymap.resolve({ name: "end", meta: true })).toBeNull()
     expect(keymap.resolve({ name: "p" })).toBeNull()
@@ -75,8 +75,8 @@ describe("createKeymap overrides", () => {
     expect(issues[0]).toContain("ctrl+s")
     expect(issues[0]).toContain("sessions")
     expect(keymap.resolve({ name: "s", ctrl: true })).toBe("sessions")
-    expect(keymap.resolve({ name: "p", ctrl: true })).toBe("help")
-    expect(keymap.chordFor("help")).toBe("ctrl+p")
+    expect(keymap.resolve({ name: "p", ctrl: true })).toBe("chat.pin")
+    expect(keymap.chordFor("help")).toBe("")
     expect(keymap.chordFor("sessions")).toBe("ctrl+s")
     for (const binding of DEFAULT_BINDINGS) {
       expect(typeof keymap.chordFor(binding.commandId)).toBe("string")
@@ -84,9 +84,9 @@ describe("createKeymap overrides", () => {
   })
 
   it("allows swapping two chords via paired overrides", () => {
-    const { keymap, issues } = createKeymap({ help: "ctrl+s", sessions: "ctrl+p" })
+    const { keymap, issues } = createKeymap({ "chat.pin": "ctrl+s", sessions: "ctrl+p" })
     expect(issues).toEqual([])
-    expect(keymap.resolve({ name: "s", ctrl: true })).toBe("help")
+    expect(keymap.resolve({ name: "s", ctrl: true })).toBe("chat.pin")
     expect(keymap.resolve({ name: "p", ctrl: true })).toBe("sessions")
   })
 })

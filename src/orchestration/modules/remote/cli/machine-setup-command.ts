@@ -9,7 +9,7 @@ import { shutdownSignals, type ShutdownSignal } from "../../../../infra/process/
 import { sanitizeExternalText } from "../../../../infra/substrate/output/control-characters.js"
 import { runForegroundSuccessor } from "../../../../infra/update/distribution/foreground-successor.js"
 import { updateRepository } from "../../../../protocol/installation.js"
-import { knownProjects } from "../../../app-service/account/known-projects.js"
+import { knownProjects } from "../../../app-service/account/known/known-projects.js"
 import { runtimeCommand } from "../../../app-service/runtime-executable.js"
 import { readConfigFile } from "../../../config/config-file.js"
 import type { CliCommandContext } from "../../../module-contract/cli-contribution.js"

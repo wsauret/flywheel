@@ -27,6 +27,7 @@ import { HOSTED_WORKFLOW_IN_FLIGHT_KIND, isHostedWorkflow, putHostedWorkflow } f
 import { WHOLE_WORKFLOW } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages.js"
 import { launchFacts, UNLANDED, withExecutionEnvironments, workCopyEnvironment } from "../../../helpers/work-copy.js"
 import { disposeWorkflowRuns, runContext, servedHosts, workflowRun } from "./_workflow-run-fixture.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 afterEach(disposeWorkflowRuns)
 
@@ -270,7 +271,7 @@ describe("continuing a served workflow after exit", () => {
 
     const successorHosts = servedHosts(ctx, reader)
     const successor = createWorkflowController(createDeps({
-      ...ctx, workflowHosts: successorHosts, projectRoot: ctx.baseDir, executionCwd: ctx.baseDir,
+      ...ctx, workflowHosts: successorHosts, ...projectFolders(ctx.baseDir), executionCwd: ctx.baseDir,
       eventReader: reader, projectionReader: reader, eventWriter: ctx.store,
       prepareWorkflowDeps: async () => workflowDeps,
       reconcileChildSessionCompletions: reconcile,
@@ -288,7 +289,7 @@ describe("served workflow host ownership on state failure", () => {
     const ctx = runContext()
     const reader = ctx.runtime.runSync(EventReaderService)
     const id = "preparing-workflow"
-    const deps = createDeps({ manager: ctx.manager, projectRoot: ctx.baseDir, eventReader: reader, projectionReader: reader, eventWriter: ctx.store })
+    const deps = createDeps({ manager: ctx.manager, ...projectFolders(ctx.baseDir), eventReader: reader, projectionReader: reader, eventWriter: ctx.store })
     await seedWorkflowRequest(deps, id, "Check a waiting preparation.")
     const workflow = await fixtureWorkflow(deps)
     const workflowDeps = makeWorkflowDeps()
@@ -298,7 +299,7 @@ describe("served workflow host ownership on state failure", () => {
     if (cause === "earlier exit") await putHostedWorkflow(ctx.store, id)
     const options = {
       sessionId: id, workflow, description: "Check a waiting preparation.", startMode: "launch" as const,
-      projectRoot: ctx.baseDir, executionCwd: ctx.baseDir, manager: ctx.manager,
+      ...projectFolders(ctx.baseDir), executionCwd: ctx.baseDir, manager: ctx.manager,
       workflowDeps: { ...workflowDeps, definitionRevision: workflowDeps.definitions.captureRevision() },
       async onPrepared() {
         preparing.resolve()
@@ -378,7 +379,7 @@ describe("served workflow host ownership on state failure", () => {
     })
     const options = {
       sessionId: id, workflow, description: prepared.description, startMode: "launch" as const,
-      projectRoot: ctx.baseDir, executionCwd: ctx.baseDir, manager: ctx.manager,
+      ...projectFolders(ctx.baseDir), executionCwd: ctx.baseDir, manager: ctx.manager,
       workflowDeps: { ...deps, definitionRevision },
       onPrepared: () => { if (failure === "preparation drop") throw new Error("start refused") },
     }

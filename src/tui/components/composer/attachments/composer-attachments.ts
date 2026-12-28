@@ -108,6 +108,12 @@ export type AttachmentAppender = (pending: readonly PendingAttachment[]) => Atta
 const promptGone = (attachments: readonly PendingAttachment[]): AttachmentAppendResult =>
   ({ attached: 0, stopped: attachments.length === 0 ? null : "prompt-gone" })
 
+/** One read that still runs for a marker in a draft. */
+interface PendingRead {
+  readonly token: { owner: string | undefined; marker: string; active: boolean }
+  readonly done: Promise<boolean>
+}
+
 /** The attachments riding in the prompt: a clipboard image pasted with ctrl+v
  *  or by the terminal, or the files `/attach` picked. Each has a marker in the
  *  text, `[Image #1]` or `[File #2 notes.md]`, styled as an extmark; deleting
@@ -119,16 +125,13 @@ export function createPromptAttachments(
   options: PromptAttachmentOptions = {},
 ) {
   const [items, setItems] = createSignal<readonly ComposerDraftAttachment[]>([])
+  const [pending, setPending] = createSignal<readonly PendingRead[]>([])
   // Imperative attach point: the textarea renderable mounts after this hook
   // runs and owns the extmark state; these locals are the I/O bridge, not
   // reactive state.
   let textarea: PromptAttachmentTextarea | null = null
   let typeId: number | undefined
   let generation = 0
-  const pending = new Set<{
-    readonly token: { owner: string | undefined; marker: string; active: boolean }
-    readonly done: Promise<boolean>
-  }>()
 
   function activeItems(text = textarea?.plainText ?? ""): readonly ComposerDraftAttachment[] {
     return items().filter((item) => text.includes(item.marker)).sort((left, right) => text.indexOf(left.marker) - text.indexOf(right.marker))
@@ -140,7 +143,7 @@ export function createPromptAttachments(
     for (const extmark of target.extmarks.getAllForTypeId(typeId)) target.extmarks.delete(extmark.id)
     const styleId = syntax().resolveStyleId("extmark.image") ?? undefined
     const text = target.plainText ?? ""
-    const markers = [...activeItems(text).map((item) => item.marker), ...[...pending].filter((item) => item.token.owner === untrack(foregroundId)).map((item) => item.token.marker)]
+    const markers = [...activeItems(text).map((item) => item.marker), ...pending().filter((item) => item.token.owner === untrack(foregroundId)).map((item) => item.token.marker)]
     for (const marker of markers) {
       let start = text.indexOf(marker)
       while (start >= 0) {
@@ -178,7 +181,7 @@ export function createPromptAttachments(
     const kind = isImageAttachment(item) ? "image" : "text"
     // Numbered past every marker this draft has held, so a marker the person
     // deleted is never reused for a different file.
-    const marker = attachmentMarker(kind, nextAttachmentOrdinal([...items().map((entry) => entry.marker), ...[...pending].filter((entry) => entry.token.owner === untrack(foregroundId)).map((entry) => entry.token.marker)]), kind === "text" ? item.name : undefined)
+    const marker = attachmentMarker(kind, nextAttachmentOrdinal([...items().map((entry) => entry.marker), ...pending().filter((entry) => entry.token.owner === untrack(foregroundId)).map((entry) => entry.token.marker)]), kind === "text" ? item.name : undefined)
     if (place) {
       if (!place(marker)) return false
     } else {
@@ -381,11 +384,11 @@ export function createPromptAttachments(
         inserted += part
         continue
       }
-      const marker = attachmentMarker("image", nextAttachmentOrdinal([...items().map((item) => item.marker), ...[...pending].filter((item) => item.token.owner === ownership.owner).map((item) => item.token.marker)]))
+      const marker = attachmentMarker("image", nextAttachmentOrdinal([...items().map((item) => item.marker), ...pending().filter((item) => item.token.owner === ownership.owner).map((item) => item.token.marker)]))
       const token = { owner: ownership.owner, marker, active: true }
       const entry = { token, done: attachPastedPath(part, token) }
-      pending.add(entry)
-      void entry.done.finally(() => untrack(() => { pending.delete(entry); syncExtmarks() }))
+      setPending((reads) => [...reads, entry])
+      void entry.done.finally(() => untrack(() => { setPending((reads) => reads.filter((read) => read !== entry)); syncExtmarks() }))
       inserted += marker
     }
     ownership.target.insertText(inserted)
@@ -394,16 +397,16 @@ export function createPromptAttachments(
   }
 
   function hasPending(text: string, owner: string | undefined): boolean {
-    return [...pending].some((entry) => entry.token.owner === owner && text.includes(entry.token.marker))
+    return pending().some((entry) => entry.token.owner === owner && text.includes(entry.token.marker))
   }
 
   /** Moves unresolved markers with their draft when a new chat receives a session ID. */
   function adoptPending(from: string | undefined, to: string, occupiedMarkers: readonly string[]): ReadonlyMap<string, string> {
-    const occupied = new Set([...occupiedMarkers, ...[...pending]
+    const occupied = new Set([...occupiedMarkers, ...pending()
       .filter((entry) => entry.token.owner === to && entry.token.owner !== from)
       .map((entry) => entry.token.marker)])
     const renames = new Map<string, string>()
-    const moving = [...pending].filter((entry) => entry.token.owner === from)
+    const moving = pending().filter((entry) => entry.token.owner === from)
     for (const entry of moving) {
       const old = entry.token.marker
       const marker = occupied.has(old)
@@ -419,7 +422,7 @@ export function createPromptAttachments(
 
   /** Waits for only the markers in this captured draft, without admitting an unresolved or failed image. */
   async function prepareSubmission(text: string, owner: string | undefined): Promise<ChatInput | undefined> {
-    const captured = [...pending].filter((entry) => entry.token.owner === owner && text.includes(entry.token.marker))
+    const captured = pending().filter((entry) => entry.token.owner === owner && text.includes(entry.token.marker))
     if ((await Promise.all(captured.map((entry) => entry.done))).some((ok) => !ok)) return undefined
     return toSubmission(text)
   }
@@ -449,18 +452,16 @@ export function createPromptAttachments(
   }
 
   function invalidateClaims(): void {
-    for (const entry of pending) {
-      if (entry.token.owner !== untrack(foregroundId)) continue
-      entry.token.active = false
-      pending.delete(entry)
-    }
+    const owner = untrack(foregroundId)
+    for (const entry of pending()) if (entry.token.owner === owner) entry.token.active = false
+    setPending((reads) => reads.filter((read) => read.token.owner !== owner))
     generation += 1
   }
 
   function reconcilePendingMarkers(): void {
     if (!textarea) return
     const owner = options.displayedOwner ? options.displayedOwner() : untrack(foregroundId)
-    for (const entry of pending) {
+    for (const entry of pending()) {
       if (entry.token.owner === owner && !textarea.plainText.includes(entry.token.marker)) entry.token.active = false
     }
   }
@@ -475,6 +476,8 @@ export function createPromptAttachments(
     handlePaste,
     hasPending,
     invalidateClaims,
+    /** Whether a read for any draft still runs. It turns false after the read settled into its draft. */
+    loading: (): boolean => pending().length > 0,
     pasteFromClipboard,
     prepareSubmission,
     reconcilePendingMarkers,

@@ -21,7 +21,8 @@ import { finalizeTestSessionDeletion } from "../session/_session-manager-fixture
 import { promptFixed, section, sharedTextOf, storeInline } from "../../../helpers/shared-prompt-facts.js"
 import { contentForms, storeFrames } from "../../../helpers/stored-content.js"
 import { POSIX_FILE_MODES } from "../../../helpers/posix-modes.js"
-import { canonicalTestDirectory, temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
+import { canonicalTestDirectory, temporaryDirectories, testDirectories, projectFolders } from "../../../helpers/directories.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
@@ -33,7 +34,7 @@ function volume(freeBytes: number): fs.StatsFs {
 describe("Reclaim storage", () => {
   test("refuses a project without a store", async () => {
     const projectRoot = canonicalTestDirectory(temporary("flywheel-store-reclaim-"))
-    expect((await reclaimStoreExclusively(projectRoot)).outcome).toMatchObject({ kind: "refused", reason: "no-store" })
+    expect((await reclaimStoreExclusively(projectFolders(projectRoot))).outcome).toMatchObject({ kind: "refused", reason: "no-store" })
   })
 
   test.each([
@@ -43,15 +44,15 @@ describe("Reclaim storage", () => {
     const projectRoot = canonicalTestDirectory(temporary("flywheel-store-reclaim-"))
     writeFileSync(join(projectRoot, "package.json"), JSON.stringify({ name: packageName }))
     prepareWorkspaceState(testDirectories(projectRoot)).generation.release()
-    const rowsOf = (sessionId: string) => withEventStore(projectRoot, (store) => store.read({}).filter((fact) => fact.sessionId === sessionId).map(({ type }) => type))
-    await withEventStore(projectRoot, async (store) => {
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+    const rowsOf = (sessionId: string) => withEventStore(projectStateDir(projectRoot), (store) => store.read({}).filter((fact) => fact.sessionId === sessionId).map(({ type }) => type))
+    await withEventStore(projectStateDir(projectRoot), async (store) => {
+      const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
       for (const id of ["gone", "kept"]) await manager.createChat({ id, conversationId: `${id}-conversation`, name: id })
       await finalizeTestSessionDeletion(manager, "gone")
     })
     const before = { gone: await rowsOf("gone"), kept: await rowsOf("kept") }
 
-    const { outcome } = await reclaimStoreExclusively(projectRoot)
+    const { outcome } = await reclaimStoreExclusively(projectFolders(projectRoot))
 
     expect(await rowsOf("gone")).toEqual(left ?? before.gone)
     expect(await rowsOf("kept")).toEqual(before.kept)
@@ -67,7 +68,7 @@ const UNNAMED_TEXT = "content that nothing names"
 function olderProject() {
   const projectRoot = canonicalTestDirectory(temporary("flywheel-store-reclaim-"))
   prepareWorkspaceState(testDirectories(projectRoot)).generation.release()
-  const dbPath = resolveEventStoreDbFile(projectRoot)
+  const dbPath = resolveEventStoreDbFile(projectStateDir(projectRoot))
   createSqliteEventStore(dbPath).close()
   using db = new Database(dbPath)
   db.exec("PRAGMA auto_vacuum = NONE")
@@ -129,7 +130,7 @@ describe("the rebuild", () => {
 
     const records: DebugLogRecordInput[] = []
     await Log.init({ forward: (record) => { records.push(record) } })
-    const { outcome, rebuild } = await reclaimStoreExclusively(projectRoot).finally(() => Log.closeGlobal())
+    const { outcome, rebuild } = await reclaimStoreExclusively(projectFolders(projectRoot)).finally(() => Log.closeGlobal())
 
     expect(outcome).toMatchObject({ kind: "reclaimed", rowsDeleted: 4 })
     if (outcome.kind !== "reclaimed") throw new Error("not reclaimed")
@@ -149,8 +150,8 @@ describe("the rebuild", () => {
 
   test("moves inline prompt text to the shared store before the copy, which holds both of its tables, and the collection of unnamed content leaves them", async () => {
     const { projectRoot, dbPath } = olderProject()
-    const promptsOf = () => withEventStore(projectRoot, (store) => JSON.stringify(store.read({ types: ["conversation.prompt.fixed"] })))
-    await withEventStore(projectRoot, (store) => {
+    const promptsOf = () => withEventStore(projectStateDir(projectRoot), (store) => JSON.stringify(store.read({ types: ["conversation.prompt.fixed"] })))
+    await withEventStore(projectStateDir(projectRoot), (store) => {
       for (const sessionId of ["one", "two"]) store.append(promptFixed(sessionId, [section("core"), section(sessionId)]))
       using db = new Database(dbPath)
       storeInline(db, store.read({ types: ["conversation.prompt.fixed"] }))
@@ -164,7 +165,7 @@ describe("the rebuild", () => {
     }
     const before = await promptsOf()
     expect(stored()).toMatchObject({ names: [["kept", section("new")]], content: { length: 1 } })
-    const { outcome, sharedPrompts } = await reclaimStoreExclusively(projectRoot)
+    const { outcome, sharedPrompts } = await reclaimStoreExclusively(projectFolders(projectRoot))
     expect(outcome).toMatchObject({ kind: "reclaimed", rowsDeleted: 4 })
     expect(sharedPrompts).toMatchObject({ rows: 2 })
     const shared = { texts: ["new", "core", "one", "two"].map(section), names: [["kept", section("new")], ["one", section("core")], ["one", section("one")], ["two", section("core")], ["two", section("two")]], unnamed: 0, content: [] }
@@ -172,7 +173,7 @@ describe("the rebuild", () => {
     expect(await promptsOf()).toBe(before)
 
     // The next run has nothing to move, and its copy keeps what the first one stored.
-    expect(await reclaimStoreExclusively(projectRoot)).toMatchObject({ outcome: { kind: "reclaimed" }, sharedPrompts: { rows: 0 } })
+    expect(await reclaimStoreExclusively(projectFolders(projectRoot))).toMatchObject({ outcome: { kind: "reclaimed" }, sharedPrompts: { rows: 0 } })
     expect(stored()).toEqual(shared)
     expect(await promptsOf()).toBe(before)
   })
@@ -180,7 +181,7 @@ describe("the rebuild", () => {
   test("keeps state generation 3, and each frame of a content that a fact names", async () => {
     const { projectRoot, dbPath } = olderProject()
     const named = planSessionContent("an image that a fact names ".repeat(20_000))
-    await withEventStore(projectRoot, (store) => {
+    await withEventStore(projectStateDir(projectRoot), (store) => {
       store.stageSessionContentNodes("kept", named.nodes)
       store.append({ aggregateId: "session:kept", sessionId: "kept", type: "test.named", version: 1, actor: "flywheel", timestamp: 1, payload: { part: { type: "image_reference", mediaType: "image/png", content: named.reference } } })
     })
@@ -195,19 +196,19 @@ describe("the rebuild", () => {
     }
     expect(named.nodes.length).toBeGreaterThan(1)
 
-    expect((await reclaimStoreExclusively(projectRoot)).outcome.kind).toBe("reclaimed")
+    expect((await reclaimStoreExclusively(projectFolders(projectRoot))).outcome.kind).toBe("reclaimed")
 
     expect(stored()).toEqual({ epoch: { user_version: 3 }, forms: named.nodes.map(({ sha256 }) => ({ sha256, form: "blob" })) })
-    await withEventStore(projectRoot, (store) => {
+    await withEventStore(projectStateDir(projectRoot), (store) => {
       expect(store.toolContent.resolveSessionContent("kept", named.reference)).toBe("an image that a fact names ".repeat(20_000))
     })
   })
 
   test("rebuilds a store that is in incremental mode already", async () => {
     const { projectRoot, dbPath } = olderProject()
-    await reclaimStoreExclusively(projectRoot)
+    await reclaimStoreExclusively(projectFolders(projectRoot))
     const before = keptRows(dbPath)
-    expect((await reclaimStoreExclusively(projectRoot)).outcome).toMatchObject({ kind: "reclaimed", rowsDeleted: 0 })
+    expect((await reclaimStoreExclusively(projectFolders(projectRoot))).outcome).toMatchObject({ kind: "reclaimed", rowsDeleted: 0 })
     expect(storeFiles(dbPath)).toEqual(["flywheel.sqlite"])
     expect(readStoreUsage(dbPath, 0)).toMatchObject({ incremental: true })
     expect(keptRows(dbPath)).toEqual(before)
@@ -219,7 +220,7 @@ describe("the rebuild", () => {
     const before = readFileSync(dbPath)
     using statfs = spyOn(fs, "statfsSync").mockReturnValue(volume(needed - 1))
 
-    expect((await reclaimStoreExclusively(projectRoot)).outcome).toEqual({
+    expect((await reclaimStoreExclusively(projectFolders(projectRoot))).outcome).toEqual({
       kind: "refused",
       reason: "disk-space",
       message: `Reclaim storage needs ${formatStorageBytes(needed)} free on the disk that holds ${dirname(dbPath)}, and ${formatStorageBytes(needed - 1)} is free. Free 1 B more, then run it again. Nothing was changed.`,
@@ -228,7 +229,7 @@ describe("the rebuild", () => {
     expect(readFileSync(dbPath).equals(before)).toBe(true)
 
     statfs.mockReturnValue(volume(needed))
-    expect((await reclaimStoreExclusively(projectRoot)).outcome.kind).toBe("reclaimed")
+    expect((await reclaimStoreExclusively(projectFolders(projectRoot))).outcome.kind).toBe("reclaimed")
   })
 
   test.each([
@@ -244,7 +245,7 @@ describe("the rebuild", () => {
     const before = readFileSync(dbPath)
 
     // The text names the holder that the person must close: a program without a lease, not a Flywheel session.
-    expect((await reclaimStoreExclusively(projectRoot, { busyTimeoutMs: 1 })).outcome).toEqual({ kind: "refused", reason: "busy", message: "Another program has this project's store open. Close that program, then run Reclaim storage again. Nothing was changed." })
+    expect((await reclaimStoreExclusively(projectFolders(projectRoot), { busyTimeoutMs: 1 })).outcome).toEqual({ kind: "refused", reason: "busy", message: "Another program has this project's store open. Close that program, then run Reclaim storage again. Nothing was changed." })
 
     expect(readFileSync(dbPath).equals(before)).toBe(true)
     expect(other.query("pragma journal_mode").get()).toEqual({ journal_mode: mode })
@@ -257,7 +258,7 @@ describe("the rebuild", () => {
     dropOneIndexEntry(dbPath)
     const before = { rows: keptRows(dbPath), inode: statSync(dbPath).ino }
 
-    await expect(reclaimStoreExclusively(projectRoot)).rejects.toThrow("The check of the copy failed: wrong # of entries in index damaged_idx. The old store stays.")
+    await expect(reclaimStoreExclusively(projectFolders(projectRoot))).rejects.toThrow("The check of the copy failed: wrong # of entries in index damaged_idx. The old store stays.")
 
     expect(storeFiles(dbPath)).toEqual(["flywheel.sqlite"])
     expect({ rows: keptRows(dbPath), inode: statSync(dbPath).ino }).toEqual(before)
@@ -273,7 +274,7 @@ describe("the rebuild", () => {
       return open(file, ...rest)
     })
 
-    await expect(reclaimStoreExclusively(projectRoot)).rejects.toThrow("Flushing the swap to the drive failed: EIO: i/o error, fsync. The store was rebuilt.")
+    await expect(reclaimStoreExclusively(projectFolders(projectRoot))).rejects.toThrow("Flushing the swap to the drive failed: EIO: i/o error, fsync. The store was rebuilt.")
 
     expect(storeFiles(dbPath)).toEqual(["flywheel.sqlite"])
     expect(readStoreUsage(dbPath, 0)?.incremental).toBe(true)

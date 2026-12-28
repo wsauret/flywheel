@@ -5,6 +5,7 @@ import { composeModuleHosts } from "../../../../../src/infra/definitions/modules
 import { workflowWorkState } from "../../../../../src/orchestration/modules/workflows/child-session.js"
 import type { WorkflowRunRecord } from "../../../../../src/orchestration/session/metadata/workflow-run-record.js"
 import { createMemoryStore, initialFacts, recordProposal, testHost } from "../../../workflows/vm/host-test-support.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 // Builds before 2026-12-08 aborted a completed run at a runtime stop, which
 // turned its queue back to paused. Its recorded completion keeps it final.
@@ -25,7 +26,7 @@ test("a completed workflow that an older runtime aborted afterward reads as sett
     launchedFrom: { parentSessionId: "parent", conversationId: "parent-conversation", workflowDefinitionId: "workflow", toolUseId: "launch" },
   }
   expect(await workflowWorkState({
-    workflowId: "session", run, projectRoot: "/scratch", reader, projectionReader: reader, writer: store,
+    workflowId: "session", run, ...projectFolders("/scratch"), reader, projectionReader: reader, writer: store,
     hosts: composeModuleHosts([]), modules: composeModuleServices([]), deliverNotification: async () => false,
   })).toBe("settled")
 })

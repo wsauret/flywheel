@@ -5,7 +5,8 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, type EventStoreReadSurface
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createSessionManager } from "../../../../../../src/orchestration/session/manager.js"
-import { testDirectories } from "../../../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../../../helpers/directories.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 export const cleanup: (() => void | Promise<void>)[] = []
 
@@ -21,7 +22,7 @@ export async function closeFixtures(): Promise<void> {
  *  family, which recovery never needs. */
 export function fixture() {
   const projectRoot = mkdtempSync(join(tmpdir(), "project-state-recovery-"))
-  const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   const writer = asAsyncEventWriter(store)
   const localReader: EventStoreReadSurface = {
     ...store,
@@ -38,7 +39,7 @@ export function fixture() {
       return store.readTolerant(query)
     },
   }
-  const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, projectionReader: asAsyncEventReadSurface(localReader), writer })
+  const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, projectionReader: asAsyncEventReadSurface(localReader), writer })
   const reader = asAsyncEventReadSurface(localReader)
   cleanup.push(() => { store.close(); rmSync(projectRoot, { recursive: true, force: true }) })
   return { projectRoot, store, reader, writer, manager, directories: testDirectories(projectRoot) }

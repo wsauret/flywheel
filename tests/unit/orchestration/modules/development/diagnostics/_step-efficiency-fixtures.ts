@@ -12,6 +12,7 @@ import { buildSubagentCompleted } from "../../../../../../src/orchestration/modu
 import type { SubagentRunFact } from "../../../../../../src/orchestration/modules/subagents/facts"
 import type { WorkflowQueueFact } from "../../../../../../src/workflows/view/view-facts"
 import { plainAgentTree } from "../../../../../helpers/workflow-view"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 type TestFact = ProviderRequestAuditFact | SessionRuntimeFact | SubagentRunFact | WorkflowQueueFact
 
@@ -27,7 +28,7 @@ interface UsageInput {
 
 export function withEfficiencyStore(sessionId: string, run: (store: LocalSqliteEventStore) => void): void {
   const tmp = mkdtempSync(join(tmpdir(), "step-efficiency-"))
-  const store = createSqliteEventStore(resolveEventStoreDbFile(tmp))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmp)))
   try {
     run(store)
   } finally {

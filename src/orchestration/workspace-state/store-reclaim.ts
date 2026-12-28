@@ -1,5 +1,5 @@
-import { openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js"
-import { FLYWHEEL_DIR_NAME } from "../../infra/platform/files/directory-authorities.js"
+import { openExistingStateDirectory } from "../../infra/platform/files/project-state-directory.js"
+import type { ProjectFolders } from "../../infra/platform/files/directory-authorities.js"
 import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
 import { isSqliteBusyError } from "../../infra/platform/files/sqlite-durability.js"
 import { buildRequestIndex } from "../../infra/substrate/store/sqlite-event-store-core.js"
@@ -41,13 +41,13 @@ const HELD: StoreReclaimResult = { outcome: { kind: "refused", reason: "busy", m
  *  step that fails throws a `storeStepFailure`, whose message is for the
  *  person. Synchronous and minutes long on a large store, so only a Worker
  *  calls it. */
-export async function reclaimStoreExclusively(projectRoot: string, options: { readonly busyTimeoutMs?: number } = {}): Promise<StoreReclaimResult> {
-  const flywheel = openExistingContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME])
+export async function reclaimStoreExclusively(project: ProjectFolders, options: { readonly busyTimeoutMs?: number } = {}): Promise<StoreReclaimResult> {
+  const flywheel = openExistingStateDirectory(project.stateDir)
   if (!flywheel) return NO_STORE
   const generation = storeStep("Closing the project to other processes", OLD_STORE_STAYS, () => acquireProjectStateGeneration(flywheel))
   try {
     if (generation.otherOwnersLive) return BUSY
-    const dbPath = resolveEventStoreDbFile(projectRoot)
+    const dbPath = resolveEventStoreDbFile(project.stateDir)
     let usage: StoreUsage | undefined
     try {
       // Only the sizes are read here; the run itself deletes every superseded row.
@@ -61,7 +61,7 @@ export async function reclaimStoreExclusively(projectRoot: string, options: { re
       if (isSqliteBusyError(error)) return HELD
       throw storeStepFailure("Reading the store", error, OLD_STORE_STAYS)
     }
-    const rowsDeleted = await deleteUnusedRows(projectRoot, dbPath).catch((error: unknown) => { throw storeStepFailure("Deleting unused rows", error, OLD_STORE_STAYS) })
+    const rowsDeleted = await deleteUnusedRows(project, dbPath).catch((error: unknown) => { throw storeStepFailure("Deleting unused rows", error, OLD_STORE_STAYS) })
     const sharedPrompts = await sharePromptText(dbPath, sharedPromptTextWriter(dbPath), {}).catch((error: unknown) => { throw storeStepFailure("Moving prompt text to the shared store", error, OLD_STORE_STAYS) })
     const rebuild = rebuildEventStore(flywheel, dbPath)
     storeStep("Building the request-id index", STORE_WAS_REBUILT, () => { buildRequestIndex(dbPath) })
@@ -75,8 +75,8 @@ export async function reclaimStoreExclusively(projectRoot: string, options: { re
 /** Deletes in place everything that the rebuild need not copy, and answers how
  *  many rows went. The unnamed content and the old search tables are no rows
  *  of the store's history, so they do not count. */
-async function deleteUnusedRows(projectRoot: string, dbPath: string): Promise<number> {
-  const erased = await eraseDeletedSessions(projectRoot, (sessionIds) => eraseDeletedSessionsStep(dbPath, sessionIds, EXCLUSIVE_ERASE_STEP_MS))
+async function deleteUnusedRows(project: ProjectFolders, dbPath: string): Promise<number> {
+  const erased = await eraseDeletedSessions(project, (sessionIds) => eraseDeletedSessionsStep(dbPath, sessionIds, EXCLUSIVE_ERASE_STEP_MS))
   const retired = pruneRetiredFactFamilies(dbPath)
   const superseded = pruneSupersededFacts(dbPath)
   dropOldSearchTables(dbPath)

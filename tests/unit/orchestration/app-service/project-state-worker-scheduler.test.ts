@@ -4,6 +4,7 @@ import { Log } from "../../../../src/infra/diagnostics/log.js"
 import type { ProjectStateOperation } from "../../../../src/orchestration/app-service/project-state/project-state-operation.js"
 import { createProjectStateScheduler, runProjectStatePort, serveProjectStatePort } from "../../../../src/orchestration/app-service/project-state/worker/project-state-port.js"
 import { decodeProjectStateResponse, encodeProjectStateRequest, type ProjectStateLane, type ProjectStateRequest, type ProjectStateResult } from "../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
 import { InThreadWorker } from "../../../helpers/in-thread-worker.js"
 import { enqueue, served } from "./_project-state-worker-fixture.js"
@@ -160,10 +161,10 @@ interface NextAnswer {
 async function recordedPort() {
   await using setup = new AsyncDisposableStack()
   const written: DebugLogRecord[] = []
-  const logBase = temporary("state-port-records-")
+  const stateDir = projectStateDir(temporary("state-port-records-"))
   setup.defer(() => DebugLog.close())
   setup.use(spyOn(Log, "init").mockImplementation(async () => {
-    DebugLog.openDirectory({ dir: logBase, openSink: () => ({ write: (line) => { written.push(JSON.parse(line)) }, drain() {}, close() {} }) })
+    DebugLog.openDirectory({ stateDir, openSink: () => ({ write: (line) => { written.push(JSON.parse(line)) }, drain() {}, close() {} }) })
   }))
   // A record that comes after the close of the log is lost, as in the Worker.
   setup.use(spyOn(Log, "closeGlobal").mockImplementation(() => DebugLog.close()))
@@ -172,7 +173,7 @@ async function recordedPort() {
   const channel = new MessageChannel()
   setup.defer(() => { channel.port1.close() })
   let next: NextAnswer
-  await runProjectStatePort(worker.self, { port: channel.port2, logBase, role: "read" }, async () => ({
+  await runProjectStatePort(worker.self, { port: channel.port2, stateDir, role: "read" }, async () => ({
     enqueue(_lane, _operation, _admission, onServed) {
       onServed?.(next.timing)
       return Promise.resolve({ result: next.result })

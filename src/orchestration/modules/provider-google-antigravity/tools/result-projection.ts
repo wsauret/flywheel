@@ -1,3 +1,4 @@
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js"
 import { limitOutput, savedOutputNotice } from "../../../agent-runtime/tools/results/truncation.js"
 import type { LlmToolOutputPart } from "../../../../infra/providers/llm/tool-output-part-schema.js"
@@ -16,7 +17,7 @@ export const TOOL_RESULT_WIRE_BYTES = ENGINE_RESULT_BYTES - ENGINE_RESULT_ENVELO
 /** Where a cut result's full text is saved, and who reads the notice that names it (`limitOutput`). */
 export interface ResultArtifactContext {
   readonly executionCwd: string
-  readonly projectRoot: string
+  readonly stateDir: ProjectStateDir
   readonly artifactScopeId: string
   /** The tool that produced the result, which names the saved file. */
   readonly toolName: string

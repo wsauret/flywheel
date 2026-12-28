@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test"
-import { createAccessStore } from "../../../../../src/orchestration/modules/cloud-agents/control/access-store.js"
 import { createProjectAccess } from "../../../../../src/orchestration/modules/cloud-agents/agents/project-access.js"
 import type { CloudAgentsControl } from "../../../../../src/orchestration/modules/cloud-agents/control/cloud-agents-control.js"
 import type { PrepareImage } from "../../../../../src/orchestration/modules/cloud-agents/control/ports.js"
@@ -58,7 +57,7 @@ describe("setup when an interactive client opens a project", () => {
     const next = { digest: "b".repeat(64), proposals: [need("REPORTS_TOKEN")], gaps: ["Needs browser login."] }
     const answers: ScriptAnswer[] = [{ kind: "kept", assessment: { ...next, digest, proposals: [need("WAREHOUSE_TOKEN")], gaps: [] } }, { kind: "kept", assessment: next }, { kind: "written" }]
     const requests: ScriptRequest[] = []
-    const { control, aws, packed, ports, userDataRoot } = await computer({ writeScript: async (_root, request) => {
+    const { control, aws, packed, ports, userDataRoot, root } = await computer({ writeScript: async (_root, request) => {
       requests.push(request)
       if (request.inspect) return { kind: "guidance", digest: requests.length === 2 ? next.digest : "new" }
       return answers.shift() ?? { kind: "blocked", reason: "Unexpected request." }
@@ -70,8 +69,8 @@ describe("setup when an interactive client opens a project", () => {
     const destination = { account: ACCOUNT, region: CHOICE.region }
     const launch = async () => {
       const deliver = createProjectAccess({
-        projectRoot: PROJECT, userDataRoot, destination: () => destination,
-        read: createAccessStore(userDataRoot, "installed").read,
+        projectRoot: root, userDataRoot, destination: () => destination,
+        read: (_root, place) => ports.access.read(PROJECT, place),
         environment: { REPORTS_TOKEN: "dummy-two", WAREHOUSE_TOKEN: "dummy-one" },
         cli: { run: async () => { throw new Error("Unexpected profile") } },
       })

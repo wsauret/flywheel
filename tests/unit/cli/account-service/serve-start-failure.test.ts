@@ -12,6 +12,7 @@ import { ServeLifetime } from "../../../../src/orchestration/app-service/account
 import { confirmServiceStart } from "../../../../src/orchestration/update/service-start.js"
 import { ServeStartupFailure } from "../../../../src/protocol/runtime/serve-handshake.js"
 import { countStart, IDLE_SERVE, shortAccountHomes, startRecordText, unusedLauncher, waitFor } from "./_serve-fixtures.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 // A serve run in this test process serves the lane of this process's executable.
 const lane = serveLaneFor(process.execPath)
@@ -46,7 +47,7 @@ async function failingAccount(streak = (now: number): SeededStreak => ({ since: 
   const failing = streak(Date.now())
   fs.writeFileSync(recordPath, JSON.stringify({ version: 2, failing }))
   await countStart(userDataRoot)
-  return { directories: { executionCwd: root, projectRoot: root, accountHome: home, userDataRoot }, userDataRoot, failing }
+  return { directories: { executionCwd: root, ...projectFolders(root), accountHome: home, userDataRoot }, userDataRoot, failing }
 }
 
 describe("a start whose lane keeps failing", () => {

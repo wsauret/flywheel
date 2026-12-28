@@ -53,6 +53,7 @@ export async function runHeadlessSnapshotAuth(args: readonly string[], directori
   const profile = await writeHeadlessAuthSnapshot({
     userDataRoot: directories.userDataRoot,
     projectRoot: directories.projectRoot,
+    settingsDir: directories.settingsDir,
     selector,
     output,
     resolveKey,

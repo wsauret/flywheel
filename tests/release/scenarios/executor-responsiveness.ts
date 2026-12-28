@@ -36,6 +36,7 @@ import type { MetricValues } from "../lib/metrics.js"
 import { processSample, settledSample } from "../lib/process-table.js"
 import { CHAT_MODEL, isWholeLargeResult, reviewInstructionText, probeMessage, REVIEW_MODEL, startResponsivenessProvider, taskMessage, TITLE_MODEL, type FixtureTask, type ResponsivenessProvider } from "./executor-responsiveness-provider.js"
 import type { ScenarioContext, ScenarioResult } from "./scenario-context.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 const PREFIX = "executorResponsiveness"
 /** One sampler interval, so the stall record of a block that ends with the
@@ -133,7 +134,7 @@ async function openMeasuredProject(serve: IsolatedServe, project: RegisteredProj
     if (payload.kind === "status.removed") activity.push({ sessionId: event.patch.cursor.sessionId, activity: null, at })
   })
   const executorPid = await waitFor(`the executor of ${project.projectRoot}`, () => readyExecutorPids(accountHome).find((pid) => !knownExecutors.includes(pid)), 30_000, 250)
-  const db = new Database(resolveEventStoreDbFile(project.projectRoot), { readonly: true })
+  const db = new Database(resolveEventStoreDbFile(projectStateDir(project.projectRoot)), { readonly: true })
   return {
     root: project.projectRoot,
     client,

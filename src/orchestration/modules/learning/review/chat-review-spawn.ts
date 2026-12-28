@@ -11,7 +11,7 @@ import { reviewNoticeId } from "../../../../protocol/transcript/review-notice.js
 /** Builds the one-shot learning review fork for a chat session. */
 export function createLearningReviewSpawner(input: ChatModuleHostInput): (spec: ReviewRunSpec) => Promise<SpawnedReview | undefined> {
   const { deps, state, emit, background, foregroundBashHold, mailbox, hasActiveTurn } = input
-  const { projectRoot, executionCwd, sessionId, userDataRoot, accountHome } = deps
+  const { projectRoot, stateDir, executionCwd, sessionId, userDataRoot, accountHome } = deps
   // The fork replays the parent's durable conversation under the parent's
   // provider cache slot and prompt identity, so re-reading the whole session
   // costs cache reads. It exposes no progress or model activity; a successful
@@ -32,6 +32,7 @@ export function createLearningReviewSpawner(input: ChatModuleHostInput): (spec: 
     const reviewExecution = createLearningReviewExecution({
       resolveRoles: deps.resolveRoles,
       projectRoot,
+      stateDir,
       userDataRoot,
       accountHome,
       executionCwd,
@@ -54,9 +55,10 @@ export function createLearningReviewSpawner(input: ChatModuleHostInput): (spec: 
           resolveRoles: deps.resolveRoles,
           executionCwd,
           projectRoot,
+          stateDir,
           userDataRoot,
           accountHome,
-          sessionDir: resolveSessionDir(sessionId, projectRoot),
+          sessionDir: resolveSessionDir(sessionId, stateDir),
           conversation: {
             kind: "replay",
             sessionId,

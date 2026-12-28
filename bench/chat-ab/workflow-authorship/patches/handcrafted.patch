@@ -1,7 +1,7 @@
 diff --git a/src/orchestration/agent-runtime/tools/definitions/workflow.ts b/src/orchestration/agent-runtime/tools/definitions/workflow.ts
 --- a/src/orchestration/agent-runtime/tools/definitions/workflow.ts
 +++ b/src/orchestration/agent-runtime/tools/definitions/workflow.ts
-@@ -10,11 +10,11 @@
+@@ -11,11 +11,11 @@
  
  const LAUNCH_DESCRIPTION = "Launch a workflow as a background child of this chat. It keeps running when this chat is interrupted, and its completion or Cancel delivers one hidden runtime notification. When a launch of an edited file replaces a workflow that you started, cancel the replaced workflow with process action stop, because nothing resumes it.";
  

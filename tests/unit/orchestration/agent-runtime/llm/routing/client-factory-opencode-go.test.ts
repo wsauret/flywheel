@@ -11,7 +11,7 @@ import type { AuthContext, RuntimeCredential } from "../../../../../../src/infra
 import { createModelsClient } from "../../../../../../src/infra/providers/llm/models/models.js";
 import { authDir, modelsSnapshotFile } from "../../../../../../src/infra/platform/files/paths.js";
 import { createAdmittedClient } from "../../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
-import { testDirectories } from "../../../../../helpers/directories.js";
+import { testDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { testCapabilityModules, testEligibility, testProviderSessionLifetime } from "../../../../../helpers/provider-authority.js";
 import { fakeAvailability, requestEvents } from "../_provider-chain-harness.js";
 
@@ -81,7 +81,7 @@ async function capturedRequests(model: string, credential: RuntimeCredential = {
     plan,
     createModelsClient(modelsSnapshotFile(DIRECTORIES.userDataRoot)),
     connection,
-    { notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), projectRoot: DIRECTORIES.projectRoot, providers, eligibility, allowTrainingRoutes: false, requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }), availability: { forCandidates: () => availability } },
+    { notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), ...projectFolders(DIRECTORIES.projectRoot), providers, eligibility, allowTrainingRoutes: false, requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }), availability: { forCandidates: () => availability } },
   );
   try {
     await requestEvents(client, {

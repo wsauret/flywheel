@@ -5,7 +5,7 @@ import type { ProjectDirectories, StartupDirectories } from "../../../../infra/p
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 import type { SkillFinding } from "../../../../workflows/skills/skill-health.js"
 import { withEventStore } from "../../../../infra/substrate/store/with-event-store.js"
-import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../infra/substrate/store/event-store-types.js"
 import { applySkillLifecycleTransitions } from "../maintenance/skill-prune.js"
 import { createSessionFactWriter } from "../../../session/persistence/session-fact-writer.js"
 import { reconcileGlobalSkillStores } from "../skills/global-skill-mutation.js"
@@ -13,7 +13,7 @@ import { startModulePolicy } from "../../../config/policy/module-policy.js"
 import { createRuntimeConfigOwner, type RuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
 import { restoreSkill } from "../skills/skill-store.js"
 import type { ProjectDefinitionRegistry } from "../../../../workflows/definitions/definition-registry.js"
-import { prepareWorkspaceState } from "../../../workspace-state/workspace-state.js"
+import { prepareWorkspaceState, readWorkspaceState } from "../../../workspace-state/workspace-state.js"
 import { moduleRequirementsForContribution } from "../../../module-contract/module-requirements.js"
 import { createInstalledDefinitionRegistry } from "../../../app-service/definitions/definition-catalog.js"
 
@@ -45,11 +45,12 @@ function parseArgs(args: readonly string[]): SkillsCliOptions {
   return options
 }
 
-/** Own this project's state generation for the whole command, then hand it
- *  back however the command exits. While it is held, no other start may replace
- *  the workspace store these commands read. Named fact upgrades run here for the
- *  same reason the runtime runs them at startup: a historical fact must decode
- *  under the current schema before telemetry reads it. */
+/** Own this project's state generation for the whole of a command that writes,
+ *  then hand it back however the command exits. While it is held, no other start
+ *  may replace the workspace store. Named fact upgrades run here for the same
+ *  reason the runtime runs them at startup: a historical fact must decode under
+ *  the current schema before telemetry reads it. A command that only reads takes
+ *  `readWorkspaceState` instead, which makes no project of a folder. */
 async function withProjectState<T>(directories: ProjectDirectories, use: () => Promise<T>): Promise<T> {
   const prepared = prepareWorkspaceState(directories)
   try {
@@ -120,30 +121,27 @@ export async function runSkillsList(args: readonly string[], directories: Projec
     process.exitCode = 1
     return
   }
-  await withProjectState(directories, async () => {
-    const definitions = openProject(directories)
-    const stats = await withEventStore(directories.projectRoot, (store) => collectSkillLoadStats(asAsyncEventReadSurface(store)))
-    const rows = [...definitions.skills().skills.values()].map((skill) => {
-      const usage = stats.get(skill.id)
-      return {
-        name: skill.id,
-        root: skill.source.kind === "filesystem" ? skill.source.authority : "bundled",
-        managed: skill.managed ?? null,
-        loads: usage?.loads ?? 0,
-        lastLoaded: usage ? isoDate(usage.lastLoadedAt) : null,
-      }
-    }).sort((a, b) => b.loads - a.loads || a.name.localeCompare(b.name))
-    if (options.json) {
-      console.log(JSON.stringify(rows, null, 2))
-      return
+  const stats = await readWorkspaceState(directories, (store) => collectSkillLoadStats(asAsyncEventReadSurface(store)))
+  const rows = [...openProject(directories).skills().skills.values()].map((skill) => {
+    const usage = stats.get(skill.id)
+    return {
+      name: skill.id,
+      root: skill.source.kind === "filesystem" ? skill.source.authority : "bundled",
+      managed: skill.managed ?? null,
+      loads: usage?.loads ?? 0,
+      lastLoaded: usage ? isoDate(usage.lastLoadedAt) : null,
     }
-    for (const row of rows) {
-      const managed = row.managed ? ` managed:${row.managed}` : ""
-      const last = row.lastLoaded ? ` last:${row.lastLoaded}` : ""
-      console.log(`${row.name}  [${row.root}]${managed}  loads:${row.loads}${last}`)
-    }
-    if (rows.length === 0) console.log("No skills installed.")
-  })
+  }).sort((a, b) => b.loads - a.loads || a.name.localeCompare(b.name))
+  if (options.json) {
+    console.log(JSON.stringify(rows, null, 2))
+    return
+  }
+  for (const row of rows) {
+    const managed = row.managed ? ` managed:${row.managed}` : ""
+    const last = row.lastLoaded ? ` last:${row.lastLoaded}` : ""
+    console.log(`${row.name}  [${row.root}]${managed}  loads:${row.loads}${last}`)
+  }
+  if (rows.length === 0) console.log("No skills installed.")
 }
 
 export async function runSkillsWhy(args: readonly string[], directories: ProjectDirectories): Promise<void> {
@@ -158,29 +156,27 @@ export async function runSkillsWhy(args: readonly string[], directories: Project
     process.exitCode = 1
     return
   }
-  await withProjectState(directories, async () => {
-    const evidence = await withEventStore(directories.projectRoot, async (store) => ({
-      loads: await collectSkillLoadRecords(asAsyncEventReadSurface(store), name),
-      writes: await collectSkillWriteRecords(asAsyncEventReadSurface(store), name),
-    }))
-    if (options.json) {
-      console.log(JSON.stringify({ name, ...evidence }, null, 2))
-      return
-    }
-    console.log(`Skill: ${name}`)
-    console.log(`Writes (${evidence.writes.length}):`)
-    for (const write of evidence.writes) {
-      console.log(`  ${isoDate(write.timestamp)}  ${write.action}  by ${write.origin}  session:${write.sessionId}  sha:${write.contentHash.slice(0, 12)}`)
-    }
-    console.log(`Loads (${evidence.loads.length}):`)
-    for (const load of evidence.loads) {
-      const request = load.modelRequestId ? `  request:${load.modelRequestId}` : ""
-      console.log(`  ${isoDate(load.timestamp)}  session:${load.sessionId}${request}`)
-    }
-    if (evidence.writes.length === 0 && evidence.loads.length === 0) {
-      console.log("No durable evidence for this skill in the workspace store.")
-    }
-  })
+  const evidence = await readWorkspaceState(directories, async (store) => ({
+    loads: await collectSkillLoadRecords(asAsyncEventReadSurface(store), name),
+    writes: await collectSkillWriteRecords(asAsyncEventReadSurface(store), name),
+  }))
+  if (options.json) {
+    console.log(JSON.stringify({ name, ...evidence }, null, 2))
+    return
+  }
+  console.log(`Skill: ${name}`)
+  console.log(`Writes (${evidence.writes.length}):`)
+  for (const write of evidence.writes) {
+    console.log(`  ${isoDate(write.timestamp)}  ${write.action}  by ${write.origin}  session:${write.sessionId}  sha:${write.contentHash.slice(0, 12)}`)
+  }
+  console.log(`Loads (${evidence.loads.length}):`)
+  for (const load of evidence.loads) {
+    const request = load.modelRequestId ? `  request:${load.modelRequestId}` : ""
+    console.log(`  ${isoDate(load.timestamp)}  session:${load.sessionId}${request}`)
+  }
+  if (evidence.writes.length === 0 && evidence.loads.length === 0) {
+    console.log("No durable evidence for this skill in the workspace store.")
+  }
 }
 
 export async function runSkillsRestore(args: readonly string[], directories: ProjectDirectories): Promise<void> {
@@ -199,7 +195,7 @@ export async function runSkillsRestore(args: readonly string[], directories: Pro
     const definitions = await admitSkillMutation(directories, "skills:restore")
     if (!definitions) return
     const result = await restoreSkill(
-      { projectRoot: directories.projectRoot, userDataRoot: directories.userDataRoot, registry: definitions.skills },
+      { projectRoot: directories.projectRoot, stateDir: directories.stateDir, userDataRoot: directories.userDataRoot, registry: definitions.skills },
       { kind: "user" },
       { name },
     )
@@ -237,7 +233,7 @@ export async function runSkillsCleanup(args: readonly string[], directories: Sta
   }
 
   const { runSkillCorpusCleanupForProject } = await import("../maintenance/skill-corpus-cleanup-host.js")
-  const result = await withProjectState(directories, () => withEventStore(directories.projectRoot, (store) => runSkillCorpusCleanupForProject({ directories, launcher, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), force: true })))
+  const result = await withProjectState(directories, () => withEventStore(directories.stateDir, (store) => runSkillCorpusCleanupForProject({ directories, launcher, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), force: true })))
   const report = result.kind === "completed"
     ? { outcome: result.kind, corePackages: result.corePackages, candidates: result.candidates, archived: result.archived.length }
     : result.kind === "refused" || result.kind === "campaign-deferred"
@@ -276,7 +272,8 @@ export async function runSkillsDoctor(args: readonly string[], directories: Proj
     process.exitCode = 1
     return
   }
-  await withProjectState(directories, async () => {
+  // The inspection reads the packages and no store.
+  const inspect = async () => {
     const { inspectSkillLibrary, repairMovedPaths } = await import("../../../../workflows/skills/skill-health.js")
     const definitions = openProject(directories)
     let findings = inspectSkillLibrary({ revision: definitions.skills(), directories, ...(includeUnowned ? { includeUnowned: true } : {}) })
@@ -307,7 +304,8 @@ export async function runSkillsDoctor(args: readonly string[], directories: Proj
       return
     }
     console.log(renderDoctorReport(findings, definitions.skills().skills.size))
-  })
+  }
+  await (fix ? withProjectState(directories, inspect) : inspect())
 }
 
 /** The report a reader acts on: what is broken first, what is worth a look
@@ -444,7 +442,7 @@ export async function runSkillsPrune(args: readonly string[], directories: Proje
     process.exitCode = 1
     return
   }
-  await withProjectState(directories, async () => {
+  const prune = async () => {
     // The lifecycle windows are account configuration, so this command reads
     // the same settings the startup maintenance pass runs on. A one-off command
     // owns its reader and never watches.
@@ -459,7 +457,7 @@ export async function runSkillsPrune(args: readonly string[], directories: Proje
       }
       const definitions = dryRun ? openProject(directories) : await admitSkillMutation(directories, "skills:prune", config)
       if (!definitions) return
-      const report = await withEventStore(directories.projectRoot, async (store) => {
+      const transition = async (store: LocalSqliteEventStore) => {
         const writer = dryRun ? null : createSessionFactWriter({ sessionId: "skill-pruner", writer: asAsyncEventWriter(store) })
         try {
           return await applySkillLifecycleTransitions({
@@ -474,7 +472,8 @@ export async function runSkillsPrune(args: readonly string[], directories: Proje
         } finally {
           writer?.dispose()
         }
-      })
+      }
+      const report = await (dryRun ? readWorkspaceState(directories, transition) : withEventStore(directories.stateDir, transition))
       const label = dryRun ? "would archive" : "archived"
       console.log(`Checked ${report.checked} managed skill(s).`)
       console.log(`${label} (${report.archived.length}): ${report.archived.join(", ") || "none"}`)
@@ -482,5 +481,6 @@ export async function runSkillsPrune(args: readonly string[], directories: Proje
     } finally {
       await config.dispose()
     }
-  })
+  }
+  await (dryRun ? prune() : withProjectState(directories, prune))
 }

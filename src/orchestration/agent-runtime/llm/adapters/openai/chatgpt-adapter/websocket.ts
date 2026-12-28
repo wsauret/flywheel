@@ -135,7 +135,7 @@ export async function streamChatGptAdapterWebSocket(
 		} catch (cause) {
 			if (cause instanceof ChatGptAdapterApiError) {
 				logRejectedChatGptRequest({ type: "response.create", ...continuationBody }, "websocket");
-				dumpFailedChatGptRequest(options?.projectRoot, "websocket", { type: "response.create", ...continuationBody }, cause.payload);
+				dumpFailedChatGptRequest(options?.stateDir, "websocket", { type: "response.create", ...continuationBody }, cause.payload);
 			}
 			if (finalEntry) finalEntry.continuation = undefined;
 			keepConnection = false;

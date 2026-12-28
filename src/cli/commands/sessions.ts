@@ -1,5 +1,8 @@
+import { existsSync } from "node:fs"
+import { join } from "node:path"
+import { projectStateDir } from "../../infra/platform/files/project-state-directory.js"
+import { MOVE_NOTE } from "../../infra/projects/project-place.js"
 import { UNTITLED_SESSION_TITLE } from "../../protocol/runtime/untitled-session.js"
-import { statSync } from "node:fs"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
@@ -19,7 +22,7 @@ interface ListingDependencies {
 }
 
 async function connect(options: ProjectRuntimeOptions) {
-  await Log.init({ dir: options.projectRoot, print: false })
+  await Log.init({ stateDir: options.stateDir, print: false })
   const attach = createAccountRuntimeAttach(options)
   try {
     await attach.ensure(() => {})
@@ -67,7 +70,9 @@ async function readListing(client: Pick<RuntimeClient, "query">) {
 }
 
 async function projectListing(options: ProjectRuntimeOptions, io: ListingDependencies) {
-  if (!statSync(resolveEventStoreDbFile(options.projectRoot), { throwIfNoEntry: false })) return { chats: [], errors: [] }
+  // The open answers for data that a cut move left between its places, and for chats that another Flywheel folder has.
+  const none = !existsSync(resolveEventStoreDbFile(options.stateDir)) && !existsSync(join(options.stateDir, MOVE_NOTE)) && !existsSync(resolveEventStoreDbFile(projectStateDir(options.projectRoot)))
+  if (none) return { chats: [], errors: [] }
   const runtime = await io.connect(options)
   try {
     return await readListing(runtime.client)

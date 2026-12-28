@@ -17,6 +17,7 @@ import { ROLE_MODEL_DEFAULTS } from "../../../src/orchestration/config/models/ro
 import { encodeAccountAttach } from "../../../src/protocol/runtime/account-attach.js"
 import type { AttachedRuntimeClient } from "../../../src/protocol/runtime/app-service-types.js"
 import type { ScenarioContext } from "../scenarios/scenario-context.js"
+import { accountAt } from "../../helpers/directories.js"
 
 const READY_TIMEOUT_MS = 60_000
 
@@ -85,7 +86,7 @@ export interface RegisteredProject {
 
 /** Records the project in the account registry, as a known project. */
 export async function registerProject(userDataRoot: string, projectRoot: string, label: string): Promise<RegisteredProject> {
-  const registry = createAccountProjectRegistry({ userDataRoot })
+  const registry = createAccountProjectRegistry(accountAt(userDataRoot))
   try {
     await registry.record({ projectRoot, label })
     return { projectRoot }

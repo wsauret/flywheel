@@ -1,5 +1,6 @@
 import { asAsyncEventReadSurface } from "../../../infra/substrate/store/event-store-types.js";
 import type { ExecutionEvidence } from "../../../protocol/session/execution-evidence.js";
+import type { ProjectFolders } from "../../../infra/platform/files/directory-authorities.js";
 import { resolveEventStoreDbFile } from "../../../infra/platform/files/paths.js";
 import { openReadonlyEventReader } from "../../../infra/substrate/store/sqlite-event-store.js";
 import { usageEntriesFromFacts } from "../runtime-facts/durable-usage.js";
@@ -14,8 +15,8 @@ type MetadataGap = ExecutionEvidence["metadataGaps"][number];
 /** Reads the requested session and current durable descendants without write
  * authority or runtime admission. Missing stores, unavailable root metadata,
  * and invalid request or canonical usage facts throw. No audit content is returned. */
-export async function readExecutionEvidence(projectRoot: string, rootSessionId: string): Promise<ExecutionEvidence> {
-  const reader = openReadonlyEventReader(resolveEventStoreDbFile(projectRoot));
+export async function readExecutionEvidence({ projectRoot, stateDir }: ProjectFolders, rootSessionId: string): Promise<ExecutionEvidence> {
+  const reader = openReadonlyEventReader(resolveEventStoreDbFile(stateDir));
   try {
     const catalog = await createSessionMetadataProjection(asAsyncEventReadSurface(reader)).replay();
     const metadataOf = (sessionId: string) => sessionMetadataStateOf(catalog, sessionId);

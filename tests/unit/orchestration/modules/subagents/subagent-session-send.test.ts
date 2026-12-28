@@ -28,6 +28,7 @@ import { asModelClient } from "../../agent-runtime/_model-client.js"
 import { createConversationTreeWriterController } from "../../../../../src/orchestration/chat/tree-writer.js"
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js"
 import { planEveryCapability } from "../../../../helpers/attempt-brief.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 const contexts: SupervisorTestContext[] = []
 afterEach(async () => {
@@ -172,7 +173,7 @@ describe("the registered Resume route", () => {
       if (!parentMetadata) throw new Error("Expected a parent conversation")
       const originalConversation = parentMetadata.conversationId
       if (parentKind === "advanced workflow") {
-        const tree = createConversationTreeWriterController({ sessionId: parent, conversationId: originalConversation, projectRoot: harness.projectRoot, store: harness.reader, projectionReader: harness.reader, writer: harness.writer })
+        const tree = createConversationTreeWriterController({ sessionId: parent, conversationId: originalConversation, ...projectFolders(harness.projectRoot), store: harness.reader, projectionReader: harness.reader, writer: harness.writer })
         try {
           await tree.commitSystemTurn("Original step assignment")
           tree.beginTurn()
@@ -183,7 +184,7 @@ describe("the registered Resume route", () => {
       const base = makeDeps({ agentRegistry: repoDefinitions().personas() })
       const launch = await harness.tool(parent, base).execute({
         persona: "general", rationale: TEST_RATIONALE, prompt: "Inspect the saved assignment.",
-      }, makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: originalConversation, availableTools: new Set(["read"]), toolUseId: "original-call" }))
+      }, makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: originalConversation, availableTools: new Set(["read"]), toolUseId: "original-call" }))
       const child: string = JSON.parse(launch.content).session_id
       await liveChildRun(harness.reader, child)?.child.interrupt("person")
       await harness.manager.selectAuthProfile(child, "child-profile")
@@ -246,7 +247,7 @@ describe("the registered Resume route", () => {
         },
       }) : () => {}
       const service = createSubagentContinuationService({
-        directories: { projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, userDataRoot: base.userDataRoot, accountHome: base.accountHome },
+        directories: { ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, userDataRoot: base.userDataRoot, accountHome: base.accountHome },
         sessionManager: harness.manager, sessionStore: harness.sessionStore, eventStore: harness.reader, projectionReader: harness.reader, enabled: () => true,
         executionEnvironment: () => ({ authAdmission: admission, attachProjection: childSessionProjectionAttachment(harness.sessionStore), deliverNotification: async () => false,
           openChatRunner: async () => { attached += 1; return parentHost.runner },

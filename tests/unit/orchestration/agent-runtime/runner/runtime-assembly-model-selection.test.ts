@@ -14,7 +14,7 @@ import { assembleRuntimeForTurn } from "../../../../../src/orchestration/agent-r
 import { resolveRuntimeConversation } from "../../../../../src/orchestration/agent-runtime/request/runtime-conversation.js"
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
-import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, testDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { testAuthContext } from "../../../../helpers/auth-context.js"
 import { fakeModelsClient, modelInfo } from "../../../../helpers/model-tier-fixtures.js"
 import { testCapabilityModules, testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js"
@@ -148,7 +148,7 @@ test("captures each model that a person saves next, and keeps tool calls on thei
               plans.push(model)
               // The client keeps the eligibility of its build; each request admits on the capture that it passes.
               return createAdmittedClient(plan, fakeModelsClient, connection, {
-                providers: recordingProviders, providerSessionLifetime: providerSessionLifetime ?? testProviderSessionLifetime(), projectRoot: process.cwd(),
+                providers: recordingProviders, providerSessionLifetime: providerSessionLifetime ?? testProviderSessionLifetime(), ...projectFolders(process.cwd()),
                 allowTrainingRoutes: runtimeConfig?.allowTrainingRoutes ?? false, eligibility, notify: () => {},
                 requestAdmission: async () => ({ subscriptionSpendAuthorizationFor: () => undefined }),
               })
@@ -172,7 +172,7 @@ test("captures each model that a person saves next, and keeps tool calls on thei
   expect(toolModels).toEqual(["gpt-6-luna"])
   const models = initialSurface.tools.get("models")
   if (!models) throw new Error("The assembled runtime must expose live model inspection")
-  const catalog = await models.execute({}, dispatchedToolContext({ executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: "selection-test", retrievalSessionId: "selection-test" }))
+  const catalog = await models.execute({}, dispatchedToolContext({ executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), artifactScopeId: "selection-test", retrievalSessionId: "selection-test" }))
   if (typeof catalog.content !== "string") throw new TypeError("models must return JSON text")
   expect(JSON.parse(catalog.content).models.rows.map((row: unknown[]) => row[0])).toEqual(["claude-haiku-4.5"])
 })
@@ -239,7 +239,7 @@ test("keeps an agent on its own model: an unreachable saved model or the pair an
               const plan = admitted.get(model)
               if (plan?.kind !== "admitted") throw new Error("missing selected plan")
               return createAdmittedClient(plan, fakeModelsClient, connection, {
-                providers, providerSessionLifetime: providerSessionLifetime ?? testProviderSessionLifetime(), projectRoot: process.cwd(),
+                providers, providerSessionLifetime: providerSessionLifetime ?? testProviderSessionLifetime(), ...projectFolders(process.cwd()),
                 allowTrainingRoutes: runtimeConfig?.allowTrainingRoutes ?? false, eligibility: input.eligibility, notify: () => {},
                 requestAdmission: async () => ({ subscriptionSpendAuthorizationFor: () => undefined }),
               })

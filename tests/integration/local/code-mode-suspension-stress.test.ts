@@ -14,6 +14,7 @@ import { spawnInvocationWorker } from "../../../src/orchestration/modules/code-m
 import { createCodeModeService } from "../../../src/orchestration/modules/code-mode/service.js";
 import { codeToolOver } from "../../helpers/code-mode-worker.js";
 import { dispatchedToolContext } from "../../helpers/dispatched-tool-context.js";
+import { projectFolders } from "../../helpers/directories.js";
 
 const setting = (name: string, normal: number): number => Number(process.env[name] ?? normal);
 const SCRIPTS = setting("FLYWHEEL_STRESS_SCRIPTS", 24);
@@ -95,7 +96,7 @@ it(`gives each of ${SCRIPTS} moving scripts its own replies, starts no call twic
   const code = codeToolOver(new Map([[echo.name, echo]]), service, "stress");
   const run = (source: string, session: string) => {
     const context = dispatchedToolContext({
-      executionCwd: process.cwd(), userDataRoot: "/scratch/test-account", projectRoot: process.cwd(),
+      executionCwd: process.cwd(), userDataRoot: "/scratch/test-account", ...projectFolders(process.cwd()),
       artifactScopeId: session, sessionId: session, retrievalSessionId: session, toolUseId: `outer-${session}`,
     });
     context.createNestedToolDispatchBatch = (options) => createNestedToolDispatchBatch({

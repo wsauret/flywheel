@@ -20,6 +20,7 @@ import { testDirectories } from "../../../../helpers/directories.js"
 import { registerTestChildRun } from "../../../../helpers/live-child-run.js"
 import { recoverProject } from "../../../../helpers/project-recovery.js"
 import { cleanupTmpRoot, makeDepsWithStore, makeTmpDir, publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../_session-manager-fixtures.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 afterEach(cleanupTmpRoot)
 
@@ -235,7 +236,7 @@ test("a failed capacity wait retirement does not commit the person's interrupt",
   const id = await manager.createChat({ name: "Waiting", conversationId: "waiting-conversation", initialState: "active" })
   await withConversation(project, id, async (tree) => { await prompt(tree); await cut(tree, "exit") })
   await putCapacityWait(writer, { sessionId: id, continuesAt: 500 })
-  const db = new Database(resolveEventStoreDbFile(root))
+  const db = new Database(resolveEventStoreDbFile(projectStateDir(root)))
   try {
     db.run(`CREATE TRIGGER fail_wait_retirement BEFORE DELETE ON in_flight
       WHEN OLD.kind = 'session.capacity_wait'
@@ -268,7 +269,7 @@ test("a continued step waits only for owed children of its own conversation, eve
   }
   await manager.unlinkChild("parent", "unlinked-child")
   await writer.append(prepareSessionFactAppend("parent", buildSessionChildLinkedFact("stray", new Date().toISOString())))
-  const db = new Database(resolveEventStoreDbFile(root))
+  const db = new Database(resolveEventStoreDbFile(projectStateDir(root)))
   try {
     db.run("update event set payload = '{{{not-json' where session_id = 'parent' and type = 'session.child.linked' and payload like '%stray%'")
   } finally { db.close() }

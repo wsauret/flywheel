@@ -155,7 +155,7 @@ export function createMemoryTool(deps: MemoryToolDeps, has: CapabilityCheck): Ru
       }
       // Project memory belongs to the project, never to the directory this
       // call happens to execute in.
-      const config = createMemoryStoreConfig(context.projectRoot, deps.accountHome);
+      const config = createMemoryStoreConfig(context.stateDir, deps.accountHome);
 
       // Strict providers fill optional fields with null; treat as omitted.
       // Project is the defensive default: the narrowest correct reach.

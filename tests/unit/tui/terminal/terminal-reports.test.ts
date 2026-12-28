@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import { createTerminalReports } from "../../../../src/tui/terminal/terminal-reports.js"
 import type { NeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
+import { reportedNeeds } from "../../../../src/tui/shell/terminal/terminal-attention.js"
 import type { NativeOutput } from "../../../../src/tui/terminal/terminal-writer.js"
 import { createQuestionCache } from "../../../../src/tui/hooks/state/sessions/create-question-cache.js"
 import { createRuntimeUiPatchSequencer } from "../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
@@ -10,7 +11,10 @@ import { questionCursor, type PendingQuestionView } from "../../../../src/protoc
 import { statusCursor } from "../../../../src/protocol/session/status-protocol-types.js"
 import { unreadChatsCursor, type StoppedChat } from "../../../../src/protocol/session/unread-protocol-types.js"
 import type { RuntimeSessionDetailView } from "../../../../src/protocol/session/session-detail-protocol-types.js"
+import type { AccountFeedChat } from "../../../../src/protocol/rpc/account-feed.js"
+import { feedChat, feedProject } from "../../../helpers/feed-projects.js"
 import { catalogRow } from "../../../helpers/session-catalog.js"
+import { PROJECT } from "../../../helpers/terminal-places.js"
 import { fakeLanes, LANE_BREAK } from "../../../helpers/fake-lanes.js"
 import { runtimeQuery } from "../../../helpers/runtime-dispatch.js"
 
@@ -76,7 +80,7 @@ const ROWS = new Map<string, { readonly title: string; readonly shortTitle?: str
 /** Mounts the terminal's question cache and its reports on one client, as
  *  the shell does, so a cache read and a page share the client's lane. The
  *  output accepts every write and records it as text. */
-function mount(runtime: ReturnType<typeof fakeRuntime>, options: { readonly beforeFrame?: boolean; readonly pending?: boolean; readonly desktopOnly?: boolean; readonly paging?: boolean; readonly chatTitle?: string; readonly output?: NativeOutput } = {}) {
+function mount(runtime: ReturnType<typeof fakeRuntime>, options: { readonly beforeFrame?: boolean; readonly pending?: boolean; readonly desktopOnly?: boolean; readonly inFront?: () => boolean; readonly paging?: boolean; readonly chatTitle?: string; readonly output?: NativeOutput } = {}) {
   return createRoot((dispose) => {
     const questions = createQuestionCache({ appService: runtime.client })
     const [paging, setPaging] = createSignal(options.paging ?? true)
@@ -91,16 +95,17 @@ function mount(runtime: ReturnType<typeof fakeRuntime>, options: { readonly befo
     } }
     const writes: string[] = []
     let rowReads = 0
+    const needing = (): AccountFeedChat[] => needsYou().rows.map((need) => feedChat(need.sessionId, {
+      title: "", ...ROWS.get(need.sessionId), ...(need.kind === "question" ? { question: { openedAt: need.since } } : { stopped: need.stopped }),
+    }))
     const detect = createTerminalReports({
       output: options.output ?? { write: (bytes) => { writes.push(new TextDecoder().decode(bytes)); return true }, idle: async () => {} },
       renderer,
-      client: runtime.client,
-      paging,
       desktopOnly,
-      listed: (id) => id === "chat" || ROWS.has(id),
-      needsYou,
+      needsYou: (accepts) => reportedNeeds([feedProject("project", needing())], accepts),
       tabs,
-      row: (sessionId) => { rowReads += 1; return sessionId === "chat" ? { title: options.chatTitle ?? "Plan the release" } : ROWS.get(sessionId) },
+      feed: { observe: () => () => {}, pagedProject: () => undefined },
+      live: () => [{ id: PROJECT, client: runtime.client, name: "project", inFront: options.inFront ?? (() => true), paging, listed: (id) => id === "chat" || ROWS.has(id), row: (sessionId) => { rowReads += 1; return sessionId === "chat" ? { title: options.chatTitle ?? "Plan the release" } : ROWS.get(sessionId) } }],
     })
     if (!options.beforeFrame) detect()
     if (!options.pending) reply("\x1b]7501;?\x1b\\")
@@ -182,6 +187,22 @@ describe("terminal desktop pages", () => {
       runtime.ask("workflow-agent", "ask-3")
       await settle()
       expect(page.calls()).toEqual([AGENT_PAGE, AGENT_PAGE, AGENT_PAGE])
+    } finally { page.dispose() }
+  })
+
+  test("a question and a stop in a project behind page as in front, after the project's name", async () => {
+    const runtime = fakeRuntime(new Map())
+    let inFront = false
+    const page = mount(runtime, { desktopOnly: true, inFront: () => inFront })
+    try {
+      const stop: StoppedChat = { sessionId: "chat", ending: { kind: "completed" }, stoppedAt: 1, stopKey: "answer-1" }
+      runtime.stop([stop], [stop])
+      runtime.ask("chat", "ask-1")
+      await settle()
+      inFront = true
+      runtime.ask("chat", "ask-2")
+      await settle()
+      expect(page.calls()).toEqual(["Flywheel: project: Plan the release finished", "Flywheel has a question: project: Plan the release", CHAT_PAGE])
     } finally { page.dispose() }
   })
 
@@ -279,7 +300,7 @@ describe("the desktop page sequence", () => {
 
 describe("the program status", () => {
   const asks = (sessionId: string) => ({ kind: "question", sessionId, since: 0 }) as const
-  const stopped = (sessionId: string, ending: StoppedChat["ending"]) => ({ kind: "stopped", sessionId, since: 0, stopped: { sessionId, ending, stoppedAt: 0, stopKey: sessionId } }) as const
+  const stopped = (sessionId: string, ending: StoppedChat["ending"], since = 0) => ({ kind: "stopped", sessionId, since, stopped: { sessionId, ending, stoppedAt: since, stopKey: sessionId } }) as const
   const needing = (...rows: NeedsYou["rows"]): NeedsYou => ({ rows, unread: new Set(), count: rows.length })
   const report = (pairs: string) => `\x1b]7501;${pairs}\x1b\\`
 
@@ -301,7 +322,7 @@ describe("the program status", () => {
       page.setNeedsYou(needing(asks("chat"), done))
       expect(page.statuses().at(-1)).toBe(report("state=blocked:kind=question:app=flywheel:msg=MiBzZXNzaW9ucyBuZWVkIHlvdQ=="))
       runtime.answer("chat")
-      const failure = stopped("plan", { kind: "failed", failure: "api_error" })
+      const failure = stopped("plan", { kind: "failed", failure: "api_error" }, 1)
       runtime.stop([failure.stopped, done.stopped], [failure.stopped])
       page.setNeedsYou(needing(failure, done))
       expect(page.statuses().at(-1)).toContain("state=error:")
@@ -413,7 +434,7 @@ describe("the program status", () => {
     } finally { page.dispose() }
   })
 
-  test("names a chat on one line, and a chat with no row as a chat", () => {
+  test("names a chat on one line, and a chat with no title as a chat", () => {
     const page = mount(fakeRuntime(new Map()), { paging: false })
     try {
       page.setNeedsYou(needing(stopped("ctrl", { kind: "completed" })))

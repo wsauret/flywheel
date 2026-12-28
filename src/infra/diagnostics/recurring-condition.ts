@@ -2,9 +2,8 @@ import { randomUUID } from "node:crypto"
 import { DebugLog, formatDebugLogLine } from "./debug-log.js"
 import { launchStamp } from "./log-file.js"
 import type { Log } from "./log.js"
-import { openContainedDirectory } from "../platform/files/descriptor-directory.js"
 import type { ContainedDirectory } from "../platform/files/descriptor-directory/descriptor-directory-contract.js"
-import { directoryComponents } from "../platform/files/write-file-under.js"
+import { openStateDirectory, type ProjectStateDir } from "../platform/files/project-state-directory.js"
 import { LOG_DIR } from "../platform/files/paths.js"
 import { PRIVATE_FILE_MODE } from "../platform/files/private-path.js"
 
@@ -21,7 +20,7 @@ export interface RecurringConditionReport {
 }
 
 interface RecurringConditionInput {
-  readonly projectRoot: string
+  readonly stateDir: ProjectStateDir
   /** The condition's name in its file names: lowercase words and dashes. */
   readonly condition: string
   readonly message: string
@@ -66,7 +65,7 @@ export function recordRecurringCondition(input: RecurringConditionInput): void {
   const active = `recurring-${condition}.jsonl`
   let directory: ContainedDirectory | undefined
   try {
-    directory = openContainedDirectory(input.projectRoot, directoryComponents(LOG_DIR))
+    directory = openStateDirectory(input.stateDir, LOG_DIR)
     const stored = parseStoredSummary(directory.readFile(active, MAX_RECORD_BYTES))
     if (report === undefined) {
       if (stored === undefined) return

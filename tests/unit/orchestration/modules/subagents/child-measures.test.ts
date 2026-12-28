@@ -7,6 +7,7 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { createChildMeasureReader } from "../../../../../src/orchestration/modules/subagents/history/child-measures.js"
 import { buildSubagentCompleted } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 type FoldToSave = Parameters<FoldCacheSlot["save"]>[0]
 
@@ -17,7 +18,7 @@ const childSessionId = "child"
 
 beforeEach(() => {
   const directory = temporaryDirectory("child-measures-")
-  store = createSqliteEventStore(resolveEventStoreDbFile(directory))
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(directory)))
   cache = openProjectionFoldCache(join(directory, "folds.sqlite"), "build-a", { afterFacts: 1, quietMs: 0 })
 })
 afterEach(async () => {

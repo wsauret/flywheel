@@ -16,6 +16,7 @@ import { processHolders, type HolderState, type ProcessHolder } from "../../../.
 import { confirmServiceStart, failServiceStart } from "../../../../src/orchestration/update/service-start.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../src/protocol/runtime-liveness.js"
 import { countStart, IDLE_SERVE, shortAccountHomes, startRecordText, statusRecords, unusedLauncher } from "./_serve-fixtures.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 // A serve run in this test process serves the lane of this process's executable.
 const lane = serveLaneFor(process.execPath)
@@ -91,7 +92,7 @@ describe("the account service address", () => {
     await countStart(userDataRoot)
     let exitCode: number | undefined
     try {
-      exitCode = await runServe([], { executionCwd: home, projectRoot: home, accountHome: home, userDataRoot }, unusedLauncher(), manager, false, { ...IDLE_SERVE, ownerAnswerMs: 20 })
+      exitCode = await runServe([], { executionCwd: home, ...projectFolders(home), accountHome: home, userDataRoot }, unusedLauncher(), manager, false, { ...IDLE_SERVE, ownerAnswerMs: 20 })
       // The owner still holds its address.
       expect(await probeRendezvous(socketPath)).toEqual({ kind: "listening" })
     } finally {
@@ -112,7 +113,7 @@ describe("the account service address", () => {
     await countStart(userDataRoot)
     let exitCode: number | undefined
     try {
-      exitCode = await runServe([], { executionCwd: home, projectRoot: home, accountHome: home, userDataRoot }, unusedLauncher(), manager, false, IDLE_SERVE)
+      exitCode = await runServe([], { executionCwd: home, ...projectFolders(home), accountHome: home, userDataRoot }, unusedLauncher(), manager, false, IDLE_SERVE)
     } finally {
       manager.releaseAll()
       write.mockRestore()
@@ -150,7 +151,7 @@ describe("the account service address", () => {
     const manager = createPersistentProcessManager()
     let exitCode: number | undefined
     try {
-      exitCode = await runServe([], { executionCwd: home, projectRoot: home, accountHome: home, userDataRoot }, unusedLauncher(), manager, false, IDLE_SERVE)
+      exitCode = await runServe([], { executionCwd: home, ...projectFolders(home), accountHome: home, userDataRoot }, unusedLauncher(), manager, false, IDLE_SERVE)
     } finally {
       manager.releaseAll()
       write.mockRestore()

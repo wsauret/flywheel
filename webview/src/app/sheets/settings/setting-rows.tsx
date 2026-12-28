@@ -4,6 +4,7 @@ import { createMemo, createSignal, Show, untrack, type Accessor, type JSX } from
 import { accountStateReading } from "../../../../../src/protocol/client/auth/auth-status-state.js"
 import { formatModuleNumberList, parseModuleNumberList } from "../../../../../src/protocol/client/modules/module-number-list.js"
 import { formatAutoDeleteSessionDays, parseAutoDeleteSessionDays, settingScopeMark } from "../../../../../src/protocol/client/format.js"
+import { PROJECT_DATA_COPY } from "../../../../../src/protocol/client/projects/project-data-copy.js"
 import { gitAiAttributionReading } from "../../../../../src/protocol/client/copy/git-ai-attribution-copy.js"
 import { moduleUnavailableReason, workflowModeUnavailableReason } from "../../../../../src/protocol/client/capabilities.js"
 import { autoInstallCopy, persistentProcessesCopy } from "../../../../../src/protocol/client/runtime/copy/runtime-policy-copy.js"
@@ -12,7 +13,7 @@ import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime
 import type { ModuleProtocolRow, RuntimeModulesView } from "../../../../../src/protocol/runtime/module-protocol-types.js"
 import type { ModuleSettingsRow } from "../../../../../src/protocol/protocol-module.js"
 import { RESET_POLICIES_PENDING, prepareSettingsReset, resetSettingsDetail } from "../../../../../src/protocol/settings/settings-reset.js"
-import { COMPATIBLE_RENDERING_MODES, renderSettingEntries, searchSettings, settingCatalogRow, settingSections, settingShortcuts, SETTINGS_INDEX, type InPlaceSettingRowId, type SettingCatalogEntry, type SettingRenderers, type SettingRowId, type SettingScope, type SettingTopic } from "../../../../../src/protocol/settings/setting-catalog.js"
+import { COMPATIBLE_RENDERING_MODES, renderSettingEntries, searchSettings, SESSION_LIST_PREVIEWS, SESSION_LIST_SIDES, settingCatalogRow, settingSections, settingShortcuts, SETTINGS_INDEX, type InPlaceSettingRowId, type SettingCatalogEntry, type SettingRenderers, type SettingRowId, type SettingScope, type SettingTopic } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { WRITE_SYNTAX_THEME_OPTIONS } from "../../../../../src/protocol/settings/write-syntax-theme.js"
 import { namedTheme } from "../../../../../src/protocol/settings/themes.js"
 import { moduleRows, PROTOCOL_MODULE_DOMAINS, settingQuickAccess } from "../../../../../src/protocol/modules.js"
@@ -215,7 +216,7 @@ function settingConfigId(row: ReturnType<typeof settingCatalogRow>): string | un
   return "setting" in row ? row.setting : undefined
 }
 
-type BrowserEntry = SettingCatalogEntry<ModuleSettingsRow | WebMenuRows["settings"]>
+type BrowserEntry = SettingCatalogEntry<"browser", ModuleSettingsRow | WebMenuRows["settings"]>
 
 /** Join each declaration to the value that this publication supplies. The
  *  keyed item keeps its last value during disposal, when a field commits. */
@@ -363,6 +364,17 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
       value: current().compatibleRendering,
       options: COMPATIBLE_RENDERING_MODES.map(mode => choice(mode, mode.charAt(0).toUpperCase() + mode.slice(1), { kind: "set-compatible-rendering", mode })),
     }) },
+    "session-list-preview": { kind: "choice", read: () => ({
+      ...shownFor("session-list-preview", "session-list-preview"),
+      value: String(current().sessionListPreview),
+      options: SESSION_LIST_PREVIEWS.map(count => choice(String(count), String(count), { kind: "set-session-list-preview", count })),
+    }) },
+    "session-list-side": { kind: "choice", read: () => ({
+      ...shownFor("session-list-side", "session-list-side"),
+      value: current().sessionListSide,
+      options: SESSION_LIST_SIDES.map(side => choice(side, side.charAt(0).toUpperCase() + side.slice(1), { kind: "set-session-list-side", side })),
+    }) },
+    "reduce-motion": { kind: "switch", read: () => ({ ...shownFor("reduce-motion", "reduce-motion"), on: current().reduceMotion, disabled: false, set: (on) => { void state.apply({ kind: "set-reduce-motion", on }) } }) },
     "diff-colors": { kind: "choice", read: () => ({ ...shownFor("diff-colors", "diff-colors"), value: current().diffColors, options: [choice("theme", "Theme", { kind: "set-diff-colors", mode: "theme" }), choice("standard", "Standard", { kind: "set-diff-colors", mode: "standard" })] }) },
     "auto-install": { kind: "switch", read: () => {
       const autoInstall = client.state().update?.autoInstall
@@ -383,6 +395,18 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
       validate: (draft) => { const parsed = parseAutoDeleteSessionDays(draft); return "problem" in parsed ? parsed.problem : undefined },
       commit: (draft) => { const parsed = parseAutoDeleteSessionDays(draft); if ("value" in parsed) return state.apply({ kind: "set-auto-delete-session-days", days: parsed.value }) },
     }) },
+    "project-data": { kind: "choice", read: () => {
+      const option = (place: PanelSettings["projectData"]) => choice(place, PROJECT_DATA_COPY.places[place], { kind: "set-project-data", place })
+      const move = option("flywheel-folder")
+      const { title, detail, action } = PROJECT_DATA_COPY.confirmation
+      return {
+        ...shownFor("project-data", "project-data"),
+        value: current().projectData,
+        options: [option("project-folder"), { ...move, select: () => {
+          void client.confirm({ title, detail, confirmLabel: action, destructive: true, cancelByDefault: true }).then((confirmed) => { if (confirmed) move.select() })
+        } }],
+      }
+    } },
     "capability-preset": { kind: "choice", read: () => ({
       ...shownFor("capability-preset", "preset"),
       value: current().capabilityPreset,
@@ -412,7 +436,7 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
   } satisfies { readonly [K in InPlaceSettingRowId]: InPlaceRowModel }
   const inPlace = (id: InPlaceSettingRowId) => () => [<InPlaceSettingView row={models[id]} />]
 
-  const renderers: SettingRenderers<JSX.Element> = {
+  const renderers: SettingRenderers<JSX.Element, "browser"> = {
     "auth-profile": inPlace("auth-profile"),
     "project-profile": inPlace("project-profile"),
     "show-build": inPlace("show-build"),
@@ -429,11 +453,15 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     header: entry => [<SheetRow label={entry.label} mark={mark(entry.scope)} detail={current().problems.find(problem => problem.settingId === entry.setting)?.message ?? entry.description} value={headerChoiceSummary({ choice: current().header, enabled: current().moduleIds })} onClick={() => client.openSurface("header")} />],
     font: entry => [<SheetRow label={entry.label} detail={entry.description} onClick={() => openFont(client)} />],
     "compatible-rendering": inPlace("compatible-rendering"),
+    "session-list-preview": inPlace("session-list-preview"),
+    "session-list-side": inPlace("session-list-side"),
+    "reduce-motion": inPlace("reduce-motion"),
     "diff-colors": inPlace("diff-colors"),
     "auto-install": inPlace("auto-install"),
     "proactive-compaction-threshold": inPlace("proactive-compaction-threshold"),
     "idle-compaction": inPlace("idle-compaction"),
     "auto-delete-session-days": inPlace("auto-delete-session-days"),
+    "project-data": inPlace("project-data"),
     "capability-preset": inPlace("capability-preset"),
     "workflow-mode": inPlace("workflow-mode"),
     "allow-persistent-processes": inPlace("allow-persistent-processes"),

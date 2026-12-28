@@ -8,7 +8,7 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js"
 import type { RoleAssignments, Session } from "../../../../../src/orchestration/session/metadata/schemas.js"
 import type { RuntimeAuthProfileWriteScope } from "../../../../../src/protocol/auth/auth-profile-selection-protocol-types.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { createAuthPublicationBaseline, createAuthStatusPublisher } from "../../../../../src/orchestration/app-service/auth/publication/auth-publication.js"
 import { createAuthStatusProjection } from "../../../../../src/orchestration/app-service/auth/auth-status-projection.js"
 import { resolveAuthProfileScope } from "../../../../../src/orchestration/auth/auth-profile-scope.js"
@@ -20,6 +20,7 @@ import { workflowRunReader, workflowRunWriter } from "../../../../../src/orchest
 import { createWorkflowAuthOwner } from "../../../../../src/orchestration/auth/session-auth-profile.js"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { authMutationDoubles } from "../../../../helpers/auth-mutation-doubles.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporaryDirectory = temporaryDirectories()
 
@@ -72,8 +73,8 @@ describe("runtime auth profile selection service", () => {
   // its view becomes its workflow's, which every agent of the run reads.
   test.each(["chat", "workflow-agent"] as const)("a %s-created profile reaches origin and observed scopes without selecting it elsewhere", async (kind) => {
     const { manager: profiles, projectRoot, userDataRoot } = await profileManager()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
-    const sessions = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
+    const sessions = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
     const workflowId = kind === "workflow-agent" ? await publishTestWorkflow(sessions, { authProfileId: "default" }) : null
     const origin = workflowId === null ? await sessions.createChat({ name: "Origin" }) : await startTestWorkflowMember(sessions, store, workflowId)
     const other = await sessions.createChat({ name: "Other" })
@@ -299,8 +300,8 @@ describe("runtime auth profile selection service", () => {
     const firstRoles: RoleAssignments = { chat: { model: "gpt-5.5", effort: "high" } }
     const secondRoles: RoleAssignments = { chat: { model: "gpt-5-mini", effort: "low" } }
     const rolesByProfile = new Map([[firstProfile, firstRoles], [secondProfile, secondRoles]])
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
-    const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
+    const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
     const sessionId = await manager.createChat({ name: "Profile cascade" })
     const service = createRuntimeAuthProfileSelectionService({
       selectWorkflowProfile: noWorkflow,
@@ -318,9 +319,9 @@ describe("runtime auth profile selection service", () => {
     await service.select({ type: "auth.profile.select", scope: { kind: "defaults" }, id: secondProfile })
     store.close()
 
-    const restartedStore = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const restartedStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     try {
-      const restarted = await createSessionManager({ projectRoot, executionCwd: projectRoot, store: restartedStore }).read(sessionId)
+      const restarted = await createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store: restartedStore }).read(sessionId)
       expect(restarted?.authProfileId).toBe(firstProfile)
       expect(restarted?.roleAssignments).toEqual({ defaults: {}, overrides: {} })
       const decisions = restartedStore.read({ aggregateId: `session:${sessionId}` }).filter((event) =>

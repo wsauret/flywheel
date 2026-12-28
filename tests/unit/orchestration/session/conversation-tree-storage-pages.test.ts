@@ -10,6 +10,7 @@ import type { ConversationEntry } from "../../../../src/orchestration/session/co
 import type { ConversationTreeProjectionState } from "../../../../src/orchestration/session/conversation/conversation-projection"
 import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage"
 import { laterProcessWithDamagedPages } from "../../../helpers/damaged-fold-pages"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 let baseDir: string
 let store: LocalSqliteEventStore
@@ -28,7 +29,7 @@ function message(id: string, parentId: string | null, body: Extract<Conversation
 beforeEach(() => {
   baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-session-tree-pages-"))
   nowCounter = 0
-  store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
 })
 
 afterEach(() => {
@@ -55,7 +56,7 @@ describe("guarded append over damaged saved pages", () => {
       ])).kind).toBe("committed")
       seeding.dispose()
       // The saved block of the call is damaged, and the write gate reads the call.
-      const later = await laterProcessWithDamagedPages({ dbFile: resolveEventStoreDbFile(baseDir), cachePath: path.join(baseDir, `${conversationId}.sqlite`), conversationId, marker: "CALL-MARK" })
+      const later = await laterProcessWithDamagedPages({ dbFile: resolveEventStoreDbFile(projectStateDir(baseDir)), cachePath: path.join(baseDir, `${conversationId}.sqlite`), conversationId, marker: "CALL-MARK" })
       const storage = await ConversationTreeStorage.open({ conversationId, sessionId, now: nextTimestamp, store: later.reader, writer: later.writer })
       try {
         const outcome = await append(storage)

@@ -1,3 +1,4 @@
+import type { ProjectStateDir } from "../../infra/platform/files/project-state-directory.js"
 import type { TurnBudget } from "../../infra/definitions/turn-budget.js"
 import type { WorkflowDefinition } from "../../workflows/schema/workflow-schema.js"
 import type { SessionManager } from "../session/manager.js"
@@ -22,6 +23,7 @@ export interface WorkflowStartOptions {
   explicitResume?: { readonly turnBudget?: TurnBudget }
   description: string
   projectRoot: string
+  stateDir: ProjectStateDir
   executionCwd: string
   manager: SessionManager
   workflowDeps: AdmittedWorkflowDeps

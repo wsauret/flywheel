@@ -1,6 +1,7 @@
 import type { Schema } from "effect"
 import type { ClientPlaces } from "../../projections/client-places.js"
 import type { ProjectStorage } from "./project-storage.js"
+import type { ProjectId, RecordedProject } from "../../../../infra/projects/project-records.js"
 import type { LauncherContext } from "../../../../infra/process-supervisor.js"
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
 import { awaitWithAbortSignal } from "../../../../infra/timing/abort.js"
@@ -15,7 +16,7 @@ import { composeServiceInstances, type ComposedModuleServices, type ModuleProces
 import type { RuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
 import { ProjectExecutionStopping } from "../../executor/project-execution-channel.js"
 import type { RuntimeFaultReporter } from "../../executor/runtime-fault-reporting.js"
-import type { AccountProjectClone } from "../account-project-clone.js"
+import type { AccountProjectClone } from "../project-management/account-project-clone.js"
 import type { AccountProjectRegistry } from "../account-project-registry.js"
 import { powerReserved, type AccountService } from "../account-service.js"
 import type { SettledControlUiAssetState } from "../web-serving/control-ui-assets.js"
@@ -40,6 +41,8 @@ export type AccountProjectModuleServices = Pick<ModuleProcessServices,
     /** The project's store usage and its Reclaim storage command (ARCH-RUNTIME-083). */
     readonly storage: ProjectStorage
     readonly projectRegistry: Omit<AccountProjectRegistry, "dispose">
+    /** The project's record as this open found it. */
+    readonly project: RecordedProject
     /** The account's one web client resolution. Absent in a composition no
      *  account serves, which serves no client. */
     readonly webClient?: () => Promise<SettledControlUiAssetState>
@@ -56,12 +59,12 @@ export interface AccountModuleService {
   /** An enabled module may report a runtime fault, without delaying fault publication. */
   readonly reportFault?: RuntimeFaultReporter
   /** Settles this module's dormant project resources before a live owner starts. */
-  prepareProject?(projectRoot: string): Promise<void>
+  prepareProject?(id: ProjectId): Promise<void>
   /** The module's Keep awake for phone references, one per project a phone
    *  woke. `held` answers whether the project's serving marker must keep it
    *  across a stop. `hold` takes it again when the service opens a project
    *  whose marker names it. */
-  readonly phoneKeepAwake?: { held(projectRoot: string): boolean; hold(projectRoot: string): Promise<void> }
+  readonly phoneKeepAwake?: { held(id: ProjectId): boolean; hold(id: ProjectId): Promise<void> }
   /** Serves one request that a client sends this module on an account
    *  attach, which opens no project: sends each answer through `answer` and
    *  settles when the request ends. `withdrawn` aborts when the client

@@ -7,7 +7,7 @@ import type { LauncherScope } from "../../../../../../src/infra/process-supervis
 import type { ModuleProcessServices } from "../../../../../../src/orchestration/app-service/executor/execution/module-service-host.js"
 import { createRuntimeConfigOwner } from "../../../../../../src/orchestration/config/runtime-config-owner.js"
 import { createMcpService, type McpService } from "../../../../../../src/orchestration/modules/mcp/service.js"
-import { temporaryDirectories, testDirectories } from "../../../../../helpers/directories.js"
+import { temporaryDirectories, testDirectories, projectFolders } from "../../../../../helpers/directories.js"
 import { refusingLauncher } from "../../../../../helpers/launcher-fake.js"
 import { moduleProcessServices } from "../../../../../helpers/module-kernel.js"
 
@@ -87,7 +87,7 @@ async function connectorService(toml: string, logins: (seen: Journal) => readonl
     return () => {}
   }
   const service = createMcpService({
-    ...moduleProcessServices({ config: owner, directories: { ...testDirectories(process.cwd()), projectRoot: "/scratch/project" }, onSelectionChanged, launcher }),
+    ...moduleProcessServices({ config: owner, directories: { ...testDirectories(process.cwd()), ...projectFolders("/scratch/project") }, onSelectionChanged, launcher }),
     modules: composeModuleServices([["provider-claude-agent-sdk", { logins: async () => provider.on ? provider.logins : [], dispose: async () => {} }]]),
   })
   services.push(service)

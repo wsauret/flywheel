@@ -44,7 +44,7 @@ async function main(requestPath: string, resultPath: string, cancelPath: string,
     ] = await Promise.all([
       import("./runtime.js"),
       import("../../src/orchestration/app-service/definitions/definition-catalog.js"),
-      import("../../src/infra/platform/files/directory-authorities.js"),
+      import("../../src/infra/projects/startup-selection.js"),
       import("../../src/orchestration/modules/development/benchmark/persona/admission.js"),
       import("../../src/orchestration/modules/development/benchmark/persona/persona-run.js"),
       import("../../src/orchestration/modules/development/benchmark/campaign/content-identity.js"),

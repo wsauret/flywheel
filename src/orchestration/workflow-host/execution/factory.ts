@@ -1,3 +1,4 @@
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import { createEmit, type EventBus, type EmitFn } from "../../../infra/substrate/events/event-bus.js"
 import { personaRoleIds } from "../../../workflows/definitions/definition-registry.js"
 import type { ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js"
@@ -53,6 +54,7 @@ interface CreateWorkflowHostInput {
   explicitResume?: { readonly turnBudget?: TurnBudget }
   /** Canonical directory that owns this project's durable state. */
   projectRoot: string
+  stateDir: ProjectStateDir
   /** Directory where this workflow's workers and their tools execute. */
   executionCwd: string
   eventStore: AsyncEventStateReadSurface
@@ -91,7 +93,7 @@ interface CreateWorkflowHostResult {
 
 /** Build the sole production workflow authority: an Effect-owned VM host with a persistence-free attempt runner. */
 export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkflowHostResult {
-  const { deps, eventBus, sessionId, projectRoot, executionCwd } = input
+  const { deps, eventBus, sessionId, projectRoot, stateDir, executionCwd } = input
   const revision = deps.definitionRevision
   const { workflow } = input
   const skills = revision.skills
@@ -125,12 +127,13 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
     conversationId: childRunId,
     sessionId,
     projectRoot,
+    stateDir,
     store: input.eventStore,
     projectionReader: input.projectionReader,
     writer: input.eventWriter,
   })
   const subagentSessions = installedChildSessionHistory().createAuthority({
-    manager: input.manager, reader: input.eventStore, projectionReader: input.projectionReader, writer: input.eventWriter, projectRoot,
+    manager: input.manager, reader: input.eventStore, projectionReader: input.projectionReader, writer: input.eventWriter, projectRoot, stateDir,
     attachProjection: input.attachChildProjection,
   })
   const sessionMessaging = deps.childSessions ? createSessionMessaging({ manager: input.manager, projectionReader: input.projectionReader, eventWriter: input.eventWriter }, deps.childSessions) : undefined
@@ -188,6 +191,7 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
       emit,
       sessionId,
       projectRoot,
+      stateDir,
       userDataRoot: deps.userDataRoot,
       accountHome: deps.accountHome,
       executionCwd,
@@ -221,7 +225,7 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
     context: infra.contextStore,
     worker: (...args) => getWorkerCallback().worker(...args),
     recordInvocation: async () => { await infra.budgetStore.recordInvocation() },
-    buildArtifactContext: (writers, signal) => buildArtifactContext(writers, { executionCwd, projectRoot, reader: input.projectionReader, workflowId: sessionId }, signal),
+    buildArtifactContext: (writers, signal) => buildArtifactContext(writers, { executionCwd, stateDir, reader: input.projectionReader, workflowId: sessionId }, signal),
     // A tool that the live selection serves is refused by the persona that the agent runs as.
     unavailableToolReason: (term) => disabledToolReason(term, moduleSelection) ?? `${term} is not one of the tools of its persona`,
     earlierCheckpoint: (conversationId, capabilities) => memberConversationCheckpoint(input.projectionReader, sessionId, conversationId, capabilities),

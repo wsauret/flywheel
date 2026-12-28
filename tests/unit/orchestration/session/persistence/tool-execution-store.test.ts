@@ -16,6 +16,7 @@ import { createSessionToolExecutionStore, repairInterruptedToolExecutions } from
 import { createToolExecutionProjection } from "../../../../../src/orchestration/session/runtime-facts/tool-execution-projection"
 import { attachProjectionFoldCache, openProjectionFoldCache } from "../../../../../src/infra/substrate/projection/projection-fold-cache"
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const TMP_ROOT = path.join(
   os.tmpdir(),
@@ -41,7 +42,7 @@ afterEach(() => {
 describe("tool execution store", () => {
   it("emits a tool's start once when a replay folds its fact while the store applies it", async () => {
     const sessionId = "tool-trace-replay-race"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
     const bus = new EventBus()
     const events: FlywheelEvent[] = []
@@ -86,7 +87,7 @@ describe("tool execution store", () => {
 
   it("emits a complete trace span for a terminal validation failure", async () => {
     const sessionId = "tool-trace-validation"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
     const bus = new EventBus()
     const emit = createEmit(bus)
@@ -133,7 +134,7 @@ describe("tool execution store", () => {
 
   it("does not let out-of-order irrelevant facts keep completed subagents active", async () => {
     const sessionId = "subagent-active-out-of-order"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
     const activeChanges: string[][] = []
 
@@ -164,7 +165,7 @@ describe("tool execution store", () => {
 
   it("repairs crash-orphaned in-flight tool calls at runner start with input identity", async () => {
     const sessionId = "subagent-orphan-repair"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
 
     await writer.record(toolCalledFact("sub-done", "subagent", { description: "done", prompt: "p" }))
@@ -218,7 +219,7 @@ describe("tool execution store", () => {
 
   it("establishes history silently and publishes each awaited live transition once", async () => {
     const sessionId = "subagent-history-baseline"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
     await writer.record(toolCalledFact("historical", "subagent", {}))
     const activeChanges: string[][] = []
@@ -264,7 +265,7 @@ describe("tool execution store", () => {
 
   it("updates active subagents without scanning the tools index per fact", async () => {
     const sessionId = "subagent-active-scale"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
     const activeChanges: ReadonlySet<string>[] = []
     const toolStore = createSessionToolExecutionStore({
@@ -305,7 +306,7 @@ describe("tool execution store", () => {
 
   it("reopens and repairs only unfinished calls without reading settled history or repeating a trace", async () => {
     const sessionId = "repair-reopened"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
     let pageReads = 0
     const saved = Promise.withResolvers<void>()
@@ -374,7 +375,7 @@ describe("tool execution store", () => {
 
   it("folds and traces a new call over damaged saved pages from its committed facts", async () => {
     const sessionId = "damaged-pages"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
     const cachePath = path.join(tmpDir, "folds.sqlite")
     const saved = Promise.withResolvers<void>()
@@ -451,7 +452,7 @@ describe("tool execution store", () => {
 
   it("rejects terminal parent identity that conflicts with the input", async () => {
     const sessionId = "tool-parent-conflict"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
     const toolStore = createSessionToolExecutionStore({ sessionId, projectionReader: asAsyncEventReadSurface(store) })
     await recordFact(writer, toolStore, toolCalledFact("child", "read", { path: "a.ts" }, { parentToolUseId: "outer-a" }))

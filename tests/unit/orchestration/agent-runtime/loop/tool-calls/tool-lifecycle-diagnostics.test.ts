@@ -9,12 +9,13 @@ import { settleTurn } from "../../../../../../src/orchestration/agent-runtime/lo
 import type { ToolCall } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { RuntimeTool, ToolContext } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { RequestToolMap, admitEveryTool } from "../../../../../helpers/request-tool-surface.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 it("emits ordered tool lifecycle diagnostics when the trace is enabled", async () => {
   const root = canonicalDirectory(tmpdir(), "test project root");
   const context: ToolContext = {
     executionCwd: root,
-    userDataRoot: `${root}/.test-account`, projectRoot: root,
+    userDataRoot: `${root}/.test-account`, ...projectFolders(root),
     artifactScopeId: "test-session",
     retrievalSessionId: "test-session",
   };

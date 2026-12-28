@@ -105,6 +105,7 @@ export function createScriptModelCall(services: ModuleRuntimeServices): RuntimeT
         userDataRoot: services.userDataRoot,
         accountHome: services.accountHome,
         projectRoot: services.projectRoot,
+        stateDir: services.stateDir,
         executionCwd,
         ...(services.usageProfile ? { usageProfile: services.usageProfile } : {}),
         ...(services.usageObserver ? { usageObserver: services.usageObserver } : {}),

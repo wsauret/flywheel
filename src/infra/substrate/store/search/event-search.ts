@@ -11,13 +11,14 @@ import { type DebugLogRecord, listDebugLogFiles, resolveDebugLogDirectory, scanD
 import { asRecord, isRecord } from "../../../guards/record.js"
 import { InvariantViolation } from "../../../guards/invariant.js"
 import { resolveEventStoreDbFile } from "../../../platform/files/paths.js"
+import type { ProjectStateDir } from "../../../platform/files/project-state-directory.js"
 
 interface Payload {
   readonly [key: string]: unknown
 }
 
 export interface EventSearchQuery {
-  baseDir: string
+  stateDir: ProjectStateDir
   pattern?: string
   sessionId?: string
   requestId?: string
@@ -82,8 +83,8 @@ interface SearchCandidate {
 }
 
 export function searchEvents(query: EventSearchQuery): EventSearchResult {
-  const dbPath = resolveEventStoreDbFile(query.baseDir)
-  const logDir = resolveDebugLogDirectory(query.baseDir)
+  const dbPath = resolveEventStoreDbFile(query.stateDir)
+  const logDir = resolveDebugLogDirectory({ stateDir: query.stateDir })
   const logFiles = listDebugLogFiles(logDir)
   // Absent store = fresh workspace, a normal debug-CLI condition, not
   // corruption; surfaced explicitly as storeFound. Debug-log files are still
@@ -136,10 +137,10 @@ function retainCandidate(
   if (compare(candidate, heap[0]!) < 0) heapReplaceTop(heap, candidate, worstFirst)
 }
 
-/** True when the store at `baseDir` exists and lacks the request-id index,
+/** True when the store in `stateDir` exists and lacks the request-id index,
  *  so a `requestId` search reads every row its other filters select. */
-export function requestIndexMissing(baseDir: string): boolean {
-  const connection = openEventSearch(resolveEventStoreDbFile(baseDir))
+export function requestIndexMissing(stateDir: ProjectStateDir): boolean {
+  const connection = openEventSearch(resolveEventStoreDbFile(stateDir))
   try {
     return connection !== null && !connection.indexesRequests
   } finally {
@@ -172,12 +173,12 @@ interface EventTypeSummaryResult {
  *  rows by metadata. Payload filters have no summary meaning here. */
 type EventTypeQuery = Pick<
   EventSearchQuery,
-  "baseDir" | "sessionId" | "typePatterns" | "actor" | "afterPosition" | "sinceTimestamp" | "untilTimestamp" | "aroundPosition" | "aroundRadius"
+  "stateDir" | "sessionId" | "typePatterns" | "actor" | "afterPosition" | "sinceTimestamp" | "untilTimestamp" | "aroundPosition" | "aroundRadius"
 >
 
 export function listEventTypes(query: EventTypeQuery): EventTypeSummaryResult {
-  const dbPath = resolveEventStoreDbFile(query.baseDir)
-  const logDir = resolveDebugLogDirectory(query.baseDir)
+  const dbPath = resolveEventStoreDbFile(query.stateDir)
+  const logDir = resolveDebugLogDirectory({ stateDir: query.stateDir })
   const logFiles = listDebugLogFiles(logDir)
   const typePatterns = query.typePatterns ?? []
   const connection = openEventSearch(dbPath)

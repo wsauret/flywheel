@@ -1,5 +1,6 @@
 import { createMemo, createSignal, type Accessor } from "solid-js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { BOTH_OPEN_RISK } from "../../../../protocol/client/runtime/copy/runtime-fault-copy.js"
 import { openedElsewhere } from "../../../../protocol/client/runtime/runtime-health.js"
 import type { RuntimeHealth } from "../../../../protocol/runtime/app-service-types.js"
 import type { TerminalAttach } from "../../../terminal-attach.js"
@@ -38,7 +39,7 @@ export function createConfirmEnded(deps: {
   }
   const action: TuiFaultAction = {
     label: "It has ended. Open the project",
-    risk: "If it still runs, both can destroy the sessions of this project.",
+    risk: BOTH_OPEN_RISK,
     busy,
     run: () => { void confirm() },
   }

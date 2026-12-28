@@ -8,6 +8,7 @@ import { chatTurnEndOf, CONTINUATION_MESSAGES, turnEndOfEntry } from "../../../s
 import { temporaryDirectories } from "../../helpers/directories.js"
 import { recoverProject } from "../../helpers/project-recovery.js"
 import { createChat, openProject, openTree, receipts, runTurn, type Chat, type Cut, type Mode, type Schedule } from "./_tool-crash.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 const directory = temporaryDirectories()
 const schedules: readonly [Mode, Schedule, readonly Cut[]][] = [
@@ -185,7 +186,7 @@ for (const [mode, schedule, phases] of schedules) test(`${mode} tool crash, ${sc
       const image = captured.images.get(cut)
       assert.ok(image)
       const root = directory("replay-")
-      const db = resolveEventStoreDbFile(join(root, "project"))
+      const db = resolveEventStoreDbFile(projectStateDir(join(root, "project")))
       mkdirSync(dirname(db), { recursive: true })
       writeFileSync(db, image.db)
       if (image.rows.length) writeFileSync(join(root, "receipts"), image.rows.join("\n") + "\n")

@@ -7,6 +7,9 @@ import { createRoot, createSignal } from "solid-js"
 import type { FilteredResult } from "../../../../../src/tui/components/modal/select/modal-select-types.js"
 import type { SettingsRow, SettingsView, SettingsVisibleRow } from "../../../../../src/tui/modals/settings/settings-modal-types.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
+import { PROJECT_DATA_COPY } from "../../../../../src/protocol/client/projects/project-data-copy.js"
+import { MODAL_CONTROL_COPY } from "../../../../../src/tui/components/modal/modal-copy.js"
+import { BOLD } from "../../../../../src/tui/terminal/text-attributes.js"
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"
 import { createSettingsModalController } from "../../../../../src/tui/hooks/overlays/modals/settings/settings-modal-controller.js"
@@ -14,6 +17,7 @@ import { AUTH_READINGS } from "../../../../../src/protocol/client/auth/auth-stat
 import { settingCatalogRow } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { moduleProtocolRows } from "../../../../../src/orchestration/module-contract/module-catalog.js"
 import { createModal, moduleRuntime, rowOf } from "./_settings-modal-fixtures.js"
+import { ALL_KINDS, cycle, editRow, noOp, unavailableCycle } from "./_settings-render-rows.js"
 
 const [{ testRender }, { ThemeProvider }, { SettingsModal }, { createComponent }] = await Promise.all([
   import("../../../../helpers/tui-render.js"),
@@ -22,26 +26,7 @@ const [{ testRender }, { ThemeProvider }, { SettingsModal }, { createComponent }
   import("solid-js/web"),
 ])
 
-const noOp = (): void => {}
 const presentation = (value: string) => ({ value, cursor: value.length, selection: null, preferredVisualColumn: null })
-
-function cycle(id: string, label: string, value: string, warning = false): Extract<SettingsRow, { kind: "cycle" }> {
-  return { kind: "cycle", id, label, value: () => value, ...(warning ? { warning: "This value is invalid, so the default is in force." } : {}), onActivate: noOp, onStep: noOp }
-}
-
-function unavailableCycle(id: string, label: string, reason: string): SettingsRow {
-  return { kind: "cycle", id, label, value: () => "ON", description: "hidden while unavailable", unavailableReason: () => reason, onActivate: noOp }
-}
-
-function editRow(id: string, label: string, value: string): SettingsRow {
-  return {
-    kind: "edit",
-    id,
-    label,
-    value: () => value,
-    edit: { hint: "hint", current: () => value, initialDraft: () => "", submit: () => ({ ok: true }) },
-  }
-}
 
 function lineContaining(frame: string, text: string): string {
   const line = frame.split("\n").find((candidate) => candidate.includes(text))
@@ -170,27 +155,6 @@ describe("SettingsModal controlled input", () => {
     }
   })
 })
-
-const ALL_KINDS: SettingsRow[] = [
-  { ...cycle("thinking", "Show thinking", "On"), valueTone: () => "primary" },
-  { ...cycle("build", "Show build", "Off"), valueTone: () => "textMuted" },
-  unavailableCycle("updates", "Automatic updates", "The runtime has not published its update status yet"),
-  cycle("diff", "Diff colors", "Theme"),
-  { ...cycle("workflows", "Workflows", "Ask first"), valueTone: () => "primary" },
-  editRow("threshold", "Auto compact at", "300k"),
-  { kind: "action", id: "font", label: "Font", value: () => "Installed", onActivate: noOp },
-  { kind: "picker", id: "theme", label: "Theme", value: () => "flywheel", onActivate: noOp },
-  {
-    kind: "multiselect",
-    id: "skills",
-    label: "Skills",
-    value: () => "2 on",
-    options: () => [],
-    selectedIds: () => [],
-    onToggle: noOp,
-  },
-  { kind: "navigation", id: "models", label: "Models", onActivate: noOp },
-]
 
 describe("SettingsModal list rendering", () => {
   it("aligns and colors row values and replaces change hints on unavailable rows", async () => {
@@ -541,6 +505,25 @@ describe("SettingsModal list rendering", () => {
       expect(confirm?.fg.equals(theme.text)).toBe(true)
     } finally {
       result.renderer.destroy()
+    }
+  })
+
+  it("shows a confirmation's question whole, in the body where the title row would cut it", async () => {
+    const { title, detail, action } = PROJECT_DATA_COPY.confirmation
+    for (const width of [44, 50, 80]) {
+      const result = await renderSettings([], { width, height: 20, view: { kind: "confirmation", label: title, message: detail, actionLabel: action, choice: "cancel" } })
+      try {
+        await result.renderOnce()
+        const words = result.captureCharFrame().replaceAll(/[│\s]+/g, " ")
+        expect(words).toContain(title)
+        expect(words).toContain(detail)
+        expect(words).toContain(`> Cancel ${action}`)
+        expect(words).toContain(MODAL_CONTROL_COPY.settings.confirmation)
+        const question = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("Move project data to"))
+        expect((question?.attributes ?? 0) & BOLD).toBe(BOLD)
+      } finally {
+        result.renderer.destroy()
+      }
     }
   })
 

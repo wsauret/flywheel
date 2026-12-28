@@ -13,6 +13,7 @@
  * the host that takes its commands from the keeper.
  */
 
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import { serveLaneFor } from "../../../../infra/platform/cli-subprocess.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
@@ -50,7 +51,7 @@ export function composeExecutorCommandHandover(input: {
   readonly writer: AsyncEventWriter
   readonly launcher: CommandHandoverAuthority["launcher"]
   readonly userDataRoot: string
-  readonly projectRoot: string
+  readonly stateDir: ProjectStateDir
   readonly keeper: CommandKeeper
 }): ExecutorCommandHandover {
   let replaced = false
@@ -61,7 +62,7 @@ export function composeExecutorCommandHandover(input: {
     writer: input.writer,
     launcher: input.launcher,
     userDataRoot: input.userDataRoot,
-    projectRoot: input.projectRoot,
+    stateDir: input.stateDir,
     lane: serveLaneFor(process.execPath),
     handsOver: () => handsOver,
     takeKept: (stored, receiveOutput) => input.keeper.take(stored, receiveOutput),
@@ -167,7 +168,7 @@ export async function continueSavedScripts({ authority, manager, supervisor, sig
   return attempts
 }
 
-type SavedScriptStores = Pick<CommandHandoverAuthority, "reader" | "projectionReader" | "writer" | "projectRoot">
+type SavedScriptStores = Pick<CommandHandoverAuthority, "reader" | "projectionReader" | "writer" | "stateDir">
 
 /** Ends the saved scripts of the agents of `work`, whose host does not start. A chat keeps its scripts, which need no turn of
  *  it to continue. */
@@ -182,8 +183,8 @@ export async function endSavedScriptsOf(authority: SavedScriptStores, work: Owed
 }
 
 /** Removes, once for the executor, the private files that no saved work names. The stop of the executor ends it. */
-export async function sweepSavedFiles({ projectionReader, projectRoot }: SavedScriptStores, signal: AbortSignal): Promise<void> {
-  await removeUnnamedFiles(projectionReader, projectRoot, signal).catch((err: unknown) => {
+export async function sweepSavedFiles({ projectionReader, stateDir }: SavedScriptStores, signal: AbortSignal): Promise<void> {
+  await removeUnnamedFiles(projectionReader, stateDir, signal).catch((err: unknown) => {
     if (!signal.aborted) log.warn("the files of saved scripts could not be checked", { error: errorMessage(err) })
   })
 }

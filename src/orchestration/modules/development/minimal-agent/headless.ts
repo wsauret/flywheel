@@ -5,7 +5,8 @@ import { join, resolve } from "node:path"
 import { Effect, Exit, Scope } from "effect"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import { accountProjectDirectories, canonicalDirectory, type StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
+import { canonicalDirectory, type StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
+import { foldersAt } from "../../../../infra/projects/project-place.js"
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 import { runOwnedCommand } from "../../../../infra/owned-command.js"
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js"
@@ -94,7 +95,7 @@ export async function runHeadless(options: HeadlessRunOptions, startup: StartupD
   if (shell === null) throw new Error("The minimal agent runs its commands in bash, and this platform has no bash on PATH; it runs on macOS and Linux.")
   const project = canonicalDirectory(options.project, "project directory")
   // The project, not the directory that launched the run, owns its auth profile binding and its definitions.
-  const directories = accountProjectDirectories(startup, project)
+  const directories: StartupDirectories = { userDataRoot: startup.userDataRoot, accountHome: startup.accountHome, ...foldersAt(startup.userDataRoot, project), executionCwd: project }
   const sessionDirectory = resolve(options.sessionDirectory)
   mkdirSync(sessionDirectory, { recursive: true })
   const transcript = new EditableTranscript(sessionDirectory)
@@ -110,7 +111,7 @@ export async function runHeadless(options: HeadlessRunOptions, startup: StartupD
 
   const run = async (): Promise<LoopResult> => {
     const { userDataRoot } = directories
-    const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot, watch: false })
+    const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot, project: directories, watch: false })
     try {
       publishCustomProvidersFromConfig(runtimeConfig.snapshot().config)
       const modules = await startModulePolicy({ userDataRoot }, runtimeConfig)
@@ -118,7 +119,7 @@ export async function runHeadless(options: HeadlessRunOptions, startup: StartupD
         const moduleSelection = composeRealmModuleSnapshot(modules.policy.state())
         const definitions = createInstalledDefinitionRegistry(directories)
         const config = runtimeConfig.snapshot().config
-        const profile = await resolveHeadlessAuthProfile(new AuthProfileManager({ userDataRoot, projectRoot: directories.projectRoot, config: () => config }))
+        const profile = await resolveHeadlessAuthProfile(new AuthProfileManager({ ...directories, config: () => config }))
         authProfile = profile.id
         const requestConfig = captureRuntimeConfigRequest(runtimeConfig.snapshot(), profile.id)
         const resolveKey = createKeyResolver(createOwnedCredentialCommandRunner(launcher))

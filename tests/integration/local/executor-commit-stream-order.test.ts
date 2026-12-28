@@ -29,7 +29,8 @@ import { createSqliteEventStore } from "../../../src/infra/substrate/store/sqlit
 import { projectExecutorChannelLimits } from "../../../src/orchestration/app-service/executor/project-executor-protocol.js"
 import { serveProjectStateChannel } from "../../../src/orchestration/app-service/project-state/project-state-channel.js"
 import { spawnProjectStateWorker } from "../../../src/orchestration/app-service/project-state/project-state-worker-spawner.js"
-import { temporaryDirectories } from "../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../helpers/directories.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 const temporaryDirectory = temporaryDirectories()
 
@@ -53,7 +54,7 @@ function fact(aggregateId: string, n: number): EventStoreAppend {
 test("every commit of the account's store connection reaches the executor in position order and before any response that covers it", async () => {
   const root = temporaryDirectory("executor-commit-stream-")
   const cwd = process.cwd()
-  const directories = { projectRoot: root, executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
+  const directories = { ...projectFolders(root), executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
   await mkdir(join(root, ".git"))
   await mkdir(directories.userDataRoot, { recursive: true })
   const state = spawnProjectStateWorker(directories, root, runtimeWorkerUrl()).acquire()
@@ -76,7 +77,7 @@ test("every commit of the account's store connection reaches the executor in pos
     await server.ready
     probe = Bun.spawn([process.execPath, PROBE_ENTRY, "state.sock"], { cwd: root, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true })
     const output = Promise.all([new Response(probe.stdout).text(), new Response(probe.stderr).text(), probe.exited])
-    foreign = createSqliteEventStore(resolveEventStoreDbFile(root))
+    foreign = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     const foreignStore = foreign
     const foreignPositions: number[] = []
     const deadline = performance.now() + WRITE_MS

@@ -13,15 +13,23 @@ export const SESSION_ROW_KEYS = {
   delete: { key: "ctrl+d", label: "delete" },
   rename: { key: "ctrl+e", label: "rename" },
   copyId: { key: "ctrl+y", label: "copy session ID", shortLabel: "copy ID" },
+  pin: { key: "ctrl+p", label: "pin" },
+  unpin: { key: "ctrl+p", label: "unpin" },
   resume: { key: "ctrl+r", label: "resume" },
   interrupt: { key: "ctrl+g", label: "interrupt" },
   markRead: { key: "ctrl+t", label: "mark read", shortLabel: "read" },
   markUnread: { key: "ctrl+t", label: "mark unread", shortLabel: "unread" },
   closeChat: { key: "ctrl+x", label: "close session" },
+  removeProject: { key: "ctrl+d", label: "remove project from the list", shortLabel: "remove project" },
 } as const satisfies { readonly [name: string]: SessionListKey }
 
 /** The keys of the list itself, which every selectable row shares. */
 export const SESSION_LIST_KEYS = {
   open: { key: "enter", label: "open" },
+  newChat: { key: "enter", label: "start a session on a project heading", shortLabel: "start a session" },
+  viewAll: { key: "enter", label: "view all" },
+  searchMore: { key: "enter", label: "search more projects" },
+  joinWaiting: { key: "enter", label: "join the waiting sessions", shortLabel: "join sessions" },
   close: { key: "esc", label: "close" },
+  back: { key: "left arrow (right for a left drawer)", label: "back to projects or close the overview when search is empty" },
 } as const satisfies { readonly [name: string]: SessionListKey }

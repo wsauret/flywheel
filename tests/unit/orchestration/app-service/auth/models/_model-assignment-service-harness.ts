@@ -7,8 +7,8 @@ import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-read
 import { createRuntimeModelAssignmentService } from "../../../../../../src/orchestration/app-service/auth/models/model-assignment-service.js"
 import { createRuntimeConfigOwner } from "../../../../../../src/orchestration/config/runtime-config-owner.js"
 import type { RoleAssignments } from "../../../../../../src/orchestration/session/metadata/schemas.js"
-import { temporaryDirectories } from "../../../../../helpers/directories.js"
-import { FLYWHEEL_DIR_NAME } from "../../../../../../src/infra/platform/files/directory-authorities.js"
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js"
+import { FLYWHEEL_DIR_NAME } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 import { makeModelsClient, modelInfo } from "../../../../../helpers/model-tier-fixtures.js"
 import { chatEntry } from "../../app-service-doubles.js"
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js"
@@ -70,7 +70,7 @@ export function modelAssignmentHarness() {
     const service = createRuntimeModelAssignmentService({
       roleCaptureStore: manager,
       sessionStore: transientChatStore(),
-      projectRoot: dir,
+      ...projectFolders(dir),
 
       eventStore,
       eventWriter: UNUSED_EVENT_WRITER,

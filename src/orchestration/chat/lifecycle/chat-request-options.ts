@@ -24,7 +24,7 @@ interface ChatRequestOptionsInput {
  */
 export function createChatRequestOptions(input: ChatRequestOptionsInput) {
   const { deps, surfaces } = input
-  const { sessionId, projectRoot, userDataRoot, accountHome } = deps
+  const { sessionId, projectRoot, stateDir, userDataRoot, accountHome } = deps
   // The chat role's pair that the chat resolved first, which every later send and pre-start keeps (ARCH-RUNTIME-082).
   const roleHold: RoleHold = {}
 
@@ -53,9 +53,10 @@ export function createChatRequestOptions(input: ChatRequestOptionsInput) {
       executionCwd: deps.executionCwd,
       currentExecutionCwd: () => deps.executionCwd,
       projectRoot,
+      stateDir,
       userDataRoot,
       accountHome,
-      sessionDir: resolveSessionDir(sessionId, projectRoot),
+      sessionDir: resolveSessionDir(sessionId, stateDir),
       createChildConversation: deps.createChildConversation,
       moduleSelection: deps.moduleSelection,
       ...(deps.capabilityAccess ? { capabilityAccess: deps.capabilityAccess } : {}),
@@ -136,6 +137,7 @@ export function createChatRequestOptions(input: ChatRequestOptionsInput) {
         auth: deps.auth,
         executionCwd: deps.executionCwd,
         projectRoot,
+        stateDir,
         userDataRoot,
         accountHome,
         // A chat is the root of its tree.

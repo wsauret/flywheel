@@ -9,6 +9,7 @@ import { contentEvidence } from "../../../../../../src/infra/substrate/runtime-f
 import type { MemoryCurationProposedFact } from "../../../../../../src/workflows/learning/memory/memory-facts.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 import { testSkill, testSkillRevision } from "../../../../../helpers/skill-fixtures.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const tempDir = temporaryDirectories()
 
@@ -28,7 +29,7 @@ function prepare(options: { skills?: boolean; extraEntry?: string } = {}): Memor
     ...(options.extraEntry ? [{ content: options.extraEntry, protected: false }] : []),
   ] }))
   writeFileSync(join(home, ".flywheel", "memory", "USER.json"), JSON.stringify({ version: 1, entries: [{ content: "Prefers short replies.", protected: false }] }))
-  const read = readMemoryCurationState(createMemoryStoreConfig(project, home), {
+  const read = readMemoryCurationState(createMemoryStoreConfig(projectStateDir(project), home), {
     text: "# AGENTS.md\n\n- Run bun run test before committing.\n- Keep commits small.",
     labels: ["AGENTS.md"],
     userGlobalText: "",

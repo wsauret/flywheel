@@ -7,10 +7,11 @@ import { createProcessTool } from "../../../../../../src/orchestration/agent-run
 import type { PersistentProcessRecord } from "../../../../../../src/infra/supervision/persistent/persistent-process-manager.js";
 import { unusedChildSessionControl } from "../../../../../helpers/child-session-control.js";
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 const context = dispatchedToolContext({
   executionCwd: "/repo",
-  userDataRoot: "/repo/.test-account", projectRoot: "/repo",
+  userDataRoot: "/repo/.test-account", ...projectFolders("/repo"),
   artifactScopeId: "process-test",
   retrievalSessionId: "process-test",
 });

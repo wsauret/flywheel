@@ -72,7 +72,22 @@ export function createToastState() {
   }
 }
 
-export const { use: useToast, provider: ToastProvider } = createSimpleContext({
+export type ToastState = ReturnType<typeof createToastState>
+
+/** One project's access to the terminal's one toast. A notice that the project
+ *  shows while it is not in front starts with the project's name. */
+export function createProjectToast(toast: ToastState, project: { readonly name: string; readonly inFront: () => boolean }): ToastState {
+  const named = (options: ToastOptions): ToastOptions => ({ ...options, message: `${project.name}: ${options.message}` })
+  return {
+    get current() { return toast.current },
+    show(options) {
+      if (project.inFront()) toast.show(options)
+      else toast.show(typeof options === "function" ? () => { const value = options(); return value && named(value) } : named(options))
+    },
+  }
+}
+
+export const { use: useToast, provider: ToastProvider, scope: ToastScope } = createSimpleContext({
   name: "Toast",
   init: createToastState,
 })

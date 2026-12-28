@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { liveChildRun } from "../../../../../src/orchestration/session/control/live-session-control.js"
 import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
 import { childIds, createRoot, heldRunner, subagentChildHarnesses } from "./_subagent-child-fixtures.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 const createHarness = subagentChildHarnesses()
 
@@ -9,7 +10,7 @@ test("resumes with its recorded tools, and lends its saved scripts only what its
   const runner = heldRunner()
   const harness = createHarness(runner.createAgent)
   const root = await createRoot(harness.manager)
-  const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId })
+  const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId })
   const persona = (tools: string[]) => ({ agentRegistry: new Map([["explorer", { kind: "persona", name: "explorer", description: "Inspects.", role: "explorer", tools, systemPrompt: "Inspect", maxTurns: 10 } as const]]) })
   try {
     await harness.tool(root.sessionId, persona(["read", "code", "web"])).execute({ persona: "explorer", prompt: "Inspect.", rationale: TEST_RATIONALE }, context)

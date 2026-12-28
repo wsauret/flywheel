@@ -29,7 +29,7 @@ describe("project recovery of a chat whose question waits", () => {
       payload: { interactionId: "ask-1", conversationId, toolUseId: "ask-1", request: [{ question: "Continue?", choices: [{ kind: "option", choiceId: "yes", label: "Yes" }], multiSelect: false }] },
     })
     await holdQueuedBackgroundNotification(writer, sessionId, conversationId, "<background-command id=\"cmd-1\">finished</background-command>", "command:cmd-1")
-    removeOwnerPid(sessionId, directories.projectRoot)
+    removeOwnerPid(sessionId, directories.stateDir)
 
     const recovery = await recoverProject({ directories, reader, writer })
 

@@ -51,6 +51,7 @@ import { createProjectDefinitionRegistry } from "../../../src/workflows/definiti
 import { makeContext } from "../../unit/orchestration/agent-runtime/tools/_fixtures.js";
 import { accessProviderRegistry } from "../../../src/orchestration/config/models/access-provider-registry.js";
 import { canonicalModuleIds, DEFAULT_MODULE_IDS, missingModuleIds, MODULE_IDS, moduleDisabledReason } from "../../../src/protocol/runtime/module-ids.js";
+import { projectFolders } from "../../helpers/directories.js";
 
 const REPO = join(import.meta.dir, "..", "..", "..");
 /** One installed workflow every case admits against. */
@@ -113,7 +114,7 @@ async function startHarness(configSource = ""): Promise<Harness> {
   mkdirSync(userDataRoot, { recursive: true });
   writeSkill(skillRoot, "probe.plain", "Probe plain");
 
-  const directories = { projectRoot, userDataRoot, accountHome: caseDir };
+  const directories = { ...projectFolders(projectRoot), userDataRoot, accountHome: caseDir };
   const started = await startModulePolicy({ configPath });
   const capabilities = started.policy;
   const moduleSelection = () => composeRealmModuleSnapshot(capabilities.state());

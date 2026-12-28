@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { PassThrough, Writable } from "node:stream"
 
 import { chooseStartupDirectory, PromptCancelled, promptCancelledExitCode, promptFromReadline } from "../../../src/cli/readline-prompt.js"
-import type { StartupDirectoryFallbackCandidate } from "../../../src/infra/platform/files/directory-authorities.js"
+import type { StartupDirectoryFallbackCandidate } from "../../../src/infra/projects/startup-selection.js"
 
 const STARTUP_CANDIDATES: readonly StartupDirectoryFallbackCandidate[] = [
   { kind: "git-root", path: "/repo" },

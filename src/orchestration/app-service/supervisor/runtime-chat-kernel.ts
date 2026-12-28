@@ -1,6 +1,6 @@
 import { ManagedRuntime } from "effect"
 import { EventReaderService, EventStoreLive, EventStoreService, EventStoreWriterLaneService, EventStoreWriterService, type EventStoreRuntime, type RuntimeEventState } from "../../../infra/substrate/store/event-store-effect.js"
-import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
+import type { ProjectDirectories, ProjectFolders } from "../../../infra/platform/files/directory-authorities.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { loggedOperation } from "../../../infra/diagnostics/operation-log.js"
 import { Log } from "../../../infra/diagnostics/log.js"
@@ -81,11 +81,12 @@ export async function createRuntimeChatKernel(
   scope.shutdown("history-correction-pass", "stop-runners")
   const manager = createSessionManager({
     projectRoot: directories.projectRoot,
+    stateDir: directories.stateDir,
     executionCwd: directories.executionCwd,
     projectionReader,
     writer: eventWriter,
   })
-  return assembleRuntimeChatKernel(directories.projectRoot, scope, backgroundLane, {
+  return assembleRuntimeChatKernel(directories, scope, backgroundLane, {
     runtime, eventReader, projectionReader, eventStore, eventWriter, manager, sessionOwnerPid: process.pid,
     stateReleaseResources: ["event-store-runtime", "workspace-state-generation"], served: false,
   })
@@ -93,7 +94,7 @@ export async function createRuntimeChatKernel(
 
 /** Builds the runner pool and client projections over an explicitly owned state authority. */
 export async function assembleRuntimeChatKernel(
-  projectRoot: string,
+  { projectRoot, stateDir }: ProjectFolders,
   scope: RuntimeOwnership,
   backgroundLane: RuntimeBackgroundLane,
   state: Pick<RuntimeChatKernel, "runtime" | "eventReader" | "projectionReader" | "eventStore" | "eventWriter" | "manager" | "sessionOwnerPid" | "stateReleaseResources"> & {
@@ -130,7 +131,7 @@ export async function assembleRuntimeChatKernel(
     keeper,
     // A chat that no runner holds shows a seed of its log, which a kept
     // command's settlement passes. A runner's own turn keeps its display.
-    refreshDisplay: (sessionId) => refreshOpenChatDisplay({ sessionStore, manager, projectionReader, transcriptCache, directories: { projectRoot } }, sessionId, { keep: "turnInFlight" }),
+    refreshDisplay: (sessionId) => refreshOpenChatDisplay({ sessionStore, manager, projectionReader, transcriptCache, directories: { projectRoot, stateDir } }, sessionId, { keep: "turnInFlight" }),
   })
   startupTrace("runtime session store created")
   startupTrace("runtime session manager created")

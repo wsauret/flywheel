@@ -30,6 +30,7 @@ import { planToolExposure } from "../../../src/orchestration/agent-runtime/tools
 import { testCapabilityModules, testKernelToolDeps, testRuntimeConfigCapture, plannedRequest } from "../../helpers/request-tool-surface.js";
 import { liveDirectories, withLiveClient, type LiveRun } from "./_live-client.js";
 import { promptOptions } from "../../helpers/prompt-capabilities.js";
+import { projectFolders } from "../../helpers/directories.js";
 
 const TASK = "You are a helpful coding assistant. Complete the task exactly as instructed, then stop.";
 
@@ -93,7 +94,7 @@ async function runLoop({ client, launcher }: LiveRun, input: { instruction: stri
       })),
       instruction: `${TASK}\n\n${input.instruction}`,
       executionCwd: input.executionCwd,
-      userDataRoot: `${input.executionCwd}/.test-account`, projectRoot: input.executionCwd,
+      userDataRoot: `${input.executionCwd}/.test-account`, ...projectFolders(input.executionCwd),
       scratchDir,
       launcher,
       background,

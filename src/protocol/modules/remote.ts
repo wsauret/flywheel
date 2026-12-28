@@ -69,7 +69,7 @@ export interface RuntimeRemoteView {
   readonly lingerOffFor?: string
 }
 
-interface RemoteProjectView {
+export interface RemoteProjectView {
   readonly placementId: string
   readonly projectRoot: string
   readonly displayPath: string

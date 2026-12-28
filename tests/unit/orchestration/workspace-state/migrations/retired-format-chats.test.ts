@@ -22,10 +22,11 @@ import { acquireSessionSummaryIndex } from "../../../../../src/orchestration/ses
 import { eraseDeletedSessions, eraseDeletedSessionsStep, planDeletedSessionErase } from "../../../../../src/orchestration/session/persistence/storage/deleted-session-erase.js"
 import { RETIRED_FORMAT_PASS_ID, deleteRetiredFormatChats } from "../../../../../src/orchestration/workspace-state/migrations/retired-format-chats.js"
 import { prepareWorkspaceState } from "../../../../../src/orchestration/workspace-state/workspace-state.js"
-import { testDirectories } from "../../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { recoverProject } from "../../../../helpers/project-recovery.js"
 import { usageFact } from "../../../../fixtures/session-summary-history.js"
 import { cleanupTmpRoot, finalizeTestSessionDeletion, makeDepsWithStore, makeTmpDir, publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../session/_session-manager-fixtures.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 afterEach(cleanupTmpRoot)
 
@@ -39,7 +40,7 @@ async function project() {
   const root = makeTmpDir()
   const directories = testDirectories(root)
   prepareWorkspaceState(directories).generation.release()
-  const dbPath = resolveEventStoreDbFile(root)
+  const dbPath = resolveEventStoreDbFile(projectStateDir(root))
   const { deps, store } = makeDepsWithStore(root)
   const manager = createSessionManager(deps)
   const family = async (chat: string): Promise<Family> => {
@@ -95,7 +96,7 @@ function appendCurrentUsage(store: ReturnType<typeof createSqliteEventStore>, se
 
 /** Every record the project's log holds at warning level or above, or with `message`. */
 function logged(root: string, message?: string) {
-  return [...scanDebugLogFiles(listDebugLogFiles(resolveDebugLogDirectory(root)))].flatMap((record) => {
+  return [...scanDebugLogFiles(listDebugLogFiles(resolveDebugLogDirectory({ stateDir: projectStateDir(root) })))].flatMap((record) => {
     const payload = asRecord(record.payload)
     return (message === undefined ? record.type === "log.warn" || record.type === "log.error" : payload?.message === message) ? [payload] : []
   })
@@ -114,7 +115,7 @@ const marks = (dbPath: string): readonly string[] => query(dbPath, (db) => db.qu
   "select session_id as id from event where type in ('session.deleted', 'workflow.run.deleted') order by position",
 ).all().map(({ id }) => id))
 const rows = (dbPath: string): readonly Row[] => query(dbPath, (db) => db.query<Row, []>("select position, session_id as sessionId, type from event order by position").all())
-const chatFolder = (root: string, id: string): string => join(root, sessionRelativeDir(id))
+const chatFolder = (root: string, id: string): string => join(projectStateDir(root), sessionRelativeDir(id))
 
 describe("deleting chats in a retired format at open", () => {
   test("one listed row deep in a chat deletes its whole tree, leaves first, with its files, and nothing else", async () => {
@@ -124,7 +125,7 @@ describe("deleting chats in a retired format at open", () => {
     appendEarlierResult(p.store, p.kept.nested)
     p.store.putInFlight(p.old.nested, "held", "cell", {})
     for (const id of [p.old.chat, p.old.nested, p.kept.chat]) mkdirSync(chatFolder(p.root, id), { recursive: true })
-    await Log.init({ dir: p.root })
+    await Log.init({ stateDir: projectStateDir(p.root) })
     try { p.open() } finally { await Log.closeGlobal() }
 
     const marked = marks(p.dbPath)
@@ -185,8 +186,8 @@ describe("deleting chats in a retired format at open", () => {
     const leftovers = [p.old.nested, p.old.subagent, p.old.member, p.old.workflow]
     expect(marks(p.dbPath)).toEqual([...leftovers, p.old.chat])
     // The earlier subagent deletion wrote an unlink even under the absent root.
-    expect(planDeletedSessionErase(p.root).toSorted()).toEqual([...leftovers, p.old.chat].sort())
-    await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
+    expect(planDeletedSessionErase(projectFolders(p.root)).toSorted()).toEqual([...leftovers, p.old.chat].sort())
+    await eraseDeletedSessions(projectFolders(p.root), (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
     expect(rows(p.dbPath).filter(({ sessionId, type }) => leftovers.includes(sessionId) && !type.endsWith(".deleted"))).toEqual([])
   })
 
@@ -202,7 +203,7 @@ describe("deleting chats in a retired format at open", () => {
     p.open()
     expect(marks(p.dbPath)).toEqual([child, p.fork])
     expect((await createSessionManager(makeDepsWithStore(p.root).deps).listMetadata()).errors).toEqual([])
-    await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
+    await eraseDeletedSessions(projectFolders(p.root), (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
     expect(rows(p.dbPath).filter(({ sessionId }) => sessionId === child || sessionId === p.fork).map(({ type }) => type)).toEqual(["session.deleted", "session.deleted"])
   })
 
@@ -261,7 +262,7 @@ describe("deleting chats in a retired format at open", () => {
     p.open()
     expect(marks(p.dbPath)).toEqual(deleted)
     const errors = async () => (await createSessionManager(makeDepsWithStore(p.root).deps).listMetadata()).errors.map(({ sessionId }) => sessionId)
-    await Log.init({ dir: p.root })
+    await Log.init({ stateDir: projectStateDir(p.root) })
     try { expect(await errors()).toEqual([p.old.chat]) } finally { await Log.closeGlobal() }
     // The recovery read of the chat passes over its later rows and those of the deleted chat.
     expect(logged(p.root)).toEqual([])
@@ -280,7 +281,7 @@ describe("deleting chats in a retired format at open", () => {
     const pass = (added: number) => {
       for (let index = 0; index < added; index++) appendCurrentUsage(p.store, p.kept.chat, index)
       using queries = spyOn(Database.prototype, "query")
-      deleteRetiredFormatChats(p.dbPath, p.directories.projectRoot)
+      deleteRetiredFormatChats(p.dbPath, p.directories.stateDir)
       return queries.mock.calls.map(([sql]) => String(sql)).filter((sql) => /^\s*select\b.*\bindexed by event_type_idx\b/s.test(sql))
     }
     const one = pass(1)
@@ -327,7 +328,7 @@ describe("deleting chats in a retired format at open", () => {
         }
         return statement
       })
-      deleteRetiredFormatChats(p.dbPath, p.root)
+      deleteRetiredFormatChats(p.dbPath, projectStateDir(p.root))
       expect(visits).toBeGreaterThan(0)
       return visits
     }
@@ -348,7 +349,7 @@ describe("deleting chats in a retired format at open", () => {
     query(p.dbPath, (db) => db.query("update event set payload = json_set(payload, '$.launchedFrom.parentSessionId', ?) where type = 'session.created' and session_id = ?").run(p.kept.chat, p.old.nested))
     p.store.append({ sessionId: p.old.workflow, aggregateId: `workflow:${p.old.workflow}`, type: "workflow.run.adopted", version: 1, actor: "flywheel", timestamp: 1, payload: { launchedFrom: { parentSessionId: p.kept.chat } } })
     appendRow(p.store, p.old.chat, "model.usage.measured", 5)
-    deleteRetiredFormatChats(p.dbPath, p.root)
+    deleteRetiredFormatChats(p.dbPath, projectStateDir(p.root))
     expect(marks(p.dbPath)).toEqual([p.old.subagent, p.old.chat])
   })
 
@@ -372,7 +373,7 @@ describe("deleting chats in a retired format at open", () => {
       db.query("update event set payload = '{' where type = 'chat.entries.appended' and session_id in (select value from json_each($ids))").run({ $ids: ids })
     })
     p.store.close()
-    await Log.init({ dir: p.root })
+    await Log.init({ stateDir: projectStateDir(p.root) })
     await using _log = { [Symbol.asyncDispose]: () => Log.closeGlobal() }
     p.open()
     expect(new Set(marks(p.dbPath))).toEqual(new Set(old))
@@ -391,15 +392,15 @@ describe("deleting chats in a retired format at open", () => {
     expect(await workflowRunReader(reader).read(p.old.workflow)).toBeNull()
     expect(await sessionParentage(reader).descendants([p.old.chat, p.kept.chat])).toEqual(new Set([p.old.chat, p.kept.chat, p.kept.subagent, p.kept.nested, p.kept.member]))
 
-    const summary = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(p.root), reader, { shared: false })
+    const summary = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectStateDir(p.root)), reader, { shared: false })
     try {
       const totals = (await summary.waitForTotals([p.kept.chat], "rebuilt")).summaries.get(p.kept.chat)
       expect(totals?.errors).toEqual({})
       expect(totals?.budget?.totalCost).toBe(2)
-      expect(query(resolveSessionSummaryDbFile(p.root), (db) => db.query("select session_id from session_summary_usage").all())).toEqual([{ session_id: p.kept.nested }])
+      expect(query(resolveSessionSummaryDbFile(projectStateDir(p.root)), (db) => db.query("select session_id from session_summary_usage").all())).toEqual([{ session_id: p.kept.nested }])
     } finally { await summary.dispose() }
     expect(await createSessionStatsReader(reader)(p.kept.chat)).toMatchObject({ totals: { attempts: 1, estimatedBilledUsd: 2 } })
-    const search = acquireConversationSearchIndex(resolveConversationSearchDbFile(p.root), reader, installedConversationDeletionFacts())
+    const search = acquireConversationSearchIndex(resolveConversationSearchDbFile(projectStateDir(p.root)), reader, installedConversationDeletionFacts())
     try {
       const index = await search.through(store.currentPosition())
       expect(index.query(`select conversation_id from ${CONVERSATION_FTS_TABLE} where ${CONVERSATION_FTS_TABLE} match 'independent'`).all()).toHaveLength(1)
@@ -409,8 +410,8 @@ describe("deleting chats in a retired format at open", () => {
     await Log.closeGlobal()
     expect(logged(p.root)).toEqual([])
 
-    expect(new Set(planDeletedSessionErase(p.root))).toEqual(new Set(old))
-    await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
+    expect(new Set(planDeletedSessionErase(projectFolders(p.root)))).toEqual(new Set(old))
+    await eraseDeletedSessions(projectFolders(p.root), (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
     expect(new Set(rows(p.dbPath).filter(({ sessionId }) => old.includes(sessionId)).map(({ type }) => type))).toEqual(new Set(["session.deleted", "workflow.run.deleted"]))
   })
 })

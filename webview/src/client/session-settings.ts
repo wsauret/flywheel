@@ -1,3 +1,4 @@
+import type { RuntimeConfigValues } from "../../../src/protocol/settings/runtime-config-protocol-types.js"
 import type { ModuleId } from "../../../src/protocol/runtime/module-ids.js"
 import { configProblemText } from "../../../src/protocol/client/runtime/copy/config-problem-copy.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
@@ -67,6 +68,7 @@ export interface WorkspaceSettings {
   readonly persistentProcesses: { readonly effective: boolean; readonly persisted: boolean; readonly forcedByCli: boolean }
   readonly compactionThreshold: number
   readonly autoDeleteSessionDays: number
+  readonly projectData: "project-folder" | "flywheel-folder"
   readonly idleCompaction: boolean
   readonly shellWriteGuard: boolean
   readonly webSearchProvider: "chatgpt" | "exa"
@@ -82,6 +84,9 @@ export interface WorkspaceSettings {
   /** The account's list of the built-in instruction sections that are off, as its file names them. */
   readonly disabledPromptSections: readonly string[]
   readonly compatibleRendering: "auto" | "on" | "off"
+  readonly sessionListPreview: RuntimeConfigValues["sessionListPreview"]
+  readonly sessionListSide: "right" | "left"
+  readonly reduceMotion: boolean
   readonly fontTipDismissed: boolean
   readonly diffColors: "theme" | "standard"
   /** Shared module rows, plus profile rows once a profile is selected. */
@@ -202,6 +207,7 @@ export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, 
     persistentProcesses: view.persistentProcesses,
     compactionThreshold: values.proactiveCompactionThreshold,
     autoDeleteSessionDays: values.autoDeleteSessionDays,
+    projectData: values.projectData,
     idleCompaction: values.idleCompaction,
     shellWriteGuard: values.shellWriteGuard,
     webSearchProvider: values.webSearchProvider,
@@ -213,6 +219,9 @@ export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, 
     headerTabs: values.headerTabs,
     disabledPromptSections: values.disabledPromptSections,
     compatibleRendering: values.compatibleRendering,
+    sessionListPreview: values.sessionListPreview,
+    sessionListSide: values.sessionListSide,
+    reduceMotion: values.reduceMotion,
     fontTipDismissed: values.fontTipDismissed,
     diffColors: values.diffColors,
     moduleSettings,

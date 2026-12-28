@@ -17,12 +17,13 @@ import { createSessionFactWriter } from "../../../../../src/orchestration/sessio
 import { createRecordingFileMutationStore } from "../../agent-runtime/tools/_fixtures.js"
 import { mutationSnapshot } from "../file-mutation-proof-fixture.js"
 import { mutationFacts, withStore } from "../file-mutation-recovery-fixture.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 describe("durable file access evidence", () => {
   it.skipIf(process.platform === "win32").each(["tool_call", "user_undo"] as const)("retains actual create, modify and delete access after SQLite reopen for %s", async kind => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-access-evidence-")))
     const sessionId = "access-session"
-    const dbFile = resolveEventStoreDbFile(root)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(root))
     const origin: FileMutationOrigin = kind === "tool_call"
       ? { kind, toolUseId: "access-tool" }
       : { kind, reviewRevision: 3, scope: "session", fileId: "file", sourceMutationIds: ["source"] }

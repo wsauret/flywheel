@@ -26,6 +26,7 @@ import {
 import { vacuumEventStore } from "../../../../../../src/orchestration/session/persistence/storage/event-store-rebuild"
 import { openExistingContainedDirectory } from "../../../../../../src/infra/platform/files/descriptor-directory"
 import { contentForms, DAMAGED_CONTENT, storeFrames } from "../../../../../helpers/stored-content"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 interface EventPayload {
   [key: string]: unknown
@@ -38,7 +39,7 @@ const DURABLE_TYPES = ["chat.entries.appended", "tool.result.recorded", "workflo
 
 beforeEach(() => {
   tmpDir = mkdtempSync(join(tmpdir(), "flywheel-event-maintenance-"))
-  dbPath = resolveEventStoreDbFile(tmpDir)
+  dbPath = resolveEventStoreDbFile(projectStateDir(tmpDir))
   store = createSqliteEventStore(dbPath)
 })
 

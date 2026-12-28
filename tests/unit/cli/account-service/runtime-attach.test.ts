@@ -12,6 +12,7 @@ import { createAccountAttachReader } from "../../../../src/protocol/runtime/acco
 import { encodeServeStartFailure, ServeStartupFailure } from "../../../../src/protocol/runtime/serve-handshake.js"
 import { startupPhase } from "../../../../src/protocol/runtime/startup-steps.js"
 import type { RuntimeStartupStatus } from "../../../../src/protocol/runtime/app-service-types.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 /** What a launched service is apart from its output: these cases read its
  *  stdout and never its error output. */
@@ -21,14 +22,14 @@ const LAUNCHED = {
 }
 
 describe("account runtime attach", () => {
-  test("targets its own lane's account socket and authenticates the canonical project", async () => {
+  test("targets its own lane's account socket and names the project of each connection", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-attach-"))
     try {
-      const attach = createAccountRuntimeAttach({ projectRoot: root, executionCwd: root, accountHome: root, userDataRoot: join(root, ".flywheel"), allowPersistentProcesses: true })
+      const attach = createAccountRuntimeAttach({ ...projectFolders(root), executionCwd: root, accountHome: root, userDataRoot: join(root, ".flywheel"), allowPersistentProcesses: true })
       expect(attach.lane).toBe(serveLaneFor(process.execPath))
       const credential = (await Bun.file(accountServeTokenPath(join(root, ".flywheel"), attach.lane)).text()).trim()
-      const accepted = createAccountAttachReader({ credential: Redacted.make(credential), canonicalizeProjectRoot: (projectRoot) => projectRoot }).push(attach.connectionPreface())
-      expect(accepted).toMatchObject({ kind: "accepted", intent: "runtime", projectRoot: root })
+      const accepted = createAccountAttachReader({ credential: Redacted.make(credential), canonicalizeProjectRoot: (projectRoot) => projectRoot }).push(attach.connectionPreface("/scratch/other-project"))
+      expect(accepted).toMatchObject({ kind: "accepted", intent: "runtime", projectRoot: "/scratch/other-project" })
       expect(attach.socketPath).toBe(accountServeSocketPath(join(root, ".flywheel"), attach.lane))
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
@@ -112,7 +113,7 @@ describe("account runtime attach", () => {
     const cutovers: string[] = []
     try {
       const attach = createAccountRuntimeAttach({
-        projectRoot: root,
+        ...projectFolders(root),
         executionCwd: root,
         accountHome: root,
         userDataRoot: join(root, ".flywheel"),
@@ -139,7 +140,7 @@ describe("account runtime attach", () => {
     let probes = 0
     try {
       const attach = createAccountRuntimeAttach({
-        projectRoot: root,
+        ...projectFolders(root),
         executionCwd: root,
         accountHome: root,
         userDataRoot: join(root, ".flywheel"),
@@ -176,7 +177,7 @@ describe("account runtime attach", () => {
     let identityReads = 0
     try {
       const attach = createAccountRuntimeAttach({
-        projectRoot: root,
+        ...projectFolders(root),
         executionCwd: root,
         accountHome: root,
         userDataRoot: join(root, ".flywheel"),
@@ -207,7 +208,7 @@ describe("account runtime attach", () => {
     const events: string[] = []
     try {
       const attach = createAccountRuntimeAttach({
-        projectRoot: root,
+        ...projectFolders(root),
         executionCwd: root,
         accountHome: root,
         userDataRoot: join(root, ".flywheel"),
@@ -235,7 +236,7 @@ describe("account runtime attach", () => {
     let requests = 0
     try {
       const attach = createAccountRuntimeAttach({
-        projectRoot: root,
+        ...projectFolders(root),
         executionCwd: root,
         accountHome: root,
         userDataRoot: join(root, ".flywheel"),
@@ -268,7 +269,7 @@ describe("account runtime attach", () => {
     let requests = 0
     try {
       const attach = createAccountRuntimeAttach({
-        projectRoot: root,
+        ...projectFolders(root),
         executionCwd: root,
         accountHome: root,
         userDataRoot: join(root, ".flywheel"),
@@ -306,7 +307,7 @@ describe("account runtime attach", () => {
     const leave = Promise.withResolvers<void>()
     try {
       const attach = createAccountRuntimeAttach({
-        projectRoot: root,
+        ...projectFolders(root),
         executionCwd: root,
         accountHome: root,
         userDataRoot: join(root, ".flywheel"),
@@ -346,7 +347,7 @@ describe("account runtime attach", () => {
     let launches = 0
     try {
       const attach = createAccountRuntimeAttach({
-        projectRoot: root,
+        ...projectFolders(root),
         executionCwd: root,
         accountHome: root,
         userDataRoot: join(root, ".flywheel"),
@@ -386,7 +387,7 @@ describe("account runtime attach", () => {
     let probes = 0
     try {
       const attach = createAccountRuntimeAttach({
-        projectRoot: root,
+        ...projectFolders(root),
         executionCwd: root,
         accountHome: root,
         userDataRoot: join(root, ".flywheel"),
@@ -425,7 +426,7 @@ describe("account runtime attach", () => {
     let launches = 0
     try {
       const attach = createAccountRuntimeAttach({
-        projectRoot: root,
+        ...projectFolders(root),
         executionCwd: root,
         accountHome: root,
         userDataRoot: join(root, ".flywheel"),
@@ -457,7 +458,7 @@ describe("account runtime attach", () => {
     let cutovers = 0
     try {
       const attach = createAccountRuntimeAttach({
-        projectRoot: root,
+        ...projectFolders(root),
         executionCwd: root,
         accountHome: root,
         userDataRoot: join(root, ".flywheel"),

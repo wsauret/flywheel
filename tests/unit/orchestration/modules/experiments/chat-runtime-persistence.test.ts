@@ -15,10 +15,11 @@ import { createExperimentsRuntime, experimentsRuntime, type ExperimentsRuntime }
 import type { ExperimentFact } from "../../../../../src/orchestration/modules/experiments/state/facts.js"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import type { CommandOutcome } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
-import { testDirectories } from "../../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { moduleRuntimeServices } from "../../../../helpers/module-runtime-services.js"
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js"
 import { EXPERIMENT_OPERATION_KIND, experimentInterruptionMessage } from "../../agent-runtime/tools/_fixtures.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const directories: string[] = []
 const stores: ReturnType<typeof createSqliteEventStore>[] = []
@@ -31,7 +32,7 @@ const tree = "a".repeat(40)
 
 /** The kernel services the experiments runtime reads, over one interactive
  *  chat runner; every other service is unused by the loop under test. */
-function experimentServices(input: Pick<ModuleRuntimeServices, "projectRoot" | "executionCwd" | "sessionId" | "runOwnedCommand" | "sessionEventStore" | "sessionEventWriter">): ModuleRuntimeServices {
+function experimentServices(input: Pick<ModuleRuntimeServices, "projectRoot" | "stateDir" | "executionCwd" | "sessionId" | "runOwnedCommand" | "sessionEventStore" | "sessionEventWriter">): ModuleRuntimeServices {
   return moduleRuntimeServices({ ...input, projectionReader: input.sessionEventStore })
 }
 const commandResult = (stdout = ""): OwnedCommandResult => ({
@@ -124,7 +125,7 @@ async function fixture(
   await writer.record(initializedFact(directory, maxIterations))
   const commands: string[] = []
   const runtime = createExperimentsRuntime(experimentServices({
-    projectRoot: directory,
+    ...projectFolders(directory),
     executionCwd: directory,
     sessionId,
     runOwnedCommand: controlledCommands(commands, gate),
@@ -132,7 +133,7 @@ async function fixture(
     sessionEventWriter: writer,
   }))
   if (!runtime) throw new Error("expected experiments runtime")
-  await expect(stat(join(resolveSessionDir(sessionId, directory), "scratch"))).rejects.toMatchObject({ code: "ENOENT" })
+  await expect(stat(join(resolveSessionDir(sessionId, projectStateDir(directory)), "scratch"))).rejects.toMatchObject({ code: "ENOENT" })
   return { directory, store, writer, commands, runtime }
 }
 
@@ -141,7 +142,7 @@ type Target = Awaited<ReturnType<typeof fixture>>
 function toolContext(target: Target, toolUseId: string) {
   return dispatchedToolContext({
     executionCwd: target.directory,
-    userDataRoot: `${target.directory}/.test-account`, projectRoot: target.directory,
+    userDataRoot: `${target.directory}/.test-account`, ...projectFolders(target.directory),
     sessionId: "test",
     toolUseId,
     artifactScopeId: "test-artifacts",
@@ -162,7 +163,7 @@ async function seedRunningHold(target: Target): Promise<void> {
 
 function reopen(target: Target): ExperimentsRuntime {
   const reopened = createExperimentsRuntime(experimentServices({
-    projectRoot: target.directory,
+    ...projectFolders(target.directory),
     executionCwd: target.directory,
     sessionId: "test",
     runOwnedCommand: controlledCommands(target.commands),

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Session modal: open, navigate, switch and delete.
+# Session list: open, navigate, switch and delete.
 source "$(dirname "$0")/lib/e2e-framework.sh"
 init_e2e "session-modal" "$@"
 start_app
@@ -12,15 +12,15 @@ sleep "$WAIT_MEDIUM"
 send_text "say exactly: chat B for modal tests"
 wait_and_capture "$WAIT_RESPONSE" "setup-chatB.log"
 
-# ── T-04: Session Modal Open/Close ──
-echo "T-04: Session Modal Navigation"
+# ── T-04: Session List Open/Close ──
+echo "T-04: Session List Navigation"
 send_keys C-s
 wait_and_capture 1 "T-04a-modal-open.log"
-assert_contains "T-04a-modal-open.log" "Sessions" "T-04a-open" || true
+assert_contains "T-04a-modal-open.log" "esc close" "T-04a-open" || true
 
 send_keys Escape
 wait_and_capture 1 "T-04c-modal-close.log"
-assert_not_contains "T-04c-modal-close.log" "Sessions" "T-04c-closed" || true
+assert_not_contains "T-04c-modal-close.log" "esc close" "T-04c-closed" || true
 
 # ── T-06: Switch to Background Session ──
 echo "T-06: Switch to Background Session"
@@ -52,15 +52,15 @@ capture "T-07a-before-delete.log"
 
 send_keys C-d; sleep 0.5
 capture "T-07b-confirm-prompt.log"
-assert_contains "T-07b-confirm-prompt.log" "Sessions" "T-07b-still-open" || true
+assert_contains "T-07b-confirm-prompt.log" "esc close" "T-07b-still-open" || true
 
 send_keys C-d; sleep 1
 capture "T-07c-after-delete.log" 0
 assert_contains "T-07c-after-delete.log" "Session deleted:" "T-07c-deleted" || true
 send_keys Escape; sleep 1
 
-# ── T-34: Open sessions modal via command palette ──
-echo "T-34: Sessions modal via command palette"
+# ── T-34: Open the session list via command palette ──
+echo "T-34: Session list via command palette"
 send_text "/help"
 wait_and_capture "$WAIT_SHORT" "T-34a-palette-open.log"
 assert_contains "T-34a-palette-open.log" "Commands" "T-34a-palette" || true
@@ -68,7 +68,7 @@ send_keys Down; sleep 0.2
 send_keys Down; sleep 0.2
 send_keys Enter
 wait_and_capture 1 "T-34b-sessions-via-palette.log"
-assert_contains "T-34b-sessions-via-palette.log" "Sessions" "T-34b-sessions-opened" || true
+assert_contains "T-34b-sessions-via-palette.log" "ctrl+d delete" "T-34b-sessions-opened" || true
 assert_not_contains "T-34b-sessions-via-palette.log" "Commands" "T-34b-palette-closed" || true
 send_keys Escape; sleep 1
 

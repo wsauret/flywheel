@@ -12,6 +12,7 @@ import { RequestToolMap } from "../../../../helpers/request-tool-surface.js";
 import { makeCaptureClient } from "./_loop-fixtures.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { discardingSessionFactWriter } from "../../../../helpers/event-writer-doubles.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 const echoTool: RuntimeTool = {
   name: "echo",
@@ -24,7 +25,7 @@ const echoTool: RuntimeTool = {
 
 describe("agent loop durable turn save points", () => {
   const loopIdentity = {
-    userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     providerSessionKey: "loop-savepoint", promptCacheKey: "loop-savepoint",
     artifactScopeId: "loop-savepoint",
     retrievalSessionId: "loop-savepoint",

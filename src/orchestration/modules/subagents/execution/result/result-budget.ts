@@ -12,6 +12,7 @@
  * states what was cut and where the full content is.
  */
 
+import type { ProjectStateDir } from "../../../../../infra/platform/files/project-state-directory.js";
 import { displayRelativePath } from "../../../../../infra/substrate/output/tools/detail-helpers.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import { truncateHeadTail } from "../../../../../infra/substrate/output/text/truncate-output.js";
@@ -51,7 +52,7 @@ export interface ResultBudget {
   /** Characters the parent reads of this result, from `resultCharBudget`. */
   cap: number;
   executionCwd: string;
-  projectRoot: string;
+  stateDir: ProjectStateDir;
   /** Breadcrumb tree the full content is saved into. */
   artifactScopeId: string;
   /** Breadcrumb filename prefix so saved files are attributable per persona. */
@@ -77,7 +78,7 @@ export async function boundHandoff(handoff: HandoffContent, budget: ResultBudget
   const full = JSON.stringify(handoff, null, 2);
   if (full.length <= budget.cap) return full;
 
-  const saved = await saveFullOutput(full, `subagent-handoff-${budget.agentType}`, budget.projectRoot, budget.artifactScopeId);
+  const saved = await saveFullOutput(full, `subagent-handoff-${budget.agentType}`, budget.stateDir, budget.artifactScopeId);
   const location: SavedLocation = saved
     ? { full_handoff_path: displayRelativePath(saved, budget.executionCwd) }
     : { full_handoff_unsaved: true };
@@ -101,7 +102,7 @@ export async function boundText(text: string, budget: ResultBudget): Promise<str
     content: text,
     maxBytes: budget.cap,
     executionCwd: budget.executionCwd,
-    projectRoot: budget.projectRoot,
+    stateDir: budget.stateDir,
     artifactScopeId: budget.artifactScopeId,
     toolName: `subagent-${budget.agentType}`,
   });

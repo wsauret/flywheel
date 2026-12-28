@@ -11,6 +11,7 @@ import { asAsyncEventReadSurface, type StoredFact } from "../../../../../src/inf
 import { InvariantViolation } from "../../../../../src/infra/guards/invariant";
 import { extractContent, resolveToolContentReference } from "../../../../../src/infra/substrate/runtime-facts/tool-content";
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
 
 describe("createEventProjection", () => {
   interface PositionState {
@@ -407,7 +408,7 @@ describe("catch-up logging volume", () => {
 
   afterEach(async () => {
     await DebugLog.close();
-    await Log.init({ dir: makeTmpDir(), level: "INFO" });
+    await Log.init({ stateDir: projectStateDir(makeTmpDir()), level: "INFO" });
     await DebugLog.close();
     for (const root of roots) fs.rmSync(root, { recursive: true, force: true });
     roots.clear();
@@ -419,7 +420,7 @@ describe("catch-up logging volume", () => {
 
   test("a fast fold of many events writes no record at the default level", async () => {
     const baseDir = makeTmpDir();
-    await Log.init({ dir: baseDir, level: "INFO" });
+    await Log.init({ stateDir: projectStateDir(baseDir), level: "INFO" });
 
     const projection = createEventProjection(asAsyncEventReadSurface(inMemoryEventReader(factsFor(200))), counting);
     expect((await projection.replay()).n).toBe(200);
@@ -430,7 +431,7 @@ describe("catch-up logging volume", () => {
 
   test("a replay from the start over a large event count records one completion at the default level", async () => {
     const baseDir = makeTmpDir();
-    await Log.init({ dir: baseDir, level: "INFO" });
+    await Log.init({ stateDir: projectStateDir(baseDir), level: "INFO" });
 
     // A projection rebuilt from the start on every store change is the
     // replay starvation this record keeps visible, however fast each fold is.
@@ -443,7 +444,7 @@ describe("catch-up logging volume", () => {
 
   test("a fold slow enough to explain a pause records one completion at the default level", async () => {
     const baseDir = makeTmpDir();
-    await Log.init({ dir: baseDir, level: "INFO" });
+    await Log.init({ stateDir: projectStateDir(baseDir), level: "INFO" });
     let now = 0;
     // Each clock read moves on a second, so the fold's start and end are far apart.
     const clock = spyOn(performance, "now").mockImplementation(() => { now += 1_000; return now; });
@@ -460,7 +461,7 @@ describe("catch-up logging volume", () => {
 
   test("the routine fold is recoverable at DEBUG without idle replay records", async () => {
     const baseDir = makeTmpDir();
-    await Log.init({ dir: baseDir, level: "DEBUG" });
+    await Log.init({ stateDir: projectStateDir(baseDir), level: "DEBUG" });
 
     const projection = createEventProjection(asAsyncEventReadSurface(inMemoryEventReader(factsFor(5))), counting);
     expect((await projection.replay()).n).toBe(5);

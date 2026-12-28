@@ -21,6 +21,9 @@ import { campaignHeadlessOutcome } from "../../../../../../../bench/chat-ab/camp
 import type { ConversationDedup } from "../../../../../../../src/orchestration/session/diagnostics/provider-request-audit-recorder.js";
 import { auditTool, providerRequestFacts } from "../../../../session/_provider-request-audit-fixtures.js";
 
+/** Every launch names the data folder of its workspace, where the harness reads the evidence. */
+const LAUNCH_ENV = { HOME: "/scratch/home", FLYWHEEL_PROJECT_DATA: join("/scratch/project", ".flywheel") };
+
 const temporary = temporaryDirectories();
 const plan: RuntimeSessionModelPlanResult = {
   sessionId: "root", profile: { persistedId: "personal", effectiveId: "personal" },
@@ -289,9 +292,9 @@ test("accepts a completed execution only after verified settings and the turn's 
   const snapshot = fixture.launches[0]!.command.at(-1)!;
   expect(basename(dirname(snapshot))).toStartWith("flywheel-auth-bundle-");
   expect(fixture.launches).toEqual([
-    { command: ["subject", "headless", "snapshot-auth", "--auth-profile", "Personal", "--output", snapshot], env: { HOME: "/scratch/home" } },
-    { command: ["subject", "--headless", "--acp", "--auth-snapshot", snapshot, "--project-root", "/scratch/project"], env: { HOME: "/scratch/home" } },
-    { command: ["subject", "events", "evidence", "--session", "root", "--project-root", "/scratch/project"], env: { HOME: "/scratch/home" } },
+    { command: ["subject", "headless", "snapshot-auth", "--auth-profile", "Personal", "--output", snapshot], env: LAUNCH_ENV },
+    { command: ["subject", "--headless", "--acp", "--auth-snapshot", snapshot, "--project-root", "/scratch/project"], env: LAUNCH_ENV },
+    { command: ["subject", "events", "evidence", "--session", "root", "--project-root", "/scratch/project"], env: LAUNCH_ENV },
   ]);
   expect(fixture.staged).toEqual([true]);
   expect(existsSync(dirname(snapshot))).toBe(false);
@@ -437,9 +440,9 @@ test("prepares once, resumes after an inherited role edit, retains each cell's c
     const snapshot = preflight.launches[0]!.command.at(-1)!;
     expect(preflight.launches[0]).toEqual({
       command: [process.execPath, "--conditions=browser", join("/scratch/source", "scripts", "source-cli.ts"), "headless", "snapshot-auth", "--auth-profile", "personal", "--provider", "chatgpt", "--provider", "claude_agent_sdk", "--output", snapshot],
-      env: { HOME: "/scratch/home", CLAUDE_CODE_OAUTH_TOKEN: "synthetic-setup-token" },
+      env: { ...LAUNCH_ENV, CLAUDE_CODE_OAUTH_TOKEN: "synthetic-setup-token" },
     });
-    expect(preflight.launches.slice(1).map(launch => launch.env)).toEqual([{ HOME: "/scratch/home" }, { HOME: "/scratch/home" }]);
+    expect(preflight.launches.slice(1).map(launch => launch.env)).toEqual([LAUNCH_ENV, LAUNCH_ENV]);
     for (const offered of ["none", "root", "child", "missing"]) {
       const checked = subject({ toolAudit: offered === "missing" ? [] : await toolAudit(offered),
         evidence: { ...evidence, sessions: evidence.sessions.map(session => session.sessionId === "child" ? { ...session, kind: "workflow-agent" } : session) } });
@@ -605,10 +608,7 @@ test.each([
 test("incomplete descendant discovery preserves parent usage but not tree totals or counts", async () => {
   const partial = {
     ...evidence, descendantDiscovery: "incomplete",
-    metadataGaps: [
-      { sessionId: "corrupt-session", kind: "corrupt", scope: "workspace" },
-      { sessionId: "missing-child", kind: "missing", scope: "descendant" },
-    ],
+    metadataGaps: [{ sessionId: "corrupt-session", kind: "corrupt", scope: "workspace" }, { sessionId: "missing-child", kind: "missing", scope: "descendant" }],
   };
   const fixture = subject({ evidence: partial });
   const result = await executeHeadlessBenchmark(fixture.input);

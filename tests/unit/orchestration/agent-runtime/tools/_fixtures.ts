@@ -16,6 +16,7 @@ import type { SessionContentNode } from "../../../../../src/infra/substrate/sess
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
 import { discardingSessionFactWriter } from "../../../../helpers/event-writer-doubles.js"
+import { projectFolders } from "../../../../helpers/directories.js";
 
 /** A capability boundary over one selection, optionally under a grant an
  *  operation was already admitted with. `admissions` records every operation
@@ -59,7 +60,7 @@ export function testGrant(
 export function makeContext(overrides?: Partial<DispatchedToolContext>): DispatchedToolContext {
   return dispatchedToolContext({
     executionCwd: os.tmpdir(),
-    userDataRoot: `${os.tmpdir()}/.test-account`, projectRoot: os.tmpdir(),
+    userDataRoot: `${os.tmpdir()}/.test-account`, ...projectFolders(os.tmpdir()),
     artifactScopeId: "test-artifacts",
     retrievalSessionId: "test-retrieval",
     // Production always hands tools a launcher; a test that wants a container

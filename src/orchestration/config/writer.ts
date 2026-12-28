@@ -1,16 +1,18 @@
-import { configurationReferenceFile } from "../../infra/platform/files/paths.js";
+import { configurationReferenceFile, projectSettingsFile } from "../../infra/platform/files/paths.js";
+import type { ProjectSettingsDir } from "../../infra/platform/files/project-state-directory.js";
 import { errorMessage } from "../../infra/diagnostics/error-message.js";
 import { canonicalModelId } from "../../infra/providers/model-id.js";
 import { withConfigOwnership, withConfigOwnershipBlocking, type ConfigOwnership } from "./config-file.js";
 import type { ModelAssignmentExpected, ModelAssignmentPatch, ModelSelectionSlot } from "../../protocol/auth/model-assignment-protocol-types.js";
 import { AGENT_ROLE_IDS, AUX_ROLE_IDS, DEFAULT_ROLES, type RoleId } from "./roles.js";
-import { convertRetiredConfig } from "./retired-config-tables.js";
+import { convertRetiredConfig } from "./conversion/retired-config-tables.js";
 import { persistedDisabledModuleIds, persistedEnabledModuleIds } from "../../protocol/runtime/module-ids.js";
 import { CONFIG_DEFAULTS, type FlywheelConfig } from "./schema/schema.js";
 import { PERSISTED_SETTING_DEFINITIONS, persistedSettingDefinition } from "./schema/setting-definitions.js";
 import { configLines, findFieldIndex, findSectionEnd, patchSemanticAssignment, removeAssignment, removeSection, escapeTomlString, quoteTomlKey, removeSemanticSubtree, replaceAssignment, rootEndIndex, sectionHasKeyLines, upsertSemanticAssignment } from "./config-assignment.js";
 import { profileModuleSectionKeys } from "./schema/config-section.js";
-import { decodeConfigObject } from "./loader.js";
+import { decodeCanonicalConfigText, decodeConfigObject } from "./loader.js";
+import { AUTH_PROFILE_KEY } from "./project-settings.js";
 
 /** A runtime config write reaches us from a live TUI handler (theme, settings
  *  toggles), where the global config file is an external boundary - it can be
@@ -81,16 +83,35 @@ export function pruneStaleConfig(validity: ConfigValidity, options: RoleWriteOpt
   updateModelAssignments({ validity }, options);
 }
 
+interface ProjectWriteOptions extends UpdateModelSelectionOptions {
+  /** The folder of the project's own settings file. Without it, the account's file holds the project's settings. */
+  readonly settingsDir?: ProjectSettingsDir | undefined;
+}
+
 /** Set one canonical project root binding without normalizing unrelated config text. `expected` is the binding
  *  that the caller read, or undefined for none; a file that binds the project otherwise refuses the write as stale. */
-export function setAuthProjectProfile(projectRoot: string, profile: string, expected: string | undefined, options: UpdateModelSelectionOptions): ConfigWriteResult {
-  return updateConfigText((source) => patchAuthProjectProfile(source, projectRoot, expected, profile), options);
+export function setAuthProjectProfile(projectRoot: string, profile: string, expected: string | undefined, options: ProjectWriteOptions): ConfigWriteResult {
+  return writeProjectBinding(projectRoot, expected, profile, options);
 }
 
 /** Remove one canonical project root binding without changing the rest of its table. `expected` is the binding
  *  that the caller read; a file that binds the project otherwise refuses the write as stale. */
-export function removeAuthProjectProfile(projectRoot: string, expected: string | undefined, options: UpdateModelSelectionOptions): ConfigWriteResult {
-  return updateConfigText((source) => patchAuthProjectProfile(source, projectRoot, expected, undefined), options);
+export function removeAuthProjectProfile(projectRoot: string, expected: string | undefined, options: ProjectWriteOptions): ConfigWriteResult {
+  return writeProjectBinding(projectRoot, expected, undefined, options);
+}
+
+function writeProjectBinding(projectRoot: string, expected: string | undefined, profile: string | undefined, options: ProjectWriteOptions): ConfigWriteResult {
+  const { settingsDir } = options;
+  if (settingsDir === undefined) return updateConfigText((source) => patchAuthProjectProfile(source, projectRoot, expected, profile), options);
+  const path = projectSettingsFile(settingsDir);
+  const binding = [AUTH_PROFILE_KEY];
+  return writeResult(() => withConfigOwnershipBlocking({ configPath: path }, (config) => {
+    const source = config.readText();
+    const decode = (text: string) => decodeCanonicalConfigText("", {}, options.userDataRoot, undefined, { projectRoot, path, text });
+    if (decode(source).config.auth.project_profiles[projectRoot] !== expected) throw new ConfigStaleWriteError();
+    const next = profile === undefined ? removeSemanticSubtree(source, binding) : upsertSemanticAssignment(source, binding, tomlLiteral(profile));
+    return publishText(config, source, next, (text) => { decode(text); });
+  }));
 }
 
 /** Transfer only bindings to the retired id and remove its complete settings subtree in one commit. */
@@ -257,8 +278,12 @@ function updateConfigText(
   patch: (source: string) => string,
   options: UpdateModelSelectionOptions,
 ): ConfigWriteResult {
+  return writeResult(() => withConfigOwnershipBlocking(options, (config) => commitConfigText(config, patch, options)));
+}
+
+function writeResult(write: () => ConfigWriteResult): ConfigWriteResult {
   try {
-    return withConfigOwnershipBlocking(options, (config) => commitConfigText(config, patch, options));
+    return write();
   } catch (err) {
     return { ok: false, error: err instanceof ConfigWriteError ? err : new ConfigWriteError(errorMessage(err)) };
   }
@@ -286,10 +311,13 @@ function commitConfigText(config: ConfigOwnership, patch: (source: string) => st
   const read = convertRetiredConfig(config, (candidate) => decodeConfigText(candidate, userDataRoot), options);
   if (read.kind === "failure") throw new ConfigWriteError("Config file was refused or unreadable");
   const source = read.kind === "text" ? read.text : "";
-  const next = patch(source);
+  return publishText(config, source, patch(source), (text) => { decodeConfigText(text, userDataRoot); });
+}
+
+/** Publishes `next` in the place of `source`, unless they are equal. `decode` throws for a text that is no valid file. */
+function publishText(config: ConfigOwnership, source: string, next: string, decode: (text: string) => void): ConfigWriteResult {
   if (next === source) return { ok: true };
-  Bun.TOML.parse(next);
-  decodeConfigText(next, userDataRoot);
+  decode(next);
   const durability = config.write(next);
   return durability ? { ok: true, durabilityError: new ConfigWriteError(errorMessage(durability)) } : { ok: true };
 }
@@ -444,11 +472,6 @@ export function patchProfileBoolean(
   sectionEnd -= removeAssignment(lines, fieldIndex);
   if (!sectionHasKeyLines(lines, sectionStart + 1, sectionEnd)) removeSection(lines, sectionStart, sectionEnd);
   return lines.join("\n");
-}
-
-/** Persist one project setting under `projects.<canonical root>`. */
-export function patchProjectSetting(source: string, projectRoot: string, key: string, value: TomlValue): string {
-  return upsertSemanticAssignment(source, ["projects", projectRoot, key], tomlLiteral(value));
 }
 
 /** Persist one provider-scoped numeric setting under

@@ -7,13 +7,14 @@ import type { LocalSqliteEventStore } from "../../../../src/infra/substrate/stor
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { analyzeStreamGaps } from "../../../../src/orchestration/session/diagnostics/provider-stream-gaps"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 let tmpDir: string
 let store: LocalSqliteEventStore
 
 beforeEach(() => {
   tmpDir = mkdtempSync(join(tmpdir(), "flywheel-stream-gaps-"))
-  store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
 })
 
 afterEach(() => {
@@ -44,7 +45,7 @@ describe("stream gap analysis", () => {
     appendSummary("req-a", 1_000, { firstVisibleDeltaMs: 300 })
     appendSummary("req-b", 1_020, { countsByKind: { "response.created": 1 }, firstVisibleDeltaMs: 700, interDelta: { ...INTER_DELTA, count: 6, meanMs: 1_000, p50Ms: 5_000 } })
 
-    expect(analyzeStreamGaps({ baseDir: tmpDir })).toMatchObject({
+    expect(analyzeStreamGaps({ stateDir: projectStateDir(tmpDir) })).toMatchObject({
       requests: 2,
       warmup: { count: 2, mean: 500 },
       warmupByProvider: [{ provider: "anthropic" }, { provider: "openai" }],
@@ -52,16 +53,16 @@ describe("stream gap analysis", () => {
       interDelta: { count: 8, mean: 1_500, p50: 4_000, ge1s: 4 },
       bigGapTransitions: [{ transition: "thinking_delta->text_delta", count: 2 }],
     })
-    expect(analyzeStreamGaps({ baseDir: tmpDir, requestId: "req-a" })).toMatchObject({ requests: 1, warmup: { count: 1, p50: 300 } })
-    expect(analyzeStreamGaps({ baseDir: tmpDir, sinceTimestamp: 1_010 })).toMatchObject({ requests: 1, warmup: { count: 1, p50: 700 } })
-    expect(analyzeStreamGaps({ baseDir: tmpDir, untilTimestamp: 1_010 })).toMatchObject({ requests: 1, warmup: { count: 1, p50: 300 } })
+    expect(analyzeStreamGaps({ stateDir: projectStateDir(tmpDir), requestId: "req-a" })).toMatchObject({ requests: 1, warmup: { count: 1, p50: 300 } })
+    expect(analyzeStreamGaps({ stateDir: projectStateDir(tmpDir), sinceTimestamp: 1_010 })).toMatchObject({ requests: 1, warmup: { count: 1, p50: 700 } })
+    expect(analyzeStreamGaps({ stateDir: projectStateDir(tmpDir), untilTimestamp: 1_010 })).toMatchObject({ requests: 1, warmup: { count: 1, p50: 300 } })
   })
 
   test("folds a stream summary and passes over the rows of a deleted chat in a retired version", () => {
     appendSummary("req-1", 1_000)
     for (const version of [1, 2]) appendSummary(`req-retired-${version}`, 1_000, {}, version)
 
-    const report = analyzeStreamGaps({ baseDir: tmpDir })
+    const report = analyzeStreamGaps({ stateDir: projectStateDir(tmpDir) })
 
     expect(report.requests).toBe(1)
     expect(report.warmup).toMatchObject({ count: 1, p50: 250 })
@@ -76,6 +77,6 @@ describe("stream gap analysis", () => {
     // the parse-once boundary must surface it, not drop the row.
     appendSummary("req-bad", 1_000, { turn: 0 })
 
-    expect(() => analyzeStreamGaps({ baseDir: tmpDir })).toThrow(InvariantViolation)
+    expect(() => analyzeStreamGaps({ stateDir: projectStateDir(tmpDir) })).toThrow(InvariantViolation)
   })
 })

@@ -1,5 +1,6 @@
 import type { AttachedRuntimeClient, SessionRow, Unsubscribe } from "../../runtime/app-service-types.js"
 import type { StoppedChat, UnreadChatsView } from "../../session/unread-protocol-types.js"
+import type { AccountFeedChat } from "../../rpc/account-feed.js"
 
 /** One desktop notice: what an operating-system notification shows. */
 export interface DesktopNotice {
@@ -24,6 +25,33 @@ export function stopNoticeLine(stopped: Pick<StoppedChat, "ending">, title: stri
   const what = stopped.ending.kind === "completed" ? "finished" : "stopped on an error"
   const chat = (title || "A session").replace(/\s+/g, " ").trim()
   return `${chat.length > STOP_TITLE_LIMIT ? `${chat.slice(0, STOP_TITLE_LIMIT - 1)}…` : chat} ${what}`
+}
+
+function questionNotice(sessionId: string, questionId: string, title: string | undefined): DesktopNotice {
+  return { sessionId, key: `question:${questionId}`, title: "Flywheel has a question", body: title || "A session waits for your answer" }
+}
+
+function stopNotice(chat: Pick<StoppedChat, "ending" | "stopKey">, sessionId: string, title: string | undefined): DesktopNotice {
+  return { sessionId, key: `stop:${sessionId}:${chat.stopKey}`, title: "Flywheel", body: stopNoticeLine(chat, title) }
+}
+
+/** The page that a new row of the account feed asks for, after the row that
+ *  the client held of the chat, if any: a question that opened, or a stop
+ *  that the service announced. It has the words of `createDesktopPages`.
+ *
+ *  Only what is new to the person pages (PI-INTERACTION-052). The first list
+ *  of a project is a baseline, which the feed reader reports as no change, so
+ *  it pages no one. What the client already saw never pages again: a read, a
+ *  mark, and a new connection change neither the opening time of a question
+ *  nor the announced stop. A question that opened, or a stop that the service
+ *  announced, while the client had no feed is new, so it pages when the next
+ *  connection lists it. A stop that was read before its change arrived is no
+ *  longer `stopped`, and pages no one. */
+export function feedNotice(before: AccountFeedChat | undefined, chat: AccountFeedChat): { readonly kind: DesktopPageDecision["kind"]; readonly notice: DesktopNotice } | undefined {
+  const { id, title, question, stopped, announcedStop } = chat
+  if (question !== undefined && question.openedAt !== before?.question?.openedAt) return { kind: "question", notice: questionNotice(id, String(question.openedAt), title) }
+  if (announcedStop !== undefined && announcedStop !== before?.announcedStop && stopped?.stopKey === announcedStop) return { kind: "stop", notice: stopNotice(stopped, id, title) }
+  return undefined
 }
 
 /** A page is suppressed when status covers it or the question or stop
@@ -112,18 +140,14 @@ export function createDesktopPages(options: {
 
   function pageQuestion(sessionId: string, questionId: string): void {
     // The question was answered, or another replaced it, while the row was read.
-    void page(sessionId, undefined, () => open.get(sessionId) === questionId, (title) => ({
-      sessionId, key: `question:${questionId}`, title: "Flywheel has a question", body: title || "A session waits for your answer",
-    }))
+    void page(sessionId, undefined, () => open.get(sessionId) === questionId, (title) => questionNotice(sessionId, questionId, title))
   }
 
   function pageStop(chat: StoppedChat): void {
     const { sessionId, stopKey } = chat
     pendingStops.set(sessionId, stopKey)
     // The person read the chat, or a new turn started, while the row was read.
-    void page(sessionId, chat, () => pendingStops.get(sessionId) === stopKey, (title) => ({
-      sessionId, key: `stop:${sessionId}:${stopKey}`, title: "Flywheel", body: stopNoticeLine(chat, title),
-    })).finally(() => { if (pendingStops.get(sessionId) === stopKey) pendingStops.delete(sessionId) })
+    void page(sessionId, chat, () => pendingStops.get(sessionId) === stopKey, (title) => stopNotice(chat, sessionId, title)).finally(() => { if (pendingStops.get(sessionId) === stopKey) pendingStops.delete(sessionId) })
   }
 
   /** Drops each page still reading its title whose stop `view` no longer lists. */

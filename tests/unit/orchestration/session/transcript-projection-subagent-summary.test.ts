@@ -6,14 +6,15 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { createTranscriptProjectionCache } from "../../../../src/orchestration/app-service/projections/output/transcript-projection-cache"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
-import { temporaryDirectories } from "../../../helpers/directories"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const directories = temporaryDirectories()
 let baseDir: string
 let store: LocalSqliteEventStore
 beforeEach(() => {
   baseDir = directories("subagent-summary-")
-  store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
 })
 afterEach(async () => { await store.close() })
 
@@ -26,7 +27,7 @@ it.each([
   ["partial", "completed", undefined],
   ["partial", "partial", "Finished all remaining work"],
 ] as const)("states the selected handoff after a person resumes a %s child as %s (summary=%s)", async (earlierStatus, laterStatus, expected) => {
-  const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+  const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store })
   const sessionId = await manager.createChat({ name: "Chat" })
   const conversationId = (await manager.listMetadata()).sessions.find((session) => session.id === sessionId)?.conversationId
   if (!conversationId) throw new Error("Missing parent conversation")

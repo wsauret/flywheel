@@ -25,6 +25,8 @@ import { workflowMembershipReader } from "../../../../src/orchestration/session/
 import { composeWorkflowCompanions } from "../../../../src/workflows/vm/control/companions.js";
 import { loadQueueFromEvents } from "../../../../src/workflows/vm/recovery/workflow-view.js";
 import { WorkflowDefinitionSchema, type WorkflowDefinition } from "../../../../src/workflows/schema/workflow-schema.js";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../helpers/directories.js";
 
 const testBindings = (ids: readonly string[]) => testResolvedAgents(ids.map((id) => testResolvedAgent(id, TEST_SKILL, { name: TEST_SKILL.name })));
 
@@ -95,7 +97,7 @@ export function makeDeps(
   projectRoot: string,
   overrides?: Partial<SessionManagerDeps>,
 ): SessionManagerDeps {
-  if (overrides && "store" in overrides && overrides.store) return { projectRoot, executionCwd: projectRoot, ...overrides, store: overrides.store };
+  if (overrides && "store" in overrides && overrides.store) return { ...projectFolders(projectRoot), executionCwd: projectRoot, ...overrides, store: overrides.store };
   return makeDepsWithStore(projectRoot, overrides).deps;
 }
 
@@ -103,7 +105,7 @@ export function makeDepsWithStore(
   projectRoot: string,
   overrides?: Partial<Omit<SessionManagerDeps, "store">>,
 ) {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot));
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)));
   ownedStores.add(store);
   const close = store.close;
   store.close = () => {
@@ -111,7 +113,7 @@ export function makeDepsWithStore(
     close();
   };
   const deps = {
-    projectRoot,
+    ...projectFolders(projectRoot),
     executionCwd: projectRoot,
     ...overrides,
     store,

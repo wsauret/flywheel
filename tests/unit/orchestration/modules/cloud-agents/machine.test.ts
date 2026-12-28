@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test"
 import { Redacted } from "effect"
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { projectEntryDir, stateInEntry } from "../../../../../src/infra/platform/files/project-state-directory.js"
 import { applyPatchDefinition } from "../../../../../src/orchestration/agent-runtime/tools/edit/apply-patch.js"
 import { editDefinition } from "../../../../../src/orchestration/agent-runtime/tools/edit/edit.js"
 import { writeDefinition } from "../../../../../src/orchestration/agent-runtime/tools/edit/write.js"
@@ -66,6 +67,21 @@ describe("the tools of an agent on a cloud machine", () => {
     expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("one\nTWO\nTHREE\n")
     expect(atResult).toEqual([["a.txt modified"], ["a.txt modified", "a.txt modified"], ["a.txt modified", "a.txt modified", "b.txt created"]])
     expect(stored.facts.filter((fact) => fact.type === "file.changed").map(({ payload }) => payload.origin)).toMatchObject([{ toolUseId: "call-1" }, { toolUseId: "call-2" }, { toolUseId: "call-3" }])
+  })
+
+  onSharedDisk("write in the entry of the project when its data is there, and not in that of another project", async () => {
+    const { home, launched } = setup()
+    const userDataRoot = realpathSync(directory("cloud-machine-account-"))
+    const stateDir = stateInEntry(projectEntryDir(userDataRoot, "app"))
+    const scratchDir = join(stateDir, "sessions", SESSION, "scratch")
+    const { bash } = home({ machine: { stateDir } })
+    const context = { stateDir, userDataRoot, scratchDir }
+    expect(words(await bash({ command: `echo x > ${join(projectEntryDir(userDataRoot, "other"), "memory", "a.md")}` }, context))).toContain("another project")
+    expect(launched()).toBe(0)
+    void bash({ command: `echo x > ${join(scratchDir, "a.md")}` }, context).catch(() => {})
+    await eventually("the command starts", () => launched() === 1)
+    // The machine makes the session folder at the path that it has here.
+    expect(existsSync(scratchDir)).toBe(true)
   })
 
   onSharedDisk("keep there what a loop read, so an edit of a file that it did not read is named as at home", async () => {

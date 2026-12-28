@@ -99,6 +99,11 @@ export interface CliVerb extends CliVerbSummary {
    *  the module is on or the verb runs while off. For every other verb,
    *  dispatch prints the noun's usage and does not run the verb. */
   readonly answersHelp?: true
+  /** The verb reads or changes the project's stored data itself, in the data
+   *  folder that its directories name, and never through the account service.
+   *  So it also works on a folder that the person names with
+   *  `--project-data`, such as exported evidence (PI-AGENT-210). */
+  readonly readsProjectData?: true
   /** Invocations of the verb that the root help and the generated CLI
    *  reference list as rows of their own, after the verb's row, such as a
    *  sub-verb with flags of its own. */

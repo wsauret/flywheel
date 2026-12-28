@@ -10,6 +10,7 @@ import { describeFailure } from "./format/failure-message.js"
 import { RESET_POLICIES_PENDING, RESET_PROFILE_CHANGED, prepareSettingsReset } from "../../../src/protocol/settings/settings-reset.js"
 import { stepWorkflowsMode, workflowModeUnavailableReason } from "../../../src/protocol/client/capabilities.js"
 import { autoInstallCopy, persistentProcessesCopy } from "../../../src/protocol/client/runtime/copy/runtime-policy-copy.js"
+import { PROJECT_DATA_COPY } from "../../../src/protocol/client/projects/project-data-copy.js"
 import { changeHeaderChoice, type HeaderChange } from "../../../src/protocol/client/session/header/header-choice.js"
 import { changePromptSections, type PromptSectionChange } from "../../../src/protocol/settings/prompt-sections.js"
 import { actionKey } from "./action-key.js"
@@ -34,12 +35,16 @@ export type InlineSettingAction =
   | { readonly kind: "set-fast"; readonly on: boolean }
   | { readonly kind: "set-compaction-threshold"; readonly tokens: number }
   | { readonly kind: "set-auto-delete-session-days"; readonly days: number }
+  | { readonly kind: "set-project-data"; readonly place: PanelSettings["projectData"] }
   | { readonly kind: "set-idle-compaction"; readonly on: boolean }
   | { readonly kind: "set-shell-write-guard"; readonly on: boolean }
   | { readonly kind: "set-show-thinking"; readonly on: boolean }
   | { readonly kind: "set-show-build"; readonly on: boolean }
   | { readonly kind: "set-write-syntax-theme"; readonly theme: WriteSyntaxThemeId }
   | { readonly kind: "set-compatible-rendering"; readonly mode: PanelSettings["compatibleRendering"] }
+  | { readonly kind: "set-session-list-preview"; readonly count: PanelSettings["sessionListPreview"] }
+  | { readonly kind: "set-session-list-side"; readonly side: PanelSettings["sessionListSide"] }
+  | { readonly kind: "set-reduce-motion"; readonly on: boolean }
   | { readonly kind: "set-diff-colors"; readonly mode: "theme" | "standard" }
   | { readonly kind: "change-header"; readonly change: HeaderChange }
   | { readonly kind: "set-header-tabs"; readonly count: number }
@@ -63,9 +68,9 @@ export type InlineSettingAction =
 export type SettingId =
   | "persistent" | "updates" | "workflow-mode" | "web-search" | "profile" | "effort" | "compaction" | "thinking"
   | "show-build" | "write-syntax-theme" | "diff-colors" | "git-attribution" | "training-routes" | "project-profile" | "reset" | "preset"
-  | "idle-compaction" | "compatible-rendering"
+  | "idle-compaction" | "compatible-rendering" | "session-list-preview" | "session-list-side" | "reduce-motion"
   | "shell-write-guard"
-  | "auto-delete-session-days" | "header" | "header-tabs" | "prompt-sections"
+  | "auto-delete-session-days" | "project-data" | "header" | "header-tabs" | "prompt-sections"
   | `provider-setting:${string}:${string}` | `module-setting:${string}` | `module:${string}`
 
 export function providerSettingId(setting: Pick<PanelProviderSetting, "providerId" | "key">): SettingId {
@@ -103,12 +108,16 @@ export function settingTarget(action: InlineSettingAction): SettingId {
     case "set-fast": return "effort"
     case "set-compaction-threshold": return "compaction"
     case "set-auto-delete-session-days": return "auto-delete-session-days"
+    case "set-project-data": return "project-data"
     case "set-idle-compaction": return "idle-compaction"
     case "set-shell-write-guard": return "shell-write-guard"
     case "set-show-thinking": return "thinking"
     case "set-show-build": return "show-build"
     case "set-write-syntax-theme": return "write-syntax-theme"
     case "set-compatible-rendering": return "compatible-rendering"
+    case "set-session-list-preview": return "session-list-preview"
+    case "set-session-list-side": return "session-list-side"
+    case "set-reduce-motion": return "reduce-motion"
     case "set-diff-colors": return "diff-colors"
     case "change-header": return "header"
     case "set-header-tabs": return "header-tabs"
@@ -174,20 +183,24 @@ function settingValue(action: InlineSettingAction): string | undefined {
     case "set-fast": return `fast:${action.on}`
     case "set-compaction-threshold": return String(action.tokens)
     case "set-auto-delete-session-days": return String(action.days)
+    case "set-project-data": return action.place
     case "set-idle-compaction":
     case "set-shell-write-guard":
     case "set-show-thinking":
     case "set-show-build":
+    case "set-reduce-motion":
     case "set-module-setting":
     case "set-module":
     case "set-git-ai-attribution":
     case "set-allow-training-routes": return String(action.on)
     case "set-project-profile": return action.profileId ?? ""
     case "set-write-syntax-theme": return action.theme
+    case "set-session-list-side": return action.side
     case "set-compatible-rendering":
     case "set-diff-colors": return action.mode
     case "change-header":
     case "change-prompt-sections": return JSON.stringify(action.change)
+    case "set-session-list-preview":
     case "set-header-tabs": return String(action.count)
     case "set-web-search": return action.provider
     case "set-provider-setting": return String(action.value)
@@ -224,7 +237,9 @@ export function parseProviderSetting(text: string, setting: PanelProviderSetting
 }
 
 /** The workspace switch each direct set writes. */
-const WORKSPACE_SWITCHES = { "set-idle-compaction": "idleCompaction", "set-shell-write-guard": "shellWriteGuard", "set-show-thinking": "showThinking", "set-show-build": "showBuild" } as const
+const WORKSPACE_SWITCHES = { "set-idle-compaction": "idleCompaction", "set-shell-write-guard": "shellWriteGuard", "set-show-thinking": "showThinking", "set-show-build": "showBuild", "set-reduce-motion": "reduceMotion" } as const
+/** The switch of the active profile each direct set writes. */
+const PROFILE_SWITCHES = { "set-git-ai-attribution": "gitAiAttribution", "set-allow-training-routes": "allowTrainingRoutes" } as const
 
 async function resetDefaults(connection: RuntimeConnection, profileId: string, current: PanelSettings, autoInstall: UpdateAutoInstall | undefined): Promise<SettingOutcome> {
   if (current.profileId !== profileId) return { kind: "notice", severity: "warning", message: RESET_PROFILE_CHANGED }
@@ -312,20 +327,22 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
     case "set-idle-compaction":
     case "set-shell-write-guard":
     case "set-show-thinking":
-    case "set-show-build": {
+    case "set-show-build":
+    case "set-reduce-motion": {
       const id = WORKSPACE_SWITCHES[action.kind]
       if (action.on === current[id]) return { kind: "applied" }
       return writeSetting(connection, { id, expected: { kind: "value", value: current[id] }, desired: action.on })
     }
     case "set-write-syntax-theme":
-      if (action.theme === current.writeSyntaxTheme) return { kind: "applied" }
-      return writeSetting(connection, { id: "writeSyntaxTheme", expected: { kind: "value", value: current.writeSyntaxTheme }, desired: action.theme })
+      return writeChange(connection, { id: "writeSyntaxTheme", expected: { kind: "value", value: current.writeSyntaxTheme }, desired: action.theme })
     case "set-compatible-rendering":
-      if (action.mode === current.compatibleRendering) return { kind: "applied" }
-      return writeSetting(connection, { id: "compatibleRendering", expected: { kind: "value", value: current.compatibleRendering }, desired: action.mode })
+      return writeChange(connection, { id: "compatibleRendering", expected: { kind: "value", value: current.compatibleRendering }, desired: action.mode })
+    case "set-session-list-preview":
+      return writeChange(connection, { id: "sessionListPreview", expected: { kind: "value", value: current.sessionListPreview }, desired: action.count })
+    case "set-session-list-side":
+      return writeChange(connection, { id: "sessionListSide", expected: { kind: "value", value: current.sessionListSide }, desired: action.side })
     case "set-diff-colors":
-      if (action.mode === current.diffColors) return { kind: "applied" }
-      return writeSetting(connection, { id: "diffColors", expected: { kind: "value", value: current.diffColors }, desired: action.mode })
+      return writeChange(connection, { id: "diffColors", expected: { kind: "value", value: current.diffColors }, desired: action.mode })
     case "change-header":
     case "set-header-tabs":
       return writeHeader(connection, current, action)
@@ -336,17 +353,19 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
       return writeSetting(connection, { id: "module", section: setting.section, key: setting.key, expected: { kind: "value", value: [...setting.value] }, desired: [...action.value] })
     }
     case "set-git-ai-attribution":
-      if (action.on === current.gitAiAttribution) return { kind: "applied" }
-      return writeProfileSetting(connection, current.profileId, { id: "gitAiAttribution", expected: { kind: "value", value: current.gitAiAttribution }, desired: action.on })
-    case "set-allow-training-routes":
-      if (action.on === current.allowTrainingRoutes) return { kind: "applied" }
-      return writeProfileSetting(connection, current.profileId, { id: "allowTrainingRoutes", expected: { kind: "value", value: current.allowTrainingRoutes }, desired: action.on })
+    case "set-allow-training-routes": {
+      const id = PROFILE_SWITCHES[action.kind]
+      if (action.on === current[id]) return { kind: "applied" }
+      return writeProfileSetting(connection, current.profileId, { id, expected: { kind: "value", value: current[id] }, desired: action.on })
+    }
     case "reset-defaults": {
       return resetDefaults(connection, action.profileId, current, autoInstall)
     }
     case "set-auto-delete-session-days":
       if (action.days === current.autoDeleteSessionDays) return { kind: "applied" }
       return writeProjectSetting(connection, { id: "autoDeleteSessionDays", expected: { kind: "value", value: current.autoDeleteSessionDays }, desired: action.days })
+    case "set-project-data":
+      return writeProjectData(connection, current.projectData, action.place)
     case "set-compaction-threshold":
       if (action.tokens === current.compactionThreshold) return { kind: "applied" }
       return writeSetting(connection, {
@@ -368,6 +387,13 @@ async function toggleAutoInstall(connection: RuntimeConnection, state: UpdateAut
   const result = await connection.dispatch({ type: "settings.set_update_auto_install", expected: state.persisted, value: enabled })
   const copy = autoInstallCopy(state)
   return policyOutcome(result, copy.override === undefined ? undefined : copy.saved)
+}
+
+/** Chooses the place of project data, and says what follows for the projects. */
+async function writeProjectData(connection: RuntimeConnection, value: PanelSettings["projectData"], place: PanelSettings["projectData"]): Promise<SettingOutcome> {
+  if (place === value) return { kind: "applied" }
+  const outcome = await writeSetting(connection, { id: "projectData", expected: { kind: "value", value }, desired: place })
+  return outcome.kind === "applied" ? { kind: "notice", severity: "info", message: PROJECT_DATA_COPY.chosen[place] } : outcome
 }
 
 /** Writes one edit of the project's header against the readings and tabs in force. */
@@ -462,6 +488,12 @@ function policyOutcome(result: DispatchResult, saved: string | undefined): Setti
  *  overwritten by a menu somebody opened a minute ago. */
 async function writeSetting(connection: RuntimeConnection, setting: WorkspaceConfigSetting): Promise<SettingOutcome> {
   return settingOutcome(await connection.dispatch({ type: "config.mutate", setting }))
+}
+
+/** Writes a setting that takes one of several values, unless it has that value already. */
+async function writeChange(connection: RuntimeConnection, setting: Extract<WorkspaceConfigSetting, { readonly id: "writeSyntaxTheme" | "compatibleRendering" | "sessionListPreview" | "sessionListSide" | "diffColors" }>): Promise<SettingOutcome> {
+  if (setting.expected.kind === "value" && setting.expected.value === setting.desired) return { kind: "applied" }
+  return writeSetting(connection, setting)
 }
 
 type ProfileConfigSetting = Extract<RuntimeConfigMutation, { readonly target: { readonly kind: "profile" } }>["setting"]

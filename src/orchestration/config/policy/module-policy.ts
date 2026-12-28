@@ -18,7 +18,7 @@ import { Log } from "../../../infra/diagnostics/log.js";
 import { selectionPolicyError, type ModuleId } from "../../module-contract/module-catalog.js";
 import { readConfigAt, type ConfigFileLocation } from "../config-file.js";
 import { defaultModuleState, moduleDescriptor, observeModuleState, type ModuleState } from "../module-descriptor.js";
-import { withCurrentValues } from "../retired-config-tables.js";
+import { withCurrentValues } from "../conversion/retired-config-tables.js";
 import type { ConfigWriteResult } from "../writer.js";
 import { updateCapabilityModules } from "./module-selection-writer.js";
 import { createRuntimeConfigOwner, type RuntimeConfigOwner } from "../runtime-config-owner.js";

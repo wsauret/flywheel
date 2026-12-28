@@ -1,6 +1,5 @@
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import { collapseHome } from "../../../infra/platform/files/home-path.js"
-import { basename } from "node:path"
 import { Effect, Exit, Scope } from "effect"
 import { Socket } from "effect/socket"
 
@@ -15,11 +14,12 @@ import {
   type OpenFrame,
   type Placement,
 } from "../../../protocol/modules/remote/relay-protocol.js"
-import { remoteCursor, remoteProtocol, type RemotePairingWindowView, type RemotePushSubscription, type RuntimeRemoteView } from "../../../protocol/modules/remote.js"
+import { remoteCursor, remoteProtocol, type RemotePairingWindowView, type RemoteProjectView, type RemotePushSubscription, type RuntimeRemoteView } from "../../../protocol/modules/remote.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../protocol/runtime-liveness.js"
 import type { RuntimeUiPatchInput } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
 import type { NotificationEpisodeInput } from "../../../infra/substrate/events/notification-episode.js"
-import type { AccountProjectRegistry } from "../../app-service/account/account-project-registry.js"
+import type { ProjectId, RecordedProject } from "../../../infra/projects/project-records.js"
+import type { AccountProject, AccountProjectRegistry } from "../../app-service/account/account-project-registry.js"
 import { createMutationAdmission } from "../../app-service/mutations/mutation-admission.js"
 import { bridgeExternalPromise } from "../../agent-runtime/external-promise-bridge.js"
 import { createRelayControlChannel, linkConnection, linkFailure, type ControlFailure, type RelayLink, type ServedClient } from "./relay-control-channel.js"
@@ -60,7 +60,8 @@ export interface RemoteAccessOptions {
   /** The lane this placement serves in; each lane pairs as its own machine. */
   readonly lane: ServeLane
   readonly accountHome: string
-  readonly projectRoot: string
+  /** The project that this placement serves. */
+  readonly project: Pick<RecordedProject, "id" | "label" | "address">
   readonly version: string
   /** The web client this runtime's process serves, which the placement names
    *  and streams to the relay on request. */
@@ -136,7 +137,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
   const connect = options.connectWebSocket ?? ((url: string) => new WebSocket(url))
   const appOrigin = options.appOrigin ?? DEFAULT_REMOTE_APP_ORIGIN
   const projectRegistry = options.projectRegistry
-  const projectLabel = basename(options.projectRoot) || options.projectRoot
+  const { label: projectLabel, address } = options.project
 
   // Declared before the relay URL, whose first read records a store it
   // cannot read here.
@@ -148,7 +149,8 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
   // notice: a device paired before this placement opened is not news here.
   let readDeviceIds: ReadonlySet<string> | undefined
   let subscriptions: ReadonlyMap<string, RemotePushSubscription> = new Map()
-  let projects: Awaited<ReturnType<typeof projectRegistry.list>> = []
+  /** The rows of the view, one for each known project. */
+  let projects: ReadonlyMap<ProjectId, RemoteProjectView> = new Map()
   let processInitiation: RuntimeRemoteView["processInitiation"]
   let lingerOffFor: string | undefined
   // Counts Process initiation probes, so a probe that a later one overtook
@@ -190,11 +192,15 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
     return [accountFault, lastError, linkFailure(link)?.error].filter((part) => part != null).join("; ") || null
   }
 
-  /** The id of a project's row in the view. A lane with no identity has
-   *  announced no project and paired no phone, so the row names the project
-   *  by its root, which the row already shows and the relay never sees. */
-  function rowId(projectRoot: string): string {
-    return identity?.placementId(projectRoot) ?? projectRoot
+  /** A lane with no identity has announced no project and paired no phone, so
+   *  the row names the project by its root, which the row already shows and the
+   *  relay never sees. */
+  function row({ id, projectRoot, label, lastAttachedAt, address: { name } }: AccountProject): RemoteProjectView {
+    return { placementId: identity?.placementId(name) ?? projectRoot, projectRoot, projectLabel: label, lastAttachedAt, displayPath: collapseHome(projectRoot, options.accountHome), state: id === options.project.id ? "open" : "asleep" }
+  }
+
+  function readProjects(): void {
+    projects = new Map(projectRegistry.list().map((project) => [project.id, row(project)]))
   }
 
   function view(): RuntimeRemoteView {
@@ -206,7 +212,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
       pairing: pairing ? { windowId: pairing.windowId, code: pairing.code, expiresAt: pairing.expiresAt } : null,
       lastError: problem(),
       pushPublicKey: vapid?.publicKey ?? null,
-      projects: projects.map((project) => ({ placementId: rowId(project.projectRoot), projectRoot: project.projectRoot, projectLabel: project.label, lastAttachedAt: project.lastAttachedAt, displayPath: collapseHome(project.projectRoot, options.accountHome), state: project.projectRoot === options.projectRoot ? "open" : "asleep" })),
+      projects: [...projects.values()],
       ...(processInitiation === undefined ? {} : { processInitiation }),
       ...(lingerOffFor === undefined ? {} : { lingerOffFor }),
     }
@@ -252,7 +258,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
     placement: (): Placement => {
       // The channel resolves the identity before it reads the placement.
       if (identity === undefined) throw new Error("the placement has no identity yet")
-      return { id: identity.placementId(options.projectRoot), projectLabel, version: options.version, protocolVersion: RUNTIME_PROTOCOL_VERSION, state: "live" }
+      return { id: identity.placementId(address.name), projectLabel, version: options.version, protocolVersion: RUNTIME_PROTOCOL_VERSION, state: "live" }
     },
     ...(options.client === undefined ? {} : { client: options.client }),
     devices: () => devices.map((device) => device.id),
@@ -267,7 +273,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
       if (next.kind === "attached") {
         lastError = null
         if (pairing) next.send({ type: "pairing.open", windowId: pairing.windowId, expiresAt: pairing.expiresAt })
-        void run(recordProject)
+        recordProject()
       }
       publish()
     },
@@ -279,11 +285,10 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
 
   /** The project list is a byproduct of attaching: a project is startable from
    *  a phone because a runtime for it has been reachable from one. */
-  async function recordProject(): Promise<void> {
+  function recordProject(): void {
     try {
-      await projectRegistry.register(options.projectRoot)
-      projects = await projectRegistry.list()
-      publish()
+      projectRegistry.register(options.project.id)
+      readProjects()
     } catch (error) {
       log.warn("remote project could not be recorded", { error: errorMessage(error) })
     }
@@ -338,10 +343,9 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
       if (readRemotePairingStore(options.userDataRoot, options.lane).identity !== undefined) {
         identity = await ensureRemoteIdentity(options.userDataRoot, options.lane)
       }
-      const listed = await projectRegistry.list()
       const store = readRemotePairingStore(options.userDataRoot, options.lane)
       const before = devices.map((device) => device.id).join(",")
-      projects = listed
+      readProjects()
       relayUrl = options.relayUrl ?? store.relayUrl ?? defaultRelayUrl(options.lane)
       noticePairings(store.devices)
       refreshPushState(store)
@@ -373,15 +377,18 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
   const stopFollowing: (() => void)[] = []
   function followStore(): void {
     const reload = (): void => { if (!disposed) void run(reloadStore) }
-    // The account opens a project per placement and records each, so a
-    // registry change takes the list the registry hands over: a store reload
-    // per placement per change would cost O(placements) reads per open.
-    const showProjects = (listed: typeof projects): void => {
+    // Each placement hears each change, so a change makes the row of one
+    // project anew and reads no store.
+    const showProject = (id: ProjectId): void => {
       if (disposed) return
-      projects = listed
+      const project = projectRegistry.read(id)
+      const next = new Map(projects)
+      if (project === undefined) next.delete(id)
+      else next.set(id, row(project))
+      projects = next
       publish()
     }
-    stopFollowing.push(onRemoteStoresWritten(options.userDataRoot, reload), projectRegistry.watch(showProjects))
+    stopFollowing.push(onRemoteStoresWritten(options.userDataRoot, reload), projectRegistry.watch(showProject))
     try {
       stopFollowing.push(watchRemotePushStore(options.userDataRoot, reload))
     } catch (error) {
@@ -588,17 +595,13 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
       return true
     }),
     renameDevice: (deviceId, label) => run(() => mutateDevice(deviceId, (device) => ({ ...device, label }))),
-    forgetProject: (id) => run(async () => {
+    forgetProject: (placementId) => run(async () => {
       await loadStore()
       assertActive()
-      // Another placement can have recorded the project since this one read the list.
-      projects = await projectRegistry.list()
-      const project = projects.find((candidate) => rowId(candidate.projectRoot) === id)
-      if (!project) return false
-      const before = projects.length
-      await projectRegistry.forget(project.projectRoot)
-      projects = await projectRegistry.list()
-      if (projects.length === before) return false
+      const id = [...projects].find(([, project]) => project.placementId === placementId)?.[0]
+      if (id === undefined) return false
+      projectRegistry.forget(id)
+      readProjects()
       publish()
       return true
     }),
@@ -625,7 +628,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
     },
     async notificationAddress() {
       const current = await requireIdentity()
-      return { runtimeId: current.runtimeId, placementId: current.placementId(options.projectRoot), machine: machineName(options.lane), project: projectLabel }
+      return { runtimeId: current.runtimeId, placementId: current.placementId(address.name), machine: machineName(options.lane), project: projectLabel }
     },
     forgetPushSubscription: (deviceId, subscription) => run(async () => {
       await loadStore()

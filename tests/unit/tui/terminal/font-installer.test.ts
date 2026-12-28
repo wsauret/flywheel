@@ -7,7 +7,8 @@ import {
   getFontStatus,
   installBundledFont,
 } from "../../../../src/infra/environment/font-installer.js";
-import { type AccountDirectories, FLYWHEEL_DIR_NAME } from "../../../../src/infra/platform/files/directory-authorities.js";
+import type { AccountDirectories } from "../../../../src/infra/platform/files/directory-authorities.js";
+import { FLYWHEEL_DIR_NAME } from "../../../../src/infra/platform/files/project-state-directory.js";
 import { fakeOwnedCommandRunner } from "../../../helpers/owned-command-fake.js";
 import { temporaryDirectories } from "../../../helpers/directories.js";
 

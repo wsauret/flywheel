@@ -2,7 +2,7 @@
 
 This file is generated from the command definitions. Run `bun run docs:generate` to update it.
 
-Type a command at the start of the prompt, or choose it in the command palette (`ctrl+p`). In the terminal, session and agent prompts suggest commands available in that view. Tab completes a command. Enter runs it.
+Type a command at the start of the prompt, or choose it in the command palette (`/help`). In the terminal, session and agent prompts suggest commands available in that view. Tab completes a command. Enter runs it.
 
 | Command | Aliases | Key | Description |
 | --- | --- | --- | --- |
@@ -26,7 +26,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/font` |  |  | Check or install the recommended terminal font |
 | `/fork` |  |  | Copy this session into a new one |
 | `/header` | `/statusline` |  | Choose what the header shows |
-| `/help` |  | `ctrl+p` | List every command |
+| `/help` |  |  | List every command |
 | `/learn` |  |  | Look for lessons in this session now |
 | `/mcp` |  |  | Check, repair, or turn off MCP servers |
 | `/memory` |  |  | Tidy saved memories, or list what was saved |
@@ -36,6 +36,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/papercuts` |  |  | Fix the small problems that agents noted |
 | `/persistent` |  |  | Set how deeply agents check their work |
 | `/profile` |  |  | Choose the profile for this session or new ones |
+| `/projects` |  |  | List projects, change their folders, or delete their data |
 | `/reclaim-storage` | `/vacuum` |  | Free disk space that this project uses |
 | `/remote` | `/pair`, `/phone` |  | Use Flywheel from your phone or another browser |
 | `/report` |  |  | Send a bug report |

@@ -12,6 +12,7 @@ import {
   toolResultMessage,
   type SavePointTestContext,
 } from "./_save-point-fixtures";
+import { projectFolders } from "../../../helpers/directories.js";
 
 // The model reads the interrupt record to decide what it may repeat. It says
 // a tool call was cut only when the cut turn recorded an interrupted tool
@@ -29,7 +30,7 @@ let writer: ConversationTreeWriterController;
 beforeEach(async () => {
   ctx = await createSavePointContext();
   writer = createConversationTreeWriterController({
-    conversationId: ctx.conversationId, sessionId: ctx.sessionId, projectRoot: ctx.baseDir, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
+    conversationId: ctx.conversationId, sessionId: ctx.sessionId, ...projectFolders(ctx.baseDir), store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
     projectionReader: asAsyncEventReadSurface(ctx.store),
   });
 });
@@ -70,7 +71,7 @@ describe("the record of an interrupted turn", () => {
     const direct = asAsyncEventWriter(ctx.store);
     const marks: boolean[] = [];
     const recording: AsyncEventWriter = { ...direct, appendBatchGuarded: (events) => { marks.push(events.some((event) => event.urgent === true)); return direct.appendBatchGuarded(events); } };
-    const marked = createConversationTreeWriterController({ conversationId: ctx.conversationId, sessionId: ctx.sessionId, projectRoot: ctx.baseDir, store, projectionReader: store, writer: recording });
+    const marked = createConversationTreeWriterController({ conversationId: ctx.conversationId, sessionId: ctx.sessionId, ...projectFolders(ctx.baseDir), store, projectionReader: store, writer: recording });
     try {
       await marked.commitUserTurn("fix the parser");
       marked.beginTurn();

@@ -34,6 +34,8 @@ import { createSessionManager } from "../../../src/orchestration/session/manager
 import { tryOpenConversationTree } from "../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { frameKind, recordAccountLog, silenceHeartbeatsAfter, TEST_EXECUTOR_HEARTBEAT_INTERVAL_MS } from "./_executor-heartbeats.js"
 import { writeFixtureAccountConfig } from "./_fixture-account.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../helpers/directories.js"
 
 const BOUNDARY_MS = 3_000
 async function bounded<T>(name: string, operation: Promise<T>, deadlineMs = BOUNDARY_MS): Promise<T> {
@@ -144,7 +146,7 @@ async function waitForConversationFtsWrite(logDirectory: string, after: number):
 test("a locked transcript index leaves public control and executor admission responsive", async () => {
   const root = await mkdtemp(join(process.env.FLYWHEEL_TEST_SCRATCH_ROOT ?? tmpdir(), "control-"))
   const cwd = process.cwd()
-  const directories = { projectRoot: root, executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
+  const directories = { ...projectFolders(root), executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
   await mkdir(join(root, ".git"))
   await mkdir(directories.userDataRoot, { recursive: true })
   const prepared = prepareWorkspaceState(directories)
@@ -156,9 +158,9 @@ test("a locked transcript index leaves public control and executor admission res
   if (!tree) throw new Error("Missing seeded chat tree")
   await tree.appendMessages([{ kind: "user", content: "Read this after Stop", origin: "human" }])
 
-  const accountBackground = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome, rebuildsSummaries: true })
-  const executorBackground = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: root, rebuildsSummaries: false })
-  const initializer = executorBackground.acquire(root)
+  const accountBackground = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logHome: { userDataRoot: directories.userDataRoot }, rebuildsSummaries: true })
+  const executorBackground = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logHome: { stateDir: projectStateDir(root) }, rebuildsSummaries: false })
+  const initializer = executorBackground.acquire(directories)
   expect(await bounded("initial FTS watermark", initializer.transcriptSearch({ query: "lockneedle", page: 1 }))).toMatchObject({ hits: [], total: 0 })
   await bounded("initial FTS client close", initializer.close())
   await tree.appendMessages([{ kind: "user", content: "Unique lockneedle survives derived catchup.", origin: "human" }])
@@ -168,14 +170,14 @@ test("a locked transcript index leaves public control and executor admission res
 
   process.chdir(root)
   const launcher = await createCliLauncher()
-  const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
+  const registry = createAccountProjectRegistry(directories)
   const runtime = await createProjectControlRuntime({
-    directories,
+    projectId: registry.open(directories.projectRoot).id, directories,
     launcher,
     registry,
     version: "test",
     workerUrl: runtimeWorkerUrl(),
-    createBackgroundClient: (projectRoot) => accountBackground.acquire(projectRoot),
+    createBackgroundClient: () => accountBackground.acquire(directories),
     persistentProcesses: createPersistentProcessManager(),
     allowPersistentProcesses: false,
     updates: idleAccountUpdates(),
@@ -210,7 +212,7 @@ test("a locked transcript index leaves public control and executor admission res
     const opened = await bounded("account chat.open", connection.dispatch({ type: "chat.open" }))
     if (!opened.ok || !opened.sessionId) throw new Error("Missing created chat")
 
-    indexLock = new Database(resolveConversationSearchDbFile(root))
+    indexLock = new Database(resolveConversationSearchDbFile(projectStateDir(root)))
     indexLock.exec("begin immediate")
     const search = connection.query({ type: "transcriptSearch", request: { query: "lockneedle", page: 1 } }).finally(() => {
       searchSettled = true
@@ -260,7 +262,7 @@ test("a locked transcript index leaves public control and executor admission res
 test("a stalled executor start ends on its own wedge proof, every account record of its control names the project, control and detail reads after the end stay on the account, and a transcript read reaches the replacement executor", async () => {
   const root = await mkdtemp(join(process.env.FLYWHEEL_TEST_SCRATCH_ROOT ?? tmpdir(), "control-startup-"))
   const cwd = process.cwd()
-  const directories = { projectRoot: root, executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
+  const directories = { ...projectFolders(root), executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
   await mkdir(join(root, ".git"))
   await mkdir(directories.userDataRoot, { recursive: true })
   const prepared = prepareWorkspaceState(directories)
@@ -280,18 +282,18 @@ test("a stalled executor start ends on its own wedge proof, every account record
 
   process.chdir(root)
   const launcher = await createCliLauncher()
-  const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
-  const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome, rebuildsSummaries: true })
+  const registry = createAccountProjectRegistry(directories)
+  const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logHome: { userDataRoot: directories.userDataRoot }, rebuildsSummaries: true })
   const log = await recordAccountLog(join(root, "account-log"))
   const stalled = Promise.withResolvers<void>()
   const firstEnded = Promise.withResolvers<void>()
   let listenersOpened = 0
   let historyAcquisitions = 0
   const runtime = await createProjectControlRuntime({
-    directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
-    createBackgroundClient: (projectRoot) => {
+    projectId: registry.open(directories.projectRoot).id, directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
+    createBackgroundClient: () => {
       historyAcquisitions++
-      return background.acquire(projectRoot)
+      return background.acquire(directories)
     },
     persistentProcesses: createPersistentProcessManager(), allowPersistentProcesses: false,
     // The first generation holds its start and sends no heartbeat after its
@@ -412,7 +414,7 @@ test("provider-issued recall stays in the executor background Worker while accou
     })
     const cwd = process.cwd()
     defer("recall cwd", () => { process.chdir(cwd) })
-    const directories = { projectRoot: root, executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
+    const directories = { ...projectFolders(root), executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
     await mkdir(join(root, ".git"))
 
     const model = "gpt-5"
@@ -473,9 +475,9 @@ test("provider-issued recall stays in the executor background Worker while accou
     const passiveTree = await tryOpenConversationTree({ sessionId: passiveSessionId, conversationId: "passive-conversation", store: asAsyncEventReadSurface(store), writer })
     if (!passiveTree) throw new Error("Missing seeded passive chat tree")
     const cancelTreeCleanup = defer("recall passive tree", () => { passiveTree.dispose() })
-    const prewarm = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: root, rebuildsSummaries: false })
+    const prewarm = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logHome: { stateDir: projectStateDir(root) }, rebuildsSummaries: false })
     const cancelPrewarmCleanup = defer("recall prewarm Worker", () => bounded("initial recall index Worker cleanup", prewarm.dispose()))
-    const prewarmLane = prewarm.acquire(root)
+    const prewarmLane = prewarm.acquire(directories)
     const cancelPrewarmLaneCleanup = defer("recall prewarm lease", () => bounded("initial recall index lease cleanup", prewarmLane.close()))
     expect(await bounded("initial recall index watermark", prewarmLane.transcriptSearch({ query: "lockneedle", page: 1 }))).toMatchObject({ total: 0 })
     await bounded("initial recall index lease close", prewarmLane.close())
@@ -494,13 +496,13 @@ test("provider-issued recall stays in the executor background Worker while accou
     process.chdir(root)
     const launcher = await createCliLauncher()
     defer("recall launcher", () => bounded("recall launcher cleanup", launcher.dispose()))
-    const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
+    const registry = createAccountProjectRegistry(directories)
     defer("recall registry", () => bounded("recall registry cleanup", registry.dispose()))
-    const accountBackground = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome, rebuildsSummaries: true })
+    const accountBackground = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logHome: { userDataRoot: directories.userDataRoot }, rebuildsSummaries: true })
     defer("recall account Worker", () => bounded("recall account Worker cleanup", accountBackground.dispose()))
     const runtime = await createProjectControlRuntime({
-    directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
-    createBackgroundClient: (projectRoot) => accountBackground.acquire(projectRoot),
+    projectId: registry.open(directories.projectRoot).id, directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
+    createBackgroundClient: () => accountBackground.acquire(directories),
     persistentProcesses: createPersistentProcessManager(), allowPersistentProcesses: false,
     updates: idleAccountUpdates(),
     service: servingAccountService(),
@@ -589,7 +591,7 @@ test("provider-issued recall stays in the executor background Worker while accou
       input: "Trigger production recall and use its result.",
     }))).ok).toBe(true)
     await bounded("provider recall tool request", providerEntered.promise)
-    indexLock = new Database(resolveConversationSearchDbFile(root))
+    indexLock = new Database(resolveConversationSearchDbFile(projectStateDir(root)))
     indexLock.exec("begin immediate")
     const recallStartedAfter = Date.now()
     releaseRecallToolCall.resolve()

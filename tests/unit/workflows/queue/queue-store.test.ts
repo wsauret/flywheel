@@ -17,6 +17,7 @@ import { makeQueueStores } from "./_persistence-fixtures.js"
 import { initializedWorkflowRoot } from "../../../helpers/workflow-root-fixtures.js"
 import { plainAgentTree } from "../../../helpers/workflow-view.js"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 /** The version each queue fact type is registered at. A fact literal in this
  *  suite carries the registered version rather than a pinned number, so a fact
@@ -161,7 +162,7 @@ describe("WorkflowViewStore", () => {
       stores.store.close()
     }
 
-    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     try {
       expect(eventStore.read({ aggregateId: `workflow:${sessionId}` }).map((event) => event.type)).toEqual([
         "workflow.control.initialized",
@@ -209,7 +210,7 @@ describe("WorkflowViewStore", () => {
 describe("readWorkflowStatees", () => {
   it("isolates an uninitialized workflow aggregate from healthy sessions", async () => {
     const baseDir = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     const malformed = queueFactsForState(null, createQueue([attempt("bad-step")]))[0]
     const healthy = queueFactsForState(null, createQueue([attempt("healthy-step")]))[0]
     if (!malformed || !healthy) throw new Error("queue creation facts are required")
@@ -255,7 +256,7 @@ describe("readWorkflowStatees", () => {
 
   it.each([2, 20])("advances status refreshes with fixed requests for %s workflows", async (members) => {
     const baseDir = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     const sessionIds = ["running", "deleted", ...Array.from({ length: members - 2 }, (_, index) => `idle-${index}`)]
     for (const sessionId of sessionIds) {
       const queue = createQueue([attempt(`${sessionId}-attempt`)])
@@ -298,7 +299,7 @@ describe("readWorkflowStatees", () => {
 
   it.each([2, 20])("reads only the named workflow's history with %s other workflows in the store", async (others) => {
     const baseDir = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     for (let index = 0; index < others; index += 1) {
       appendWorkflowFacts(store, `other-${index}`, queueFactsForState(null, createQueue([attempt(`other-${index}-attempt`)])))
     }
@@ -322,7 +323,7 @@ describe("readWorkflowStatees", () => {
 
   it("strictly parses the latest status fact and isolates its error", async () => {
     const baseDir = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     const healthy = createQueue([attempt("healthy-step")])
     appendWorkflowFacts(store, "healthy-status", queueFactsForState(null, healthy))
     appendWorkflowFacts(store, "malformed-status", queueFactsForState(null, createQueue([attempt("malformed-step")])))
@@ -349,7 +350,7 @@ describe("readWorkflowStatees", () => {
 
   it("isolates a corrupt latest status row from healthy sessions", async () => {
     const baseDir = makeTmpDir()
-    const file = resolveEventStoreDbFile(baseDir)
+    const file = resolveEventStoreDbFile(projectStateDir(baseDir))
     const store = createSqliteEventStore(file)
     appendWorkflowFacts(store, "corrupt-status", queueFactsForState(null, createQueue([attempt("corrupt-step")])))
     appendWorkflowFacts(store, "healthy-corrupt-peer", queueFactsForState(null, createQueue([attempt("healthy-step")])))
@@ -370,7 +371,7 @@ describe("readWorkflowStatees", () => {
 
   it("rejects a status change without a preceding queue creation", async () => {
     const baseDir = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     appendWorkflowFacts(store, "orphan-status", [])
     store.append({
       aggregateId: "workflow:orphan-status",
@@ -395,7 +396,7 @@ describe("readWorkflowStatees", () => {
 describe("stored workflow trees", () => {
   it("reloads canonical trees and writes version 4 for every workflow", async () => {
     const baseDir = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     try {
       const list = { id: "g:phase:1", kind: "phase", form: "list", phaseId: "finds", label: "Hunt", parentId: null, disposition: "completed", list: { id: "g", expanded: true }, join: { reducer: "dedupe@1", state: "settled", slots: 1, completed: 1, failed: 0, pending: 0, missing: 0, selection: { verb: "kept", kept: 1, dropped: 0 } } } as const
       const before: WorkflowView = { ...createQueue([attempt("s1")]), tree: { nodes: [list] } }
@@ -418,7 +419,7 @@ describe("stored workflow trees", () => {
 describe("pruneSupersededWorkflowViewFacts", () => {
   it("drops superseded replace-only rows without changing the rebuilt view", async () => {
     const baseDir = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     try {
       const sessionId = "prunable"
       const projectionReader = asAsyncEventReadSurface(store)

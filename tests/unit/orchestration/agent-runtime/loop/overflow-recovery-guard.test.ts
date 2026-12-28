@@ -14,11 +14,12 @@ import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js";
 import { withSessionNotes } from "../context/_loop-fixtures.js";
 import { emptyConversationCheckpoint } from "../../../../../src/orchestration/session/conversation-records/conversation-checkpoint.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 /** A loop that runs `client` over `tools` and appends each recorded message to `history`. */
 function loopOptions(client: ModelClient, tools: AgentLoopOptions["tools"], history: ConversationMessage[]): AgentLoopOptions {
   return {
-    userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", providerSessionKey: "output-overflow", promptCacheKey: "output-overflow", artifactScopeId: "output-overflow", retrievalSessionId: "output-overflow",
+    userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), providerSessionKey: "output-overflow", promptCacheKey: "output-overflow", artifactScopeId: "output-overflow", retrievalSessionId: "output-overflow",
     tools,
     client,
     systemPrompt: stableSystemPrompt("test"),

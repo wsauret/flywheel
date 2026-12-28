@@ -1,3 +1,4 @@
+import type { ProjectStateDir } from "../../../../../infra/platform/files/project-state-directory.js"
 import type { ConversationMessage } from "../../../../../infra/providers/llm/conversation/conversation-message.js"
 import type { CapabilityAccess, ToolContext } from "../../../../agent-runtime/tools/types.js"
 import type { ContextAdmission } from "../../../../agent-runtime/compaction/compaction-policy.js"
@@ -42,6 +43,7 @@ export interface SubagentContext {
   spawnOwned?: ToolContext["spawnOwned"]
   executionCwd: string
   projectRoot: string
+  stateDir: ProjectStateDir
   /** The run's lifetime. */
   signal?: AbortSignal
   toolUseId?: string

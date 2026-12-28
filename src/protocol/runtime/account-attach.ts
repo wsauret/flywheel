@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { Redacted } from "effect"
 import type { RuntimeStartupPhase } from "./app-service-types.js"
+import { type AccountProjectAnswer, type AccountProjectRequest, decodeAccountProjectAnswer, decodeAccountProjectRequest } from "./project-acts.js"
 import { decodeServeStartRefusal, decodeServeStatusLine, encodeServeStatusRecord, type ServeStartRefusal } from "./serve-handshake.js"
 
 const ACCOUNT_ATTACH_MAX_BYTES = 4_096
@@ -30,8 +31,16 @@ export interface ClientBundle {
 
 export type AccountAttach =
   /** Opens the project, for `runtime` to attach its protocol on the
-   *  connection, and for `browser` to get a link for the person's browser. */
-  | { readonly intent: "runtime" | "browser"; readonly projectRoot: string; readonly credential: string }
+   *  connection, and for `browser` to get a link for the person's browser.
+   *  `project` is the id of the project that the client has open. When the
+   *  folder is not that project any more, the service refuses with
+   *  `project-moved`, `project-replaced`, or `project-ended`. */
+  | { readonly intent: "runtime" | "browser"; readonly projectRoot: string; readonly project?: string; readonly credential: string }
+  /** Attaches the protocol to a project that is open now, only to read it, as
+   *  the preview of a session list does. It opens no project, holds none open,
+   *  and counts as no use of one. A project that is not open refuses it, and
+   *  so does a folder that is not `project` any more, as above. */
+  | { readonly intent: "look"; readonly projectRoot: string; readonly project?: string; readonly credential: string }
   /** States the person's word that the Flywheel on another system that had
    *  the project open has ended, after an open was refused with
    *  `open-on-another-system`. `since` is the time that the refusal named, so
@@ -49,6 +58,22 @@ export type AccountAttach =
    *  opening a project. The service answers on the connection until it ends
    *  the request, and closing the connection withdraws the request. */
   | { readonly intent: "module"; readonly module: string; readonly request: AccountModuleRequest; readonly credential: string }
+  /** Asks for the account feed (ARCH-PROTOCOL-071): every known project and
+   *  its listed chats, as the lines of `account-feed.ts` until the
+   *  connection closes. It opens no project. */
+  | { readonly intent: "feed"; readonly credential: string }
+  /** Removes the known project of id `project` when nothing uses it. */
+  | { readonly intent: "forget"; readonly project: string; readonly credential: string }
+  /** Asks for the rows of the Projects view, every project that has an entry,
+   *  as the lines of `account-projects.ts` until the connection closes. The
+   *  service reads the numbers of the rows only meanwhile. */
+  | { readonly intent: "projects"; readonly credential: string }
+  /** Asks for one act on a project, and is answered once it is done or refused. */
+  | { readonly intent: "project"; readonly request: AccountProjectRequest; readonly credential: string }
+
+/** What a `forget` attach did. A project that is open, that is starting or
+ *  closing, or that another Flywheel process has open is `in-use` and stays. */
+export type ForgetProjectOutcome = "removed" | "unknown" | "in-use"
 
 /** A request to one module's account-lifetime service, in that module's own
  *  vocabulary: the account socket carries it and does not read it. */
@@ -59,12 +84,16 @@ export interface AccountModuleRequest {
 type AccountAttachReadResult =
   | { readonly kind: "pending" }
   | { readonly kind: "rejected" }
-  | { readonly kind: "accepted"; readonly intent: "runtime" | "browser"; readonly projectRoot: string; readonly remainder: Uint8Array }
+  | { readonly kind: "accepted"; readonly intent: "runtime" | "browser" | "look"; readonly projectRoot: string; readonly project?: string; readonly remainder: Uint8Array }
   | { readonly kind: "accepted"; readonly intent: "confirm-ended"; readonly projectRoot: string; readonly since: number; readonly remainder: Uint8Array }
   | { readonly kind: "accepted"; readonly intent: "cutover"; readonly remainder: Uint8Array }
   | { readonly kind: "accepted"; readonly intent: "restart"; readonly remainder: Uint8Array }
   | { readonly kind: "accepted"; readonly intent: "client"; readonly host: ClientHost; readonly remainder: Uint8Array }
   | { readonly kind: "accepted"; readonly intent: "module"; readonly module: string; readonly request: AccountModuleRequest; readonly remainder: Uint8Array }
+  | { readonly kind: "accepted"; readonly intent: "feed"; readonly remainder: Uint8Array }
+  | { readonly kind: "accepted"; readonly intent: "forget"; readonly project: string; readonly remainder: Uint8Array }
+  | { readonly kind: "accepted"; readonly intent: "projects"; readonly remainder: Uint8Array }
+  | { readonly kind: "accepted"; readonly intent: "project"; readonly request: AccountProjectRequest; readonly remainder: Uint8Array }
 
 export interface AccountAttachReader {
   readonly push: (chunk: Uint8Array) => AccountAttachReadResult
@@ -73,7 +102,7 @@ export interface AccountAttachReader {
 export type AccountAttachResponse =
   | ({ readonly kind: "phase" } & RuntimeStartupPhase)
   | { readonly kind: "starting" }
-  /** The project is open, and protocol bytes follow a `runtime` attach. */
+  /** The project is open, and protocol bytes follow a `runtime` or `look` attach. */
   | { readonly kind: "ready" }
   /** The answer to a `browser` attach: a link that lets one browser in once. */
   | { readonly kind: "browser"; readonly link: string }
@@ -89,6 +118,10 @@ export type AccountAttachResponse =
   | { readonly kind: "answer"; readonly payload: unknown }
   /** The module service ended the request of a `module` attach. */
   | { readonly kind: "end" }
+  /** The answer to a `forget` attach. */
+  | { readonly kind: "forgot"; readonly outcome: ForgetProjectOutcome }
+  /** The answer to a `project` attach. */
+  | { readonly kind: "project"; readonly answer: AccountProjectAnswer }
 
 type AccountAttachResponseReadResult =
   | { readonly kind: "pending" }
@@ -100,6 +133,8 @@ type AccountAttachResponseReadResult =
   | { readonly kind: "busy" }
   | { readonly kind: "retiring" }
   | { readonly kind: "client"; readonly bundle: ClientBundle }
+  | { readonly kind: "forgot"; readonly outcome: ForgetProjectOutcome }
+  | { readonly kind: "project"; readonly answer: AccountProjectAnswer }
 
 export interface AccountAttachResponseReader {
   readonly push: (chunk: Uint8Array) => AccountAttachResponseReadResult
@@ -163,7 +198,7 @@ export function createAccountAttachReader(options: {
         return { kind: "rejected" }
       }
       const remainder = joined.slice(lineEnd + 1)
-      if (parsed.intent === "cutover" || parsed.intent === "restart") {
+      if (parsed.intent === "cutover" || parsed.intent === "restart" || parsed.intent === "feed" || parsed.intent === "projects") {
         settled = "accepted"
         return { kind: "accepted", intent: parsed.intent, remainder }
       }
@@ -175,12 +210,20 @@ export function createAccountAttachReader(options: {
         settled = "accepted"
         return { kind: "accepted", intent: "module", module: parsed.module, request: parsed.request, remainder }
       }
+      if (parsed.intent === "forget") {
+        settled = "accepted"
+        return { kind: "accepted", intent: "forget", project: parsed.project, remainder }
+      }
+      if (parsed.intent === "project") {
+        settled = "accepted"
+        return { kind: "accepted", intent: "project", request: parsed.request, remainder }
+      }
       try {
         const projectRoot = options.canonicalizeProjectRoot(parsed.projectRoot)
         settled = "accepted"
         return parsed.intent === "confirm-ended"
           ? { kind: "accepted", intent: parsed.intent, projectRoot, since: parsed.since, remainder }
-          : { kind: "accepted", intent: parsed.intent, projectRoot, remainder }
+          : { kind: "accepted", intent: parsed.intent, projectRoot, ...(parsed.project === undefined ? {} : { project: parsed.project }), remainder }
       } catch {
         settled = "rejected"
         return { kind: "rejected" }
@@ -212,6 +255,10 @@ export function encodeAccountAttachResponse(response: AccountAttachResponse): st
       return `${JSON.stringify({ flywheel: "account.module.answer", payload: response.payload })}\n`
     case "end":
       return `${JSON.stringify({ flywheel: "account.module.end" })}\n`
+    case "forgot":
+      return `${JSON.stringify({ flywheel: "account.forget", outcome: response.outcome })}\n`
+    case "project":
+      return `${JSON.stringify({ flywheel: "account.project", answer: response.answer })}\n`
     case "starting":
     case "ready":
       return `${JSON.stringify({ flywheel: `account.attach.${response.kind}` })}\n`
@@ -309,6 +356,15 @@ export function createAccountAttachResponseReader(onStartupPhase?: (phase: Runti
       settled = true
       return { kind: "client", bundle: { dir: value.dir, identity: value.identity } }
     }
+    if (value.flywheel === "account.forget" && Object.keys(value).length === 2 && (value.outcome === "removed" || value.outcome === "unknown" || value.outcome === "in-use")) {
+      settled = true
+      return { kind: "forgot", outcome: value.outcome }
+    }
+    const answer = value.flywheel === "account.project" ? decodeAccountProjectAnswer(value.answer) : undefined
+    if (answer !== undefined) {
+      settled = true
+      return { kind: "project", answer }
+    }
     settled = true
     return { kind: "failed", error: "Account attach response is malformed" }
   }
@@ -384,8 +440,15 @@ function decodeAttach(bytes: Uint8Array): AccountAttach | undefined {
   }
   if (!isRecord(value) || value.flywheel !== "account.attach" || typeof value.credential !== "string") return undefined
   const keys = Object.keys(value).length
-  if ((value.intent === "cutover" || value.intent === "restart") && keys === 3) {
+  if ((value.intent === "cutover" || value.intent === "restart" || value.intent === "feed" || value.intent === "projects") && keys === 3) {
     return { intent: value.intent, credential: value.credential }
+  }
+  if (value.intent === "forget" && keys === 4 && typeof value.project === "string" && value.project.length > 0) {
+    return { intent: "forget", project: value.project, credential: value.credential }
+  }
+  if (value.intent === "project" && keys === 4) {
+    const request = decodeAccountProjectRequest(value.request)
+    return request && { intent: "project", request, credential: value.credential }
   }
   if (value.intent === "client" && keys === 4 && value.host === "editor") {
     return { intent: "client", host: value.host, credential: value.credential }
@@ -396,11 +459,11 @@ function decodeAttach(bytes: Uint8Array): AccountAttach | undefined {
   if (value.intent === "confirm-ended" && keys === 5 && typeof value.projectRoot === "string" && typeof value.since === "number") {
     return { intent: "confirm-ended", projectRoot: value.projectRoot, since: value.since, credential: value.credential }
   }
-  if (
-    keys === 4
-    && (value.intent === "runtime" || value.intent === "browser")
-    && typeof value.projectRoot === "string"
-  ) return { intent: value.intent, projectRoot: value.projectRoot, credential: value.credential }
+  if ((value.intent === "runtime" || value.intent === "browser" || value.intent === "look") && typeof value.projectRoot === "string") {
+    const { intent, projectRoot, project, credential } = value
+    if (keys === 4) return { intent, projectRoot, credential }
+    if (keys === 5 && typeof project === "string" && project.length > 0) return { intent, projectRoot, project, credential }
+  }
   return undefined
 }
 

@@ -7,7 +7,7 @@ import type { ConversationTree } from "../../../../src/orchestration/session/con
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
-import { temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { recoverProject } from "../../../helpers/project-recovery.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
@@ -22,6 +22,7 @@ import { readChatTurnEndEvidence } from "../../../../src/orchestration/session/c
 import { messageDisposition } from "../../../../src/orchestration/session/message-disposition.js"
 import { SILENT_REPLY_NUDGE } from "../../../../src/orchestration/agent-runtime/loop/reply-nudge.js"
 import { entryActivity } from "../../../../src/orchestration/session-store/activity.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 describe("a restored background wait", () => {
   const temporary = temporaryDirectories()
@@ -35,7 +36,7 @@ describe("a restored background wait", () => {
     { label: "the notice of the command Close session ended", end: interruptedTurnEnd("close"), message: "Background command ended by signal SIGTERM", requests: 0 },
   ])("reads $label committed during downtime without an unsolicited request or continuation", async ({ end, message, requests }) => {
     const projectRoot = temporary("chat-restored-completion-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const { chat, calls, parks, parked } = await createStoredChatSession({
       sessionId: "chat-restored", conversationId: "conversation-restored", projectRoot,
       reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store),
@@ -232,7 +233,7 @@ describe("a restored background wait", () => {
     { kind: "woken", end: crash },
   ] as const)("parks a $kind wait after $end.reason without a request, then completion wakes it without Resume", async ({ end, kind }) => {
     const projectRoot = temporary("chat-restored-wait-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     let finishedAt = 0
     const { chat, calls, parked } = await createStoredChatSession({
       sessionId: "chat-restored", conversationId: "conversation-restored", projectRoot,
@@ -317,7 +318,7 @@ describe("a restored background wait", () => {
 
   it.each([exit, recovery])("lets the person interrupt and resume a restored wait after $reason while both commands still run", async (end) => {
     const projectRoot = temporary("chat-restored-interrupt-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     let waiting: boolean | undefined
     const { chat, calls, parked, turnEnds } = await createStoredChatSession({
       sessionId: "chat-restored", conversationId: "conversation-restored", projectRoot,
@@ -355,7 +356,7 @@ describe("a restored background wait", () => {
     { label: "the runtime's ordinary interrupt", end: interruptedTurnEnd("runtime"), continues: false },
   ])("whose work is gone after $label answers nothing pending only if the runtime continued the turn", async ({ end, continues }) => {
     const projectRoot = temporary("chat-restored-nothing-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const { chat, calls, parks, parked } = await createStoredChatSession({
       sessionId: "chat-restored", conversationId: "conversation-restored", projectRoot,
       reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), seed: seedWait(end),
@@ -394,7 +395,7 @@ describe("a restored background wait", () => {
     { label: "a crash that does not continue automatically", end: { reason: "crash" } as const, expires: false },
   ])("whose deadline passed during downtime after $label expires only if the runtime continued the turn", async ({ end, expires }) => {
     const projectRoot = temporary("chat-restored-expired-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     // The wait batch finished ten minutes ago, so its 60-second deadline
     // passed while Flywheel was down.
     setSystemTime(new Date(Date.now() - 600_000))
@@ -436,7 +437,7 @@ describe("a restored background wait", () => {
     { label: "a person after an unexpected exit", end: { reason: "crash" } as const, continues: false },
   ])("cut in the middle of a waiting turn, the Resume of $label keeps the open wait only after an orderly exit", async ({ end, continues }) => {
     const projectRoot = temporary("chat-continued-wait-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const { chat, calls, parked } = await createStoredChatSession({
       sessionId: "chat-continued", conversationId: "conversation-continued", projectRoot,
       reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store),
@@ -471,7 +472,7 @@ describe("a restored background wait", () => {
 
   it("whose work is gone after an unexpected exit continues on the person's Resume", async () => {
     const projectRoot = temporary("chat-restored-resume-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const { chat, calls, parked } = await createStoredChatSession({
       sessionId: "chat-restored", conversationId: "conversation-restored", projectRoot,
       reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), seed: seedWait({ reason: "crash" }),
@@ -493,10 +494,10 @@ describe("a restored background wait", () => {
 
   it.each(["process", "reply"] as const)("restores a $kind wait when the exit cut has not yet been continued", async (kind) => {
     const projectRoot = temporary("chat-restored-successor-exit-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const reader = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
-    const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store, writer })
+    const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store, writer })
     const sessionId = await manager.createChat({ name: "waiting", initialState: "active" })
     const session = await manager.read(sessionId)
     if (session?.kind !== "chat") throw new Error("expected a chat")
@@ -512,7 +513,7 @@ describe("a restored background wait", () => {
         if (kind === "reply") await holdReplyWait(writer, sessionId, { addresseeSessionId: "child", toolUseId: "wait-child", openedAtMs: Date.now() })
       } finally { tree.dispose() }
     } finally { setSystemTime() }
-    removeOwnerPid(sessionId, projectRoot)
+    removeOwnerPid(sessionId, projectStateDir(projectRoot))
     const repair = await recoverProject({ directories: testDirectories(projectRoot), reader, writer }, true)
     expect(repair).toEqual({ sessionIds: [sessionId], degraded: [] })
     const { chat, calls, parked, turnEnds } = await createStoredChatSession({ sessionId, conversationId, projectRoot, reader, writer, seed: async () => {} })
@@ -543,7 +544,7 @@ describe("a restored background wait", () => {
 
   it("keeps no deadline after a second stop if the first crash left none", async () => {
     const projectRoot = temporary("chat-restored-successor-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const reader = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
     // The wait batch finished ten minutes ago, so its 60-second deadline
@@ -589,7 +590,7 @@ describe("a restored background wait", () => {
 
   it.each(["during downtime", "after the attach"] as const)("whose work is gone wakes once for a message from another session delivered %s", async (when) => {
     const projectRoot = temporary("chat-restored-peer-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const peer = { name: "Peer", relation: "other", waits: false } as const
     const producer = { kind: "session", sessionId: "peer", conversationId: "peer-conversation", toolUseId: "peer-message", hop: 0, envelope: peer } as const
     const { chat, calls, parked } = await createStoredChatSession({

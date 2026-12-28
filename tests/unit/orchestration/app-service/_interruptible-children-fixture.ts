@@ -17,6 +17,7 @@ import { quietOutputCollaborators } from "../../../helpers/output-projection-dep
 import { countStateRequests } from "../../../helpers/state-requests.js"
 import { publishWorkerAttempt } from "../workflow-host/_workflow-host-fixtures.js"
 import { batch, deltas, insertChange, sink, textBlock, upsertChange, type outputProjectionRuntime } from "./_output-projection-fixtures.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 interface Gates {
   store?: PromiseWithResolvers<void>
@@ -31,7 +32,7 @@ interface LiveCut { cutAt?: number | undefined }
  *  every store read, and `gates.row` holds the pass that projects the row
  *  beside the card, once that pass read the card. */
 export async function interruptibleChildren(runtime: ReturnType<typeof outputProjectionRuntime>, root: string, agents = 1) {
-  const events = createSqliteEventStore(resolveEventStoreDbFile(root))
+  const events = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
   const local = asAsyncEventReadSurface(events)
   await publishWorkerAttempt({ projectRoot: root, reader: local, writer: asAsyncEventWriter(events), workflowId: "wf", attemptId: "a0", conversationId: "conv-a0",
     ...(agents === 1 ? {} : { siblings: Array.from({ length: agents - 1 }, (_, index) => ({ attemptId: `a${index + 1}`, conversationId: `conv-a${index + 1}` })) }) })

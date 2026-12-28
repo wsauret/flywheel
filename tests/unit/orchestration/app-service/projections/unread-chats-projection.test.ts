@@ -1,118 +1,19 @@
 import { Database } from "bun:sqlite"
-import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join, resolve as resolvePath } from "node:path"
-import { createUnreadChatsProjection, type UnreadChatsProjectionDeps } from "../../../../../src/orchestration/app-service/projections/unread-chats-projection.js"
-import { parseSessionFact } from "../../../../../src/orchestration/session/persistence/session-fact-registry.js"
-import type { ChatReadRecordedFact } from "../../../../../src/orchestration/session/persistence/chat-read-receipt-facts.js"
-import { parseProjectionFact } from "../../../../../src/infra/substrate/projection/event-projection.js"
-import { turnEndEntryId } from "../../../../../src/orchestration/session/conversation/turn-end-record.js"
-import { chatEntriesFacts } from "../../../../../src/orchestration/session/conversation/conversation-facts.js"
-import type { ConversationEntry } from "../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
+import { describe, expect, spyOn, test } from "bun:test"
+import { createUnreadChatsProjection } from "../../../../../src/orchestration/app-service/projections/unread-chats-projection.js"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
-import { asAsyncEventReadSurface, type AsyncEventStateReadSurface, type LocalSqliteEventStore, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
-import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
-import type { ChatTurnEnding } from "../../../../../src/protocol/session/chat-settlement-protocol-types.js"
+import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { countStateRequests } from "../../../../helpers/state-requests.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { foldUnreadChatsPatch, type UnreadChatsView } from "../../../../../src/protocol/session/unread-protocol-types.js"
 import { servedProjectState } from "../_served-project-state-fixture.js"
-import { readNewestPerAggregate } from "../../../../../src/orchestration/app-service/project-state/project-state-newest-reads.js"
+import { appended, chatStores, created, lifecycleChanged, mark, newestThrough, presence, project, receipts, sessionFact, started, stopped, type Connection } from "./_unread-chats-fixture.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const createDirectory = temporaryDirectories()
-const opened: Array<{ readonly store: LocalSqliteEventStore; readonly directory: string }> = []
-
-afterEach(() => {
-  for (const { store, directory } of opened.splice(0)) {
-    try {
-      store.close()
-    } finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
-  }
-})
-
-function openStore() {
-  const directory = mkdtempSync(join(tmpdir(), "flywheel-unread-chats-"))
-  const path = join(directory, "flywheel.sqlite")
-  const store = createSqliteEventStore(path)
-  opened.push({ store, directory })
-  return { store, path }
-}
-
-let clock = 1_000
-
-function sessionFact(store: LocalSqliteEventStore, sessionId: string, type: string, payload: { readonly [field: string]: unknown }): StoredFact {
-  return store.append({ aggregateId: `session:${sessionId}`, sessionId, type, version: 1, actor: "flywheel", timestamp: clock++, payload })
-}
-
-const started = (store: LocalSqliteEventStore, sessionId: string) => sessionFact(store, sessionId, "chat.turn.started", { conversationId: `conv-${sessionId}` })
-
-function stopped(store: LocalSqliteEventStore, sessionId: string, answer?: { readonly entryId: string; readonly firstLine: string }, ending: ChatTurnEnding = { kind: "completed" }): StoredFact {
-  return sessionFact(store, sessionId, "chat.turn.stopped", { conversationId: `conv-${sessionId}`, ending, ...(answer ? { finalEntryId: answer.entryId, firstLine: answer.firstLine } : {}) })
-}
-
-// The startup boundary records only a canonical directory, and "/workspace"
-// is not one on Windows, where it resolves onto the current drive.
-const EXECUTION_CWD = resolvePath("/workspace")
-
-/** A session's creation, as the metadata store records it. */
-function created(store: LocalSqliteEventStore, sessionId: string, kind: "chat" | "subagent" = "chat"): StoredFact {
-  const at = new Date(clock).toISOString()
-  return store.append({
-    aggregateId: `session:${sessionId}`, sessionId, type: "session.created", version: 6, actor: "flywheel", timestamp: clock++,
-    payload: { label: sessionId, lastUpdated: at, createdAt: at, lifecycleState: "inactive", kind, command: kind, conversationId: `conv-${sessionId}`, executionCwd: EXECUTION_CWD, ...(kind === "subagent" ? { launchedFrom: { parentSessionId: "parent" } } : {}) },
-  })
-}
-
-let entryCount = 0
-/** One entry batch of the chat's conversation: an assistant answer, or the
- *  entry that `kind` names: a compaction, or the record of the person's
- *  interrupt. */
-function appended(store: LocalSqliteEventStore, sessionId: string, kind: "assistant" | "compaction" | "cut" = "assistant", text = "Working."): StoredFact & { readonly entryId: string } {
-  const timestamp = "2026-11-26T00:00:00.000Z"
-  const entryId = kind === "cut" ? turnEndEntryId({ reason: "paused", pausedBy: "person" }, `cut-${++entryCount}`) : `entry-${++entryCount}`
-  const entry: ConversationEntry = kind === "assistant"
-    ? { kind: "message", id: entryId, parentId: null, timestamp, message: { kind: "assistant", content: [{ type: "text", text }] } }
-    : kind === "cut"
-      ? { kind: "message", id: entryId, parentId: null, timestamp, displayOnly: true, message: { kind: "system", content: "Interrupted." } }
-      : { kind: "compaction", id: entryId, parentId: null, timestamp, mode: "reset", sourceLeafId: "entry-0", tokensBefore: 10, tokensAfter: 5 }
-  const [fact] = chatEntriesFacts(`conv-${sessionId}`, [entry])
-  return { ...store.append({ ...fact, aggregateId: `conversation:conv-${sessionId}`, sessionId, timestamp: clock++ }), entryId }
-}
-
-function receipts(store: LocalSqliteEventStore, sessionId?: string) {
-  return store.read({ types: ["chat.read.recorded"], ...(sessionId ? { aggregateId: `session:${sessionId}` } : {}) }).map((fact) => ({ sessionId: fact.sessionId, ...parseProjectionFact(fact, parseSessionFact<ChatReadRecordedFact>).payload }))
-}
-
-/** A client connection, by identity. */
-interface Connection { readonly connection?: never }
-type Projection = ReturnType<typeof createUnreadChatsProjection<Connection>>
-const presence = (projection: Projection, connection: Connection, sessionId: string | undefined) => projection.dispatch({ type: "chat.presence", ...(sessionId === undefined ? {} : { sessionId }) }, connection)
-const mark = (projection: Projection, sessionId: string, read: boolean) => projection.dispatch({ type: read ? "chat.mark_read" : "chat.mark_unread", sessionId }, undefined)
-
-type Reader = UnreadChatsProjectionDeps["reader"] & Pick<AsyncEventStateReadSurface, "readSlice">
-/** The newest reads of the state boundary, through `reader`. */
-const newestThrough = (reader: Pick<AsyncEventStateReadSurface, "readSlice">): UnreadChatsProjectionDeps["readNewest"] => (...args) => readNewestPerAggregate(reader, ...args)
-
-function project(store: LocalSqliteEventStore, reader: Reader = asAsyncEventReadSurface(store), writer: UnreadChatsProjectionDeps["writer"] = { append: async (event) => store.append(event) }) {
-  const patches: RuntimeUiPatchInput[] = []
-  const projection = createUnreadChatsProjection<Connection>({
-    reader, readNewest: newestThrough(reader), writer, onStored: store.onStored,
-    bus: { publish: (patch) => { patches.push(patch) }, snapshotPosition: () => patches.length },
-  })
-  /** The stopped and unread view; `turns` answers the latest turn times. */
-  const view = async () => {
-    const { snapshotPosition: _position, turns: _turns, ...rest } = await projection.snapshot()
-    return rest
-  }
-  const turns = async () => (await projection.snapshot()).turns
-  const stoppedIds = async () => (await view()).stopped.map((chat) => chat.sessionId)
-  return { projection, patches, view, turns, stoppedIds }
-}
+const openStore = chatStores()
 
 const ANSWER = { entryId: "answer-1", firstLine: "All done." }
 
@@ -525,7 +426,7 @@ describe("unread chats projection", () => {
     await presence(first.projection, connection, undefined)
     await mark(first.projection, "done", false)
     await mark(first.projection, "done", true)
-    sessionFact(store, "done", "session.lifecycle.changed", { lifecycleState: "active", lastUpdated: new Date(clock).toISOString() })
+    lifecycleChanged(store, "done", "active")
     appended(store, "working")
     expect(await first.turns()).toEqual(times)
     expect(first.patches.map((patch) => patch.payload.kind === "unreadChats.changed" ? patch.payload.turns : undefined).filter((turns) => Object.keys(turns ?? {}).length > 0)).toEqual([])
@@ -560,8 +461,8 @@ describe("unread chats projection", () => {
   test("the baseline reads the newest batches of more chats than one served read holds, also past its response budget", async () => {
     const accountHome = createDirectory("flywheel-unread-chats-account-")
     const projectRoot = createDirectory("flywheel-unread-chats-project-")
-    const served = servedProjectState({ projectRoot, accountHome, userDataRoot: accountHome })
-    const seed = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const served = servedProjectState({ ...projectFolders(projectRoot), accountHome, userDataRoot: accountHome })
+    const seed = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     try {
       // More quiet chats than the row bound of one read, and working chats
       // whose newest batches pass the 8 MiB budget of one read together.
@@ -636,7 +537,7 @@ describe("unread chats projection", () => {
         () => presence(projection, connection, "chat-0"),
         () => stopped(store, "chat-0", { entryId: "answer-next", firstLine: "Next." }),
         () => presence(projection, connection, undefined),
-        () => sessionFact(store, "chat-0", "session.lifecycle.changed", { lifecycleState: "inactive", lastUpdated: new Date(clock).toISOString() }),
+        () => lifecycleChanged(store, "chat-0", "inactive"),
         () => mark(projection, "chat-1", true),
         () => mark(projection, "chat-1", false),
       ]

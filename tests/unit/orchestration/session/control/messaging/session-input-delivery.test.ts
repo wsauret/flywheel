@@ -14,6 +14,7 @@ import { returnUnreadHumanInput, claimComposerReturns } from "../../../../../../
 import { conversationPersonMessage } from "../../../../../../src/orchestration/session/control/messaging/person-message-ledger"
 import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { createConversationTreeWriterController } from "../../../../../../src/orchestration/chat/tree-writer"
+import { projectFolders } from "../../../../../helpers/directories.js"
 
 /** The durable in-flight kind that holds composer input returned to a parent. */
 const COMPOSER_RETURN_KIND = "chat.composer_return"
@@ -97,7 +98,7 @@ describe("deliverSessionInput", () => {
     await holdQueuedUserInput(writer, child, { target: "conversation", conversationId: "child-conversation" }, { text: "sender disconnected", producer: { kind: "human" }, submissionIds: ["disconnected"] })
     await returnUnreadHumanInput({ reader, writer }, { sessionId: child, name: "Child" }, await readUnreadMessages(reader, child))
     const pendingReturns = store.readInFlight(parent, COMPOSER_RETURN_KIND)
-    const controller = createConversationTreeWriterController({ sessionId: parent, conversationId: "parent-conversation", projectRoot: root, store: reader, projectionReader: reader, writer })
+    const controller = createConversationTreeWriterController({ sessionId: parent, conversationId: "parent-conversation", ...projectFolders(root), store: reader, projectionReader: reader, writer })
     await controller.commitUserTurn("next turn")
     controller.beginTurn()
     await controller.recordCanonicalMessage({ kind: "assistant", content: "done" })

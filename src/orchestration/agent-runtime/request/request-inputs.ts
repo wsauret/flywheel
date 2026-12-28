@@ -574,6 +574,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
   const loadInstructions = (executionCwd: string): string | undefined => loadAgentInstructions({
     executionCwd,
     projectRoot: options.projectRoot,
+    stateDir: options.stateDir,
     accountHome: options.accountHome,
     userDataRoot: options.userDataRoot,
     ...(runtimeSurfaces.launcher ? { runCommand: ownedCommandRunner(runtimeSurfaces.launcher) } : {}),

@@ -14,6 +14,8 @@ import {
   hasKind,
   healMissingPathInput,
   inputPath,
+  movedDataNotice,
+  movedInputOf,
   type PathInputRepair,
   prepareSessionPathInput,
   toolPathOf,
@@ -66,22 +68,25 @@ function commonDirectory(paths: readonly string[]): string {
  * description already directs a several-root search to a glob filter.
  * Returns undefined when the input is not several existing paths. Returns no
  * repair, so the tool refuses the call, when a part lies outside the execution
- * directory or in a protected root, or when a walk of the common root would
- * prune a directory on the way to a part (an artifact directory or one that
- * the ignore rules exclude): a named part is searched or the call is refused,
- * never skipped.
+ * directory or in a protected root, when only some parts are in the project's
+ * data folder, which has no useful common root with the others, or when a walk
+ * of the common root would prune a directory on the way to a part (an artifact
+ * directory or one that the ignore rules exclude): a named part is searched or
+ * the call is refused, never skipped.
  */
 async function severalPathsInput(input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext, rawPath: string): Promise<PathInputRepair | undefined> {
   if (input.glob !== undefined && typeof input.glob !== "string") return undefined;
   const parts = await existingPathList(rawPath, context, "any");
   if (parts === undefined) return undefined;
-  if (parts.some((part) => GLOB_SYNTAX.test(part))) return {};
-  const resolved = await Promise.all(parts.map((part) => toolPathOf(context, part)));
-  const roots = [...new Set(resolved)].filter((path, _, all) => !all.some((other) => other !== path && within(path, other)));
-  const shown = roots.map((path) => `'${inputPath(context.executionCwd, path)}'`).join(", ");
-  const notice = `[Path '${rawPath}' names several paths; searched ${shown}.]`;
+  if (parts.some(({ written }) => GLOB_SYNTAX.test(written))) return {};
+  const moved = parts.some((part) => part.moved);
+  if (moved && !parts.every((part) => part.moved)) return {};
+  const place = (path: string): string => moved ? path : inputPath(context.executionCwd, path);
+  const roots = [...new Set(parts.map(({ path }) => path))].filter((path, _, all) => !all.some((other) => other !== path && within(path, other)));
+  const listed = `[Path '${rawPath}' names several paths; searched ${roots.map((path) => `'${place(path)}'`).join(", ")}.]`;
+  const notice = moved ? `${listed}\n${movedDataNotice(context, roots)}` : listed;
   const [only] = roots;
-  if (only !== undefined && roots.length === 1) return { repair: { input: { ...input, path: inputPath(context.executionCwd, only) }, notice } };
+  if (only !== undefined && roots.length === 1) return { repair: { input: { ...input, path: place(only) }, notice } };
 
   const root = commonDirectory(roots);
   if (roots.some((path) => prunedDirectoryOnPath({ root, path, excludeGlobs: PRUNED_DIR_GLOBS }) !== undefined)) return {};
@@ -92,7 +97,7 @@ async function severalPathsInput(input: Readonly<RuntimeToolInput>, context: Too
     const rel = (relativeRoots[index]?.join("/") ?? "").replaceAll(",", "[,]");
     return await hasKind(path, "directory") ? globBelow(rel, userGlob) : rel;
   }));
-  return { repair: { input: { ...input, path: inputPath(context.executionCwd, root), glob: `{${selectors.join(",")}}` }, notice } };
+  return { repair: { input: { ...input, path: place(root), glob: `{${selectors.join(",")}}` }, notice } };
 }
 
 /**
@@ -151,15 +156,17 @@ export async function prepareSearchPathInput(input: Readonly<RuntimeToolInput>, 
 async function searchPathRepair(input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext): Promise<PathInputRepair> {
   const rawPath = input.path;
   if (typeof rawPath !== "string") return {};
-  if (rawPath.startsWith("~")) {
-    const home = await prepareSessionPathInput(input, context, "any");
-    const expanded = home.repair?.input.path;
-    if (typeof expanded !== "string" || await exists(await toolPathOf(context, expanded))) return home;
-    const glob = await globInPathInput(home.repair?.input ?? input, context, expanded);
+  if (rawPath.startsWith("~") || await movedInputOf(context, rawPath) !== undefined) {
+    const placed = await prepareSessionPathInput(input, context, "any");
+    const path = placed.repair?.input.path;
+    if (typeof path !== "string" || await exists(await toolPathOf(context, path))) return placed;
+    const several = await severalPathsInput(input, context, rawPath);
+    if (several) return several;
+    const glob = await globInPathInput(placed.repair?.input ?? input, context, path);
     return glob?.repair ? { ...glob, repair: {
       input: glob.repair.input,
-      notice: [home.repair?.notice, glob.repair.notice].filter(Boolean).join("\n"),
-    } } : home;
+      notice: [placed.repair?.notice, glob.repair.notice].filter(Boolean).join("\n"),
+    } } : placed;
   }
   if (await exists(await toolPathOf(context, rawPath))) return {};
   // A list ending in a filename must not heal to that basename alone.

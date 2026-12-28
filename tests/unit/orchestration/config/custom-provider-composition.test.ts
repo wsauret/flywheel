@@ -13,7 +13,7 @@ import { providerModelInfo } from "../../../../src/infra/providers/llm/catalog/p
 import { stableSystemPrompt } from "../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { candidateCredentialLineage, captureAccountConnection, createAdmittedClient } from "../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
 import { authProviders } from "../../../helpers/auth-context.js";
-import { temporaryDirectories } from "../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories.js";
 import { testEligibility, testProviderSessionLifetime } from "../../../helpers/provider-authority.js";
 import { fakeModelsClient } from "../../../helpers/model-tier-fixtures.js";
 import type { CustomProviderDefinition } from "../../../../src/infra/providers/llm/custom-provider-registry.js";
@@ -145,7 +145,7 @@ describe("custom provider composition", () => {
     try {
       const { availability } = fakeAvailability({});
       const client = await createAdmittedClient(providers.selection.plan(model, connection, served, false), fakeModelsClient, connection, {
-        notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), projectRoot: "/scratch", providers, eligibility: served, allowTrainingRoutes: false,
+        notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), ...projectFolders("/scratch"), providers, eligibility: served, allowTrainingRoutes: false,
         requestAdmission: async () => ({ subscriptionSpendAuthorizationFor: () => undefined }), availability: { forCandidates: () => availability },
       });
       const { attempt, failure } = await (await client.admitRequest()).run<{ readonly attempt: ServingAttempt; readonly failure: unknown }>({

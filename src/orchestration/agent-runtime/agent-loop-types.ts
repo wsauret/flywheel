@@ -1,3 +1,4 @@
+import type { ProjectStateDir } from "../../infra/platform/files/project-state-directory.js";
 import type { ConnectionState } from "../../infra/substrate/events/output-blocks.js";
 import type { ChatInput } from "../../infra/substrate/events/chat-input.js";
 import type { NotificationEpisodeInput } from "../../infra/substrate/events/notification-episode.js";
@@ -229,6 +230,7 @@ export interface AgentLoopOptions {
    *  store, instructions, and the learning audits attributed to this project.
    *  Distinct from `executionCwd`, and never derived from it. */
   projectRoot: string;
+  stateDir: ProjectStateDir;
   /** Startup-owned account root, passed unchanged to shell write policy. */
   userDataRoot: string;
   /** Canonical credential roots that linked descendants of a requested filesystem root cannot enter. */

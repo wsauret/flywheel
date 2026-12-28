@@ -36,6 +36,7 @@ async function harness(initial: readonly AccountHubProject[], actions: Partial<P
     forgetProject: async (id) => {
       forgotten.push(id)
       state.projects = state.projects.filter((project) => project.id !== id)
+      return "removed"
     },
   }, ORIGIN)
   const post = (path: string, headers: { readonly [name: string]: string }) => handler(new Request(`${ORIGIN}${path}`, { method: "POST", headers }))
@@ -305,7 +306,7 @@ describe("the hub's fixed port", () => {
       const bind = spyOn(Bun, "serve").mockImplementation(() => { throw other })
       let thrown: unknown
       try {
-        startAccountHub({ lane: "installed", listProjects: async () => [], openProject: async () => "", forgetProject: async () => {}, key: createHubKey("/scratch/hub.web-token") })
+        startAccountHub({ lane: "installed", listProjects: async () => [], openProject: async () => "", forgetProject: async () => "removed", key: createHubKey("/scratch/hub.web-token") })
       } catch (error) {
         thrown = error
       } finally {
@@ -319,7 +320,7 @@ describe("the hub's fixed port", () => {
     const message = `Failed to start server. Is port ${port} in use?`
     const bind = spyOn(Bun, "serve").mockImplementation(() => { throw Object.assign(new Error(message), { code: "EADDRINUSE" }) })
     try {
-      expect(() => startAccountHub({ lane, listProjects: async () => [], openProject: async () => "", forgetProject: async () => {}, key: createHubKey("/scratch/hub.web-token") }))
+      expect(() => startAccountHub({ lane, listProjects: async () => [], openProject: async () => "", forgetProject: async () => "removed", key: createHubKey("/scratch/hub.web-token") }))
         .toThrow(expect.objectContaining({ name: "ServeStartupFailure", message, refusal: { kind: "port-in-use", port } }))
     } finally {
       bind.mockRestore()

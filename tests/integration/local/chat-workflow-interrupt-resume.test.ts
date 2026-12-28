@@ -17,7 +17,8 @@ import { owedWork, readStoreFile } from "./_replacement-harness.js"
 import { toolResult } from "./_replacement-provider.js"
 import { isSessionTitleRequest } from "./_session-title-request.js"
 import { descendantProcesses } from "../../helpers/real-process-fixture.js"
-import { socketTemporaryRoot } from "../../helpers/directories.js"
+import { socketTemporaryRoot, projectFolders } from "../../helpers/directories.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 // The isolated account service is started through this process's bun, so it serves this process's lane.
 const LANE = serveLaneFor(process.execPath)
@@ -327,7 +328,7 @@ async function stopAccountService(): Promise<void> {
  *  takes longer than the deadline of a best-effort read, so a read sent
  *  before the lane fails with RuntimeCallTimeout. */
 async function attachColdProject() {
-  const attached = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+  const attached = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
   const laneOpened = new Promise<void>((resolve) => { attached.client.onLane(() => { resolve() }) })
   // The subscription opens the lane and ends when the client closes.
   attached.client.subscribe(() => {})
@@ -339,7 +340,7 @@ async function attachColdProject() {
  *  with a command to adopt, and work to continue. */
 async function successorWork(): Promise<number> {
   // The successor's processes open and close the store while this reads it.
-  return readStoreFile(resolveEventStoreDbFile(project), (reader) => reader.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND).length) + (await owedWork(project)).length
+  return readStoreFile(resolveEventStoreDbFile(projectStateDir(project)), (reader) => reader.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND).length) + (await owedWork(project)).length
 }
 
 /** Starts a shell command that waits for the test in a chat of its own, and
@@ -357,7 +358,7 @@ async function startHeldShell(client: RuntimeClient): Promise<void> {
  *  exited with it, and continues the held chat's cut turn. */
 async function consumeHandover(provider: ReturnType<typeof startProvider>): Promise<void> {
   provider.releaseHeldTurn()
-  await startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+  await startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
   await until("the replacement's rows consumed", () => Promise.resolve(successorWork()), (rows) => rows === 0)
 }
 
@@ -397,7 +398,7 @@ afterAll(async () => {
 
 describe("chat interrupt and resume", () => {
   test("a person interrupts a running turn, the session says who interrupted it, resume finishes the turn exactly once, and neither the chat nor a running shell command delays a replacement", async () => {
-    const attached = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+    const attached = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
     const client = attached.client
     try {
       const chat = await startHeldChat(client, provider)
@@ -446,7 +447,7 @@ describe("chat interrupt and resume", () => {
     // The dev-lane service of the first case retires once its last client
     // leaves; a fresh one serves this case from the start.
     await stopAccountService()
-    const first = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+    const first = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
     let chat: string
     try {
       chat = await startHeldChat(first.client, provider)
@@ -486,7 +487,7 @@ describe("chat interrupt and resume", () => {
     provider.reset()
     await stopAccountService()
     fs.writeFileSync(path.join(project, "progress.txt"), PROGRESS_RESULT)
-    const first = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+    const first = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
     let chat: string
     try {
       chat = await startHeldChat(first.client, provider)
@@ -497,7 +498,7 @@ describe("chat interrupt and resume", () => {
       await first.dispose()
     }
 
-    const start = () => startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: TMP, projectRoot: TMP })
+    const start = () => startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: TMP, ...projectFolders(TMP) })
     await start()
     await until("the continued chat read the file", async () => provider.chatRequests(), (count) => count === 3)
     expect(provider.crashRequests).toEqual([
@@ -527,7 +528,7 @@ describe("chat interrupt and resume", () => {
       expect(provider.chatRequests()).toBe(5)
       expect(provider.continuedChatRequests()).toBe(1)
       expect(provider.crashRequests.at(-1)).toEqual({ continuations: 2, readResult: expect.stringContaining(PROGRESS_RESULT) })
-      const results = readStoreFile(resolveEventStoreDbFile(project), (reader) => reader.read({ sessionId: chat, types: ["tool.result.recorded"] }))
+      const results = readStoreFile(resolveEventStoreDbFile(projectStateDir(project)), (reader) => reader.read({ sessionId: chat, types: ["tool.result.recorded"] }))
       expect(results.map((fact) => fact.payload.outcome)).toEqual(["ok"])
       expect((await sessionRow(client, chat)).admittedActions).not.toContain("chat.resume")
       expect(await systemRows(client, chat)).toContain("Resumed")
@@ -541,7 +542,7 @@ describe("workflow interrupt and resume", () => {
   test("interrupt cuts the running step at once and leaves the workflow live and idle; resume with no message continues the step in its own conversation and completes the workflow", async () => {
     provider.reset()
     await stopAccountService()
-    const attached = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+    const attached = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
     const client = attached.client
     try {
       const workflow = await startHeldWorkflow(client, provider)
@@ -572,7 +573,7 @@ describe("workflow interrupt and resume", () => {
   test("after SIGKILL mid-step the workflow continues the same attempt without a client and completes once", async () => {
     provider.reset()
     await stopAccountService()
-    const first = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+    const first = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
     let workflow: string
     let attempt: Required<Pick<FrontendAttempt, "id" | "sessionId" | "conversationId">>
     try {
@@ -585,7 +586,7 @@ describe("workflow interrupt and resume", () => {
       await first.dispose()
     }
 
-    await startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: TMP, projectRoot: TMP })
+    await startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: TMP, ...projectFolders(TMP) })
     await until("the step continued without a client", async () => provider.stepRequests(), (count) => count === 2)
     const second = await attachColdProject()
     const client = second.client

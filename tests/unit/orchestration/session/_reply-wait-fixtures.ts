@@ -16,6 +16,7 @@ import { workflowParentBinding } from "../../../helpers/workflow-parent"
 import { cleanupTmpRoot, makeDepsWithStore, makeTmpDir, publishTestWorkflow, startTestWorkflowMember } from "./_session-manager-fixtures"
 import { unusedChildSessionControl } from "../../../helpers/child-session-control.js"
 import { dispatchedToolContext } from "../../../helpers/dispatched-tool-context.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 export const REPLY_WAIT_KIND = "session.reply_wait"
 export const unregisters: (() => void)[] = []
@@ -127,7 +128,7 @@ export function runChild(tasks: BackgroundWorkRegistry, childSessionId: string):
 function context(sessionId: string, toolUseId: string): DispatchedToolContext {
   return dispatchedToolContext({
     executionCwd: "/scratch",
-    userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     artifactScopeId: sessionId,
     retrievalSessionId: sessionId,
     sessionId,
@@ -154,5 +155,5 @@ export async function read(here: Project, sessionId: string, senderSessionId: st
 export async function conversationOf(here: Project, sessionId: string) {
   const session = await here.manager.read(sessionId)
   if (session?.kind !== "chat") throw new Error(`${sessionId} is not a chat`)
-  return createConversationTreeWriterController({ sessionId, conversationId: session.conversationId, projectRoot: here.root, store: here.reader, projectionReader: here.reader, writer: here.writer })
+  return createConversationTreeWriterController({ sessionId, conversationId: session.conversationId, ...projectFolders(here.root), store: here.reader, projectionReader: here.reader, writer: here.writer })
 }

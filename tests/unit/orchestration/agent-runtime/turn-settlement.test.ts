@@ -15,6 +15,7 @@ import type { RuntimeTool, ToolContext } from "../../../../src/orchestration/age
 import type { ToolCall } from "../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { ToolResultEntry } from "../../../../src/orchestration/agent-runtime/loop/turn/agent-state.js"
 import { discardingSessionFactWriter } from "../../../helpers/event-writer-doubles.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 function makeTool(execute: RuntimeTool["execute"], name: string, extra: Partial<RuntimeTool> = {}): RuntimeTool {
   return {
@@ -64,7 +65,7 @@ function harness<A = void>(input: {
   const tools = new Map(input.tools.map((tool) => [tool.name, tool]))
   const toolContext: ToolContext = {
     executionCwd: "/scratch",
-    userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     artifactScopeId: "settlement-artifacts",
     retrievalSessionId: "settlement-test",
     conversationId: "settlement-conversation",

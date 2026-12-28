@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
 import { createTerminalHandoff, LAUNCH_STATE_ENV, type TerminalHandoffOptions } from "../../../../src/cli/account-service/terminal-handoff.js"
 import { REMOTE_HANDOFF_ENV } from "../../../../src/orchestration/module-contract/terminal-remote.js"
 import type { ServingBuild } from "../../../../src/cli/account-service/serving-build.js"
+import { openProject, type RecordedProject } from "../../../../src/infra/projects/project-records.js"
 import { takeLaunchState, type LaunchState } from "../../../../src/infra/update/distribution/launch-state.js"
 import { accountServeDir } from "../../../../src/infra/platform/files/paths.js"
 import { HANDOFF_SCREEN_ENV } from "../../../../src/tui/terminal/handoff-screen.js"
@@ -27,16 +28,26 @@ afterEach(() => {
 
 const target: ServingBuild = { version: "2.0.0", command: ["/versions/2.0.0/b/flywheel-bin"], env: { FLYWHEEL_NATIVE_DIR: "/versions/2.0.0/b/native/darwin-arm64" } }
 
-function place(projectRoot: string, foreground: string): LaunchState {
-  return { version: 3, projectRoot, foreground, tabs: [foreground], scroll: {}, disclosure: {}, drafts: {}, questionDrafts: {}, modal: { kind: "none" } }
+function place(project: string, foreground: string): LaunchState {
+  return { version: 4, front: project, tabs: [{ project, sessionId: foreground }], places: [{ project, foreground, scroll: {}, disclosure: {}, drafts: {}, questionDrafts: {} }], modal: { kind: "none" } }
 }
 
 function options(overrides: Partial<TerminalHandoffOptions> = {}): TerminalHandoffOptions {
-  const userDataRoot = mkdtempSync(join(tmpdir(), "flywheel-handoff-"))
+  const userDataRoot = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-handoff-")))
   roots.push(userDataRoot)
   mkdirSync(accountServeDir(userDataRoot, "installed"), { recursive: true })
-  return { lane: "installed", userDataRoot, projectRoot: "/work/project", allowPersistentProcesses: true, printLogs: false, incoming: undefined, ...overrides }
+  return { lane: "installed", userDataRoot, project: projectIn(userDataRoot, "first"), allowPersistentProcesses: true, printLogs: false, incoming: undefined, ...overrides }
 }
+
+/** A project of this account, whose folder a test keeps in the account's own directory. */
+function projectIn(userDataRoot: string, name: string): RecordedProject {
+  const root = join(userDataRoot, name)
+  mkdirSync(root)
+  return openProject(userDataRoot, root)
+}
+
+/** The launch-state files that wait in the lane's directory. */
+const waitingFiles = (given: TerminalHandoffOptions): readonly string[] => readdirSync(accountServeDir(given.userDataRoot, given.lane))
 
 class Replaced extends Error {}
 
@@ -49,20 +60,31 @@ function untouched(): LeftTerminal {
 const exited = (code: number): never => { throw new Replaced(`exit ${code}`) }
 
 describe("the terminal handoff", () => {
-  test("forwards the requested chat while the mounted terminal still awaits its catalog", async () => {
+  test("forwards the requested chat with its own project while the mounted terminal still awaits its catalog, without the sheet of the project that was in front", async () => {
     const given = options({ sessionId: "abc123def456" })
     const commands: (readonly string[])[] = []
+    const handed: unknown[] = []
+    const inFront: LaunchState = { ...place("/work/other", "in-front"), modal: { kind: "child", sessionId: "child-of-other" } }
     const handoff = createTerminalHandoff(given, {
-      leaveTerminal: async () => ({ ...untouched(), state: { ...place(given.projectRoot, "unused"), tabs: [], foreground: null } }),
-      replace: (command) => { commands.push(command); return exited(0) },
+      leaveTerminal: async () => ({ ...untouched(), state: inFront }),
+      replace: (command, env) => {
+        commands.push(command)
+        handed.push(takeLaunchState(env[LAUNCH_STATE_ENV] ?? "", given.project))
+        return exited(0)
+      },
       exit: exited,
     })
     await expect(handoff.follow(target)).rejects.toBeInstanceOf(Replaced)
-    expect(commands).toEqual([[...target.command, "--project-root", given.projectRoot, "--session", "abc123def456", "--allow-persistent-processes"]])
+    expect(commands).toEqual([[...target.command, "--project-root", given.project.root, "--session", "abc123def456", "--allow-persistent-processes"]])
+    expect(handed).toEqual([{ kind: "restore", state: { ...inFront, front: given.project.id, modal: { kind: "none" } } }])
   })
 
-  test("releases what this image owns, then cedes the terminal and replaces the image at once with the serving build carrying the captured place", async () => {
+  test("releases what this image owns, then cedes the terminal and replaces the image at once with the serving build in the project in front, carrying the captured place", async () => {
     const given = options({ sessionId: "abc123def456" })
+    // Its folder moved since this terminal connected it, and a service recorded where it is now.
+    const moved = join(given.userDataRoot, "moved")
+    renameSync(projectIn(given.userDataRoot, "front").root, moved)
+    const front = openProject(given.userDataRoot, moved)
     const events: string[] = []
     const replaced: { command: readonly string[]; env: { readonly [name: string]: string | undefined }; handed: unknown }[] = []
     const handoff = createTerminalHandoff(given, {
@@ -70,7 +92,7 @@ describe("the terminal handoff", () => {
       leaveTerminal: async ({ blank }) => {
         events.push(blank ? "leave blank" : "leave")
         return {
-          state: place(given.projectRoot, "session-now"),
+          state: place(front.id, "session-now"),
           resume: async () => { events.push("resume") },
           destroy: async () => { events.push("destroy") },
           cede: () => {
@@ -84,7 +106,7 @@ describe("the terminal handoff", () => {
       },
       replace: (command, env) => {
         events.push("replace")
-        replaced.push({ command, env, handed: takeLaunchState(env[LAUNCH_STATE_ENV] ?? "", given.projectRoot) })
+        replaced.push({ command, env, handed: takeLaunchState(env[LAUNCH_STATE_ENV] ?? "", front) })
         return exited(0)
       },
       runSuccessor: async () => { throw new Error("no successor child when the image is replaced") },
@@ -102,19 +124,19 @@ describe("the terminal handoff", () => {
     const { command, env, handed } = first
     // Arguments every build parses; the place rides the environment, which a
     // build that predates it ignores and starts plain.
-    expect(command).toEqual(["/versions/2.0.0/b/flywheel-bin", "--project-root", "/work/project", "--allow-persistent-processes"])
+    expect(command).toEqual(["/versions/2.0.0/b/flywheel-bin", "--project-root", front.root, "--allow-persistent-processes"])
     expect(env).toEqual({ PATH: "/bin", FLYWHEEL_NATIVE_DIR: "/versions/2.0.0/b/native/darwin-arm64", [LAUNCH_STATE_ENV]: expect.stringContaining(accountServeDir(given.userDataRoot, "installed")), [HANDOFF_SCREEN_ENV]: expect.any(String) })
-    expect(handed).toEqual({ kind: "restore", state: place(given.projectRoot, "session-now") })
+    expect(handed).toEqual({ kind: "restore", state: place(front.id, "session-now") })
   })
 
   test("a replacement that fails after the terminal was ceded gives the normal screen back, names the failure, and ends the process without the renderer", async () => {
     const given = options()
     const events: string[] = []
-    let statePath = ""
+    let waiting: readonly string[] = []
     const handoff = createTerminalHandoff(given, {
       env: {},
       leaveTerminal: async () => ({
-        state: place(given.projectRoot, "session-now"),
+        state: place(given.project.id, "session-now"),
         resume: async () => { events.push("resume") },
         destroy: async () => { events.push("destroy") },
         cede: () => {
@@ -123,7 +145,8 @@ describe("the terminal handoff", () => {
         },
       }),
       replace: (_command, env) => {
-        statePath = env[LAUNCH_STATE_ENV] ?? ""
+        waiting = waitingFiles(given)
+        expect(waiting).toContain(basename(env[LAUNCH_STATE_ENV] ?? ""))
         events.push("replace")
         throw new Error("execve failed: ENOENT")
       },
@@ -137,7 +160,8 @@ describe("the terminal handoff", () => {
 
     expect(events).toEqual(["cede", "replace", "normal screen", "exit 1"])
     expect(stderr.join("")).toContain("execve failed: ENOENT")
-    expect(existsSync(statePath)).toBe(false)
+    expect(waiting).not.toEqual([])
+    expect(waitingFiles(given)).toEqual([])
   })
 
   test("a terminal attached to a remote machine hands its successor the project there, never a local project root", async () => {
@@ -163,7 +187,7 @@ describe("the terminal handoff", () => {
     const handoff = createTerminalHandoff(given, {
       env: {},
       leaveTerminal: async ({ blank }) => ({
-        state: place(given.projectRoot, blank ? "blank" : "session-now"),
+        state: place(given.project.id, blank ? "blank" : "session-now"),
         resume: async () => { events.push("resume") },
         destroy: async () => {
           events.push("destroy")
@@ -190,17 +214,18 @@ describe("the terminal handoff", () => {
     expect(events).toEqual(["successor ran", "release", "destroy", "closed", "exit 3"])
     expect(ran[LAUNCH_STATE_ENV]).toBeDefined()
     expect(ran[HANDOFF_SCREEN_ENV]).toBeUndefined()
-    expect(takeLaunchState(ran[LAUNCH_STATE_ENV] ?? "", given.projectRoot)).toEqual({ kind: "restore", state: place(given.projectRoot, "session-now") })
+    expect(takeLaunchState(ran[LAUNCH_STATE_ENV] ?? "", given.project)).toEqual({ kind: "restore", state: place(given.project.id, "session-now") })
   })
 
   test("passes on the place it was handed when no shell has mounted yet", async () => {
-    const given = options({ incoming: place("/work/project", "session-handed") })
+    const opened = options()
+    const given = { ...opened, incoming: place(opened.project.id, "session-handed") }
     const handed: unknown[] = []
     const handoff = createTerminalHandoff(given, {
       env: {},
       leaveTerminal: async () => untouched(),
       replace: (_command, env) => {
-        handed.push(takeLaunchState(env[LAUNCH_STATE_ENV] ?? "", given.projectRoot))
+        handed.push(takeLaunchState(env[LAUNCH_STATE_ENV] ?? "", given.project))
         return exited(0)
       },
       exit: exited,
@@ -209,13 +234,13 @@ describe("the terminal handoff", () => {
     expect(handed).toEqual([{ kind: "restore", state: given.incoming }])
   })
 
-  test("resumes the terminal, removes the state file, and reports the same failure after a successor that cannot start", async () => {
+  test("resumes the terminal, removes the state files, and reports the same failure after a successor that cannot start", async () => {
     const given = options()
     const events: string[] = []
     let followed = 0
     const handoff = createTerminalHandoff(given, {
       env: {},
-      leaveTerminal: async () => ({ state: place(given.projectRoot, "session-now"), resume: async () => { events.push("resume") }, destroy: async () => { throw new Error("failed handoff keeps the renderer resumable") }, cede: () => { throw new Error("a successor child leaves the screen to the child") } }),
+      leaveTerminal: async () => ({ state: place(given.project.id, "session-now"), resume: async () => { events.push("resume") }, destroy: async () => { throw new Error("failed handoff keeps the renderer resumable") }, cede: () => { throw new Error("a successor child leaves the screen to the child") } }),
       replace: undefined,
       runSuccessor: async (_command, env) => {
         followed += 1
@@ -229,7 +254,7 @@ describe("the terminal handoff", () => {
 
     await expect(handoff.follow(target)).rejects.toThrow("Executable not found")
     expect(events[1]).toBe("resume")
-    expect(existsSync(events[0] ?? "")).toBe(false)
+    expect(waitingFiles(given)).toEqual([])
     // A handoff that failed once is a fault, not a loop of suspend and resume.
     await expect(handoff.follow(target)).rejects.toThrow("Executable not found")
     expect(followed).toBe(1)

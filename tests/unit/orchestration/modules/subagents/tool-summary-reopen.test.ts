@@ -9,6 +9,7 @@ import { subagentsModule } from "../../../../../src/orchestration/modules/subage
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
 import { entriesVisited } from "../../../../helpers/entries-visited.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const directory = temporaryDirectories()
 const opened: { close(): void | Promise<void> }[] = []
@@ -37,7 +38,7 @@ const runCompleted = (childRunId: string, childSessionId: string) => fact(childS
  *  and the map entries that the reader visits. */
 async function reopenCost(settled: number) {
   const root = directory("subagent-tool-summary-reopen-")
-  const store: LocalSqliteEventStore = createSqliteEventStore(resolveEventStoreDbFile(root))
+  const store: LocalSqliteEventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
   opened.push(store)
   store.appendBatch(Array.from({ length: settled }, (_, index) => [
     linked(`settled-${index}`), runCreated(`settled-run-${index}`, `settled-${index}`, `call-${index}`), runCompleted(`settled-run-${index}`, `settled-${index}`),
@@ -124,7 +125,7 @@ test("a reopened parent states the cards it is asked for, a new launch, and late
  *  window. Returns the facts and requests each replay cost. */
 async function siblingCost(siblings: number) {
   const root = directory("subagent-tool-summary-siblings-")
-  const store: LocalSqliteEventStore = createSqliteEventStore(resolveEventStoreDbFile(root))
+  const store: LocalSqliteEventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
   opened.push(store)
   const settled = (prefix: string, count: number, parentSessionId: string) => Array.from({ length: count }, (_, index) => [
     linked(`${prefix}-${index}`, parentSessionId), runCreated(`${prefix}-run-${index}`, `${prefix}-${index}`, `${prefix}-call-${index}`, parentSessionId), runCompleted(`${prefix}-run-${index}`, `${prefix}-${index}`),
@@ -175,7 +176,7 @@ test("a parent's cold fold and later catch-ups read none of a sibling parent's s
 
 test("a parent opened from saved pages states the revision of a fold from its facts, and a new run moves it", async () => {
   const root = directory("subagent-tool-summary-revision-")
-  const store: LocalSqliteEventStore = createSqliteEventStore(resolveEventStoreDbFile(root))
+  const store: LocalSqliteEventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
   opened.push(store)
   store.appendBatch(Array.from({ length: 3 }, (_, index) => [
     linked(`settled-${index}`), runCreated(`settled-run-${index}`, `settled-${index}`, `call-${index}`), runCompleted(`settled-run-${index}`, `settled-${index}`),

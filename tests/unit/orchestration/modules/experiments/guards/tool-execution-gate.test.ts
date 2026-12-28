@@ -20,6 +20,7 @@ import { makeContext } from "../../../agent-runtime/tools/_fixtures.js"
 import { bashExecution } from "../../../agent-runtime/tools/bash/_bash-fixtures.js"
 import { twoColorPng } from "../../../../../helpers/image.js"
 import { testKernelToolDeps, admitEveryTool } from "../../../../../helpers/request-tool-surface.js"
+import { projectFolders } from "../../../../../helpers/directories.js"
 
 const snapshot = { active: true, initialized: true, workDir: "/repo", protectedPaths: ["tests/**"], sealedPaths: ["secret/**"] } as const
 /** The experiments runtime as the gates see it: only the charter guard. */
@@ -66,7 +67,7 @@ describe("experiment gate through tool dispatch", () => {
     executePreparedTool(
       prepareToolCall({ id: `call-${name}`, name, input: args }, tools, admitEveryTool),
       makeContext({
-        executionCwd: workDir, projectRoot: workDir, availableTools: new Set(["read"]),
+        executionCwd: workDir, ...projectFolders(workDir), availableTools: new Set(["read"]),
         // As the exposure planner maps them: each registration to the tool it serves.
         toolNames: { logical: (presented) => ({ apply_patch: "edit" })[presented] ?? presented, presented: (logical) => logical },
         ...(experimentGuard ? { moduleRuntimes: guardedRuntimes(experimentGuard()) } : {}),

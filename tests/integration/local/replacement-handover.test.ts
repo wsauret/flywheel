@@ -7,6 +7,7 @@ import { LOG_DIR } from "../../../src/infra/platform/files/paths.js"
 import { joinIsolatedAccountService } from "./_account-service.js"
 import { createReplacementHarness, sessionStatus, startHeldChat, until } from "./_replacement-harness.js"
 import { COMMAND_DEADLINE_SECONDS, EDITED_CONTENT, EDITED_FILE } from "./_replacement-provider.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 // A command a planned replacement hands to the next build keeps every
 // contract a command the build launched has: Stop and its deadline end it,
@@ -52,7 +53,7 @@ function copyHomes(projectRoot: string): ReadonlyArray<{ readonly home: string; 
  *  handed a command to the next build. It records that once the command's
  *  supervisor took the command and the executor's guardian released it. */
 function handedOver(projectRoot: string, executor: number): boolean {
-  const logDir = path.join(projectRoot, LOG_DIR)
+  const logDir = path.join(projectStateDir(projectRoot), LOG_DIR)
   if (!existsSync(logDir)) return false
   return [...new Bun.Glob(`*-${executor}-*.jsonl`).scanSync({ cwd: logDir, onlyFiles: true })]
     .some((file) => readFileSync(path.join(logDir, file), "utf8").includes("handed a command to the next build"))

@@ -1,6 +1,7 @@
 import type { Socket as BunSocket } from "bun"
-import { Effect, Layer, Scope } from "effect"
-import { Socket } from "effect/socket"
+import { Effect, FiberSet, Layer, Scope } from "effect"
+import { NetAddress } from "effect/net"
+import { Socket, SocketServer } from "effect/socket"
 import { ACCOUNT_ATTACH_LATER_MAX_BYTES, createAccountAttachResponseReader } from "../../../../protocol/runtime/account-attach.js"
 import type { RuntimeStartupPhase } from "../../../../protocol/runtime/app-service-types.js"
 import { AccountAttachFailedError } from "../../../../protocol/runtime/app-service-types.js"
@@ -329,6 +330,23 @@ export interface BunRawSocketConnection {
    *  as the RPC stream, and settles once the socket took its last byte. */
   readonly send: (bytes: Uint8Array) => Promise<void>
   readonly close: () => void
+}
+
+/** The socket server of one connection that the raw server at `path` already
+ *  accepted, so that each connection gets an RPC server of its own. */
+export function singleSocketServer(path: string, connection: Pick<BunRawSocketConnection, "socketLayer">): Layer.Layer<SocketServer.SocketServer> {
+  return Layer.succeed(SocketServer.SocketServer, SocketServer.SocketServer.of({
+    address: NetAddress.unixPathAddress(path),
+    run: <R, E, A>(handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>) =>
+      Effect.scopedWith((scope) =>
+        Effect.gen(function*() {
+          const fibers = yield* FiberSet.make<unknown, unknown>().pipe(Scope.provide(scope))
+          const runFork = yield* FiberSet.runtime(fibers)<R>()
+          runFork(Effect.flatMap(Socket.Socket, handler).pipe(Effect.provide(connection.socketLayer)))
+          return yield* Effect.never
+        }),
+      ),
+  }))
 }
 
 export interface BunRawSocketServer {

@@ -18,7 +18,7 @@ import { createMcpProtocol } from "../../../../../src/orchestration/modules/mcp/
 import { createMcpService, type McpService } from "../../../../../src/orchestration/modules/mcp/service.js"
 import { mcpClientAction, mcpClientDetail, mcpClientReason, mcpCursor, mcpDomain, mcpEnabledAction, mcpRepairAction, mcpProjectEnabledAction, mcpRemovable, mcpRemovalConfirmation, mcpProtocol, mcpScopeDetail, type McpStatusRow } from "../../../../../src/protocol/modules/mcp.js"
 import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
-import { testDirectories, temporaryDirectories } from "../../../../helpers/directories.js"
+import { testDirectories, temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { fakeManager, fakeSessionStore } from "../../app-service/app-service-doubles.js"
@@ -217,7 +217,7 @@ describe("MCP protocol runtime", () => {
     const launcher: LauncherScope = { ...refusingLauncher, spawnOwned: () => { throw new Error("no process launches") } }
     const enabled: ModuleProcessServices["enabled"] = () => true
     const onSelectionChanged: ModuleProcessServices["onSelectionChanged"] = () => () => {}
-    const services = moduleProcessServices({ config, directories: { ...testDirectories(process.cwd()), projectRoot }, enabled, onSelectionChanged, launcher })
+    const services = moduleProcessServices({ config, directories: { ...testDirectories(process.cwd()), ...projectFolders(projectRoot) }, enabled, onSelectionChanged, launcher })
     const service = createMcpService(services, { connect: async () => { throw new Error("private-connection-failure") } })
     const { runtime, patches } = protocolOver(service.manager, { service })
     try {

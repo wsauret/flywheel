@@ -12,14 +12,18 @@ import { ConversationTreeStorage } from "../../src/orchestration/session/convers
 import { createSessionManager } from "../../src/orchestration/session/manager.js"
 import { prepareWorkspaceState } from "../../src/orchestration/workspace-state/workspace-state.js"
 import type { PastChat } from "./staged-account.js"
+import { projectDirectories } from "../../src/infra/projects/project-place.js"
+import { openProject } from "../../src/infra/projects/project-records.js"
 
 const [accountHome = "", projectRoot = ""] = process.argv.slice(2)
 const chats: readonly PastChat[] = await Bun.stdin.json()
 const present = Date.now()
-const workspace = prepareWorkspaceState({ projectRoot, userDataRoot: join(accountHome, ".flywheel"), accountHome })
+const userDataRoot = join(accountHome, ".flywheel")
+const directories = projectDirectories({ userDataRoot, accountHome }, openProject(userDataRoot, projectRoot))
+const workspace = prepareWorkspaceState(directories)
 const store = createSqliteEventStore(workspace.dbFile)
 try {
-  const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+  const manager = createSessionManager({ ...directories, store })
   for (const chat of chats) {
     let clock = present - chat.hoursAgo * 3_600_000
     setSystemTime(clock)

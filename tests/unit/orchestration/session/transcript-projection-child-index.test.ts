@@ -23,6 +23,7 @@ import { Schema } from "effect"
 import { FrontendOutputBlockSchema } from "../../../../src/protocol/transcript/transcript-protocol-schemas"
 import { childRunCreated } from "../../../helpers/subagent-runs.js"
 import { quietOutputCollaborators } from "../../../helpers/output-projection-deps.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 let baseDir: string
 let store: LocalSqliteEventStore
@@ -34,7 +35,7 @@ transcriptStores((nextStore, directory) => {
 })
 
 async function publishMember(parentSessionId: string, conversationId: string) {
-  const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+  const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store })
   await publishTestWorkflow(manager, {
     id: "workflow-child", name: "Review", workflowDefinitionId: "workflow",
     launchedFrom: { parentSessionId, conversationId, workflowDefinitionId: "workflow", toolUseId: "workflow-tool", description: "Review" },
@@ -220,7 +221,7 @@ describe("SessionTranscriptProjection child indexes", () => {
   it("projects a running subagent card through the shared transcript and seeds old operations before fresh ones", async () => {
     const { sessionId, conversationId } = await createChat()
     const tree = await openExistingTree({ conversationId, sessionId, store })
-    const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+    const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store })
     const input = { persona: "explorer", description: "Read files" }
     appendSessionFact(sessionId, { type: "tool.input.completed", version: 2, actor: "agent", payload: {
       toolUseId: "dispatch", providerCallId: "dispatch", providerToolName: "subagent", modelRequestId: "request-1", toolName: "subagent", input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,

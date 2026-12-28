@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { appendFileSync, existsSync, linkSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { AuthProfileStore } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js"
 import type { AccessSource } from "../../../../../../src/protocol/modules/cloud-agents/access.js"
@@ -65,6 +65,22 @@ describe("project credentials on a new machine", () => {
     } finally { profile.close() }
     expect(await deliver(place, install, signal)).toContain("TEST_TOKEN")
     expect(installs).toBe(1)
+  })
+
+  test("withholds project credentials when another folder takes the served path before delivery", async () => {
+    const { home, projectRoot, deliver } = sources([{ kind: "env", name: "SERVICE_KEY", file: "app/.env" }])
+    mkdirSync(join(projectRoot, "app"))
+    writeFileSync(join(projectRoot, "app/.env"), "SERVICE_KEY=original")
+    let installs = 0
+    const install = async () => { installs++; return true }
+    await deliver(place, install, signal)
+    expect(installs).toBe(1)
+    renameSync(projectRoot, join(home, "moved"))
+    mkdirSync(join(projectRoot, "app"), { recursive: true })
+    writeFileSync(join(projectRoot, "app/.env"), "SERVICE_KEY=replacement")
+    const news = await deliver(place, install, signal)
+    expect(installs).toBe(1)
+    expect(news).toContain("No credentials were sent")
   })
 
   test("withholds credentials from a pinned replacement before or during profile export when the project moves", async () => {

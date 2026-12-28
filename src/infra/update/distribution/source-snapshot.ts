@@ -317,6 +317,9 @@ function changeProof(checkout: string, decide: (proof: SnapshotProof, home: Cont
   }
 }
 
+/** Whether `snapshot` is the last one of its checkout whose project executor reported ready. */
+export const snapshotProved = (snapshot: SourceSnapshotLocation): boolean => proofOf(snapshot.checkout)?.proved === snapshot.digest
+
 /** Records that `snapshot` is proved: one of its project executors reported
  *  ready. Answers true only when this call wrote the proof, so a snapshot the
  *  record already names as proved answers false. A refused snapshot is never

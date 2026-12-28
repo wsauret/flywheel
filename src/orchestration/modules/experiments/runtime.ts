@@ -74,7 +74,7 @@ export function experimentGuard(current: ExperimentSnapshot | undefined, executi
  *  loop; a worker or subagent never has one, because the loop belongs to the
  *  session the user drives. */
 export function createExperimentsRuntime(services: ModuleRuntimeServices): ExperimentsRuntime | undefined {
-  const { runOwnedCommand, sessionId, projectRoot, projectionReader, sessionEventWriter } = services
+  const { runOwnedCommand, sessionId, projectRoot, stateDir, projectionReader, sessionEventWriter } = services
   // The chat can move (ARCH-DIRECTORIES-027), so every use reads its current directory.
   const currentDirectory = () => services.executionCwd
   if (services.purpose.kind !== "interactive-chat" || !runOwnedCommand || !sessionId || !projectionReader || !sessionEventWriter) return undefined
@@ -89,7 +89,7 @@ export function createExperimentsRuntime(services: ModuleRuntimeServices): Exper
     dropInFlight: (kind, key) => writer.dropInFlight(kind, key),
     record,
   })
-  const scratchDir = sessionScratchDir(resolveSessionDir(sessionId, projectRoot))
+  const scratchDir = sessionScratchDir(resolveSessionDir(sessionId, stateDir))
   const settlement = createExperimentGitSettlement({
     record,
     transaction: (publish) => writer.transaction(publish),

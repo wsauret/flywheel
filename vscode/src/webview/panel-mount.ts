@@ -1,12 +1,15 @@
 import { randomBytes } from "node:crypto"
+import { existsSync } from "node:fs"
+import { resolve } from "node:path"
 import * as vscode from "vscode"
 
 import type { ClientBundle } from "../../../src/protocol/runtime/account-attach.js"
 import type { CapabilityRequest, EditorAttention, HostMessage, ViewMessage } from "../../../src/protocol/client/host/editor-host.js"
 import { HOST_CONTRACT_VERSION, type ClientSummary } from "../../../src/protocol/client/host/host-contract.js"
-import { resolveContainedPath } from "../runtime/contained-path.js"
+import { namesScratchFile, resolveContainedPath, resolveScratchPath } from "../runtime/contained-path.js"
 import { resolveEditorClient } from "../runtime/connection/editor-client.js"
 import type { RuntimeSocketTarget } from "../runtime/connection/node-socket.js"
+import { resolveDataFolder } from "../runtime/connection/project-data-folder.js"
 import { SocketBridge } from "./socket-bridge.js"
 import { statusPage, statusPageHtml, type PageActionId, type StatusPage } from "./status-page.js"
 
@@ -233,8 +236,9 @@ export class PanelMount {
         // other than the one the transcript named.
         // The refusal is the request's result, and the client says it once in
         // its own notice, so the host shows no toast of its own.
-        const resolved = resolveContainedPath(request.executionCwd, request.path)
-        if (resolved === undefined) throw new Error(`Flywheel opens only files inside this session's folder, and ${request.path} is outside it. Open the file from the Explorer or your file manager.`)
+        const inSession = resolveContainedPath(request.executionCwd, request.path)
+        const resolved = inSession !== undefined && existsSync(inSession) ? inSession : await this.scratchFile(resolve(request.executionCwd, request.path)) ?? inSession
+        if (resolved === undefined) throw new Error(`Flywheel opens only files in this session's folder and in the scratch folders of this project's sessions, and ${request.path} is in neither. Open the file from the Explorer or your file manager.`)
         await vscode.window.showTextDocument(vscode.Uri.file(resolved), { preview: true })
         return
       }
@@ -257,6 +261,14 @@ export class PanelMount {
         return
       }
     }
+  }
+
+  /** The scratch file of a session of this project that `path` names. The
+   *  runtime names the folders of the project's data, never the webview. */
+  private async scratchFile(path: string): Promise<string | undefined> {
+    const target = this.runtimeTarget()
+    if (target === undefined || !namesScratchFile(path)) return undefined
+    return resolveScratchPath(await resolveDataFolder(target), path)
   }
 
   /** The client page. Its script and stylesheet come from the runtime's build

@@ -9,6 +9,7 @@ import { parseSubagentRunFact } from "../../../../../src/orchestration/modules/s
 import { loadSubagentRunsFromEvents } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporaryDirectory = temporaryDirectories()
 
@@ -31,7 +32,7 @@ test("A created, prompted, and completed subagent records three facts in order",
   const root = temporaryDirectory("subagent-run-facts-")
   const sessionId = "child-1"
   const executionCwd = join(root, "alternate-worktree")
-  const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
   const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
   await writer.transaction(() => {
     void writer.record(buildDurableSubagentCreated({
@@ -60,7 +61,7 @@ test("A created, prompted, and completed subagent records three facts in order",
   writer.dispose()
   store.close()
 
-  const reopened = createSqliteEventStore(resolveEventStoreDbFile(root))
+  const reopened = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
   const facts = reopened.read({ aggregateId: `session:${sessionId}` })
   reopened.close()
 

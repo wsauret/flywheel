@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { mkdir, realpath, rm } from "node:fs/promises"
 import { join } from "node:path"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { projectFolders, temporaryDirectories } from "../../../../helpers/directories.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
 import { childIds, createRoot, heldRunner, runs, subagentChildHarnesses, waitForSettled } from "./_subagent-child-fixtures.js"
@@ -94,7 +94,7 @@ test("Ship alone requires the publication scope and reports an unverified handof
       ] })))
       await runAgentLoop({
         ...owner, client, tools: new RequestToolMap(), systemPrompt: stableSystemPrompt("test"),
-        instruction: null, executionCwd: harness.projectRoot, userDataRoot: harness.projectRoot, projectRoot: harness.projectRoot,
+        instruction: null, executionCwd: harness.projectRoot, userDataRoot: harness.projectRoot, ...projectFolders(harness.projectRoot),
         providerSessionKey: "root", promptCacheKey: "root", artifactScopeId: "root", retrievalSessionId: "root",
         seed: { kind: "resume", priorMessages: messages }, persistence: { history: { append: () => {} } },
         sessionEventReader: asAsyncEventReadSurface(harness.store),
@@ -120,7 +120,7 @@ test("Ship alone requires the publication scope and reports an unverified handof
     const cancelled: ConversationMessage[] = [...messages, { kind: "user", origin: "human", content: "Cancel publication." }]
     expect(await subagentTasks.completionReminder?.(harness.reader, root.sessionId, cancelled, root.conversationId)).toBeUndefined()
     const conversation = createConversationTreeWriterController({
-      ...root, projectRoot: harness.projectRoot, store: harness.reader, projectionReader: harness.reader, writer: harness.writer,
+      ...root, ...projectFolders(harness.projectRoot), store: harness.reader, projectionReader: harness.reader, writer: harness.writer,
     })
     try {
       await conversation.commitSystemTurn(recovery)

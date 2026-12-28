@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { extractToolContentFact } from "../../../../infra/substrate/runtime-facts/tool-content-extraction.js";
 import { hydrateToolContentFact } from "../../../../infra/substrate/store/tool-content-hydration.js";
@@ -114,7 +115,8 @@ interface RecoverFinalizedToolResultCheckpointsOptions {
   readonly store: AsyncEventStateReadSurface;
   readonly writer: AsyncEventWriter;
   readonly tree: ConversationTree;
-  readonly projectRoot?: string;
+  readonly projectRoot: string;
+  readonly stateDir: ProjectStateDir;
 }
 
 interface StoredCheckpoint {
@@ -272,8 +274,8 @@ async function buildRecoveryAppends(
   })), {
     // The bound the batch ran under, so recovery replays it (ARCH-CONTEXT-029).
     budgetChars: first.turnBudgetChars,
-    executionCwd: options.projectRoot ?? ".",
-    projectRoot: options.projectRoot ?? ".",
+    executionCwd: options.projectRoot,
+    stateDir: options.stateDir,
     artifactScopeId: options.sessionId,
   }) : [];
   const replacementById = new Map(replacements.map((replacement) => [replacement.toolUseId, replacement.content]));

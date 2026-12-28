@@ -6,6 +6,7 @@ import { listDebugLogFiles, resolveDebugLogDirectory } from "../../src/infra/dia
 import { errnoCode } from "../../src/infra/platform/files/system-error.js";
 import { ProviderErrorDiagnosticSchema, type ProviderErrorDiagnostic } from "../../src/infra/providers/llm/errors/provider-error-diagnostic.js";
 import { classifyProviderFailure, getRetryAfterMs } from "../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
+import { projectStateDir } from "../../src/infra/platform/files/project-state-directory.js";
 
 export interface GuidanceThrottle {
   readonly kind: "throttled" | "quota";
@@ -84,7 +85,7 @@ function resetOf(row: RecoveryRecord): number | undefined {
 }
 
 function withTrialLogs<T>(projectRoot: string, read: (paths: string[]) => T): T {
-  const dir = resolveDebugLogDirectory(projectRoot);
+  const dir = resolveDebugLogDirectory({ stateDir: projectStateDir(projectRoot) });
   if (process.platform !== "linux") return read(listDebugLogFiles(dir));
   // Anchor each component to its open parent. A subject can replace .flywheel or log with a link.
   const descriptors: number[] = [];

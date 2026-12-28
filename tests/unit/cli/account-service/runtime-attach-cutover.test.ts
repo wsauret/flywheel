@@ -7,7 +7,7 @@ import { displayedRuntimeIdentity, type RuntimeIdentity } from "../../../../src/
 import type { TerminalSuccessor } from "../../../../src/cli/account-service/terminal-handoff.js"
 import { AGENT_SESSION_ENV, serveLaneFor, sourceCheckout, type SourceSnapshotLocation } from "../../../../src/infra/platform/cli-subprocess.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../src/protocol/runtime-liveness.js"
-import { temporaryDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories.js"
 
 const temporaryDirectory = temporaryDirectories()
 
@@ -47,7 +47,7 @@ function devService(pid: number, sourceSnapshot?: SourceSnapshotLocation): Runti
  *  service it finds and `follow` in place of the terminal's re-execution. */
 function devClient(seams: RuntimeAttachSeams, follow?: (successor: TerminalSuccessor) => Promise<never>) {
   const root = temporaryDirectory("flywheel-attach-source-")
-  return createAccountRuntimeAttach({ projectRoot: root, executionCwd: root, accountHome: root, userDataRoot: join(root, ".flywheel"), allowPersistentProcesses: true, ...(follow === undefined ? {} : { follow }) }, { installedBuildId: () => BUILD, sleep: async () => {}, ...seams })
+  return createAccountRuntimeAttach({ ...projectFolders(root), executionCwd: root, accountHome: root, userDataRoot: join(root, ".flywheel"), allowPersistentProcesses: true, ...(follow === undefined ? {} : { follow }) }, { installedBuildId: () => BUILD, sleep: async () => {}, ...seams })
 }
 
 describe("a dev client's source cutover", () => {

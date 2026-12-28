@@ -1,136 +1,214 @@
-import { commandNotice } from "../../../../context/toast.js"
-import { batch, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+import { batch, createMemo, createSignal, onCleanup } from "solid-js"
 import { errorMessage as extractErrorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { isSessionId } from "../../../../../infra/substrate/session-id.js"
-import { effectiveSessionShortTitle, isActiveActivity, fitSessionTabTitle, type SessionCatalogError, type SessionCatalogRow } from "../../../../../protocol/runtime/app-service-types.js"
-import { dispatchInterrupt, isInterruptible, offeredSessionControls, resumeMutationType, resumeNotice } from "../../../../../protocol/client/work/session-controls.js"
-import { sessionTitleMatcher } from "../../../../../protocol/client/session/session-title-match.js"
-import { contentResults, createContentSearch, type ContentAnswer } from "../../../../../protocol/client/session/chat-content-search.js"
+import type { FeedProjectChats } from "../../../../../protocol/client/session/account-feed-reader.js"
+import { contentSearchable } from "../../../../../protocol/client/session/chat-content-search.js"
+import { groupAccountSessions, type AccountSessionList } from "../../../../../protocol/client/session/session-list-groups.js"
+import { dispatchInterrupt, isInterruptible, offeredSessionControls, resumeNotice } from "../../../../../protocol/client/work/session-controls.js"
+import type { AccountFeedChat } from "../../../../../protocol/rpc/account-feed.js"
+import { effectiveSessionShortTitle, fitSessionTabTitle, isActiveActivity, type FrontendMutation } from "../../../../../protocol/runtime/app-service-types.js"
+import type { ModalHandle } from "../../../../components/modal-stack.js"
 import { createListModalKeys, type ListModalKeyEvent } from "../../../../components/modal/select/modal-list-keys.js"
-import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY, type TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
+import { firstSelectableRow, matchAction } from "../../../../components/modal/select/modal-select-helpers.js"
+import { listedChatMark } from "../../../../components/notices/chat-marks.js"
+import { commandNotice } from "../../../../context/toast.js"
+import { chatName, pickerRowTime, timeAgoColumnWidth } from "../../../../modals/session-picker/picker-helpers.js"
+import { chatRowId, firstHiddenChat, heldProjectAdvice, isSelectablePickerRow, pickerRowsFor, shownPickerRows, type ConnectedCatalog, type PickerRows } from "../../../../modals/session-picker/picker-rows.js"
+import type { PickerChatRow, PickerCorruptRow, PickerFoundRow, PickerRow, SelectablePickerRow, SessionPickerResult, SessionRenameState } from "../../../../modals/session-picker/picker-types.js"
 import { copyNotice } from "../../../../terminal/clipboard.js"
 import { SESSION_ROW_KEYS } from "../../../../terminal/keymap/session-list-keys.js"
-import { firstSelectableRow, matchAction, MAX_RENDERED_ROWS } from "../../../../components/modal/select/modal-select-helpers.js"
-import { flattenSessionRows, formatCompactTimeAgo, parseSessionIdQuery, pickerRowLastActive, timeAgoColumnWidth } from "../../../../modals/session-picker/picker-helpers.js"
-import type { PickerCorruptRow, PickerFoundRow, PickerRow, PickerSessionRow, SelectablePickerRow, SessionPickerResult } from "../../../../modals/session-picker/picker-types.js"
-import type { ModalHandle } from "../../../../components/modal-stack.js"
-import { groupSessionList, type GroupedChat } from "../../../../../protocol/client/session/session-list-groups.js"
-import { isWorkingStatus } from "../../../../../protocol/session/status-protocol-types.js"
-import type { SessionModalAction, SessionModalDeps, SessionModalHook, SessionRenameState } from "./use-session-modal-types.js"
+import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY, type TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
 import { createKeyedListSelection } from "../create-keyed-list-selection.js"
+import { createSessionPins } from "./create-session-pins.js"
+import { createMessageSearch } from "./create-message-search.js"
+import type { SessionModalAction, SessionModalDeps, SessionModalHook } from "./use-session-modal-types.js"
 
-/** Name a session in durable feedback: its title, or its id when untitled. */
-function sessionSubject(session: SessionCatalogRow): string {
-  return session.title || session.shortTitle || session.id
+/** Whether two readings of the chats state the same. A connected project
+ *  builds its rows anew for each status change, and most change no row. */
+function sameProjects(before: readonly FeedProjectChats[], after: readonly FeedProjectChats[]): boolean {
+  return before.length === after.length && before.every((project, index) => project === after[index] || JSON.stringify(project) === JSON.stringify(after[index]))
 }
 
-export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: number): SessionModalHook {
-  const { signals, showToast } = deps
-  const [contentAnswer, setContentAnswer] = createSignal<ContentAnswer | undefined>()
-  const contentSearch = createContentSearch({
-    search: (request, signal) => deps.appService.query({ type: "chatSearch", request }, { signal }),
-    publish: setContentAnswer,
-    fail: (cause) => showToast({ message: `Message search failed: ${extractErrorMessage(cause)}`, variant: "warning" }),
-    ...(contentSearchDelayMs === undefined ? {} : { delayMs: contentSearchDelayMs }),
-  })
-  onCleanup(contentSearch.dispose)
+/** Names the list's entry on the dialog stack. The terminal draws the list beside the chat. */
+const LIST_ENTRY = (): undefined => undefined
 
+/** The Sessions list of the terminal: the chats of every known project, from
+ *  the account feed, with the actions of each row in its own project. */
+export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: number): SessionModalHook {
+  const { showToast, connections } = deps
+  const pins = createSessionPins(deps)
   const [modalConfirmDelete, setModalConfirmDelete] = createSignal<string | undefined>()
+  /** The deletes that were sent, by row. One that the runtime did keeps its
+   *  row marked until its change takes the row from the list. */
+  const [deletes, setDeletes] = createSignal<ReadonlyMap<string, "waits" | "done">>(new Map())
+  const deletingRows = createMemo<ReadonlySet<string>>(() => new Set(deletes().keys()))
   const [filterQuery, setFilterQuery] = createSignal("")
   const [renameState, setRenameState] = createSignal<SessionRenameState | undefined>()
+  const [scope, setScope] = createSignal<{ id: string; name: string; returnTo: string }>()
   const filterEditor = createControlledTextEditor({ value: filterQuery, setValue: handleSessionFilter, policy: SINGLE_LINE_TEXT_ENTRY_POLICY })
   const titleEditor = createControlledTextEditor({ value: () => renameState()?.title ?? "", setValue: (title) => setRenameState((state) => state ? { ...state, title } : state), policy: SINGLE_LINE_TEXT_ENTRY_POLICY })
   const shortTitleEditor = createControlledTextEditor({ value: () => renameState()?.shortTitle ?? "", setValue: (shortTitle) => setRenameState((state) => state ? { ...state, shortTitle } : state), policy: SINGLE_LINE_TEXT_ENTRY_POLICY })
   const renameEditor = () => renameState()?.field === "title" ? titleEditor : shortTitleEditor
-  // The modal entry of the currently open Sessions modal. Every asynchronous
-  // action captures it, so a late completion can only touch its own modal.
+  // The modal entry of the currently open list. An asynchronous action
+  // captures it, so a late completion can only touch its own list.
   let entry: ModalHandle | undefined
 
   // Minute-quantized clock: rows need `now` only for the time-ago column
-  // width, which moves at minute granularity. Tracking the 1-second ticker
-  // here rebuilt the labels every second for the modal's whole lifetime.
-  const nowMinute = createMemo(() => Math.floor(signals.now() / 60_000) * 60_000)
-  // The catalog is read only while this picker is open.
-  const listed = createMemo(() => deps.modal.stack.some((modal) => modal.element === deps.renderModal) ? deps.sessions() : undefined)
-  // Working reads the status that the row's dot reads, so a row never spins
-  // in one group and rests in another. A status change that keeps every chat
-  // in its group, such as thinking to generating, files no row again.
-  const workingIds = createMemo(() => (listed() ?? []).flatMap((row) => isWorkingStatus(signals.statusView(row.id)) ? [row.id] : []), [], { equals: sameIds })
-  const titleResult = createMemo<PickerRowsResult>(() => {
-    const rows = listed()
-    if (rows === undefined) return { rows: [], totalMatches: 0, capped: false, effectiveHighlightQuery: "" }
-    const working = new Set(workingIds())
-    const grouped = groupSessionList({ rows, needsYou: signals.needsYou(), working: (row) => working.has(row.id), turns: signals.chatTurns() })
-    return pickerRowsFor(grouped, deps.sessionCatalogErrors(), filterQuery())
+  // width, which moves at minute granularity.
+  const nowMinute = createMemo(() => Math.floor(deps.now() / 60_000) * 60_000)
+  const isOpen = createMemo(() => deps.modal.stack.some((modal) => modal.element === LIST_ENTRY))
+  const frontRow = createMemo(() => {
+    const { project, sessionId } = deps.front()
+    return sessionId === undefined ? undefined : chatRowId(project, sessionId)
   })
-  const titleMatchIds = createMemo(() => titleResult().rows.flatMap((row) => row.kind === "session" ? [row.session.id] : []), [], { equals: sameIds })
+  // The chats are read and grouped only while the list is open.
+  const projects = createMemo<readonly FeedProjectChats[]>(() => isOpen() ? deps.chats.projects().map((project) => {
+    const hidden = deps.connected().get(project.id)?.hiddenSessions()
+    if (hidden === undefined || hidden.size === 0) return project
+    const listed = project.listed.filter((chat) => !hidden.has(chat.id))
+    return { ...project, listed, listedCount: listed.length }
+  }) : [], [], { equals: sameProjects })
+  const list = createMemo<AccountSessionList>(() => {
+    const front = deps.front().project
+    const focused = scope()
+    const included = focused ? projects().filter((project) => project.id === focused.id) : projects()
+    return groupAccountSessions({ pinned: pins.pinned, projects: included, frontProjectId: front })
+  })
+  const paths = createMemo(() => new Map(list().projects.map(({ project, path }) => [project.id, path])))
+  const several = () => list().projects.length > 1
+  const catalogs = createMemo<ReadonlyMap<string, ConnectedCatalog>>(() => new Map(isOpen() ? [...deps.connected()].map(([id, signals]) =>
+    [id, { rows: new Map(signals.listedSessions().map((row) => [row.id, row])), errors: signals.sessionCatalogErrors() }]) : []))
+  const titleRows = createMemo<PickerRows>(() => pickerRowsFor({
+    list: list(), catalogOf: (id) => catalogs().get(id), query: filterQuery(), front: frontRow(),
+    scoped: scope() !== undefined, previewSize: deps.previewSize?.(),
+  }))
+  const titleMatches = createMemo<ReadonlyMap<string, readonly string[]>>(() => {
+    const matches = new Map<string, string[]>()
+    for (const row of titleRows().rows) {
+      if (row.kind !== "session") continue
+      const { id } = row.project
+      const found = matches.get(id)
+      if (found) found.push(row.chat.id)
+      else matches.set(id, [row.chat.id])
+    }
+    return matches
+  })
+
   // Chats found by their messages go below every title match, so an answer
   // never moves a row above it (PI-INTERACTION-178).
-  const content = createMemo(() => contentResults(contentAnswer(), filterQuery(), new Set(titleMatchIds())))
-  const foundRows = createMemo((): PickerRow[] => {
-    const { chats } = content()
-    if (chats.length === 0) return []
-    const byId = new Map(deps.sessions().map((session) => [session.id, session]))
-    const found = chats.flatMap((chat): PickerFoundRow[] => {
-      const session = byId.get(chat.sessionId)
-      return session ? [{ kind: "found", id: `found:${chat.sessionId}`, session, found: chat }] : []
-    })
-    return found.length === 0 ? [] : [{ kind: "header", id: "header:messages", label: "In messages" }, ...found]
+  const search = () => createMessageSearch({
+    client: connections.client,
+    query: filterQuery,
+    projects: () => list().projects.map(({ project }) => project),
+    titleMatches: (id) => titleMatches().get(id) ?? [],
+    fail: reportSearchFailure,
+    ...(contentSearchDelayMs === undefined ? {} : { delayMs: contentSearchDelayMs }),
   })
-  const selection = createKeyedListSelection(() => [...titleResult().rows, ...foundRows()].map((row) => isSelectablePickerRow(row) ? rowSessionId(row) : undefined))
+  // A scoped search can use a project with no tab. It must not add that project to global searches.
+  const globalSearch = search()
+  const projectSearch = search()
+  const messages = () => scope() ? projectSearch : globalSearch
+  onCleanup(globalSearch.stop)
+  onCleanup(projectSearch.stop)
+  /** The projects added to the search that already said why they cannot be searched. */
+  const unsearchable = new Set<string>()
+  function reportSearchFailure(id: string, cause: unknown): void {
+    const project = projectAt(id)
+    if (project === undefined || unsearchable.has(id)) return
+    if (!deps.connected().has(id)) unsearchable.add(id)
+    deps.toastAbout(project)({ message: `Message search failed: ${extractErrorMessage(cause)}`, variant: "warning" })
+  }
+  const searching = () => messages().results().some((result) => result.searching)
+  const foundRows = createMemo((): readonly PickerRow[] => messages().results().flatMap(({ project, chats }): readonly PickerRow[] => {
+    if (chats.length === 0) return []
+    const path = paths().get(project.id)
+    const byId = new Map(project.listed.map((chat) => [chat.id, chat]))
+    const found = chats.flatMap((hit): readonly PickerFoundRow[] => {
+      const chat = byId.get(hit.sessionId)
+      const catalog = catalogs().get(project.id)?.rows.get(hit.sessionId)
+      return chat ? [{ kind: "found", id: chatRowId(project.id, chat.id), chat, project, pinned: pins.pinned(project.id, chat.id), found: hit, lastActiveAt: hit.lastActivityAt ?? chat.lastActiveAt, ...(catalog ? { catalog } : {}) }] : []
+    })
+    const label = several() ? `In messages · ${project.label}` : "In messages"
+    return found.length === 0 ? [] : [{ kind: "header", id: `header:messages:${project.id}`, label, ...(path === undefined ? {} : { path }) }, ...found]
+  }))
+  // The end of a list of several projects says that a search runs, and then
+  // offers to search the projects that it left out. So the cursor waits for
+  // the first chat that is found. A session id is opened, not searched for,
+  // when no row shows it.
+  const searchRows = createMemo((): readonly PickerRow[] => {
+    if (!several()) return []
+    if (searching()) return [{ kind: "note", id: "searching", text: "Searching messages…", failed: false }]
+    const query = filterQuery().trim()
+    if (!contentSearchable(query) || isSessionId(query.toLowerCase())) return []
+    const others = list().projects.flatMap(({ project }) => project.listed.length > 0 && !globalSearch.searches(project.id) ? [project] : [])
+    if (others.length === 0) return []
+    return [{ kind: "search", id: "search", projects: others }]
+  })
+
+  const selection = createKeyedListSelection(() => [...titleRows().rows, ...foundRows(), ...searchRows()].map((row) => isSelectablePickerRow(row) ? row.id : undefined))
   const currentResult = createMemo<SessionPickerResult>(() => {
-    const result = titleResult()
-    const selected = selection.key()
-    const rows = [...capSelectableRows(result.rows, MAX_RENDERED_ROWS, selected), ...foundRows()]
-    const labels = rows.flatMap((row) => row.kind === "session" || row.kind === "found" ? [formatCompactTimeAgo(nowMinute(), pickerRowLastActive(row))] : [])
-    return { ...result, rows, timeAgoWidth: timeAgoColumnWidth(labels), searchingMessages: content().searching }
+    const titles = titleRows()
+    const { totalMatches, capped, effectiveHighlightQuery } = titles
+    const visible = titles.beyond.size > 0 || capped ? shownPickerRows(titles, selection.key()) : titles.rows
+    const rows = [...visible, ...foundRows(), ...searchRows()]
+    const times = rows.flatMap((row) => row.kind === "session" || row.kind === "found" ? [pickerRowTime(row, nowMinute())] : [])
+    const focused = scope()
+    return { rows, ...(focused ? { projectView: { name: focused.name, backArrow: deps.keys.closingArrow(), backToProjects } } : {}), totalMatches, capped, effectiveHighlightQuery, timeAgoWidth: timeAgoColumnWidth(times), searchingMessages: searching() }
   })
   const modalCursor = createMemo((): number => {
     const selected = selection.key()
-    return Math.max(0, currentResult().rows.findIndex((row) => isSelectablePickerRow(row) && rowSessionId(row) === selected))
+    return Math.max(0, currentResult().rows.findIndex((row) => isSelectablePickerRow(row) && row.id === selected))
   })
   const setModalCursor = (index: number): void => {
     const row = currentResult().rows[index]
-    selection.choose(isSelectablePickerRow(row) ? rowSessionId(row) : undefined)
+    selection.choose(isSelectablePickerRow(row) ? row.id : undefined)
   }
 
-  function pickerRowForIndex(rowIndex: number): PickerRow | undefined {
-    return currentResult().rows[rowIndex]
+  function projectAt(id: string): FeedProjectChats | undefined {
+    return projects().find((project) => project.id === id)
   }
 
   function selectedPickerRow(): SelectablePickerRow | undefined {
-    const row = pickerRowForIndex(modalCursor())
+    const row = currentResult().rows[modalCursor()]
     return isSelectablePickerRow(row) ? row : undefined
   }
 
-  function clearModalState(): void {
-    contentSearch.update("", [])
+  function resetEditors(): void {
     setModalConfirmDelete(undefined)
     setRenameState(undefined)
-    filterEditor.resetEphemeralState({ cursor: 0 })
-    titleEditor.resetEphemeralState({ cursor: 0 })
-    shortTitleEditor.resetEphemeralState({ cursor: 0 })
+    for (const editor of [filterEditor, titleEditor, shortTitleEditor]) editor.resetEphemeralState({ cursor: 0 })
+  }
+
+  function listClosed(): void {
+    globalSearch.stop()
+    projectSearch.stop()
+    unsearchable.clear()
+    connections.release()
+    setDeletes((held) => new Map([...held].filter(([, state]) => state === "waits")))
+    resetEditors()
+  }
+
+  function firstPreview(rows: readonly PickerRow[]): number {
+    const first = rows.findIndex((row) => row.kind === "session" || row.kind === "found")
+    return first < 0 ? firstSelectableRow(rows, isSelectablePickerRow) : first
   }
 
   function openSessionsModal(): void {
     batch(() => {
+      pins.refresh()
       setFilterQuery("")
-      contentSearch.update("", [])
+      setScope(undefined)
       selection.choose(undefined)
-      setModalConfirmDelete(undefined)
-      entry = deps.modal.replace(deps.renderModal, { onKey: handleKey, onPaste: handlePaste, onClose: clearModalState, route: { kind: "sessions" } })
-      const activeId = signals.foregroundId()
-      const rows = currentResult().rows
-      const activeIndex = activeId ? rows.findIndex((row) => row.kind === "session" && row.session.id === activeId) : -1
-      setModalCursor(activeIndex >= 0 ? activeIndex : firstSelectableRow(rows, isSelectablePickerRow))
+      entry = deps.modal.replace(LIST_ENTRY, { onKey: handleKey, onPaste: handlePaste, onClose: listClosed, route: { kind: "sessions" }, drawnByOpener: true })
+      const { rows } = currentResult()
+      const front = rows.findIndex((row) => row.id === frontRow())
+      setModalCursor(front >= 0 ? front : firstPreview(rows))
     })
-    filterEditor.resetEphemeralState({ cursor: 0 })
-    titleEditor.resetEphemeralState({ cursor: 0 })
-    shortTitleEditor.resetEphemeralState({ cursor: 0 })
-    contentSearch.prepare()
+    resetEditors()
+    connections.keep()
+    globalSearch.start(list().projects.flatMap(({ project }) => deps.connected().has(project.id) ? [project.id] : []))
   }
 
-  /** Close the Sessions modal this hook opened; `onClose` clears modal state. */
   function close(): void {
     entry?.close()
   }
@@ -143,112 +221,145 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     })
   }
 
-  async function handleSessionView(session: SessionCatalogRow, opened: ModalHandle | undefined, landOn: string | undefined): Promise<boolean> {
-    const result = await deps.activateSession(session)
-    if (!result.ok) {
-      if (result.error && opened?.isOpen()) showToast({ message: `Open failed for ${sessionSubject(session)}: ${result.error}`, variant: "error" })
-      return false
-    }
-    if (landOn !== undefined) deps.landOnEntry(landOn)
-    // A modal that is no longer this one owns the screen: close nothing and
-    // report nothing, since the warning belongs to this view alone.
-    if (!opened?.close()) return true
-    const detailWarning = sessionDetailWarning(deps.sessionCatalogErrors(), session.id)
-    if (detailWarning) showToast({ message: detailWarning, variant: "warning" })
+  /** Says who has the project open, and answers true, when another Flywheel
+   *  process does. Nothing can run there until that process leaves it. The
+   *  project may have changed hands since the caller read it. */
+  function heldElsewhere(project: FeedProjectChats): boolean {
+    const { label, state } = projectAt(project.id) ?? project
+    if (state.kind !== "held") return false
+    showToast({ message: heldProjectAdvice(label, state.by), variant: "warning" })
     return true
   }
 
-  /** Open the session, and land its transcript on `landOn` when a row found it by that entry.
-   *  `then` opens a view over the session once it is in front. */
-  function openSession(session: SessionCatalogRow, landOn?: string, then?: () => void): void {
-    const opened = entry
-    const subject = sessionSubject(session)
-    void handleSessionView(session, opened, landOn).then((inFront) => { if (inFront) then?.() }).catch((err) => {
-      if (opened?.isOpen()) showToast({ message: `Open failed for ${subject}: ${extractErrorMessage(err)}`, variant: "error" })
-    })
+  /** Whether the holder is on another system. It may have ended, and only the
+   *  project's own view lets the person say so (PI-INTERACTION-259), so that
+   *  view opens and nothing else does. */
+  function mayHaveEnded(project: FeedProjectChats): boolean {
+    const { state } = projectAt(project.id) ?? project
+    return state.kind === "held" && state.by === "another-system"
   }
 
-  function openSessionRow(row: SelectablePickerRow): void {
-    if (row.kind === "corrupt") return
-    openSession(row.session, row.kind === "found" ? row.found.entryId : undefined)
-  }
-
-  function resumeSession(session: SessionCatalogRow): void {
-    const subject = sessionSubject(session)
-    openSession(session)
-    void deps.appService.dispatch({ type: resumeMutationType(session.kind), sessionId: session.id })
-      .then((result) => {
-        if (!result.ok) return showToast({ message: `Resume failed for ${subject}: ${result.error}`, variant: "error" })
-        const notice = resumeNotice(result)
-        if (notice) showToast(commandNotice(notice))
-      })
-      .catch((err) => {
-        showToast({ message: `Resume failed for ${subject}: ${extractErrorMessage(err)}`, variant: "error" })
-      })
-  }
-
-  function interruptSession(session: SessionCatalogRow): void {
-    const subject = sessionSubject(session)
-    close()
-    void dispatchInterrupt(deps.appService, session).then((refusal) => {
-      if (refusal) showToast({ message: `Interrupt failed for ${subject}: ${refusal.reason}`, variant: refusal.variant })
-    })
-  }
-
-  /** The delete itself is durable, so its outcome is always reported and names
-   *  its subject. Only the cursor move belongs to the modal that asked. */
-  async function deleteSessionRow(subject: string, deleteSession: () => Promise<void>): Promise<void> {
-    const opened = entry
-    const oldRows = currentResult().rows
-    const oldRow = oldRows[modalCursor()]
-    const oldSelectables = oldRows.filter(isSelectablePickerRow)
-    const oldSelectableIndex = isSelectablePickerRow(oldRow) ? oldSelectables.indexOf(oldRow) : 0
+  /** Runs one mutation in a project, and answers whether it did it. A
+   *  failure shows its reason after `failed`. */
+  async function act(project: FeedProjectChats, mutation: Extract<FrontendMutation, { type: "session.delete" | "session.rename" | "session.close" | "chat.mark_read" | "chat.mark_unread" | "chat.resume" }>, failed: string): Promise<boolean> {
+    if (heldElsewhere(project)) return false
     try {
-      await deleteSession()
-      if (opened?.isOpen()) {
-        const newRows = currentResult().rows
-        const newSelectables = newRows.filter(isSelectablePickerRow)
-        if (newSelectables.length === 0) {
-          setModalCursor(firstSelectableRow(newRows, isSelectablePickerRow))
-        } else {
-          const clamped = Math.min(Math.max(0, oldSelectableIndex), newSelectables.length - 1)
-          const target = newSelectables[clamped]
-          setModalCursor(target ? rowIndexOf(newRows, target) : firstSelectableRow(newRows, isSelectablePickerRow))
-        }
-      }
-      showToast({ message: `Session deleted: ${subject}`, variant: "info" })
-    } catch (err) {
-      showToast({ message: `Delete failed for ${subject}: ${extractErrorMessage(err)}`, variant: "error" })
+      const result = await connections.client(project.id).dispatch(mutation)
+      if (!result.ok) throw new Error(result.error)
+      const notice = mutation.type === "chat.resume" ? resumeNotice(result) : result.notice
+      if (notice) deps.toastAbout(project)(commandNotice(notice))
+      return true
+    } catch (error) {
+      deps.toastAbout(project)({ message: `${failed}: ${extractErrorMessage(error)}`, variant: "error" })
+      return false
     }
   }
 
-  function dispatchDelete(sessionId: string): Promise<void> {
-    return deps.appService.dispatch({ type: "session.delete", sessionId }).then((result) => {
-      if (!result.ok) throw new Error(result.error)
+  /** Opens the chat of a row. `then` opens a view over the chat, and only
+   *  while the chat is in front: the person can go elsewhere while its project
+   *  connects, and an open can be refused. */
+  function openChat(row: PickerChatRow, then?: () => void): void {
+    const { project, chat } = row
+    if (!mayHaveEnded(project) && heldElsewhere(project)) return
+    const toast = deps.toastAbout(project)
+    void deps.openChat(project.id, chat.id, effectiveSessionShortTitle(chat.title, chat.shortTitle), row.kind === "found" ? row.found.entryId : undefined).then(() => {
+      if (frontRow() !== chatRowId(project.id, chat.id)) return
+      // Metadata-scope errors never reach this: those sessions are corrupt rows, which cannot be opened.
+      const degraded = deps.connected().get(project.id)?.sessionCatalogErrors().some((error) => error.sessionId === chat.id)
+      if (degraded) toast({ message: "Some details for this session couldn't be loaded", variant: "warning" })
+      then?.()
+    }).catch((error: unknown) => { toast({ message: `Open failed for ${chatName(chat)}: ${extractErrorMessage(error)}`, variant: "error" }) })
+  }
+
+  function startChat(project: FeedProjectChats): void {
+    if (!mayHaveEnded(project) && heldElsewhere(project)) return
+    void deps.newChat(project.id).catch((error: unknown) => { deps.toastAbout(project)({ message: extractErrorMessage(error), variant: "error" }) })
+  }
+
+  const newSession = createMemo(() => {
+    const row = selectedPickerRow()
+    const only = list().projects.length === 1 ? list().projects[0]?.project : undefined
+    const project = row && "project" in row ? row.project : only
+    if (!project) return undefined
+    const name = scope()?.name ?? paths().get(project.id) ?? project.label
+    return { name, start: () => startChat(project) }
+  })
+
+  function viewAll(row: Extract<SelectablePickerRow, { kind: "more" }>): void {
+    const { id, label } = row.project
+    const first = firstHiddenChat(titleRows(), id)
+    const name = paths().get(id) ?? label
+    batch(() => {
+      setFilterQuery("")
+      resetEditors()
+      setScope({ id, name, returnTo: row.id })
+      if (row.project.state.kind !== "held") projectSearch.extend([id])
+      selection.choose(first)
     })
   }
 
-  function triggerDelete(session: SessionCatalogRow): void {
-    if (modalConfirmDelete() !== session.id) {
-      setModalConfirmDelete(session.id)
-      return
-    }
-    setModalConfirmDelete(undefined)
-    const subject = sessionSubject(session)
-    if (session.id === signals.foregroundId()) {
-      void deleteSessionRow(subject, () => deps.deleteActiveSession(session.id))
-      return
-    }
-    void deleteSessionRow(subject, () => dispatchDelete(session.id))
+  function backToProjects(): void {
+    const returnTo = scope()?.returnTo
+    batch(() => {
+      projectSearch.stop()
+      setFilterQuery("")
+      resetEditors()
+      setScope(undefined)
+      selection.choose(returnTo)
+    })
   }
 
-  function triggerCorruptDelete(row: PickerCorruptRow): void {
-    if (modalConfirmDelete() !== row.sessionId) {
-      setModalConfirmDelete(row.sessionId)
+  function activateRow(row: SelectablePickerRow): void {
+    switch (row.kind) {
+      case "session":
+      case "found": return openChat(row)
+      case "new": return startChat(row.project)
+      case "more": return viewAll(row)
+      case "waiting": return deps.joinWaiting(row.project)
+      case "search": return globalSearch.extend(row.projects.filter((project) => !heldElsewhere(project)).map((project) => project.id))
+      case "corrupt":
+    }
+  }
+
+  function resumeChat(row: PickerChatRow): void {
+    openChat(row)
+    if (!mayHaveEnded(row.project)) void act(row.project, { type: "chat.resume", sessionId: row.chat.id }, `Resume failed for ${chatName(row.chat)}`)
+  }
+
+  function interruptChat({ project, chat }: PickerChatRow): void {
+    if (heldElsewhere(project)) return
+    // The call starts before the list closes, so the end of the list's own connection waits for it.
+    const refused = dispatchInterrupt(connections.client(project.id), { id: chat.id, kind: "chat" })
+    close()
+    void refused.then((refusal) => {
+      if (refusal) deps.toastAbout(project)({ message: `Interrupt failed for ${chatName(chat)}: ${refusal.reason}`, variant: refusal.variant })
+    })
+  }
+
+  /** The first press asks and the second deletes. The cursor stays on the
+   *  row until the row leaves the list, and then on the one after it. A
+   *  project that is asleep starts first, so the row says that its delete runs. */
+  function triggerDelete(rowId: string, project: FeedProjectChats, sessionId: string, name: string): void {
+    if (deletes().has(rowId)) return
+    const confirmed = modalConfirmDelete() === rowId
+    setModalConfirmDelete(undefined)
+    if (heldElsewhere(project)) return
+    if (!confirmed) {
+      setModalConfirmDelete(rowId)
       return
     }
-    setModalConfirmDelete(undefined)
-    void deleteSessionRow(row.sessionId, () => dispatchDelete(row.sessionId))
+    setDeletes((held) => new Map(held).set(rowId, "waits"))
+    void act(project, { type: "session.delete", sessionId }, `Delete failed for ${name}`).then((deleted) => {
+      setDeletes((held) => {
+        const next = new Map(held)
+        if (deleted && isOpen()) next.set(rowId, "done")
+        else next.delete(rowId)
+        return next
+      })
+      if (!deleted) return
+      deps.removeTab(project.id, sessionId)
+      deps.toastAbout(project)({ message: `Session deleted: ${name}`, variant: "info" })
+    })
   }
 
   function copySessionId(sessionId: string): void {
@@ -259,7 +370,6 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
 
   function commitRename(): void {
     const state = renameState()
-    setRenameState(undefined)
     if (!state) return
     const title = state.title.trim()
     const shortTitle = state.shortTitle === state.originalShortTitle ? state.originalShortTitle : fitSessionTabTitle(state.shortTitle.trim())
@@ -267,88 +377,107 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
       ...(state.title !== state.originalTitle ? { title } : {}),
       ...(shortTitle !== state.originalShortTitle ? { shortTitle } : {}),
     }
-    if ((patch.title === undefined && patch.shortTitle === undefined) || patch.title === "" || patch.shortTitle === "") return
-    void deps.appService.dispatch({ type: "session.rename", sessionId: state.sessionId, ...patch })
-      .then((result) => {
-        if (!result.ok) throw new Error(result.error)
-      })
-      .catch((err) => {
-        showToast({ message: `Rename failed for ${state.sessionId}: ${extractErrorMessage(err)}`, variant: "error" })
-      })
+    const changes = (patch.title !== undefined || patch.shortTitle !== undefined) && patch.title !== "" && patch.shortTitle !== ""
+    // The fields keep what the person typed when another process took the project.
+    if (changes && heldElsewhere(state.project)) return
+    setRenameState(undefined)
+    if (changes) void act(state.project, { type: "session.rename", sessionId: state.sessionId, ...patch }, `Rename failed for ${state.sessionId}`)
   }
 
-  function beginRename(session: SessionCatalogRow): void {
+  function beginRename({ project, chat, catalog }: PickerChatRow): void {
+    if (heldElsewhere(project)) return
     setModalConfirmDelete(undefined)
-    const title = session.title
-    const shortTitle = effectiveSessionShortTitle(title, session.shortTitle)
-    setRenameState({ sessionId: session.id, title, shortTitle, originalTitle: title, originalShortTitle: shortTitle, field: "title" })
+    const { title, shortTitle: givenShortTitle } = catalog ?? chat
+    const shortTitle = effectiveSessionShortTitle(title, givenShortTitle)
+    setRenameState({ project, sessionId: chat.id, title, shortTitle, originalTitle: title, originalShortTitle: shortTitle, field: "title" })
     titleEditor.resetEphemeralState({ cursor: title.length })
     shortTitleEditor.resetEphemeralState({ cursor: shortTitle.length })
   }
 
   /** Close chat ends the chat's work now, unlike the close of its tab
-   *  (PI-INTERACTION-082), and a tab that shows the chat goes with it. */
-  function closeChat(session: SessionCatalogRow): void {
-    const subject = sessionSubject(session)
-    void deps.closeChat(session.id).catch((err) => {
-      showToast({ message: `Close failed for ${subject}: ${extractErrorMessage(err)}`, variant: "error" })
-    })
+   *  (PI-INTERACTION-082), and a tab that shows the chat goes with it. A
+   *  project with no connection here has no tab. */
+  function closeChat({ project, chat }: PickerChatRow): void {
+    const failed = `Close failed for ${chatName(chat)}`
+    if (deps.connected().has(project.id)) void deps.closeChat(project.id, chat.id).catch((error: unknown) => { deps.toastAbout(project)({ message: `${failed}: ${extractErrorMessage(error)}`, variant: "error" }) })
+    else void act(project, { type: "session.close", sessionId: chat.id }, failed)
   }
 
-  function actionsForSession(session: SessionCatalogRow): SessionModalAction[] {
-    const actions: SessionModalAction[] = [
-      { ...SESSION_ROW_KEYS.rename, onTrigger: () => beginRename(session) },
+  /** The catalog row of a connected project says what it admits, by the same
+   *  rule as the prompt hint and the phase line. A held status also says
+   *  whether the chat waits on background work, which the row's activity
+   *  alone does not. For any other chat only its work is known, so it offers
+   *  Interrupt and never Resume. */
+  function primaryControl({ project, chat, catalog }: PickerChatRow): "interrupt" | "resume" | null {
+    if (catalog === undefined) return chat.working ? "interrupt" : null
+    const status = deps.connected().get(project.id)?.statusView(chat.id)
+    return offeredSessionControls(catalog, status ? isInterruptible(status) : isActiveActivity(catalog.activity)).primary
+  }
+
+  function chatActions(row: PickerChatRow): SessionModalAction[] {
+    const { project, chat } = row
+    const primary = primaryControl(row)
+    const markAction = markActionFor(project, chat)
+    return [
+      { ...SESSION_ROW_KEYS.rename, onTrigger: () => beginRename(row) },
+      ...(markAction ? [markAction] : []),
+      { ...SESSION_ROW_KEYS.copyId, onTrigger: () => copySessionId(chat.id) },
+      ...(primary === "resume" ? [{ ...SESSION_ROW_KEYS.resume, onTrigger: () => resumeChat(row) }] : []),
+      ...(primary === "interrupt" ? [{ ...SESSION_ROW_KEYS.interrupt, onTrigger: () => interruptChat(row) }] : []),
+      ...(chat.active ? [{ ...SESSION_ROW_KEYS.closeChat, onTrigger: () => closeChat(row) }] : []),
+      { ...(row.pinned ? SESSION_ROW_KEYS.unpin : SESSION_ROW_KEYS.pin), onTrigger: () => pins.toggle(project.id, chat.id) },
+      { ...SESSION_ROW_KEYS.delete, onTrigger: () => triggerDelete(row.id, project, chat.id, chatName(chat)) },
     ]
-    const markAction = markActionFor(session)
-    if (markAction) actions.push(markAction)
-    actions.push({ ...SESSION_ROW_KEYS.copyId, onTrigger: () => copySessionId(session.id) })
-    // The row's admitted actions and its live activity decide the controls
-    // by the same rule as the prompt hint and the phase line; Resume also opens
-    // the session so the person watches it continue. A held status also
-    // says whether the session waits on background work, which the row's
-    // activity alone does not.
-    const status = signals.statusView(session.id)
-    const offered = offeredSessionControls(session, status ? isInterruptible(status) : isActiveActivity(session.activity))
-    if (offered.primary === "resume") actions.push({ ...SESSION_ROW_KEYS.resume, onTrigger: () => resumeSession(session) })
-    if (offered.primary === "interrupt") actions.push({ ...SESSION_ROW_KEYS.interrupt, onTrigger: () => interruptSession(session) })
-    if (session.lifecycleState === "active") actions.push({ ...SESSION_ROW_KEYS.closeChat, onTrigger: () => closeChat(session) })
-    actions.push({ ...SESSION_ROW_KEYS.delete, onTrigger: () => triggerDelete(session) })
-    return actions
   }
 
   /** Mark read for a chat that holds something unread, and mark unread for
    *  any other chat, from the list (PI-INTERACTION-187). A chat that waits on
-   *  a question needs its answer, so it offers neither. The list cannot tell
-   *  which chats have something to read, so the runtime refuses a mark
-   *  unread of a chat with nothing to read, and the toast says so. The key
-   *  is one that the search field does not use. */
-  function markActionFor(session: SessionCatalogRow): SessionModalAction | undefined {
-    if (session.kind !== "chat") return undefined
-    const mark = signals.chatMark(session.id)
+   *  a question needs its answer, so it offers neither. Only the runtime
+   *  knows when there is nothing to mark unread. */
+  function markActionFor(project: FeedProjectChats, chat: AccountFeedChat): SessionModalAction | undefined {
+    const mark = listedChatMark(chat)
     if (mark === "question") return undefined
     const read = mark !== undefined
-    return { ...(read ? SESSION_ROW_KEYS.markRead : SESSION_ROW_KEYS.markUnread), onTrigger: () => markChat(session, read) }
+    return {
+      ...(read ? SESSION_ROW_KEYS.markRead : SESSION_ROW_KEYS.markUnread),
+      onTrigger: () => { void act(project, { type: read ? "chat.mark_read" : "chat.mark_unread", sessionId: chat.id }, `Mark ${read ? "read" : "unread"} failed for ${chatName(chat)}`) },
+    }
   }
 
-  function markChat(session: SessionCatalogRow, read: boolean): void {
-    const failed = (reason: string) => showToast({ message: `Mark ${read ? "read" : "unread"} failed for ${sessionSubject(session)}: ${reason}`, variant: "error" })
-    void deps.appService.dispatch({ type: read ? "chat.mark_read" : "chat.mark_unread", sessionId: session.id })
-      .then((result) => {
-        if (!result.ok) failed(result.error)
-        else if (result.notice) showToast(commandNotice(result.notice))
-      })
-      .catch((err) => { failed(extractErrorMessage(err)) })
-  }
-
-  function actionsForCorrupt(row: PickerCorruptRow): SessionModalAction[] {
+  function corruptActions(row: PickerCorruptRow): SessionModalAction[] {
     return [
       { ...SESSION_ROW_KEYS.copyId, onTrigger: () => copySessionId(row.sessionId) },
-      { ...SESSION_ROW_KEYS.delete, onTrigger: () => triggerCorruptDelete(row) },
+      { ...SESSION_ROW_KEYS.delete, onTrigger: () => triggerDelete(row.id, row.project, row.sessionId, row.sessionId) },
     ]
   }
 
+  /** Only a project that nothing uses can leave the list. */
+  function projectActions(project: FeedProjectChats): SessionModalAction[] {
+    const { forget } = deps.chats
+    const { state: { kind }, id } = project
+    if (forget === undefined || (kind !== "asleep" && kind !== "failed") || deps.connected().has(id)) return []
+    return [{ ...SESSION_ROW_KEYS.removeProject, onTrigger: () => { void removeProject(project, forget) } }]
+  }
+
+  async function removeProject({ id, label }: FeedProjectChats, forget: NonNullable<SessionModalDeps["chats"]["forget"]>): Promise<void> {
+    try {
+      if (await forget(id) === "in-use") showToast({ message: `${label} is in use, so it stays in the list`, variant: "warning" })
+      else showToast({ message: `Removed ${label} from the list. It comes back when you open it on this machine.`, variant: "info" })
+    } catch (error) {
+      showToast({ message: `Could not remove ${label}: ${extractErrorMessage(error)}`, variant: "error" })
+    }
+  }
+
   function actionsForRow(row: SelectablePickerRow): SessionModalAction[] {
-    return row.kind === "corrupt" ? actionsForCorrupt(row) : actionsForSession(row.session)
+    switch (row.kind) {
+      case "session":
+      case "found": return chatActions(row)
+      case "corrupt": return corruptActions(row)
+      case "new": return projectActions(row.project)
+      case "more":
+      case "waiting":
+      case "search": return []
+    }
   }
 
   const sessionModalActions = (): readonly SessionModalAction[] => {
@@ -362,7 +491,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
    *  (PI-INTERACTION-180). It goes before the filter editor, whose own ctrl
    *  bindings (such as ctrl+e for line end) yield to the footer's actions. */
   function handleActionKey(evt: ListModalKeyEvent): boolean {
-    if (!evt.ctrl || evt.meta) return false
+    if (!evt.ctrl || evt.meta || evt.shift || evt.super) return false
     const row = selectedPickerRow()
     const action = row ? matchAction(`ctrl+${evt.name.toLowerCase()}`, actionsForRow(row)) : undefined
     if (!action) return false
@@ -371,10 +500,37 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     return true
   }
 
-  function currentSelectableRow(): SelectablePickerRow | undefined {
-    const rows = currentResult().rows
-    const row = selectedPickerRow() ?? rows[firstSelectableRow(rows, isSelectablePickerRow)]
-    return isSelectablePickerRow(row) ? row : undefined
+  /** The arrow toward the chat steps out one level. A search with text
+   *  keeps both arrows for the caret. */
+  function handleTerminalKey(evt: ListModalKeyEvent): boolean {
+    const { keys } = deps
+    const take = (run: (() => void) | undefined): true => {
+      evt.preventDefault?.()
+      run?.()
+      return true
+    }
+    const plain = !evt.ctrl && !evt.meta && !evt.shift && !evt.super
+    if (plain && evt.name === keys.closingArrow() && filterQuery() === "") return take(scope() ? backToProjects : close)
+    switch (keys.resolve(evt)) {
+      case "new": return take(newSession()?.start)
+      case "sessions": return take(close)
+      case "chat.last": return take(keys.lastChat)
+      case "chat.needs-you": return take(keys.nextNeedsYou)
+      default: return false
+    }
+  }
+
+  /** Only text shaped like a session id is read through detail, so an
+   *  unlisted child opens by its id and a search with no match stays a search. */
+  function openUnlisted(): void {
+    const id = filterQuery().trim().toLowerCase()
+    // The unlisted-id lookup belongs to the project in front, not the preview.
+    const focused = scope()
+    if (!isSessionId(id) || (focused && focused.id !== deps.front().project)) return
+    const opened = entry
+    void deps.openById(id).catch((err) => {
+      if (opened?.isOpen()) showToast({ message: `Open failed for ${id}: ${extractErrorMessage(err)}`, variant: "error" })
+    })
   }
 
   const handleKey = createListModalKeys({
@@ -386,19 +542,9 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     },
     selectable: isSelectablePickerRow,
     onSelect: () => {
-      const row = currentSelectableRow()
-      if (row) openSessionRow(row)
-      else {
-        // Only text shaped like a session id is read through detail, so an
-        // unlisted child opens by its id and a search with no match stays a
-        // search.
-        const id = filterQuery().trim().toLowerCase()
-        if (!isSessionId(id)) return
-        const opened = entry
-        void deps.activateSessionById(id).catch((err) => {
-          if (opened?.isOpen()) showToast({ message: `Open failed for ${id}: ${extractErrorMessage(err)}`, variant: "error" })
-        })
-      }
+      const row = selectedPickerRow()
+      if (row) activateRow(row)
+      else openUnlisted()
     },
     onClose: close,
     extra: (evt) => {
@@ -416,19 +562,11 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
       }
       if (evt.super && (name === "up" || name === "down")) {
         evt.preventDefault?.()
-        const rows = currentResult().rows
-        const index = name === "up"
-          ? firstSelectableRow(rows, isSelectablePickerRow)
-          : Math.max(0, rows.findLastIndex(isSelectablePickerRow))
-        selectModalItem(index)
+        const { rows } = currentResult()
+        selectModalItem(name === "up" ? firstSelectableRow(rows, isSelectablePickerRow) : Math.max(0, rows.findLastIndex(isSelectablePickerRow)))
         return true
       }
-      if (evt.ctrl && name === "s") {
-        evt.preventDefault?.()
-        close()
-        return true
-      }
-      return handleActionKey(evt)
+      return handleActionKey(evt) || handleTerminalKey(evt)
     },
     textInput: (evt) => { filterEditor.handleKey(evt) },
   })
@@ -441,162 +579,35 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   function handleSessionFilter(query: string): void {
     batch(() => {
       setFilterQuery(query)
-      setModalCursor(firstSelectableRow(currentResult().rows, isSelectablePickerRow))
+      // Clearing search keeps Enter on a chat, not the new session action above it.
+      setModalCursor(firstPreview(currentResult().rows))
       setModalConfirmDelete(undefined)
     })
-    contentSearch.update(query, untrack(titleMatchIds))
-  }
-
-  function inputPresentation(): TextEditorPresentation {
-    return (renameState() ? renameEditor() : filterEditor).presentation()
+    messages().update()
   }
 
   return {
     modalCursor,
     modalNavigationRevision: selection.revision,
     modalConfirmDelete,
+    deletingRows,
     sessionModalResult: currentResult,
-    // The clock the picker rows were built against; row labels must render
-    // from the same clock or the time column can misalign for up to a minute.
+    frontRow,
     pickerNow: nowMinute,
     sessionModalActions,
+    newSession,
+    previewClient: connections.look,
+    isOpen,
     openSessionsModal,
+    togglePin: pins.toggle,
     closeSessionsModal: close,
     selectModalItem,
-    openSessionRow,
-    openFromPreview: (session, open) => openSession(session, undefined, open),
+    activateRow,
+    openFromPreview: openChat,
     handleSessionFilter,
     filterQuery,
     renameState,
-    inputPresentation,
-    renamePresentation: (field) => (field === "title" ? titleEditor : shortTitleEditor).presentation(),
+    inputPresentation: () => (renameState() ? renameEditor() : filterEditor).presentation(),
+    renamePresentation: (field): TextEditorPresentation => (field === "title" ? titleEditor : shortTitleEditor).presentation(),
   }
 }
-
-interface PickerRowsResult {
-  readonly rows: readonly PickerRow[]
-  readonly totalMatches: number
-  readonly capped: boolean
-  readonly effectiveHighlightQuery: string
-}
-
-function pickerRowsFor(
-  grouped: readonly GroupedChat<SessionCatalogRow>[],
-  errors: readonly SessionCatalogError[],
-  query: string,
-): PickerRowsResult {
-  const corrupt = corruptPickerRows(errors)
-  const listed = flattenSessionRows(grouped)
-  const sessionRows = listed.filter((row): row is PickerSessionRow => row.kind === "session")
-  const knownIds = new Set([...sessionRows.map((row) => row.session.id), ...corrupt.map((row) => row.sessionId)])
-  const exactId = parseSessionIdQuery(query, knownIds)
-  if (exactId) {
-    const row = sessionRows.find((candidate) => candidate.session.id === exactId)
-      ?? corrupt.find((candidate) => candidate.sessionId === exactId)
-    const rows = row ? [row] : []
-    return { rows, totalMatches: rows.length, capped: false, effectiveHighlightQuery: "" }
-  }
-
-  const activeQuery = query.trim()
-  if (activeQuery) return matchingRows(sessionRows, corrupt, activeQuery)
-
-  const rows = withCorruptRows(listed, corrupt)
-  const totalMatches = rows.filter(isSelectablePickerRow).length
-  const capped = rows.filter(isCappedRow).length > MAX_RENDERED_ROWS
-  return {
-    rows,
-    totalMatches,
-    capped,
-    effectiveHighlightQuery: "",
-  }
-}
-
-function corruptPickerRows(errors: readonly SessionCatalogError[]): PickerCorruptRow[] {
-  return errors
-    .filter((error) => error.scope === "metadata")
-    .map((error) => ({ kind: "corrupt" as const, id: `corrupt:${error.sessionId}`, sessionId: error.sessionId, reason: error.reason }))
-}
-
-function withCorruptRows(rows: PickerRow[], corrupt: readonly PickerCorruptRow[]): PickerRow[] {
-  if (corrupt.length === 0) return rows
-  const combined: PickerRow[] = [...rows]
-  if (combined.length > 0) combined.push({ kind: "header", id: "spacer:unreadable", label: "" })
-  combined.push({ kind: "header", id: "header:unreadable", label: "Unreadable" }, ...corrupt)
-  return combined
-}
-
-function sameIds(previous: readonly string[], next: readonly string[]): boolean {
-  return previous.length === next.length && previous.every((id, index) => id === next[index])
-}
-
-function rowSessionId(row: SelectablePickerRow): string {
-  return row.kind === "corrupt" ? row.sessionId : row.session.id
-}
-
-/** The rows whose title, short title, or id has a word that each query word
- *  starts (PI-INTERACTION-178), in list order. Every match counts toward the
- *  total; the 200-row cap applies later. */
-function matchingRows(sessionRows: readonly PickerSessionRow[], corrupt: readonly PickerCorruptRow[], query: string): PickerRowsResult {
-  const matches = sessionTitleMatcher(query)
-  const rows = [
-    ...sessionRows.filter((row) => matches([row.session.title, row.session.shortTitle, row.session.id])),
-    ...corrupt.filter((row) => matches([row.sessionId])),
-  ]
-  return {
-    rows,
-    totalMatches: rows.length,
-    capped: rows.filter(isCappedRow).length > MAX_RENDERED_ROWS,
-    effectiveHighlightQuery: query,
-  }
-}
-
-/** Whether the 200-row cap counts a row. Every chat that waits on the
- *  person stays outside the cap, so each one the count names is reachable
- *  (PI-INTERACTION-184). */
-function isCappedRow(row: PickerRow): row is SelectablePickerRow {
-  return isSelectablePickerRow(row) && !(row.kind === "session" && row.group === "Needs you")
-}
-
-/** Caps the rows that the cap counts at `maxRows`, keeping the selected row. */
-function capSelectableRows(rows: readonly PickerRow[], maxRows: number, selected?: string): PickerRow[] {
-  const selectables = rows.filter(isCappedRow)
-  if (selectables.length <= maxRows) return [...rows]
-  const retained = selectables.findIndex((row) => rowSessionId(row) === selected)
-  const reserved = retained >= maxRows ? selectables[retained] : undefined
-  const kept: PickerRow[] = []
-  let selectableCount = 0
-  for (const row of rows) {
-    if (row.kind === "header") {
-      if (selectableCount < maxRows || reserved !== undefined) kept.push(row)
-      continue
-    }
-    if (!isCappedRow(row)) {
-      kept.push(row)
-      continue
-    }
-    if (selectableCount < maxRows - (reserved ? 1 : 0) || row === reserved) kept.push(row)
-    selectableCount += 1
-  }
-  // A reserved row keeps its source-order heading, not empty groups skipped by the cap.
-  return kept.filter((row, index) => row.kind !== "header" || kept[index + 1]?.kind !== "header" && index < kept.length - 1)
-}
-
-function isSelectablePickerRow(row: PickerRow | undefined): row is SelectablePickerRow {
-  return row !== undefined && row.kind !== "header"
-}
-
-function rowIndexOf(rows: readonly PickerRow[], target: PickerRow): number {
-  const index = rows.indexOf(target)
-  return index >= 0 ? index : firstSelectableRow(rows, isSelectablePickerRow)
-}
-
-/** Per-session complaint shown when the user opens a session whose list
- *  enrichment (budget, queue, fork) failed; empty when nothing is degraded.
- *  Metadata-scope errors never reach this path: those sessions surface as
- *  corrupt picker rows, which cannot be opened. */
-function sessionDetailWarning(errors: readonly SessionCatalogError[], sessionId: string): string {
-  return errors.some((error) => error.sessionId === sessionId)
-    ? "Some details for this session couldn't be loaded"
-    : ""
-}
-

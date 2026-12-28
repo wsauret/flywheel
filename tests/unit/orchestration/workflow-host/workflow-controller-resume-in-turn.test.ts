@@ -17,6 +17,8 @@ import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
 import { createWorkflowLaunchLifecycle } from "../../../../src/orchestration/workflow-host/lifecycle/launch-lifecycle"
 import { commitWorkflowEvent, createMockWorkflowHosts } from "./_workflow-host-fixtures"
 import { cleanupProjectRoots, createDeps, fixtureWorkflow, makeWorkflowDeps, trackEventStore, trackProjectRoot, until } from "./_workflow-controller-fixtures"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 afterEach(() => {
   cleanupProjectRoots()
@@ -52,9 +54,9 @@ phases:
 async function publishFailedRun() {
   const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-controller-failed-turn-"))
   trackProjectRoot(projectRoot)
-  const eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
+  const eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot))))
   const reader = asAsyncEventReadSurface(eventReader)
-  const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store: eventReader })
+  const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store: eventReader })
   const wfDeps = makeWorkflowDeps()
   const workflow = await fixtureWorkflow({ projectRoot }, ITEMS_WORKFLOW)
   const prepared = await prepareWorkflowLaunch({
@@ -138,7 +140,7 @@ describe("WorkflowController resume while the parent's turn runs", () => {
       refreshDeps: async () => {},
       disposeAll: async () => {},
     }
-    const controller = createWorkflowController(createDeps({ workflowHosts, manager, projectRoot, eventReader: reader, prepareWorkflowDeps: async () => wfDeps, reconcileChildSessionCompletions }))
+    const controller = createWorkflowController(createDeps({ workflowHosts, manager, ...projectFolders(projectRoot), eventReader: reader, prepareWorkflowDeps: async () => wfDeps, reconcileChildSessionCompletions }))
     // The first run fails and waits for its parent's acknowledgement.
     expect(await controller.resumeWorkflow(sessionId)).toEqual({ kind: "resumed", sessionId })
     await until(() => reconciliations === 1, "the failed run reported its end")
@@ -258,7 +260,7 @@ describe("WorkflowController resume while the parent's turn runs", () => {
     let reconciliations = 0
     let newRunEnded = false
     const lifecycle = createWorkflowLaunchLifecycle(createDeps({
-      workflowHosts: createMockWorkflowHosts(), manager, projectRoot, eventReader: reader,
+      workflowHosts: createMockWorkflowHosts(), manager, ...projectFolders(projectRoot), eventReader: reader,
       reconcileChildSessionCompletions: async () => {
         reconciliations += 1
         await parentTurn.promise

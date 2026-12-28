@@ -49,9 +49,9 @@ export const newImageName = (lane: ServeLane): string => `${IMAGE_PREFIX}${lane}
 /** Whether a name has the exact form of `newImageName`, by which a log group is known as Flywheel's when its image is gone. */
 export const isImageName = (name: string): boolean => new RegExp(`^${IMAGE_PREFIX}[a-z]+-[0-9a-f]{32}$`).test(name)
 
-export function imageTags(installation: string, projectRoot: string): Tags {
+export function imageTags(installation: string, addressName: string): Tags {
   // AWS refuses other characters in a tag.
-  const project = basename(projectRoot).replace(/[^\p{L}\p{N} _.:/=+@-]/gu, "_").slice(0, 128)
+  const project = basename(addressName).replace(/[^\p{L}\p{N} _.:/=+@-]/gu, "_").slice(0, 128)
   return { [OWN_TAG.key]: OWN_TAG.value, [INSTALLATION_TAG]: installation, [PROJECT_TAG]: project }
 }
 

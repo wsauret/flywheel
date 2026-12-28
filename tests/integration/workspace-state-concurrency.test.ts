@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveEventStoreDbFile } from "../../src/infra/platform/files/paths.js";
 import { openWorkspaceState, prepareWorkspaceState } from "../../src/orchestration/workspace-state/workspace-state.js";
-import { testDirectories } from "../helpers/directories.js";
+import { testDirectories, projectFolders } from "../helpers/directories.js";
+import { projectStateDir } from "../../src/infra/platform/files/project-state-directory.js";
 
 const TMP = join(tmpdir(), `flywheel-workspace-state-concurrency-${randomUUID()}`);
 
@@ -29,7 +30,7 @@ describe("joining a project's state generation", () => {
   it("joins the current generation as a participant that owns nothing of its own", () => {
     unownedWorkspace();
 
-    expect(openWorkspaceState(TMP)).toBe(resolveEventStoreDbFile(TMP));
+    expect(openWorkspaceState(projectFolders(TMP))).toBe(resolveEventStoreDbFile(projectStateDir(TMP)));
 
     expect(readdirSync(join(TMP, ".flywheel")).filter((name) => name.startsWith("project-generation.lock"))).toEqual([]);
   });
@@ -42,6 +43,6 @@ describe("joining a project's state generation", () => {
       db.close();
     }
 
-    expect(() => openWorkspaceState(TMP)).toThrow("an earlier release wrote this workspace state (epoch 1)");
+    expect(() => openWorkspaceState(projectFolders(TMP))).toThrow("an earlier release wrote this workspace state (epoch 1)");
   });
 });

@@ -8,8 +8,8 @@ import { formatEventSearchMatch, formatEventTypeSummary, formatReconstruction } 
 import { existsSync } from "node:fs"
 import { openReadonlyEventReader } from "../../infra/substrate/store/sqlite-event-store.js"
 import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
-import { openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js"
-import { FLYWHEEL_DIR_NAME } from "../../infra/platform/files/directory-authorities.js"
+import type { ProjectFolders } from "../../infra/platform/files/directory-authorities.js"
+import { openExistingStateDirectory, type ProjectStateDir } from "../../infra/platform/files/project-state-directory.js"
 import { acquireProjectStateGeneration, type ProjectStateLease } from "../../orchestration/workspace-state/project-state-lease.js"
 import { requireCurrentGeneration } from "../../orchestration/workspace-state/workspace-state-generation.js"
 import { loadProviderRequestAuditFromEvents } from "../../orchestration/session/diagnostics/provider-request-audit-projection.js"
@@ -17,9 +17,9 @@ import type { ProviderRequestPromptReconstruction } from "../../orchestration/ag
 import { importComposing } from "../composition/module-registries.js"
 import { type CliOptions, parseArgs, eventSearchUsage, timeoutMessage } from "./event-search-args.js"
 
-type EventSearchOptions = CliOptions & { readonly projectRoot: string }
+type EventSearchOptions = CliOptions & Pick<ProjectFolders, "stateDir">
 
-export async function runEventSearch(args: readonly string[], projectRoot: string): Promise<void> {
+export async function runEventSearch(args: readonly string[], { projectRoot, stateDir }: ProjectFolders): Promise<void> {
   const parsed = parseArgs([...args])
   if (!parsed.ok) {
     console.error(parsed.error.message)
@@ -28,7 +28,7 @@ export async function runEventSearch(args: readonly string[], projectRoot: strin
     process.exitCode = 1
     return
   }
-  const options: EventSearchOptions = { ...parsed.options, projectRoot }
+  const options: EventSearchOptions = { ...parsed.options, stateDir }
   if (options.help) {
     console.log(eventSearchUsage())
     return
@@ -39,9 +39,9 @@ export async function runEventSearch(args: readonly string[], projectRoot: strin
   let lease: ProjectStateLease | undefined
   try {
     // Even the request-index hint opens SQLite. A log-only project needs no store.
-    const dbPath = resolveEventStoreDbFile(projectRoot)
+    const dbPath = resolveEventStoreDbFile(stateDir)
     if (existsSync(dbPath)) {
-      const flywheel = openExistingContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME])
+      const flywheel = openExistingStateDirectory(stateDir)
       if (!flywheel) throw new Error(`this project holds no Flywheel state: ${projectRoot}`)
       const generation = acquireProjectStateGeneration(flywheel)
       lease = generation
@@ -122,7 +122,7 @@ function printCount(options: EventSearchOptions): void {
 /** Before the search starts, because an unindexed request search across
  *  sessions can run into the timeout, which ends the process. */
 function printRequestIndexHint(options: EventSearchOptions): void {
-  if (!options.requestId || options.sessionId || !requestIndexMissing(options.projectRoot)) return
+  if (!options.requestId || options.sessionId || !requestIndexMissing(options.stateDir)) return
   console.error("The request-id index is not built; run `flywheel events maintain --build-request-index` while the project is closed for fast --request searches.")
 }
 
@@ -175,7 +175,7 @@ function describeSources(result: SearchedSources): string {
 
 function printGapAnalysis(options: EventSearchOptions): void {
   const report = analyzeStreamGaps({
-    baseDir: options.projectRoot,
+    stateDir: options.stateDir,
     sessionId: options.sessionId,
     requestId: options.requestId,
     sinceTimestamp: options.sinceTimestamp,
@@ -190,13 +190,13 @@ function printGapAnalysis(options: EventSearchOptions): void {
 
 async function printReconstruction(options: EventSearchOptions, requestId: string): Promise<void> {
   if (!options.sessionId) throw new Error("--reconstruct requires --session <id>")
-  const dbPath = resolveEventStoreDbFile(options.projectRoot)
+  const dbPath = resolveEventStoreDbFile(options.stateDir)
   if (!existsSync(dbPath)) {
     printMissingStore(dbPath)
     return
   }
   const result = await reconstructPromptForRequest({
-    projectRoot: options.projectRoot,
+    stateDir: options.stateDir,
     sessionId: options.sessionId,
     requestId,
   })
@@ -210,7 +210,7 @@ function printMissingStore(dbPath: string): void {
 
 function toSearchQuery(options: EventSearchOptions): EventSearchQuery {
   return {
-    baseDir: options.projectRoot,
+    stateDir: options.stateDir,
     pattern: options.pattern,
     sessionId: options.sessionId,
     requestId: options.requestId,
@@ -235,12 +235,12 @@ function toSearchQuery(options: EventSearchOptions): EventSearchQuery {
 // member records its audit facts on `workflow:<id>`, so both aggregates feed
 // the fold in position order.
 async function reconstructPromptForRequest(
-  request: { projectRoot: string; sessionId: string; requestId: string },
+  request: { stateDir: ProjectStateDir; sessionId: string; requestId: string },
 ): Promise<ProviderRequestPromptReconstruction> {
   // Only a reconstruction reads the module catalog, so only it loads the registries (ARCH-STRUCTURE-012).
   const { reconstructProviderRequestPrompt } = await importComposing(() => import("../../orchestration/agent-runtime/loop/provider-request-audit-reconstruction.js"))
   // A read-only connection: a search never creates, migrates, or writes the store.
-  const store = openReadonlyEventReader(resolveEventStoreDbFile(request.projectRoot))
+  const store = openReadonlyEventReader(resolveEventStoreDbFile(request.stateDir))
   try {
     const sessionEvents = [
       ...store.read({ aggregateId: `session:${request.sessionId}` }),

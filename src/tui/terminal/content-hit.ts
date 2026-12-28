@@ -4,7 +4,7 @@ import { displayWidth } from "./text.js"
 // PI-INTERACTION-080 gives the terminal two hitboxes. A transcript line, a
 // header, and a card take a pointer only on what they draw (`hitsDrawnContent`);
 // a body that a transcript item shows takes it on every cell of its area
-// (`hitsArea`).
+// (`hitsArea` of `use-body-toggle.ts`).
 
 /** Whether a pointer event lands on something its target draws: a text's visual
  *  line from its first drawn column through its last drawn glyph that is not
@@ -20,17 +20,6 @@ export function hitsDrawnContent(event: MouseEvent): boolean {
   if (!(target instanceof TextBufferRenderable)) return false
   const column = event.x - target.screenX
   return column >= 0 && column < drawnExtent(target, event.y - target.screenY + target.scrollY)
-}
-
-/** Whether a pointer event lands on any cell of `area`: its padding, border, and
- *  blank space, and everything it contains, whether drawn or blank. The leaf under
- *  the pointer decides, so a box that is no longer mounted is never hit, and an
- *  `area` of `undefined` is a miss. */
-export function hitsArea(event: MouseEvent, area: Renderable | undefined): boolean {
-  for (let node: Renderable | null = event.target; node !== null; node = node.parent) {
-    if (node === area) return true
-  }
-  return false
 }
 
 /** Whether `event` lands on the last `label` in `content`, the string that

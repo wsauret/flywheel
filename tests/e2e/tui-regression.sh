@@ -54,7 +54,7 @@ wait_and_capture 1 "T-BUG1b-modal.log"
 send_keys Escape
 sleep 1
 
-assert_contains "T-BUG1b-modal.log" "Sessions" "T-BUG1b-history-open" || true
+assert_contains "T-BUG1b-modal.log" "esc close" "T-BUG1b-history-open" || true
 assert_contains "T-BUG1b-modal.log" "Today" "T-BUG1b-has-recovered-sessions" || true
 
 stop_app

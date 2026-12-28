@@ -521,6 +521,7 @@ describe("chat-completions tool-call delta assembly", () => {
   });
 });
 import { stableSystemPrompt } from "../../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import { projectFolders } from "../../../../../../helpers/directories.js";
 
 test("the OpenRouter module sends each request with the output cap of that request's own live listing over one connection", async () => {
   const metadata = providerModelInfo({ provider: "openai", id: "gpt-6.1-sol", contextLimit: 400_000, outputLimit: 64_000 });
@@ -536,7 +537,7 @@ test("the OpenRouter module sends each request with the output cap of that reque
       auth: { providers: new Map([["openrouter", { kind: "api_key", key: Redacted.make("sk-or-test") }]]), credentialLineages: {}, droppedCredentials: [] },
       subscriptionCredentials: new Map(),
     },
-    classifySlot: () => "metered", availability: fakeAvailability({}).availability, projectRoot: "/scratch",
+    classifySlot: () => "metered", availability: fakeAvailability({}).availability, ...projectFolders("/scratch"),
     attribution: listed(64_000),
     recordModelRefusal: () => {},
   };

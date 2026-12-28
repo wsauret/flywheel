@@ -15,6 +15,7 @@ import { readToolExecution } from "../../../../../src/orchestration/session/runt
 import { contentEvidence } from "../../../../../src/infra/substrate/runtime-facts/content-evidence.js"
 import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { cleanupProjectRoots, createDeps, fixtureSource, modelLaunch } from "../../workflow-host/_workflow-controller-fixtures.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 const PROJECT = resolve("/scratch/project")
 const roles = { worker: { model: "claude-sonnet-4.5", effort: "high" } }
@@ -94,7 +95,7 @@ describe("project state session boundary", () => {
     cleanup.defer(() => hosts.disposeAll("runtime"))
     cleanup.defer(cleanupProjectRoots)
     const deps = createDeps({
-      projectRoot: directory, manager: state.sessionManager, workflowHosts: hosts,
+      ...projectFolders(directory), manager: state.sessionManager, workflowHosts: hosts,
       eventReader: client, projectionReader: client, eventWriter: state.eventWriter,
       onRunnerError: () => { startFailed.resolve() },
     })

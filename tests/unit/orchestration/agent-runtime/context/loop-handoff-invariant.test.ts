@@ -14,8 +14,9 @@ import { makeCaptureClient } from "./_loop-fixtures.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { createProcessTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/process.js";
 import { ChatTurnMailbox } from "../../../../../src/orchestration/chat/turn-mailbox.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
-const loopIdentity = { userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", providerSessionKey: "handoff-invariant", promptCacheKey: "handoff-invariant", artifactScopeId: "handoff-invariant", retrievalSessionId: "handoff-invariant" };
+const loopIdentity = { userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), providerSessionKey: "handoff-invariant", promptCacheKey: "handoff-invariant", artifactScopeId: "handoff-invariant", retrievalSessionId: "handoff-invariant" };
 
 function queueSource(): InputSource & { enqueue(text: string): void } {
   const queue: string[] = [];

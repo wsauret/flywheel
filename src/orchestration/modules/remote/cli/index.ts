@@ -12,7 +12,7 @@ import { qrCodeRows } from "../../../../infra/substrate/output/text/qr-code.js"
 import { accountServicePlatform, createAccountServiceInstallation } from "../../../app-service/account/installation/account-service-installation.js"
 import type { AccountServiceInstallation } from "../../../app-service/account/installation/account-service-platform.js"
 import { ownedCommandRunner } from "../../../../infra/owned-command.js"
-import { createAccountProjectRegistry } from "../../../app-service/account/account-project-registry.js"
+import { listedProjects } from "../../../app-service/account/known/known-projects.js"
 
 interface RemoteCliIo {
   readonly log: (line: string) => void
@@ -38,16 +38,14 @@ function serviceInstallationFor(directories: StartupDirectories, launcher: Launc
  *  build names unless a caller supplies one. */
 export async function runStatus(directories: StartupDirectories, launcher: LauncherContext, io: RemoteCliIo = defaultIo, installation: AccountServiceInstallation = serviceInstallationFor(directories, launcher)): Promise<void> {
   const store = readRemotePairingStore(directories.userDataRoot, LANE)
-  const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
   io.log(`Relay:     ${store.relayUrl ?? defaultRelayUrl(LANE)}`)
   io.log(`Identity:  ${store.identity === undefined ? "not created (created on first pairing)" : store.identity.publicKey}`)
   io.log(`Devices:   ${store.devices.length}`)
-  io.log(`Projects:  ${(await registry.list()).length}`)
+  io.log(`Projects:  ${listedProjects(directories.userDataRoot).length}`)
   const installed = await installation.installed()
   io.log(`Process initiation: ${installed === null ? "unavailable" : installed ? "on" : "off"}`)
   const lingerOffFor = installed ? await installation.lingerOffFor() : undefined
   if (lingerOffFor !== undefined) io.log(lingerNotice(lingerOffFor))
-  await registry.dispose()
 }
 
 /** What a verb that changes remote access runs against. */
@@ -117,17 +115,12 @@ export async function runProjects(args: readonly string[], context: RemoteComman
     await changeRemoteAccess(context, { type: "remote.project.forget", projectRoot: root }, `Forgot ${root}`, io)
     return
   }
-  const registry = createAccountProjectRegistry({ userDataRoot: context.directories.userDataRoot })
-  try {
-    const projects = await registry.list()
-    if (projects.length === 0) {
-      io.log("No projects yet. A project is recorded when a runtime for it attaches to the relay while a device is paired.")
-      return
-    }
-    for (const project of projects) io.log(`${project.projectRoot}  ${project.label}  last attached ${new Date(project.lastAttachedAt).toISOString()}`)
-  } finally {
-    await registry.dispose()
+  const projects = listedProjects(context.directories.userDataRoot)
+  if (projects.length === 0) {
+    io.log("No projects yet. A project is recorded when a runtime for it attaches to the relay while a device is paired.")
+    return
   }
+  for (const project of projects) io.log(`${project.root}  ${project.label}  last attached ${new Date(project.lastAttachedAt).toISOString()}`)
 }
 
 /** Opens the account service's pairing window, shows its code once the relay

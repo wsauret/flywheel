@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileTemporaryDirectory } from "../../../../../helpers/directories.js";
+import { fileTemporaryDirectory, projectFolders } from "../../../../../helpers/directories.js";
 
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js";
@@ -22,7 +22,7 @@ const TMP = fileTemporaryDirectory("flywheel-global-promotion-test-");
 const CWD = join(TMP, "project");
 const HOME = join(TMP, "home");
 // The directory authorities of this test's project and account state (ARCH-DIRECTORIES-001).
-const DIRS = { projectRoot: CWD, accountHome: HOME, userDataRoot: join(HOME, ".flywheel") };
+const DIRS = { ...projectFolders(CWD), accountHome: HOME, userDataRoot: join(HOME, ".flywheel") };
 const SHARED = join(TMP, "shared");
 const SESSION = "sess-promote";
 const AGENT: SkillWriteOrigin = { kind: "agent", sessionId: SESSION };
@@ -61,7 +61,7 @@ function skillManage(origin: SkillWriteOrigin = AGENT) {
 }
 
 function context(toolUseId: string): DispatchedToolContext {
-  return dispatchedToolContext({ executionCwd: CWD, userDataRoot: `${CWD}/.test-account`, projectRoot: CWD, toolUseId, artifactScopeId: SESSION, retrievalSessionId: SESSION, sessionId: SESSION, conversationId: "conv-1", sessionEventWriter: writer });
+  return dispatchedToolContext({ executionCwd: CWD, userDataRoot: `${CWD}/.test-account`, ...projectFolders(CWD), toolUseId, artifactScopeId: SESSION, retrievalSessionId: SESSION, sessionId: SESSION, conversationId: "conv-1", sessionEventWriter: writer });
 }
 
 /** The audit trail of landed writes in this session. */
@@ -99,7 +99,7 @@ afterEach(() => {
 describe("promotion is an interactive global mutation", () => {
   it("records both sides of an interactive promotion without a question and refuses a second promotion", async () => {
     installProjectPackage();
-    const config = { projectRoot: CWD, userDataRoot: DIRS.userDataRoot, registry };
+    const config = { ...projectFolders(CWD), userDataRoot: DIRS.userDataRoot, registry };
     const planned = planSkillMutation(config, AGENT, { kind: "promote", name: NAME });
     if (planned.kind === "refused") throw new Error(planned.error);
     const result = await skillManage().execute({ action: "promote", name: NAME }, context("call-promote"));
@@ -135,7 +135,7 @@ describe("promotion is an interactive global mutation", () => {
 
   it("refuses publication when a package byte changed after planning", async () => {
     const projectDir = installProjectPackage();
-    const config = { projectRoot: CWD, userDataRoot: DIRS.userDataRoot, registry };
+    const config = { ...projectFolders(CWD), userDataRoot: DIRS.userDataRoot, registry };
     const planned = planSkillMutation(config, AGENT, { kind: "promote", name: NAME });
     if (planned.kind === "refused") throw new Error(planned.error);
     writeFileSync(join(projectDir, "references", "note.md"), "Edited note.\n");

@@ -13,6 +13,7 @@ import { createExperimentsRuntime } from "../../../../../../src/orchestration/mo
 import { createSessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-reader.js"
 import { moduleRuntimeServices } from "../../../../../helpers/module-runtime-services.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const stores: LocalSqliteEventStore[] = []
 const directories: string[] = []
@@ -27,7 +28,7 @@ afterEach(() => {
 function databaseFile() {
   const directory = mkdtempSync(join(tmpdir(), "flywheel-experiment-projection-"))
   directories.push(directory)
-  return resolveEventStoreDbFile(directory)
+  return resolveEventStoreDbFile(projectStateDir(directory))
 }
 
 function openStore(file = databaseFile()) {

@@ -11,6 +11,7 @@ import { collapseHome } from "../../infra/platform/files/home-path.js"
 import type { ModuleRow } from "../../protocol/protocol-module.js"
 import { formatRuntimeIdentity, type RuntimeIdentity } from "../../protocol/client/runtime/runtime-identity.js"
 import { Button } from "../components/controls/button.js"
+import { createMeasuredWidth } from "../components/layout/create-measured-width.js"
 import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
 import { providerSetupAction } from "../../protocol/client/providers/provider-summary.js"
 import type { ReleaseNotice } from "../../protocol/runtime/update-protocol-types.js"
@@ -52,9 +53,12 @@ export interface SessionIntroProps {
   profileName: Accessor<string | undefined>
   /** The rows every module contributes, rendered after the kernel rows. */
   moduleRows: Accessor<readonly ModuleRow[]>
+  /** The columns that the card can have, for its first frame. The layout decides them from then on. */
   availableWidth: Accessor<number>
   noProviderReady?: () => boolean
   setupAction?: Accessor<string>
+  /** Where earlier chats of the project are that this Flywheel cannot reach, for the one new chat that says it. */
+  earlierChats?: () => string | undefined
 }
 
 export function SessionIntroBlock(props: SessionIntroProps) {
@@ -62,8 +66,9 @@ export function SessionIntroBlock(props: SessionIntroProps) {
   const needsProvider = () => props.noProviderReady?.() === true
   const model = () => needsProvider() ? "none" : props.modelLabel()
   const tip = createMemo(() => needsProvider() ? undefined : fontTipMessage(props.fontTipDismissed(), untrack(() => ({ accountHome: props.accountHome, userDataRoot: props.userDataRoot }))))
-  const cardWidth = createMemo(() => Math.max(1, Math.min(CARD_MAX_WIDTH, props.availableWidth())))
-  const innerWidth = createMemo(() => Math.max(0, cardWidth() - CARD_CHROME_WIDTH))
+  // The scrollbar takes columns while it shows, so only the layout knows how many there are.
+  const card = createMeasuredWidth(() => Math.min(CARD_MAX_WIDTH, props.availableWidth()))
+  const innerWidth = createMemo(() => Math.max(0, card.width() - CARD_CHROME_WIDTH))
   const title = createMemo(() => titleContent(formatRuntimeIdentity(props.runtimeIdentity(), props.showBuild()), themeCtx.theme))
   const directory = createMemo(() =>
     rowContent("project:", formatDirectory(props.projectRoot(), props.accountHome, valueWidth(innerWidth())), themeCtx.theme)
@@ -78,13 +83,14 @@ export function SessionIntroBlock(props: SessionIntroProps) {
   return (
     <box flexDirection="column" paddingLeft={1} paddingTop={1} gap={1}>
       <box
+        ref={card.ref}
         flexDirection="column"
         border={["top", "bottom", "left", "right"]}
         borderStyle="rounded"
         borderColor={themeCtx.theme.border}
         paddingLeft={1}
         paddingRight={1}
-        width={cardWidth()}
+        maxWidth={CARD_MAX_WIDTH}
       >
         <StyledLine content={title} wrap />
         <text> </text>
@@ -109,7 +115,7 @@ export function SessionIntroBlock(props: SessionIntroProps) {
       </box>
       <Show when={props.releaseNotice?.notice()}>
         {(notice) => (
-          <box flexDirection="row" gap={1} width={cardWidth()}>
+          <box flexDirection="row" gap={1} maxWidth={CARD_MAX_WIDTH}>
             <box flexDirection="column" flexGrow={1} flexShrink={1}>
               <StyledLine content={() => new StyledText([stFg(themeCtx.theme.text)(stBold(notice().message))])} wrap />
               <StyledLine content={() => new StyledText([
@@ -122,10 +128,11 @@ export function SessionIntroBlock(props: SessionIntroProps) {
         )}
       </Show>
       <Show when={needsProvider()}>
-        <text fg={themeCtx.theme.warning} width={cardWidth()} wrapMode="word">{`${props.setupAction?.() ?? providerSetupAction(undefined)} with /auth to start.`}</text>
+        <text fg={themeCtx.theme.warning} maxWidth={CARD_MAX_WIDTH} wrapMode="word">{`${props.setupAction?.() ?? providerSetupAction(undefined)} with /auth to start.`}</text>
       </Show>
+      <Show when={props.earlierChats?.()}>{(text) => <text fg={themeCtx.theme.warning} maxWidth={CARD_MAX_WIDTH} wrapMode="word">{text()}</text>}</Show>
       <Show when={tip()}>
-        <box flexDirection="row" gap={1} width={cardWidth()}>
+        <box flexDirection="row" gap={1} maxWidth={CARD_MAX_WIDTH}>
           <text fg={themeCtx.theme.textMuted} flexGrow={1} flexShrink={1} wrapMode="word">{tip()}</text>
           <Show when={props.onDismissFontTip}>{dismiss => <Button label="x" muted onPress={() => dismiss()()} />}</Show>
         </box>

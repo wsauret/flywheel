@@ -10,7 +10,7 @@ import { createForegroundBashHoldController } from "../../../../../src/orchestra
 import { createShellRuntime } from "../../../../../src/orchestration/agent-runtime/background-execution/shell-runtime.js";
 import { commandOutputOps, makeMockOps, makeMockOwnedProcess, ownedSpawnProbe, streamOf, type OwnedExit } from "./bash/_bash-fixtures.js";
 import { fakeContainer } from "../_command-handover-fixtures.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { processSettled } from "../../../../helpers/process-settled.js";
 
 // The runtime spools command output under its temporary directory.
@@ -26,7 +26,7 @@ function owner() {
 function shellContext(toolUseId: string) {
   return {
     executionCwd: "/scratch",
-    userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     artifactScopeId: "shell-runtime-test", retrievalSessionId: "shell-runtime-test", sessionId: "shell-runtime-test",
     toolUseId,
   };
@@ -226,7 +226,7 @@ describe("shell runtime host generation", () => {
       onForegroundSettled: () => { settledForeground = true; },
       context: {
         executionCwd: "/scratch",
-        userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+        userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
         artifactScopeId: "shell-runtime-test", retrievalSessionId: "shell-runtime-test", sessionId: "shell-runtime-test",
       },
       spawnOwned: spawn.spawnOwned,
@@ -262,7 +262,7 @@ describe("shell runtime host generation", () => {
         foreground: false,
         rawOutput: true,
         ...(who === "person" ? { personShell: { description: "printf raw", record: async () => {}, failed: () => {} } } : {}),
-        context: { executionCwd: dir, userDataRoot: dir, projectRoot: dir, artifactScopeId: "shell-runtime-test", retrievalSessionId: "shell-runtime-test", sessionId: "shell-runtime-test", toolUseId },
+        context: { executionCwd: dir, userDataRoot: dir, ...projectFolders(dir), artifactScopeId: "shell-runtime-test", retrievalSessionId: "shell-runtime-test", sessionId: "shell-runtime-test", toolUseId },
         spawnOwned: async (_command, options) => {
           policies.push(options?.onPayloadExit);
           return makeMockOwnedProcess({ stdout: streamOf(""), exited: exit.promise });
@@ -303,7 +303,7 @@ describe("shell runtime host generation", () => {
       command: "fails",
       foreground: false,
       rawOutput: false,
-      context: { executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: "shell-runtime-test", retrievalSessionId: "shell-runtime-test", sessionId: "shell-runtime-test" },
+      context: { executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), artifactScopeId: "shell-runtime-test", retrievalSessionId: "shell-runtime-test", sessionId: "shell-runtime-test" },
       spawnOwned: async () => { throw new Error("spawn rejected"); },
       env: {},
       operations: makeMockOps(),

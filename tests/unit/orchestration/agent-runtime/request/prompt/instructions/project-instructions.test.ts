@@ -8,6 +8,7 @@ import { loadAgentInstructions } from "../../../../../../../src/orchestration/ag
 import { globalAgentsFile } from "../../../../../../../src/infra/platform/files/paths.js";
 import { Log } from "../../../../../../../src/infra/diagnostics/log.js";
 import type { OwnedCommandRunner } from "../../../../../../../src/infra/owned-command.js";
+import { projectFolders } from "../../../../../../helpers/directories.js";
 
 /** The temp directory each case owns. It is both the project root and the
  *  account home, so `~/.agents/AGENTS.md` lives inside the case's own tree. */
@@ -17,7 +18,7 @@ let globalAgentsPath: string;
 function loadInstructions(executionCwd: string, projectRoot: string = root): string | undefined {
   return loadAgentInstructions({
     executionCwd,
-    projectRoot,
+    ...projectFolders(projectRoot),
     accountHome: root,
     userDataRoot: join(root, ".flywheel-user"),
   });
@@ -98,7 +99,7 @@ describe("safe file loading", () => {
 
     const result = loadAgentInstructions({
       executionCwd: root,
-      projectRoot: root,
+      ...projectFolders(root),
       accountHome: home,
       userDataRoot: join(home, ".flywheel"),
     });
@@ -115,7 +116,7 @@ describe("safe file loading", () => {
 
     const result = loadAgentInstructions({
       executionCwd: root,
-      projectRoot: root,
+      ...projectFolders(root),
       accountHome: home,
       userDataRoot: join(home, ".flywheel"),
     });
@@ -292,7 +293,7 @@ describe("@-mention expansion", () => {
 
     const result = loadAgentInstructions({
       executionCwd: root,
-      projectRoot: root,
+      ...projectFolders(root),
       accountHome: home,
       userDataRoot: join(home, ".flywheel-user"),
     });
@@ -309,7 +310,7 @@ describe("@-mention expansion", () => {
 
     const result = loadAgentInstructions({
       executionCwd: root,
-      projectRoot: root,
+      ...projectFolders(root),
       accountHome: home,
       userDataRoot: join(home, ".flywheel-user"),
     });
@@ -360,7 +361,7 @@ describe("@-mention expansion", () => {
     await symlink(join(userDataRoot, "secret.md"), join(root, "secret-link.md"));
     await writeFile(join(root, "AGENTS.md"), "See @secret-link.md");
 
-    const result = loadAgentInstructions({ executionCwd: root, projectRoot: root, accountHome: root, userDataRoot });
+    const result = loadAgentInstructions({ executionCwd: root, ...projectFolders(root), accountHome: root, userDataRoot });
 
     expect(result).not.toContain("protected secret");
   });
@@ -392,7 +393,7 @@ describe("@-mention expansion", () => {
     await writeFile(join(root, "AGENTS.md"), content);
     const warn = spyOn(Log.create({ service: "project-instructions" }), "warn").mockImplementation(() => {});
     try {
-      const result = loadAgentInstructions({ executionCwd: root, projectRoot: root, accountHome: root, userDataRoot: join(root, ".flywheel-user"), runCommand });
+      const result = loadAgentInstructions({ executionCwd: root, ...projectFolders(root), accountHome: root, userDataRoot: join(root, ".flywheel-user"), runCommand });
       // The ignore check answers after the load returns.
       await Bun.sleep(0);
       return { result, warnings: warn.mock.calls };
@@ -435,7 +436,7 @@ describe("@-mention expansion", () => {
 
     const result = loadAgentInstructions({
       executionCwd: root,
-      projectRoot: root,
+      ...projectFolders(root),
       accountHome: home,
       userDataRoot: join(home, ".flywheel-user"),
     });
@@ -454,7 +455,7 @@ describe("@-mention expansion", () => {
 
     const result = loadAgentInstructions({
       executionCwd: root,
-      projectRoot: root,
+      ...projectFolders(root),
       accountHome: home,
       userDataRoot: join(home, ".flywheel-user"),
     });

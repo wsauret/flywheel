@@ -25,6 +25,7 @@ import type { SessionMessaging } from "../../../../src/orchestration/session/con
 import type { SessionYield } from "../../../../src/orchestration/session/control/messaging/reply-waits"
 import { unusedChildSessionControl } from "../../../helpers/child-session-control.js"
 import { durableSubagentCompletionNotification } from "../../../../src/orchestration/session/control/background-work/background-work-notifications"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
@@ -386,7 +387,7 @@ describe("chat session with agent runtime — interrupt + resume", () => {
   /** A chat whose conversation the store holds with the entries `seed` appends. */
   async function storedChat(seed: Parameters<typeof createStoredChatSession>[0]["seed"], overrides?: Partial<Parameters<typeof createTestChatSessionDeps>[0]>) {
     const dir = temporary("chat-stored-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
     stores.push(store)
     const stored = await createStoredChatSession({ sessionId: "chat-stored", conversationId: "conversation-chat-stored", projectRoot: dir, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), seed, ...(overrides ? { overrides } : {}) })
     session = stored.chat

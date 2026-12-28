@@ -6,6 +6,7 @@ import { createSessionManager } from "../../../../src/orchestration/session/mana
 import { createWorkflowViewStore } from "../../../../src/workflows/vm/recovery/workflow-view"
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types"
 import { cleanupTmpRoot, finalizeTestSessionDeletion, makeDeps, makeDepsWithStore, makeTmpDir, publishTestWorkflow } from "./_session-manager-fixtures"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 afterEach(() => {
   cleanupTmpRoot()
@@ -35,7 +36,7 @@ describe("SessionManager deletion finalization atomicity", () => {
     await finalizeTestSessionDeletion(mgr, id)
 
     // Both projections should be cleared.
-    const verify = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const verify = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     try {
       const queueAfter = await createWorkflowViewStore({ sessionId: id, reader: asAsyncEventReadSurface(verify) }).loadQueue()
       expect(queueAfter).toBeNull()
@@ -56,7 +57,7 @@ describe("SessionManager deletion finalization atomicity", () => {
     await mgr.listMetadata()
 
     await finalizeTestSessionDeletion(mgr, doomed)
-    const verify = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const verify = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     try {
       expect(verify.read({ aggregateId: `workflow:${doomed}` })).toEqual([])
     } finally {

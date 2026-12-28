@@ -1,5 +1,5 @@
 import { describe, expect, test, spyOn } from "bun:test"
-import { temporaryDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
@@ -27,6 +27,7 @@ import { tryOpenConversationTree } from "../../../../src/orchestration/session/c
 import { interruptedTurnMessage, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { putHostedWorkflow } from "../../../../src/orchestration/session/control/hosted-workflow-cell.js"
 import { interruptOwedWork } from "../../../../src/orchestration/session/control/owed-work.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const tmp = temporaryDirectories()
 function loaded(view: FrontendWorkflowView | null): LoadedWorkflowView {
@@ -35,8 +36,8 @@ function loaded(view: FrontendWorkflowView | null): LoadedWorkflowView {
 }
 async function setup() {
   const root = tmp("workflow-view-protocol-")
-  const store = createSqliteEventStore(resolveEventStoreDbFile(root))
-  const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
+  const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
   return { root, store, manager, reader: asAsyncEventReadSurface(store) }
 }
 function registerRetainedRun(store: LocalSqliteEventStore, workflowId: string) {

@@ -16,7 +16,7 @@ import { testEligibility } from "../../../../helpers/provider-authority.js";
 import { createTurnDispatcher } from "../../../../../src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tools.js";
 import { fixedTurnOutputBound } from "../../../../../src/orchestration/agent-runtime/compaction/compaction-policy.js";
 import { settleTurn } from "../../../../../src/orchestration/agent-runtime/loop/tool-calls/agent-turn-settlement.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js";
 import type { StreamEvent } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { join } from "node:path";
 import { normalizeModelScores } from "../../../../../src/infra/providers/llm/models/model-scores-document.js";
@@ -54,7 +54,7 @@ test("models reads live eligibility while its request prefix stays byte-identica
   const tool = before.request.tools.get("models");
   expect(tool).toBeDefined();
   if (!tool) throw new Error("models must be available");
-  const context = dispatchedToolContext({ executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: "models", retrievalSessionId: "models" });
+  const context = dispatchedToolContext({ executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), artifactScopeId: "models", retrievalSessionId: "models" });
   const first = await tool.execute({}, context);
   expect(first.outcome).toBe("ok");
   expect(typeof first.content).toBe("string");
@@ -111,7 +111,7 @@ test("models returns tiers per supported effort with attribution and exact absen
   const tool = createModelsTool(async () => ({ ...capture, connection, eligibility }), "/scratch",
     async () => snapshot(["gpt-6-luna"]), () => ["gpt-6-luna", "gpt-unmapped"]);
   const result = await tool.execute({}, dispatchedToolContext({
-    executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: "models-scores", retrievalSessionId: "models-scores",
+    executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), artifactScopeId: "models-scores", retrievalSessionId: "models-scores",
   }));
   if (typeof result.content !== "string") throw new TypeError("models must return JSON text");
   const output = JSON.parse(result.content);
@@ -144,7 +144,7 @@ test("models preserves a complete 70-model tiered catalog through result finaliz
   const onEvent = (event: StreamEvent) => { events.push(event); };
   const dispatcher = createTurnDispatcher({
     tools: new RequestToolMap([["models", tool]]), executionAdmission: () => ({ ok: true }),
-    toolContext: { executionCwd: root, userDataRoot: `${root}/.test-account`, projectRoot: root, artifactScopeId: "models", retrievalSessionId: "models" },
+    toolContext: { executionCwd: root, userDataRoot: `${root}/.test-account`, ...projectFolders(root), artifactScopeId: "models", retrievalSessionId: "models" },
     signal: undefined, background: undefined, turnScope, afterToolCall: undefined, onEvent, artifactScopeId: "models",
     outputBound: fixedTurnOutputBound(undefined),
   });

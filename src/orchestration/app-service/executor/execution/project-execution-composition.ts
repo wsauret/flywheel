@@ -5,6 +5,7 @@ import { assembleProjectRuntime, type RuntimeComposition, type RuntimeCompositio
 import type { RuntimeOwnership } from "../../runtime/runtime-ownership.js"
 import { runningFoldCodeIdentity } from "../../../../infra/update/distribution/running-build.js"
 import { resolveProjectionFoldCacheDbFile } from "../../../../infra/platform/files/paths.js"
+import type { ProjectFolders } from "../../../../infra/platform/files/directory-authorities.js"
 import { attachProjectionFoldCache, openProjectionFoldCache, writesOnWorker } from "../../../../infra/substrate/projection/projection-fold-cache.js"
 import { usageAuthorityOnWorker } from "../../../../infra/providers/llm/usage/usage-authority-host.js"
 
@@ -16,15 +17,17 @@ export async function createProjectExecutionRuntime(
     readonly state: ProjectStateClient
     /** The account process whose state Worker serves `state`. */
     readonly accountPid: number
+    readonly addressName: string
   },
 ): Promise<RuntimeComposition> {
-  return await assembleProjectRuntime({ ...options, served: options.state.sessions, usageAuthorityHost: usageAuthorityOnWorker }, (scope, backgroundLane) =>
-    createProjectExecutionKernel(options.projectRoot, options.state, options.accountPid, scope, backgroundLane))
+  const { settleRecovery, recoverOrphanedRuns } = options.state.sessions
+  return await assembleProjectRuntime({ ...options, served: { settleRecovery, recoverOrphanedRuns, addressName: options.addressName }, usageAuthorityHost: usageAuthorityOnWorker }, (scope, backgroundLane) =>
+    createProjectExecutionKernel(options, options.state, options.accountPid, scope, backgroundLane))
 }
 
 /** Owns only the executor's reader, write queue, runner pool, and projections. */
 async function createProjectExecutionKernel(
-  projectRoot: string,
+  project: ProjectFolders,
   state: ProjectStateClient,
   accountPid: number,
   scope: RuntimeOwnership,
@@ -38,11 +41,11 @@ async function createProjectExecutionKernel(
   })
   // A process whose code cannot be named, such as a live checkout, reuses
   // only the versioned folds, whose owners state each change of format.
-  const cache = scope.own("projection-fold-cache", openProjectionFoldCache(resolveProjectionFoldCacheDbFile(projectRoot), runningFoldCodeIdentity(), {}, writesOnWorker), (owned) => owned.close())
+  const cache = scope.own("projection-fold-cache", openProjectionFoldCache(resolveProjectionFoldCacheDbFile(project.stateDir), runningFoldCodeIdentity(), {}, writesOnWorker), (owned) => owned.close())
   // Closed first, so no fold is saved while the runtime shuts down.
   scope.shutdown("projection-fold-cache", "stop-runners")
   attachProjectionFoldCache([state, execution.eventStore], cache, "executor")
-  return await assembleRuntimeChatKernel(projectRoot, scope, backgroundLane, {
+  return await assembleRuntimeChatKernel(project, scope, backgroundLane, {
     runtime,
     eventReader: execution.eventReader,
     projectionReader: state,

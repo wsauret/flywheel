@@ -11,7 +11,8 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { resolveDebugLogDirectory } from "../../../../src/infra/diagnostics/debug-log"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state"
-import { temporaryDirectories, testDirectories } from "../../../helpers/directories"
+import { temporaryDirectories, testDirectories, projectFolders } from "../../../helpers/directories"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporaryDirectory = temporaryDirectories()
 
@@ -31,7 +32,7 @@ async function runCommand(
   const error = spyOn(console, "error").mockImplementation((...parts: unknown[]) => { err.push(parts.map(String).join(" ")) })
   const log = spyOn(console, "log").mockImplementation((...parts: unknown[]) => { out.push(parts.map(String).join(" ")) })
   try {
-    await runEventSearch(args, projectRoot)
+    await runEventSearch(args, projectFolders(projectRoot))
     return { timeoutMessage: clock.mock.calls[0]?.[1], err: err.join("\n"), out: out.join("\n") }
   } finally {
     clock.mockRestore()
@@ -76,8 +77,8 @@ describe("events beside a Flywheel on another system", () => {
     using _error = spyOn(console, "error").mockImplementation((...parts: unknown[]) => { err.push(parts.map(String).join(" ")) })
 
     if (command === "search") err.push((await runCommand(["--list-types"], projectRoot)).err)
-    else if (command === "evidence") await runEventEvidence(["--session", "s"], projectRoot)
-    else await runMaintain(["--stats"], projectRoot)
+    else if (command === "evidence") await runEventEvidence(["--session", "s"], directories)
+    else await runMaintain(["--stats"], directories)
 
     expect(err).toEqual([REASON])
     expect(process.exitCode).toBe(1)
@@ -94,7 +95,7 @@ describe("events search error output", () => {
 
   test("refuses an earlier generation before any search or request-index lookup changes its sidecars", async () => {
     const { projectRoot } = testDirectories(temporaryDirectory("event-search-old-"))
-    const dbPath = resolveEventStoreDbFile(projectRoot)
+    const dbPath = resolveEventStoreDbFile(projectStateDir(projectRoot))
     mkdirSync(join(projectRoot, ".flywheel"))
     const source = join(projectRoot, "source.sqlite")
     createSqliteEventStore(source).close()
@@ -129,7 +130,7 @@ function currentProject(prefix: string): string {
 describe("events search --count", () => {
   test("--json prints one JSON object per group, or one total without a group", async () => {
     const projectRoot = currentProject("event-search-count-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     for (const [index, type] of ["a.note", "b.note", "a.note"].entries()) {
       store.append({ aggregateId: "s", type, version: index + 1, timestamp: index + 1, actor: "test", sessionId: "s", payload: {} })
     }
@@ -145,7 +146,7 @@ describe("events search --request", () => {
 
   test("without the index, a search across sessions prints one hint and the same rows", async () => {
     const projectRoot = currentProject("event-search-request-")
-    const dbPath = resolveEventStoreDbFile(projectRoot)
+    const dbPath = resolveEventStoreDbFile(projectStateDir(projectRoot))
     const store = createSqliteEventStore(dbPath)
     for (const [index, requestId] of ["r1", "r2", "r1"].entries()) {
       store.append({ aggregateId: "s", type: "a.note", version: index + 1, timestamp: index + 1, actor: "test", sessionId: "s", payload: { requestId } })
@@ -169,7 +170,7 @@ describe("events search --request", () => {
 /** A project root with debug-log records and no event store. */
 function logOnlyProject(): string {
   const projectRoot = temporaryDirectory("event-search-log-only-")
-  const logDir = resolveDebugLogDirectory(projectRoot)
+  const logDir = resolveDebugLogDirectory({ stateDir: projectStateDir(projectRoot) })
   mkdirSync(logDir, { recursive: true })
   writeFileSync(join(logDir, "2026-01-01T000000000Z-1-test.jsonl"), `${JSON.stringify({ ts: 1000, sessionId: "s", type: "log.info", payload: { message: "hello" } })}\n`)
   return projectRoot
@@ -178,32 +179,32 @@ function logOnlyProject(): string {
 describe("events search without an event store", () => {
   test("the store-only modes fail and name the missing store", async () => {
     const projectRoot = logOnlyProject()
-    const missing = `No Flywheel SQLite event store found at ${resolveEventStoreDbFile(projectRoot)}`
+    const missing = `No Flywheel SQLite event store found at ${resolveEventStoreDbFile(projectStateDir(projectRoot))}`
     for (const args of [["--session", "s", "--reconstruct", "r"], ["--gaps"]]) {
       process.exitCode = 0
       const { err, out } = await runCommand(args, projectRoot)
       expect({ err, out, exitCode: process.exitCode }).toEqual({ err: missing, out: "", exitCode: 1 })
-      expect(existsSync(resolveEventStoreDbFile(projectRoot))).toBe(false)
+      expect(existsSync(resolveEventStoreDbFile(projectStateDir(projectRoot)))).toBe(false)
     }
   })
 
   test("the log-searching modes print one notice and search the logs", async () => {
     const projectRoot = logOnlyProject()
-    const notice = `No Flywheel SQLite event store found at ${resolveEventStoreDbFile(projectRoot)}; searching only the debug-log files.`
+    const notice = `No Flywheel SQLite event store found at ${resolveEventStoreDbFile(projectStateDir(projectRoot))}; searching only the debug-log files.`
     for (const [args, firstLine] of [[["hello"], "1 match(es) in "], [["--count"], "1 match(es) in "], [["--list-types"], "1 event type(s) in "]] as const) {
       const { err, out } = await runCommand([...args], projectRoot)
       expect({ err, exitCode: process.exitCode }).toEqual({ err: notice, exitCode: 0 })
       expect(out).toStartWith(firstLine)
-      expect(existsSync(resolveEventStoreDbFile(projectRoot))).toBe(false)
+      expect(existsSync(resolveEventStoreDbFile(projectStateDir(projectRoot)))).toBe(false)
     }
   })
 
   test("--around fails because its position window needs the store", async () => {
     const projectRoot = logOnlyProject()
     const { err, out } = await runCommand(["--around", "1"], projectRoot)
-    expect(existsSync(resolveEventStoreDbFile(projectRoot))).toBe(false)
+    expect(existsSync(resolveEventStoreDbFile(projectStateDir(projectRoot)))).toBe(false)
     expect({ err, out, exitCode: process.exitCode }).toEqual({
-      err: `--around needs the Flywheel SQLite event store for its position window; none found at ${resolveEventStoreDbFile(projectRoot)}`,
+      err: `--around needs the Flywheel SQLite event store for its position window; none found at ${resolveEventStoreDbFile(projectStateDir(projectRoot))}`,
       out: "",
       exitCode: 1,
     })

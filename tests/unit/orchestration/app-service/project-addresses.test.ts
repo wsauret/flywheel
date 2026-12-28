@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test"
 
+import type { ProjectId } from "../../../../src/infra/projects/project-records.js"
 import { keepProjectAddresses, type ProjectAddresses, type ProjectAddressReading } from "../../../../src/orchestration/app-service/account/web-serving/project-addresses.js"
+import { projectAt } from "../../../helpers/directories.js"
 
-const ROOT = "/scratch/flywheel-addresses/app"
+const APP = projectAt("app-1")
 const HUB = "http://127.0.0.1:41000"
 
 const kept: ProjectAddresses[] = []
@@ -12,30 +14,35 @@ afterEach(() => { for (const addresses of kept.splice(0)) addresses.stop() })
  *  ephemeral port, and a record of every wake. */
 function harness(initial: ProjectAddressReading = { kind: "asleep" }) {
   let reading = initial
-  const listeners = new Set<(projectRoot: string) => void>()
+  let listed = true
+  let label = "app <one>"
+  const project = () => ({ id: APP, label, address: { name: "/scratch/app", port: 0 } })
+  const listeners = new Set<(id: ProjectId) => void>()
   const wakes: string[] = []
   const addresses = keepProjectAddresses({
-    listProjects: async () => [{ projectRoot: ROOT, label: "app <one>" }],
+    list: () => listed ? [project()] : [],
+    read: () => listed ? project() : undefined,
     reading: () => reading,
     watch: (listener) => {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
-    wake: (projectRoot) => { wakes.push(projectRoot) },
+    wake: (id) => { wakes.push(id) },
     hubOrigin: HUB,
-    port: () => 0,
   })
   kept.push(addresses)
   return {
     addresses,
     wakes,
-    set(next: ProjectAddressReading) {
+    rename(next: string) { label = next },
+    set(next: ProjectAddressReading, shown = true) {
       reading = next
-      for (const listener of listeners) listener(ROOT)
+      listed = shown
+      for (const listener of listeners) listener(APP)
     },
     async origin(): Promise<string> {
       for (let attempt = 0; attempt < 50; attempt += 1) {
-        const origin = addresses.origin(ROOT)
+        const origin = addresses.origin(APP)
         if (origin !== undefined) return origin
         await Bun.sleep(1)
       }
@@ -60,7 +67,15 @@ describe("a known project's address while the project is not open", () => {
     expect(response.headers.get("Retry-After")).toBe("1")
     expect(body).toContain(`<meta http-equiv="refresh" content="1">`)
     expect(body).toContain("Starting app &lt;one&gt;.")
-    expect(project.wakes).toEqual([ROOT])
+    expect(project.wakes).toEqual([APP])
+  })
+
+  test("a page loaded after the project got another name shows that name at the same address", async () => {
+    const project = harness()
+    const origin = await project.origin()
+    project.rename("renamed")
+    project.set({ kind: "asleep" })
+    expect(await (await page(origin)).text()).toContain("Starting renamed.")
   })
 
   test("a request for another host or port starts nothing and learns nothing of the project", async () => {
@@ -80,7 +95,7 @@ describe("a known project's address while the project is not open", () => {
     expect((await fetch(`${origin}/client/x/app.js`)).status).toBe(503)
     expect(project.wakes).toEqual([])
     expect((await fetch(`${origin}/socket`, { method: "POST", headers: { Origin: origin } })).status).toBe(503)
-    expect(project.wakes).toEqual([ROOT])
+    expect(project.wakes).toEqual([APP])
   })
 
   test("a project that failed to open says why and links to the list, without starting again", async () => {
@@ -97,24 +112,43 @@ describe("a known project's address while the project is not open", () => {
     const project = harness()
     const origin = await project.origin()
     project.set({ kind: "held" })
-    expect(project.addresses.origin(ROOT)).toBe(origin)
-    project.addresses.release(ROOT)
-    expect(project.addresses.origin(ROOT)).toBeUndefined()
+    expect(project.addresses.origin(APP)).toBe(origin)
+    project.addresses.release(APP)
+    expect(project.addresses.origin(APP)).toBeUndefined()
     await expect(fetch(origin)).rejects.toThrow()
     project.set({ kind: "asleep" })
     expect(await project.origin()).toStartWith("http://127.0.0.1:")
   })
 
+  test("a project that left the list lets its address go, and answers again once it is listed", async () => {
+    const project = harness()
+    const origin = await project.origin()
+    project.set({ kind: "asleep" }, false)
+    expect(project.addresses.origin(APP)).toBeUndefined()
+    await expect(fetch(origin)).rejects.toThrow()
+    project.set({ kind: "asleep" })
+    expect((await page(await project.origin())).status).toBe(503)
+  })
+
+  test("a project whose open failed because its folder is gone still says why at its address", async () => {
+    const project = harness()
+    const origin = await project.origin()
+    project.set({ kind: "held" }, false)
+    project.set({ kind: "failed", error: "The folder is gone." }, false)
+    expect(await (await page(origin)).text()).toContain("The folder is gone.")
+    expect(project.wakes).toEqual([])
+  })
+
   test("a project that is open is never given an address, and stop lets every address go", async () => {
     const open = harness({ kind: "held" })
     await Bun.sleep(5)
-    expect(open.addresses.origin(ROOT)).toBeUndefined()
+    expect(open.addresses.origin(APP)).toBeUndefined()
     const asleep = harness()
     const origin = await asleep.origin()
     asleep.addresses.stop()
     asleep.set({ kind: "asleep" })
     await Bun.sleep(5)
-    expect(asleep.addresses.origin(ROOT)).toBeUndefined()
+    expect(asleep.addresses.origin(APP)).toBeUndefined()
     await expect(fetch(origin)).rejects.toThrow()
   })
 })

@@ -15,7 +15,7 @@ import { settleTurn } from "../../../../../src/orchestration/agent-runtime/loop/
 import type { StreamEvent, ToolCall } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { RuntimeTool, ToolContext, ToolResult } from "../../../../../src/orchestration/agent-runtime/tools/types.js"
 import { createSessionFactWriter, type SessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js"
 import { asAsyncEventWriter, PersistenceWriteRefused } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js"
@@ -65,7 +65,7 @@ function makeContext(): ToolContext {
     executionCwd: root,
     artifactScopeId: "test-session",
     retrievalSessionId: "test-session",
-    userDataRoot: `${root}/.test-account`, projectRoot: root,
+    userDataRoot: `${root}/.test-account`, ...projectFolders(root),
   }
 }
 
@@ -178,7 +178,7 @@ describe("tool result finalization", () => {
       history.beginTurn()
       await runAgentLoop({
         client, tools: new RequestToolMap([[code.name, code], [nested.name, nested]]), systemPrompt: stableSystemPrompt("test"), instruction: "go",
-        userDataRoot: ctx.baseDir, projectRoot: ctx.baseDir, executionCwd: ctx.baseDir,
+        userDataRoot: ctx.baseDir, ...projectFolders(ctx.baseDir), executionCwd: ctx.baseDir,
         providerSessionKey: ctx.sessionId, promptCacheKey: ctx.sessionId, artifactScopeId: ctx.sessionId, retrievalSessionId: ctx.sessionId,
         sessionId: ctx.sessionId, conversationId: ctx.conversationId, sessionEventWriter: writer,
         persistence: {
@@ -411,7 +411,7 @@ describe("tool result finalization", () => {
         content: "Wrote large.json", outcome: "ok", details: { mutationEvidence },
       }), "write")]]),
       systemPrompt: stableSystemPrompt("test"), instruction: "write the file",
-      userDataRoot: `${context.projectRoot}/.test-account`, projectRoot: context.projectRoot, executionCwd: context.executionCwd,
+      userDataRoot: `${context.projectRoot}/.test-account`, ...projectFolders(context.projectRoot), executionCwd: context.executionCwd,
       providerSessionKey: "final-save", promptCacheKey: "final-save", artifactScopeId: "final-save", retrievalSessionId: "final-save",
       conversationId: "conversation-final-save", sessionEventWriter: writer,
       seed: { kind: "fresh" }, completeOnIdle: {},

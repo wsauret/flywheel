@@ -15,6 +15,7 @@ import type { AgentLoopTerminal } from "../../../../../src/orchestration/agent-r
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { createProcessTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/process.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 function cloneAgentMessage(message: ConversationMessage): ConversationMessage {
   return structuredClone(message);
@@ -58,7 +59,7 @@ describe("agent loop silent-system subagent batches", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "wait for background work",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "silent-system-next-turn", promptCacheKey: "silent-system-next-turn", artifactScopeId: "silent-system-next-turn",
       retrievalSessionId: "silent-system-next-turn",
       onEvent: (event) => { events.push(event); },
@@ -106,7 +107,7 @@ describe("agent loop silent-system subagent batches", () => {
     const canonical: ConversationMessage[] = [];
     const result = await runAgentLoop({
       client, tools: new RequestToolMap([[tool.name, tool]]), systemPrompt: stableSystemPrompt("test"), instruction: "start work",
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "runtime-notice-label", promptCacheKey: "runtime-notice-label", artifactScopeId: "runtime-notice-label", retrievalSessionId: "runtime-notice-label",
       onEvent: () => {},
       persistence: { history: { append: (message) => { canonical.push(cloneAgentMessage(message)); } } },
@@ -152,7 +153,7 @@ describe("agent loop silent-system subagent batches", () => {
       systemPrompt: stableSystemPrompt("You are a helpful assistant."),
       instruction: "Complete the build",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "silent-system-background-settlement", promptCacheKey: "silent-system-background-settlement", artifactScopeId: "silent-system-background-settlement",
       retrievalSessionId: "silent-system-background-settlement",
       persistence: { history: { append: () => {} } },
@@ -211,7 +212,7 @@ describe("agent loop silent-system subagent batches", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "run both builds",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "wait-requested-park", promptCacheKey: "wait-requested-park", artifactScopeId: "wait-requested-park", retrievalSessionId: "wait-requested-park",
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },

@@ -5,7 +5,7 @@ import type { DebugLogRecordInput } from "../../../../src/infra/diagnostics/debu
 import { Log } from "../../../../src/infra/diagnostics/log.js"
 import { noAccountRequests } from "../../../helpers/account-requests.js"
 import { newTestRunner } from "../../../helpers/agent-runner.js"
-import { temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { repoDefinitions } from "../../../helpers/project-definitions.js"
 import { testCapabilityModules, testRuntimeConfigCapture } from "../../../helpers/request-tool-surface.js"
 import type { AgentConversation, AgentOptions } from "../../../../src/orchestration/agent-runtime/types.js"
@@ -119,7 +119,7 @@ describe("a pre-start's request preparation", () => {
     if (plan.kind !== "admitted") throw new Error(`the test plan is ${plan.kind}`)
     return createAdmittedClient(plan, fakeModelsClient, connection, {
       notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(),
-      projectRoot: root, providers, eligibility, allowTrainingRoutes: false,
+      ...projectFolders(root), providers, eligibility, allowTrainingRoutes: false,
       availability: { forCandidates: () => availability },
       retrySleep: async () => {},
       requestAdmission: async () => ({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined, subscriptionAllowanceFor: () => ({ freshness: "fresh", allowance: "finite" }) }),

@@ -7,6 +7,7 @@ import type {
   FrontendEvent,
   FrontendMutation,
   MutationResult,
+  ProjectOpenRefusal,
   RuntimeProtocolRefusal,
   RuntimeTransportHealth,
   RuntimeQuery,
@@ -29,7 +30,7 @@ import { LaneAttachTiming, laneBurst, laneCallOf, type LaneCall, type LaneWait }
 import type { ServeStartRefusal } from "../../runtime/serve-handshake.js"
 import { attachRefusal, foundNothingListening, isClientMismatch, LaneSilence, laneEndCause, lostToCleanClose, lostWithLane, protocolRefusal, RuntimeLaneLost, RuntimeSilent } from "./connection-failures.js"
 import { createLaneSilenceDeadline } from "./lane-silence.js"
-import { openedElsewhere } from "./runtime-health.js"
+import { openedElsewhere, projectLeft, refusalStands } from "./runtime-health.js"
 import { makeWake, waitOrWake, type Wake } from "./wake.js"
 
 /** A runtime client over any `Socket` transport.
@@ -100,7 +101,9 @@ type Unsubscribe = () => void
 export interface RuntimeConnection extends AttachedRuntimeClient {
   /** Sends bounded diagnostics best-effort through the existing RPC. No retry queue is retained. */
   reportDiagnostic(diagnostic: RuntimeClientDiagnostic): void
-  /** Resolve only after the current transport and protocol layer are ready. */
+  /** Resolve only after the current transport and protocol layer are ready.
+   *  Rejects with `RuntimeLaneLost` when they fail: the socket's own error only
+   *  says that an open failed, and the lane's says why. */
   ready(): Promise<void>
   /** A call made while the connection attaches waits for the lane and goes
    *  out after its subscription; it fails with the attach's own cause when
@@ -120,7 +123,7 @@ export interface RuntimeConnection extends AttachedRuntimeClient {
    *  the refusal it named when the lane reset alone does not remedy its
    *  start. The fault shows at once with those words and stands until the
    *  runtime answers. */
-  fault(cause: string, refusal?: ServeStartRefusal | RuntimeProtocolRefusal): void
+  fault(cause: string, refusal?: ServeStartRefusal | ProjectOpenRefusal | RuntimeProtocolRefusal): void
   /** Drops the current attach and takes the next one immediately.
    *
    *  The runtime is shared with every other client on this project, so this
@@ -155,8 +158,10 @@ export interface RuntimeConnection extends AttachedRuntimeClient {
   /** The host heard the runtime report that it is still opening the project,
    *  which it repeats on every heartbeat interval. The attach is answered,
    *  so it is not silent and no fault window runs out, however long the open
-   *  takes: a store upgrade can take minutes. Does nothing once the lane is
-   *  connected. */
+   *  takes: a store upgrade can take minutes. A fault the runtime stated
+   *  stays through the first interval of the attach, because a project that
+   *  could not open usually fails again at once, and the notice would come and
+   *  go at each attempt. Does nothing once the lane is connected. */
   opening(): void
   /** Ends the connection for good. The event lane and its recovery stop at
    *  once, and no call starts after this. A call already in flight finishes on the transport it has before that
@@ -236,6 +241,7 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
   let health: RuntimeTransportHealth = { kind: "healthy" }
   let recovery: Recovery | undefined
   let lastFrameAt = 0
+  let attemptStartedAt = 0
   // Frames heard from the runtime on every lane, so a call can tell whether
   // the runtime said anything while it waited.
   let framesHeard = 0
@@ -380,16 +386,15 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
     setHealth({ kind: "healthy" })
   }
 
-  function fault(cause: string, refusal?: ServeStartRefusal | RuntimeProtocolRefusal): void {
+  function fault(cause: string, refusal?: ServeStartRefusal | ProjectOpenRefusal | RuntimeProtocolRefusal): void {
     if (closing) return
     setHealth({ kind: "faulted", since: beginRecovery(now()).brokeAt, cause, ...(refusal === undefined ? {} : { refusal }) })
   }
 
-  /** Whether the fault waits for a Flywheel on another system to end. The
-   *  attaches that this connection makes meanwhile meet the same refusal, so
-   *  the notice stays through them: a press of its act that lands during one
-   *  is then never lost. */
-  const awaitsOtherSystem = (): boolean => openedElsewhere(health) !== undefined
+  /** Whether the attaches that this connection makes meanwhile meet the same
+   *  refusal. The notice then stays through them: a press of its act that
+   *  lands during one is never lost. */
+  const meetsSameRefusal = (): boolean => refusalStands(health)
 
   /** The synthetic patch that voids every receiver's resident state. It carries
    *  no real position because it belongs to no cursor's chain: it is the
@@ -660,8 +665,9 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
   async function runSubscriptionAttempt(): Promise<boolean> {
     const controller = new AbortController()
     attemptRuntime = runtime
-    lastFrameAt = now()
-    timing.attemptStarted(now())
+    attemptStartedAt = now()
+    lastFrameAt = attemptStartedAt
+    timing.attemptStarted(attemptStartedAt)
     const consuming = consumeEvents(controller.signal)
     try {
       return await Promise.race([consuming.then(() => false), wake.promise.then(() => true)])
@@ -732,7 +738,7 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
         // The runtime said why it refused this attach; that is a fault now,
         // in its words, not something the next attempt heals in silence.
         const refusal = attachRefusal(cause)
-        if (refusal !== undefined) fault(refusal.message, refusal.refusal)
+        if (refusal !== undefined) fault(refusal.message, refusal.refusal ?? { kind: "project-open" })
         // The runtime speaks another protocol. The loop keeps attaching: a
         // runtime that updates, or a host that follows the runtime's build
         // before its next dial, ends the refusal, and the lane then opens.
@@ -777,7 +783,7 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
       // no evidence yet, the next attach is that evidence, so it goes now.
       if (!requested && !awaitingEvidence()) {
         const waitStartedAt = now()
-        await waitForBackoff(reconnectBackoffMs(attempt, random), wake.promise)
+        await waitForBackoff(projectLeft(health) ? Infinity : reconnectBackoffMs(attempt, random), wake.promise)
         timing.waitedBackoff(now() - waitStartedAt)
         if (closing || listeners.size === 0) return
         attempt = Math.min(attempt + 1, MAX_RECONNECT_ATTEMPT)
@@ -831,7 +837,11 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
       return state
     },
     async ready() {
-      await runtime.context()
+      try {
+        await runtime.context()
+      } catch (cause) {
+        throw new RuntimeLaneLost(cause)
+      }
     },
     query,
     dispatch,
@@ -856,7 +866,7 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
     },
     reconnect() {
       if (closing) return
-      if (awaitsOtherSystem()) restartRecovery()
+      if (meetsSameRefusal()) restartRecovery()
       // Waking whatever the loop is racing is the whole mechanism: mid-lane it
       // breaks the attach and forces a fresh runtime, mid-backoff it skips the
       // remaining wait. Both are what "reconnect now" means from where the user
@@ -908,7 +918,8 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
       if (closing || state === "connected") return
       lastFrameAt = now()
       silence.reportOpening()
-      if (recovery !== undefined && !awaitsOtherSystem()) restartRecovery()
+      if (health.kind === "faulted" && health.cause !== undefined && lastFrameAt - attemptStartedAt < liveness.heartbeatIntervalMs) return
+      if (recovery !== undefined && !meetsSameRefusal()) restartRecovery()
     },
     onStateChange(listener) {
       stateListeners.add(listener)

@@ -1,4 +1,4 @@
-/** Tests for tab hooks: tab rows come from this shell's open-session ids,
+/** Tests for tab hooks: tab rows come from this project's part of the terminal's tab list,
  * while busy comes from the status cache and the mark comes from the
  * project's waiting and unread sets -- the sole mark authority, never the
  * transcript. */
@@ -9,9 +9,10 @@ import { createStore } from "solid-js/store"
 import type { SessionCatalogRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createTabState } from "../../../../src/tui/hooks/create-tabs.js"
 import type { OutputView } from "../../../../src/protocol/transcript/output-protocol-types.js"
-import type { ForegroundTarget } from "../../../../src/tui/hooks/state/shell-state.js"
 import type { StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
 import type { ChatMark } from "../../../../src/tui/components/notices/chat-marks.js"
+import { createTerminalPlaces } from "../../../../src/tui/terminal/terminal-places.js"
+import { chat, onePlace, opening, placed } from "../../../helpers/terminal-places.js"
 
 type Status = Pick<StatusView, "activity" | "activeSubagentCount" | "waitingOnBackgroundWork">
 interface StatusesById { [id: string]: Status }
@@ -37,9 +38,11 @@ function makeSignals(
   statusView: (id: string) => Status | undefined = () => undefined,
   outputView: (id: string) => OutputView | undefined = () => undefined,
 ) {
-  const [foregroundId, setForegroundId] = createSignal<string | undefined>(undefined)
+  const { place } = onePlace()
+  const foregroundId = () => { const target = place.target(); return target?.kind === "session" ? target.sessionId : undefined }
+  const setForegroundId = (id: string) => { place.setTarget(chat(id)) }
   const [sessionShortTitle, setSessionShortTitle] = createSignal("")
-  return { foregroundId, setForegroundId, foregroundTarget: () => { const sessionId = foregroundId(); return sessionId ? { kind: "session" as const, sessionId } : undefined }, sessionShortTitle, setSessionShortTitle, chatMark, statusView: (id: string): StatusView | undefined => {
+  return { place, foregroundId, setForegroundId, catalogReady: () => true, sessionShortTitle, setSessionShortTitle, chatMark, statusView: (id: string): StatusView | undefined => {
     const status = statusView(id)
     return status ? { activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [], ...status } : undefined
   }, outputView, pendingDiscards: (): ReadonlySet<string> => new Set() }
@@ -47,29 +50,24 @@ function makeSignals(
 
 /** Opens each id as a session tab, in order, the way the shell opens them. */
 function openTabs(deps: { sessions: () => readonly SessionCatalogRow[]; openSessionIds: readonly string[]; signals: ReturnType<typeof makeSignals> }) {
-  const state = createTabState({ sessions: deps.sessions, signals: deps.signals })
+  const state = createTabState({ sessions: deps.sessions, signals: deps.signals, place: deps.signals.place })
   for (const id of deps.openSessionIds) state.openSessionTab(id)
   return state.tabs
 }
 
 describe("createTabState", () => {
-  it("pending tabs share tab order but never read runtime session state", () => {
+  it("pending tabs share the tab list but never read runtime session state", () => {
     createRoot((dispose) => {
-      const [foregroundTarget, setForegroundTarget] = createSignal<ForegroundTarget>()
       const reads: string[] = []
-      const signals = { ...makeSignals(undefined, (id) => { reads.push(id); return undefined }), foregroundTarget }
-      const state = createTabState({ sessions: () => [catalogRow({ id: "durable" })], signals })
+      const signals = makeSignals(undefined, (id) => { reads.push(id); return undefined })
+      const state = createTabState({ sessions: () => [catalogRow({ id: "durable" })], signals, place: signals.place })
       state.openSessionTab("durable")
       state.openPendingTab("private")
-      setForegroundTarget({ kind: "pending", key: "private" })
+      signals.place.setTarget({ kind: "pending", key: "private" })
       expect(state.tabs().map((tab) => [tab.kind, tab.id, tab.isForeground])).toEqual([
         ["session", "durable", false], ["pending", "private", true],
       ])
       expect(reads).not.toContain("private")
-      state.reorderTab("private", "durable")
-      expect(state.tabs().map((tab) => tab.id)).toEqual(["private", "durable"])
-      state.reorderTab("private", null)
-      expect(state.tabs().map((tab) => tab.id)).toEqual(["durable", "private"])
       state.removePendingTab("private")
       expect(state.hasPendingTab("private")).toBe(false)
       expect(state.tabs().map((tab) => tab.id)).toEqual(["durable"])
@@ -111,7 +109,6 @@ describe("createTabState", () => {
   it("uses local open-tab order and ignores globally active unopened sessions", () => {
     createRoot((dispose) => {
       const signals = makeSignals()
-      signals.setForegroundId("wf")
       signals.setSessionShortTitle("Foreground Flow")
       const [oldTitle, setOldTitle] = createSignal(catalogRow({ id: "old", title: "Original description", lifecycleState: "inactive" }))
       const tabs = openTabs({
@@ -124,6 +121,7 @@ describe("createTabState", () => {
         openSessionIds: ["old", "chat", "wf"],
         signals,
       })
+      signals.setForegroundId("wf")
 
       expect(tabs().map((t) => [t.id, t.title, t.isForeground])).toEqual([
         ["old", "Original", false],
@@ -140,12 +138,13 @@ describe("createTabState", () => {
     createRoot((dispose) => {
       const [pendingDiscards, setPendingDiscards] = createSignal<ReadonlySet<string>>(new Set())
       const signals = { ...makeSignals(), pendingDiscards }
-      signals.setForegroundId("pong")
       const state = createTabState({
         sessions: () => [catalogRow({ id: "left" }), catalogRow({ id: "blank", title: "New session" }), catalogRow({ id: "spare", title: "New session" }), catalogRow({ id: "pong" })],
         signals,
+        place: signals.place,
       })
       for (const id of ["left", "blank", "spare", "pong"]) state.openSessionTab(id)
+      signals.setForegroundId("pong")
       state.openPendingTab("opening")
       const ids = (tabs: readonly { readonly id: string }[]) => tabs.map((tab) => tab.id)
 
@@ -177,19 +176,47 @@ describe("createTabState", () => {
     })
   })
 
+  it("finds a deleted chat's tab without a pass over the catalog for each tab that opens", () => {
+    const rowsPerCatalog = 200
+    let idReads = 0
+    const row = (id: string): SessionCatalogRow => Object.defineProperty(catalogRow({ id }), "id", { enumerable: true, get: () => { idReads += 1; return id } })
+    const { front, behind, setRows, dispose } = createRoot((disposeRoot) => {
+      const terminal = createTerminalPlaces({ front: placed(chat("front"), "/scratch/front"), tabs: [placed(chat("chat-0"), "/scratch/behind"), placed(chat("chat-1"), "/scratch/behind")] })
+      const place = terminal.placeOf("/scratch/behind")
+      const [sessions, setSessions] = createSignal<readonly SessionCatalogRow[]>(Array.from({ length: rowsPerCatalog }, (_, index) => row(`chat-${index}`)))
+      createTabState({ sessions, signals: { ...makeSignals(), foregroundId: () => undefined }, place })
+      return { front: terminal.placeOf("/scratch/front"), behind: place, setRows: setSessions, dispose: disposeRoot }
+    })
+
+    idReads = 0
+    for (let step = 0; step < 5; step++) {
+      front.open(opening(`next-${step}`))
+      front.setTarget(chat(`new-${step}`))
+      front.close(`next-${step}`)
+      behind.open(chat(`chat-${step + 2}`))
+    }
+    expect(idReads).toBe(0)
+
+    setRows((rows) => rows.slice(1))
+    expect(behind.targets()[0]).toEqual(chat("chat-1"))
+    dispose()
+  })
+
   it("detects transient empty chat tabs from the live catalog and output cache", () => {
     createRoot((dispose) => {
       const outputView = (id: string): OutputView | undefined => ({
         blocks: id === "chat-with-output" ? [{ kind: "system", id: "block-1", message: "hello", level: "info", timestamp: 0 }] : [],
         streamingToolText: {},
       })
+      const signals = makeSignals(undefined, undefined, outputView)
       const tabState = createTabState({
         sessions: () => [
           catalogRow({ id: "empty-chat", title: "New session" }),
           catalogRow({ id: "chat-with-output", title: "New session" }),
           catalogRow({ id: "renamed-chat", title: "Renamed" }),
         ],
-        signals: makeSignals(undefined, undefined, outputView),
+        signals,
+        place: signals.place,
       })
 
       expect(tabState.isTransientSessionTab("empty-chat")).toBe(true)

@@ -8,9 +8,10 @@ import { createClient } from "../../../../../../src/orchestration/agent-runtime/
 import type { ConversationMessage } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { testProviderRegistry, testProviderSessionLifetime } from "../../../../../helpers/provider-authority.js";
 import { fakeModelsClient } from "../../../../../helpers/model-tier-fixtures.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 /** Startup-selected project root every client in this file is built with. */
-const CLIENT_OPTIONS = { notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), projectRoot: "/scratch", providers: testProviderRegistry(), authDir: mkdtempSync(join(tmpdir(), "flywheel-routing-auth-")), profileId: "default", allowTrainingRoutes: false, requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }) };
+const CLIENT_OPTIONS = { notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), ...projectFolders("/scratch"), providers: testProviderRegistry(), authDir: mkdtempSync(join(tmpdir(), "flywheel-routing-auth-")), profileId: "default", allowTrainingRoutes: false, requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }) };
 afterAll(() => rmSync(CLIENT_OPTIONS.authDir, { recursive: true, force: true }));
 
 describe("detectModelFamily", () => {

@@ -30,7 +30,7 @@ const readings = (): string[] => readdirSync(privateTemporaryRoot(tmpdir(), "fw-
 
 function prepare(root: string, allowed: readonly string[] = [], signal = never) {
   return createPrepareImage({
-    run, bundle: async () => {
+    run, userDataRoot: "/home/person/.flywheel", bundle: async () => {
       const path = join(directory("cloud-image-bundle-"), "tool-host.tgz")
       writeFileSync(path, "archive")
       return { path, digest: CLOUD_BASE.digest, sha256: "0".repeat(64), bytes: 7, runtime: Bun.version }

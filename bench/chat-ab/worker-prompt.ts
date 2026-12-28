@@ -14,6 +14,7 @@ import { joinSystemPromptParts } from "../../src/orchestration/agent-runtime/req
 import { CampaignHash } from "./campaign-store.js";
 import type { captureCampaignEventSearch } from "./campaign-subject.js";
 import { collectPromptSkillEvidence, occurrences } from "./prompt-skill-evidence.js";
+import { projectStateDir } from "../../src/infra/platform/files/project-state-directory.js";
 import { listedProviders } from "./worker-providers.js";
 
 const Target = Schema.Literals(["chat-body", "core-system", "engineering-doctrine", "project-instructions"]);
@@ -242,7 +243,7 @@ export function workerPromptCapture(
         const proof = prompt.finish(executions, {
           ...NO_CONTENT,
           resolve: (sessionId, digest) =>
-            (reader ??= openReadonlyEventReader(resolveEventStoreDbFile(projectRoot))).toolContent.resolve(sessionId, digest),
+            (reader ??= openReadonlyEventReader(resolveEventStoreDbFile(projectStateDir(projectRoot)))).toolContent.resolve(sessionId, digest),
         });
         const bytes = JSON.stringify(proof);
         await createJsonFile(join(directory, path), bytes);

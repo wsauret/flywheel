@@ -15,6 +15,7 @@ import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime
 import { createRequestToolSurface, type RequestToolSurfaceOwner } from "../../../../../src/orchestration/agent-runtime/request/request-tool-surface.js";
 import { resolveModelInteractionProfile } from "../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js";
 import type { ProviderRequestAuditWriter } from "../../../../../src/orchestration/agent-runtime/llm/provider-request-audit.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 export function withSessionNotes(existing: ReadonlyMap<string, RuntimeTool> = new Map(), checkpoint: ConversationCheckpointOwner = {
   read: async () => undefined,
@@ -227,7 +228,7 @@ export async function resetOpeningContent(input: {
   const state = createAgentLoopCompactionState({
     options: {
       client: makeFakeLLMClient([]), tools: surface, systemPrompt: stableSystemPrompt("test"), instruction: null,
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "reset-opening", promptCacheKey: "reset-opening", artifactScopeId: "reset-opening", retrievalSessionId: "reset-opening",
       persistence: { history: { append: () => {} } }, seed: { kind: "fresh" }, onEvent: () => {},
       standingBrief: async () => typeof input.brief === "string" ? { text: input.brief, images: [] } : input.brief, checkpoint,

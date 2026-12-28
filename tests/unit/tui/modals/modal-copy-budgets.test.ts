@@ -14,7 +14,6 @@ import {
   AUTH_LIST_ACTION_COPY,
   MODAL_CONTROL_COPY,
   MODAL_FRAME_WIDTHS,
-  SESSION_CONTROL_COPY,
   modalCopyLimit,
   SUBSCRIPTION_SPEND_CONSENT_COPY,
 } from "../../../../src/tui/components/modal/modal-copy.js"
@@ -49,12 +48,12 @@ const standardControls: AuthoredCopy[] = [
   ...MODAL_CONTROL_COPY.instructions.map((text) => ["instructions", text] as const),
   ...MODAL_CONTROL_COPY.help.map((text) => ["help", text] as const),
   ...MODAL_CONTROL_COPY.profile.map((text) => ["profile", text] as const),
+  ...Object.values(MODAL_CONTROL_COPY.projects).map((text) => ["projects", text] as const),
   ...Object.values(MODAL_CONTROL_COPY.settings).map((text) => ["settings", text] as const),
   ...MODAL_CONTROL_COPY.status.map((text) => ["status", text] as const),
   ...MODAL_CONTROL_COPY.theme.map((text) => ["theme", text] as const),
   ...Object.values(AUTH_CONTROL_COPY).map((text) => ["auth", text] as const),
   ...AUTH_LIST_ACTION_COPY.map((text) => ["auth", text] as const),
-  ...SESSION_CONTROL_COPY.map((text) => ["session", text] as const),
 ]
 
 const settingDescriptions: AuthoredCopy[] = [

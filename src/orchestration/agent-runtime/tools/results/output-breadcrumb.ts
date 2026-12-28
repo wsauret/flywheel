@@ -16,6 +16,7 @@
  * runner (see `session/session-artifacts.ts`).
  */
 
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { redactSecretsWork } from "../../../../infra/redact-secrets.js";
@@ -44,7 +45,7 @@ const RECOVERABLE_WRITE_CODES = new Set(["EACCES", "EDQUOT", "EIO", "EMFILE", "E
 export async function saveFullOutput(
   content: string,
   toolName: string,
-  projectRoot: string,
+  stateDir: ProjectStateDir,
   artifactScopeId: string,
 ): Promise<string | null> {
   // Single redaction + permission boundary for the disk breadcrumb. The model
@@ -52,18 +53,18 @@ export async function saveFullOutput(
   // there too), but the on-disk artifact must not hold the raw secret, and must
   // not be world-readable. The breadcrumb is a durable egress (ARCH-BOUNDARIES-010).
   const redacted = await runInTaskSlices("output-breadcrumb:redact", redactSecretsWork(content));
-  return writeRecoverably({ projectRoot, artifactScopeId, toolName, content: redacted });
+  return writeRecoverably({ stateDir, artifactScopeId, toolName, content: redacted });
 }
 
 /** Saves one image of a result that no tool call carries, such as a background script's, and returns its absolute
  *  path, or null as `saveFullOutput` does. The server of a tool names the kind of its image, so a kind that no provider
  *  accepts is not saved. */
-export function saveOutputImage(image: Extract<LlmToolOutputPart, { type: "image" }>, toolName: string, projectRoot: string, artifactScopeId: string): string | null {
+export function saveOutputImage(image: Extract<LlmToolOutputPart, { type: "image" }>, toolName: string, stateDir: ProjectStateDir, artifactScopeId: string): string | null {
   if (!ACCEPTED_IMAGE_TYPES.includes(image.mediaType)) {
     log.warn("an image of an unsupported kind was not saved", { toolName, artifactScopeId });
     return null;
   }
-  return writeRecoverably({ projectRoot, artifactScopeId, toolName, content: Buffer.from(image.data, "base64"), extension: image.mediaType.slice("image/".length) });
+  return writeRecoverably({ stateDir, artifactScopeId, toolName, content: Buffer.from(image.data, "base64"), extension: image.mediaType.slice("image/".length) });
 }
 
 function writeRecoverably(write: ArtifactBreadcrumbWrite): string | null {

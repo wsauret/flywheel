@@ -10,6 +10,7 @@ import type {
   RuntimeConfigView,
 } from "./runtime-config-protocol-types.js"
 import { PROMPT_SECTION_SWITCHES, type PromptSectionPreview } from "./prompt-sections.js"
+import { SESSION_LIST_PREVIEWS } from "./setting-catalog.js"
 import { WriteSyntaxThemeIdSchema } from "./write-syntax-theme.js"
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
@@ -29,13 +30,17 @@ const ConfigStatusSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("missing"), message: Schema.Literal("The configuration file is missing. Default values are active.") }),
   Schema.Struct({ kind: Schema.Literal("malformed"), fallback: Schema.Literal("defaults"), message: Schema.Literal("The configuration is malformed. Default values are active.") }),
   Schema.Struct({ kind: Schema.Literal("malformed"), fallback: Schema.Literal("last-valid"), message: Schema.Literal("The configuration is malformed. The last valid values remain active.") }),
+  Schema.Struct({ kind: Schema.Literal("malformed"), fallback: Schema.Literal("defaults"), message: Schema.Literal("This project's settings.toml, in its folder under ~/.flywheel/projects, is malformed. The project's settings have their default values.") }),
+  Schema.Struct({ kind: Schema.Literal("malformed"), fallback: Schema.Literal("last-valid"), message: Schema.Literal("This project's settings.toml, in its folder under ~/.flywheel/projects, is malformed. The project's last valid settings remain active.") }),
   Schema.Struct({ kind: Schema.Literal("disposed"), message: Schema.Literal("The configuration owner is disposed.") }),
 ])
 const TierConfigViewSchema = Schema.Struct({ model: Schema.optionalKey(Schema.String), effort: Schema.optionalKey(EffortSchema) })
+const SessionListPreviewSchema = Schema.Literals(SESSION_LIST_PREVIEWS)
+const ProjectDataSchema = Schema.Literals(["project-folder", "flywheel-folder"])
 const RuntimeConfigValuesSchema = Schema.Struct({
   theme: Schema.optionalKey(Schema.String), header: Schema.Array(Schema.String), headerTabs: NonNegativeInt, moduleSelection: Schema.Array(Schema.String), disabledPromptSections: Schema.Array(Schema.String), allowPersistentProcesses: Schema.Boolean, shellWriteGuard: Schema.Boolean, foregroundBashHoldSeconds: Schema.Int,
-  showThinking: Schema.Boolean, idleCompaction: Schema.Boolean, writeSyntaxTheme: WriteSyntaxThemeIdSchema, requireWorkflowConfirmation: Schema.Boolean, diffColors: Schema.Literals(["theme", "standard"]), compatibleRendering: Schema.Literals(["auto", "on", "off"]), webSearchProvider: Schema.Literals(["chatgpt", "exa"]),
-  fontTipDismissed: Schema.Boolean, tabsHintDismissed: Schema.Boolean, proactiveCompactionThreshold: Schema.Int, autoDeleteSessionDays: NonNegativeInt, showBuild: Schema.Boolean, moduleSections: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Array(Schema.Int)]))), autoInstall: Schema.Boolean, notificationsDesktop: Schema.Boolean,
+  showThinking: Schema.Boolean, idleCompaction: Schema.Boolean, writeSyntaxTheme: WriteSyntaxThemeIdSchema, requireWorkflowConfirmation: Schema.Boolean, diffColors: Schema.Literals(["theme", "standard"]), compatibleRendering: Schema.Literals(["auto", "on", "off"]), sessionListPreview: SessionListPreviewSchema, sessionListSide: Schema.Literals(["right", "left"]), reduceMotion: Schema.Boolean, webSearchProvider: Schema.Literals(["chatgpt", "exa"]),
+  fontTipDismissed: Schema.Boolean, tabsHintDismissed: Schema.Boolean, proactiveCompactionThreshold: Schema.Int, autoDeleteSessionDays: NonNegativeInt, projectData: ProjectDataSchema, showBuild: Schema.Boolean, moduleSections: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Array(Schema.Int)]))), autoInstall: Schema.Boolean, notificationsDesktop: Schema.Boolean,
   acknowledgedReleaseVersion: Schema.optionalKey(ReleaseVersionSchema),
   profiles: Schema.Record(Schema.String, Schema.Struct({
     gitAiAttribution: Schema.Boolean, allowTrainingRoutes: Schema.Boolean, roles: Schema.Record(Schema.String, TierConfigViewSchema),
@@ -46,9 +51,9 @@ const RuntimeConfigValuesSchema = Schema.Struct({
 })
 const RuntimeConfigSettingIdSchema = Schema.Literals([
   "theme", "header", "moduleSelection", "disabledPromptSections", "allowPersistentProcesses", "shellWriteGuard", "foregroundBashHoldSeconds", "showThinking", "idleCompaction", "writeSyntaxTheme",
-  "requireWorkflowConfirmation", "diffColors", "compatibleRendering", "webSearchProvider",
+  "requireWorkflowConfirmation", "diffColors", "compatibleRendering", "sessionListPreview", "sessionListSide", "reduceMotion", "webSearchProvider",
   "fontTipDismissed", "tabsHintDismissed", "acknowledgedReleaseVersion", "proactiveCompactionThreshold", "allowTrainingRoutes",
-  "autoInstall", "notificationsDesktop", "showBuild", "autoDeleteSessionDays",
+  "autoInstall", "notificationsDesktop", "showBuild", "autoDeleteSessionDays", "projectData",
 ])
 const RuntimeConfigDiagnosticSchema = Schema.Struct({
   kind: Schema.Literal("setting"),
@@ -68,9 +73,10 @@ const workspaceSettingMutationSchema = Schema.Union([
   configSettingMutationSchema("theme", Schema.String), configSettingMutationSchema("moduleSelection", Schema.Array(Schema.String)), configSettingMutationSchema("disabledPromptSections", Schema.Array(Schema.String)), configSettingMutationSchema("allowPersistentProcesses", Schema.Boolean), configSettingMutationSchema("shellWriteGuard", Schema.Boolean),
   configSettingMutationSchema("foregroundBashHoldSeconds", Schema.Number), configSettingMutationSchema("showThinking", Schema.Boolean), configSettingMutationSchema("showBuild", Schema.Boolean), configSettingMutationSchema("idleCompaction", Schema.Boolean), configSettingMutationSchema("writeSyntaxTheme", WriteSyntaxThemeIdSchema),
   configSettingMutationSchema("requireWorkflowConfirmation", Schema.Boolean), configSettingMutationSchema("diffColors", Schema.Literals(["theme", "standard"])), configSettingMutationSchema("compatibleRendering", Schema.Literals(["auto", "on", "off"])),
+  configSettingMutationSchema("sessionListPreview", SessionListPreviewSchema), configSettingMutationSchema("sessionListSide", Schema.Literals(["right", "left"])), configSettingMutationSchema("reduceMotion", Schema.Boolean),
   configSettingMutationSchema("webSearchProvider", Schema.Literals(["chatgpt", "exa"])), configSettingMutationSchema("fontTipDismissed", Schema.Boolean), configSettingMutationSchema("tabsHintDismissed", Schema.Boolean),
   configSettingMutationSchema("acknowledgedReleaseVersion", ReleaseVersionSchema),
-  configSettingMutationSchema("proactiveCompactionThreshold", Schema.Number), moduleSettingMutationSchema, configSettingMutationSchema("autoInstall", Schema.Boolean), configSettingMutationSchema("notificationsDesktop", Schema.Boolean),
+  configSettingMutationSchema("proactiveCompactionThreshold", Schema.Number), configSettingMutationSchema("projectData", ProjectDataSchema), moduleSettingMutationSchema, configSettingMutationSchema("autoInstall", Schema.Boolean), configSettingMutationSchema("notificationsDesktop", Schema.Boolean),
 ])
 const profileSettingMutationSchema = Schema.Union([
   moduleSettingMutationSchema,

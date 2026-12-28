@@ -1,6 +1,7 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { projectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import type { ToolContext } from "../../../agent-runtime/tools/types.js"
 import type { WireCall } from "../messages/values.js"
 import { createHostCalls } from "./host-calls.js"
@@ -33,7 +34,7 @@ export async function warmUp({ workTree, spawnOwned, shellReady }: { readonly wo
       const { result } = await calls.execute(`${index}`, {
         call: `${index}`, tool, input,
         context: {
-          sessionId: SESSION, loopId: SESSION, executionCwd: workTree, projectRoot: workTree, userDataRoot: folder, scratchDir: join(folder, "scratch"), toolUseId: `${index}`,
+          sessionId: SESSION, loopId: SESSION, executionCwd: workTree, projectRoot: workTree, stateDir: projectStateDir(workTree), userDataRoot: folder, scratchDir: join(folder, "scratch"), toolUseId: `${index}`,
           capabilities: [], presentedNames: { edit: "edit", read: "read" }, unattended: true, citesCommands: false,
         },
         options: { readOnly: false, writeGuard: true, wholeFileReads: false, holdMs: 60_000, ranksLines: false },

@@ -22,10 +22,11 @@ import { COMMAND_HANDOVER_IN_FLIGHT_KIND, commandHandoversOfAsync, retireCommand
 import { CREATED_WORKTREES_IN_FLIGHT_KIND } from "../../../../../src/orchestration/agent-runtime/background-execution/worktree-handover"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications"
 import type { PrivateCopy } from "../../../../../src/orchestration/agent-runtime/tools/bash/execution/shell-runtime-types"
-import { temporaryDirectories } from "../../../../helpers/directories"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories"
 import { fakeContainer, handedOverRow, handoverAuthority, USER_DATA_ROOT, type AdoptionAnswer } from "../_command-handover-fixtures"
 import { makeMockOps } from "../tools/bash/_bash-fixtures"
 import type { OwnedCommandRunner } from "../../../../../src/infra/owned-command"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 /** The production launch shape: the dispatch owns its external Promise, so the
  *  owner's close awaits that Promise and not merely the fiber that started it. */
@@ -231,7 +232,7 @@ const OWNER = { sessionId: SESSION, conversationId: CONVERSATION }
  *  Its executor is stopping for a replacement unless the input says otherwise. */
 function handoverOwner(input: { readonly handsOver?: boolean; readonly adopt?: (command: HandedOverCommand) => AdoptionAnswer | Promise<AdoptionAnswer> } = {}) {
   const dir = temporary("owner-command-handover-")
-  const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
   const events: string[] = []
   const base = asAsyncEventWriter(store)
   const writer: AsyncEventWriter = {
@@ -273,8 +274,7 @@ async function launch(fixture: ReturnType<typeof handoverOwner>, owned: OwnedPro
     command: personShellId ? `echo Bearer ${"a".repeat(30)}` : "bun run dev",
     ...(personShellId ? { personShell: { description: "echo [redacted secret]", record: async () => {}, failed: () => {} } } : {}),
     context: {
-      executionCwd: fixture.dir,
-      userDataRoot: `${fixture.dir}/.test-account`, projectRoot: fixture.dir,
+      executionCwd: fixture.dir, userDataRoot: `${fixture.dir}/.test-account`, ...projectFolders(fixture.dir),
       scratchDir: fixture.dir,
       toolUseId: personShellId ?? "toolu_1",
       artifactScopeId: SESSION, retrievalSessionId: SESSION, sessionId: SESSION,

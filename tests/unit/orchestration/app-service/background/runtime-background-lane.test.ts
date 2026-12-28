@@ -19,8 +19,9 @@ import { createSessionDetailReader } from "../../../../../src/orchestration/app-
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
 import { readSessionMetadata } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import { acquireSessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../helpers/state-requests.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const directory = temporaryDirectories()
 
@@ -66,10 +67,10 @@ describe("runtime background Worker lane", () => {
 
   test("a budget batch reads the summary index and no session history, whatever the batch size", async () => {
     const root = directory("runtime-background-budget-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     const counter = countStateRequests(asAsyncEventReadSurface(store))
-    const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(root), counter.reader, { shared: false })
-    const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+    const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectStateDir(root)), counter.reader, { shared: false })
+    const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
     const sessionIds: string[] = []
     for (let session = 0; session < 100; session++) {
       const sessionId = await manager.createChat({ name: `chat ${session}`, initialState: "inactive" })
@@ -146,7 +147,7 @@ describe("runtime background Worker lane", () => {
   test("recall accepts bounded expansion and rejects unknown fields and invalid bounds", () => {
     const rpc = RuntimeBackgroundRpc.requests.get("RuntimeBackgroundRecall")!
     const payload = {
-      projectRoot: "/project",
+      ...projectFolders("/project"),
       conversationId: "conversation",
       contract: { scope: "all" as const, query: "needle", expand: [0, "entry"], offset: 4, limit: 8000, page: 2 },
     }
@@ -234,7 +235,7 @@ describe("runtime background Worker lane", () => {
 
   test("chat search RPC strictly roundtrips its public request and result", () => {
     const rpc = RuntimeBackgroundRpc.requests.get("RuntimeBackgroundChatSearch")!
-    const payload = { projectRoot: "/project", request: { query: "needle", exclude: ["t"] } }
+    const payload = { ...projectFolders("/project"), request: { query: "needle", exclude: ["t"] } }
     const result = { chats: [{ sessionId: "s", lastActivityAt: 5, entryId: "entry", snippet: "[needle]", excerpt: { source: "checkpoint" as const, text: "PR open" } }] }
 
     expect(Schema.decodeUnknownSync(rpc.payloadSchema, served(rpc))(payload)).toEqual(payload)
@@ -244,7 +245,7 @@ describe("runtime background Worker lane", () => {
 
   test("transcript search RPC strictly roundtrips its public request and result", () => {
     const rpc = RuntimeBackgroundRpc.requests.get("RuntimeBackgroundTranscriptSearch")!
-    const payload = { projectRoot: "/project", request: { query: "needle", page: 2, sessionId: "s" } }
+    const payload = { ...projectFolders("/project"), request: { query: "needle", page: 2, sessionId: "s" } }
     const result = {
       hits: [{ sessionId: "s", sessionTitle: "Chat", entryId: "entry", role: "assistant" as const, snippet: "[needle]" }],
       total: 21,
@@ -257,7 +258,7 @@ describe("runtime background Worker lane", () => {
   })
 
   test("summary RPCs strictly roundtrip requested rows, scoped errors, and loading state", () => {
-    const requested = { projectRoot: "/project", sessionIds: ["session-a"] }
+    const requested = { ...projectFolders("/project"), sessionIds: ["session-a"] }
     const result = {
       rows: [],
       errors: [{ sessionId: "session-a", scope: "budget" as const, reason: "damaged usage" }],

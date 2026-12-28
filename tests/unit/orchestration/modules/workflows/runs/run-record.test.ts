@@ -9,13 +9,14 @@ import { countStateRequests } from "../../../../../helpers/state-requests.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 import { entriesVisited } from "../../../../../helpers/entries-visited.js"
 import { commitWorkflowEvent, publishWorkerAttempt } from "../../../workflow-host/_workflow-host-fixtures.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
 describe("workflow run reader", () => {
   it("validates a workflow's control once and advances it by each later fact, never rereading its history", async () => {
     const dir = temporary("flywheel-workflow-run-reader-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
     try {
       const base = asAsyncEventReadSurface(store)
       const { manager, workflow } = await publishWorkerAttempt({ projectRoot: dir, reader: base, writer: asAsyncEventWriter(store), workflowId: "wf", attemptId: "a", conversationId: "conv-a" })
@@ -61,7 +62,7 @@ describe("workflow run reader", () => {
 
   it("narrows a run's cut to the agents that have not started, and a later Interrupt covers the whole run again", async () => {
     const dir = temporary("flywheel-workflow-run-cut-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
     try {
       const base = asAsyncEventReadSurface(store)
       await publishWorkerAttempt({ projectRoot: dir, reader: base, writer: asAsyncEventWriter(store), workflowId: "wf", attemptId: "a", conversationId: "conv-a" })
@@ -84,7 +85,7 @@ describe("workflow run reader", () => {
 
   it("keeps a registration that does not read inside its own workflow, until its deletion", async () => {
     const dir = temporary("flywheel-workflow-run-unreadable-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
     try {
       const base = asAsyncEventReadSurface(store)
       await publishWorkerAttempt({ projectRoot: dir, reader: base, writer: asAsyncEventWriter(store), workflowId: "wf", attemptId: "a", conversationId: "conv-a" })
@@ -105,7 +106,7 @@ describe("workflow run reader", () => {
 
   it("serves a workflow's parent without a durable read until a placement fact commits, and sees an adoption after skipped batches", async () => {
     const dir = temporary("flywheel-workflow-placements-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
     try {
       const base = asAsyncEventReadSurface(store)
       const { manager, workflow } = await publishWorkerAttempt({ projectRoot: dir, reader: base, writer: asAsyncEventWriter(store), workflowId: "wf", attemptId: "a", conversationId: "conv-a" })
@@ -138,7 +139,7 @@ describe("workflow run reader", () => {
     // workflow of the project.
     const visitsPerChange = async (workflows: number) => {
       const dir = temporary("flywheel-workflow-placement-cost-")
-      const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+      const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
       try {
         const base = asAsyncEventReadSurface(store)
         await publishWorkerAttempt({ projectRoot: dir, reader: base, writer: asAsyncEventWriter(store), workflowId: "wf-0", attemptId: "a", conversationId: "conv-0" })
@@ -161,10 +162,10 @@ describe("workflow run reader", () => {
 
   it("sees an adoption that another process committed once it observes a later batch", async () => {
     const dir = temporary("flywheel-workflow-foreign-placement-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
     // A headless run shares the project's store through its own connection,
     // whose commits this connection never announces.
-    const other = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const other = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
     try {
       const base = asAsyncEventReadSurface(store)
       await publishWorkerAttempt({ projectRoot: dir, reader: base, writer: asAsyncEventWriter(store), workflowId: "wf", attemptId: "a", conversationId: "conv-a" })

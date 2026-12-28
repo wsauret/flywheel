@@ -9,7 +9,7 @@ export const MODAL_FRAME_WIDTHS = {
   instructions: 140,
   model: 66,
   profile: 44,
-  session: 140,
+  projects: 140,
   settings: 80,
   status: 88,
   theme: 44,
@@ -59,6 +59,11 @@ export const MODAL_CONTROL_COPY = {
   instructions: [`space on/off · ↑↓ select · pageup/pagedown text · ${MODAL_BACK_HINT} · esc close`],
   help: ["↑↓ scroll · pageup/pagedown page · esc close"],
   profile: ["enter select · ↑↓ navigate", `${MODAL_BACK_HINT} · esc close`],
+  projects: {
+    question: "←→ choose · enter select · esc back",
+    folder: "enter continue · esc back",
+    none: "Type to search · esc close",
+  },
   settings: {
     topics: "enter open · ↑↓ navigate · esc close",
     select: "enter select · ↑↓ navigate · esc close",

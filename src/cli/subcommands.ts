@@ -88,21 +88,21 @@ const EVENT_VERBS: KernelVerbs = {
     answersHelp: true,
     run: async (args, directories) => {
       const { runEventEvidence } = await importComposing(() => import("./events/event-evidence.js"))
-      await runEventEvidence(args, directories.projectRoot)
+      await runEventEvidence(args, directories)
     },
   },
   search: {
     answersHelp: true,
     run: async (args, directories) => {
       const { runEventSearch } = await import("./events/event-search.js")
-      await runEventSearch(args, directories.projectRoot)
+      await runEventSearch(args, directories)
     },
   },
   maintain: {
     answersHelp: true,
     run: async (args, directories) => {
       const { runMaintain } = await import("./events/event-maintain.js")
-      await runMaintain(args, directories.projectRoot)
+      await runMaintain(args, directories)
     },
   },
 }
@@ -121,6 +121,8 @@ const HEADLESS_VERBS: KernelVerbs = {
 /** A kernel noun: the verbs the root help and the generated CLI reference
  *  list, in that order, and the dispatcher that runs it. */
 interface KernelNoun {
+  /** Every verb reads the data folder of the project itself (`CliVerb.readsProjectData`). */
+  readonly readsProjectData?: true
   readonly verbs: readonly CliVerbSummary[]
   readonly dispatch: SubcommandDispatch
 }
@@ -217,7 +219,7 @@ export const SUBCOMMANDS: KernelNouns = {
       const { Log } = await import("../infra/diagnostics/log.js")
       // Diagnostics go to the project's debug log the way every attach does;
       // the terminal shows the link and nothing else.
-      await Log.init({ dir: directories.projectRoot })
+      await Log.init({ stateDir: directories.stateDir })
       const { createAccountRuntimeAttach } = await import("./account-service/runtime-attach.js")
       const { openExternalUrl } = await import("../infra/substrate/output/notify/open-external-url.js")
       const { runWeb } = await import("./commands/web.js")
@@ -234,7 +236,7 @@ export const SUBCOMMANDS: KernelNouns = {
       if (await printedHelp(args, async () => (await import("./commands/kill.js")).KILL_USAGE)) return
       const { Log } = await import("../infra/diagnostics/log.js")
       // The account log, where the services this command ends write theirs.
-      await Log.init({ dir: directories.accountHome })
+      await Log.init({ userDataRoot: directories.userDataRoot })
       const { runKill } = await import("./commands/kill.js")
       process.exitCode = await runKill(args, directories)
     },
@@ -294,6 +296,7 @@ available sessions, reports the errors on stderr and exits with status 1.`, {
     }),
   },
   events: {
+    readsProjectData: true,
     verbs: [
       { syntax: "search [pattern]", description: "Search this workspace's typed session facts." },
       { syntax: "evidence --session <id>", description: "Read durable execution evidence as JSON." },
@@ -375,6 +378,15 @@ export async function subcommandDispatch(name: string, modules?: readonly FirstP
   const { installedCliNouns } = await importComposing(() => import("../orchestration/module-contract/module-catalog.js"))
   const noun = installedCliNouns(modules).get(name)
   return noun && moduleNounDispatch(name, noun, modules)
+}
+
+/** Whether `flywheel <name> <verb>` reads the data folder of a project without
+ *  the account service, so that a person can name that folder (PI-AGENT-210). */
+export async function readsProjectData(name: string, verb: string | undefined): Promise<boolean> {
+  if (Object.hasOwn(SUBCOMMANDS, name)) return SUBCOMMANDS[name]?.readsProjectData === true
+  const { installedCliNouns } = await importComposing(() => import("../orchestration/module-contract/module-catalog.js"))
+  const verbs = installedCliNouns().get(name)?.verbs
+  return verbs !== undefined && verb !== undefined && Object.hasOwn(verbs, verb) && verbs[verb]?.readsProjectData === true
 }
 
 export async function isSubcommand(name: string, modules?: readonly FirstPartyModule[]): Promise<boolean> {

@@ -102,6 +102,7 @@ export function createSkillManageTool(deps: SkillManageToolDeps): RuntimeTool {
         // The project skill store belongs to the project, never to the
         // directory this call happens to execute in.
         projectRoot: context.projectRoot,
+        stateDir: context.stateDir,
         userDataRoot: deps.userDataRoot,
         registry: deps.registry,
       };

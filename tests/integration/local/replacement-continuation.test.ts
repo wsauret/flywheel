@@ -5,7 +5,7 @@ import * as path from "node:path"
 import { readRuntimeIdentity } from "../../../src/cli/account-service/runtime-identity-record.js"
 import { SERVE_EXIT } from "../../../src/cli/account-service/serve-contract.js"
 import { openContainedDirectory } from "../../../src/infra/platform/files/descriptor-directory.js"
-import { FLYWHEEL_DIR_NAME } from "../../../src/infra/platform/files/directory-authorities.js"
+import { FLYWHEEL_DIR_NAME, projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 import { registerSharedHolderIn, releaseSharedHolderIn, sharedHoldersIn } from "../../../src/infra/process/locks/lock-steps.js"
 import { accountServeRecordPath, LOG_DIR } from "../../../src/infra/platform/files/paths.js"
 import type { RuntimeClient } from "../../../src/protocol/runtime/app-service-types.js"
@@ -15,6 +15,7 @@ import { loadSubagentRunsFromEvents, SUBAGENT_RUN_FACT_TYPES } from "../../../sr
 import { CAPACITY_WAIT_IN_FLIGHT_KIND } from "../../../src/orchestration/session/control/capacity-wait-cell.js"
 import { TASKS, toolResult } from "./_replacement-provider.js"
 import { answerChoice, childOf, createReplacementHarness, LANE, launchWorkflow, openChat, parentCard, sessionRow, sessionStatus, startHeldChat, systemRows, until, workflowMember, workflowParent, workflowState } from "./_replacement-harness.js"
+import { projectFolders } from "../../helpers/directories.js"
 
 const harness = createReplacementHarness("replacement-continuation")
 const { tmp: TMP, accountHome, userDataRoot, provider, makeProject, setInstalledBuild, requestCutover, serviceListening, stopAccountService, killAccountServiceUncleanly, startSuccessor, replace, owedWork, leftOpen, handoverSessions, entriesCarrying, conversationEntryIds, lockStore, useChatModel, toolUseIdFor } = harness
@@ -50,7 +51,7 @@ interface InfoRecord {
  *  the account service writes under the account home and each executor
  *  under its project, oldest first. */
 function infoRecords(root: string, message: string): readonly InfoRecord[] {
-  const directory = path.join(root, LOG_DIR)
+  const directory = path.join(projectStateDir(root), LOG_DIR)
   if (!fs.existsSync(directory)) return []
   return fs.readdirSync(directory).filter((name) => name.endsWith(".jsonl")).flatMap((name) =>
     fs.readFileSync(path.join(directory, name), "utf8").split("\n").flatMap((line): InfoRecord[] => {
@@ -101,7 +102,7 @@ describe("planned interruption and automatic continuation", () => {
   test("a replacement waits for no shell command, interrupts everything else, hands the running command over, and the successor resumes exactly that work with no client attached", async () => {
     const projectA = makeProject("project-a")
     const projectB = makeProject("project-b")
-    prepareWorkspaceState({ accountHome, userDataRoot, projectRoot: projectA }).generation.release()
+    prepareWorkspaceState({ accountHome, userDataRoot, ...projectFolders(projectA) }).generation.release()
     // Debug's investigation declares no subagents; this scenario needs a
     // delegated child that stays active across the replacement.
     const workflows = path.join(projectA, ".flywheel", "workflows")
@@ -119,8 +120,8 @@ describe("planned interruption and automatic continuation", () => {
       "",
     ].join("\n"))
     const base = { accountHome, userDataRoot }
-    const firstA = await attachAccountProject({ ...base, executionCwd: projectA, projectRoot: projectA })
-    const firstB = await attachAccountProject({ ...base, executionCwd: projectB, projectRoot: projectB })
+    const firstA = await attachAccountProject({ ...base, executionCwd: projectA, ...projectFolders(projectA) })
+    const firstB = await attachAccountProject({ ...base, executionCwd: projectB, ...projectFolders(projectB) })
     const a = firstA.client
     const b = firstB.client
     let sessions: ReplacementSessions
@@ -232,8 +233,8 @@ describe("planned interruption and automatic continuation", () => {
     expect(entriesCarrying(projectB, sessions.shell, "fixture-command-finished")).toBe(1)
     expect(provider.commandLaunchCount("shell-1")).toBe(1)
 
-    const secondA = await attachAccountProject({ ...base, executionCwd: projectA, projectRoot: projectA })
-    const secondB = await attachAccountProject({ ...base, executionCwd: projectB, projectRoot: projectB })
+    const secondA = await attachAccountProject({ ...base, executionCwd: projectA, ...projectFolders(projectA) })
+    const secondB = await attachAccountProject({ ...base, executionCwd: projectB, ...projectFolders(projectB) })
     try {
       // The question is still open, unanswered, and the person's answer
       // continues the turn with no Resume.
@@ -281,8 +282,8 @@ describe("planned interruption and automatic continuation", () => {
     const projectC = makeProject("project-c")
     const projectD = makeProject("project-d")
     const base = { accountHome, userDataRoot }
-    const firstC = await attachAccountProject({ ...base, executionCwd: projectC, projectRoot: projectC })
-    const firstD = await attachAccountProject({ ...base, executionCwd: projectD, projectRoot: projectD })
+    const firstC = await attachAccountProject({ ...base, executionCwd: projectC, ...projectFolders(projectC) })
+    const firstD = await attachAccountProject({ ...base, executionCwd: projectD, ...projectFolders(projectD) })
     let firstChat: string
     let secondChat: string
     try {
@@ -333,7 +334,7 @@ describe("planned interruption and automatic continuation", () => {
   test("an ordinary graceful stop ends the foreground command and only the next start continues both turns once without a client", async () => {
     const project = makeProject("project-e")
     const base = { accountHome, userDataRoot }
-    const first = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
+    const first = await attachAccountProject({ ...base, executionCwd: project, ...projectFolders(project) })
     let chat: string
     let shell: string
     try {
@@ -358,7 +359,7 @@ describe("planned interruption and automatic continuation", () => {
     for (const key of ["stop", "stopShell"] as const) {
       await until(`${key} continued without a client`, async () => provider.trace(key).requests, (count) => count === 2)
     }
-    const second = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
+    const second = await attachAccountProject({ ...base, executionCwd: project, ...projectFolders(project) })
     try {
       for (const [session, key] of [[chat, "stop"], [shell, "stopShell"]] as const) {
         await until(`${key} finished`, () => sessionStatus(second.client, session), (status) => status?.activity === "idle")
@@ -391,7 +392,7 @@ describe("planned interruption and automatic continuation", () => {
     const stops = async (count: number) => (await until(`${count} executor stops recorded`, async () => infoRecords(project, "dispose all done"), (records) => records.length === count))
       .map(({ fields }) => ({ clientsHold: "clientsHold" in fields ? fields.clientsHold : undefined, removedEmptyChats: "removedEmptyChats" in fields ? fields.removedEmptyChats : undefined }))
     try {
-      const first = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
+      const first = await attachAccountProject({ ...base, executionCwd: project, ...projectFolders(project) })
       let held: string
       try {
         held = await openEmptyChat(first.client)
@@ -403,7 +404,7 @@ describe("planned interruption and automatic continuation", () => {
       }
       expect(await stops(1)).toEqual([{ clientsHold: true, removedEmptyChats: [] }])
 
-      const second = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
+      const second = await attachAccountProject({ ...base, executionCwd: project, ...projectFolders(project) })
       let unheld: string
       try {
         expect((await sessionRow(second.client, held)).lifecycleState).toBe("inactive")
@@ -420,7 +421,7 @@ describe("planned interruption and automatic continuation", () => {
       // tab has gone.
       expect(await stops(2)).toEqual([{ clientsHold: true, removedEmptyChats: [] }, { clientsHold: false, removedEmptyChats: [held] }])
 
-      const third = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
+      const third = await attachAccountProject({ ...base, executionCwd: project, ...projectFolders(project) })
       try {
         const listed = (await third.client.query({ type: "snapshot" })).rows.map((row) => row.id)
         expect(listed).not.toContain(held)
@@ -444,7 +445,7 @@ describe("planned interruption and automatic continuation", () => {
   ] as const)("the %s command crosses the replacement", async (key, commandId) => {
     const project = makeProject(`project-f-${key}`)
     const base = { accountHome, userDataRoot }
-    const first = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
+    const first = await attachAccountProject({ ...base, executionCwd: project, ...projectFolders(project) })
     const client = first.client
     let owner: string
     let heldWorkflow: string | undefined
@@ -501,7 +502,7 @@ describe("planned interruption and automatic continuation", () => {
     expect(provider.trace(key).crashRecorded, provider.trace(key).lastUserText).toBe(0)
     // The replacement is invisible: the transcript a client reads names no
     // interruption and no Resume.
-    const viewer = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
+    const viewer = await attachAccountProject({ ...base, executionCwd: project, ...projectFolders(project) })
     try {
       expect((await systemRows(viewer.client, owner)).filter((row) => row.startsWith("Interrupted") || row === "Resumed")).toEqual([])
       // This step holds its final request open. Do not leave it to the
@@ -520,7 +521,7 @@ describe("planned interruption and automatic continuation", () => {
   ] as const)("the running command of a workflow step that waits for model capacity has a host in the successor: it keeps its project open, its status shows Stop, %s ends it, and the resumed step reads its end", async (ending, key, commandId, reason) => {
     const project = makeProject(`project-${commandId}`)
     const base = { accountHome, userDataRoot }
-    const first = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
+    const first = await attachAccountProject({ ...base, executionCwd: project, ...projectFolders(project) })
     let workflow: string
     let member: string
     let shellPid: number
@@ -555,7 +556,7 @@ describe("planned interruption and automatic continuation", () => {
       // The parent chat still waits on the workflow, so it can hold the project too.
       expect(deferred?.fields).toMatchObject({ blockers: expect.arrayContaining(["shell"]) })
       expect(alive(shellPid)).toBe(true)
-      viewer = await attachAccountProject({ ...base, executionCwd: project, projectRoot: project })
+      viewer = await attachAccountProject({ ...base, executionCwd: project, ...projectFolders(project) })
       const { client } = viewer
       // The workflow's status shows the command with its Stop, though
       // nothing resumed the step, and the keeper adopts it, whose row stands
@@ -597,7 +598,7 @@ describe("planned interruption and automatic continuation", () => {
     const predecessor = registerSharedHolderIn(flywheel, SERVING_GATE)
     let attached: Awaited<ReturnType<typeof attachAccountProject>> | undefined
     try {
-      const attaching = attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+      const attaching = attachAccountProject({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
         .then(async (value) => { attached = value; await value.client.query({ type: "updateSnapshot" }); return value })
       await Bun.sleep(1_500)
       expect(sharedHoldersIn(flywheel, SERVING_GATE).pids).toEqual([process.pid])

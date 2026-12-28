@@ -309,14 +309,20 @@ export interface SharedHolders {
   readonly otherNamespacePids?: readonly number[];
 }
 
-/** The processes that may still hold `gateName` shared, for a caller that
- *  names who holds it. Same sweep as the count. A holder whose record cannot
- *  be read names no pid, and it still holds the gate. */
-export function sharedHoldersIn(directory: LockDirectory, gateName: string): SharedHolders {
-  return sweepSharedHolders(directory, gateName);
+/** Whether this process holds `gateName`, alone or shared, in any of its
+ *  threads. The lock is read before the shared holders, because a holder that
+ *  trades one for the other registers the share first. A process on another
+ *  system or in another pid namespace can have this one's pid, and is not it. */
+export function ownsGateIn(directory: LockDirectory, gateName: string): boolean {
+  const entry = readEntry(directory, gateName);
+  if (entry.kind === "record" && entry.record.pid === process.pid) {
+    const { kind } = entry.record.state();
+    if (kind === "alive" || kind === "unknown") return true;
+  }
+  return sharedHoldersIn(directory, gateName).pids.includes(process.pid);
 }
 
-/** The holders of one gate on other systems. */
+/** The holders of some gates on other systems. */
 export interface HoldersOnOtherSystems {
   readonly count: number;
   /** Whether this kernel proves that one of them runs, so nobody needs to say
@@ -327,14 +333,18 @@ export interface HoldersOnOtherSystems {
   readonly since: number;
 }
 
-/** The records of other systems that hold `gateName`, shared or as the lock
- *  itself, or undefined when there are none. Their systems remove them when
+/** The records of other systems that hold a gate of `gateNames`, shared or as
+ *  the lock itself, or undefined when there are none. Their systems remove them when
  *  the holders close; a holder that was killed leaves its record. Where this
  *  kernel answers for it, a sweep then removes the record, and elsewhere only
- *  `removeHoldersOnOtherSystemsIn` does. A read only. */
-export function holdersOnOtherSystemsIn(directory: LockDirectory, gateName: string): HoldersOnOtherSystems | undefined {
-  const prefix = sharedName(gateName, "");
-  const holders = directory.entryNames().flatMap((name) => (name === gateName || name.startsWith(prefix) ? holderElsewhere(readEntry(directory, name)) ?? [] : []));
+ *  `removeHoldersOnOtherSystemsIn` does. A read only. The locks are read
+ *  before the shared holders, because a holder that trades one for the other
+ *  registers the share first. */
+export function holdersOnOtherSystemsIn(directory: LockDirectory, ...gateNames: readonly string[]): HoldersOnOtherSystems | undefined {
+  const recorded = (names: readonly string[]) => names.flatMap((name) => holderElsewhere(readEntry(directory, name)) ?? []);
+  const locks = recorded(gateNames);
+  const prefixes = gateNames.map((name) => sharedName(name, ""));
+  const holders = [...locks, ...recorded(directory.entryNames().filter((name) => prefixes.some((prefix) => name.startsWith(prefix))))];
   if (holders.length === 0) return undefined;
   const proven = holders.filter((holder) => holder.running);
   const running = proven.length > 0;
@@ -373,6 +383,13 @@ function holderElsewhere(entry: Entry): { readonly running: boolean; readonly wr
 /** Read every shared holder of `gateName` and remove each one proven gone. A
  *  holder on another system that nothing here answers for is left as it is. */
 export function sweepSharedHolders(directory: LockDirectory, gateName: string): SharedHolders {
+  return sharedHoldersIn(directory, gateName, "sweep");
+}
+
+/** The processes that may still hold `gateName` shared. By default this sweeps
+ *  stale records as the count does. Use `inspect` to leave every entry in place.
+ *  Unreadable records still hold the gate. */
+export function sharedHoldersIn(directory: LockDirectory, gateName: string, mode: "inspect" | "sweep" = "sweep"): SharedHolders {
   const prefix = sharedName(gateName, "");
   const pids: number[] = [];
   const otherNamespacePids: number[] = [];
@@ -386,7 +403,7 @@ export function sweepSharedHolders(directory: LockDirectory, gateName: string): 
       continue;
     }
     if (entry.kind !== "record") {
-      directory.removeFile(name);
+      if (mode === "sweep") directory.removeFile(name);
       continue;
     }
     const state = entry.record.state();
@@ -399,8 +416,10 @@ export function sweepSharedHolders(directory: LockDirectory, gateName: string): 
       pids.push(entry.record.pid);
       continue;
     }
-    directory.removeFile(name);
-    log.info("removed a shared holder whose process is gone", { lock: name, pid: entry.record.pid, proof: state.proof });
+    if (mode === "sweep") {
+      directory.removeFile(name);
+      log.info("removed a shared holder whose process is gone", { lock: name, pid: entry.record.pid, proof: state.proof });
+    }
   }
   return { pids, unreadable, ...(otherNamespacePids.length === 0 ? {} : { otherNamespacePids }) };
 }

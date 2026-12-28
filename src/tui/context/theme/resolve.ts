@@ -3,10 +3,10 @@ import { Log } from "../../../infra/diagnostics/log.js"
 import { blendToward } from "./color-contrast.js"
 import { contrastRatio } from "../../../protocol/settings/color-contrast.js"
 import { workflowNameColors } from "./name-colors.js"
-import { readableTheme, textPole } from "./readable-theme.js"
+import { drawerSurface, readableTheme, textPole } from "./readable-theme.js"
 import type { TuiTheme } from "./tui-theme.js"
 
-type ComputedKeys = "primaryBright" | "textBright" | "backgroundRaised" | "selectionBackground" | "selectionForeground" | "sessionMessage" | "phaseName" | "agentName"
+type ComputedKeys = "primaryBright" | "textBright" | "backgroundRaised" | "backgroundDrawer" | "backgroundDrawerSelected" | "selectionBackground" | "selectionForeground" | "sessionMessage" | "phaseName" | "agentName"
 type OptionalKeys = "textSubtle" | "selectedListItemText" | "backgroundMenu"
 
 type HexColor = `#${string}`
@@ -209,6 +209,8 @@ export function resolveTheme(theme: ThemeJson, mode: "dark" | "light"): TuiTheme
     border: GLOBAL_BORDER[mode],
     borderSubtle: GLOBAL_BORDER_SUBTLE[mode],
     backgroundRaised: blendToward(resolved.background, resolved.text, 0.06),
+    backgroundDrawer: drawerSurface(resolved.background),
+    backgroundDrawerSelected: resolved.backgroundElement,
     ...workflowNameColors(resolved),
     thinkingOpacity: theme.theme.thinkingOpacity ?? 0.6,
   })

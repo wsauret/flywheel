@@ -29,12 +29,14 @@ import { appendTurnEnd } from "../chat/_chat-session-agent-runtime-fixtures"
 import type { ChildSessionControl } from "../../../../src/orchestration/session/control/messaging/child-session-control"
 import type { BackgroundExecutionOwner } from "../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner"
 import { unusedChildSessionControl } from "../../../helpers/child-session-control"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 /** The first agent can fail without a handoff or wait for model capacity while its sibling runs. With `resumeChild`,
  *  the agents control their own subagents through it. */
 export async function fixture(queuedSuccessor = false, opening?: "before" | "assembling", messageAtPublication = false, firstFailure?: "no handoff" | { capacityAt: number }, resumeChild?: ChildSessionControl["resume"]) {
   const root = mkdtempSync(join(tmpdir(), "workflow-target-interrupt-"))
-  const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(root)))
+  const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(projectStateDir(root))))
   const store = await runtime.runPromise(EventStoreService)
   const definition = loadedWorkflow({
     ...workflow,
@@ -45,7 +47,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
       ...(queuedSuccessor ? [{ phase: "next", agents: [{ agent: "c", brief: "Do the work.", name: "C", writes: [] }, { agent: "d", brief: "Do the work.", name: "D", writes: [] }] }] : []),
     ],
   })
-  const manager = createSessionManager({ projectRoot: root, executionCwd: root, projectionReader: store, writer: store })
+  const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, projectionReader: store, writer: store })
   await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
   const ready = Promise.withResolvers<void>()
   const counts = new Map<string, number>()
@@ -93,7 +95,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   let onAttach: ((memberSessionId: string) => Promise<void>) | undefined
   let onRequest: ((attemptId: string) => void) | undefined
   const makeRunner = (wake?: WorkflowWake, startMode: "launch" | "operator_resume" = "launch") => createWorkflowRunner({
-    sessionId: "session", workflow: definition, startMode, wake, description: "task", projectRoot: root, executionCwd: root,
+    sessionId: "session", workflow: definition, startMode, wake, description: "task", ...projectFolders(root), executionCwd: root,
     runtime, projectionReader: store,
     manager,
     attachChildProjection: async ({ sessionId }) => {

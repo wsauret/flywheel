@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { DebugLog } from "../../../src/infra/diagnostics/debug-log.js"
 import { inWindow, readDebugLogRecords } from "../../release/lib/debug-log-reader.js"
 import { temporaryDirectories } from "../../helpers/directories.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 const temporaryWorkspace = temporaryDirectories()
 
@@ -11,7 +12,7 @@ test("readDebugLogRecords sorts valid records by time, preserves writer identity
   const workDir = temporaryWorkspace("fw-release-log-")
   expect(readDebugLogRecords(workDir)).toEqual([])
   try {
-    await DebugLog.init({ dir: workDir })
+    await DebugLog.init({ stateDir: projectStateDir(workDir) })
     DebugLog.record({ type: "startup.finished", payload: {} })
   } finally {
     await DebugLog.close()

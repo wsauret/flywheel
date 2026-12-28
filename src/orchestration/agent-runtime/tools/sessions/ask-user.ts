@@ -12,6 +12,7 @@ import type { AgentInputDecision, AgentInputQuestion, QuestionImageReference } f
 import { questionRows } from "../../../session/agent-input/agent-input-projection.js";
 import { answeredAskUserResult } from "../../../session/history/ask-user-answer.js";
 import { landWorkflowChanges, type ResolveWorkflowLaunchTarget, workflowLaunchDecision, workflowRefusalText } from "../definitions/workflow-launch.js";
+import { prepareWorkflowSource } from "../definitions/workflow-staging.js";
 import { workflowSource } from "../../../../infra/substrate/output/tools/workflow-call-source.js";
 import type { RuntimeTool, ToolContext, ToolResult } from "../types.js";
 
@@ -158,7 +159,7 @@ export function createAskUserTool(controller: AskUserController, deps: AskUserTo
   return {
     ...ASK_USER_BASE,
     inputSchema: askUserInputSchema(deps),
-    prepareAdmission: async input => {
+    prepareAdmission: async (input, context) => {
       let changed = false;
       const options = (value: unknown) => {
         if (!Array.isArray(value)) return value;
@@ -176,7 +177,12 @@ export function createAskUserTool(controller: AskUserController, deps: AskUserTo
             ? { ...question, ...("options" in question && Object.hasOwn(question, "options") ? { options: options(question.options) } : {}) }
             : question) } : {}),
       };
-      return changed ? { repair: { input: repaired, notice: "Note: string options were read as option labels." } } : {};
+      const notices = changed ? ["Note: string options were read as option labels."] : [];
+      const { decision } = input;
+      const launch = isRecord(decision) && isRecord(decision.workflow_launch) ? (await prepareWorkflowSource(decision.workflow_launch, context)).repair : undefined;
+      if (launch) notices.push(launch.notice);
+      if (notices.length === 0) return {};
+      return { repair: { input: { ...repaired, ...(launch && isRecord(decision) ? { decision: { ...decision, workflow_launch: launch.input } } : {}) }, notice: notices.join("\n") } };
     },
     async execute(input: AskUserInput, context: ToolContext): Promise<ToolResult> {
       const bound = await resolveDecision(input, deps, context);

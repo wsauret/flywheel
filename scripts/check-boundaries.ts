@@ -1,6 +1,8 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { bypassesLazyTuiViewRegistry, isLazyTuiViewRegistryTarget } from "./lazy-tui-view-boundary.js";
 import { scanSourceImports, type SourceImport } from "./source-imports.js";
+import { findStateDirectoryJoins, reviewStateDirectoryJoins } from "./state-directory-joins.js";
 
 type ModuleName = "cli" | "protocol" | "workflows" | "orchestration" | "tui" | "infra";
 type ImportRef = SourceImport;
@@ -188,7 +190,7 @@ function isTemporarilyAllowed(importRef: ImportRef): boolean {
   return temporaryAllowlist.has(makeImportKey(importRef));
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const { files, imports } = scanSourceImports(repoRoot, ["src", "vscode", "webview", "relay"]);
 
   for (const importRef of imports) {
@@ -215,6 +217,23 @@ function main(): void {
         ].join("\n"),
       );
     }
+  }
+
+  const sourcePaths = files.map((file) => path.relative(repoRoot, file).split(path.sep).join("/")).filter((file) => isUnder(file, "src/"));
+  const joins = await Promise.all(sourcePaths.map((file) => findStateDirectoryJoins(file, fs.readFileSync(path.join(repoRoot, file), "utf8"))));
+  const stateDirectory = reviewStateDirectoryJoins(joins.flat());
+  for (const join of stateDirectory.violations) {
+    violations.push(
+      [
+        `${join.file}:${join.line}`,
+        "  rule: project-data-folder-has-one-owner",
+        "  why: src/infra/platform/files/project-state-directory.ts owns where a project's data is. Take its ProjectStateDir as a value, or call projectStateDir where a root arrives from outside.",
+        `  found: ${join.snippet}`,
+      ].join("\n"),
+    );
+  }
+  for (const { file, snippet } of stateDirectory.unused) {
+    violations.push(`${file}\n  rule: project-data-folder-has-one-owner\n  why: scripts/state-directory-joins.ts allows a place that is gone. Remove the allowance.\n  allowed: ${snippet}`);
   }
 
   const unusedAllowances = [...temporaryAllowlist].filter((key) => !seenTemporaryAllowances.has(key));
@@ -245,4 +264,4 @@ function main(): void {
   }
 }
 
-main();
+await main();

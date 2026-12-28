@@ -17,6 +17,7 @@ import { countStateRequests } from "../../../helpers/state-requests.js"
 import { chatEntry, fakeSessionStore } from "./app-service-doubles.js"
 import { batch, deltas, insertChange, outputProjectionRuntime, sink, textBlock, upsertChange } from "./_output-projection-fixtures.js"
 import { quietOutputCollaborators } from "../../../helpers/output-projection-deps.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const runtime = outputProjectionRuntime()
 const directory = temporaryDirectories()
@@ -25,7 +26,7 @@ const SCRATCH = resolve("/scratch")
 
 describe("output projection of subagent cards and live ranges", () => {
   test.each([2, 20])("output-only changes of the children of %i subagent cards re-project no card and make no durable request", async (cardCount) => {
-    const events = createSqliteEventStore(resolveEventStoreDbFile(directory("fw-card-live-gate-")))
+    const events = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(directory("fw-card-live-gate-"))))
     const children = Array.from({ length: cardCount }, (_, index) => ({ toolUseId: `dispatch-${index}`, sessionId: `child-${index}`, conversationId: `child-conversation-${index}` }))
     for (const child of children) {
       events.append({ aggregateId: "session:parent", sessionId: "parent", timestamp: 1, actor: "agent", type: "tool.input.completed", version: 2, payload: {
@@ -140,7 +141,7 @@ describe("output projection of subagent cards and live ranges", () => {
   })
 
   test("a range read of 20 rows in a 5,000-block live tail projects only those 20 blocks", async () => {
-    const events = createSqliteEventStore(resolveEventStoreDbFile(directory("fw-lazy-range-")))
+    const events = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(directory("fw-lazy-range-"))))
     const blocks = Array.from({ length: 5_000 }, (_, index) => textBlock(`block-${index}`))
     const entry = chatEntry({ outputBlocks: () => blocks, visibleMessageCountSuffix: blocks.length })
     const projected: string[] = []

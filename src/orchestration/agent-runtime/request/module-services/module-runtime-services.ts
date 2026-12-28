@@ -8,6 +8,7 @@ import type { LearningReviewRun } from "./review-types.js";
  */
 
 import { liveExecutionCwd } from "../../types.js";
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js";
 import type { AgentDefinition } from "../../../../infra/definitions/agent-definition.js";
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
 import type { ModelFamily } from "../../../../infra/providers/llm/models/model-family.js";
@@ -49,6 +50,7 @@ export interface ModuleRuntimeServices {
   readonly userDataRoot: string;
   readonly accountHome: string;
   readonly projectRoot: string;
+  readonly stateDir: ProjectStateDir;
   readonly executionCwd: string;
   readonly sessionDir?: string;
   readonly sessionId?: string;
@@ -169,6 +171,7 @@ export function createModuleRuntimeServices(input: ModuleRuntimeServicesInput): 
     userDataRoot: options.userDataRoot,
     accountHome: options.accountHome,
     projectRoot: options.projectRoot,
+    stateDir: options.stateDir,
     // Read at each use, so a workflow or child that a chat starts after a move starts in its new directory.
     get executionCwd() { return liveExecutionCwd(options) },
     ...(options.sessionDir ? { sessionDir: options.sessionDir } : {}),

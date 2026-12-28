@@ -7,7 +7,7 @@ import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/e
 import { createConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer.js"
 import { createTranscriptProjectionCache } from "../../../../src/orchestration/app-service/projections/output/transcript-projection-cache.js"
 import { refreshOpenChatDisplay } from "../../../../src/orchestration/app-service/supervisor/actor/session-reactivation.js"
-import { testDirectories } from "../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { ask, reply, until, quiesce, settle, questionAtRest, expectHeld, expectContinued, displayedRows, storedRows, displayedBlocks, storedBlocks, questionHoldChats } from "./_question-hold-fixtures.js"
 
 const withChat = questionHoldChats()
@@ -38,7 +38,7 @@ describe("the open display of a chat", () => {
   test("of two overlapping refreshes, the display keeps the content of the later read", async () => {
     await withChat([], async (chat) => {
       const reader = asAsyncEventReadSurface(chat.ctx.store)
-      const writer = createConversationTreeWriterController({ conversationId: chat.conversationId, sessionId: chat.sessionId, projectRoot: chat.ctx.baseDir, store: reader, projectionReader: reader, writer: chat.writer })
+      const writer = createConversationTreeWriterController({ conversationId: chat.conversationId, sessionId: chat.sessionId, ...projectFolders(chat.ctx.baseDir), store: reader, projectionReader: reader, writer: chat.writer })
       const cache = createTranscriptProjectionCache({ sessionStore: chat.ctx.sessionStore, reader, projectionReader: reader, projectRoot: chat.ctx.baseDir })
       const released = Promise.withResolvers<void>()
       let reads = 0

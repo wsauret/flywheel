@@ -12,13 +12,15 @@ import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
 import { childRunCreated } from "../../../helpers/subagent-runs.js"
 import { buildSubagentCompleted } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { adoptTestWorkflow, publishTestWorkflow } from "./_session-manager-fixtures"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 export function transcriptStores(accept: (store: LocalSqliteEventStore, directory: string) => void): void {
   let directory: string
   let store: LocalSqliteEventStore
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), "flywheel-transcript-projection-"))
-    store = createSqliteEventStore(resolveEventStoreDbFile(directory))
+    store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(directory)))
     accept(store, directory)
   })
   afterEach(async () => {
@@ -39,7 +41,7 @@ export async function blocks(history: IndexedTranscript | null) {
 
 export function transcriptFixture(currentStore: () => LocalSqliteEventStore, directory: () => string) {
   async function createChat(): Promise<{ sessionId: string; conversationId: string }> {
-    const manager = createSessionManager({ projectRoot: directory(), executionCwd: directory(), store: currentStore() })
+    const manager = createSessionManager({ ...projectFolders(directory()), executionCwd: directory(), store: currentStore() })
     const sessionId = await manager.createChat({ name: "Chat" })
     const conversationId = (await manager.listMetadata()).sessions.find((session) => session.id === sessionId)?.conversationId
     if (!conversationId) throw new Error("missing conversation id")
@@ -49,7 +51,7 @@ export function transcriptFixture(currentStore: () => LocalSqliteEventStore, dir
     return { ...asAsyncEventWriter(currentStore()), pruneSupersededEvents: async () => 0 }
   }
   async function publishWorkflowBinding(parentSessionId: string, conversationId: string, toolUseId: string, adopted = false, name = "Workflow"): Promise<string> {
-    const manager = createSessionManager({ projectRoot: directory(), executionCwd: directory(), store: currentStore() })
+    const manager = createSessionManager({ ...projectFolders(directory()), executionCwd: directory(), store: currentStore() })
     const childId = `workflow-child-${toolUseId}`
     // An adopted workflow starts below another chat and moves to this parent.
     const launchedFrom = adopted

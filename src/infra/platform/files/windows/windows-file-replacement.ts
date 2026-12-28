@@ -24,7 +24,7 @@ const MAX_RENAME_ATTEMPTS = 5;
 const RETRY_DELAY_MS = 25;
 const SHARING_REFUSALS: ReadonlySet<string> = new Set(["EACCES", "EBUSY", "EPERM"]);
 
-/** How long `renameThroughSharing` retries, and its pause between attempts.
+/** How long `renameThroughSharing` and `removeThroughSharing` retry, and their pause between attempts.
  *  Probes on Windows 11 saw a quarter of pointer renames refused while a
  *  reader held the pointer, and none refused for longer than one read. */
 const SHARING_RETRY_BOUND_MS = 2_000;
@@ -127,14 +127,26 @@ export const systemSharingRetry: SharingRetryOperations = {
  *  other failure, and a refusal that outlasts the bound, is thrown with both
  *  names as they were. The target is never moved aside. */
 export function renameThroughSharing(from: string, to: string, operations: SharingRetryOperations = systemSharingRetry): void {
-  const deadline = operations.nowMs() + SHARING_RETRY_BOUND_MS;
+  throughSharing(() => { operations.rename(from, to); }, operations);
+}
+
+/** Remove the directory `path` with all it holds, retrying a sharing refusal
+ *  until the bound. A path that is absent already is no failure. The option
+ *  `maxRetries` of `rmSync` does not serve here: a probe of Bun 1.4.4 on
+ *  Windows 11 saw a held file fail at once with it. */
+export function removeThroughSharing(path: string): void {
+  throughSharing(() => { fs.rmSync(path, { recursive: true, force: true }); }, systemSharingRetry);
+}
+
+function throughSharing(step: () => void, clock: Pick<SharingRetryOperations, "nowMs" | "pause">): void {
+  const deadline = clock.nowMs() + SHARING_RETRY_BOUND_MS;
   for (;;) {
     try {
-      operations.rename(from, to);
+      step();
       return;
     } catch (error) {
-      if (!isSharingRefusal(error) || operations.nowMs() >= deadline) throw error;
+      if (!isSharingRefusal(error) || clock.nowMs() >= deadline) throw error;
     }
-    operations.pause(SHARING_RETRY_STEP_MS);
+    clock.pause(SHARING_RETRY_STEP_MS);
   }
 }

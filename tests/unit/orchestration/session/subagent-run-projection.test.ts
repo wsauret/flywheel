@@ -11,6 +11,7 @@ import type { SubagentRunFact } from "../../../../src/orchestration/modules/suba
 import { childRunCreated } from "../../../helpers/subagent-runs"
 import { buildSubagentCompleted } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 let tmpDir: string
 
@@ -36,7 +37,7 @@ afterEach(() => {
 
 describe("subagent-run projection invariants", () => {
   test("run reads advance without rereading prior runs", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     try {
       for (const count of [2, 40]) {
         const sessionId = `history-${count}`
@@ -60,7 +61,7 @@ describe("subagent-run projection invariants", () => {
   })
 
   test("subagent.prompted without prior child_run.created throws InvariantViolation kind=missing-producer-event", () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const sessionId = "subagent-orphan-1"
     appendFact(store, sessionId, {
       type: "subagent.prompted",
@@ -91,7 +92,7 @@ describe("subagent-run projection invariants", () => {
   })
 
   test("happy path: created -> prompted -> completed assembles a full timeline entry", () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const sessionId = "subagent-happy"
     appendFact(store, sessionId, childRunCreated({ childSessionId: sessionId, parentSessionId: "parent", parentToolCallId: "run-1", persona: { name: "reviewer", kind: "persona" }, model: "claude-test" }))
     appendFact(store, sessionId, {
@@ -136,7 +137,7 @@ describe("subagent-run projection invariants", () => {
   })
 
   test("projects a run binding with complete recovery authority", () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const sessionId = "child-session"
     appendFact(store, sessionId, {
       type: "child_run.created",
@@ -193,7 +194,7 @@ describe("subagent-run projection invariants", () => {
   })
 
   test("projects an agent-requested cancellation as a terminal cancelled run", () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const sessionId = "subagent-cancelled"
     appendFact(store, sessionId, childRunCreated({ childSessionId: sessionId, parentSessionId: "parent", parentToolCallId: "run-cancelled" }))
     appendFact(store, sessionId, buildSubagentCompleted({ childRunId: "run-cancelled", status: "cancelled", isError: false, content: "canceled", durationMs: 10 }))

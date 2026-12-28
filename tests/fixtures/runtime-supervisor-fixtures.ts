@@ -21,7 +21,7 @@ import { childSessionProjectionAttachment } from "../../src/orchestration/sessio
 import type { WorkflowHosts } from "../../src/orchestration/workflow-host/host-collection.js"
 import type { WorkflowRunner } from "../../src/orchestration/workflow-host/runner-types.js"
 import type { SessionStore } from "../../src/orchestration/session-store/types.js"
-import { testDirectories } from "../helpers/directories.js"
+import { testDirectories, projectFolders } from "../helpers/directories.js"
 import { runtimeDispatch } from "../helpers/runtime-dispatch.js"
 import type { FrontendMutation, MutationResult, RuntimeClient } from "../../src/protocol/runtime/app-service-types.js"
 import type { SessionAuthAdmission } from "../../src/orchestration/auth/session-auth-profile.js"
@@ -35,6 +35,7 @@ import { tryOpenConversationTree } from "../../src/orchestration/session/convers
 import { unusedChildSessionControl } from "../helpers/child-session-control.js"
 import { createBackgroundWorkRegistry } from "../../src/orchestration/session/control/background-work/background-work.js"
 import { planEveryCapability } from "../helpers/attempt-brief.js"
+import { projectStateDir } from "../../src/infra/platform/files/project-state-directory.js"
 
 export interface SupervisorTestContext {
   readonly baseDir: string
@@ -65,12 +66,12 @@ type SupervisorOverrides =
  *  removes the dir in `afterEach`. */
 export function createSupervisorTestContext(baseDir = mkdtempSync(join(tmpdir(), "flywheel-runtime-supervisor-"))): SupervisorTestContext {
   mkdirSync(baseDir, { recursive: true })
-  const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(baseDir)))
+  const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(projectStateDir(baseDir))))
   const store = runtime.runSync(LocalEventStoreService)
   const projectionReader = runtime.runSync(EventReaderService)
   const sessionStore = createSessionStore(runtime, projectionReader)
   const workflowHosts = createWorkflowHosts({ runtime, projectionReader, writer: runtime.runSync(EventStoreWriterService), served: false, attachChildProjection: childSessionProjectionAttachment(sessionStore) })
-  return { baseDir, store, runtime, manager: createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store }), sessionStore, workflowHosts, lanes: createKeyedLanes() }
+  return { baseDir, store, runtime, manager: createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store }), sessionStore, workflowHosts, lanes: createKeyedLanes() }
 }
 
 export async function disposeSupervisorTestContext(ctx: SupervisorTestContext): Promise<void> {

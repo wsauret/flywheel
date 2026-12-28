@@ -10,7 +10,7 @@ import { createMcpService } from "../../../../../src/orchestration/modules/mcp/s
 import { setMcpDescription } from "../../../../../src/orchestration/modules/mcp/config-mutation.js"
 import { accountAuthDir } from "../../../../../src/infra/platform/files/paths.js"
 import { createMcpCredentialStore } from "../../../../../src/orchestration/modules/mcp/oauth/credentials.js"
-import { testDirectories, temporaryDirectories } from "../../../../helpers/directories.js"
+import { testDirectories, temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js"
 import { moduleProcessServices } from "../../../../helpers/module-kernel.js"
 import { fakeConnection } from "./_manager-fixtures.js"
@@ -50,7 +50,7 @@ function decode(raw: unknown): FlywheelConfig {
 }
 
 function servicesFor(config: ModuleProcessServices["config"], projectRoot: string, selection: Pick<ModuleProcessServices, "enabled" | "onSelectionChanged"> = { enabled: () => true, onSelectionChanged: () => () => {} }): ModuleProcessServices {
-  return moduleProcessServices({ directories: { ...directories, projectRoot, executionCwd: "/scratch/shared" }, config, launcher, ...selection })
+  return moduleProcessServices({ directories: { ...directories, ...projectFolders(projectRoot), executionCwd: "/scratch/shared" }, config, launcher, ...selection })
 }
 
 describe("the MCP service", () => {

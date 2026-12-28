@@ -43,10 +43,10 @@ test("a capture whose write failed is written by the next capture, also when no 
     if (writes.length === 1) throw new Error("no space left")
   } })
 
-  await work.capture()
-  await work.capture()
+  expect((await work.bring()).failure?.message).toBe("This computer could not store them.")
+  expect(await work.bring()).toEqual({ captured: true, lost: [] })
   expect(writes).toEqual(["work", "work"])
-  await work.capture()
+  await work.bring()
   expect(writes).toHaveLength(2)
 })
 
@@ -107,7 +107,7 @@ describe("a stop", () => {
       asked.resolve()
       return await never()
     } })
-    await work.capture()
+    await work.bring()
     const landing = work.land("end").then(() => "landed", () => "cut")
     await asked.promise
 

@@ -142,10 +142,13 @@ function createWorkflowClient(host: TuiModuleClientHost): TuiModuleClient {
     },
     async openTarget(target) {
       if (target.kind !== "workflow") return false
+      const inFront = host.placeInFront()
       const run = await readRun(target.workflowId)
-      if (run === undefined) return true
-      await host.navigateSession(run.launchedFrom.parentSessionId)
-      openCard(target.workflowId)
+      if (run === undefined || !inFront()) return true
+      const { parentSessionId } = run.launchedFrom
+      await host.navigateSession(parentSessionId)
+      // The navigation goes nowhere once the person went elsewhere, and the card belongs over this chat only.
+      if (host.sessionInView() === parentSessionId) openCard(target.workflowId)
       return true
     },
     async openSession(session) {

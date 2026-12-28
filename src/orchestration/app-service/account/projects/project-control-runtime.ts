@@ -1,5 +1,6 @@
-import { createHash, randomUUID } from "node:crypto"
-import { basename, join } from "node:path"
+import { randomUUID } from "node:crypto"
+import { join } from "node:path"
+import type { ProjectId } from "../../../../infra/projects/project-records.js"
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import type { LauncherContext } from "../../../../infra/process-supervisor.js"
 import type { PersistentProcessManager } from "../../../../infra/supervision/persistent/persistent-process-manager.js"
@@ -74,6 +75,8 @@ export interface ProjectControlRuntimeOptions {
   readonly reportFault?: RuntimeFaultReporter
   readonly readServiceFaultReport?: () => string | undefined
   readonly onStartupStep?: (reached: StartupReached) => void
+  /** Names the project in every diagnostic record of this open. */
+  readonly projectId: ProjectId
   readonly directories: StartupDirectories
   readonly launcher: LauncherContext
   readonly persistentProcesses: PersistentProcessManager
@@ -81,7 +84,7 @@ export interface ProjectControlRuntimeOptions {
   readonly workerUrl: string
   /** The account service's pre-started state Worker, which the first open takes. */
   readonly stateStandby?: Pick<ProjectStateStandby, "take">
-  readonly createBackgroundClient: (projectRoot: string) => RuntimeBackgroundClient
+  readonly createBackgroundClient: () => RuntimeBackgroundClient
   readonly registry: AccountProjectRegistry
   readonly version: string
   /** An account service opened the project last and did not close it with
@@ -154,20 +157,20 @@ export interface ProjectControlRuntimeOptions {
 /** Account-side ownership of the state Worker, public facade, module services, and background executor.
  * Resolves on state readiness. No execution composition is imported or constructed on this event loop. */
 export async function createProjectControlRuntime(options: ProjectControlRuntimeOptions) {
-  const { directories } = options
+  const { directories, projectId } = options
+  const project = options.registry.entry(projectId)
   const timeline = createStartupTimeline({
     owner: "project-control",
-    context: { projectRoot: directories.projectRoot, pid: String(process.pid) },
+    context: { projectId, projectRoot: directories.projectRoot, pid: String(process.pid) },
     stages: ["state-spawn", "state-ready", "modules", "facade", "executor-ready"],
   })
   let endStage: ((outcome?: "ready" | "failed" | "incomplete") => void) | undefined
-  const projectId = createHash("sha256").update(directories.userDataRoot).update("\0").update(directories.projectRoot).digest("hex").slice(0, 16)
   // The executor client's records name the project by this same id, so one
   // filter finds the account's control of a project and its executors' records.
   const log = Log.create({ service: "project-control-runtime" }).with({ projectId })
   const scope = createRuntimeOwnership((error) => log.error("project control rollback failed", { error: errorMessage(error) }))
   try {
-    const config = scope.own("config", await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot }), (owner) => owner.dispose())
+    const config = scope.own("config", await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, project: directories }), (owner) => owner.dispose())
     // The public bus: every client holds what it last received or read, so an
     // equal whole-value repeat carries nothing and is not published.
     const bus = scope.own("bus", createRuntimeUiBus({ publishOnChange: true }), (owner) => owner.clear())
@@ -196,9 +199,9 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     // The job's writes reach this project's state Worker through the account,
     // as the account's own writes do, so the store keeps one writer.
     const serveState = (port: MessagePort) => serveProjectStateChannel(state, createMessagePortProcessEndpoint({ port, decode: (value) => value }), { kind: "maintenance", projectId })
-    const storage = createProjectStorage(resolveEventStoreDbFile(directories.projectRoot), options.storageReclaim)
+    const storage = createProjectStorage(resolveEventStoreDbFile(directories.stateDir), options.storageReclaim)
     const maintenance = scope.own("maintenance", options.maintenance.project({
-      kind: "startup", directories, serveState, onUsage: storage.report,
+      kind: "startup", projectId, directories, serveState, onUsage: storage.report,
     }), (job) => job.withdraw())
     // Armed once the startup job has settled, so idle reclaim never runs
     // before the store's startup upkeep.
@@ -214,7 +217,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
       start: () => {
         let finished = false
         const job = options.maintenance.project({
-          kind: "idle-reclaim", directories, serveState, onUsage: storage.report, onFinished: () => { finished = true },
+          kind: "idle-reclaim", projectId, directories, serveState, onUsage: storage.report, onFinished: () => { finished = true },
           searchedThrough: { ...searchedThrough }, onSearched: (search, through) => { searchedThrough[search] = through },
         })
         job.admit()
@@ -260,11 +263,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     const endpoint = (kind: string) => endpointRoot
       ? join(endpointRoot, `${kind}.sock`)
       : String.raw`\\.\pipe\flywheel-${projectId}-${nonce}-${kind}`
-    // The registry's label is what every blocker names this project by; a
-    // project on its first open is recorded after it opens, under this same
-    // directory name.
-    const projectLabel = (await options.registry.list()).find((project) => project.projectRoot === directories.projectRoot)?.label
-      ?? (basename(directories.projectRoot) || directories.projectRoot)
+    const projectLabel = project.label
     const projectBlocker = (reason: ReplacementBlockerReason): ReplacementBlocker => ({ projectRoot: directories.projectRoot, projectLabel, reason })
     let chatDefault: RuntimeChatDefault = { kind: "pending" }
     let publicClientAttached = false
@@ -309,7 +308,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
             if (admission.kind !== "ok") throw new Error("Executor write generation was not admitted")
             startupTrace("executor generation admitted")
           },
-          directories, projectId, projectLabel, generation: next,
+          directories, projectId, projectLabel, addressName: project.address.name, generation: next,
           endpoints: { control: endpoint(`c${suffix}`), state: endpoint(`s${suffix}`), output: endpoint(`o${suffix}`), lifecycle: endpoint(`l${suffix}`) },
           launcher: options.launcher, state, persistentProcesses: options.persistentProcesses,
           allowPersistentProcesses: options.allowPersistentProcesses,
@@ -406,7 +405,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     const authProfiles = new AuthProfileManager({ ...directories, config: () => config.snapshot().config })
     const services = scope.own("modules", composeAccountProjectModuleServices(installedModules(), enabled, {
       storage, config,
-      directories, launcher: options.launcher.scope, projectRegistry: options.registry,
+      directories, launcher: options.launcher.scope, projectRegistry: options.registry, project,
       readFaultReport: (source) => source === "service" ? options.readServiceFaultReport?.() : generations.failedReport(),
       ...(options.webClient === undefined ? {} : { webClient: options.webClient }),
       ...(options.accountModules === undefined ? {} : { accountModules: options.accountModules }),

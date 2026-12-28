@@ -1,4 +1,3 @@
-import { isUntitledSession } from "../../../protocol/runtime/untitled-session.js"
 import { createBackgroundIndexFollower, type BackgroundIndexView } from "./create-background-index.js"
 import type { Accessor } from "solid-js"
 import { batch, createContext, createEffect, createMemo, createSignal, on, onCleanup, untrack, useContext } from "solid-js"
@@ -60,19 +59,13 @@ import { isEmptyNewChat } from "./session-empty-state.js"
 import type { SpinnerStatusSource } from "../../components/activity/create-spinner-status.js"
 import { providerSetup } from "../../../protocol/client/providers/provider-setup.js"
 import { sessionModelLabel } from "./active-model-label.js"
-
-// The terminal-title prefix is a TUI concern with exactly one consumer.
-const TERMINAL_TITLE_BASE = "flywheel"
+import type { ForegroundTarget, ProjectPlace } from "../../terminal/terminal-places.js"
 
 interface StreamingToolTextById {
   [toolUseId: string]: ToolStreamingText
 }
 
 type AgentState = "idle" | "active"
-
-export type ForegroundTarget =
-  | { readonly kind: "session"; readonly sessionId: string }
-  | { readonly kind: "pending"; readonly key: string }
 
 /** The configuration values the shell displays. Each reads the settings
  *  store's published view, with the setting's reset value in force until the
@@ -82,6 +75,8 @@ interface ShellDisplay {
   readonly fontTipDismissed: boolean
   readonly showThinking: boolean
   readonly diffColors: RuntimeConfigValues["diffColors"]
+  readonly sessionListSide: RuntimeConfigValues["sessionListSide"]
+  readonly reduceMotion: boolean
   /** Undefined until the first view: the context gauge waits for the
    *  person's threshold instead of measuring against a default. */
   readonly compactionThreshold: number | undefined
@@ -183,6 +178,9 @@ export interface ShellSignals {
    *  foreground's empty new chat, which its tab already stands for, and the
    *  chats in `pendingDiscards`. */
   listedSessions: Accessor<readonly SessionCatalogRow[]>
+  /** The sessions that the Sessions list leaves out: the empty new chat in
+   *  front, and each chat whose discard waits on the runtime. */
+  hiddenSessions: Accessor<ReadonlySet<string>>
   /** The empty chats whose discard this terminal requested and the runtime
    *  has not answered. Navigation treats them as gone: the tab bar, tab
    *  switching, close fallback, activation, and the Sessions list skip them.
@@ -206,7 +204,7 @@ export interface ShellSignals {
   foregroundTarget: Accessor<ForegroundTarget | undefined>
   setForegroundTarget: (value: ForegroundTarget | undefined) => void
   setForegroundId: (value: string | undefined) => void
-  /** Write count of the foreground authority. It advances on every write,
+  /** Write count of the terminal's front, whichever project it moves to. It advances on every write,
    *  including a same-value one, so an asynchronous caller that captured it at
    *  dispatch can tell "still my selection" from "the user chose again". */
   foregroundRevision: Accessor<number>
@@ -395,7 +393,8 @@ export function createShellState(deps: {
   /** Project identity from the startup selection, which seeds the display until
    *  the runtime reports the project root it opened (ARCH-DIRECTORIES-009). */
   projectRoot: string
-  setTerminalTitle: (title: string) => void
+  /** This project's part of the terminal's one front. */
+  place: Pick<ProjectPlace, "target" | "revision" | "setTarget">
   showToast: (opts: { message: string; variant: "info" | "warning" | "error" | "success"; duration?: number }) => void
   /** Override the transcript recovery retry schedule at the composition boundary. */
   transcriptRecoveryBackoff?: BackoffOptions
@@ -410,19 +409,11 @@ export function createShellState(deps: {
   /** Compile-time intake gate: every protocol cursor domain must bind to a live
    *  receiver or be explicitly query-only. New domains use a per-session cache
    *  or the transcript store rather than a bespoke hook. */
-  const [foregroundTarget, writeForegroundTarget] = createSignal<ForegroundTarget | undefined>()
+  const { target: foregroundTarget, revision: foregroundRevision, setTarget: setForegroundTarget } = deps.place
   const foregroundId = createMemo(() => {
     const target = foregroundTarget()
     return target?.kind === "session" ? target.sessionId : undefined
   })
-  const [foregroundRevision, bumpForegroundRevision] = createSignal(0)
-  // The sole foreground write path, so the revision cannot drift from the value.
-  function setForegroundTarget(value: ForegroundTarget | undefined): void {
-    batch(() => {
-      bumpForegroundRevision((revision) => revision + 1)
-      writeForegroundTarget(value)
-    })
-  }
   function setForegroundId(value: string | undefined): void {
     setForegroundTarget(value === undefined ? undefined : { kind: "session", sessionId: value })
   }
@@ -437,6 +428,8 @@ export function createShellState(deps: {
     get fontTipDismissed() { return publishedValues()?.fontTipDismissed ?? false },
     get showThinking() { return settings.values.showThinking },
     get diffColors() { return settings.values.diffColors },
+    get sessionListSide() { return settings.values.sessionListSide },
+    get reduceMotion() { return settings.values.reduceMotion },
     get compactionThreshold() { return publishedValues()?.proactiveCompactionThreshold },
   }
   const outputObservers = new Set<TranscriptCacheObserver>()
@@ -519,12 +512,14 @@ export function createShellState(deps: {
     const foreground = foregroundId()
     return foreground !== undefined && isEmptyNewChat(sessionCatalog.row(foreground), transcriptCache.view(foreground)) ? foreground : undefined
   })
-  const visible = (id: string) => id !== hiddenForeground() && !pendingDiscards().has(id)
-  const listedSessions = createMemo(() => {
+  const hiddenSessions = createMemo<ReadonlySet<string>>(() => {
     const hidden = hiddenForeground()
-    const discarding = pendingDiscards()
+    return hidden === undefined ? pendingDiscards() : new Set(pendingDiscards()).add(hidden)
+  })
+  const listedSessions = createMemo(() => {
+    const hidden = hiddenSessions()
     const rows = sessionCatalog.rows()
-    return hidden === undefined && discarding.size === 0 ? rows : rows.filter((row) => visible(row.id))
+    return hidden.size === 0 ? rows : rows.filter((row) => !hidden.has(row.id))
   })
   const needsYou = createMemo(() => selectNeedsYou({ waiting: intake.waitingSessions.view(), unread: intake.unreadChats.view(), listed: listedSessions() }))
   const marks = createMemo(() => chatMarks(needsYou()))
@@ -660,17 +655,6 @@ export function createShellState(deps: {
   // Empty string means absent: the tab consumer falls back through `||`, so it
   // does not distinguish a missing shortTitle from an empty one.
   const sessionShortTitle = () => foregroundSummary()?.shortTitle ?? ""
-  // Reactive terminal title: tracks foreground session description.
-  // An untitled session shows the base title until a real title arrives.
-  createEffect(() => {
-    const desc = foregroundSummary()?.title ?? ""
-    if (desc && !isUntitledSession(desc)) {
-      deps.setTerminalTitle(desc)
-    } else {
-      deps.setTerminalTitle(TERMINAL_TITLE_BASE)
-    }
-  })
-
   const pendingQuestion = foregroundSurface.pendingQuestion
 
   const sessionKind = foregroundSurface.sessionKind
@@ -721,7 +705,7 @@ export function createShellState(deps: {
     updateStatus: updateCache.view,
     moduleSelection: moduleCache.view,
     desktopPaging,
-    listed: (id: string) => sessionCatalog.row(id) !== undefined && visible(id),
+    listed: (id: string) => sessionCatalog.row(id) !== undefined && !hiddenSessions().has(id),
     display,
     gitAiAttribution: gitAiAttribution.status,
     branch: (sessionId = foregroundId()) => {
@@ -737,6 +721,7 @@ export function createShellState(deps: {
     sessionCatalogRows: sessionCatalog.rows,
     sessionCatalogErrors: sessionCatalog.errors,
     listedSessions,
+    hiddenSessions,
     pendingDiscards,
     sessionCount: () => listedSessions().length,
     chatDefault: sessionCatalog.chatDefault,

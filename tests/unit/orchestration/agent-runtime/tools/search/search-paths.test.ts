@@ -10,6 +10,7 @@ import { admitEveryTool } from "../../../../../helpers/request-tool-surface.js";
 import type { RuntimeToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { makeContext } from "../_fixtures.js";
 import * as ripgrep from "../../../../../../src/orchestration/agent-runtime/tools/files/ripgrep.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 // The search path forms a model sends that name no single existing path: a
 // missing path, a path list, and a glob. search-paths.ts resolves each one.
@@ -96,7 +97,7 @@ describe("search path resolution", () => {
       expect(result.content).toContain(expected);
     }
     fs.mkdirSync(path.join(tmpDir, "worktree"));
-    const result = await dispatchSearch({ path: "src/a.ts", pattern: "needle" }, makeContext({ executionCwd: path.join(tmpDir, "worktree"), projectRoot: tmpDir }));
+    const result = await dispatchSearch({ path: "src/a.ts", pattern: "needle" }, makeContext({ executionCwd: path.join(tmpDir, "worktree"), ...projectFolders(tmpDir) }));
     expect(result.outcome).toBe("ok");
     expect(result.content).toContain("project root");
     const unique = await dispatchSearch({ path: "missing/b.ts", pattern: "needle" });
@@ -168,7 +169,7 @@ describe("search path resolution", () => {
     const cwd = path.join(tmpDir, "worktree");
     fs.mkdirSync(cwd);
     for (const name of ["a.txt", "b.txt"]) fs.writeFileSync(path.join(cwd, name), "needle");
-    const refused = await dispatchSearch({ path: "a.txt b.txt", pattern: "needle" }, makeContext({ executionCwd: cwd, projectRoot: tmpDir }));
+    const refused = await dispatchSearch({ path: "a.txt b.txt", pattern: "needle" }, makeContext({ executionCwd: cwd, ...projectFolders(tmpDir) }));
     expect(refused.outcome).toBe("error");
     expect(refused.content).toContain(path.join(tmpDir, "a.txt b.txt"));
     expect(refused.content).toContain("'a.txt', 'b.txt'");

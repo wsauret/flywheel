@@ -11,6 +11,7 @@ import { RequestToolMap, testCapabilityModules, testKernelToolDeps, testRuntimeC
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { budgetCaptureSurface } from "../../context/_loop-fixtures.js"
 import { estimateConversationTokens, tokenCountingPolicy } from "../../../../../../src/orchestration/agent-runtime/compaction/token-counter.js"
+import { projectFolders } from "../../../../../helpers/directories.js"
 
 describe("per-request tool surface", () => {
   /** Records the tool schemas of every provider request the loop makes. */
@@ -76,7 +77,7 @@ describe("per-request tool surface", () => {
       systemPrompt: () => stableSystemPrompt("test"),
       instruction: "work",
       executionCwd: tmpdir(),
-      userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+      userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
       providerSessionKey: "dynamic-surface", promptCacheKey: "dynamic-surface", artifactScopeId: "dynamic-surface", retrievalSessionId: "dynamic-surface",
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
@@ -119,7 +120,7 @@ describe("per-request tool surface", () => {
       systemPrompt: () => stableSystemPrompt("test"),
       instruction: "work",
       executionCwd: tmpdir(),
-      userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+      userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
       parentToolUseId,
       providerSessionKey: "stamped-calls", promptCacheKey: "stamped-calls", artifactScopeId: "stamped-calls", retrievalSessionId: "stamped-calls",
       persistence: { history: { append: (message) => { history.push(message) } } },
@@ -153,7 +154,7 @@ describe("per-request tool surface", () => {
       systemPrompt: () => stableSystemPrompt("test"),
       instruction: "work",
       executionCwd: tmpdir(),
-      userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+      userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
       providerSessionKey: "dynamic-surface-removal", promptCacheKey: "dynamic-surface-removal", artifactScopeId: "dynamic-surface-removal", retrievalSessionId: "dynamic-surface-removal",
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
@@ -197,7 +198,7 @@ describe("per-request tool surface", () => {
       systemPrompt: (attempt, profile) => stableSystemPrompt(`${attempt.model} profile ${profile.id}`),
       instruction: "work",
       executionCwd: tmpdir(),
-      userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(), retrievalSessionId: "budget-exhaustion",
+      userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()), retrievalSessionId: "budget-exhaustion",
       providerSessionKey: "budget-conversation", promptCacheKey: "budget-conversation", artifactScopeId: "budget-artifacts",
       maxLLMCalls: 0,
       requestAudit: capture.requestAudit,

@@ -10,9 +10,9 @@ import type { Stats } from "node:fs"
 import { readdir, readFile, realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, normalize, resolve, sep } from "node:path"
-import { FLYWHEEL_DIR_NAME } from "../../../../infra/platform/files/directory-authorities.js"
 import { AGENT_OUTPUTS_DIR, SESSIONS_DIR } from "../../../../infra/platform/files/paths.js"
-import { toolPathOf } from "../../../agent-runtime/tools/files/tool-paths.js"
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
+import { movedPathOf, toolPathOf } from "../../../agent-runtime/tools/files/tool-paths.js"
 import { MAX_CALL_DATA_BYTES, type ToolAdmissionContext } from "../../../agent-runtime/tools/types.js"
 import { isEnvironmentFile } from "../landing/project-files.js"
 import type { MachineCalls } from "./machine-calls.js"
@@ -30,7 +30,8 @@ export class FileNotSent extends Error {}
 export interface MachineFilesInput {
   readonly ask: MachineCalls["ask"]
   readonly paths: Pick<MachinePaths, "toMachine" | "toHome" | "namedIn">
-  readonly projectRoot: string
+  /** The project's data folder, which has the folders of its sessions and of their saved output. */
+  readonly stateDir: ProjectStateDir
   /** The folder that the machine holds: the Git work tree that the agent works in. */
   readonly workTree: string
   /** The folder of each skill package that is a file here. */
@@ -49,7 +50,7 @@ export interface MachineFiles {
     create(path: string, bytes: Uint8Array, signal?: AbortSignal): Promise<void>
   }
   /** The path here that a tool input means, and where its file is. */
-  locate(path: string, context: Pick<ToolAdmissionContext, "executionCwd" | "scratchDir" | "readToolPath">): Promise<{ readonly path: string; readonly place: Place }>
+  locate(path: string, context: Pick<ToolAdmissionContext, "executionCwd" | "projectRoot" | "scratchDir" | "readToolPath">): Promise<{ readonly path: string; readonly place: Place }>
   /** Sends the files at paths of Flywheel's own, and answers what the agent must know about the ones that stay here. A
    *  skill goes as its whole package, without its environment files. The files of any other folder stay.
    *  @throws {FileNotSent} For a file or a package over a limit, or a path that leads out of its folder. Nothing was sent
@@ -75,11 +76,11 @@ interface HomeFile {
 
 const absent = (): undefined => undefined
 
-export function createMachineFiles({ ask, paths, projectRoot, workTree, skillPackages }: MachineFilesInput): MachineFiles {
-  const sessionFolders = [join(projectRoot, SESSIONS_DIR), join(projectRoot, AGENT_OUTPUTS_DIR)]
-  /** A package in the work tree is the machine's, which the agent can change there. The project's Flywheel folder is not
+export function createMachineFiles({ ask, paths, stateDir, workTree, skillPackages }: MachineFilesInput): MachineFiles {
+  const sessionFolders = [join(stateDir, SESSIONS_DIR), join(stateDir, AGENT_OUTPUTS_DIR)]
+  /** A package in the work tree is the machine's, which the agent can change there. The project's data folder is not
    *  work of the agent, and a machine starts without ignored files, so the packages of that folder go there. */
-  const sentPackages = skillPackages.filter((folder) => !below(workTree, folder) || below(join(projectRoot, FLYWHEEL_DIR_NAME), folder))
+  const sentPackages = skillPackages.filter((folder) => !below(workTree, folder) || below(stateDir, folder))
   /** The version of each file that went to the machine last, by path. */
   const sent = new Map<string, string>()
 
@@ -174,9 +175,13 @@ export function createMachineFiles({ ask, paths, projectRoot, workTree, skillPac
       },
     },
     async locate(raw, context) {
-      const { executionCwd, scratchDir } = context
-      const here = paths.toHome(raw)
-      const written = resolve(executionCwd, here === "~" || /^~[\\/]/.test(here) ? join(homedir(), here.slice(1)) : here)
+      const { executionCwd, projectRoot, scratchDir } = context
+      const named = paths.toHome(raw)
+      const asNamed = resolve(executionCwd, named === "~" || /^~[\\/]/.test(named) ? join(homedir(), named.slice(1)) : named)
+      // The tool on the machine maps such a path too and tells the agent. Here it decides which file goes there first.
+      const moved = await movedPathOf({ projectRoot, stateDir }, asNamed)
+      const here = moved ?? named
+      const written = moved ?? asNamed
       const inWorkTree = below(workTree, written) && folderOf(written) === undefined
       // The tools find a file of this computer in another spelling too. In the work tree the names of the machine count.
       const path = inWorkTree ? written : await toolPathOf(context, here)

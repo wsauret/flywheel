@@ -1,3 +1,4 @@
+import { prepareWorkflowSource } from "./workflow-staging.js";
 import {
   createWorkflowToolCore, type LaunchableWorkflowToolDeps,
 } from "./workflow-tool.js";
@@ -119,6 +120,7 @@ export function createWorkflowTool(deps: LaunchableWorkflowToolDeps & { readonly
     inputSchema: workflowInputSchema(deps.mode === "ask" ? "required" : "omitted"),
     inputValidationSchema: userMessagesValidationSchema(workflowInputSchema("accepted")),
     promptGuidelines,
+    prepareAdmission: prepareWorkflowSource,
     execute: core.execute,
   };
 }

@@ -13,7 +13,7 @@ import { accountServeRecordPath, accountServeSocketPath, accountServeTokenPath, 
 import { isSqliteBusyError } from "../../../src/infra/platform/files/sqlite-durability.js"
 import { openReadonlyEventReader } from "../../../src/infra/substrate/store/sqlite-event-store.js"
 import { asAsyncEventReadSurface } from "../../../src/infra/substrate/store/event-store-types.js"
-import { FLYWHEEL_DIR_NAME } from "../../../src/infra/platform/files/directory-authorities.js"
+import { FLYWHEEL_DIR_NAME, projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 import { listOwedWork } from "../../../src/orchestration/session/control/owed-work.js"
 import { createAccountAttachResponseReader, encodeAccountAttach } from "../../../src/protocol/runtime/account-attach.js"
 import type { FrontendOutputBlock, RuntimeClient } from "../../../src/protocol/runtime/app-service-types.js"
@@ -23,8 +23,9 @@ import { attachAccountProject, joinIsolatedAccountService, startIsolatedAccountS
 import { EXECUTABLE_ROLES } from "../../../src/infra/platform/executable-roles.js"
 import { windowsProcessApi } from "../../../src/infra/process/kernel/windows-process-api.js"
 import { decodeProjectExecutorInitialization } from "../../../src/orchestration/app-service/executor/project-executor-protocol.js"
-import { descendantProcesses } from "../../helpers/real-process-fixture.js"
+import { descendantProcesses, processCwd } from "../../helpers/real-process-fixture.js"
 import { MODEL, startReplacementProvider, TASKS, type ReplacementProvider, type TaskKey } from "./_replacement-provider.js"
+import { accountOfEarlierRelease, projectFolders } from "../../helpers/directories.js"
 
 // The isolated account service is started through this process's bun, so it serves this process's lane.
 export const LANE = serveLaneFor(process.execPath)
@@ -87,7 +88,7 @@ export function readStoreFile<T>(file: string, read: (reader: ReturnType<typeof 
 /** The sessions and workflow runs of a project whose work the runtime owes
  *  its continuation, as the product reads them from the store. */
 export async function owedWork(projectRoot: string): Promise<readonly string[]> {
-  const store = openReadonlyEventReader(resolveEventStoreDbFile(projectRoot))
+  const store = openReadonlyEventReader(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   try {
     const { owed, unread } = await listOwedWork(asAsyncEventReadSurface(store), async () => {})
     if (unread.length > 0) throw new AggregateError(unread.map(({ error }) => error), "owed work could not be read")
@@ -218,19 +219,6 @@ export async function startHeldChat(client: RuntimeClient, provider: Replacement
   return sessionId
 }
 
-/** The working directory of a live process, which for a project executor is its project. */
-function processCwd(pid: number): string | undefined {
-  if (process.platform === "linux") {
-    try {
-      return fs.readlinkSync(`/proc/${pid}/cwd`)
-    } catch {
-      return undefined
-    }
-  }
-  const listed = Bun.spawnSync(["lsof", "-a", "-d", "cwd", "-p", String(pid), "-Fn"], { windowsHide: true }).stdout.toString()
-  return listed.split("\n").find((line) => line.startsWith("n"))?.slice(1)
-}
-
 /** The cutover intent a newer installed client sends to the account
  *  service of `userDataRoot` before it attaches, and the service's answer. */
 export function requestAccountCutover(userDataRoot: string): Promise<"busy" | "retiring"> {
@@ -273,7 +261,8 @@ export function createReplacementHarness(name: string) {
   const accountHome = path.join(tmp, "home")
   const userDataRoot = path.join(accountHome, ".flywheel")
   const buildFile = path.join(tmp, "installed-build.json")
-  const base = { accountHome, userDataRoot }
+  // Its projects keep their data in their own folders, where the tests read it.
+  const base = accountOfEarlierRelease(userDataRoot)
   const provider = startReplacementProvider({ markerDir: path.join(userDataRoot, "fixture-commands") })
 
   /** Writes the account's config, with `chatModel` serving the chat role
@@ -350,7 +339,7 @@ export function createReplacementHarness(name: string) {
   /** Starts a service the way the service manager starts a successor: no
    *  client, from the account home, serving this lane. */
   const startSuccessor = async (cwd: string): Promise<void> => {
-    await startIsolatedAccountService({ userDataRoot, accountHome, projectRoot: cwd, executionCwd: cwd })
+    await startIsolatedAccountService({ userDataRoot, accountHome, ...projectFolders(cwd), executionCwd: cwd })
   }
 
   /** The installed build moves on and a cutover answers at once, since no
@@ -368,15 +357,15 @@ export function createReplacementHarness(name: string) {
    *  and never asks it to make way, as a surface that was already open does
    *  while a replacement drains. */
   const attachWhileDraining = async (projectRoot: string) => {
-    const directories = { ...base, projectRoot, executionCwd: projectRoot, allowPersistentProcesses: false }
+    const directories = { ...base, ...projectFolders(projectRoot), executionCwd: projectRoot, allowPersistentProcesses: false }
     const attach = createAccountRuntimeAttach(directories)
     return await launchRuntimeClient({ ...directories, attach: { ...attach, ensure: async () => {} } })
   }
 
-  const attach = (projectRoot: string) => attachAccountProject({ ...base, executionCwd: projectRoot, projectRoot })
+  const attach = (projectRoot: string) => attachAccountProject({ ...base, executionCwd: projectRoot, ...projectFolders(projectRoot) })
 
   const readStore = <T>(projectRoot: string, read: (reader: ReturnType<typeof openReadonlyEventReader>) => T): T =>
-    readStoreFile(resolveEventStoreDbFile(projectRoot), read)
+    readStoreFile(resolveEventStoreDbFile(projectStateDir(projectRoot)), read)
 
   /** Whether the last service left the project with something for the next
    *  one to open it for. */
@@ -442,7 +431,7 @@ export function createReplacementHarness(name: string) {
    *  store meanwhile, and each of its writes waits, so a stop that must
    *  record a turn's end there cannot settle until then. */
   const lockStore = (projectRoot: string): (() => void) => {
-    const db = new Database(resolveEventStoreDbFile(projectRoot))
+    const db = new Database(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     // The service may be writing when the test asks for the lock.
     db.exec("PRAGMA busy_timeout = 10000")
     db.exec("BEGIN IMMEDIATE")

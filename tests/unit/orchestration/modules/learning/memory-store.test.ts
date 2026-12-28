@@ -22,6 +22,7 @@ import {
   renderMemorySnapshot,
   type MemoryStoreConfig,
 } from "../../../../../src/orchestration/modules/learning/memory-store.js";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
 
 const TMP = fileTemporaryDirectory("flywheel-memory-store-test-");
 
@@ -60,7 +61,7 @@ function document(entries: readonly MemoryEntry[]): string {
 
 describe("createMemoryStoreConfig", () => {
   it("anchors each store at its trusted project or home root", () => {
-    const resolved = createMemoryStoreConfig("/some/project", "/home/someone");
+    const resolved = createMemoryStoreConfig(projectStateDir("/some/project"), "/home/someone");
     expect(resolved.locations).toEqual({
       project: { baseDir: "/some/project", relativePath: ".flywheel/memory/MEMORY.json" },
       global: { baseDir: "/home/someone", relativePath: ".flywheel/memory/USER.json" },
@@ -283,7 +284,7 @@ describe("applyMemoryOperation", () => {
     const projectRoot = join(TMP, "project");
     mkdirSync(projectRoot);
     symlinkSync(outside, join(projectRoot, ".flywheel"));
-    const contained = createMemoryStoreConfig(projectRoot, join(TMP, "home"));
+    const contained = createMemoryStoreConfig(projectStateDir(projectRoot), join(TMP, "home"));
 
     expect(() => renderMemorySnapshot(contained)).toThrow(CONTAINMENT_REFUSAL);
     await expect(applyMemoryOperation(contained, "project", { action: "add", content: "new" })).rejects.toThrow(CONTAINMENT_REFUSAL);
@@ -297,7 +298,7 @@ describe("applyMemoryOperation", () => {
     const flywheelDir = join(projectRoot, ".flywheel");
     const memoryDir = join(flywheelDir, "memory");
     mkdirSync(memoryDir, { recursive: true, mode: 0o755 });
-    const privateConfig = createMemoryStoreConfig(projectRoot, join(TMP, "mode-home"));
+    const privateConfig = createMemoryStoreConfig(projectStateDir(projectRoot), join(TMP, "mode-home"));
 
     await applyMemoryOperation(privateConfig, "project", { action: "add", content: "Private." });
 

@@ -16,6 +16,7 @@ import type { SkillMutation } from "../../../../../src/orchestration/modules/lea
 import { SKILL_FILE } from "../../../../../src/workflows/skills/skill-schema.js";
 import { LOAD_SHIPPED_CATALOG } from "../../../../helpers/child-module-catalog.js";
 import { createGlobalSkillHarness, type GlobalSkillHarness } from "../../../../helpers/global-skill-operations.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 const REPO = join(import.meta.dir, "..", "..", "..", "..", "..");
 // A manifest names its directories canonically, and recovery compares them
@@ -25,7 +26,7 @@ const TMP = join(realpathSync(tmpdir()), `flywheel-global-consent-process-${rand
 const CWD = join(TMP, "project");
 const HOME = join(TMP, "home");
 // The directory authorities of this fixture's project and account state (ARCH-DIRECTORIES-001).
-const DIRS = { projectRoot: CWD, accountHome: HOME, userDataRoot: join(HOME, ".flywheel") };
+const DIRS = { ...projectFolders(CWD), accountHome: HOME, userDataRoot: join(HOME, ".flywheel") };
 const DB = join(TMP, "flywheel.sqlite");
 const SESSION = "sess-process";
 const NAME = "global-notes";

@@ -18,6 +18,7 @@ import { discardingSessionFactWriter } from "../../../helpers/event-writer-doubl
 import type { SessionRuntimeFact } from "../../../../src/orchestration/session/runtime-facts/session-runtime-event-types.js"
 import type { SessionToolExecutionStore } from "../../../../src/orchestration/session/runtime-facts/tool-execution-types.js"
 import { presentationChannel } from "../../../../src/infra/substrate/events/error-presentation.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 function fakeWriter(record: (fact: SessionRuntimeFact) => Promise<StoredFact | null>): SessionFactWriter {
   return discardingSessionFactWriter({
@@ -271,7 +272,7 @@ describe("session runtime fact subscription", () => {
     const baseDir = path.join(os.tmpdir(), `flywheel-runtime-fact-debug-${process.pid}-${crypto.randomUUID()}`)
     fs.mkdirSync(baseDir, { recursive: true })
     try {
-      await DebugLog.init({ dir: baseDir })
+      await DebugLog.init({ stateDir: projectStateDir(baseDir) })
       const bus = new EventBus()
       const facts: SessionRuntimeFact[] = []
       const subscription = subscribeSessionRuntimeFacts(bus, {

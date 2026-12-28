@@ -89,7 +89,7 @@ export interface CloudMachinesAccountService extends AccountModuleService {
   /** Creates, adopts, or repairs the account's objects, waits until the cloud identity works, and records the project's
    *  choice. The caller passes the account number that the person said yes to. */
   setUp(choice: AccountChoice & {
-    readonly projectRoot: string
+    readonly addressName: string
     readonly confirmedAccount: string
     /** Record global consent with the project only after the cloud identity works. */
     readonly automatic?: true | undefined
@@ -101,41 +101,41 @@ export interface CloudMachinesAccountService extends AccountModuleService {
   /** Returns the managed installation's public authority, never the signing key. */
   machineCertificate(): Promise<typeof MachineCertificateSchema.Type>
   /** Proves a registration against AWS before publishing the identity and project. */
-  registerMachine(projectRoot: string, registration: MachineRegistration): Promise<void>
+  registerMachine(addressName: string, registration: MachineRegistration): Promise<void>
   /** The person's choice for a project, or undefined for one that is not set up. */
-  project(projectRoot: string): CloudAgentsProject | undefined
-  /** Every project that is set up, by canonical root. */
+  project(addressName: string): CloudAgentsProject | undefined
+  /** Every project that is set up, by its `address.name`. */
   projects(): ReadonlyMap<string, CloudAgentsProject>
   /** The confirmed default on this computer, if enabled. */
   automatic(): (AccountChoice & CloudPlace) | undefined
   /** Enable from a configured project or disable from anywhere. Reject stale or conflicting choices. */
-  setAutomatic(projectRoot: string, choice: { readonly enabled: boolean; readonly confirmedAccount: string; readonly region: string }): Promise<void>
+  setAutomatic(addressName: string, choice: { readonly enabled: boolean; readonly confirmedAccount: string; readonly region: string }): Promise<void>
   /** Join or resume the matching default without calling AWS. False if consent or the identity is absent. */
-  enroll(projectRoot: string, confirmed: CloudPlace): Promise<boolean>
+  enroll(addressName: string, confirmed: CloudPlace): Promise<boolean>
   /** Choose an explicit placement or follow the matching global destination. */
-  placeAgents(projectRoot: string, agents: CloudAgentsProject["agents"] | "default"): Promise<void>
+  placeAgents(addressName: string, agents: CloudAgentsProject["agents"] | "default"): Promise<void>
   /** Records whether one untracked environment file of the project can go to AWS (PI-CLOUD-006). */
-  allowEnvironmentFile(projectRoot: string, path: string, allowed: boolean): Promise<void>
+  allowEnvironmentFile(addressName: string, path: string, allowed: boolean): Promise<void>
   /** Why AWS refuses the cloud identity that the project uses, from a refused build until the identity works again. */
-  identityRefusal(projectRoot: string): string | undefined
+  identityRefusal(addressName: string): string | undefined
   /** Reads local state only. */
-  image(projectRoot: string): ImageStatus | undefined
+  image(addressName: string): ImageStatus | undefined
   /** Asks AWS whether it still has the active image. When not, it forgets that the image is active and why an earlier build
    *  failed, and answers true. */
-  checkImage(projectRoot: string): Promise<boolean>
+  checkImage(addressName: string): Promise<boolean>
   /** Builds the project's image and answers its status after the build, which can be `failed`. Rejects when a build
    *  of this project runs already, and when this one cannot start or be followed. A setup or removal that runs ends
    *  first, and a removal in the account ends the wait for each build. Rejects before anything goes to AWS when the
    *  project now uses another account or region than `confirmed`, allows fewer files or no longer follows a confirmed default. Disposes of the
    *  archive after the upload. When the upload did not end, the caller does. The result in `image` keeps `attempt`.
    *  `signal` keeps a build that waits for other work in the account from starting. */
-  build(projectRoot: string, archive: ImageArchive, confirmed: ConfirmedBuild, options?: { readonly attempt?: string | undefined; readonly signal?: AbortSignal | undefined }): Promise<ImageStatus>
+  build(addressName: string, archive: ImageArchive, confirmed: ConfirmedBuild, options?: { readonly attempt?: string | undefined; readonly signal?: AbortSignal | undefined }): Promise<ImageStatus>
   /** Includes builds still followed at a project's previous destination. */
   hasBuildFollowers(): boolean
 
   /** Follows a build that `image` shows as building to its end. It joins a follower that runs. `signal` keeps one that
    *  waits for other work in the account from starting. */
-  followBuild(projectRoot: string, signal?: AbortSignal): Promise<ImageStatus>
+  followBuild(addressName: string, signal?: AbortSignal): Promise<ImageStatus>
   /** What `remove` would take, read with the person's sign-in. */
   planRemoval(choice: AccountChoice): Promise<{ readonly account: string } & RemovalInspection>
   /** Removes this installation's images and cloud identity, and the bucket and the build role when no other
@@ -195,7 +195,7 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
   const accountLane = createOrderedLane()
   /** The builds that this process follows, by project, account, and region. */
   const followed = new Map<string, Follower>()
-  const followerKey = (projectRoot: string, place: CloudPlace): string => `${keyOf(place)} ${projectRoot}`
+  const followerKey = (addressName: string, place: CloudPlace): string => `${keyOf(place)} ${addressName}`
 
   const client = (credentials: AwsCredentialSource, region: string, signal = stop.signal): AwsClient =>
     createAwsClient({ credentials, region, signal, fetch: request, sleep, ...(options.openBucket === undefined ? {} : { openBucket: options.openBucket }) })
@@ -230,8 +230,8 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
     }
   }
 
-  async function recordSetup(projectRoot: string, destination: AccountChoice & CloudPlace, environmentFiles?: readonly string[], automatic?: true): Promise<void> {
-    await edit(projectRoot, (before, current) => {
+  async function recordSetup(addressName: string, destination: AccountChoice & CloudPlace, environmentFiles?: readonly string[], automatic?: true): Promise<void> {
+    await edit(addressName, (before, current) => {
       if (automatic) {
         requireAvailable(destination, current, before)
         // A restart can replay the original confirmation after a later edit or opt-out.
@@ -255,16 +255,16 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
 
   const projects = (): ReadonlyMap<string, CloudAgentsProject> => cloudAgentsProjects(options.config)
 
-  function image(projectRoot: string): ImageStatus | undefined {
-    const project = cloudAgentsProject(options.config, projectRoot)
+  function image(addressName: string): ImageStatus | undefined {
+    const project = cloudAgentsProject(options.config, addressName)
     if (project === undefined) return undefined
-    const known = store.imageOf(projectRoot, project)
+    const known = store.imageOf(addressName, project)
     if (known === undefined) return { state: "none" }
     const { arn, image: { active, build, failure } } = known
     return {
       arn,
       state: build !== undefined ? "building" : failure !== undefined ? "failed" : active !== undefined ? "ready" : "none",
-      ...(build === undefined ? {} : { build: { ...build, followed: followed.has(followerKey(projectRoot, project)) } }),
+      ...(build === undefined ? {} : { build: { ...build, followed: followed.has(followerKey(addressName, project)) } }),
       ...(active === undefined ? {} : { active }),
       ...(failure === undefined ? {} : { failure }),
     }
@@ -274,11 +274,11 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
     if (found === undefined) throw new Error("Cloud agents are not set up for this project.")
     return found
   }
-  const requireImage = (projectRoot: string): ImageStatus => setUpOnly(image(projectRoot))
+  const requireImage = (addressName: string): ImageStatus => setUpOnly(image(addressName))
 
   /** A setup and a change of the allowed files can end while the files of a build are packed, and until their upload. */
-  function requireConfirmed(projectRoot: string, confirmed: ConfirmedBuild): void {
-    const { account, region, environment_files, inherited, agents } = setUpOnly(cloudAgentsProject(options.config, projectRoot))
+  function requireConfirmed(addressName: string, confirmed: ConfirmedBuild): void {
+    const { account, region, environment_files, inherited, agents } = setUpOnly(cloudAgentsProject(options.config, addressName))
     if (confirmed.inherited && (!inherited || agents !== "cloud-machines")) throw new Error("Automatic setup is no longer on for this project, so nothing was sent.")
     if (account !== confirmed.account || region !== confirmed.region) throw new Error(`This project uses AWS account ${account} in ${region} now, so nothing was sent. Look at it again, then build.`)
     const withdrawn = confirmed.environment_files.filter((path) => !environment_files.includes(path))
@@ -286,14 +286,14 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
   }
 
   /** The follower of the project's build in the account and region that it uses now. */
-  const followerOf = (projectRoot: string): Follower | undefined => followed.get(followerKey(projectRoot, setUpOnly(cloudAgentsProject(options.config, projectRoot))))
+  const followerOf = (addressName: string): Follower | undefined => followed.get(followerKey(addressName, setUpOnly(cloudAgentsProject(options.config, addressName))))
 
   /** Runs `work` as the one follower of the project's build. Called in the account lane, which does not wait for its end. */
-  function follow(projectRoot: string, work: (ports: ImageBuildPorts, of: ImageOwner) => Promise<void>): Follower {
+  function follow(addressName: string, work: (ports: ImageBuildPorts, of: ImageOwner) => Promise<void>): Follower {
     stop.signal.throwIfAborted()
-    const project = setUpOnly(cloudAgentsProject(options.config, projectRoot))
-    const of = { account: project.account, lane: options.lane, installation: setUpOnly(store.installation()), projectRoot }
-    const key = followerKey(projectRoot, project)
+    const project = setUpOnly(cloudAgentsProject(options.config, addressName))
+    const of = { account: project.account, lane: options.lane, installation: setUpOnly(store.installation()), addressName }
+    const key = followerKey(addressName, project)
     const cut = new AbortController()
     const signal = AbortSignal.any([stop.signal, cut.signal])
     const follower: Follower = {
@@ -317,19 +317,19 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
     return follower
   }
 
-  async function continueBuild(projectRoot: string, signal?: AbortSignal): Promise<ImageStatus> {
+  async function continueBuild(addressName: string, signal?: AbortSignal): Promise<ImageStatus> {
     const { ended } = await accountLane.run(() => {
       signal?.throwIfAborted()
-      return followerOf(projectRoot) ?? follow(projectRoot, followBuild)
+      return followerOf(addressName) ?? follow(addressName, followBuild)
     })
     await ended
-    return requireImage(projectRoot)
+    return requireImage(addressName)
   }
 
   function followRunningBuilds(): void {
-    for (const projectRoot of projects().keys()) {
-      if (image(projectRoot)?.state !== "building") continue
-      void continueBuild(projectRoot).catch((error: unknown) => {
+    for (const addressName of projects().keys()) {
+      if (image(addressName)?.state !== "building") continue
+      void continueBuild(addressName).catch((error: unknown) => {
         if (!stop.signal.aborted) log.warn("machine image build is not followed", { error: errorMessage(error) })
       })
     }
@@ -346,8 +346,8 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
   /** Forgets everything about a region where nothing of this installation is left, also an image that was gone before. */
   async function forget(place: CloudPlace): Promise<void> {
     for (const arn of store.images().keys()) if (isImageIn(arn, place)) await store.update(arn, () => undefined)
-    for (const [projectRoot, project] of projects()) {
-      if (project.account === place.account && project.region === place.region) await edit(projectRoot, () => ({ project: null }))
+    for (const [addressName, project] of projects()) {
+      if (project.account === place.account && project.region === place.region) await edit(addressName, () => ({ project: null }))
     }
     if (identities.regions(place.account).includes(place.region)) await identities.write(place, undefined)
     sessions.delete(keyOf(place))
@@ -369,12 +369,12 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
       const inspection = await inspectAccount(aws, { account, installation: await store.identify(), identity: identities.read({ account, region: choice.region }) })
       return inspection.kind === "objects" ? { kind: "plan", account, objects: inspection.objects, usdPerMachineHour } : { ...inspection, account }
     },
-    setUp: ({ profile, region, projectRoot, confirmedAccount, environmentFiles, automatic, signal }) => accountLane.run(async () => {
+    setUp: ({ profile, region, addressName, confirmedAccount, environmentFiles, automatic, signal }) => accountLane.run(async () => {
       signal?.throwIfAborted()
       const destination = { profile, account: confirmedAccount, region }
       if (automatic) {
         const config = cloudAgentsConfig(options.config)
-        requireAvailable(destination, config.automatic, config.projects[projectRoot])
+        requireAvailable(destination, config.automatic, config.projects[addressName])
       }
       const aws = client(openSignIn(profile), region)
       const account = await aws.account()
@@ -385,25 +385,25 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
       if (result.kind !== "ready") return result
       await identities.write(place, result.identity)
       await firstSession(place)
-      await recordSetup(projectRoot, destination, environmentFiles, automatic)
+      await recordSetup(addressName, destination, environmentFiles, automatic)
       return { kind: "ready" }
     }),
     machineCertificate: () => accountLane.run(async () => {
       const { machine, authority } = await managedIdentity()
       return { ...machine, authority }
     }),
-    registerMachine: (projectRoot, registration) => accountLane.run(async () => {
+    registerMachine: (addressName, registration) => accountLane.run(async () => {
       const prepared = await managedIdentity()
       const identity = acceptRegistration(prepared, registration)
       const { account, region } = prepared.machine
       const place = { account, region }
-      requireAvailable(place, undefined, cloudAgentsProject(options.config, projectRoot))
+      requireAvailable(place, undefined, cloudAgentsProject(options.config, addressName))
       await firstSession(place, createCloudIdentityCredentials({ place, identity: () => identity, signal: stop.signal, fetch: request }))
       await identities.write(place, identity)
-      await recordSetup(projectRoot, { ...place, profile: registration.profile })
+      await recordSetup(addressName, { ...place, profile: registration.profile })
       log.info("cloud machine account setup ended", { region, outcome: "registered" })
     }),
-    project: (projectRoot) => cloudAgentsProject(options.config, projectRoot),
+    project: (addressName) => cloudAgentsProject(options.config, addressName),
     projects,
     automatic: () => cloudAgentsConfig(options.config).automatic,
     setAutomatic: (root, { enabled, confirmedAccount, region }) => accountLane.run(() => edit(root, (project, automatic) => {
@@ -430,36 +430,36 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
       if (agents === "default" && !sameDestination(project, automatic)) throw new Error("Automatic setup is not on for this project's AWS destination.")
       return { project: { ...project, agents } }
     }),
-    allowEnvironmentFile: async (projectRoot, path, allowed) => {
-      await changeCloudAgentsProject(options.config, projectRoot, (before) => {
+    allowEnvironmentFile: async (addressName, path, allowed) => {
+      await changeCloudAgentsProject(options.config, addressName, (before) => {
         const project = setUpOnly(before)
         const others = project.environment_files.filter((file) => file !== path)
         return { ...project, environment_files: allowed ? [...others, path] : others }
       })
       changed()
     },
-    identityRefusal(projectRoot) {
-      const project = cloudAgentsProject(options.config, projectRoot)
+    identityRefusal(addressName) {
+      const project = cloudAgentsProject(options.config, addressName)
       return project && refusals.get(keyOf(project))
     },
     image,
     // In the account lane, so that no build of this process starts meanwhile and no removal runs.
-    checkImage: (projectRoot) => accountLane.run(async () => {
-      const project = setUpOnly(cloudAgentsProject(options.config, projectRoot))
-      return await forgetDeletedVersion({ aws: client(identityOf(project), project.region), store }, { account: project.account, projectRoot })
+    checkImage: (addressName) => accountLane.run(async () => {
+      const project = setUpOnly(cloudAgentsProject(options.config, addressName))
+      return await forgetDeletedVersion({ aws: client(identityOf(project), project.region), store }, { account: project.account, addressName })
     }),
-    async build(projectRoot, archive, confirmed, { attempt, signal } = {}) {
+    async build(addressName, archive, confirmed, { attempt, signal } = {}) {
       const { ended } = await accountLane.run(() => {
         signal?.throwIfAborted()
-        requireConfirmed(projectRoot, confirmed)
-        if (requireImage(projectRoot).state === "building" || followerOf(projectRoot) !== undefined) throw new Error("A build of this project's machine image is running.")
-        return follow(projectRoot, (ports, of) => buildImage(ports, of, archive, () => {
+        requireConfirmed(addressName, confirmed)
+        if (requireImage(addressName).state === "building" || followerOf(addressName) !== undefined) throw new Error("A build of this project's machine image is running.")
+        return follow(addressName, (ports, of) => buildImage(ports, of, archive, () => {
           if (confirmed.inherited) signal?.throwIfAborted()
-          requireConfirmed(projectRoot, confirmed)
+          requireConfirmed(addressName, confirmed)
         }, attempt))
       })
       await ended
-      return requireImage(projectRoot)
+      return requireImage(addressName)
     },
     hasBuildFollowers: () => followed.size > 0,
     followBuild: continueBuild,

@@ -29,10 +29,10 @@ function computer() {
   const { onAccountFile, heard } = createAccountFileHints()
   return {
     clock, write,
-    runtime: (projectRoot = "/project") => createLiveRecorder({ store: { read, async write(...entry) {
+    runtime: (addressName = "/project") => createLiveRecorder({ store: { read, async write(...entry) {
       await write(...entry)
       heard(liveFile("installed"))
-    } }, projectRoot, now }),
+    } }, addressName, now }),
     view() {
       const view = createLiveView({ userDataRoot, lane: "installed", onAccountFile, now })
       closers.push(() => { view[Symbol.dispose]() })
@@ -170,7 +170,7 @@ describe("what a runtime found", () => {
     await write("/source", { ...before, outdated: { reasons: ["bytes", "age", "commits"], at: NOON } })
     await write("/project", { ...before, outdated: { reasons: ["bytes", "recipe"], at: NOON } })
     const asked: string[] = []
-    const ask = (projectRoot: string, reasons: readonly string[]): void => { asked.push(`${projectRoot} ${reasons.join(", ")}`) }
+    const ask = (addressName: string, reasons: readonly string[]): void => { asked.push(`${addressName} ${reasons.join(", ")}`) }
     ;(await account(view())).followOutdated(ask)
     expect(asked).toEqual(["/project recipe"])
     ;(await account(view(), NOON + 1)).followOutdated(ask)

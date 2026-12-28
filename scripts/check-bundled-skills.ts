@@ -45,9 +45,11 @@ import { LAUNCHED_AGENT_TERM, UNATTENDED_CHAT_TERM } from "../src/orchestration/
 import { agentTypeOf } from "../src/orchestration/config/policy/definition-availability.js";
 import { parentRoleId } from "../src/orchestration/config/roles.js";
 import { KERNEL_PROMPT_SECTIONS } from "../src/protocol/settings/prompt-sections.js";
+import { projectStateDir, type ProjectStateDir } from "../src/infra/platform/files/project-state-directory.js";
 
 interface CheckDirectories {
   readonly projectRoot: string;
+  readonly stateDir: ProjectStateDir;
   readonly userDataRoot: string;
   readonly accountHome: string;
 }
@@ -140,7 +142,7 @@ if (import.meta.main) {
   // State roots the check does not read: a scratch dir keeps the user's real
   // ~/.flywheel and ~/.agents libraries out of a repository gate.
   const scratch = mkdtempSync(join(tmpdir(), "flywheel-bundled-skills-"));
-  const directories = { projectRoot: repoRoot, userDataRoot: scratch, accountHome: scratch };
+  const directories = { projectRoot: repoRoot, stateDir: projectStateDir(repoRoot), userDataRoot: scratch, accountHome: scratch };
   // Persona tool entries name the benchmark tool in a source run, so the catalog
   // is the source one for both views; only the bundles differ.
   installModuleCatalog({ otherModules: () => [...SHIPPED_OTHER_MODULES, ...DEVELOPMENT_MODULES] });

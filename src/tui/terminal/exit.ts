@@ -1,6 +1,6 @@
 // Module-scoped because the exit handler is process-global by nature; the terminal
 // state, SIGINT handler, and renderer instance all have one-per-process identity.
-// Converting to a factory + DI would thread props through shell.tsx and app.tsx for
+// Converting to a factory + DI would thread props through the shell and app.tsx for
 // no new capability (there is no second exit controller to inject). Consistent with
 // the Dependency Inversion rule of docs/elegance.md: when a rule produces indirection without depth, don't.
 
@@ -47,8 +47,14 @@ export function setExitHandler(handler: () => void): void {
   globalExit = handler
 }
 
-export function registerPreExitCleanup(fn: () => Promise<void>): void {
+/** Runs `fn` when the exit begins, before the renderer goes. The returned
+ *  release forgets it, for an owner that leaves before the terminal does. */
+export function registerPreExitCleanup(fn: () => Promise<void>): () => void {
   preExitCleanups.push(fn)
+  return () => {
+    const index = preExitCleanups.indexOf(fn)
+    if (index !== -1) preExitCleanups.splice(index, 1)
+  }
 }
 
 /** The renderer's side of a handoff: give the terminal back in its original
@@ -74,13 +80,13 @@ export function setRendererHandoff(handoff: RendererHandoff | null): void {
   rendererHandoff = handoff
 }
 
-/** The shell names what the person is looking at, for a successor to restore. */
+/** The terminal names what the person is looking at, for a successor to restore. */
 export function setLaunchStateCapture(capture: (() => LaunchState) | null): void {
   launchStateCapture = capture
 }
 
 export interface LeftTerminal {
-  /** The place the shell captured, or undefined before the shell mounted. */
+  /** The place the terminal captured, or undefined before the shell mounted. */
   readonly state: LaunchState | undefined
   /** Takes the terminal back after a handoff that could not happen, leaving
    *  the blank screen first when the terminal was left blank. */

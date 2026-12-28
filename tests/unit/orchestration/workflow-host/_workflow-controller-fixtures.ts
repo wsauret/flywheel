@@ -18,7 +18,7 @@ import { CONFIG_DEFAULTS } from "../../../../src/orchestration/config/schema/sch
 import { captureRuntimeConfigRequest } from "../../../../src/orchestration/config/request-config"
 import type { WorkflowDeps } from "../../../../src/orchestration/agent-runtime/runner/workflow-deps"
 import { fixtureDefinitions, repoModules } from "../../../helpers/project-definitions"
-import { testDirectories } from "../../../helpers/directories"
+import { testDirectories, projectFolders } from "../../../helpers/directories"
 import { testCapabilityModules, testEligibility, testProviderRegistry } from "../../../helpers/provider-authority"
 import { composeRealmModuleSnapshot } from "../../../../src/orchestration/module-contract/module-composition.js"
 import { type ModuleId, workflowRunOwner, workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
@@ -40,6 +40,7 @@ import { authProviders } from "../../../helpers/auth-context.js"
 import { createMockWorkflowHosts } from "./_workflow-host-fixtures.js"
 import { createWorkflowAuthOwner } from "../../../../src/orchestration/auth/session-auth-profile.js"
 import { planEveryCapability } from "../../../helpers/attempt-brief.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 /** Account authorities every fixture deps object publishes. They name the
  *  isolated test account home, so nothing reads the developer's account state. */
@@ -97,8 +98,8 @@ const fixtureManagers = new WeakMap<SessionManager, { projectRoot: string; store
 export function createMockManager(defaults?: { executionCwd?: string; projectRoot?: string }): SessionManager {
   const projectRoot = defaults?.projectRoot ?? mkdtempSync(join(tmpdir(), "flywheel-workflow-manager-"))
   if (!defaults?.projectRoot) trackProjectRoot(projectRoot)
-  const store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
-  const manager = createSessionManager({ projectRoot, executionCwd: defaults?.executionCwd ?? projectRoot, store })
+  const store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot))))
+  const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: defaults?.executionCwd ?? projectRoot, store })
   const observed = {
     ...manager,
     publishWorkflow: mock(manager.publishWorkflow),
@@ -192,7 +193,7 @@ export async function modelLaunch(deps: Pick<WorkflowControllerDeps, "manager">,
 
 /** A self-contained file launch in this parent's scratch directory. */
 export function fixtureSource(deps: Pick<WorkflowControllerDeps, "projectRoot">, chatSessionId = "parent-chat", content = readFileSync(join(import.meta.dir, "../../../fixtures/workflow-project/workflows/repair.yaml"), "utf8")) {
-  const sessionDir = resolveSessionDir(chatSessionId, deps.projectRoot)
+  const sessionDir = resolveSessionDir(chatSessionId, projectStateDir(deps.projectRoot))
   mkdirSync(sessionDir, { recursive: true })
   return { kind: "path" as const, path: stagedWorkflowContent(sessionDir, content).path }
 }
@@ -200,7 +201,7 @@ export function fixtureSource(deps: Pick<WorkflowControllerDeps, "projectRoot">,
 /** Restore a definition for a run that already launched. Launch tests exercise authority and verification through the controller. */
 export async function fixtureWorkflow(deps: Pick<WorkflowControllerDeps, "projectRoot">, content?: string) {
   const source = fixtureSource(deps, "parent-chat", content)
-  const loaded = await readPathWorkflow({ path: source.path, sessionDir: realpathSync(resolveSessionDir("parent-chat", deps.projectRoot)), revision: DEFINITIONS.captureRevision() })
+  const loaded = await readPathWorkflow({ path: source.path, sessionDir: realpathSync(resolveSessionDir("parent-chat", projectStateDir(deps.projectRoot))), revision: DEFINITIONS.captureRevision() })
   if (!loaded.ok) throw new Error(loaded.reason)
   return loaded.workflow
 }
@@ -238,7 +239,7 @@ export function createDeps(overrides?: ControllerFixtureOverrides): WorkflowCont
   const fixture = fixtureManagers.get(manager)
   const projectRoot = controllerOverrides.projectRoot ?? fixture?.projectRoot ?? mkdtempSync(join(tmpdir(), "flywheel-workflow-ctrl-"))
   if (!controllerOverrides.projectRoot && !fixture) trackProjectRoot(projectRoot)
-  const store = fixture?.store ?? trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
+  const store = fixture?.store ?? trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot))))
   const eventReader = controllerOverrides.eventReader ?? asAsyncEventReadSurface(store)
   const authAdmission = controllerOverrides.authAdmission ?? createSessionAuthAdmission({
     materialize: async () => { throw new Error("unexpected retirement") },

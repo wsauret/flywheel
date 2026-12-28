@@ -1,5 +1,6 @@
 import type { DebugLogRecordInput } from "../../../infra/diagnostics/debug-log.js"
 import type { StartupDirectories } from "../../../infra/platform/files/directory-authorities.js"
+import type { ProjectId } from "../../../infra/projects/project-records.js"
 import { runModuleMaintenance } from "../../module-contract/module-catalog.js"
 import { installCrashPolicy, recordFatal } from "../../../infra/process/crash-policy.js"
 import { errorDetail, errorMessage } from "../../../infra/diagnostics/error-message.js"
@@ -18,6 +19,11 @@ import { reclaimStoreExclusively, type StoreReclaimResult } from "../../workspac
 import { sweepIdleScratch } from "../../session/persistence/storage/session-artifacts.js"
 import { mutationGitDirectoryName, mutationGitRuntimeExists } from "../../agent-runtime/tools/bash/git/bash-git-wrapper.js"
 import type { WorkerSelf } from "../../../infra/process/workers/bun-worker-rpc.js"
+import { finishLeftProjects, leaveProject, type LeaveRequest } from "../place/leave-project.js"
+import { type PlaceFacts, settleProjectData } from "../place/project-data-work.js"
+import type { ProjectRefusal } from "../../../protocol/runtime/project-acts.js"
+import { type ServeStartRefusal, startRefusalOf } from "../../../protocol/runtime/serve-handshake.js"
+import { type MeasureRequest, measureProjects, type ProjectMeasure } from "./project-measure.js"
 import { createProjectExecutionState } from "../project-state/project-execution-state.js"
 import type { ProjectStateClient } from "../project-state/project-state-client.js"
 import { connectProjectStateChannel } from "../project-state/project-state-channel.js"
@@ -30,7 +36,14 @@ import { runHistoryCorrectionScan } from "../../session/conversation/tree/conver
  *    text store, and the incremental vacuum while the project runs no work, in
  *    bounded steps that stop when work starts.
  *  - `reclaim`: the Reclaim storage command's erase, prune, and rebuild,
- *    on a project the account has closed, so it has no state channel. */
+ *    on a project the account has closed, so it has no state channel.
+ *  - `place`: the move or the join of a project's data, which an open waits
+ *    for, before anything has the project open.
+ *  - `leave`: the end of a project that a person asked for, on projects that
+ *    the account has closed.
+ *  - `finish-left`: the ends that an earlier service did not finish, or only
+ *    those that the open of a project waits for.
+ *  - `measure`: the numbers of the Projects view, while a view is open. */
 
 /** How far each search of idle reclaim looked in the project's last runs, by
  *  the fact type of a superseded prune or by the id of a fact pass. */
@@ -38,28 +51,37 @@ export interface IdleSearchBounds { readonly [search: string]: number }
 
 export type RuntimeMaintenanceWorkerInit = {
   readonly flywheel: "maintenance.init"
-  readonly directories: StartupDirectories
   /** The Worker's end of its guardian generation. */
   readonly ownership: MessagePort
 } & (
   | {
+    readonly directories: StartupDirectories
     readonly job: "startup" | "idle-reclaim"
+    readonly projectId: string
     /** The Worker's end of the project's state channel, which the account
      *  serves from the project's one writer. */
     readonly state: MessagePort
     readonly searchedThrough?: IdleSearchBounds
   }
-  | { readonly job: "reclaim" }
+  | { readonly job: "reclaim"; readonly directories: StartupDirectories }
+  | { readonly job: "place"; readonly facts: PlaceFacts }
+  | { readonly job: "leave"; readonly request: LeaveRequest }
+  | { readonly job: "finish-left"; readonly userDataRoot: string; readonly project?: { readonly id: ProjectId; readonly root: string } }
+  | { readonly job: "measure"; readonly requests: readonly MeasureRequest[] }
 )
 
 /** The frames the maintenance Worker posts to its owner: its log records,
  *  the store usage a project job measured last, that a project job did all its
- *  work, and the reclaim's result. */
+ *  work, the reclaim's result, and in `maintenance.placed` what the open of a
+ *  project waits for, with the failure of that open when there is one. */
 export type RuntimeMaintenanceWorkerFrame =
   | { readonly flywheel: "maintenance.log"; readonly record: DebugLogRecordInput }
   | { readonly flywheel: "maintenance.usage"; readonly usage: StoreUsage }
   | { readonly flywheel: "maintenance.finished" }
   | { readonly flywheel: "maintenance.reclaimed"; readonly result: StoreReclaimResult }
+  | { readonly flywheel: "maintenance.placed"; readonly error?: string; readonly refusal?: ServeStartRefusal }
+  | { readonly flywheel: "maintenance.left"; readonly refusal?: ProjectRefusal }
+  | { readonly flywheel: "maintenance.measured"; readonly measure: ProjectMeasure }
   | { readonly flywheel: "maintenance.searched"; readonly search: string; readonly through: number }
 
 const log = Log.create({ service: "runtime-maintenance" })
@@ -81,13 +103,37 @@ export async function runRuntimeMaintenanceWorker(worker: WorkerSelf, init: Runt
   })
   const post = (frame: RuntimeMaintenanceWorkerFrame): void => { worker.postMessage(frame, []) }
   const ownership = connectOwnedProcessBridge({ port: init.ownership })
-  const state = init.job === "reclaim" ? undefined : connectProjectStateChannel(createMessagePortProcessEndpoint({ port: init.state, decode: (value) => value }), { kind: "maintenance", projectId: init.directories.projectRoot })
+  const state = !("state" in init) ? undefined : connectProjectStateChannel(createMessagePortProcessEndpoint({ port: init.state, decode: (value) => value }), { kind: "maintenance", projectId: init.projectId })
   await runRuntimeMaintenanceLifecycle({
     lifetime: ownership.lifetime,
     work: async (signal) => {
-      if (!state) {
+      if (init.job === "measure") return await measureProjects(init.requests, signal, (measure) => { post({ flywheel: "maintenance.measured", measure }) })
+      if (init.job === "leave") {
         try {
-          post({ flywheel: "maintenance.reclaimed", result: await reclaimStoreExclusively(init.directories.projectRoot) })
+          const refusal = await leaveProject(init.request, ownedCommandRunner(ownership.launcher))
+          post({ flywheel: "maintenance.left", ...(refusal === undefined ? {} : { refusal }) })
+        } catch (error) {
+          // The person who asked reads these words, and the lifecycle records the error.
+          post({ flywheel: "maintenance.left", refusal: { kind: "failed", message: errorMessage(error) } })
+          throw error
+        }
+        return
+      }
+      if (init.job === "place" || init.job === "finish-left") {
+        try {
+          await (init.job === "place" ? settleProjectData(init.facts) : finishLeftProjects(init.userDataRoot, ownedCommandRunner(ownership.launcher), init.project))
+          post({ flywheel: "maintenance.placed" })
+        } catch (error) {
+          // The open that waits fails with these words, and the lifecycle records the error.
+          const refusal = startRefusalOf(error)
+          post({ flywheel: "maintenance.placed", error: errorMessage(error), ...(refusal === undefined ? {} : { refusal }) })
+          throw error
+        }
+        return
+      }
+      if (init.job === "reclaim") {
+        try {
+          post({ flywheel: "maintenance.reclaimed", result: await reclaimStoreExclusively(init.directories) })
         } catch (error) {
           // The person reads the message, and the lifecycle records the error.
           post({ flywheel: "maintenance.reclaimed", result: { outcome: { kind: "failed", message: errorMessage(error) } } })
@@ -95,7 +141,8 @@ export async function runRuntimeMaintenanceWorker(worker: WorkerSelf, init: Runt
         }
         return
       }
-      const dbPath = resolveEventStoreDbFile(init.directories.projectRoot)
+      if (state === undefined) throw new Error("A project job has the project's state channel")
+      const dbPath = resolveEventStoreDbFile(init.directories.stateDir)
       // A usage read is page headers and one index walk, so it never holds
       // the job past its work.
       const postUsage = (supersededBytes: number): void => {
@@ -209,8 +256,8 @@ async function runIdleReclaim(
   listeners: { readonly onSearched: (search: string, through: number) => void; readonly onPending: (supersededBytes: number) => void },
 ): Promise<void> {
   const started = performance.now()
-  const dbPath = resolveEventStoreDbFile(directories.projectRoot)
-  const erased = await eraseDeletedSessions(directories.projectRoot, (sessionIds) => state.upkeep.eraseDeletedSessionsStep(sessionIds), signal)
+  const dbPath = resolveEventStoreDbFile(directories.stateDir)
+  const erased = await eraseDeletedSessions(directories, (sessionIds) => state.upkeep.eraseDeletedSessionsStep(sessionIds), signal)
   const pruned = await pruneSupersededFactsThrough(dbPath, (step) => state.upkeep.pruneSupersededStep(step.eventType, step.positions), { signal, plannedThrough: searchedThrough, onPlanned: listeners.onSearched, onPending: listeners.onPending })
   // It writes its own record, because it is one unit of work with its own evidence.
   await sweepStagedContent(dbPath, state.upkeep, signal)
@@ -245,7 +292,7 @@ async function runStartupSteps(directories: StartupDirectories, launcher: Launch
   // The state client is the reader, as in the executor, so a projection that
   // maintenance holds is keyed by the same object that releases it.
   const input = { directories, launcher, reader: state, writer, signal }
-  const dbPath = resolveEventStoreDbFile(directories.projectRoot)
+  const dbPath = resolveEventStoreDbFile(directories.stateDir)
   // A withdrawn job is not a failed step; the step runner ends the run.
   const contained = (failure: string, step: () => Promise<void>) => async (): Promise<void> => {
     try {
@@ -270,7 +317,7 @@ async function runStartupSteps(directories: StartupDirectories, launcher: Launch
     // agents left clones behind, and nothing else waits on it.
     contained("idle scratch sweep failed", async () => {
       const startedAt = Date.now()
-      const swept = await sweepIdleScratch({ projectRoot: directories.projectRoot, now: startedAt, signal, runGit: ownedCommandRunner(launcher), mutationGit: { current: mutationGitDirectoryName(process.execPath, process.platform), runtimeExists: mutationGitRuntimeExists } })
+      const swept = await sweepIdleScratch({ stateDir: directories.stateDir, now: startedAt, signal, runGit: ownedCommandRunner(launcher), mutationGit: { current: mutationGitDirectoryName(process.execPath, process.platform), runtimeExists: mutationGitRuntimeExists } })
       log.info("idle scratch sweep done", { ...swept, durationMs: Date.now() - startedAt })
     }),
   ])

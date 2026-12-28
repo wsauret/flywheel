@@ -17,7 +17,7 @@ import type { ExecutionWhitelist } from "../../../../../../src/orchestration/age
 import { settleFileMutationArtifact } from "../../../../../../src/orchestration/agent-runtime/tools/edit/file-mutation-artifact.js";
 import { directCodeModeOutput, type RuntimeTool, type ToolResult } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import * as sessionArtifacts from "../../../../../../src/orchestration/session/persistence/storage/session-artifacts.js";
-import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { recordingAttribution } from "../../../../../helpers/git-ai-attribution.js";
 import { codeModeRuntimeOver, codeModeServices } from "../../../../../helpers/code-mode-worker.js";
 import { plannedRequest, RequestToolMap, testCapabilityModules, testKernelToolDeps, testRuntimeConfigCapture } from "../../../../../helpers/request-tool-surface.js";
@@ -41,7 +41,7 @@ describe("script calls of direct tools", () => {
   async function scriptValue(bash: RuntimeTool, root: string, whitelist?: ExecutionWhitelist) {
     const batch = createNestedToolDispatchBatch({
       executionAdmission: () => ({ ok: true }), tools: new RequestToolMap([["bash", bash]]),
-      context: { ...nestedContext(), projectRoot: root, executionCwd: root }, gate: createToolConcurrencyGate(10), parentToolUseId: "outer",
+      context: { ...nestedContext(), ...projectFolders(root), executionCwd: root }, gate: createToolConcurrencyGate(10), parentToolUseId: "outer",
       publisher: eventPublisher([]),
       ...(whitelist ? { executionWhitelist: whitelist } : {}),
     });
@@ -79,7 +79,7 @@ describe("script calls of direct tools", () => {
     const applied: StoredFact[] = [];
     const writer = committingFactWriter([]);
     subscribeNestedToolFacts(writer, (fact) => { applied.push(fact); });
-    const durableContext = { ...nestedContext(), projectRoot: root, executionCwd: root, sessionEventWriter: writer };
+    const durableContext = { ...nestedContext(), ...projectFolders(root), executionCwd: root, sessionEventWriter: writer };
     const full = Array.from({ length: 50 }, (_, index) => `test ${index} passed`).join("\n");
     const compressed = bashReturning({ content: "50 tests passed\n[exit code: 0]", fullContent: full, outcome: "ok", details: { background: false, exitCode: 0, durationMs: 10 }, commandOutput: { output: "50 tests passed" } });
     const batch = createNestedToolDispatchBatch({
@@ -157,7 +157,7 @@ describe("script calls of direct tools", () => {
     expect(surface.historicalRegistrationId("edit", model, "openai")).toBeUndefined();
     expect(surface.usableToolNames.has("edit")).toBe(true);
     const root = realpathSync.native(directory("nested-edit-"));
-    const context = { ...nestedContext(), projectRoot: root, executionCwd: root };
+    const context = { ...nestedContext(), ...projectFolders(root), executionCwd: root };
     const calls: string[] = [];
     context.createNestedToolDispatchBatch = (options) => createNestedToolDispatchBatch({
       ...options, context, gate: createToolConcurrencyGate(1), publisher: eventPublisher(calls), executionAdmission: surface.executionAdmission,

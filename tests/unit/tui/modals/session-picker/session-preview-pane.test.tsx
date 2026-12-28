@@ -4,64 +4,91 @@ import { describe, expect, it } from "bun:test"
 import { ScrollBoxRenderable, TextRenderable, type Renderable } from "@opentui/core"
 import { createSignal } from "solid-js"
 import { testRender } from "../../../../helpers/tui-render.js"
-import { createComponent } from "solid-js/web"
-import type { SessionPreviewState } from "../../../../../src/tui/modals/session-picker/use-session-preview.js"
+import type { SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
+import type { SessionPreviewAppService } from "../../../../../src/tui/modals/session-picker/use-session-preview.js"
 import type { HydratedOutputRange, OutputRangeRequest } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import type { AnyBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
 import { hydrateDerivedOutputRange } from "../../../../../src/orchestration/app-service/projections/output/transcript-queries.js"
 import { indexOutputBlocks } from "../../../../../src/orchestration/session/conversation/transcript/branch-history-builder.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { session as catalogSession } from "../../hooks/_session-modal-fixtures.js"
-import type { SessionPickerResult } from "../../../../../src/tui/modals/session-picker/picker-types.js"
+import type { KnownProjectState } from "../../../../../src/protocol/rpc/account-feed.js"
+import { feedChat, feedChatOf, feedProject } from "../../../../helpers/feed-projects.js"
+import type { PickerRow, PickerSessionRow } from "../../../../../src/tui/modals/session-picker/picker-types.js"
 import { scrollFrameHook } from "../../../../helpers/scroll-frame-hook.js"
 import { viewerSurface } from "../../child-viewer/_child-session-viewer-fixtures.js"
 import { detailView } from "../../../../helpers/runtime-views.js"
+import { catalogRow } from "../../../../helpers/session-catalog.js"
+import { accountFeed, ALPHA, BETA, chatLine, handed, terminals, waitUntil, whole } from "../../shell/terminal/_terminal-shell-fixtures.js"
+
+const terminal = terminals()
+
+const project = feedProject("project", [])
+
+function pickerRow(row: SessionCatalogRow): PickerSessionRow {
+  return { kind: "session", id: row.id, group: "Recent", lastActiveAt: 0, chat: feedChatOf(row), project, catalog: row }
+}
 
 function descendants(node: Renderable): Renderable[] {
   return [node, ...node.getChildren().flatMap(descendants)]
 }
 
-async function renderPreview(preview: SessionPreviewState, session?: Parameters<typeof import("../../../../../src/tui/modals/session-picker/session-preview-pane.js").SessionPreviewPane>[0]["session"]): Promise<string> {
-  const [{ SessionPreviewPane }, { ThemeProvider }] = await Promise.all([
-    import("../../../../../src/tui/modals/session-picker/session-preview-pane.js"),
-    import("../../../../../src/tui/context/theme.js"),
-  ])
-  const result = await testRender(
-    () =>
-      createComponent(ThemeProvider, {
-        mode: "dark",
-        get children() {
-          return createComponent(SessionPreviewPane, {
-            preview: preview.status === "idle" ? preview : { ...preview, sessionId: preview.sessionId ?? "test-preview" },
-            session,
-            width: 60,
-            height: 10,
-          })
-        },
-      }),
-    { width: 60, height: 10 },
-  )
+/** The lines of text above the frame that names the chat. */
+function factLines(frame: string): string[] {
+  const lines = frame.split("\n")
+  return lines.slice(0, lines.findIndex((line) => line.includes("Preview"))).map((line) => line.trim()).filter(Boolean)
+}
 
+type ReadingPaneProps = Parameters<typeof import("../../../../../src/tui/modals/session-picker/session-reading-pane.js").SessionReadingPane>[0]
+
+/** The pane of a row, with a list that reaches no chat unless `client` answers. */
+async function readingPane() {
+  const [{ SessionReadingPane }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
+    import("../../../../../src/tui/modals/session-picker/session-reading-pane.js"),
+    import("../../../../../src/tui/context/theme.js"),
+    import("../../../../../src/tui/context/tick-pool-context.js"),
+  ])
+  return function Pane(props: Pick<ReadingPaneProps, "row" | "width" | "height"> & Partial<Pick<ReadingPaneProps, "frontProject" | "compact" | "onFollowLink">> & {
+    readonly now?: number
+    readonly client?: SessionPreviewAppService
+    readonly onOpen?: ReadingPaneProps["list"]["openFromPreview"]
+  }) {
+    const list: ReadingPaneProps["list"] = {
+      previewClient: () => { const { client } = props; return client && (() => client) },
+      openFromPreview: (row, open) => { props.onOpen?.(row, open) },
+      pickerNow: () => props.now ?? 0,
+    }
+    return <ThemeProvider mode="dark"><TickPoolProvider>
+      <SessionReadingPane list={list} row={props.row} frontProject={props.frontProject ?? project.id} width={props.width} height={props.height} compact={props.compact ?? false}
+        showThinking={false} diffColors={() => "theme"} onFollowLink={(id, uri) => { props.onFollowLink?.(id, uri) }} />
+    </TickPoolProvider></ThemeProvider>
+  }
+}
+
+const answers = (blocks: readonly AnyBlock[]): SessionPreviewAppService => ({
+  query: async ({ request }) => hydrateDerivedOutputRange({ ...indexOutputBlocks(blocks), consistencyToken: "v1" }, request),
+  onLane: fakeLanes().onLane,
+})
+
+/** The frame of a chat's pane once its first read answered. */
+async function paneFrame(row: PickerRow, client: SessionPreviewAppService): Promise<string> {
+  const Pane = await readingPane()
+  const rendered = await testRender(() => <Pane row={row} client={client} width={76} height={14} />, { width: 76, height: 14 })
   try {
-    await result.renderOnce()
-    return result.captureCharFrame()
+    for (let i = 0; i < 4; i++) { await Bun.sleep(1); await rendered.flush() }
+    return rendered.captureCharFrame()
   } finally {
-    result.renderer.destroy()
+    rendered.renderer.destroy()
   }
 }
 
 describe("SessionPreviewPane", () => {
-  it("keeps the mounted Sessions list and preview through the layout breakpoint and catalog replacement", async () => {
-    const [{ SessionModal }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
-      import("../../../../../src/tui/modals/session-picker/session-modal.js"),
-      import("../../../../../src/tui/context/theme.js"),
-      import("../../../../../src/tui/context/tick-pool-context.js"),
-    ])
+  it("keeps the mounted preview, its open rows, and the reading place through a resize, a catalog replacement, and a break", async () => {
+    const Pane = await readingPane()
     const lanes = fakeLanes()
     const selected = catalogSession({ id: "a" })
-    const [catalog, setCatalog] = createSignal<SessionPickerResult>({
-      rows: [{ kind: "session", id: "a", group: "Recent", lastActiveAt: 0, session: selected }], totalMatches: 1, capped: false, effectiveHighlightQuery: "", timeAgoWidth: 0, searchingMessages: false,
-    })
+    const [row, setRow] = createSignal(pickerRow(selected))
+    const [width, setWidth] = createSignal(119)
     const calls: { request: OutputRangeRequest; resolve: (range: HydratedOutputRange) => void; reject: (error: Error) => void }[] = []
     const held: AnyBlock[] = [
       { kind: "text", id: "intro", timestamp: 0, content: "earlier content" },
@@ -74,27 +101,9 @@ describe("SessionPreviewPane", () => {
       { kind: "tool", id: "lookup", name: "read", action: "file_read", presentation: { name: "Read", detail: "main.ts" }, status: "completed", timestamp: 5 },
     ]
     const range = (blocks: readonly AnyBlock[], request: OutputRangeRequest) => hydrateDerivedOutputRange({ ...indexOutputBlocks(blocks), consistencyToken: "v1" }, request)
-    const presentation = { value: "", cursor: 0, selection: null, preferredVisualColumn: null }
-    const rendered = await testRender(() => createComponent(ThemeProvider, {
-      mode: "dark",
-      get children() {
-        return createComponent(TickPoolProvider, {
-          get children() {
-            return createComponent(SessionModal, {
-              get result() { return catalog() }, cursor: 0, navigationRevision: 0, actions: [],
-              appService: { query: ({ request }) => new Promise<HydratedOutputRange>((resolve, reject) => calls.push({ request, resolve, reject })), onLane: lanes.onLane },
-              onClose: () => {}, onRowClick: () => {}, onOpenFromPreview: () => {}, filterQuery: "", inputPresentation: presentation,
-              inputPlaceholder: "Search", renaming: false, renamePresentation: () => presentation, statusView: () => undefined, chatMark: () => undefined, now: 0,
-            })
-          },
-        })
-      },
-    }), { width: 44, height: 20 })
+    const client: SessionPreviewAppService = { query: ({ request }) => new Promise<HydratedOutputRange>((resolve, reject) => calls.push({ request, resolve, reject })), onLane: lanes.onLane }
+    const rendered = await testRender(() => <Pane row={row()} client={client} width={width()} height={24} />, { width: 120, height: 24 })
     try {
-      await rendered.renderOnce()
-      for (let i = 0; i < 6; i++) await Bun.sleep(30)
-      expect(calls).toHaveLength(0)
-      rendered.resize(119, 40)
       await rendered.renderOnce()
       for (let i = 0; i < 6; i++) await Bun.sleep(30)
       const initial = calls[0]
@@ -103,8 +112,8 @@ describe("SessionPreviewPane", () => {
       await Promise.resolve()
       await rendered.renderOnce()
       const scrollers = descendants(rendered.renderer.root).filter(node => node instanceof ScrollBoxRenderable)
-      expect(scrollers).toHaveLength(2)
-      const preview = scrollers[1]
+      expect(scrollers).toHaveLength(1)
+      const preview = scrollers[0]
       if (!preview) throw new Error("missing preview scroller")
       const update = scrollFrameHook(preview)
       const paint = async () => {
@@ -140,32 +149,20 @@ describe("SessionPreviewPane", () => {
       await paint()
       const readingOffset = preview.scrollTop
       expect(readingOffset).toBeGreaterThan(0)
-      for (const width of [120, 119]) {
-        rendered.resize(width, 40)
+      for (const columns of [50, 119]) {
+        setWidth(columns)
         await paint()
         const current = descendants(rendered.renderer.root)
         expect(scrollers.every(node => current.includes(node))).toBe(true)
         expect(current.includes(tool)).toBe(true)
-        if (width === 119) expect(preview.scrollTop).toBe(readingOffset)
+        if (columns === 119) expect(preview.scrollTop).toBe(readingOffset)
         else expect(preview.scrollTop).toBeGreaterThan(readingOffset)
         expect(rendered.captureCharFrame()).toContain("reading line 9")
       }
-      rendered.resize(44, 20)
-      await paint()
-      expect(rendered.captureCharFrame()).not.toContain("reading line")
-      rendered.resize(119, 40)
-      await paint()
-      expect(descendants(rendered.renderer.root)).toContain(tool)
-      expect(preview.scrollTop).toBe(readingOffset)
-      const top = preview.viewport.y
-      setCatalog({ ...catalog(), rows: [{ kind: "session", id: "a", group: "Recent", lastActiveAt: 0, session: {
-        ...selected, title: "updated", totalsLoading: false, totalCost: 1, totalBilledCost: 0, priceUnavailable: false,
-        totalTokens: 200, contextPercent: 10, contextPromptTokens: 50, durationMs: 1000,
-      } }] })
+      setRow(pickerRow({ ...selected, title: "updated" }))
       await paint()
       for (let i = 0; i < 6; i++) await Bun.sleep(30)
       expect(calls).toHaveLength(1)
-      expect(preview.viewport.y).toBe(top)
       lanes.open()
       for (let i = 0; i < 6; i++) await Bun.sleep(30)
       calls[1]?.reject(new Error("recovery failed"))
@@ -173,7 +170,7 @@ describe("SessionPreviewPane", () => {
       await Promise.resolve()
       await paint()
       expect(descendants(rendered.renderer.root).includes(preview)).toBe(true)
-      expect(rendered.captureCharFrame()).toContain("Preview is out of date")
+      expect(rendered.captureCharFrame()).toContain("Preview · project · out of date")
       expect(rendered.captureCharFrame()).toContain("reading line 9")
       expect(preview.scrollTop).toBe(readingOffset)
       lanes.open()
@@ -216,7 +213,7 @@ describe("SessionPreviewPane", () => {
       expect(descendants(preview).includes(received)).toBe(true)
       expect(received.y - preview.viewport.y).toBe(receivedOffset)
       expect(rendered.captureCharFrame()).toContain("Message from")
-      setCatalog({ ...catalog(), rows: [{ kind: "session", id: "b", group: "Recent", lastActiveAt: 0, session: catalogSession({ id: "b" }) }] })
+      setRow(pickerRow(catalogSession({ id: "b" })))
       await rendered.renderOnce()
       expect(rendered.captureCharFrame()).not.toContain("reading line")
       expect(rendered.captureCharFrame()).not.toContain("disclosed tool output")
@@ -232,6 +229,55 @@ describe("SessionPreviewPane", () => {
     } finally {
       rendered.renderer.destroy()
     }
+  })
+
+  it("shows what the feed knows of a chat whose project a read would start, and what Enter does there, and reads nothing", async () => {
+    const Pane = await readingPane()
+    const chat = feedChat("zone", { title: "Zone pick", lastActiveAt: 0, question: { openedAt: 1, line: "Which zone?" } })
+    const at = (state: KnownProjectState): PickerRow[] => {
+      const data = feedProject("data", [chat], { state })
+      return [{ kind: "session", id: "zone", group: "Needs you", lastActiveAt: 0, chat, project: data }, { kind: "new", id: "new", project: data }]
+    }
+    const [rows, setRows] = createSignal(at({ kind: "asleep" }))
+    const [cursor, setCursor] = createSignal(0)
+    const rendered = await testRender(() => <Pane row={rows()[cursor()]!} frontProject="a" now={2 * 60 * 60_000} width={124} height={40} />, { width: 124, height: 40 })
+    const pane = async () => {
+      await rendered.flush()
+      return factLines(rendered.captureCharFrame())
+    }
+    try {
+      expect(await pane()).toEqual(["data · asleep", "/work/data", "Zone pick", "Last active 2h ago", "Opening this session starts data.", "Waits for your answer: Which zone?"])
+      setCursor(1)
+      expect(await pane()).toEqual(["data · asleep", "/work/data", "Starts a session in data."])
+      setRows(at({ kind: "failed", error: "The folder /work/data is gone. Restore it, or remove the project from the list with ctrl+d." }))
+      expect((await pane()).join(" ")).toContain("Could not open: The folder /work/data is gone. Restore it, or remove the project from the list with ctrl+d.")
+      setRows(at({ kind: "held", by: "dev" }))
+      expect(await pane()).toEqual(["data · open in the dev Flywheel", "/work/data", "Nothing here can open while data is open in the dev Flywheel."])
+      setRows(at({ kind: "held", by: "another-system" }))
+      expect((await pane()).join(" ")).toBe("data · may be open on another system /work/data Flywheel on another system, such as a container, may have data open. Open this only to say that it has ended.")
+    } finally {
+      rendered.renderer.destroy()
+    }
+  })
+
+  // At 80x24 the pane has 10 lines, 4 of them its frame, so only the end of the longest text is cut.
+  it("names the chat and what Enter does, and starts the long text, in the short pane of an 80x24 terminal", async () => {
+    const Pane = await readingPane()
+    const pane = async (chat: ReturnType<typeof feedChat>, state: KnownProjectState) => {
+      const row: PickerRow = { kind: "session", id: "zone", group: "Recent", lastActiveAt: 0, chat, project: feedProject("data", [chat], { state }) }
+      const rendered = await testRender(() => <Pane row={row} compact frontProject="a" now={2 * 60 * 60_000} width={80} height={10} />, { width: 80, height: 10 })
+      try {
+        await rendered.flush()
+        return factLines(rendered.captureCharFrame())
+      } finally {
+        rendered.renderer.destroy()
+      }
+    }
+    const question = "Which of the zones should the import of the older parcels use when two of them overlap, and what happens to the rest?"
+    const asleep = await pane(feedChat("zone", { title: "Zone pick", lastActiveAt: 0, question: { openedAt: 1, line: question } }), { kind: "asleep" })
+    expect(asleep).toEqual(["data · asleep", "/work/data", "Zone pick", "Last active 2h ago", "Opening this session starts data.", expect.stringMatching(/^Waits for your answer: Which of the zones/)])
+    const failed = await pane(feedChat("zone", { title: "Zone pick", lastActiveAt: 0 }), { kind: "failed", error: "The folder /work/data is gone. Restore it, or remove the project from the list with ctrl+d." })
+    expect(failed).toEqual(["data · could not open", "/work/data", "Zone pick", "Last active 2h ago", "Opening this session starts data.", expect.stringMatching(/^Could not open: The folder \/work\/data is gone\./)])
   })
 
   it("offers the controls of a running agent, and none on a forked chat's copy of its card", async () => {
@@ -254,7 +300,7 @@ describe("SessionPreviewPane", () => {
         details: { retain: () => ({ release() {} }), view: () => detail },
         client: { dispatch: () => { throw new Error("nothing was clicked") } }, report: (message) => { throw new Error(message) },
       }}>
-        <SessionPreviewPane preview={{ status: "ready", sessionId: "chat", blocks: blocks(), streamingToolText: {} }} width={90} height={12} />
+        <SessionPreviewPane subject="chat" project={project.id} foreign={false} onFollowLink={() => { throw new Error("nothing was clicked") }} preview={{ status: "ready", sessionId: "chat", blocks: blocks(), streamingToolText: {} }} width={90} height={12} />
       </SubagentControlsProvider>
     </ThemeProvider></TickPoolProvider>, { width: 90, height: 12 })
     try {
@@ -269,30 +315,20 @@ describe("SessionPreviewPane", () => {
     }
   })
 
-  it("opens a card of the preview once the previewed chat is in front", async () => {
-    const [{ SessionModal }, { ThemeProvider }, { TickPoolProvider }, { NavigationProvider }] = await Promise.all([
-      import("../../../../../src/tui/modals/session-picker/session-modal.js"),
-      import("../../../../../src/tui/context/theme.js"),
-      import("../../../../../src/tui/context/tick-pool-context.js"),
-      import("../../../../../src/tui/context/navigation.js"),
-    ])
+  it.each([
+    { name: "a subagent's card in the project in front", containerKind: "subagent", linkUri: "flywheel://session/child", frontProject: project.id },
+    { name: "a workflow's card in its own project behind", containerKind: "workflow", linkUri: "flywheel://workflow/run", frontProject: "front" },
+  ] as const)("opens $name once the previewed chat is in front", async ({ containerKind, linkUri, frontProject }) => {
+    const Pane = await readingPane()
     const selected = catalogSession({ id: "previewed" })
     const card: AnyBlock = {
-      kind: "agentGroup", containerKind: "subagent", id: "child", toolUseId: "tool-7", status: "completed", label: "Explorer", description: "Trace", model: "model high",
-      totalToolCount: 1, duration: 7_000, children: [], timestamp: 1, linkUri: "flywheel://session/child",
+      kind: "agentGroup", containerKind, id: "child", toolUseId: "tool-7", status: "completed", label: "Explorer", description: "Trace", model: "model high",
+      totalToolCount: 1, duration: 7_000, children: [], timestamp: 1, linkUri,
     }
-    const presentation = { value: "", cursor: 0, selection: null, preferredVisualColumn: null }
     const steps: string[] = []
     let bringInFront: (() => void) | undefined
-    const rendered = await testRender(() => <TickPoolProvider><ThemeProvider mode="dark"><NavigationProvider value={(uri) => { steps.push(uri) }}>
-      <SessionModal
-        result={{ rows: [{ kind: "session", id: "previewed", group: "Recent", lastActiveAt: 0, session: selected }], totalMatches: 1, capped: false, effectiveHighlightQuery: "", timeAgoWidth: 0, searchingMessages: false }}
-        cursor={0} navigationRevision={0} actions={[]} onClose={() => {}} onRowClick={() => {}}
-        onOpenFromPreview={(session, open) => { steps.push(session.id); bringInFront = open }}
-        appService={{ query: async ({ request }) => hydrateDerivedOutputRange({ ...indexOutputBlocks([card]), consistencyToken: "v1" }, request), onLane: fakeLanes().onLane }}
-        filterQuery="" inputPresentation={presentation} inputPlaceholder="Search" renaming={false} renamePresentation={() => presentation}
-        statusView={() => undefined} chatMark={() => undefined} now={0} />
-    </NavigationProvider></ThemeProvider></TickPoolProvider>, { width: 119, height: 40 })
+    const rendered = await testRender(() => <Pane row={pickerRow(selected)} client={answers([card])} frontProject={frontProject} width={110} height={24}
+      onOpen={({ chat }, open) => { steps.push(chat.id); bringInFront = open }} onFollowLink={(id, uri) => { steps.push(`${id} ${uri}`) }} />, { width: 110, height: 24 })
     try {
       await rendered.renderOnce()
       for (let i = 0; i < 6; i++) await Bun.sleep(30)
@@ -302,53 +338,149 @@ describe("SessionPreviewPane", () => {
       await rendered.mockMouse.click(lines[y]!.indexOf("Explorer") + 1, y)
       expect(steps).toEqual(["previewed"])
       bringInFront?.()
-      expect(steps).toEqual(["previewed", "flywheel://session/child"])
+      expect(steps).toEqual(["previewed", `${project.id} ${linkUri}`])
     } finally {
       rendered.renderer.destroy()
     }
   })
 
-  it("does not show loading when no session is selected", async () => {
-    const frame = await renderPreview({ status: "idle", blocks: [], streamingToolText: {} })
-
-    expect(frame.trim()).toBe("")
-    expect(frame).not.toContain("Loading Preview")
+  it("says why a chat cannot be read, and that a chat has no messages", async () => {
+    const unavailable = { title: "Unavailable", message: "This preview cannot be read", diagnostic: "missing snapshot" }
+    const window = { startBlockIndex: null, endBlockIndex: null, hasBefore: false, hasAfter: false, contentBytes: 0 }
+    const refused = await paneFrame(pickerRow(catalogSession({ id: "a" })), { ...answers([]), query: async () => ({ kind: "unavailable", consistencyToken: null, anchor: { kind: "tail" }, window, unavailable }) })
+    expect(refused).toContain("Preview · project · unavailable")
+    expect(refused).toContain("This preview cannot be read")
+    expect(await paneFrame(pickerRow(catalogSession({ id: "a" })), answers([]))).toContain("No messages to preview")
   })
 
-  it("shows an unavailable advisory when the initial read has no content", async () => {
-    const frame = await renderPreview({
-      status: "unavailable", sessionId: "missing", blocks: [], streamingToolText: {},
-      unavailable: { title: "Unavailable", message: "This preview cannot be read", diagnostic: "missing snapshot" },
-    })
-    expect(frame).toContain("This preview cannot be read")
+  const totals = { id: "s1", kind: "chat", title: "Chat", lifecycleState: "inactive", notices: [], inputMode: { kind: "chat" }, lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/repo", totalCost: 1.25, totalBilledCost: 0.5, totalTokens: 100, contextPercent: 10, contextPromptTokens: 50, durationMs: 1_000 } as const
+  it.each([
+    { name: "labels incomplete price totals", catalog: { ...totals, totalsLoading: false, priceUnavailable: true }, line: "10% context · $0.50 · ~$0.75 · price unavailable" },
+    { name: "marks last known totals that are recalculated", catalog: { ...totals, totalsLoading: false, totalsUpdating: true, priceUnavailable: false }, line: "10% context · $0.50 · ~$0.75 · totals updating" },
+    { name: "leaves unknown historical statistics blank", catalog: { id: "s1", kind: "chat", title: "Chat", lifecycleState: "inactive", notices: [], inputMode: { kind: "chat" }, lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/repo", totalsLoading: true }, line: "" },
+  ] satisfies readonly { readonly name: string; readonly catalog: SessionCatalogRow; readonly line: string }[])("$name", async ({ catalog, line }) => {
+    const lines = (await paneFrame(pickerRow(catalog), answers([]))).split("\n")
+    const title = lines.findIndex((text) => text.startsWith("│  Chat"))
+    expect(lines[title + 1]?.slice(1, -1).trim()).toBe(line)
   })
 
-  it("labels incomplete price totals", async () => {
-    const frame = await renderPreview(
-      { status: "ready", blocks: [], streamingToolText: {} },
-      { id: "s1", kind: "chat", title: "Chat", lifecycleState: "inactive", notices: [], inputMode: { kind: "chat" }, lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/repo", totalsLoading: false, totalCost: 1.25, totalBilledCost: 0.5, priceUnavailable: true, totalTokens: 100, contextPercent: 10, contextPromptTokens: 50, durationMs: 1_000 },
+  it("states what the feed knows of a chat that a client reads without its catalog", async () => {
+    const { catalog: _connected, ...row } = pickerRow(catalogSession({ id: "a", title: "Chat" }))
+    const usage = { totalCost: 1.25, totalBilledCost: 0.5, priceUnavailable: false, totalTokens: 75_600, contextPercent: 89, durationMs: 1_000 }
+    const other = { ...row, project: feedProject("project", [], { state: { kind: "open" } }) }
+    expect(await paneFrame({ ...other, chat: { ...row.chat, usage } }, answers([]))).toContain("│  89% context · $0.50 · ~$0.75 ")
+    expect(await paneFrame(other, answers([]))).not.toContain("% context")
+  })
+
+  // The pane beside the list of a 100-column terminal, the one above it in an 80-column terminal, and a very narrow one.
+  it.each([
+    { width: 50, height: 28, compact: false, lines: ["Chat", "89% context · $12.34 · ~$30.00", "totals updating", "enter to open, esc to close"] },
+    { width: 80, height: 10, compact: true, lines: ["Chat", "89% context · $12.34 · ~$30.00 · totals updating", "enter to open, esc to close"] },
+    { width: 110, height: 10, compact: true, lines: ["Chat", "enter to open, esc to close · 89% context · $12.34 · ~$30.00 · totals updating"] },
+    { width: 30, height: 20, compact: true, lines: ["Chat", "89% context · $12.34", "~$30.00", "totals updating", "enter to open", "esc to close"] },
+  ])("shows every reading and key whole in a frame $width columns wide, and the newest output above it", async ({ width, height, compact, lines }) => {
+    const Pane = await readingPane()
+    const row = pickerRow({ ...totals, totalsLoading: false, totalsUpdating: true, priceUnavailable: false, durationMs: 4_000_000, totalCost: 42.34, totalBilledCost: 12.34, totalTokens: 75_600, contextPercent: 89 })
+    const client = answers(Array.from({ length: 40 }, (_, i): AnyBlock => ({ kind: "text", id: `t${i}`, timestamp: i, content: `line ${i}` })))
+    const rendered = await testRender(() => <Pane row={row} client={client} compact={compact} width={width} height={height} />, { width, height })
+    try {
+      for (let i = 0; i < 6; i++) { await Bun.sleep(1); await rendered.flush() }
+      const screen = rendered.captureCharFrame().split("\n").slice(0, height)
+      const top = screen.findIndex((text) => text.startsWith("╭"))
+      const bottom = screen.findIndex((text) => text.startsWith("╰"))
+      expect(screen.slice(top + 1, bottom).map((text) => text.slice(1, -1).trim())).toEqual([...lines])
+      // Beside the list the frame leaves the line blank that a message box leaves.
+      expect(bottom).toBe(height - (compact ? 1 : 2))
+      expect(screen.slice(0, top).findLast((text) => text.trim() !== "")).toContain("line 39")
+      const keys = rendered.captureSpans().lines[bottom - 1]?.spans.find(({ text }) => text.includes("esc to close"))
+      const readings = rendered.captureSpans().lines.flatMap(({ spans }) => spans).find(({ text }) => text.includes("89% context"))
+      expect(keys && readings && !keys.fg.equals(readings.fg)).toBe(true)
+    } finally {
+      rendered.renderer.destroy()
+    }
+  })
+
+  it.each([[44, 24], [44, 30], [80, 30]])("keeps the preview below a short list at %ix%i as a search narrows it", async (width, height) => {
+    const fed = accountFeed()
+    const t = await terminal(({ alpha }) => {
+      alpha.queries.outputRange = ({ request }) => hydrateDerivedOutputRange({
+        ...indexOutputBlocks([{ kind: "text", id: "latest", timestamp: 1, content: "Latest message" }]), consistencyToken: "v1",
+      }, request)
+    }, handed, fed.feed)
+    t.resize(width, height)
+    fed.send(
+      ...whole(ALPHA, { state: { kind: "open" }, attended: true }, chatLine(ALPHA, "same", { title: "Alpha chat" })),
+      ...whole(BETA, { state: { kind: "open" }, attended: true }, chatLine(BETA, "same", { title: "Beta chat" })),
+      { kind: "ready" },
     )
-    expect(frame).toContain("10% context · $0.50 · ~$0.75 · price unavailable")
+    await t.settle()
+    t.mockInput.pressKey("s", { ctrl: true })
+    await waitUntil(t, "Preview · alpha")
+    await waitUntil(t, "Latest message")
+    const line = () => t.screen().split("\n").findIndex(text => text.includes("Latest message"))
+    const before = line()
+    expect(before).toBeGreaterThan(0)
+    await t.mockInput.typeText("a")
+    await t.settle()
+    expect(t.screen()).not.toContain("Beta chat")
+    expect(line()).toBe(before)
+    if (width === 80) {
+      t.resize(80, 14)
+      await t.settle()
+      expect(t.screen()).not.toContain("Preview ·")
+      expect(t.screen().split("\n").slice(11).join("\n")).toContain("esc close")
+      t.resize(width, height)
+      await t.settle()
+      expect(line()).toBe(before)
+    }
   })
 
-  it("shows last known totals with the mark that says they are recalculated", async () => {
-    const frame = await renderPreview(
-      { status: "ready", blocks: [], streamingToolText: {} },
-      { id: "s1", kind: "chat", title: "Chat", lifecycleState: "inactive", notices: [], inputMode: { kind: "chat" }, lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/repo", totalsLoading: false, totalsUpdating: true, totalCost: 1.25, totalBilledCost: 0.5, priceUnavailable: false, totalTokens: 100, contextPercent: 10, contextPromptTokens: 50, durationMs: 1_000 },
+  it("stands where the chat stands that Enter opens, so no text moves when it takes the place", async () => {
+    const fed = accountFeed()
+    const lines: AnyBlock[] = Array.from({ length: 90 }, (_, i) => ({ kind: "text", id: `t${i}`, timestamp: i, content: `Fixed line ${i}` }))
+    const range = (request: OutputRangeRequest) => hydrateDerivedOutputRange({ ...indexOutputBlocks(lines), consistencyToken: "v1" }, request)
+    const t = await terminal(({ beta }) => {
+      beta.setSessions([catalogRow("same", "Beta chat")])
+      beta.queries.outputRange = ({ request }) => range(request)
+      beta.queries.outputWindow = async ({ request }) => ({ range: await range(request.range), totalBlocks: lines.length, visibleMessageCount: lines.length, snapshotPosition: 0 })
+    }, { ...handed, places: handed.places.map((place) => ({ ...place, drafts: {} })) }, fed.feed)
+    fed.send(
+      ...whole(ALPHA, { state: { kind: "open" }, attended: true }, chatLine(ALPHA, "same", { title: "Alpha chat", lastActiveAt: 9 })),
+      ...whole(BETA, { state: { kind: "open" }, attended: true, lastUsedAt: 5 }, chatLine(BETA, "same", { title: "Beta chat", lastActiveAt: 7 })),
+      { kind: "ready" },
     )
-    expect(frame).toContain("10% context · $0.50 · ~$0.75 · totals updating")
+    await t.settle()
+    t.mockInput.pressKey("s", { ctrl: true })
+    await waitUntil(t, "Search")
+    for (let step = 0; step < 2; step++) t.mockInput.pressArrow("down")
+    await waitUntil(t, "Fixed line 89")
+    /** Where the newest line stands, and the lines of the frame under it. */
+    const places = () => {
+      const screen = t.screen().split("\n")
+      const row = screen.findIndex((line) => line.includes("Fixed line 89"))
+      return { column: screen[row]?.indexOf("Fixed line 89"), row, top: screen.findIndex((line) => line.startsWith("╭")), bottom: screen.findIndex((line) => line.startsWith("╰")) }
+    }
+    await waitUntil(t, "Preview · beta")
+    const previewed = places()
+    const seen: ReturnType<typeof places>[] = []
+    t.renderer.on("frame", () => { seen.push(places()) })
+    t.mockInput.pressEnter()
+    for (let round = 0; round < 40; round++) await t.settle()
+    expect(t.screen()).not.toContain("Preview · beta")
+    expect(t.screen()).not.toContain("Search")
+    expect(seen.length).toBeGreaterThan(0)
+    for (const place of seen) expect(place).toEqual(previewed)
   })
 
-  it("leaves unknown historical statistics blank", async () => {
-    const frame = await renderPreview(
-      { status: "ready", blocks: [], streamingToolText: {} },
-      { id: "s1", kind: "chat", title: "Chat", lifecycleState: "inactive", notices: [], inputMode: { kind: "chat" }, lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/repo", totalsLoading: true },
-    )
-
-    expect(frame.split("\n")[0]).toContain("No messages to preview")
-    expect(frame).not.toContain("totals loading")
-    expect(frame).not.toContain("Loading totals")
-    expect(frame).not.toContain("0%")
-    expect(frame).not.toContain("$")
+  // A table and a code block get their height after the first frame.
+  it.each([
+    { ending: "a table", last: "last cell", content: ["| Page | Before |", "| --- | --- |", ...Array.from({ length: 12 }, (_, i) => `| page ${i} | ${i} jumps |`), "| last cell | 0 |"].join("\n") },
+    { ending: "code", last: "const last = 1", content: ["```ts", ...Array.from({ length: 30 }, (_, i) => `const line${i} = ${i}`), "const last = 1", "```"].join("\n") },
+  ])("shows a long chat that ends with $ending at its newest output", async ({ content, last }) => {
+    const blocks: AnyBlock[] = [
+      ...Array.from({ length: 40 }, (_, i): AnyBlock => ({ kind: "text", id: `t${i}`, timestamp: i, content: `Paragraph ${i} ${"with words ".repeat(20)}` })),
+      { kind: "text", id: "end", timestamp: 41, content },
+    ]
+    expect(await paneFrame(pickerRow(catalogSession({ id: "a" })), answers(blocks))).toContain(last)
   })
 })

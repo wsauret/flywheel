@@ -10,6 +10,7 @@ import { parseFileMutationFact } from "../../../../../../src/orchestration/sessi
 import { buildSessionMetadataAppend } from "../../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import { buildSessionCreatedFact } from "../../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { buildArtifactContext } from "../../../../../../src/orchestration/workflow-host/attempt/artifact-context.js"
+import { projectFolders } from "../../../../../helpers/directories.js"
 import { landingHarness, landingRecorder, LINES, withLine } from "./_landing-harness.js"
 
 /** Work that lands again because its first landing left no record, up to the text that a later workflow agent reads. */
@@ -60,7 +61,7 @@ async function workflowAgent(home: Project) {
     refuseOne: () => { refusals = 1 },
     /** What a later agent reads of this one's work: the diff of each file, in order, and the reasons for edits that did not land. */
     async laterAgentReads() {
-      const { fileEdits } = await buildArtifactContext([{ agentName: "Step", conversationIds: ["conversation"], handoffs: [] }], { executionCwd: home.root, projectRoot: home.root, reader, workflowId: "workflow" }, new AbortController().signal)
+      const { fileEdits } = await buildArtifactContext([{ agentName: "Step", conversationIds: ["conversation"], handoffs: [] }], { executionCwd: home.root, ...projectFolders(home.root), reader, workflowId: "workflow" }, new AbortController().signal)
       const patches = parsePatch(fileEdits?.split("```diff\n")[1]?.split("\n```")[0] ?? "")
       return {
         changes: patches.map(patch => [patch.newFileName, patch.hunks.flatMap(({ lines }) => lines.filter(line => /^[+-]/.test(line)))]),

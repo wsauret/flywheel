@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Redacted } from "effect";
 import { guidanceAuth, validateGuidanceSnapshot } from "../../../bench/chat-ab/guidance-auth.js";
-import { selectStartupDirectories } from "../../../src/infra/platform/files/directory-authorities.js";
+import { selectStartupDirectories } from "../../../src/infra/projects/startup-selection.js";
 import { AuthProfileStore } from "../../../src/infra/providers/auth/store/auth-profile-store.js";
 import type { PersistedAuthStore } from "../../../src/infra/providers/auth/store/auth-store-types.js";
 import { installedAccessProviderSelection } from "../../../src/orchestration/module-contract/module-composition.js";

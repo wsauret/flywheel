@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { createChatLearningReview, learningChatHost } from "./learning/review/chat-review.js";
 import { MemoryFactSchemas } from "../../workflows/learning/memory/memory-facts.js";
 import { SkillFactSchemas } from "../../workflows/skills/skill-facts.js";
@@ -115,16 +116,21 @@ const skillsCli = () => import("./learning/cli/skills.js")
 type SkillsCli = Awaited<ReturnType<typeof skillsCli>>
 
 /** Skill verbs write diagnostics while they read and repair the library, so
- *  the project's debug log opens before any of them runs. `memory show` opens
- *  none: it only reads, after it converts a Markdown store of an earlier
- *  release. Each verb loads its owner on first use, so the catalog never pulls
- *  the command line onto a runtime's startup path. */
-function skillsVerb(syntax: string, description: string, run: (skills: SkillsCli, args: readonly string[], context: CliCommandContext) => Promise<void>): CliVerb {
+ *  the project's debug log opens before a verb runs. `writes` tells from the
+ *  arguments whether the invocation can write to the project. One that only
+ *  reads opens the log only where the data folder exists, because the log
+ *  would create that folder; elsewhere its records go to the account log.
+ *  `memory show` opens none: it only reads, after it converts a Markdown
+ *  store of an earlier release. Each verb loads its owner on first use, so
+ *  the catalog never pulls the command line onto a runtime's startup path. */
+function skillsVerb(syntax: string, description: string, writes: (args: readonly string[]) => boolean, run: (skills: SkillsCli, args: readonly string[], context: CliCommandContext) => Promise<void>): CliVerb {
   return {
     syntax,
     description,
+    readsProjectData: true,
     run: async (args, context) => {
-      await Log.init({ dir: context.directories.projectRoot })
+      const { stateDir } = context.directories
+      if (writes(args) || existsSync(stateDir)) await Log.init({ stateDir })
       await run(await skillsCli(), args, context)
     },
   }
@@ -133,13 +139,13 @@ function skillsVerb(syntax: string, description: string, run: (skills: SkillsCli
 const skillsNoun = {
   usage: "Usage: flywheel skills <list|why|restore|prune|cleanup|maintain|doctor> [args]",
   verbs: {
-    list: skillsVerb("list", "List installed skills with load counts from durable facts.", (skills, args, { directories }) => skills.runSkillsList(args, directories)),
-    why: skillsVerb("why <name>", "Trace a skill's loads and writes to sessions and requests.", (skills, args, { directories }) => skills.runSkillsWhy(args, directories)),
-    restore: skillsVerb("restore <name>", "Restore an archived learned skill.", (skills, args, { directories }) => skills.runSkillsRestore(args, directories)),
-    prune: skillsVerb("prune [--dry-run]", "Archive learned skills with no activity in the window.", (skills, args, { directories }) => skills.runSkillsPrune(args, directories)),
-    cleanup: { ...skillsVerb("cleanup --force", "Run forced learned-skill corpus cleanup.", (skills, args, { directories, launcher }) => skills.runSkillsCleanup(args, directories, launcher.scope)), answersHelp: true },
-    maintain: skillsVerb("maintain", "Survey or apply learned-skill maintenance.", (skills, args, { directories, launcher }) => skills.runSkillsMaintain(args, directories, launcher.scope)),
-    doctor: skillsVerb("doctor", "Inspect learned skills and repair moved paths.", (skills, args, { directories }) => skills.runSkillsDoctor(args, directories)),
+    list: skillsVerb("list", "List installed skills with load counts from durable facts.", () => false, (skills, args, { directories }) => skills.runSkillsList(args, directories)),
+    why: skillsVerb("why <name>", "Trace a skill's loads and writes to sessions and requests.", () => false, (skills, args, { directories }) => skills.runSkillsWhy(args, directories)),
+    restore: skillsVerb("restore <name>", "Restore an archived learned skill.", () => true, (skills, args, { directories }) => skills.runSkillsRestore(args, directories)),
+    prune: skillsVerb("prune [--dry-run]", "Archive learned skills with no activity in the window.", (args) => !args.includes("--dry-run"), (skills, args, { directories }) => skills.runSkillsPrune(args, directories)),
+    cleanup: { ...skillsVerb("cleanup --force", "Run forced learned-skill corpus cleanup.", (args) => args.includes("--force"), (skills, args, { directories, launcher }) => skills.runSkillsCleanup(args, directories, launcher.scope)), answersHelp: true },
+    maintain: skillsVerb("maintain", "Survey or apply learned-skill maintenance.", () => true, (skills, args, { directories, launcher }) => skills.runSkillsMaintain(args, directories, launcher.scope)),
+    doctor: skillsVerb("doctor", "Inspect learned skills and repair moved paths.", (args) => args.includes("--fix"), (skills, args, { directories }) => skills.runSkillsDoctor(args, directories)),
   },
 } as const satisfies CliNounContribution
 
@@ -149,6 +155,7 @@ const memoryNoun = {
     show: {
       syntax: "show",
       description: "Print both memory stores with usage against their limits.",
+      readsProjectData: true,
       run: async (args, { directories }) => {
         const { runMemoryShow } = await import("./learning/cli/memory.js")
         runMemoryShow(args, directories)
@@ -157,6 +164,7 @@ const memoryNoun = {
     history: {
       syntax: "history [--store project|global] [--json]",
       description: "List this project's memory writes and curation proposals, newest first.",
+      readsProjectData: true,
       run: async (args, { directories }) => {
         const { runMemoryHistory } = await import("./learning/cli/memory.js")
         await runMemoryHistory(args, directories)
@@ -165,9 +173,10 @@ const memoryNoun = {
     maintain: {
       syntax: "maintain",
       description: "Propose a memory curation and print it without changing memory.",
+      readsProjectData: true,
       run: async (args, { directories, launcher }) => {
         // A curation writes diagnostics while it runs a provider request.
-        await Log.init({ dir: directories.projectRoot })
+        await Log.init({ stateDir: directories.stateDir })
         const { runMemoryMaintain } = await import("./learning/cli/memory.js")
         await runMemoryMaintain(args, directories, launcher.scope)
       },
@@ -207,7 +216,7 @@ export const learningModule = {
       order: 0,
       render: ({ tools, memorySnapshot }) => memorySnapshot === null ? undefined : renderMemoryPromptFragment(memorySnapshot, tools.has("memory")),
     } },
-    { domain: "memory", id: "learning-memory", value: { snapshot: ({ projectRoot, accountHome }, scope) => renderMemorySnapshot(createMemoryStoreConfig(projectRoot, accountHome), scope) } },
+    { domain: "memory", id: "learning-memory", value: { snapshot: ({ stateDir, accountHome }, scope) => renderMemorySnapshot(createMemoryStoreConfig(stateDir, accountHome), scope) } },
     { domain: "settings", id: "learning", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Learning", description: "Let agents save memories and skills for later sessions." } },
     { domain: "commands", id: "memory", value: {
       id: "memory",

@@ -1,62 +1,81 @@
-import type { Accessor, JSX } from "solid-js"
-import type { SessionCatalogError, SessionCatalogRow, RuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
-import type { SelectablePickerRow, SessionPickerResult } from "../../../../modals/session-picker/picker-types.js"
+import type { Accessor } from "solid-js"
+import type { RuntimeConfigValues } from "../../../../../protocol/settings/runtime-config-protocol-types.js"
+import type { FeedProjectChats } from "../../../../../protocol/client/session/account-feed-reader.js"
+import type { DrawnSessionList, PreviewedSessionList } from "../../../../modals/session-picker/picker-types.js"
 import type { ModalContext } from "../../../../components/modal-stack.js"
 import type { ShellServices, ShellSignals } from "../../../state/shell-state.js"
-import type { SessionActivationResult } from "../../../foreground/session-activation.js"
 import type { Clipboard } from "../../../../terminal/clipboard.js"
-import type { TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
+import type { Keymap } from "../../../../terminal/keymap/keymap.js"
 import type { SessionListKey } from "../../../../terminal/keymap/session-list-keys.js"
+import type { ForgetProjectOutcome } from "../../../../../protocol/runtime/account-attach.js"
+import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
+
+/** What the list reads of a project that this terminal is connected to. */
+type ListedProjectSignals = Pick<ShellSignals, "listedSessions" | "hiddenSessions" | "sessionCatalogErrors" | "statusView">
 
 export interface SessionModalDeps {
+  readonly userDataRoot: string
+  readonly previewSize?: Accessor<RuntimeConfigValues["sessionListPreview"] | undefined>
+  /** The terminal's own dialog stack, whichever project is in front. */
   modal: ModalContext
-  renderModal: () => JSX.Element
-  signals: ShellSignals
-  appService: Pick<RuntimeClient, "dispatch" | "query">
+  /** The terminal's keys that also work while the list has the keys. */
+  keys: {
+    readonly resolve: Keymap["resolve"]
+    /** The arrow that points back to the chat, which goes back one level from an empty search. */
+    readonly closingArrow: Accessor<"left" | "right">
+    readonly lastChat: () => void
+    readonly nextNeedsYou: () => void
+  }
+  now: Accessor<number>
+  chats: {
+    /** Every known project with its chats. Only an open list reads it. */
+    readonly projects: () => readonly FeedProjectChats[]
+    /** Removes a project from the known projects. Absent where there is no account feed. */
+    readonly forget: ((project: string) => Promise<ForgetProjectOutcome>) | undefined
+  }
+  /** The projects that this terminal is connected to, by id, in its own order. */
+  connected: Accessor<ReadonlyMap<string, ListedProjectSignals>>
+  /** Reaches a project, which can connect first. What it connects for the list
+   *  lives from `keep` until `release` and the last answer. */
+  connections: {
+    readonly client: (project: string) => AttachedRuntimeClient
+    /** How the preview reads a project without using it, or nothing when only the feed knows its chats now. */
+    readonly look: PreviewedSessionList["previewClient"]
+    readonly keep: () => void
+    readonly release: () => void
+  }
+  /** The project in front and its chat. */
+  front: Accessor<{ readonly project: string; readonly sessionId: string | undefined }>
+  /** Opens a chat of any project, and lands its transcript on `landOn` when a
+   *  row found it by that entry. The three opens close the list once the
+   *  session is in front. One that is refused leaves the list as it is. */
+  openChat: (project: string, sessionId: string, title: string, landOn?: string) => Promise<void>
+  newChat: (project: string) => Promise<void>
+  /** Asks whether the Flywheel ended whose chats wait to join the project. */
+  joinWaiting: (project: FeedProjectChats) => void
+  /** Opens a session of the project in front by an id that no row shows. */
+  openById: (sessionId: string) => Promise<void>
+  /** Close chat in a connected project, which also removes the tab that shows the chat. */
+  closeChat: (project: string, sessionId: string) => Promise<void>
+  /** Removes the tab of a deleted chat, if one shows it. */
+  removeTab: (project: string, sessionId: string) => void
+  /** Shows a toast about a project, which names it unless it is in front. */
+  toastAbout: (project: Pick<FeedProjectChats, "id" | "label">) => ShellServices["showToast"]
   showToast: ShellServices["showToast"]
   clipboard: Clipboard
-  /** The rows the list shows (`ShellSignals.listedSessions`). */
-  sessions: Accessor<readonly SessionCatalogRow[]>
-  sessionCatalogErrors: Accessor<readonly SessionCatalogError[]>
-  activateSession: (session: SessionCatalogRow) => Promise<SessionActivationResult>
-  activateSessionById: (sessionId: string) => Promise<void>
-  /** Land the foreground transcript on an entry and mark it briefly. */
-  landOnEntry: (entryId: string) => void
-  /** Close chat, which also removes the tab that shows the chat. */
-  closeChat: (sessionId: string) => Promise<void>
-  deleteActiveSession: (sessionId: string) => Promise<void>
 }
 
 export interface SessionModalAction extends SessionListKey {
   onTrigger(): void
 }
 
-export interface SessionRenameState {
-  readonly sessionId: string
-  readonly title: string
-  readonly shortTitle: string
-  readonly originalTitle: string
-  readonly originalShortTitle: string
-  readonly field: "title" | "shortTitle"
-}
-
-export interface SessionModalHook {
-  modalCursor: Accessor<number>
-  modalNavigationRevision: Accessor<number>
-  modalConfirmDelete: Accessor<string | undefined>
-  sessionModalResult: Accessor<SessionPickerResult>
-  /** The minute clock the picker rows were built against; row time labels must render from it. */
-  pickerNow: Accessor<number>
+/** The one Sessions list: its state and what its keys do. The column and the
+ *  preview read the parts that they draw. */
+export interface SessionModalHook extends DrawnSessionList, PreviewedSessionList {
   sessionModalActions: Accessor<readonly SessionModalAction[]>
+  isOpen(): boolean
   openSessionsModal(): void
-  closeSessionsModal(): void
-  selectModalItem(rowIndex: number): void
-  openSessionRow(row: SelectablePickerRow): void
-  /** Opens the previewed session, then a view that the person opened from its preview over it. */
-  openFromPreview(session: SessionCatalogRow, open: () => void): void
+  /** Pin or unpin a chat on this terminal, without opening the list. */
+  togglePin(project: string, sessionId: string): void
   handleSessionFilter(query: string): void
-  filterQuery: Accessor<string>
-  renameState: Accessor<SessionRenameState | undefined>
-  inputPresentation: Accessor<TextEditorPresentation>
-  renamePresentation(field: "title" | "shortTitle"): TextEditorPresentation
 }

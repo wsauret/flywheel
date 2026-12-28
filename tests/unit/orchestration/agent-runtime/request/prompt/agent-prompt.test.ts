@@ -93,7 +93,7 @@ describe("buildSystemPrompt — per-tool guidance composition", () => {
       }));
     }
     expect(bash.description.startsWith("Execute a shell command in a fresh process")).toBe(true);
-    expect(bash.description).toContain("Keep writes inside the project, the .flywheel folders, and registered worktrees");
+    expect(bash.description).toContain("Keep writes inside the project, Flywheel's own folders, and registered worktrees");
     expect(prompt).not.toContain("glob_pattern (not find)");
     // The prompt keeps only the behavior contract the description does not state.
     expect(prompt).toContain("Preserve live command output:");
@@ -137,7 +137,7 @@ describe("buildSystemPrompt — per-tool guidance composition", () => {
     expect(windows).not.toContain("On macOS and Linux,");
     expect(windows).toContain("On Windows, search file contents with the search tool");
 
-    const writeRoots = "Keep writes inside the project, the .flywheel folders, and registered worktrees; the shell refuses the writes elsewhere that it recognizes.";
+    const writeRoots = "Keep writes inside the project, Flywheel's own folders, and registered worktrees, but never in the data of another project; the shell refuses the writes elsewhere that it recognizes.";
     const unguarded = bashToolSurface({ writeGuard: false });
     expect(interactive.description).toContain(writeRoots);
     expect(unguarded.description).not.toContain(writeRoots);

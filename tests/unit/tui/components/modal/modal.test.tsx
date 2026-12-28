@@ -10,10 +10,10 @@ const clipboard = { copy, readImage: async () => null }
 const { testRender } = await import("../../../../helpers/tui-render.js")
 const { createSignal, onCleanup, onMount } = await import("solid-js")
 const { createComponent } = await import("solid-js/web")
-const { ModalProvider, OverlayHost, useModal, useOverlay } = await import("../../../../../src/tui/components/modal/modal.js")
+const { ModalProvider, OverlayHost, OverlayScope, useModal, useOverlay } = await import("../../../../../src/tui/components/modal/modal.js")
 const { NavigationProvider, useNavigateUri } = await import("../../../../../src/tui/context/navigation.js")
+const { useAttachmentImages } = await import("../../../../../src/tui/context/attachment-images.js")
 const { ModalFrame } = await import("../../../../../src/tui/components/modal/modal-frame.js")
-const { QuestionInputProvider } = await import("../../../../../src/tui/components/modal/question-input.js")
 const { ThemeProvider } = await import("../../../../../src/tui/context/theme.js")
 const { ToastProvider } = await import("../../../../../src/tui/context/toast.js")
 
@@ -101,16 +101,12 @@ function renderModal(options: { autoOpen?: boolean; navigate?: (uri: string) => 
         return createComponent(ThemeProvider, {
           mode: "dark",
           get children() {
-            return createComponent(QuestionInputProvider, {
+            return createComponent(ModalProvider, {
               get children() {
-                return createComponent(ModalProvider, {
+                return createComponent(NavigationProvider, {
+                  value: options.navigate ?? (() => {}),
                   get children() {
-                    return createComponent(NavigationProvider, {
-                      value: options.navigate ?? (() => {}),
-                      get children() {
-                        return [createComponent(Harness, { autoOpen: options.autoOpen ?? true }), createComponent(OverlayHost, { clipboard })]
-                      },
-                    })
+                    return [createComponent(Harness, { autoOpen: options.autoOpen ?? true }), createComponent(OverlayHost, { clipboard })]
                   },
                 })
               },
@@ -290,6 +286,37 @@ describe("ModalProvider", () => {
       await Promise.resolve()
       expect(result.renderer.getSelection()?.getSelectedText() ?? "").toBe("")
       expect(copy).not.toHaveBeenCalled()
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
+  it("hides the images under a dialog and under what covers the chat, and keeps them beside an entry that its opener draws", async () => {
+    let shown = (): boolean => false
+    let modal: ReturnType<typeof useModal> | undefined
+    const [covered, setCovered] = createSignal(false)
+    function Probe() {
+      const images = useAttachmentImages()
+      shown = () => images.visible()
+      modal = useModal()
+      return null
+    }
+    function Project() {
+      return <OverlayScope layers={useOverlay()} covered={covered}><Probe /></OverlayScope>
+    }
+    const result = await testRender(() => <ModalProvider><Project /></ModalProvider>, { width: 20, height: 5 })
+    try {
+      expect(shown()).toBe(true)
+      const list = modal?.push("list", { drawnByOpener: true })
+      expect(shown()).toBe(true)
+      setCovered(true)
+      expect(shown()).toBe(false)
+      setCovered(false)
+      modal?.push("dialog")
+      expect(shown()).toBe(false)
+      modal?.pop()
+      list?.close()
+      expect(shown()).toBe(true)
     } finally {
       result.renderer.destroy()
     }

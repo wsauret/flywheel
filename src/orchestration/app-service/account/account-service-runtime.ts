@@ -1,3 +1,4 @@
+import { untrackedStores } from "./known/untracked-stores.js"
 import { watch as watchDirectory, type FSWatcher } from "node:fs"
 import { basename } from "node:path"
 import { canonicalPathWithMissingTail } from "../../../infra/platform/files/canonical-path.js"
@@ -7,7 +8,7 @@ import { createServiceRestart } from "./service-restart.js"
 import { createServiceFont } from "./installation/service-font.js"
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
-import { accountProjectDirectories, type AccountDirectories, type StartupDirectories } from "../../../infra/platform/files/directory-authorities.js"
+import type { AccountDirectories, StartupDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import type { LauncherContext } from "../../../infra/process-supervisor.js"
 import type { PersistentProcessManager } from "../../../infra/supervision/persistent/persistent-process-manager.js"
 import { Log } from "../../../infra/diagnostics/log.js"
@@ -15,36 +16,39 @@ import { createBackgroundLane } from "../../../infra/diagnostics/operation-log.j
 import { startupTrace } from "../../../infra/diagnostics/startup-trace.js"
 import { createStartupTimeline } from "../../../infra/diagnostics/startup-timeline.js"
 import { ownedCommandRunner } from "../../../infra/owned-command.js"
-import { accountHubKeyPath, accountProjectsDir, CURRENT_BUILD_LINK, globalConfigFile, projectWebPort, projectWebTokenPath } from "../../../infra/platform/files/paths.js"
-import { ManagedRuntime, Effect, FiberSet, Layer, Redacted, Scope } from "effect"
+import { accountHubKeyPath, accountProjectsDir, CURRENT_BUILD_LINK, globalConfigFile, projectWebTokenPath } from "../../../infra/platform/files/paths.js"
+import { leftProjects, type ProjectId } from "../../../infra/projects/project-records.js"
+import { ManagedRuntime, Layer, Redacted } from "effect"
 import { RpcServer } from "effect/rpc"
 import { layerMsgPack } from "../../../protocol/rpc/rpc-msgpack.js"
-import { NetAddress } from "effect/net"
-import { Socket, SocketServer } from "effect/socket"
 
 import type { RuntimeServiceState } from "../../../protocol/runtime/app-service-types.js"
 import { RuntimeProtocolRpc } from "../../../protocol/rpc/runtime-protocol-schemas.js"
 import type { AccountProjectRegistry, CapacityWakeStore, ReleasedHandoffStore } from "./account-project-registry.js"
-import { createAccountProjectClone } from "./account-project-clone.js"
+import { createAccountProjectClone } from "./project-management/account-project-clone.js"
 import { createAccountService } from "./account-service.js"
-import { claimProjectServing } from "../runtime/project-serving-lane.js"
-import { endOwnersOnOtherSystems } from "../../workspace-state/project-state-lease.js"
+import { claimSettledProject } from "../place/settle-project-place.js"
 import { findLeftProjects } from "./projects/left-projects.js"
 import { createProjectWakes } from "./projects/project-wakes.js"
 import type { ServeHolds } from "./serve-lifetime.js"
+import type { ListedChats, ListedChatsOptions } from "../projections/catalog/listed-chats.js"
 import { createAccountSocketRouter } from "./connections/account-socket-router.js"
-import { createBunRawSocketServer, type BunRawSocketConnection } from "./connections/bun-socket-rpc.js"
+import { createBunRawSocketServer, singleSocketServer, type BunRawSocketConnection } from "./connections/bun-socket-rpc.js"
 import type { ProjectServiceState } from "./projects/project-control-client.js"
 import { createProjectControlRuntime, type ProjectControlRuntime, type ProjectControlRuntimeOptions } from "./projects/project-control-runtime.js"
 import { createProcessorGovernor } from "../executor/processor-governor.js"
 import { createConnectionHolds, createProjectRuntime, type ProjectRuntime } from "./projects/project-runtime.js"
 import { runtimeHandlers, type RuntimeHandlerOptions } from "./connections/runtime-protocol-handlers.js"
 import { runtimeProtocolSocketServer } from "./connections/runtime-protocol-socket-server.js"
+import { openProjectOfClient, projectOfLook, type FolderOfClient } from "./connections/project-of-client.js"
 import { webSocketServerLayer } from "./connections/web-socket-server.js"
 import { createControlUiAssets, type ControlUiAssets } from "./web-serving/control-ui-assets.js"
 import { serveControlUiStatic } from "./web-serving/control-ui-static.js"
 import type { AccountHubOptions, Hub } from "./web-serving/hub.js"
 import { startAccountWebAddresses, type AccountWebAddresses, type ProjectBrowserState } from "./account-web-addresses.js"
+import { createAccountFeed } from "./connections/account-feed.js"
+import { createProjectManagement } from "./project-management/project-management.js"
+import { createProjectStates } from "./known/project-states.js"
 import { loadOrCreateToken } from "./web-serving/token-auth.js"
 import { composeRealmModuleSnapshot } from "../../module-contract/module-composition.js"
 import { createAccountFileHints, createAccountModules, createAccountModuleServiceOwner, createProjectTaskRunner } from "./projects/account-module-services.js"
@@ -62,7 +66,7 @@ const PROJECT_IDLE_GRACE_MS = 30_000
 
 interface ProjectRuntimeHolder { current?: ProjectRuntime }
 
-interface ProjectComposition {
+interface ProjectComposition extends Pick<ProjectRuntime, "held" | "attended" | "watchAttended"> {
   readonly composition: ProjectControlRuntime
   readonly continues: boolean
   readonly browserState: ProjectBrowserState | undefined
@@ -70,7 +74,7 @@ interface ProjectComposition {
   /** `end` ends the holding connection when the project closes, as
    *  `ProjectRuntime.holdClient` states. */
   readonly holdClient: (end?: () => void) => () => void
-  readonly held: () => boolean
+  readonly onEnd: ProjectRuntime["onEnd"]
   readonly restorePhoneHold?: () => void
   readonly dispose: () => Promise<void>
 }
@@ -154,7 +158,6 @@ export interface AccountServiceRuntimeOptions extends AccountDirectories {
   /** Composes the account's update coordinator, which this runtime starts
    *  once its admission opens and disposes with itself. */
   readonly createUpdates?: (options: AccountUpdatesOptions) => AccountUpdates
-  readonly recordTrustedAttach: (canonicalProjectRoot: string) => Promise<void>
   readonly prepareProject: (directories: StartupDirectories) => Promise<void>
   /** This service's login shell PATH, which every project executor is told (ARCH-RUNTIME-045). */
   readonly loginShellPath: ProjectControlRuntimeOptions["loginShellPath"]
@@ -168,7 +171,7 @@ export interface AccountServiceRuntimeOptions extends AccountDirectories {
  * each accepted socket gets a fresh RPC protocol bound to its selected project
  * composition. No protocol layer or inbound stream is shared across clients. */
 export async function createAccountServiceRuntime(options: AccountServiceRuntimeOptions): Promise<AccountServiceRuntime> {
-  const backgroundClient = createProcessBackgroundClient({ workerUrl: options.workerUrl, logBase: options.accountHome, rebuildsSummaries: true, countsReads: true })
+  const backgroundClient = createProcessBackgroundClient({ workerUrl: options.workerUrl, logHome: { userDataRoot: options.userDataRoot }, rebuildsSummaries: true, countsReads: true })
   // Startup maintenance runs off the account's event loop, one project's job
   // at a time, and each job writes through its project's state Worker (ARCH-RUNTIME-044).
   const maintenance = createMaintenanceQueue({ workerUrl: options.workerUrl, guardian: options.launcher.guardian })
@@ -190,9 +193,9 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
   // open project serves it and publishes each change.
   const serviceListeners = new Set<(state: RuntimeServiceState) => void>()
   const accountModulesStarted = Promise.withResolvers<void>()
-  const reportFault: RuntimeFaultReporter = async (fault, projectRoot) => {
+  const reportFault: RuntimeFaultReporter = async (fault, stateDir) => {
     await accountModulesStarted.promise
-    const results = await Promise.all(accountModules.services().map((service) => service.reportFault?.(fault, projectRoot)))
+    const results = await Promise.all(accountModules.services().map((service) => service.reportFault?.(fault, stateDir)))
     return results.find((result) => result !== undefined)
   }
   const faultReporting = createRuntimeFaultReporting<RuntimeServiceState>({
@@ -222,29 +225,33 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     : options.source?.snapshot === undefined ? undefined : { lane: "dev", snapshot: options.source.snapshot }
   const buildProof = fallbackBuild === undefined ? undefined : createBuildFallback({ build: fallbackBuild, request: (trigger) => replacement.request(trigger) })
   const blockers = async (): Promise<readonly ReplacementBlocker[]> => {
-    const registered = await options.registry.list()
-    const label = (root: string): string => registered.find((project) => project.projectRoot === root)?.label ?? (basename(root) || root)
-    const reports = await Promise.all([...projects.slots()].map(async ([root, slot]): Promise<readonly ReplacementBlocker[]> => {
-      if (slot.state === "opening") return [{ projectRoot: root, projectLabel: label(root), reason: "opening" }]
+    const reports = await Promise.all([...projects.slots()].map(async ([id, slot]): Promise<readonly ReplacementBlocker[]> => {
+      if (slot.state === "opening") {
+        const { root, label } = options.registry.entry(id)
+        return [{ projectRoot: root, projectLabel: label, reason: "opening" }]
+      }
       if (slot.state === "open") return slot.runtime.composition.blockers()
       return []
     }))
     return reports.flat()
   }
-  const awakeForPhone = (projectRoot: string): boolean => accountModules.services().some((service) => service.phoneKeepAwake?.held(projectRoot) === true)
+  const awakeForPhone = (id: ProjectId): boolean => accountModules.services().some((service) => service.phoneKeepAwake?.held(id) === true)
   // Every client that attaches uses the project, also one that was open
   // already, so the last use never waits for the next open. A reconnect counts
   // as an attach, and the registry coalesces the ones that follow at once.
   const uses = createBackgroundLane(log, "project use")
-  const recordUse = (projectRoot: string): void => { uses.runInBackground("record", () => options.registry.recordUse(projectRoot)) }
+  const recordUse = (id: ProjectId): void => { uses.runInBackground("record", () => { options.registry.recordUse(id) }) }
   const withdrawn = new AbortController()
   // What a project saved continues with no person's action (ARCH-SESSIONS-039):
   // the wake opens the project, and its executor continues the work.
   const wakes = createProjectWakes({
     lane: options.lane,
     store: options.registry,
-    wake: async (projectRoot, capacityAt) => {
-      const project = await projects.open(projectRoot, "saved work")
+    wake: async (id, capacityAt) => {
+      // A project that a person ended owes nothing any more.
+      const still = options.registry.find(id)
+      if (still === undefined) return { owed: false, at: null, next: null }
+      const project = await projects.open(id, "saved work")
       const result = await project.composition.continueSavedWork(capacityAt)
       if (project.continues && project.browserState?.kind !== "ready") await project.openBrowser()
       return result
@@ -255,6 +262,12 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     return client.kind === "resolved" ? client.identity : undefined
   }
   const handlerOptions: RuntimeHandlerOptions = { version: options.version, clientIdentity }
+  /** The protocol of one project for the connections of the `SocketServer` that it is given. */
+  const projectProtocol = (composition: ProjectControlRuntime) => Layer.fresh(RpcServer.layer(RuntimeProtocolRpc)).pipe(
+    Layer.provide(runtimeHandlers(composition, log, handlerOptions)),
+    Layer.provide(Layer.fresh(runtimeProtocolSocketServer)),
+    Layer.provide(layerMsgPack),
+  )
   // Creates a project from a repository a paired device names; the account
   // service opens it as it opens any other.
   const projectClone = createAccountProjectClone({
@@ -266,20 +279,22 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
   // Created with the account service, which starts its addresses at once.
   // The account service starts the hub as it is created, before any open runs.
   let webAddresses!: AccountWebAddresses
+  const known = createProjectStates({ service: () => projects, registry: options.registry, forgotten: (id) => { webAddresses.release(id) } })
   const storageReclaims = createStorageReclaims({ projects: () => projects, maintenance })
   const projects = createAccountService<ProjectComposition>({
-    canonicalizeProjectRoot: canonicalPathWithMissingTail,
-    claimProject: (projectRoot) => claimProjectServing(projectRoot, options.lane),
-    recordTrustedAttach: options.recordTrustedAttach,
-    openProject: async (projectRoot, onStartupStep, claim, own) => {
+    selectDirectories: options.registry.directories,
+    isAt: options.registry.isAt,
+    claimProject: (id) => claimSettledProject(options, () => options.registry.present(id), options.lane, { run, buildProven: async () => await buildProof?.proven() ?? false, settle: maintenance.settlePlace, finishLeft: maintenance.finishLeft }),
+    recordTrustedAttach: options.registry.register,
+    openProject: async (id, directories, onStartupStep, claim, own) => {
+      const { projectRoot } = directories
       const timeline = createStartupTimeline({
         owner: "account-project",
-        context: { projectRoot, pid: String(process.pid) },
+        context: { projectId: id, projectRoot, pid: String(process.pid) },
         stages: ["defaults", "module-preparation", "control-runtime", "transports"],
       })
       let endStage: ((outcome?: "ready" | "failed" | "incomplete") => void) | undefined
       try {
-      const directories = accountProjectDirectories(options, projectRoot)
       startupTrace("project open start")
       endStage = timeline.begin("defaults")
       onStartupStep({ step: "project" })
@@ -288,12 +303,13 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       startupTrace("project prepared")
       endStage = timeline.begin("module-preparation")
       onStartupStep({ step: "project-module-preparation" })
-      await Promise.all(accountModules.services().map((service) => service.prepareProject?.(projectRoot)))
+      await Promise.all(accountModules.services().map((service) => service.prepareProject?.(id)))
       endStage()
       startupTrace("project modules prepared")
       endStage = timeline.begin("control-runtime")
       const runtimeHolder: ProjectRuntimeHolder = {}
       const composition = await createProjectControlRuntime({
+        projectId: id,
         directories,
         onStartupStep,
         launcher: options.launcher,
@@ -301,18 +317,18 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         allowPersistentProcesses: options.allowPersistentProcesses,
         workerUrl: options.workerUrl,
         ...(options.stateStandby === undefined ? {} : { stateStandby: options.stateStandby }),
-        createBackgroundClient: (root) => backgroundClient.acquire(root),
+        createBackgroundClient: () => backgroundClient.acquire(directories),
         registry: options.registry,
         version: options.version,
         continues: claim.continues,
         // A surface that holds the project redials its own address, so the
         // next service serves the project again also with no work to continue.
         onSavedWork({ cut, commands }) {
-          claim.leave(cut || commands || runtimeHolder.current?.held() ? (awakeForPhone(projectRoot) ? { awakeForPhone: true } : {}) : undefined)
+          claim.leave(cut || commands || runtimeHolder.current?.held() ? (awakeForPhone(id) ? { awakeForPhone: true } : {}) : undefined)
           // An idle close can meet a turn that starts in the same moment, such
           // as one that a finished command wakes, and cut it. The wake opens
           // the project again once it has closed; a stopping service wakes none.
-          if (cut) wakes.wake(projectRoot)
+          if (cut) wakes.wake(id)
         },
         replacement: {
           state: () => replacement.state,
@@ -327,23 +343,23 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         webClient: assets.settle,
         updates,
         service: serviceReport,
-        reportFault: (error) => reportFault(error, projectRoot),
+        reportFault: (error) => reportFault(error, directories.stateDir),
         readServiceFaultReport: faultReporting.failedReport,
         accountModules,
         loginShellPath: options.loginShellPath,
         processorAdmission: processorGovernor,
         wakes: {
-          wake: () => { wakes.wake(projectRoot) },
-          report: (at) => wakes.report(projectRoot, at),
-          rearm: () => { wakes.rearm(projectRoot) },
+          wake: () => { wakes.wake(id) },
+          report: (at) => wakes.report(id, at),
+          rearm: () => { wakes.rearm(id) },
         },
         maintenance,
-        storageReclaim: storageReclaims.host(projectRoot, directories),
+        storageReclaim: storageReclaims.host(id, directories),
         ...(buildProof === undefined ? {} : { buildProof }),
       })
       endStage()
       startupTrace("project control runtime created")
-      const connectionHolds = () => createConnectionHolds(() => projectRuntime.holdClient(), () => { recordUse(projectRoot) })
+      const connectionHolds = () => createConnectionHolds(() => projectRuntime.holdClient(), () => { recordUse(id) })
       const holdWebClients = connectionHolds()
       let browser: ManagedRuntime.ManagedRuntime<never, never> | undefined
       let browserStart: Promise<string> | undefined
@@ -355,7 +371,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         projectRoot,
         idleGraceMs: options.projectIdleGraceMs ?? PROJECT_IDLE_GRACE_MS,
         blockers: () => composition.blockers(),
-        onIdle: () => projects.close(projectRoot, "idle"),
+        onIdle: () => projects.close(id, "idle"),
         async closeEndpoint() {
           browserClosing = true
           await restoringPhoneHold
@@ -377,14 +393,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       const ensureTransports = (): Promise<void> => {
         transportStart ??= composition.transports.serve((_kind, listener) => {
           const holdClients = connectionHolds()
-          const transport = ManagedRuntime.make(
-            Layer.fresh(RpcServer.layer(RuntimeProtocolRpc)).pipe(
-              Layer.provide(runtimeHandlers(composition, log, handlerOptions)),
-              Layer.provide(Layer.fresh(runtimeProtocolSocketServer)),
-              Layer.provide(layerMsgPack),
-              Layer.provide(listener(holdClients)),
-            ),
-          )
+          const transport = ManagedRuntime.make(projectProtocol(composition).pipe(Layer.provide(listener(holdClients))))
           return {
             ready: transport.context().then(() => {}),
             async dispose() {
@@ -402,26 +411,19 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         if (browserClosing) return Promise.reject(new Error("Project browser endpoint is closing"))
         browserStart ??= (async () => {
           browserState = undefined
-          const webToken = await loadOrCreateToken(projectWebTokenPath(options.userDataRoot, projectRoot))
-          const preferredWebPort = projectWebPort(projectRoot, (await options.registry.list()).map((project) => project.projectRoot))
+          const { address } = options.registry.entry(id)
+          const webToken = await loadOrCreateToken(projectWebTokenPath(options.userDataRoot, address.name))
           let webPort: number | undefined
           // The account answered at this address while the project slept;
           // the endpoint takes it over now.
-          webAddresses.release(projectRoot)
-          const endpoint = ManagedRuntime.make(
-            Layer.fresh(RpcServer.layer(RuntimeProtocolRpc)).pipe(
-              Layer.provide(runtimeHandlers(composition, log, handlerOptions)),
-              Layer.provide(Layer.fresh(runtimeProtocolSocketServer)),
-              Layer.provide(layerMsgPack),
-              Layer.provide(webSocketServerLayer({
-                token: webToken,
-                port: preferredWebPort,
-                staticResponse: (request) => serveControlUiStatic(request, assets.prepare()),
-                onListening: (listening) => { webPort = listening.port },
-                onConnectionCountChanged: holdWebClients,
-              })),
-            ),
-          )
+          webAddresses.release(id)
+          const endpoint = ManagedRuntime.make(projectProtocol(composition).pipe(Layer.provide(webSocketServerLayer({
+            token: webToken,
+            port: address.port,
+            staticResponse: (request) => serveControlUiStatic(request, assets.prepare()),
+            onListening: (listening) => { webPort = listening.port },
+            onConnectionCountChanged: holdWebClients,
+          }))))
           browser = endpoint
           try {
             await Promise.all([endpoint.context(), ensureTransports()])
@@ -441,7 +443,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
           if (!browserClosing) {
             browserState = { kind: "failed", error: `Browser endpoint could not start: ${errorMessage(cause)}` }
             log.warn("project browser endpoint failed", {
-              projectRoot,
+              projectId: id,
               kind: cause instanceof Error ? cause.name : typeof cause,
               code: cause instanceof Error && "code" in cause && typeof cause.code === "string" ? cause.code : undefined,
             })
@@ -455,11 +457,14 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         get browserState() { return browserState },
         openBrowser,
         holdClient: (end) => projectRuntime.holdClient(end),
+        onEnd: (end) => projectRuntime.onEnd(end),
         held: () => projectRuntime.held(),
+        attended: () => projectRuntime.attended(),
+        watchAttended: (listener) => projectRuntime.watchAttended(listener),
         ...(claim.awakeForPhone ? { restorePhoneHold: () => {
           restoringPhoneHold = accountModulesStarted.promise
-            .then(async () => { await Promise.all(accountModules.services().map((service) => service.phoneKeepAwake?.hold(projectRoot))) })
-            .catch((error: unknown) => { log.warn("the phone hold could not be restored", { projectRoot, error: errorMessage(error) }) })
+            .then(async () => { await Promise.all(accountModules.services().map((service) => service.phoneKeepAwake?.hold(id))) })
+            .catch((error: unknown) => { log.warn("the phone hold could not be restored", { projectId: id, error: errorMessage(error) }) })
         } } : {}),
         dispose: () => projectRuntime.dispose(),
       }
@@ -481,7 +486,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         throw error
       }
     },
-    startHub: (service) => (webAddresses = startAccountWebAddresses({ lane: options.lane, hubKeyPath: accountHubKeyPath(options.userDataRoot, options.lane), service, registry: options.registry, assets, ...(options.startHub ? { startHub: options.startHub } : {}) })),
+    startHub: (service) => (webAddresses = startAccountWebAddresses({ lane: options.lane, hubKeyPath: accountHubKeyPath(options.userDataRoot, options.lane), service, registry: options.registry, known, assets, ...(options.startHub ? { startHub: options.startHub } : {}) })),
   })
   // A composition that fails after the hub started must not leave the hub
   // bound, able to request an open, while the failed start exits, nor keep
@@ -512,7 +517,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       launcher: options.launcher,
       configOwner: accountConfigOwner,
       onAccountFile: accountFiles.onAccountFile,
-      runProjectTask: createProjectTaskRunner({ open: async (projectRoot) => (await projects.open(projectRoot, "module task")).composition, stopping: withdrawn.signal }),
+      runProjectTask: createProjectTaskRunner({ open: async (projectRoot) => (await projects.open(options.registry.open(projectRoot).id, "module task")).composition, stopping: withdrawn.signal }),
       onStartFailure: (module, error) => log.warn("account module configuration could not be applied", { module, error: errorMessage(error) }),
     })
     const startAccountModules = async (): Promise<void> => {
@@ -561,6 +566,22 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     // web client build, see the service retire under it.
     const admitted = new Set<BunRawSocketConnection>()
     const publishHolds = (): void => { options.holds?.setConnectionCount(admitted.size) }
+    const follow = (project: ProjectComposition, following: ListedChatsOptions): ListedChats => project.composition.client.followListedChats(following)
+    const management = createProjectManagement({
+      userDataRoot: options.userDataRoot, accountHome: options.accountHome, registry: options.registry, projects, states: known, follow, maintenance, run, stopping: withdrawn.signal,
+      blockers: (project) => project.composition.blockers(),
+      ended: (id) => {
+        webAddresses.release(id)
+        uses.runInBackground("end", () => wakes.report(id, null))
+      },
+    })
+    const alreadyOpen = (folder: FolderOfClient) => {
+      const id = projectOfLook(options.userDataRoot, options.registry, folder)
+      const slot = id === undefined ? undefined : projects.project(id)
+      if (id === undefined || slot?.state !== "open") throw new Error("The project is not open")
+      return { id, project: slot.runtime }
+    }
+    const feed = createAccountFeed({ known, service: projects, follow, closedProjects: untrackedStores(backgroundClient.closedProjects, options.userDataRoot, options.registry, run) })
     const router = createAccountSocketRouter<BunRawSocketConnection>({
       credential: options.credential,
       canonicalizeProjectRoot: canonicalPathWithMissingTail,
@@ -573,24 +594,24 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       answerRestart: (beforeRetire) => replacement.request({ kind: "restart requested" }, beforeRetire),
       client: assets.settle,
       browserLink: () => webAddresses.hubLink(),
-      confirmEnded: async (projectRoot, since) => {
-        // An open in progress is refused on the records that go now. The client
-        // that attaches after the answer must not join it.
-        const slot = projects.project(projectRoot)
-        if (slot?.state === "opening") await slot.opening.catch(() => {})
-        await endOwnersOnOtherSystems(projectRoot, since)
-      },
+      confirmEnded: management.confirmEnded,
       moduleRequest: async (module, request, answer, signal) => {
         await accountModulesStarted.promise
         await accountModuleOwner.serveRequest(module, request, answer, signal)
       },
-      openProject: async (projectRoot, intent, connection, onStartupStep) => {
-        const project = await projects.open(projectRoot, intent === "browser" ? "browser" : "client attach", onStartupStep)
+      feed: feed.serve,
+      projectRows: management.rows.serve,
+      projectAct: management.act,
+      forgetProject: known.forget,
+      openProject: async (folder, intent, connection, onStartupStep) => {
+        const { id, project } = intent === "look" ? alreadyOpen(folder) : await openProjectOfClient(options.userDataRoot, options.registry, folder, (named) =>
+          projects.open(named, intent === "browser" ? "browser" : "client attach", onStartupStep))
         // The socket's handlers serve this composition alone, so the socket
         // ends when the project closes, as for Reclaim storage while a client
         // holds it. Its client then attaches again and meets the next open.
-        const releaseProject = project.holdClient(() => connection.close())
-        recordUse(projectRoot)
+        // A look neither holds the project nor counts as a use of it.
+        const releaseProject = (intent === "look" ? project.onEnd : project.holdClient)(() => connection.close())
+        if (intent !== "look") recordUse(id)
         if (intent === "browser") {
           try {
             await project.openBrowser()
@@ -604,26 +625,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
             throw error
           }
         }
-        const singletonSocketServer = Layer.succeed(SocketServer.SocketServer, SocketServer.SocketServer.of({
-          address: NetAddress.unixPathAddress(options.socketPath),
-          run: <R, E, A>(handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>) =>
-            Effect.scopedWith((scope) =>
-              Effect.gen(function*() {
-                const fibers = yield* FiberSet.make<unknown, unknown>().pipe(Scope.provide(scope))
-                const runFork = yield* FiberSet.runtime(fibers)<R>()
-                runFork(Effect.flatMap(Socket.Socket, handler).pipe(Effect.provide(connection.socketLayer)))
-                return yield* Effect.never
-              }),
-            ),
-        }))
-        const protocol = ManagedRuntime.make(
-          Layer.fresh(RpcServer.layer(RuntimeProtocolRpc)).pipe(
-            Layer.provide(runtimeHandlers(project.composition, log, handlerOptions)),
-            Layer.provide(Layer.fresh(runtimeProtocolSocketServer)),
-            Layer.provide(layerMsgPack),
-            Layer.provide(singletonSocketServer),
-          ),
-        )
+        const protocol = ManagedRuntime.make(projectProtocol(project.composition).pipe(Layer.provide(singleSocketServer(options.socketPath, connection))))
         bindings.set(connection, protocol)
         try {
           await protocol.context()
@@ -647,11 +649,11 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     // A project holds the serve from the moment its open is accepted until its
     // slot is gone; a failed open that kept no runtime holds nothing. Every slot
     // change can move the account's blockers, so the owner is told.
-    const heldProjects = new Set<string>()
-    projects.watch((projectRoot, slot) => {
+    const heldProjects = new Set<ProjectId>()
+    projects.watch((id, slot) => {
       if (slot?.state === "open") slot.runtime.restorePhoneHold?.()
-      if (slot === undefined || (slot.state === "failed" && slot.runtime === undefined)) heldProjects.delete(projectRoot)
-      else heldProjects.add(projectRoot)
+      if (slot === undefined || (slot.state === "failed" && slot.runtime === undefined)) heldProjects.delete(id)
+      else heldProjects.add(id)
       options.holds?.setProjectCount(heldProjects.size)
       replacement.refresh()
     })
@@ -679,6 +681,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     let withdrawalHolds: readonly (() => void)[] | undefined
     const withdraw = (): void => {
       withdrawn.abort()
+      void feed.dispose()
       wakes.dispose()
       withdrawalHolds ??= [...projects.slots().values()].flatMap((slot) => slot.state === "open" && slot.runtime.held() ? [slot.runtime.holdClient()] : [])
       server.close()
@@ -689,6 +692,9 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         if (!projects.openAdmission()) return
         applyToAccountModules(startAccountModules)
         wakes.start()
+        feed.start()
+        // A deletion that the last service did not finish. The open of a folder that such an end still concerns finishes it itself.
+        if (leftProjects(options.userDataRoot).length > 0) uses.runInBackground("end", () => maintenance.finishLeft(options.userDataRoot))
         // The first check waits for the coordinator's own deferral, so neither
         // a first attach nor a first frame waits on it.
         updates.start(accountConfigOwner)
@@ -697,14 +703,12 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       replacement,
       openLeftProjects: () => findLeftProjects({
         lane: options.lane, registry: options.registry, signal: withdrawn.signal,
-        found: (projectRoot) => {
+        found: (id) => {
           // Join an opening slot so a failed open still gets the wake's retry.
-          if (projects.state(projectRoot) !== "open") wakes.wake(projectRoot)
+          if (projects.state(id) !== "open") wakes.wake(id)
         },
       }),
-      reportService(state) {
-        faultReporting.update(state)
-      },
+      reportService: (state) => { faultReporting.update(state) },
       withdraw,
       async dispose() {
         // Withdraw before draining: the lane listener, the hub address, and
@@ -726,6 +730,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
           await projectClone.dispose()
           await accountModuleReconciliation.settled()
           await server.dispose()
+          await feed.dispose()
           await Promise.all([...bindings.values()].map((binding) => binding.dispose()))
           await Promise.all(bindingDisposals)
           bindings.clear()

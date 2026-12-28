@@ -1,10 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 
-import { usePaste, useRenderer } from "@opentui/solid"
+import { useRenderer } from "@opentui/solid"
 import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { createContext, createEffect, For, Show, type JSX, type ParentProps, untrack, useContext } from "solid-js"
 import { createOverlayLayers, type ModalContext, type OverlayLayers } from "../modal-stack.js"
-import { useQuestionInput } from "./question-input.js"
 import { useCopySelection } from "../use-copy-selection.js"
 import type { Clipboard } from "../../terminal/clipboard.js"
 import { AttachmentImagesProvider } from "../../context/attachment-images.js"
@@ -73,12 +72,11 @@ function renderEntry(element: JSX.Element | (() => JSX.Element)): JSX.Element {
   return typeof element === "function" ? untrack(element) : element
 }
 
-/** Holds the overlay state and the contexts that reach it. The layers render
- *  in `OverlayHost`, which the shell mounts inside its own providers, so a
- *  viewer or a dialog inherits every context the shell provides. */
+/** Holds the terminal's one overlay state and the contexts that reach it. The
+ *  layers render in `OverlayHost`, which the shell mounts inside its own
+ *  providers, so a viewer or a dialog inherits every context the shell provides. */
 export function ModalProvider(props: ParentProps) {
   const overlay = createOverlayLayers()
-  const questionInput = useQuestionInput()
   const renderer = useRenderer()
 
   // Everything under an open modal is background: a highlight made before the
@@ -90,24 +88,25 @@ export function ModalProvider(props: ParentProps) {
     if (overlay.isOpen()) renderer.clearSelection()
   })
 
-  // Paste is a separate channel from keystrokes (bracketed paste is one
-  // PasteEvent, not per-char keys); route it to the active modal, e.g. the
-  // auth modal's API-key field, then to a pending question's freeform field
-  // (whose prompt textarea - the only other paste receiver - is unmounted
-  // while the question is showing). Untaken paste falls through to the
-  // prompt's own onPaste, so only consume when one of the two claims it.
-  usePaste((event) => {
-    const text = new TextDecoder().decode(event.bytes)
-    if (overlay.paste(text, event) || questionInput.paste(text)) event.preventDefault()
-  })
-
   // Pure overlay provider. The prompt owns its own cursor (createComposerFocus),
   // reacting to whether both layers are empty, so opening or closing an overlay needs
-  // no focus bookkeeping here.
+  // no focus bookkeeping here. The shell routes keys and pastes to the layers.
+  return <OverlayScope layers={overlay}>{props.children}</OverlayScope>
+}
+
+/** Gives everything under it `layers` as its dialogs and viewers. A terminal
+ *  can draw an image over the text of a dialog, so images hide under one, and
+ *  while `covered` says that something else hides this part of the screen. */
+export function OverlayScope(props: ParentProps<{ readonly layers: OverlayLayers; readonly covered?: () => boolean }>) {
+  const overlay = untrack(() => props.layers)
+  const uncovered = () => {
+    const dialog = overlay.dialog.stack.at(-1)
+    return overlay.viewer.stack.length === 0 && (dialog === undefined || dialog.drawnByOpener === true) && !props.covered?.()
+  }
   return (
     <OverlayCtx.Provider value={overlay}>
       <ModalCtx.Provider value={overlay.dialog}>
-        <AttachmentImagesProvider value={{ visible: () => !overlay.isOpen(), open: (image, label) => openImageViewer(overlay.viewer, image, label) }}>
+        <AttachmentImagesProvider value={{ visible: uncovered, open: (image, label) => openImageViewer(overlay.viewer, image, label) }}>
           {props.children}
         </AttachmentImagesProvider>
       </ModalCtx.Provider>
@@ -120,6 +119,10 @@ export function ModalProvider(props: ParentProps) {
 export function OverlayHost(props: { clipboard: Clipboard }) {
   const overlay = useOverlay()
   const openImage = (image: UserMessageImage, label: string) => openImageViewer(overlay.viewer, image, label)
+  const topDialog = () => {
+    const top = overlay.dialog.stack.at(-1)
+    return top?.drawnByOpener ? undefined : top
+  }
   return (
     <box position="absolute" zIndex={3000}>
       <For each={overlay.viewer.stack}>{(entry) =>
@@ -129,7 +132,7 @@ export function OverlayHost(props: { clipboard: Clipboard }) {
         </Backdrop>
         </AttachmentImagesProvider>
       }</For>
-      <Show when={overlay.dialog.stack.at(-1)} keyed>{(entry) =>
+      <Show when={topDialog()} keyed>{(entry) =>
         <AttachmentImagesProvider value={{ visible: () => true, open: openImage }}>
         <Backdrop clipboard={props.clipboard} anchor={entry.anchor} uncoveredRows={entry.uncoveredRows} onDismiss={() => { if (overlay.dialog.stack.at(-1) === entry) overlay.dialog.pop() }}>
           {renderEntry(entry.element)}

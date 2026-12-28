@@ -13,7 +13,7 @@ import type { CodeModeLimits } from "../../../../../src/orchestration/modules/co
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
 import { createForegroundBashHoldController } from "../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
 import { codeModeServices, codeToolOver, InProcessInvocationWorker, scriptedWorker, workerLog, type FakeWorker } from "../../../../helpers/code-mode-worker.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js";
 import { capabilityAccessHolding } from "../../agent-runtime/tools/_fixtures.js";
 import { bashExecution, makeMockOps, makeMockOwnedProcess, ownedSpawnProbe, type OwnedExit } from "../../agent-runtime/tools/bash/_bash-fixtures.js";
@@ -49,7 +49,7 @@ function interruptionFixture(execute: RuntimeTool["execute"], options: Interrupt
   const eligibleTools = new Map([nested, ...options.tools ?? []].map((tool) => [tool.name, tool]));
   const outputs: string[] = [];
   const context = dispatchedToolContext({
-    executionCwd: process.cwd(), userDataRoot: "/scratch/test-account", projectRoot: process.cwd(), artifactScopeId: "session", sessionId: "session", toolUseId: "outer",
+    executionCwd: process.cwd(), userDataRoot: "/scratch/test-account", ...projectFolders(process.cwd()), artifactScopeId: "session", sessionId: "session", toolUseId: "outer",
     retrievalSessionId: "session",
     capabilities: (term) => term === "bash" && options.bash !== false,
     ...(options.signal ? { signal: options.signal } : {}),

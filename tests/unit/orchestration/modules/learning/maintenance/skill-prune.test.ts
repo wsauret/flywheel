@@ -8,13 +8,13 @@ import { publishSkillRevision } from "../../../../../../src/workflows/skills/ski
 import type { SkillWrittenFact } from "../../../../../../src/workflows/skills/skill-facts.js";
 import { loadSkillDefinitions, ownedSkillStoreDirs } from "../../../../../../src/workflows/skills/skills.js";
 import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-reader.js";
-import { fileTemporaryDirectory } from "../../../../../helpers/directories.js";
+import { fileTemporaryDirectory, projectFolders } from "../../../../../helpers/directories.js";
 
 const TMP = fileTemporaryDirectory("flywheel-skill-prune-test-");
 const CWD = join(TMP, "project");
 const HOME = join(TMP, "home");
 // The directory authorities the pruner selects the two owned stores from.
-const DIRS = { projectRoot: CWD, accountHome: HOME, userDataRoot: join(HOME, ".flywheel") };
+const DIRS = { ...projectFolders(CWD), accountHome: HOME, userDataRoot: join(HOME, ".flywheel") };
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = 1_800_000_000_000;
 

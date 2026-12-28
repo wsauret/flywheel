@@ -26,6 +26,7 @@ import { flattenWorkflowView } from "../../../../src/workflows/vm/view/view-flat
 import { readWorkflowQueuedUserInputs } from "../../../../src/orchestration/session/conversation/queued-user-inputs.js"
 import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../helpers/attempt-brief.js"
 import { quietHostDeps } from "./host-test-support.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const roots: string[] = []
 
@@ -73,7 +74,7 @@ describe("workflow recovery atomicity", () => {
     expect(fixture.store.read()).toEqual(launched)
     expect(await readWorkflowQueuedUserInputs(asAsyncEventReadSurface(fixture.store), fixture.sessionId)).toEqual([])
     fixture.close()
-    const reopened = createSqliteEventStore(resolveEventStoreDbFile(fixture.projectRoot))
+    const reopened = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(fixture.projectRoot)))
     expect(reopened.read()).toEqual(launched)
     expect(await readWorkflowQueuedUserInputs(asAsyncEventReadSurface(reopened), fixture.sessionId)).toEqual([])
     reopened.close()
@@ -105,14 +106,14 @@ describe("workflow recovery atomicity", () => {
   it("rolls back the root when SQLite rejects the queue companion", async () => {
     const fixture = await recoveryFixture("late-write-failure")
     const launched = fixture.store.read()
-    const db = new Database(resolveEventStoreDbFile(fixture.projectRoot))
+    const db = new Database(resolveEventStoreDbFile(projectStateDir(fixture.projectRoot)))
     db.run("CREATE TRIGGER reject_recovery_queue BEFORE INSERT ON event WHEN NEW.type = 'queue.created' BEGIN SELECT RAISE(ABORT, 'late companion rejected'); END")
     db.close()
     await expect(commitWorkflowRecovery(fixture.input())).rejects.toThrow("late companion rejected")
     expect(fixture.store.read()).toEqual(launched)
     expect(await readWorkflowQueuedUserInputs(asAsyncEventReadSurface(fixture.store), fixture.sessionId)).toEqual([])
     fixture.close()
-    const reopened = createSqliteEventStore(resolveEventStoreDbFile(fixture.projectRoot))
+    const reopened = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(fixture.projectRoot)))
     expect(reopened.read()).toEqual(launched)
     expect(await readWorkflowQueuedUserInputs(asAsyncEventReadSurface(reopened), fixture.sessionId)).toEqual([])
     reopened.close()
@@ -172,7 +173,7 @@ describe("workflow recovery atomicity", () => {
       expect(fixture.store.read().filter(({ type }) => type.startsWith("chat."))).toEqual([])
       fixture.close()
 
-      const reopened = createSqliteEventStore(resolveEventStoreDbFile(fixture.projectRoot))
+      const reopened = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(fixture.projectRoot)))
       const projectionReader = asAsyncEventReadSurface(reopened)
       const queueStore = createWorkflowViewStore({ sessionId: fixture.sessionId, reader: projectionReader })
       const contextStore = createWorkflowContextStore({ sessionId: fixture.sessionId, reader: projectionReader })
@@ -231,7 +232,7 @@ describe("workflow recovery atomicity", () => {
     } })
     expect(await commitWorkflowRecovery(input)).toEqual({ kind: "conflict" })
     expect(fixture.store.read({ aggregateId }).slice(launched.length).map(({ type }) => type)).toEqual(["test.concurrent"])
-    const db = new Database(resolveEventStoreDbFile(fixture.projectRoot))
+    const db = new Database(resolveEventStoreDbFile(projectStateDir(fixture.projectRoot)))
     db.run("DELETE FROM event WHERE aggregate_id = ? AND type = 'test.concurrent'", [aggregateId])
     db.run("UPDATE event SET seq = 40 WHERE aggregate_id = ? AND type = 'queue.tree.changed'", [aggregateId])
     db.run("UPDATE event_sequence SET seq = 40 WHERE aggregate_id = ?", [aggregateId])
@@ -284,7 +285,7 @@ describe("workflow recovery atomicity", () => {
     const finalBatch = [nextRoot, { ...seed, payload: { workflowDefinitionId: "implement", userRequest: "current epoch task" } }, ...queueFactsForState(null, flattenWorkflowView(finalControl, fixture.bindings))]
     const stored = fixture.store.appendBatch(finalBatch.map((fact) => ({ ...fact, aggregateId, sessionId: fixture.sessionId, timestamp: 30 })))
     for (const fact of stored) { context.apply(fact); queue.apply(fact) }
-    const db = new Database(resolveEventStoreDbFile(fixture.projectRoot))
+    const db = new Database(resolveEventStoreDbFile(projectStateDir(fixture.projectRoot)))
     db.run("UPDATE event SET payload = 'not-json' WHERE aggregate_id = ? AND seq < ? AND type IN ('context.input.seeded', 'queue.created')", [aggregateId, nextSeq])
     db.close()
     expect(contextFromProjection(await context.replay()).request?.original).toBe("current epoch task")
@@ -292,7 +293,7 @@ describe("workflow recovery atomicity", () => {
     expect(contextFromProjection(await context.replay()).request?.addenda).toEqual([])
     expect((await commitWorkflowRecovery(fixture.input())).kind).toBe("already_recovered")
     fixture.close()
-    const cold = createSqliteEventStore(resolveEventStoreDbFile(fixture.projectRoot))
+    const cold = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(fixture.projectRoot)))
     const coldReader = asAsyncEventReadSurface(cold)
     expect(contextFromProjection(await createWorkflowContextProjection(coldReader, fixture.sessionId).replay()).request?.original).toBe("current epoch task")
     expect(contextFromProjection(await createWorkflowContextProjection(coldReader, fixture.sessionId).replay()).artifacts).toEqual([])
@@ -366,7 +367,7 @@ describe("workflow recovery atomicity", () => {
         if (damage === "newer-root") append({ ...buildWorkflowControlInitializedFact({ ...fixture.control, aggregateSeq: 3 }), version: 999 })
       }
       if (damage === "corrupt-root") {
-        const db = new Database(resolveEventStoreDbFile(fixture.projectRoot))
+        const db = new Database(resolveEventStoreDbFile(projectStateDir(fixture.projectRoot)))
         db.run("UPDATE event SET payload = 'not-json' WHERE aggregate_id = ? AND type = 'workflow.control.initialized'", [aggregateId])
         db.close()
       }
@@ -384,7 +385,7 @@ describe("workflow recovery atomicity", () => {
 async function recoveryFixture(name: string, holds: "nothing" | "seed" | "launch without queue rows" = "launch without queue rows") {
   const projectRoot = mkdtempSync(join(tmpdir(), `flywheel-vm-recovery-${name}-`))
   roots.push(projectRoot)
-  const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   const writer = asAsyncEventWriter(store)
   const sessionId = `workflow-${name}`
   const deps = makeWorkflowDeps()

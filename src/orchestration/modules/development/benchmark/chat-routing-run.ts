@@ -1,3 +1,4 @@
+import { projectStateDir } from "../../../../infra/platform/files/project-state-directory.js";
 import type { AgentDefinition } from "../../../../infra/definitions/agent-definition.js";
 import type { RuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-types.js";
 import type { Agent, AgentFactory, AgentRunTerminal, HostToolSurfaces } from "../../../agent-runtime/types.js";
@@ -156,6 +157,7 @@ export async function runChatRoutingTask(deps: ChatRoutingDeps, request: ChatRou
         purpose: { kind: "chat-routing-benchmark" },
         executionCwd: request.workspace,
         projectRoot: request.workspace,
+        stateDir: projectStateDir(request.workspace),
         userDataRoot: request.userDataRoot,
         accountHome: request.accountHome,
         onEvent: (event: RuntimeEvent) => {

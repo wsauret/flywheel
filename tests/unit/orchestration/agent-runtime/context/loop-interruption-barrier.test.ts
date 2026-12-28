@@ -15,6 +15,7 @@ import { CONTINUATION_MESSAGES, interruptedTurnMessage } from "../../../../../sr
 import { asModelClient } from "../_model-client.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { createProcessTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/process.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 describe("agent loop interruption barrier", () => {
   test("only user input resumes after Escape while automatic input cannot resume", async () => {
@@ -35,7 +36,7 @@ describe("agent loop interruption barrier", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "wait for a subagent",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "silent-system-interruption", promptCacheKey: "silent-system-interruption", artifactScopeId: "silent-system-interruption",
       retrievalSessionId: "silent-system-interruption",
       persistence: { history: { append: () => {} } },
@@ -110,7 +111,7 @@ describe("agent loop interruption barrier", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "do the work",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "interrupt-record", promptCacheKey: "interrupt-record", artifactScopeId: "interrupt-record", retrievalSessionId: "interrupt-record",
       persistence: {
         history: { append: (message) => { appended.push(message); } },
@@ -179,7 +180,7 @@ describe("agent loop interruption barrier", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "run the build",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "interrupt-background-park", promptCacheKey: "interrupt-background-park", artifactScopeId: "interrupt-background-park", retrievalSessionId: "interrupt-background-park",
       persistence: {
         history: { append: () => {} },
@@ -258,7 +259,7 @@ describe("agent loop interruption barrier", () => {
     expect(lifecycle.start((signal) => runAgentLoop({
       client, tools: notes.tools, checkpoint: notes.checkpoint,
       systemPrompt: stableSystemPrompt("test"), instruction: "run the build",
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "compact-in-park", promptCacheKey: "compact-in-park", artifactScopeId: "compact-in-park", retrievalSessionId: "compact-in-park",
       persistence: { history: { append: () => {} }, recordInterruption: async () => { recorded += 1; return record; } },
       seed: { kind: "fresh" },
@@ -315,7 +316,7 @@ describe("agent loop interruption barrier", () => {
     expect(lifecycle.start((signal) => runAgentLoop({
       client, tools: notes.tools, checkpoint: notes.checkpoint,
       systemPrompt: stableSystemPrompt("test"), instruction: "say done",
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "idle-withdrawn", promptCacheKey: "idle-withdrawn", artifactScopeId: "idle-withdrawn", retrievalSessionId: "idle-withdrawn",
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
@@ -363,7 +364,7 @@ describe("agent loop interruption barrier", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "wait",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "silent-system-closed-input", promptCacheKey: "silent-system-closed-input", artifactScopeId: "silent-system-closed-input",
       retrievalSessionId: "silent-system-closed-input",
       persistence: { history: { append: () => {} } },

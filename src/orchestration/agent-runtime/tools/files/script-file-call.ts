@@ -6,7 +6,8 @@ import type { DispatchedToolContext, RuntimeTool, RuntimeToolInput, ToolResult }
 import { prepareSessionPathInput } from "./tool-paths.js"
 
 // What the forms of the file tools that only scripts call share. A program cannot notice a repaired path, so these
-// calls take a path as it is written, except the session paths and the home directory that the native tools also know.
+// calls take a path as it is written, except the session paths, the home directory, and the project's former data folder
+// that the native tools also know.
 
 interface ScriptFileTool extends Omit<RuntimeTool, "prepareAdmission" | "execute"> {
   /** What the path of a call must be. */

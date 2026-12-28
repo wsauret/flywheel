@@ -77,9 +77,9 @@ Set up a cloud server or the desktop at home, and open its projects from your co
 
 1. Run `flywheel remote machines setup` on your computer.
 2. Paste the SSH command you use to connect, such as `ssh ubuntu@203.0.113.7`.
-3. Press Enter to clone your project with its sessions and settings, or type `f` to start fresh.
+3. Press Enter to clone your project with its sessions and your account settings, or type `f` to start fresh.
 
-Setup shows what it will send before it sends anything, and your sign-in tokens never leave your computer. The [user guide](docs/guide.md#another-machine) covers what is copied, setup without SSH, and scripts.
+Setup shows what it will send before it sends anything. Your sign-in tokens never leave your computer. The project's own settings file also stays there, because it can hold keys. The [user guide](docs/guide.md#another-machine) covers what is copied, setup without SSH, and scripts.
 
 ## Safety
 

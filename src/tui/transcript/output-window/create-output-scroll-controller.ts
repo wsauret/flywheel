@@ -25,7 +25,7 @@ import {
   upstreamCorrectionRows,
   windowGeometry,
 } from "./output-window-scroll.js"
-import { createRowHold } from "./output-window-row-hold.js"
+import { adoptViewportSize, createRowHold, rescaleHeights } from "./output-window-row-hold.js"
 import { type WheelProfile, wheelProfileFor } from "./output-window-wheel.js"
 import { createSelectionAutoScroll, type TranscriptSelectionAutoScroll } from "./transcript-selection-auto-scroll.js"
 import { followBaseline, nextTranscriptFollow, type TranscriptFollowEvent } from "./transcript-follow.js"
@@ -236,7 +236,10 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   })
   onCleanup(() => fights.close())
 
-  const syncViewport = (e: ScrollBoxRenderable) => sync(e, dragging)
+  // How far the rescale of this frame moves the mounted rows. Native layout
+  // applies it in the frame's next round, after this frame's decision.
+  let rescaledRows = 0
+  const syncViewport = (e: ScrollBoxRenderable) => sync(e, dragging, rescaledRows)
 
   /** The only scrollTo call site: render `target` clamped to the currently
    *  laid-out extent. The authoritative `offset` (the INTENT) is managed by the
@@ -412,7 +415,8 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     // matching reading offset before either can paint.
     frameExtent = e.scrollHeight
 
-    const viewportGrowth = adoptViewportSize(e, index)
+    rescaledRows = 0
+    const viewportGrowth = adoptViewportSize(state, e.viewport, (ratio) => { adoptWidth(e, index, ratio) })
 
     // Apply the reports that the previous frame's later layout rounds queued.
     // This frame's rows report after the decision, for onRowsMeasured.
@@ -627,22 +631,13 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     syncViewport(e)
   }
 
-  /** Adopts the frame's viewport size and returns how many rows it grew.
-   *  Wrapped rows scale ~ oldCols/newCols until they re-measure. Both sizes
-   *  persist in the slot, so a terminal resized while this session was
-   *  backgrounded rescales on its first frame back in the foreground. */
-  function adoptViewportSize(e: ScrollBoxRenderable, index: HeightIndex): number {
-    const { width, height } = e.viewport
-    if (state.lastViewportWidth > 0 && width > 0 && width !== state.lastViewportWidth) {
-      index.rescaleKnown(state.lastViewportWidth / width)
-      // The rescale also moved rows whose height the new width kept, and those
-      // rows call no size callback. Every mounted row reports its true height.
-      deps.mountedRows?.reportHeights(index)
-    }
-    if (width > 0) state.lastViewportWidth = width
-    const growth = state.lastViewportRows > 0 && height > 0 ? height - state.lastViewportRows : 0
-    if (height > 0) state.lastViewportRows = height
-    return growth
+  /** Takes the scaled heights and the offset that goes with them in one step:
+   *  the mounted range follows both, and on the scaled heights with the old
+   *  offset it would unmount the rows on screen, so the frame would paint
+   *  almost empty. */
+  function adoptWidth(e: ScrollBoxRenderable, index: HeightIndex, ratio: number): void {
+    const reading = untrack(follow).kind === "detached" ? state.anchor?.blockIndex : undefined
+    batch(() => { rescaledRows = rescaleHeights(index, deps.mountedRows, ratio, leadingRows(), reading); syncViewport(e) })
   }
 
   /** Wheel input: OpenTUI's base handler is suppressed, and the report is not

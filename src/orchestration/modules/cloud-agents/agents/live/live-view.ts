@@ -41,9 +41,9 @@ export function createLiveView({ userDataRoot, lane, onAccountFile, now = Date.n
   let settling: ReturnType<typeof setTimeout> | undefined
   let nextChange: ReturnType<typeof setTimeout> | undefined
 
-  const live = () => [...projects].flatMap(([projectRoot, { machines }]) => Object.entries(machines).flatMap(([token, machine]) => {
+  const live = () => [...projects].flatMap(([addressName, { machines }]) => Object.entries(machines).flatMap(([token, machine]) => {
     const at = standing(machine, now())
-    return at ? [{ projectRoot, token, machine, ...at }] : []
+    return at ? [{ addressName, token, machine, ...at }] : []
   }))
 
   /** AWS suspends and ends a machine without a word to anybody here. */
@@ -70,7 +70,7 @@ export function createLiveView({ userDataRoot, lane, onAccountFile, now = Date.n
   awaitNext()
 
   return {
-    of: (projectRoot) => live().filter((found) => found.projectRoot === projectRoot).map(({ token, machine: { id = token, agent, detail, memory }, state, runs }) => {
+    of: (addressName) => live().filter((found) => found.addressName === addressName).map(({ token, machine: { id = token, agent, detail, memory }, state, runs }) => {
       const last = runs.at(-1)
       const runsSince = last?.to === undefined ? last?.from : undefined
       return { id, agent, state, ...(memory === undefined ? {} : { memory }), ranMs: ranBetween(runs.filter(({ to }) => to !== undefined), 0, now()), ...(detail === undefined ? {} : { detail }), ...(runsSince === undefined ? {} : { runsSince }) }
@@ -100,7 +100,7 @@ export function createLiveView({ userDataRoot, lane, onAccountFile, now = Date.n
       return () => { listeners.delete(listener) }
     },
     refusal: ({ account, region }) => [...projects.values()].find(({ refused }) => refused?.account === account && refused.region === region)?.refused?.message,
-    outdated: () => new Map([...projects].flatMap(([projectRoot, { outdated }]) => outdated ? [[projectRoot, outdated]] : [])),
+    outdated: () => new Map([...projects].flatMap(([addressName, { outdated }]) => outdated ? [[addressName, outdated]] : [])),
     [Symbol.dispose]() {
       clearTimeout(settling)
       clearTimeout(nextChange)

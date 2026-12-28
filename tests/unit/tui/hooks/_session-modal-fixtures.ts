@@ -3,16 +3,19 @@ import { createSignal } from "solid-js"
 import { selectNeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
 import type { UnreadChatsView } from "../../../../src/protocol/session/unread-protocol-types.js"
 import type { StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
-import { chatMarks } from "../../../../src/tui/components/notices/chat-marks.js"
 import type { RuntimeClient, SessionCatalogError, SessionCatalogRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { FrontendWorkflowView } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { createShellState, type ShellSignals } from "../../../../src/tui/hooks/state/shell-state.js"
 import { createModalStack } from "../../../../src/tui/components/modal-stack.js"
-import type { SessionActivationResult } from "../../../../src/tui/hooks/foreground/session-activation.js"
+import { createTerminalChats } from "../../../../src/tui/shell/terminal/terminal-chats.js"
+import { commandRowText } from "../../../../src/tui/modals/session-picker/picker-helpers.js"
+import type { SessionModalDeps } from "../../../../src/tui/hooks/overlays/modals/session/use-session-modal-types.js"
 import { useSessionModal } from "../../../../src/tui/hooks/overlays/modals/session/use-session-modal.js"
+import { createKeymap } from "../../../../src/tui/terminal/keymap/keymap.js"
 import type { CopyOutcome } from "../../../../src/tui/terminal/clipboard.js"
 import { fakeLanes } from "../../../helpers/fake-lanes.js"
 import { runtimeDispatch, runtimeQuery, type QueryAnswer } from "../../../helpers/runtime-dispatch.js"
+import { onePlace } from "../../../helpers/terminal-places.js"
 
 export const mockClipboardCopy = mock(async (_text: string): Promise<CopyOutcome> => "clipboard")
 
@@ -51,7 +54,7 @@ export function createSignals(
     runtimeConfig: { view: () => undefined, settlePublication: async () => false },
     now: () => Date.parse("2026-05-22T00:10:00.000Z"),
     projectRoot: "/scratch/flywheel-test",
-    setTerminalTitle: () => {},
+    place: onePlace().place,
     showToast: () => {},
   })
   return {
@@ -84,10 +87,13 @@ function createAppService(dispatch?: (command: { type: string; sessionId?: strin
   return { appService, querySignals }
 }
 
+export const LIST_PROJECT = "/scratch/flywheel-test"
+
+/** The Sessions list of a terminal with one project, which answers from its
+ *  own connection, as a terminal on another machine does. */
 export function createModal(options: {
   sessions: readonly SessionCatalogRow[]
   errors?: readonly SessionCatalogError[]
-  queueViews?: QueueViews
   foregroundId?: string
   now?: () => number
   /** The project's sessions that wait on a question, oldest question first. */
@@ -96,9 +102,11 @@ export function createModal(options: {
   unreadChats?: () => UnreadChatsView | undefined
   /** The status of each session that the row's dot reads; none when absent. */
   statusView?: (sessionId: string) => StatusView | undefined
-  activateSession?: (session: SessionCatalogRow) => Promise<SessionActivationResult>
-  deleteActiveSession?: (sessionId: string) => Promise<void>
-  closeChat?: (sessionId: string) => Promise<void>
+  openChat?: SessionModalDeps["openChat"]
+  lastChat?: () => void
+  nextNeedsYou?: () => void
+  removeTab?: SessionModalDeps["removeTab"]
+  closeChat?: (project: string, sessionId: string) => Promise<void>
   dispatch?: (command: { type: string; sessionId?: string }) => Promise<{ ok: true } | { ok: false; error: string }>
   showToast?: (opts: { message: string; variant: "info" | "warning" | "error" | "success"; duration?: number }) => void
   /** The runtime's answer to a search of chat messages; none found when absent. */
@@ -106,12 +114,12 @@ export function createModal(options: {
 }) {
   const modals = createModalStack()
   const { appService, querySignals } = createAppService(options.dispatch, options.chatSearch)
-  const landOnEntry = mock((_entryId: string) => {})
-  const activateSession = options.activateSession ?? mock(async () => ({ ok: true as const }))
-  const activateSessionById = mock(async (_id: string) => {})
-  const closeChat = mock(options.closeChat ?? (async (_id: string) => {}))
-  const signals = createSignals(options.queueViews, options.foregroundId)
-  if (options.now) signals.now = options.now
+  // The terminal closes the list once the chat is in front.
+  const openChat = mock(options.openChat ?? (async () => { modals.clear() }))
+  const openById = mock(async (_id: string) => {})
+  const closeChat = mock(options.closeChat ?? (async () => {}))
+  const removeTab = mock(options.removeTab ?? (() => {}))
+  const showToast = options.showToast ?? mock(() => {})
   const waiting = { sessions: (options.waitingSessions ?? []).map((sessionId, index) => ({ sessionId, openedAt: index })) }
   // Every chat that the sets name is listed here, so the fixture never reads
   // the catalog that the tests count reads of.
@@ -120,26 +128,30 @@ export function createModal(options: {
     const listed = [...waiting.sessions, ...(unread?.stopped ?? [])].map((chat) => ({ id: chat.sessionId })).concat((unread?.unread ?? []).map((id) => ({ id })))
     return selectNeedsYou({ waiting, unread, listed })
   }
-  signals.needsYou = needsYou
-  signals.chatTurns = () => options.unreadChats?.()?.turns
-  if (options.statusView) signals.statusView = options.statusView
-  signals.chatMark = (sessionId) => chatMarks(needsYou()).get(sessionId)
+  const signals = {
+    listedSessions: () => options.sessions, sessionRow: (id: string) => options.sessions.find((row) => row.id === id), hiddenSessions: () => new Set<string>(), sessionCatalogErrors: () => options.errors ?? [], sessionCount: () => 0,
+    needsYou, chatTurns: () => options.unreadChats?.()?.turns, statusView: options.statusView ?? (() => undefined), catalogReady: () => true,
+  }
   const hook = useSessionModal({
+    userDataRoot: "/scratch/account",
     modal: modals,
-    renderModal: () => "mock-element",
-    signals,
-    appService,
-    showToast: options.showToast ?? mock(() => {}),
-    sessions: () => options.sessions,
-    sessionCatalogErrors: () => options.errors ?? [],
-    activateSession,
-    activateSessionById,
-    landOnEntry,
-    closeChat,
-    deleteActiveSession: options.deleteActiveSession ?? mock(async () => {}),
+    keys: { resolve: createKeymap().keymap.resolve, closingArrow: () => "left", lastChat: options.lastChat ?? (() => {}), nextNeedsYou: options.nextNeedsYou ?? (() => {}) },
+    now: options.now ?? (() => Date.parse("2026-05-22T00:10:00.000Z")),
+    chats: createTerminalChats({ feed: undefined, connected: () => [{ id: LIST_PROJECT, projectRoot: LIST_PROJECT, name: "flywheel-test", view: () => ({ signals }) }], ready: () => false }),
+    connected: () => new Map([[LIST_PROJECT, signals]]),
+    connections: { client: () => ({ ...fakeLanes().client, ...appService, subscribe: () => () => {}, close: async () => {} }), look: () => undefined, keep: () => {}, release: () => {} },
+    front: () => ({ project: LIST_PROJECT, sessionId: options.foregroundId }),
+    openChat, openById, closeChat, removeTab, newChat: async () => {}, joinWaiting: () => { throw new Error("no waiting chats in this test") },
+    toastAbout: () => showToast,
+    showToast,
     clipboard: { copy: mockClipboardCopy, readImage: async () => null },
   }, 0)
-  return { hook, modals, appService, querySignals, activateSession, activateSessionById, landOnEntry, closeChat }
+  return { hook, modals, appService, querySignals, openChat, openById, closeChat, removeTab }
+}
+
+/** The row of a session, whichever kind it is. */
+export function rowOf(hook: ReturnType<typeof useSessionModal>, sessionId: string) {
+  return hook.sessionModalResult().rows.findIndex((row) => (row.kind === "session" || row.kind === "found") && row.chat.id === sessionId)
 }
 
 /** Press ctrl with a letter, as a terminal reports it. */
@@ -149,9 +161,13 @@ export function pressCtrl(modals: { input(evt: { name: string; ctrl?: boolean; s
 
 export function rowLabels(hook: ReturnType<typeof useSessionModal>): string[] {
   return hook.sessionModalResult().rows.map((row) => {
-    if (row.kind === "header") return row.label
-    if (row.kind === "corrupt") return `corrupt:${row.sessionId}`
-    if (row.kind === "found") return `found:${row.session.id}`
-    return row.session.id
+    switch (row.kind) {
+      case "header": return [row.label, row.path].filter(Boolean).join("  ")
+      case "note": return row.text
+      case "corrupt": return `corrupt:${row.sessionId}`
+      case "found": return `found:${row.chat.id}`
+      case "session": return row.chat.id
+      default: return commandRowText(row)
+    }
   })
 }

@@ -8,7 +8,7 @@ import { authDir } from "../../../../../../src/infra/platform/files/paths.js";
 import { createAdmittedClient } from "../../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js";
 import { providerModelEligibilityDecision } from "../../../../../../src/orchestration/config/models/provider-model-eligibility.js";
-import { testDirectories } from "../../../../../helpers/directories.js";
+import { testDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { fakeAvailability } from "../_provider-chain-harness.js";
 import { fakeModelsClient } from "../../../../../helpers/model-tier-fixtures.js";
 
@@ -82,7 +82,7 @@ function exactEligibility(
  *  no case reads the machine's own quota rows. */
 function chainOptions(eligibility?: AccessProviderModelEligibility) {
   const { availability } = fakeAvailability({});
-  return { notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), providers: PROVIDERS, eligibility, projectRoot: DIRECTORIES.projectRoot, allowTrainingRoutes: false, requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }), availability: { forCandidates: () => availability, dispose: () => Promise.resolve() } };
+  return { notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), providers: PROVIDERS, eligibility, ...projectFolders(DIRECTORIES.projectRoot), allowTrainingRoutes: false, requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }), availability: { forCandidates: () => availability, dispose: () => Promise.resolve() } };
 }
 
 // Derived from the composed registry so a newly registered provider fails here

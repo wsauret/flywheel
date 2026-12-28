@@ -24,7 +24,7 @@ import type { AskUserController } from "../../../../src/orchestration/agent-runt
 import type { OutputSession } from "../../../../src/orchestration/session-store/output-session"
 import type { SessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer"
 import { repoDefinitions } from "../../../helpers/project-definitions"
-import { testDirectories } from "../../../helpers/directories"
+import { testDirectories, projectFolders } from "../../../helpers/directories"
 import { MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js"
 import type { WorkflowsMode } from "../../../../src/protocol/runtime/module-protocol-types.js"
 import { capabilityAccessHolding } from "../agent-runtime/tools/_fixtures"
@@ -376,7 +376,7 @@ export async function createStoredChatSession(input: {
     conversationId,
     eventBus,
     infra: { ...base.infra, eventStore: reader, projectionReader: reader, sessionEventWriter: inFlightCellsIn(sessionId, writer) },
-    treeWriter: createConversationTreeWriterController({ conversationId, sessionId, projectRoot, store: reader, projectionReader: reader, writer }),
+    treeWriter: createConversationTreeWriterController({ conversationId, sessionId, ...projectFolders(projectRoot), store: reader, projectionReader: reader, writer }),
     ...input.overrides,
   })
   /** Resolves once the chat parked `count` times. Only a chat that does not park reaches the limit, which lies below the

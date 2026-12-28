@@ -195,8 +195,8 @@ function parkBehindOwner(identity: RuntimeIdentity | undefined, lane: ServeLane)
  *  kernel can give its pid to this process, whose own log opened in the same
  *  directory before this start, so only files opened before this process
  *  began are its files then. */
-function recordUncleanEnd(previous: PreviousService, accountHome: string, identityPath: string): void {
-  const logFiles = DebugLog.markUnexpectedExit(resolveDebugLogDirectory(accountHome), previous.pid, previous.pid === process.pid ? performance.timeOrigin : undefined)
+function recordUncleanEnd(previous: PreviousService, userDataRoot: string, identityPath: string): void {
+  const logFiles = DebugLog.markUnexpectedExit(resolveDebugLogDirectory({ userDataRoot }), previous.pid, previous.pid === process.pid ? performance.timeOrigin : undefined)
   log.warn("the previous account service ended without its exit path", { ...previous, logFiles })
   fs.rmSync(identityPath, { force: true })
 }
@@ -335,7 +335,7 @@ export async function runServe(
     const verdict = startAddressVerdict({ probe, identity, state: (holder) => processHolders.state(holder), socketPath })
     if (verdict.kind === "park") return parkBehindOwner(identity, lane)
     if (verdict.kind === "refuse") return refuseStart(verdict.reason, verdict)
-    if (verdict.previous !== undefined) recordUncleanEnd(verdict.previous, directories.accountHome, identityPath)
+    if (verdict.previous !== undefined) recordUncleanEnd(verdict.previous, directories.userDataRoot, identityPath)
     if (process.platform !== "win32") fs.rmSync(socketPath, { force: true })
     prioritizeEventLoop()
     timeline = createStartupTimeline({
@@ -344,7 +344,7 @@ export async function runServe(
       stages: ["registry", "composition", "listening"],
     })
     const endRegistry = timeline.begin("registry")
-    const accountRegistry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
+    const accountRegistry = createAccountProjectRegistry(directories)
     registry = accountRegistry
     endRegistry()
     // The guardian handshake sits between the first project open and its
@@ -398,7 +398,6 @@ export async function runServe(
       holds: lifetime,
       loginShellPath,
       ...runtimeOptions,
-      recordTrustedAttach: (projectRoot) => accountRegistry.register(projectRoot),
       prepareProject: async (projectDirectories) => {
         const { prepareProjectDefaults } = await import("../project-preparation.js")
         await prepareProjectDefaults(projectDirectories, { publishReferences: false })

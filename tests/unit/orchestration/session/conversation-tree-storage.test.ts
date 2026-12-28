@@ -14,6 +14,7 @@ import { ContextContentIdentities } from "../../../../src/orchestration/session/
 import { countStateRequests, factsRead } from "../../../helpers/state-requests"
 import { createProjectExecutionState } from "../../../../src/orchestration/app-service/project-state/project-execution-state"
 import { closeFixtures, fixture } from "../app-service/_project-state-worker-fixture"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 let baseDir: string
 let store: LocalSqliteEventStore
@@ -50,7 +51,7 @@ async function createStorage(): Promise<ConversationTreeStorage> {
 beforeEach(() => {
   baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-session-tree-"))
   nowCounter = 0
-  store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
   reader = asAsyncEventReadSurface(store)
 })
 

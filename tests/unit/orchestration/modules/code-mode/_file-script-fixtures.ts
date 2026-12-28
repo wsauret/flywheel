@@ -15,6 +15,7 @@ import { codeModeRuntimeOver } from "../../../../helpers/code-mode-worker.js"
 import type { KernelToolDeps } from "../../../../../src/orchestration/agent-runtime/tools/kernel-tool-deps.js"
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js"
 import { plan } from "../../agent-runtime/tools/dispatch/_planner-fixtures.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 interface FileScriptOptions {
   /** The planner inputs beside the kernel, such as the agent's grant. */
@@ -62,7 +63,7 @@ export function fileScripts(directory: (prefix: string) => string, codeModeServi
       async run(input: string, signal?: AbortSignal): Promise<ToolResult> {
         const context = dispatchedToolContext({
           ...(signal ? { signal } : {}),
-          executionCwd: project, projectRoot: project, userDataRoot: "/scratch/test-account", artifactScopeId: "session", retrievalSessionId: "session",
+          executionCwd: project, ...projectFolders(project), userDataRoot: "/scratch/test-account", artifactScopeId: "session", retrievalSessionId: "session",
           sessionId: "session", sessionEventWriter: writer, projectionReader: reader, sessionEventStore: reader, readLedger,
           onExecutionOutput: (output) => { outputs.push(output) },
           toolUseId: `outer${++scripts}`, modelRequestId: `request-${scripts}`, openToolState: async () => state,

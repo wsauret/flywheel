@@ -32,12 +32,12 @@ export interface ChatMemoryCuration {
 
 export function createChatMemoryCuration(input: ChatModuleHostInput): ChatMemoryCuration {
   const { deps, background, emit } = input
-  const { sessionId, projectRoot, userDataRoot, accountHome } = deps
+  const { sessionId, projectRoot, stateDir, userDataRoot, accountHome } = deps
 
-  const storeConfig = () => createMemoryStoreConfig(projectRoot, accountHome)
+  const storeConfig = () => createMemoryStoreConfig(stateDir, accountHome)
   const read = () => readMemoryCurationState(
     storeConfig(),
-    loadAgentInstructionSet({ executionCwd: deps.executionCwd, projectRoot, accountHome, userDataRoot }),
+    loadAgentInstructionSet({ executionCwd: deps.executionCwd, projectRoot, stateDir, accountHome, userDataRoot }),
   )
   // The skill catalog is read only for a curation that runs, and only while
   // the Skills capability is on (PI-CAP-021).
@@ -76,6 +76,7 @@ export function createChatMemoryCuration(input: ChatModuleHostInput): ChatMemory
       roleId: MEMORY_CURATION_ROLE_ID,
       resolveRoles: deps.resolveRoles,
       projectRoot,
+      stateDir,
       userDataRoot,
       accountHome,
       executionCwd: deps.executionCwd,

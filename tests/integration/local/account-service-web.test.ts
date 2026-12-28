@@ -9,6 +9,7 @@ import { createPersistentProcessManager } from "../../../src/infra/supervision/p
 import { createAccountProjectRegistry } from "../../../src/orchestration/app-service/account/account-project-registry.js"
 import { createAccountServiceRuntime, type AccountServiceRuntimeOptions } from "../../../src/orchestration/app-service/account/account-service-runtime.js"
 import { createLoginShellPath } from "../../../src/infra/environment/login-shell-path.js"
+import { accountAt } from "../../helpers/directories.js"
 
 let temporaryRoot: string | undefined
 
@@ -40,7 +41,7 @@ function zeroProjectAccount(prefix: string) {
   const userDataRoot = path.join(accountHome, ".flywheel")
   fs.mkdirSync(userDataRoot, { recursive: true })
   const manager = createPersistentProcessManager()
-  const registry = createAccountProjectRegistry({ userDataRoot })
+  const registry = createAccountProjectRegistry(accountAt(userDataRoot))
   let registrySubscriptions = 0
   const watchRegistry = registry.watch
   registry.watch = (listener) => {
@@ -63,7 +64,6 @@ function zeroProjectAccount(prefix: string) {
     answerCutover: async () => "busy",
     retire: () => {},
     restartRefusal: () => "nothing would start it",
-    recordTrustedAttach: async () => {},
     prepareProject: async () => {},
     loginShellPath: createLoginShellPath(),
   } satisfies AccountServiceRuntimeOptions
@@ -117,9 +117,10 @@ describe("account service web wake surface", () => {
         }
       },
     })
-    // The Remote module's account relay service subscribes to the account's
-    // project registry as it starts, and nothing else in a zero-project
-    // account does, so the subscription count shows whether it started.
+    // The account's page addresses subscribe to its project registry at
+    // composition. The Remote module's account relay service subscribes as it
+    // starts, and nothing else in a zero-project account does, so a second
+    // subscription shows that it started.
     try {
       await runtime.ready
       expect(hubStopped).toBe(false)
@@ -128,17 +129,17 @@ describe("account service web wake surface", () => {
       // A config change before admission opens is read and starts nothing.
       // macOS can miss a write made in the first milliseconds after a
       // directory watch starts, so the edit repeats until the watch hears it.
-      for (let waited = 0; updates.refreshed === 0 && waited < 5_000; waited += 20) {
+      for (let waited = 0; updates.refreshed === 0 && waited < 10_000; waited += 20) {
         if (waited % 200 === 0) fs.writeFileSync(path.join(userDataRoot, "flywheel.toml"), "[updates]\nauto_install = false\n")
         await Bun.sleep(20)
       }
       expect(updates.refreshed).toBeGreaterThan(0)
       await Bun.sleep(20)
-      expect(account.registrySubscriptions()).toBe(0)
+      expect(account.registrySubscriptions()).toBe(1)
       runtime.openAdmission()
       expect(updates.started).toBe(1)
-      for (let waited = 0; account.registrySubscriptions() === 0 && waited < 5_000; waited += 20) await Bun.sleep(20)
-      expect(account.registrySubscriptions()).toBe(1)
+      for (let waited = 0; account.registrySubscriptions() === 1 && waited < 5_000; waited += 20) await Bun.sleep(20)
+      expect(account.registrySubscriptions()).toBe(2)
     } finally {
       expect(await runtime.dispose()).toBeUndefined()
       await account.release()

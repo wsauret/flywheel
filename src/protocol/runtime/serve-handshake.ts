@@ -30,6 +30,15 @@ interface UnknownObject {
  *    closes it, or once a person says that it ended (the `confirm-ended`
  *    request of the account socket). `running` says that the kernel proves the
  *    owner to run, as it can for another container, so no person is asked.
+ *  - `project-moved`: the project that the client has open is at another path
+ *    now, `projectRoot`, because its folder got another name or place. The
+ *    person opens it there.
+ *  - `project-replaced`: the folder of the project that the client has open is
+ *    gone, and another project has its path. The project keeps its data until
+ *    the person gives it another folder. The client asks no more.
+ *  - `project-ended`: the project that the client has open ended: a person
+ *    deleted its data, or its chats joined the project `joined`, which has the
+ *    folder now. The client asks no more.
  *  - `user-manager-unanswered`: on Linux, the service's systemd unit is
  *    enabled, so only the systemd user manager starts it, and that manager
  *    does not answer. The person restarts the manager. */
@@ -39,7 +48,12 @@ export type ServeStartRefusal =
   | { readonly kind: "state-from-newer-release"; readonly stateEpoch: number; readonly readableEpoch: number }
   | { readonly kind: "state-from-older-release"; readonly stateEpoch: number }
   | { readonly kind: "open-on-another-system"; readonly since: number; readonly running: boolean }
+  | { readonly kind: "project-moved"; readonly projectRoot: string }
+  | { readonly kind: "project-replaced" }
+  | { readonly kind: "project-ended"; readonly joined?: string }
   | { readonly kind: "user-manager-unanswered" }
+
+export type OpenOnAnotherSystem = Extract<ServeStartRefusal, { readonly kind: "open-on-another-system" }>
 
 /** A start that the serve command or the service manager reported as failed,
  *  with the refusal it named, when it named one. */
@@ -209,6 +223,9 @@ export function decodeServeStartRefusal(value: unknown): ServeStartRefusal | und
   }
   if (value.kind === "state-from-older-release" && hasOnly(value, ["kind", "stateEpoch"]) && isSafeInteger(value.stateEpoch)) return { kind: value.kind, stateEpoch: value.stateEpoch }
   if (value.kind === "open-on-another-system" && hasOnly(value, ["kind", "since", "running"]) && typeof value.since === "number" && typeof value.running === "boolean") return { kind: value.kind, since: value.since, running: value.running }
+  if (value.kind === "project-moved" && hasOnly(value, ["kind", "projectRoot"]) && typeof value.projectRoot === "string") return { kind: value.kind, projectRoot: value.projectRoot }
+  if (value.kind === "project-replaced" && hasOnly(value, ["kind"])) return { kind: value.kind }
+  if (value.kind === "project-ended" && hasOnly(value, ["kind"], ["joined"]) && (value.joined === undefined || typeof value.joined === "string")) return { kind: value.kind, ...(value.joined === undefined ? {} : { joined: value.joined }) }
   if (value.kind === "user-manager-unanswered" && hasOnly(value, ["kind"])) return { kind: value.kind }
   return undefined
 }

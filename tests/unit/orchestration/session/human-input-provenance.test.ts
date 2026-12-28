@@ -14,6 +14,7 @@ import { RequestToolMap } from "../../../helpers/request-tool-surface";
 import { makeCaptureClient } from "../agent-runtime/context/_loop-fixtures";
 import { createSavePointContext, disposeSavePointContext, type SavePointTestContext } from "./_save-point-fixtures";
 import { stableSystemPrompt } from "../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import { projectFolders } from "../../../helpers/directories.js";
 
 let ctx: SavePointTestContext;
 let controller: ReturnType<typeof createConversationTreeWriterController>;
@@ -22,7 +23,7 @@ beforeEach(async () => {
   ctx = await createSavePointContext();
   controller = createConversationTreeWriterController({
     conversationId: ctx.conversationId, sessionId: ctx.sessionId,
-    projectRoot: ctx.baseDir, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
+    ...projectFolders(ctx.baseDir), store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
     projectionReader: asAsyncEventReadSurface(ctx.store),
   });
 });
@@ -70,7 +71,7 @@ describe("explicit human input provenance", () => {
     controller.beginTurn();
     const result = await runAgentLoop({
       client, tools: new RequestToolMap(), systemPrompt: stableSystemPrompt("test"), instruction: "",
-      executionCwd: ctx.baseDir, userDataRoot: `${ctx.baseDir}/.test-account`, projectRoot: ctx.baseDir,
+      executionCwd: ctx.baseDir, userDataRoot: `${ctx.baseDir}/.test-account`, ...projectFolders(ctx.baseDir),
       providerSessionKey: "human-provenance", promptCacheKey: "human-provenance", artifactScopeId: "human-provenance",
       retrievalSessionId: ctx.sessionId, onEvent: () => {},
       seed: { kind: "resume", priorMessages: (await controller.buildContext()).messages },
@@ -122,7 +123,7 @@ describe("explicit human input provenance", () => {
     controller.beginTurn();
     const run = runAgentLoop({
       client, tools, systemPrompt: stableSystemPrompt("test"), instruction: "",
-      executionCwd: ctx.baseDir, userDataRoot: `${ctx.baseDir}/.test-account`, projectRoot: ctx.baseDir,
+      executionCwd: ctx.baseDir, userDataRoot: `${ctx.baseDir}/.test-account`, ...projectFolders(ctx.baseDir),
       providerSessionKey: "human-provenance", promptCacheKey: "human-provenance", artifactScopeId: "human-provenance",
       retrievalSessionId: ctx.sessionId, onEvent: () => {},
       seed: { kind: "resume", priorMessages: (await controller.buildContext()).messages },
@@ -143,7 +144,7 @@ describe("explicit human input provenance", () => {
     await controller.dispose();
     controller = createConversationTreeWriterController({
       conversationId: ctx.conversationId, sessionId: ctx.sessionId,
-      projectRoot: ctx.baseDir, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
+      ...projectFolders(ctx.baseDir), store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
       projectionReader: asAsyncEventReadSurface(ctx.store),
     });
     await controller.commitUserTurn("resume");
@@ -157,7 +158,7 @@ describe("explicit human input provenance", () => {
     await controller.dispose();
     controller = createConversationTreeWriterController({
       conversationId: ctx.conversationId, sessionId: ctx.sessionId,
-      projectRoot: ctx.baseDir, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
+      ...projectFolders(ctx.baseDir), store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
       projectionReader: asAsyncEventReadSurface(ctx.store),
     });
     await controller.commitUserTurn("resume");
@@ -181,7 +182,7 @@ describe("explicit human input provenance", () => {
     await controller.dispose();
     controller = createConversationTreeWriterController({
       conversationId: ctx.conversationId, sessionId: ctx.sessionId,
-      projectRoot: ctx.baseDir, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
+      ...projectFolders(ctx.baseDir), store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
       projectionReader: asAsyncEventReadSurface(ctx.store),
     });
     await controller.commitUserTurn("resume");
@@ -216,7 +217,7 @@ describe("explicit human input provenance", () => {
     });
     controller = createConversationTreeWriterController({
       conversationId: ctx.conversationId, sessionId: ctx.sessionId,
-      projectRoot: ctx.baseDir, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
+      ...projectFolders(ctx.baseDir), store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
       projectionReader: asAsyncEventReadSurface(ctx.store),
     });
 
@@ -259,7 +260,7 @@ describe("explicit human input provenance", () => {
     controller.beginTurn();
     await runAgentLoop({
       client, tools: new RequestToolMap(), systemPrompt: stableSystemPrompt("test"), instruction: "",
-      executionCwd: ctx.baseDir, userDataRoot: `${ctx.baseDir}/.test-account`, projectRoot: ctx.baseDir,
+      executionCwd: ctx.baseDir, userDataRoot: `${ctx.baseDir}/.test-account`, ...projectFolders(ctx.baseDir),
       providerSessionKey: "background-provenance", promptCacheKey: "background-provenance", artifactScopeId: "background-provenance",
       retrievalSessionId: ctx.sessionId, onEvent: () => {},
       seed: { kind: "resume", priorMessages: (await controller.buildContext()).messages },

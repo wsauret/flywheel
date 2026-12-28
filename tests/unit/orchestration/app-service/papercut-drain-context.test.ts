@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { buildPapercutDrain } from "../../../../src/orchestration/modules/papercuts/drain.js"
-import { temporaryDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories.js"
 
 import type { ProviderStreamEvent, StreamOptions } from "../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js"
@@ -44,7 +44,7 @@ async function run(mailbox: ChatTurnMailbox, client: ReturnType<typeof captureCl
     systemPrompt: stableSystemPrompt("test"),
     instruction: life ? null : "survey the backlog",
     executionCwd: "/scratch",
-    userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     providerSessionKey: "papercut-drain-context", promptCacheKey: "papercut-drain-context",
     artifactScopeId: "papercut-drain-context",
     retrievalSessionId: "papercut-drain-context",

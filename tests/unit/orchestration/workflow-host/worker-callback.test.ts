@@ -17,7 +17,7 @@ import { createSessionFactWriter } from "../../../../src/orchestration/session/p
 import type { ActiveBackgroundCommandDescriptor } from "../../../../src/orchestration/session/control/background-work/background-work"
 import type { BackgroundWorkResult } from "../../../../src/orchestration/session/control/background-work/background-work-types"
 import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution"
-import { temporaryDirectories } from "../../../helpers/directories"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories"
 import { workflowAgentInputs } from "../../../helpers/workflow-agent-inputs"
 import { fakeContainer, handedOverRow, handoverAuthority } from "../agent-runtime/_command-handover-fixtures"
 import { makeMockOps } from "../agent-runtime/tools/bash/_bash-fixtures"
@@ -76,7 +76,7 @@ describe("a step's command handover", () => {
       async send() {
         await options.runtimeSurfaces?.background?.shell.run({
           command: "bun run dev",
-          context: { executionCwd: dir, userDataRoot: `${dir}/.test-account`, projectRoot: dir, scratchDir: dir, toolUseId: "toolu_step", artifactScopeId: sessionId, retrievalSessionId: sessionId, sessionId },
+          context: { executionCwd: dir, userDataRoot: `${dir}/.test-account`, ...projectFolders(dir), scratchDir: dir, toolUseId: "toolu_step", artifactScopeId: sessionId, retrievalSessionId: sessionId, sessionId },
           spawnOwned: async () => container.owned, env: {}, operations: makeMockOps(), platform: "linux",
           tempDir: dir, executionOutputThrottleMs: 5, foreground: false, rawOutput: false,
         })
@@ -157,7 +157,7 @@ describe("a step's command handover", () => {
         send() {
           void options.runtimeSurfaces?.background?.shell.run({
             command: "bun run dev",
-            context: { executionCwd: dir, userDataRoot: `${dir}/.test-account`, projectRoot: dir, scratchDir: dir, toolUseId: "toolu_step", artifactScopeId: sessionId, retrievalSessionId: sessionId, sessionId },
+            context: { executionCwd: dir, userDataRoot: `${dir}/.test-account`, ...projectFolders(dir), scratchDir: dir, toolUseId: "toolu_step", artifactScopeId: sessionId, retrievalSessionId: sessionId, sessionId },
             spawnOwned: async () => container.owned,
             env: {},
             operations: makeMockOps(),

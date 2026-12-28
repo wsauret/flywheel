@@ -210,7 +210,7 @@ function createSubagentsRuntime(services: ModuleRuntimeServices): SubagentsRunti
       const { definitionAvailabilityOf } = await import("../config/policy/definition-availability.js")
       const availability = definitionAvailabilityOf(services.definitions.captureRevision(), services.moduleSelection().enabledModuleIds, disabledTypesOf(services.captureRuntimeConfig().moduleSections))
       return createSubagentDispatch({ ...toolDeps(services.servingModel, availability), ...admission }).resume(childSessionId, {
-        executionCwd: services.executionCwd, projectRoot: services.projectRoot,
+        executionCwd: services.executionCwd, projectRoot: services.projectRoot, stateDir: services.stateDir,
         artifactScopeId: services.conversation.artifactScopeId, conversationId, signal: owner.signal,
         capabilityAccess: services.capabilityAccess, ...(window ? { resumeWindow: window } : {}),
       }, turnBudget)

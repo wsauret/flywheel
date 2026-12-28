@@ -9,6 +9,7 @@ import { CONFIG_VALUE_ABSENT, createRuntimeConfigOwner, type RuntimeConfigOwnerO
 import { ConfigPublicationError, publishedConfigIdentity, withConfigOwnership } from "../../../../src/orchestration/config/config-file.js";
 import { startModulePolicy } from "../../../../src/orchestration/config/policy/module-policy.js";
 import { DEFAULT_MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 
 // Custom providers publish into a process-wide registry that every module
 // composition in this process reads; a test that publishes clears it, so
@@ -479,7 +480,7 @@ describe("RuntimeConfigOwner", () => {
   it("keeps runtime config diagnostics closed in the real JSONL sink", async () => {
     const test = fixture();
     const sentinels = ["SECRET_TOML_FRAGMENT", "SECRET_SUBSCRIBER_TEXT", "SECRET_PROVIDER_ID", "https://secret.example", "secret-model"];
-    await Log.init({ dir: test.root, level: "DEBUG" });
+    await Log.init({ stateDir: projectStateDir(test.root), level: "DEBUG" });
     try {
       writeFileSync(test.configPath, `unknown_SECRET_TOML_FRAGMENT = [\n`);
       const owner = await createRuntimeConfigOwner({ configPath: test.configPath, watch: false });
@@ -497,7 +498,7 @@ describe("RuntimeConfigOwner", () => {
       await owner.dispose();
     } finally {
       // The level is process-global; a later file in this process expects INFO.
-      await Log.init({ dir: test.root, level: "INFO" });
+      await Log.init({ stateDir: projectStateDir(test.root), level: "INFO" });
       await Log.closeGlobal();
     }
     const logDir = join(test.root, ".flywheel", "log");

@@ -16,6 +16,8 @@ import { loadAccumulatedContextFromEvents } from "../../../../src/workflows/cont
 import { renderWorkflowRequestSection } from "../../../../src/workflows/context-bundle/workflow-request.js"
 import { INLINE_SECTIONS } from "../../../../src/workflows/context-bundle/context-files.js"
 import type { ChatAttachment } from "../../../../src/infra/substrate/events/chat-input.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 const CHAT = "chat-1"
 const CONVERSATION = "conv-1"
@@ -30,8 +32,8 @@ async function askSetup(overrides: Parameters<typeof createDeps>[0] = {}) {
   let prepareCalls = 0
   const workflowHosts = createMockWorkflowHosts()
   const initialDeps = createDeps({ workflowHosts, ...overrides })
-  const store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(initialDeps.projectRoot)))
-  const rawManager = createSessionManager({ projectRoot: initialDeps.projectRoot, executionCwd: initialDeps.projectRoot, store })
+  const store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(initialDeps.projectRoot))))
+  const rawManager = createSessionManager({ ...projectFolders(initialDeps.projectRoot), executionCwd: initialDeps.projectRoot, store })
   const manager = {
     ...rawManager, publishWorkflow: mock(rawManager.publishWorkflow),
   }
@@ -41,7 +43,7 @@ async function askSetup(overrides: Parameters<typeof createDeps>[0] = {}) {
   const auth = deps.authAdmission
   deps.authAdmission = { ...auth, admit: () => auth.admitDefaults(), admitWorkflow: () => auth.admitDefaults() }
   const source = fixtureSource(deps, CHAT)
-  const target = await workflowLaunchTargets({ revision: () => deps.definitions.captureRevision(), sessionDir: resolveSessionDir(CHAT, deps.projectRoot), executionCwd: deps.projectRoot })(source)
+  const target = await workflowLaunchTargets({ revision: () => deps.definitions.captureRevision(), sessionDir: resolveSessionDir(CHAT, projectStateDir(deps.projectRoot)), executionCwd: deps.projectRoot })(source)
   if ("error" in target) throw new Error(target.error)
   const controller = createWorkflowController(deps)
   const launch = (input: { confirmationId?: string | null; conversationId?: string; toolUseId?: string; summary?: string; description?: string; attachments?: readonly ChatAttachment[]; personWords?: string } = {}) => controller.startWorkflow({

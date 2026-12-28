@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import type { ChatInputLike } from "../../../../infra/substrate/events/chat-input.js"
 import { chatInputImages, normalizeChatInput } from "../../../../infra/substrate/events/chat-input.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
@@ -22,6 +23,7 @@ type ChatDurabilityManager = Pick<SessionManager, "read" | "createChat">
 export interface ChatDurabilityContext {
   readonly sessionId: string
   readonly projectRoot: string
+  readonly stateDir: ProjectStateDir
   readonly manager: ChatDurabilityManager
   readonly eventStore: AsyncEventStateReadSurface
   readonly projectionReader: AsyncEventStateReadSurface
@@ -37,12 +39,13 @@ export interface ChatDurabilityContext {
  *  actors share. Both open a chat's durability seam, so the mapping from that
  *  context to this one lives here. */
 export function chatDurabilityContext(
-  ctx: Omit<ChatDurabilityContext, "sessionId" | "projectRoot" | "eventStore"> & { readonly directories: { readonly projectRoot: string } },
+  ctx: Omit<ChatDurabilityContext, "sessionId" | "projectRoot" | "stateDir" | "eventStore"> & { readonly directories: { readonly projectRoot: string; readonly stateDir: ProjectStateDir } },
   sessionId: string,
 ): ChatDurabilityContext {
   return {
     sessionId,
     projectRoot: ctx.directories.projectRoot,
+    stateDir: ctx.directories.stateDir,
     manager: ctx.manager,
     eventStore: ctx.projectionReader,
     projectionReader: ctx.projectionReader,
@@ -103,7 +106,7 @@ export async function recordedChatMessage(ctx: ChatDurabilityContext, conversati
  *  answers null: the message reaches the agent after the answer
  *  (ARCH-SESSIONS-050). */
 export async function writePreReadinessTurn(ctx: ChatDurabilityContext, conversationId: string, input: ChatInputLike): Promise<string> {
-  const writer = createConversationTreeWriterController({ conversationId, sessionId: ctx.sessionId, projectRoot: ctx.projectRoot, store: ctx.eventStore, projectionReader: ctx.projectionReader, writer: ctx.eventWriter })
+  const writer = createConversationTreeWriterController({ conversationId, sessionId: ctx.sessionId, projectRoot: ctx.projectRoot, stateDir: ctx.stateDir, store: ctx.eventStore, projectionReader: ctx.projectionReader, writer: ctx.eventWriter })
   try {
     const entryId = await writer.commitUserTurn(input, personMessageKey(input))
     if (!entryId) throw new Error("pre-readiness commit did not produce a durable entry id")

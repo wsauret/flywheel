@@ -23,6 +23,8 @@ import { registerLiveWorkflowControl } from "../../../../src/orchestration/sessi
 import type { ChatInput } from "../../../../src/infra/substrate/events/chat-input"
 import { Database } from "bun:sqlite"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 afterEach(() => {
   cleanupProjectRoots()
@@ -152,7 +154,7 @@ describe("WorkflowController", () => {
       const workflowHosts = createMockWorkflowHosts()
       const deps = createDeps({ workflowHosts })
       await seedWorkflowRequest(deps, "converted", "Unrecorded request")
-      const db = new Database(resolveEventStoreDbFile(deps.projectRoot))
+      const db = new Database(resolveEventStoreDbFile(projectStateDir(deps.projectRoot)))
       try {
         db.run("update event set payload = json_set(payload, '$.request', null) where aggregate_id = 'workflow:converted' and type = 'workflow.run.registered'")
         db.run("delete from event where aggregate_id = 'workflow:converted' and type = 'context.input.seeded'")
@@ -209,7 +211,7 @@ describe("WorkflowController", () => {
       const deps = createDeps({ workflowHosts, manager })
       await seedWorkflowRequest(deps, "wf-live", "Live workflow")
       const workflowDeps = makeWorkflowDeps()
-      await workflowHosts.start({ sessionId: "wf-live", workflow: workflowIn(FIXTURE_WORKFLOW_ID), startMode: "launch", description: "live", projectRoot: deps.projectRoot, executionCwd: deps.projectRoot, manager, workflowDeps: { ...workflowDeps, definitionRevision: workflowDeps.definitions.captureRevision() } })
+      await workflowHosts.start({ sessionId: "wf-live", workflow: workflowIn(FIXTURE_WORKFLOW_ID), startMode: "launch", description: "live", ...projectFolders(deps.projectRoot), executionCwd: deps.projectRoot, manager, workflowDeps: { ...workflowDeps, definitionRevision: workflowDeps.definitions.captureRevision() } })
       let deliveries = 0
       const unregister = registerLiveWorkflowControl(deps.projectionReader, {
         kind: "workflow", handBackMember: async (continueMember) => continueMember(), memberHost: async () => undefined, notify: async () => false,

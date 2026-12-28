@@ -5,6 +5,7 @@ import { threadId } from "node:worker_threads"
 import path from "node:path"
 import type { EventScanFilter } from "./event-scan-filter.js"
 import { LOG_DIR } from "../platform/files/paths.js"
+import type { ProjectStateDir } from "../platform/files/project-state-directory.js"
 import { ensurePrivateDirectoryUnder, PRIVATE_FILE_MODE } from "../platform/files/private-path.js"
 import { diagnosticTier, diagnosticVersion } from "./diagnostics-registry.js"
 import { isProcessAlive } from "../platform/process-liveness.js"
@@ -33,6 +34,12 @@ export type DebugLogRecordInput = Omit<DebugLogRecord, "ts" | "version"> & {
    *  mark routes the record and is not written. */
   readonly notable?: boolean
 }
+
+/** The data folder whose `log` directory holds the records: that of a project,
+ *  or that of the account. */
+export type LogHome =
+  | { readonly stateDir: ProjectStateDir; readonly userDataRoot?: undefined }
+  | { readonly userDataRoot: string; readonly stateDir?: undefined }
 
 /** A record a Worker's log forwarded to its owner. Its type and session are
  *  checked here, because the owner's stream files and filters by them; the
@@ -272,8 +279,7 @@ export namespace DebugLog {
     openDirectory(options)
   }
 
-  type DirectoryOptions = {
-    dir: string
+  type DirectoryOptions = LogHome & {
     maxFileBytes?: number
     highVolumeRecords?: number
     retentionAgeMs?: number
@@ -285,9 +291,9 @@ export namespace DebugLog {
     openSink?: OpenLogSink
   }
 
-  /** Make `options.dir` this thread's destination at once, in place of any
-   *  other: `Log` calls it inside a record call, which cannot wait. Throws
-   *  when the directory cannot be made. */
+  /** Make the log directory of the data folder this thread's destination at
+   *  once, in place of any other: `Log` calls it inside a record call, which
+   *  cannot wait. Throws when the directory cannot be made. */
   export const openDirectory = (options: DirectoryOptions): void => {
     void detach()
     warned = false
@@ -299,7 +305,8 @@ export namespace DebugLog {
     }
     typeCounts = new Map()
     reportedHighVolume = new Set()
-    const directory = ensurePrivateDirectoryUnder(options.dir, LOG_DIR)
+    const home = logHomeFolder(options)
+    const directory = ensurePrivateDirectoryUnder(path.dirname(home), path.join(path.basename(home), LOG_DIR))
     const target: LogFileTarget = {
       directory, writer: `${process.pid}-${threadId}`,
       maxBytes: options.maxFileBytes ?? MAX_FILE_BYTES, mode: PRIVATE_FILE_MODE,
@@ -467,10 +474,14 @@ export namespace DebugLog {
   }
 }
 
-/** The project debug-log directory for a project root. Reads and writes share
- *  this resolution so the search side always looks where `DebugLog.init` wrote. */
-export function resolveDebugLogDirectory(baseDir: string): string {
-  return path.join(baseDir, LOG_DIR)
+/** The debug-log directory of a data folder. Reads and writes share this
+ *  resolution so the search side always looks where `DebugLog.init` wrote. */
+export function resolveDebugLogDirectory(home: LogHome): string {
+  return path.join(logHomeFolder(home), LOG_DIR)
+}
+
+function logHomeFolder(home: LogHome): string {
+  return home.stateDir ?? home.userDataRoot
 }
 
 /** The `.jsonl` files of one debug-log directory in chronological order.

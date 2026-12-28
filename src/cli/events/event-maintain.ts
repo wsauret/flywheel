@@ -19,8 +19,8 @@ import { storeHeldElsewhere, storeRebuildRefusal, storeRebuildSpace, vacuumEvent
 import type { ContainedDirectory } from "../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import { CliArgsError, type CliArgsResult, parseArgsResult } from "../../infra/parsing/cli-args.js"
 import { buildRequestIndex, type RequestIndexBuild } from "../../infra/substrate/store/sqlite-event-store-core.js"
-import { openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js"
-import { FLYWHEEL_DIR_NAME } from "../../infra/platform/files/directory-authorities.js"
+import type { ProjectFolders } from "../../infra/platform/files/directory-authorities.js"
+import { openExistingStateDirectory } from "../../infra/platform/files/project-state-directory.js"
 import { acquireProjectStateGeneration, type ProjectStateLease } from "../../orchestration/workspace-state/project-state-lease.js"
 import { requireCurrentGeneration } from "../../orchestration/workspace-state/workspace-state-generation.js"
 
@@ -47,12 +47,12 @@ interface DryRunReport {
   readonly vacuumThresholdWouldBeMet: boolean
 }
 
-/** Maintains one project's event store. `projectRoot` is selected by the caller
+/** Maintains one project's event store. The caller selects the folders of the project
  *  at its composition boundary; this command never resolves a project
  *  directory, so the log it opens and the SQLite store it maintains are always
  *  the same project. `busyTimeoutMs` bounds each wait for a program that holds
  *  the store without a lease, before a rebuild is refused. */
-export async function runMaintain(argv: readonly string[], projectRoot: string, { busyTimeoutMs }: { readonly busyTimeoutMs?: number } = {}): Promise<void> {
+export async function runMaintain(argv: readonly string[], { projectRoot, stateDir }: ProjectFolders, { busyTimeoutMs }: { readonly busyTimeoutMs?: number } = {}): Promise<void> {
   const parsed = parseArgs([...argv])
   if (!parsed.ok) {
     console.error(parsed.error.message)
@@ -67,13 +67,13 @@ export async function runMaintain(argv: readonly string[], projectRoot: string, 
     return
   }
   try {
-    const dbPath = resolveEventStoreDbFile(projectRoot)
+    const dbPath = resolveEventStoreDbFile(stateDir)
     if (!existsSync(dbPath)) {
       console.error(`No Flywheel SQLite event store found at ${dbPath}`)
       process.exitCode = 1
       return
     }
-    const flywheel = openExistingContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME])
+    const flywheel = openExistingStateDirectory(stateDir)
     if (!flywheel) throw new Error(`this project holds no Flywheel state: ${projectRoot}`)
     const generation = acquireProjectStateGeneration(flywheel)
     let lease: ProjectStateLease = generation
@@ -87,7 +87,7 @@ export async function runMaintain(argv: readonly string[], projectRoot: string, 
       // A reader can share the generation. A write must keep the exclusive
       // gate until it finishes, or a live index could outlast the rows it read.
       if (!writes) lease = generation.downgrade()
-      await Log.init({ dir: projectRoot })
+      await Log.init({ stateDir })
       const refusal = mayRebuild(options) ? rebuildRefusal(dbPath, options, busyTimeoutMs) : undefined
       if (refusal !== undefined) {
         refuse(refusal)

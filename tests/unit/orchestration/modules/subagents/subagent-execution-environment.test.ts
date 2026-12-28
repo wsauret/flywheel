@@ -23,7 +23,7 @@ import type { DeliveryOutcome } from "../../../../../src/orchestration/session/m
 import { liveChildRun } from "../../../../../src/orchestration/session/control/live-session-control.js"
 import { noAccountRequests } from "../../../../helpers/account-requests.js"
 import { newTestRunner } from "../../../../helpers/agent-runner.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { projectFolders, temporaryDirectories } from "../../../../helpers/directories.js"
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { LANDED, launchFacts, REFUSED, UNLANDED, withExecutionEnvironments, workCopyEnvironment } from "../../../../helpers/work-copy.js"
@@ -439,7 +439,7 @@ async function interruptedChild(land: (purpose: string, child: { sessionId: stri
   await liveChildRun(chat.harness.reader, sessionId)!.child.interrupt("person")
   await waitForSettled(chat.harness, chat.root.sessionId)
   const { manager, reader, writer, projectRoot } = chat.harness
-  const store = { projectRoot, reader, projectionReader: reader, writer, read: manager.read, deliverNotification: async () => false }
+  const store = { ...projectFolders(projectRoot), reader, projectionReader: reader, writer, read: manager.read, deliverNotification: async () => false }
   const end = async (how: "person" | "agent" | "deletion") => {
     using _installed = spyOn(moduleComposition, "composeFirstPartyModules").mockReturnValue(chat.composition)
     if (how === "deletion") return await executeChildSessionDeletionPlan({ ...store, finalizeDeletionTarget: async () => [] }, await manager.admitDeletion(sessionId))

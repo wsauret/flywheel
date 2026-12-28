@@ -4,6 +4,7 @@ import { boundedStringCodeModeOutput, type BoundedStringCodeModeOutput, type Run
 import type { CodeModeLimits } from "../../../../../src/orchestration/modules/code-mode/limits.js";
 import { codeModeServices, codeToolOver } from "../../../../helpers/code-mode-worker.js";
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 /** A code-only tool that resolves to its result envelope. */
 export function runtimeTool(name: string, execute: RuntimeTool["execute"], inputSchema: RuntimeTool["inputSchema"] = { type: "object", properties: {}, additionalProperties: false }): RuntimeTool {
@@ -37,7 +38,7 @@ export function codeToolFixtures() {
     const outputs: string[] = [];
     const base = dispatchedToolContext({
       executionCwd: process.cwd(),
-      userDataRoot: "/scratch/test-account", projectRoot: process.cwd(),
+      userDataRoot: "/scratch/test-account", ...projectFolders(process.cwd()),
       artifactScopeId: "session",
       retrievalSessionId: "session",
       sessionId: "session",

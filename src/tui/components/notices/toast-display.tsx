@@ -1,6 +1,4 @@
 /** @jsxImportSource @opentui/solid */
-// Single consumer (shell.tsx), but kept separate to avoid pushing shell.tsx past 400 lines.
-
 import { BoxRenderable, StyledText, bold as stBold, fg as stFg, type RGBA, type TextChunk, type TextRenderable } from "@opentui/core"
 import { Portal } from "@opentui/solid"
 import { useTerminalSize } from "@tui/context/terminal-size.js"
@@ -24,7 +22,7 @@ const VARIANT_PREFIX: ToastVariantPrefixes = {
   success: "\u2713",
 }
 
-export function ToastDisplay(props: { headerHeight: number }) {
+export function ToastDisplay(props: { headerHeight: number; /** The columns before the chat, which the toast stands over. */ left: number }) {
   const { theme } = useTheme()
   const toast = useToast()
   const dimensions = useTerminalSize()
@@ -77,7 +75,7 @@ export function ToastDisplay(props: { headerHeight: number }) {
       >
         <OpaqueBox
           position="absolute"
-          left={toastLayout().left}
+          left={props.left + toastLayout().left}
           top={props.headerHeight + 1}
           width={toastLayout().width}
           zIndex={4000}

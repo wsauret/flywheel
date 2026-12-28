@@ -7,6 +7,7 @@ import { Log } from "../../../../src/infra/diagnostics/log.js"
 import { recordTermination } from "../../../../src/infra/process/container/process-container.js"
 import { hardExitDecision } from "../../../helpers/process-watchdog-thread.js"
 import { closeExecutorFixtures, fixture } from "./_project-executor-fixture.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 afterEach(closeExecutorFixtures)
 
@@ -19,7 +20,7 @@ function fieldsOf(record: DebugLogRecord | undefined): { readonly [key: string]:
 test("an executor that exits on its own leaves its exit status and its last output in the log", async () => {
   const dir = mkdtempSync(join(tmpdir(), "flywheel-executor-exit-"))
   try {
-    await Log.init({ dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(dir), level: "INFO" })
     const host = fixture({ diagnostics: true })
     const client = host.acquire()
     await client.ready
@@ -47,7 +48,7 @@ test("an executor that exits on its own leaves its exit status and its last outp
 test("a kernel process API the executor's supervisor could not open is relayed as its own warning, with the supervisor that wrote it", async () => {
   const dir = mkdtempSync(join(tmpdir(), "flywheel-executor-kernel-api-"))
   try {
-    await Log.init({ dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(dir), level: "INFO" })
     const host = fixture({ diagnostics: true })
     const client = host.acquire()
     await client.ready
@@ -80,7 +81,7 @@ function recordsAbout(records: readonly DebugLogRecord[], prefix: string): Array
 test("a start still waiting at ten seconds writes one record that names its step and heartbeats, and the record changes nothing", async () => {
   const dir = mkdtempSync(join(tmpdir(), "flywheel-executor-slow-"))
   try {
-    await Log.init({ dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(dir), level: "INFO" })
     const answer = Promise.withResolvers<void>()
     const host = fixture({ readyAnswer: answer.promise })
     const client = host.acquire()
@@ -106,7 +107,7 @@ test("a start still waiting at ten seconds writes one record that names its step
 test("a slow stop records heartbeat silence but ends at INFO without marking an unexpected exit", async () => {
   const executor = executorWithLog()
   try {
-    await Log.init({ dir: executor.dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(executor.dir), level: "INFO" })
     // The fixture executor beats once as its channels come up and never
     // again, and it answers the stop only when the test lets it. The first
     // check, one second in, finds that heartbeat; the next three miss.
@@ -138,7 +139,7 @@ test("a slow stop records heartbeat silence but ends at INFO without marking an 
 test("a stop that misses its deadline records the silence", async () => {
   const dir = mkdtempSync(join(tmpdir(), "flywheel-executor-unflushed-"))
   try {
-    await Log.init({ dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(dir), level: "INFO" })
     // The executor never answers the stop. Its one heartbeat came as its
     // channels came up, and the first check found it.
     const host = fixture({ wedged: true, stopDeadlineMs: 4_500 })
@@ -161,7 +162,7 @@ test("a stop that misses its deadline records the silence", async () => {
 test("an end records its reason when Flywheel decides it, so a closure that never settles still leaves it", async () => {
   const dir = mkdtempSync(join(tmpdir(), "flywheel-executor-hang-"))
   try {
-    await Log.init({ dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(dir), level: "INFO" })
     // The startup never passes the admission, so the closure, which joins
     // the startup, never settles.
     const host = fixture({ admission: new Promise<void>(() => {}) })
@@ -182,7 +183,7 @@ test("an end records its reason when Flywheel decides it, so a closure that neve
 test("repeated channel detaches of one generation record the first episode and count the rest", async () => {
   const dir = mkdtempSync(join(tmpdir(), "flywheel-executor-detach-"))
   try {
-    await Log.init({ dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(dir), level: "INFO" })
     const host = fixture({ reattachDeadlineMs: 1_000 })
     const client = host.acquire()
     await client.ready
@@ -242,7 +243,7 @@ function markedName(file: string): string {
 test("an executor killed from outside names no decision, since the supervisor's re-raise is only the payload's status", async () => {
   const dir = mkdtempSync(join(tmpdir(), "flywheel-executor-exit-"))
   try {
-    await Log.init({ dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(dir), level: "INFO" })
     const host = fixture({ diagnostics: true })
     const client = host.acquire()
     await client.ready
@@ -262,7 +263,7 @@ test("an executor killed from outside names no decision, since the supervisor's 
 test("an executor the supervisor's guardian proof ended names that decision, the executor, and its kept logs, and the account's later report of that loss decides nothing more", async () => {
   const executor = executorWithLog()
   try {
-    await Log.init({ dir: executor.dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(executor.dir), level: "INFO" })
     const proof = { guardianPid: 7, expectedIdentity: "7 7 1", actualIdentity: "absent", elapsedProbeMs: 0.5 }
     const decision = { type: "log.info", payload: { service: "process-termination", message: "termination requested", senderPid: 42, container: 42, target: -42, signal: "SIGTERM", reason: "guardian exited", evidence: { ...proof, unreadable: { nested: true } }, caller: "at guardianLost (owned-command-supervisor.ts:1:1)" } }
     // A supervisor can record a decision before spawnOwned returns.
@@ -298,7 +299,7 @@ test("an executor the supervisor's guardian proof ended names that decision, the
 test("an executor ended for its guardian's loss names the account's decision, which the supervisor's stop only carries out", async () => {
   const executor = executorWithLog()
   try {
-    await Log.init({ dir: executor.dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(executor.dir), level: "INFO" })
     const host = fixture({ diagnostics: true, terminateWaits: true, executorPid: executor.executorPid, projectRoot: executor.projectRoot })
     const client = host.acquire()
     await client.ready
@@ -330,7 +331,7 @@ test("an executor ended for its guardian's loss names the account's decision, wh
 test("a stop that ends in the executor's own hard exit names that decision", async () => {
   const executor = executorWithLog()
   try {
-    await Log.init({ dir: executor.dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(executor.dir), level: "INFO" })
     const host = fixture({ diagnostics: true, wedged: true, executorPid: executor.executorPid, projectRoot: executor.projectRoot })
     const client = host.acquire()
     await client.ready
@@ -358,7 +359,7 @@ test("an executor that ends by its stop signal while the account's stop waits fo
   const stopSignal = process.platform === "win32" ? "SIGINT" : "SIGTERM"
   const executor = executorWithLog()
   try {
-    await Log.init({ dir: executor.dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(executor.dir), level: "INFO" })
     const host = fixture({ diagnostics: true, executorPid: executor.executorPid, projectRoot: executor.projectRoot })
     const client = host.acquire()
     await client.ready
@@ -391,7 +392,7 @@ test("a guardian loss during the account's stop decides nothing, so the executor
   const stopSignal = process.platform === "win32" ? "SIGINT" : "SIGTERM"
   const executor = executorWithLog()
   try {
-    await Log.init({ dir: executor.dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(executor.dir), level: "INFO" })
     const host = fixture({ diagnostics: true, wedged: true, terminateWaits: true, executorPid: executor.executorPid, projectRoot: executor.projectRoot })
     const client = host.acquire()
     await client.ready
@@ -422,7 +423,7 @@ test("a guardian loss during the account's stop decides nothing, so the executor
 test("an executor whose supervisor was killed names the account's own decision to end the rest of its container", async () => {
   const dir = mkdtempSync(join(tmpdir(), "flywheel-executor-exit-"))
   try {
-    await Log.init({ dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(dir), level: "INFO" })
     const host = fixture({ diagnostics: true })
     const client = host.acquire()
     await client.ready
@@ -445,7 +446,7 @@ test("an executor that dies during startup after it named its pid is recorded an
   const admission = Promise.withResolvers<void>()
   const entered = Promise.withResolvers<void>()
   try {
-    await Log.init({ dir: executor.dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(executor.dir), level: "INFO" })
     const host = fixture({ executorPid: executor.executorPid, projectRoot: executor.projectRoot, guardianAdmission: admission.promise, guardianEntered: () => entered.resolve() })
     const client = host.acquire()
     await entered.promise
@@ -469,7 +470,7 @@ test("an executor that dies during startup after it named its pid is recorded an
 test("an executor Flywheel ended through terminate names that end's cause and detail as the decision", async () => {
   const executor = executorWithLog()
   try {
-    await Log.init({ dir: executor.dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(executor.dir), level: "INFO" })
     const host = fixture({ executorPid: executor.executorPid, projectRoot: executor.projectRoot })
     const client = host.acquire()
     await client.ready
@@ -490,7 +491,7 @@ test("an executor Flywheel ended through terminate names that end's cause and de
 test("a stop before readiness leaves no exit record and keeps the executor logs ordinary", async () => {
   const executor = executorWithLog()
   try {
-    await Log.init({ dir: executor.dir, level: "INFO" })
+    await Log.init({ stateDir: projectStateDir(executor.dir), level: "INFO" })
     const early = fixture({ executorPid: executor.executorPid, projectRoot: executor.projectRoot })
     const starting = early.acquire()
     expect(await starting.stop()).toEqual({ settled: true })

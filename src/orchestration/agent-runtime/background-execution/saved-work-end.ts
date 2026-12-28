@@ -9,6 +9,7 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { resolveSavedWorkFile, SAVED_WORK_DIR } from "../../../infra/platform/files/paths.js"
 import { errnoCode } from "../../../infra/platform/files/system-error.js"
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 import { createRuntimeEvent } from "../../../infra/substrate/runtime-facts/runtime-event-factory.js"
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../infra/substrate/runtime-facts/runtime-fact-mapper.js"
@@ -80,15 +81,15 @@ export async function releaseChildren({ reader, projectionReader, writer }: Stor
 }
 
 /** Removes the private file of saved work. It can hold any value of the work, so a file that stays is reported. */
-export async function removeSavedFile(projectRoot: string, { sessionId, processId }: Pick<SavedWorkRow, "sessionId" | "processId">): Promise<void> {
-  await rm(resolveSavedWorkFile(projectRoot, sessionId, processId), { force: true }).catch((error: unknown) => {
+export async function removeSavedFile(stateDir: ProjectStateDir, { sessionId, processId }: Pick<SavedWorkRow, "sessionId" | "processId">): Promise<void> {
+  await rm(resolveSavedWorkFile(stateDir, sessionId, processId), { force: true }).catch((error: unknown) => {
     log.warn("the file of saved work could not be removed", { sessionId, processId, error: errorMessage(error) })
   })
 }
 
 /** Ends the saved work of a session that no host continues. Each piece gets its one report, held for its conversation, and
  *  each command end that it holds goes there too. A repeat after a crash holds the same notices again. */
-export async function endSavedWorkAtRest({ reader, projectionReader, writer, projectRoot }: Stores & Pick<CommandHandoverAuthority, "projectRoot">, sessionId: string, reason: string): Promise<void> {
+export async function endSavedWorkAtRest({ reader, projectionReader, writer, stateDir }: Stores & Pick<CommandHandoverAuthority, "stateDir">, sessionId: string, reason: string): Promise<void> {
   // A host that lives after all continues or ends its own saved work. A chat stays registered also when no runner attached.
   const live = liveSessionControl(reader, sessionId)
   if (live?.backgroundTasks ?? live?.child ?? live?.member) return
@@ -103,7 +104,7 @@ export async function endSavedWorkAtRest({ reader, projectionReader, writer, pro
     for (const { end } of row.commands) {
       if (end?.completion) await holdQueuedBackgroundNotification(writer, sessionId, row.conversationId, end.completion.text, end.completion.key)
     }
-    await removeSavedFile(projectRoot, row)
+    await removeSavedFile(stateDir, row)
     const { processId, toolUseId, parentToolUseId, modelRequestId, description, startedAtMs } = row
     const meta = backgroundScriptMeta(row)
     await holdNoticedEnd(writer, row, { key: meta.notificationKey, text: commandCompletionText(meta, endedReport(row, cannotContinue(reason), { running, children })) }, {
@@ -119,8 +120,8 @@ export async function endSavedWorkAtRest({ reader, projectionReader, writer, pro
 
 /** Removes the private files that no saved work of the project names, such as the file of a save that a crash cut. A row of
  *  any version keeps its file. */
-export async function removeUnnamedFiles(reader: Pick<AsyncEventStateReadSurface, "readInFlight">, projectRoot: string, signal: AbortSignal): Promise<void> {
-  const root = join(projectRoot, SAVED_WORK_DIR)
+export async function removeUnnamedFiles(reader: Pick<AsyncEventStateReadSurface, "readInFlight">, stateDir: ProjectStateDir, signal: AbortSignal): Promise<void> {
+  const root = join(stateDir, SAVED_WORK_DIR)
   // The files are listed before the rows are read, so a file that a save writes meanwhile is not in the list.
   const files = await readdir(root, { recursive: true, withFileTypes: true }).catch((error: unknown) => {
     if (errnoCode(error) === "ENOENT") return []
@@ -130,7 +131,7 @@ export async function removeUnnamedFiles(reader: Pick<AsyncEventStateReadSurface
   for (const [directory, entries] of Map.groupBy(files.filter((entry) => entry.isFile()), ({ parentPath }) => parentPath)) {
     const sessionId = basename(directory)
     if (dirname(directory) !== root) continue
-    const named = new Set((await reader.readInFlight(sessionId, SAVED_WORK_IN_FLIGHT_KIND)).map(({ key }) => basename(resolveSavedWorkFile(projectRoot, sessionId, key))))
+    const named = new Set((await reader.readInFlight(sessionId, SAVED_WORK_IN_FLIGHT_KIND)).map(({ key }) => basename(resolveSavedWorkFile(stateDir, sessionId, key))))
     for (const { name } of entries) {
       if (named.has(name)) continue
       signal.throwIfAborted()

@@ -1,20 +1,21 @@
-import { createHash, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { FFIType } from "bun:ffi"
 import { closeSync, constants, readSync } from "node:fs"
 import { mkdir, readdir, readFile } from "node:fs/promises"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { createKeyedLanes } from "../../../../infra/async/ordered-lane.js"
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { bindLibc } from "../../../../infra/platform/libc.js"
-import { FLYWHEEL_DIR_NAME } from "../../../../infra/platform/files/directory-authorities.js"
+import { FLYWHEEL_DIR_NAME } from "../../../../infra/platform/files/project-state-directory.js"
 import { errnoCode } from "../../../../infra/platform/files/system-error.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import { resolveCanonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js"
 import { parentPaths } from "../../../agent-runtime/tools/file-edits/project-changes.js"
 import type { ToolAttributionIdentity } from "../../../agent-runtime/tools/types.js"
 import { cleanEnvironment, GIT_TIMEOUT_MS, type Merge, type MergeConflict, type TreeChange, type TreeEntry } from "./git-directory.js"
+import { gitDirectoryName, ownDirectoryName } from "./git-directory-names.js"
 import { FileContents, publishIntoDirectory } from "./home-publication.js"
 import { LandingRecord, type LandingRecordTarget, type RecordOutcome } from "./landing-record.js"
 import { PrivateRepository, releaseAgent, ruledDirectory, UnlandableWork, type AgentRef, type CheckoutFacts, type DirectoryState, type IgnoreRules } from "./private-repository.js"
@@ -144,6 +145,8 @@ interface WorkLandingsInput {
    *  use it at a time. */
   readonly stateRoot: string
   readonly run: OwnedCommandRunner
+  /** The lasting name of a work tree at a canonical path, which names its private Git directory. By default the path. */
+  readonly nameOf?: (directory: string) => string
   readonly maxFileBytes?: number
   /** Whether the person allowed that an untracked environment file goes to a machine, by its path in the work tree. */
   readonly allowsEnvironmentFile?: (path: string) => boolean
@@ -207,7 +210,7 @@ interface ChatReading {
   readonly watch: NonNullable<Awaited<ReturnType<typeof watchReading>>>
 }
 
-export function createWorkLandings({ stateRoot, run, maxFileBytes = MAX_FILE_BYTES, allowsEnvironmentFile = () => false }: WorkLandingsInput): ImageLandings {
+export function createWorkLandings({ stateRoot, run, nameOf = (directory) => directory, maxFileBytes = MAX_FILE_BYTES, allowsEnvironmentFile = () => false }: WorkLandingsInput): ImageLandings {
   /** The files of a state that never leave this computer. */
   const withheldOf = ({ entries, tracked }: DirectoryState, permissions?: Map<string, boolean>): string[] => [...entries.keys()].filter(path => {
     if (!isEnvironmentFile(path) || tracked.has(path)) return false
@@ -219,13 +222,23 @@ export function createWorkLandings({ stateRoot, run, maxFileBytes = MAX_FILE_BYT
   const lanes = createKeyedLanes()
   const waiting = new Map<string, Member[]>()
   let arrivals = 0
+  /** The private Git directories that hold what came with a second store. */
+  const complete = new Set<string>()
   const locate = async (directory: string) => {
     const root = await resolveCanonicalMutationPath(directory)
-    return { root, gitDir: join(stateRoot, `${createHash("sha256").update(root).digest("hex").slice(0, 16)}.git`) }
+    return { root, gitDir: join(stateRoot, gitDirectoryName(nameOf(root))) }
   }
   const open = async (gitDir: string, root: string): Promise<PrivateRepository> => {
     await mkdir(stateRoot, { recursive: true, mode: 0o700 })
-    return PrivateRepository.open(gitDir, root, run)
+    const repository = await PrivateRepository.open(gitDir, root, run)
+    if (repository.unavailable || complete.has(gitDir)) return repository
+    // A second store joins only before a runtime has the project, so nothing comes after the first look.
+    complete.add(gitDir)
+    for (const name of await readdir(stateRoot)) {
+      if (ownDirectoryName(name) !== basename(gitDir) || name === basename(gitDir)) continue
+      await repository.takeIn(join(stateRoot, name)).catch((error: unknown) => { log.warn("the private Git directory of a second store could not be taken in; the next runtime tries again", { error: errorMessage(error) }) })
+    }
+    return repository
   }
   const inTurn = async <T>(directory: string, task: (repository: PrivateRepository) => Promise<T>): Promise<T> => {
     const { root, gitDir } = await locate(directory)

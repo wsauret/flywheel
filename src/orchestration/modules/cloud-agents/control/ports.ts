@@ -34,8 +34,8 @@ export type PrepareImage = (projectRoot: string, allowedEnvironmentFiles: readon
 
 /** The machines of this computer, which the owner of their life keeps. */
 export interface LiveMachines {
-  /** The machines of one project that have not ended. */
-  of(projectRoot: string): readonly CloudAgentsMachine[]
+  /** The machines of one project, by its `address.name`, that have not ended. */
+  of(addressName: string): readonly CloudAgentsMachine[]
   /** For each region, how long machines of every project on this computer ran since midnight, also those that ended, and
    *  how many run now. */
   today(): readonly { readonly region: string; readonly ranMs: number; readonly running: number }[]

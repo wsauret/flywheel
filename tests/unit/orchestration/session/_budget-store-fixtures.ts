@@ -15,6 +15,7 @@ import type { SessionBudgetStore } from "../../../../src/orchestration/session/r
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../src/infra/substrate/runtime-facts/runtime-fact-mapper.js";
 import type { StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js";
 import type { SessionRuntimeFact } from "../../../../src/orchestration/session/runtime-facts/session-runtime-event-types.js";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 
 /** No-op emitter for tests that exercise budget APIs but ignore emissions. */
 export const noopEmitter: EmitFn = () => {};
@@ -167,7 +168,7 @@ export function wait(ms: number): Promise<void> {
 }
 
 export function makeSessionStores(baseDir: string, sessionId: string) {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir));
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)));
   const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) });
   return { store, projectionReader: asAsyncEventReadSurface(store), writer, record: writer.record, close: () => store.close() };
 }
@@ -195,7 +196,7 @@ export function makeSessionBudgetStore(baseDir: string, sessionId: string, opts:
 
 /** Read a budget summary through an ephemeral store, the way tests reopen the projection. */
 export async function readBudgetSummary(sessionId: string, baseDir: string): ReturnType<typeof readBudgetSummaryFromReader> {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir));
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)));
   try {
     return await readBudgetSummaryFromReader(asAsyncEventReadSurface(store), sessionId);
   } finally {

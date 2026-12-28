@@ -24,7 +24,7 @@ import { createMcpNestedTool } from "../../../src/orchestration/modules/mcp/nest
 import { createSessionFactWriter } from "../../../src/orchestration/session/persistence/session-fact-writer.js";
 import { startLoopbackMcpServer, type LoopbackMcpServer } from "../../helpers/code-mode-loopback-mcp.js";
 import { codeToolOver } from "../../helpers/code-mode-worker.js";
-import { temporaryDirectories } from "../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../helpers/directories.js";
 import { dispatchedToolContext } from "../../helpers/dispatched-tool-context.js";
 
 /** The EXS-2 ceilings from the approved plan. */
@@ -154,7 +154,7 @@ async function liveFixture(options: { readonly limits?: Partial<CodeModeLimits>;
     maxOpenWorkers: () => maxOpenWorkers,
     context(session, contextOptions = {}) {
       const context = dispatchedToolContext({
-        executionCwd: process.cwd(), userDataRoot: "/scratch/test-account", projectRoot: process.cwd(), artifactScopeId: session, sessionId: session, toolUseId: `outer-${session}`,
+        executionCwd: process.cwd(), userDataRoot: "/scratch/test-account", ...projectFolders(process.cwd()), artifactScopeId: session, sessionId: session, toolUseId: `outer-${session}`,
         retrievalSessionId: session,
         modelRequestId: `request-${session}`,
         sessionEventWriter: createSessionFactWriter({ sessionId: session, writer: asAsyncEventWriter(store) }),

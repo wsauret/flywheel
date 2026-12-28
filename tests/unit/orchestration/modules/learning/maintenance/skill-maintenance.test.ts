@@ -9,11 +9,11 @@ import type { SkillUnitPackage } from "../../../../../../src/orchestration/modul
 import type { SkillStoreConfig } from "../../../../../../src/orchestration/modules/learning/skills/skill-store-types.js";
 import { publishSkillRevision, type SkillRegistryRevision } from "../../../../../../src/workflows/skills/skill-schema.js";
 import { loadSkillDefinitions, ownedSkillStoreDirs } from "../../../../../../src/workflows/skills/skills.js";
-import { fileTemporaryDirectory } from "../../../../../helpers/directories.js";
+import { fileTemporaryDirectory, projectFolders } from "../../../../../helpers/directories.js";
 
 const TMP = fileTemporaryDirectory("flywheel-skill-maintenance-test-");
 const PROJECT = join(TMP, "project");
-const DIRS = { projectRoot: PROJECT, accountHome: join(TMP, "home"), userDataRoot: join(TMP, "home", ".flywheel") };
+const DIRS = { ...projectFolders(PROJECT), accountHome: join(TMP, "home"), userDataRoot: join(TMP, "home", ".flywheel") };
 
 function skillDir(id: string): string {
   return join(ownedSkillStoreDirs(DIRS).project, id);
@@ -37,7 +37,7 @@ function reloadRegistry(): void {
   revision = publishSkillRevision((revision?.revision ?? 0) + 1, load.skills, load.bundledCorpus);
 }
 
-const config: SkillStoreConfig = { projectRoot: PROJECT, userDataRoot: DIRS.userDataRoot, registry: () => revision };
+const config: SkillStoreConfig = { ...projectFolders(PROJECT), userDataRoot: DIRS.userDataRoot, registry: () => revision };
 
 function admitting(candidate: PreparedPackage, current: SkillRegistryRevision): Promise<SkillSemanticAuditResult> {
   return Promise.resolve({

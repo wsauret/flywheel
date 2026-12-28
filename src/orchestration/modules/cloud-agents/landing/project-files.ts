@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
-import { FLYWHEEL_DIR_NAME } from "../../../../infra/platform/files/directory-authorities.js"
+import { FLYWHEEL_DIR_NAME } from "../../../../infra/platform/files/project-state-directory.js"
 import type { TreeEntry } from "./git-directory.js"
 
 /** The files of a project that cloud machines treat in their own way. */

@@ -146,7 +146,7 @@ export interface StreamGapReport {
   watchdogStalls: GapStats
 }
 
-export function analyzeStreamGaps(scope: Pick<EventSearchQuery, "baseDir" | "sessionId" | "requestId" | "sinceTimestamp" | "untilTimestamp">): StreamGapReport {
+export function analyzeStreamGaps(scope: Pick<EventSearchQuery, "stateDir" | "sessionId" | "requestId" | "sinceTimestamp" | "untilTimestamp">): StreamGapReport {
   const result = searchEvents({
     ...scope,
     typePatterns: [STREAM_SUMMARY_TYPE],

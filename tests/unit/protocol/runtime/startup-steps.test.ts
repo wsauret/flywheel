@@ -10,6 +10,7 @@ const EVERY_STEP = {
   "account-service": true,
   "project": true,
   "storage-reclaim": true,
+  "project-act": true,
   "project-module-preparation": true,
   "state-worker": true,
   "workspace-state": true,

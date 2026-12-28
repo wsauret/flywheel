@@ -12,6 +12,7 @@ import { createActiveRequestContext } from "../../../../../src/orchestration/age
 import { DEFAULT_MODEL_INTERACTION_PROFILE } from "../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js";
 import { prepareLocalTokenizer } from "../../../../../src/infra/providers/local-tokenizer.js";
 import { renderSystemPrompt, stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 /** A provider that names Flywheel's tools under an MCP namespace, as the Agent SDK bridge does. */
 const NAMESPACED: ToolPresentation = Object.freeze({ ...FUNCTION_TOOL_PRESENTATION, format: "mcp-function-schema", wireName: (name: string) => `mcp__runtime__${name}` });
@@ -54,7 +55,7 @@ test("resuming above 60% of the window keeps tool calls and results through a mo
     });
     await runAgentLoop({
       client, tools: await assemblyPinned(tools), systemPrompt: stableSystemPrompt("test"), instruction: null,
-      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "resume", promptCacheKey: "resume", artifactScopeId: "resume", retrievalSessionId: "resume",
       persistence: { history: { append: (message) => { history.push(message); } } }, seed: { kind: "resume", priorMessages: structuredClone(history) }, onEvent: () => {},
     });
@@ -268,7 +269,7 @@ test("manual compaction counts the full resumed history and checkpoint growth", 
   const { tools, checkpoint: checkpointOwner } = withSessionNotes();
   await runAgentLoop({
     client, tools: await assemblyPinned(tools), checkpoint: checkpointOwner, systemPrompt: () => stableSystemPrompt("system prefix"), instruction: null,
-    initialRequestContext: "request-only context ".repeat(100), executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    initialRequestContext: "request-only context ".repeat(100), executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     providerSessionKey: "accounting", promptCacheKey: "accounting", artifactScopeId: "accounting", retrievalSessionId: "accounting",
     seed: { kind: "resume", priorMessages: [...canonical] },
     persistence: { history: { append: (message) => { canonical.push(message); } } },
@@ -309,7 +310,7 @@ test("planning and sending materialize each unchanged candidate once", async () 
         return { ...surface, prepareAttempt: (...args) => { preparations++; return surface.prepareAttempt(...args); } };
       },
     },
-    systemPrompt: stableSystemPrompt("test"), instruction: "work", executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    systemPrompt: stableSystemPrompt("test"), instruction: "work", executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     providerSessionKey: "prepare-once", promptCacheKey: "prepare-once", artifactScopeId: "prepare-once", retrievalSessionId: "prepare-once",
     persistence: { history: { append: () => {} } }, seed: { kind: "fresh" }, onEvent: () => {},
   });
@@ -347,7 +348,7 @@ test("proactive reset counts retained tool output and the next request including
   await runAgentLoop({
     client, tools,
     systemPrompt: () => stableSystemPrompt("current system"), instruction: null,
-    initialRequestContext: "request-only context", executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    initialRequestContext: "request-only context", executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     providerSessionKey: "background-accounting", promptCacheKey: "background-accounting", artifactScopeId: "background-accounting", retrievalSessionId: "background-accounting",
     seed: { kind: "resume", priorMessages: [...history] },
     checkpoint: withSessionNotes().checkpoint,
@@ -395,7 +396,7 @@ test("the next request's estimate, which the output clamp reads, counts the thin
   });
   await runAgentLoop({
     client, tools: await assemblyPinned(tools), systemPrompt: () => stableSystemPrompt("system"), instruction: "work",
-    executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     providerSessionKey: "reasoning-estimate", promptCacheKey: "reasoning-estimate", artifactScopeId: "reasoning-estimate", retrievalSessionId: "reasoning-estimate",
     seed: { kind: "fresh" }, onEvent: () => {},
     persistence: { history: { append: (message) => { history.push(message); } } },

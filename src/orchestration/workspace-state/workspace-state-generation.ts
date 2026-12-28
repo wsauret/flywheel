@@ -15,17 +15,26 @@ import { SESSION_ARTIFACT_ROOTS } from "../../infra/platform/files/paths.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { ServeStartupFailure, type ServeStartRefusal } from "../../protocol/runtime/serve-handshake.js"
 import { redactSecrets } from "../../infra/redact-secrets.js"
-import { DATABASE_MEMBERS, EVENT_STORE_MEMBER } from "./store-files.js"
+import { ProjectDataMovedError, stubAt } from "./moved-store.js"
+import { DATABASE_MEMBERS, EVENT_STORE_MEMBER, withSideFiles } from "./store-files.js"
 
-/** The epoch of every store that this release creates, and the oldest that it
- *  reads. No open raises or lowers the epoch of a store. */
+/** The epoch of a store that this release creates, and the oldest that it
+ *  reads. The only later raise of an epoch is one of the two below. */
 export const CREATED_STATE_EPOCH = 2
 
-/** The newest epoch that this release reads. In a store of epoch 3, session
- *  content can be compressed (ARCH-SUBSTRATE-063). */
-export const NEWEST_READABLE_STATE_EPOCH = 3
+/** In a store of this epoch, session content can be compressed
+ *  (ARCH-SUBSTRATE-063). */
+export const COMPRESSED_CONTENT_STATE_EPOCH = 3
 
-const isReadable = (epoch: number): boolean => epoch >= CREATED_STATE_EPOCH && epoch <= NEWEST_READABLE_STATE_EPOCH
+/** A build that does not know the entries of the projects does not find all
+ *  data of a project whose folder holds a store file of this epoch: the stub of a move, or a store whose
+ *  settings are in the entry. Its content can be compressed too. */
+export const ENTRIES_STATE_EPOCH = 4
+
+const READABLE_STATE_EPOCHS: readonly number[] = [CREATED_STATE_EPOCH, COMPRESSED_CONTENT_STATE_EPOCH, ENTRIES_STATE_EPOCH]
+export const NEWEST_READABLE_STATE_EPOCH = Math.max(...READABLE_STATE_EPOCHS)
+
+const isReadable = (epoch: number): boolean => READABLE_STATE_EPOCHS.includes(epoch)
 
 /** A refusal reason is an operator-facing string. It is redacted and bounded
  *  because it can carry a filesystem error. */
@@ -42,7 +51,7 @@ export function settleWorkspaceGeneration(flywheel: ContainedDirectory, dbFile: 
   const artifacts = SESSION_ARTIFACT_ROOTS.filter((name) => flywheel.hasEntry(name))
   if (present.length === 0 && artifacts.length === 0) {
     flywheel.makePrivate()
-    createStampedDatabase(flywheel, dbFile)
+    createStampedDatabase(flywheel, dbFile, CREATED_STATE_EPOCH)
     return "created"
   }
   if (!present.includes(EVENT_STORE_MEMBER)) {
@@ -64,8 +73,18 @@ export function requireCurrentGeneration(flywheel: ContainedDirectory, dbFile: s
   checkGeneration(flywheel, dbFile, DATABASE_MEMBERS.filter((name) => flywheel.hasRegularFile(name)), otherOwnersLive)
 }
 
+/** Whether the held directory has an event store, for a reader that claims
+ *  nothing and then opens the store by its path. Refuses a link at the store
+ *  or at a side file of it, as every open of the project does. It looks at the
+ *  entries only, so it changes nothing and drops no lock on them. */
+export function hasEventStore(flywheel: ContainedDirectory): boolean {
+  return withSideFiles(EVENT_STORE_MEMBER).filter((name) => flywheel.hasRegularFile(name)).includes(EVENT_STORE_MEMBER)
+}
+
 function checkGeneration(flywheel: ContainedDirectory, dbFile: string, present: readonly string[], otherOwnersLive: boolean): void {
   flywheel.requireSamePathAs(path.dirname(dbFile))
+  const elsewhere = stubAt(dbFile)
+  if (elsewhere) throw new ProjectDataMovedError(elsewhere)
   let stamp: GenerationStamp
   try {
     stamp = readGenerationStamp(dbFile, present.includes(`${EVENT_STORE_MEMBER}-wal`), otherOwnersLive)
@@ -73,21 +92,29 @@ function checkGeneration(flywheel: ContainedDirectory, dbFile: string, present: 
     throw generationRefusal(`event store could not be opened: ${errorMessage(err)}`)
   }
   const { epoch, contentSchema } = stamp
+  const refusal = epochRefusal(epoch) ?? (contentSchema === "old" ? olderRefusal(epoch) : undefined)
+  if (refusal) throw refusal
+  for (const name of present) flywheel.admitPrivateFile(name)
+}
+
+/** Why this release does not read state of `epoch`, or nothing when it does. */
+export function epochRefusal(epoch: number): ServeStartupFailure | undefined {
   // Only a later release stamps an epoch above this one, and only updating
   // Flywheel opens its state; resetting the service never does.
   if (epoch > NEWEST_READABLE_STATE_EPOCH) {
-    throw generationRefusal(
+    return generationRefusal(
       `a newer release wrote workspace state epoch ${epoch}; this release reads no epoch above ${NEWEST_READABLE_STATE_EPOCH}`,
       { kind: "state-from-newer-release", stateEpoch: epoch, readableEpoch: NEWEST_READABLE_STATE_EPOCH },
     )
   }
-  if (epoch < CREATED_STATE_EPOCH || contentSchema === "old") {
-    throw generationRefusal(
-      `an earlier release wrote this workspace state (epoch ${epoch}), and this release no longer reads it. Move the .flywheel folder of the project aside, then open the project again.`,
-      { kind: "state-from-older-release", stateEpoch: epoch },
-    )
-  }
-  for (const name of present) flywheel.admitPrivateFile(name)
+  return epoch < CREATED_STATE_EPOCH ? olderRefusal(epoch) : undefined
+}
+
+function olderRefusal(epoch: number): ServeStartupFailure {
+  return generationRefusal(
+    `an earlier release wrote this workspace state (epoch ${epoch}), and this release no longer reads it. Move the .flywheel folder of the project aside, then open the project again.`,
+    { kind: "state-from-older-release", stateEpoch: epoch },
+  )
 }
 
 function generationRefusal(reason: string, refusal?: ServeStartRefusal): ServeStartupFailure {
@@ -145,12 +172,14 @@ function inspectStore(file: string, options: ConstructorParameters<typeof Databa
   }
 }
 
-/** Create the empty event store and stamp it with `CREATED_STATE_EPOCH`. The entry
- *  is created through the descriptor, so the file SQLite then opens by path is
- *  the one this start just made, and the bytes are flushed before any caller is
- *  told the database exists. */
-function createStampedDatabase(flywheel: ContainedDirectory, dbFile: string): void {
-  if (!flywheel.createExclusive(EVENT_STORE_MEMBER, "")) throw new Error(`workspace state refuses an existing ${EVENT_STORE_MEMBER}`)
+/** Create an empty event store at `dbFile`, a new entry of the held directory,
+ *  and stamp it with `epoch`. The entry is created through the descriptor, so
+ *  the file SQLite then opens by path is the one this start just made, and the
+ *  bytes are flushed before any caller is told the database exists. `also` adds
+ *  what the store states from its start. */
+export function createStampedDatabase(flywheel: ContainedDirectory, dbFile: string, epoch: number, also: (db: Database) => void = () => {}): void {
+  const member = path.basename(dbFile)
+  if (!flywheel.createExclusive(member, "")) throw new Error(`workspace state refuses an existing ${member}`)
   flywheel.requireSamePathAs(path.dirname(dbFile))
   const db = new Database(dbFile, { create: true })
   try {
@@ -159,10 +188,11 @@ function createStampedDatabase(flywheel: ContainedDirectory, dbFile: string): vo
     // page is written, so it is set before the epoch stamp; an older store
     // changes mode only through a rebuild.
     db.exec("PRAGMA auto_vacuum = INCREMENTAL")
-    db.exec(`PRAGMA user_version = ${CREATED_STATE_EPOCH}`)
+    db.exec(`PRAGMA user_version = ${epoch}`)
+    also(db)
   } finally {
     db.close()
   }
-  flywheel.admitPrivateFile(EVENT_STORE_MEMBER)
-  flywheel.syncFile(EVENT_STORE_MEMBER)
+  flywheel.admitPrivateFile(member)
+  flywheel.syncFile(member)
 }

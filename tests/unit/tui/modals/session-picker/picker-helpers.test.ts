@@ -1,111 +1,13 @@
 import { describe, expect, it } from "bun:test"
 import { RGBA } from "@opentui/core"
-import type { SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import {
   buildDiffStatChunks,
-  flattenSessionRows,
   formatCompactTimeAgo,
   parseSessionIdQuery,
-  pickerRowLastActive,
-  pickerRowLines,
   timeAgoColumnWidth,
 } from "../../../../../src/tui/modals/session-picker/picker-helpers.js"
-import { selectNeedsYou } from "../../../../../src/protocol/client/session/needs-you.js"
-import { groupSessionList } from "../../../../../src/protocol/client/session/session-list-groups.js"
-import type { PickerRow, PickerSessionRow } from "../../../../../src/tui/modals/session-picker/picker-types.js"
-
-function session(id: string, lastUpdated: string, options: {
-  parentSessionId?: string
-  childSessionIds?: readonly string[]
-} = {}): SessionCatalogRow {
-  return {
-    id,
-    title: id,
-    lifecycleState: "inactive",
-    notices: [],
-    kind: "chat",
-    inputMode: { kind: "chat" },
-    lastUpdated,
-    executionCwd: "/workspace",
-    totalsLoading: false,
-    totalCost: 0,
-    totalBilledCost: 0,
-    priceUnavailable: false,
-    totalTokens: 0,
-    contextPercent: 0,
-    contextPromptTokens: 0,
-    durationMs: 0,
-    ...(options.parentSessionId ? { parentSessionId: options.parentSessionId } : {}),
-    ...(options.childSessionIds ? { childSessionIds: options.childSessionIds } : {}),
-  }
-}
-
-function rowLabel(row: PickerRow): string {
-  switch (row.kind) {
-    case "header":
-      return `header:${row.label}`
-    case "session":
-      return `session:${row.session.id}`
-    case "corrupt":
-      return `corrupt:${row.sessionId}`
-    case "found":
-      return `found:${row.session.id}`
-  }
-}
 
 describe("picker helpers", () => {
-  it("heads each group that has a chat, Needs you, then Working, then Recent, with a spacer between groups and no day heading", () => {
-    const now = new Date(2026, 6, 5, 12)
-    const listed = [
-      session("today", new Date(2026, 6, 5, 11).toISOString()),
-      session("waiting-old", new Date(2026, 5, 1, 10).toISOString()),
-      { ...session("waiting-new", new Date(2026, 6, 5, 10).toISOString()), lifecycleState: "active" as const },
-      session("yesterday", new Date(2026, 6, 4, 10).toISOString()),
-      session("stopped-old", new Date(2026, 6, 5, 9).toISOString()),
-      session("failed-new", new Date(2026, 6, 5, 8).toISOString()),
-      session("working", new Date(2026, 5, 1, 9).toISOString()),
-    ]
-    const failed = { sessionId: "failed-new", ending: { kind: "failed", failure: "api_overloaded" }, stoppedAt: now.getTime() - 60_000, stopKey: "stop:9" } as const
-    const stopped = { sessionId: "stopped-old", ending: { kind: "completed" }, firstLine: "All tests pass.", stoppedAt: now.getTime() - 3 * 60 * 60_000, stopKey: "entry-1" } as const
-    const unread = { stopped: [failed, stopped], unread: ["today"], turns: { yesterday: now.getTime() - 5 * 60_000 } }
-    const needsYou = selectNeedsYou({
-      waiting: { sessions: [{ sessionId: "waiting-old", openedAt: 1 }, { sessionId: "waiting-new", openedAt: 2 }, { sessionId: "deleted", openedAt: 3 }] },
-      unread,
-      listed,
-    })
-    const rows = flattenSessionRows(groupSessionList({ rows: listed, needsYou, working: (row) => row.id === "working", turns: unread.turns }))
-
-    expect(rows.map(rowLabel)).toEqual([
-      "header:Needs you",
-      "session:waiting-new",
-      "session:waiting-old",
-      "session:failed-new",
-      "session:stopped-old",
-      "header:",
-      "header:Working",
-      "session:working",
-      "header:",
-      "header:Recent",
-      "session:yesterday",
-      "session:today",
-    ])
-    // A stopped row shows what it stopped with on a second line, and its age
-    // counts from the stop; another row's age counts from its latest turn.
-    const row = (id: string) => rows.find((candidate): candidate is PickerSessionRow => candidate.kind === "session" && candidate.session.id === id)
-    expect(row("stopped-old")).toMatchObject({ group: "Needs you", stopped })
-    expect([pickerRowLines(row("stopped-old")!), pickerRowLines(row("waiting-new")!)]).toEqual([2, 1])
-    expect(formatCompactTimeAgo(now.getTime(), pickerRowLastActive(row("stopped-old")!))).toBe("3h")
-    expect(formatCompactTimeAgo(now.getTime(), pickerRowLastActive(row("yesterday")!))).toBe("5m")
-    expect(row("today")?.group).toBe("Recent")
-  })
-
-  it("lists only the parent chat under Recent without empty groups or owned children", () => {
-    const parent = session("parent", "2026-07-05T12:00:00.000Z", { childSessionIds: ["subagent", "workflow"] })
-    const listed = [parent]
-    const rows = flattenSessionRows(groupSessionList({ rows: listed, needsYou: selectNeedsYou({ waiting: undefined, unread: undefined, listed }), working: () => false, turns: undefined }))
-    expect(rows.map(rowLabel)).toEqual(["header:Recent", "session:parent"])
-  })
-
   it("formats compact time ago labels with coarse thresholds", () => {
     const now = 1_000_000_000
     expect(formatCompactTimeAgo(now, now - 30_000)).toBe("1m")

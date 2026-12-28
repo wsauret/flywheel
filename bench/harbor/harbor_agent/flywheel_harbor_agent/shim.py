@@ -274,6 +274,8 @@ def child_environment(environ: dict, home: Path, runtime: Path, project_root: Pa
         "BASH_ENV": "/dev/null",
         "ENV": "/dev/null",
         "FLYWHEEL_PROJECT_ROOT": str(project_root),
+        # The evidence of the trial is read here. A release without this variable keeps its data there by itself.
+        "FLYWHEEL_PROJECT_DATA": str(project_root / ".flywheel"),
         "FLYWHEEL_SOURCE_ARCHIVE_SHA256": archive_sha256,
     })
     return environment

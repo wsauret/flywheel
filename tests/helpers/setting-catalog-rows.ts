@@ -1,8 +1,8 @@
-import { SETTING_SECTIONS, type SettingCatalogRow } from "../../src/protocol/settings/setting-catalog.js"
+import { SETTING_SECTIONS, type SettingCatalogRow, type SettingHost } from "../../src/protocol/settings/setting-catalog.js"
 
-/** Every fixed row in display order. */
-export function settingCatalogRows(): readonly SettingCatalogRow[] {
-  return SETTING_SECTIONS.flatMap((section) => section.entries)
+/** The fixed rows in display order: those that `host` shows, or every one. */
+export function settingCatalogRows(host?: SettingHost): readonly SettingCatalogRow[] {
+  return SETTING_SECTIONS.flatMap((section) => section.entries).filter((row) => host === undefined || !("host" in row) || row.host === host)
 }
 
 /** The catalog rows that change one value in place. */

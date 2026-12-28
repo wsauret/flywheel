@@ -18,6 +18,7 @@ import * as localTokenizer from "../../../../../src/infra/providers/local-tokeni
 import { tokenCountingPolicy } from "../../../../../src/orchestration/agent-runtime/compaction/token-counter.js";
 import { renderSystemPrompt, stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 const fullModules = () => composeRealmModuleSnapshot({ moduleIds: SHIPPED_MODULES.map((module) => module.id) });
 interface UnknownRecord { [key: string]: unknown }
@@ -107,7 +108,7 @@ describe("request tool surface", () => {
           { id: `denied-${name}`, name, input: {} }, restricted.tools, restricted.executionAdmission,
         );
         const result = await executePreparedTool(prepared, dispatchedToolContext({
-          executionCwd: process.cwd(), userDataRoot: "/scratch/test-account", projectRoot: process.cwd(), capabilityAccess: NO_CAPABILITY_ACCESS,
+          executionCwd: process.cwd(), userDataRoot: "/scratch/test-account", ...projectFolders(process.cwd()), capabilityAccess: NO_CAPABILITY_ACCESS,
           artifactScopeId: "strict-profile", retrievalSessionId: "strict-profile",
         }));
         expect(result.outcome).toBe("error");
@@ -371,7 +372,7 @@ describe("request tool surface", () => {
     );
     const result = await executePreparedTool(prepared, dispatchedToolContext({
       executionCwd: process.cwd(),
-      projectRoot: process.cwd(),
+      ...projectFolders(process.cwd()),
       userDataRoot: `${process.cwd()}/.test-account`,
       artifactScopeId: "memory-call",
       retrievalSessionId: "memory-call",

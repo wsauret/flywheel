@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test"
 import { Effect, Redacted } from "effect"
 import * as fs from "node:fs"
 import { createHash } from "node:crypto"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -13,14 +13,13 @@ import { createAccountService } from "../../../../../src/orchestration/app-servi
 import { createRemoteAccess, type RemoteAccess } from "../../../../../src/orchestration/modules/remote/remote-access.js"
 import * as control from "../../../../../src/orchestration/modules/remote/relay-control-channel.js"
 import * as pairing from "../../../../../src/orchestration/modules/remote/remote-pairing-store.js"
-import { canonicalPathWithMissingTail } from "../../../../../src/infra/platform/files/canonical-path.js"
 import type { OwnedProcessExit } from "../../../../../src/infra/supervision/launch/owned-subprocess.js"
-import { createAccountProjectClone } from "../../../../../src/orchestration/app-service/account/account-project-clone.js"
+import { createAccountProjectClone } from "../../../../../src/orchestration/app-service/account/project-management/account-project-clone.js"
 import { ensureRemoteIdentity } from "../../../../../src/orchestration/modules/remote/pairing/remote-identity.js"
 import { requestProjectCreation, resolveLegacyPlacement, type CreatedProject } from "../../../../../src/protocol/modules/remote/project-creation.js"
 import { asKeyPair, fromBase64Url, keyDigest, ownedBytes, parsePairingCodeUrl, toBase64Url, type OpenFrame, type RuntimeControlFrame } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
 import { openPairingChannel, type DeviceIdentity } from "../../../../../src/protocol/modules/remote/relay-channel.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { accountAt, temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
 import { fakeOwnedCommandRunner, ownedCommandResult } from "../../../../helpers/owned-command-fake.js"
 import { PendingRelaySocket, startRelayStub } from "./relay-stub.js"
 import { decodeRemoteAccountAnswer, type RemoteAccountAnswer, type RemoteAccountRequest } from "../../../../../src/protocol/modules/remote/account-requests.js"
@@ -46,8 +45,9 @@ async function answersTo(service: ReturnType<typeof createAccountRelayService>, 
 /** Account projects with nothing to open, for services that only pair. */
 function idleProjects() {
   const projects = createAccountService<{ dispose(): Promise<void> }>({
-    canonicalizeProjectRoot: canonicalPathWithMissingTail,
-    recordTrustedAttach: async () => {},
+    selectDirectories: testDirectories,
+    isAt: () => true,
+    recordTrustedAttach: () => {},
     openProject: async () => ({ dispose: async () => {} }),
   })
   projects.openAdmission()
@@ -68,7 +68,7 @@ async function until(condition: () => boolean): Promise<void> {
 describe("account relay service", () => {
   test.each(["claim", "startup"] as const)("reports a %s refusal to every joined phone over the machine control", async (stage) => {
     const root = realpathSync(temporary("flywheel-account-relay-refusal-"))
-    const registry = createAccountProjectRegistry({ userDataRoot: root })
+    const registry = createAccountProjectRegistry(accountAt(root))
     const channels = new Map<string, { options: control.RelayControlChannelOptions; held: boolean }>()
     const terminal: RuntimeControlFrame[] = []
     const controls = fakeControlChannels((options) => {
@@ -115,16 +115,17 @@ describe("account relay service", () => {
     let service!: ReturnType<typeof createAccountRelayService>
     let openCalls = 0
     const projects = createAccountService<{ dispose(): Promise<void> }>({
-      canonicalizeProjectRoot: canonicalPathWithMissingTail,
-      recordTrustedAttach: async () => {},
-      claimProject: stage === "claim" ? async () => {
+      selectDirectories: registry.directories,
+      isAt: registry.isAt,
+      recordTrustedAttach: () => {},
+      claimProject: stage === "claim" ? async (id) => {
         claims += 1
         await opening.promise
-        return { continues: false, release() {}, leave() {} }
+        return { claim: { continues: false, release() {}, leave() {} }, directories: registry.directories(id) }
       } : undefined,
-      async openProject(projectRoot) {
+      async openProject(id) {
         openCalls += 1
-        await service.prepareProject(projectRoot)
+        await service.prepareProject(id)
         prepared.resolve()
         await opening.promise
         return { dispose: async () => {} }
@@ -132,7 +133,7 @@ describe("account relay service", () => {
     })
     projects.openAdmission()
     try {
-      await registry.record({ projectRoot: root, label: "Project" })
+      const project = registry.record({ projectRoot: root, label: "Project" }).id
       service = createAccountRelayService({ userDataRoot: root, lane: "installed", version: "test", registry, projects, projectClone: NO_CLONE, keepAwake: stage === "claim" ? keepAwake : NO_KEEP_AWAKE })
       await until(() => channels.has("Project") && channels.get("machine")?.held === true)
       const dormant = channels.get("Project")!
@@ -143,7 +144,7 @@ describe("account relay service", () => {
       })
       const first = wake("first")
       const joined = wake("joined")
-      await until(() => projects.state(root) === "opening")
+      await until(() => projects.state(project) === "opening")
       if (stage === "startup") {
         await prepared.promise
         expect(dormant.held).toBe(false)
@@ -177,12 +178,13 @@ describe("account relay service", () => {
     }
   })
 
-  test("hands dormant ownership to the live project without overlapping controls or closing siblings", async () => {
+  test("hands dormant ownership to the live project, and a renamed project to its new name, without overlapping controls or closing siblings", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-account-relay-transfer-"))
     const sibling = join(root, "sibling")
     mkdirSync(sibling)
-    const registry = createAccountProjectRegistry({ userDataRoot: root })
+    const registry = createAccountProjectRegistry(accountAt(root))
     const active = new Map<string, number>()
+    const labels: string[] = []
     let maximum = 0
     const controls = fakeControlChannels((options) => {
       let held = false
@@ -196,10 +198,11 @@ describe("account relay service", () => {
       return {
         send: () => held, channelOpened: () => () => {}, connected: () => held,
         reconcile() {
-          void placement.then(({ id }) => {
+          void placement.then(({ id, label }) => {
             if (!options.wanted()) { release(id); return }
             if (held) return
             held = true
+            labels.push(label)
             active.set(id, (active.get(id) ?? 0) + 1)
             maximum = Math.max(maximum, active.get(id)!)
           })
@@ -213,32 +216,46 @@ describe("account relay service", () => {
     }))
     let service!: ReturnType<typeof createAccountRelayService>
     const projects = createAccountService<RemoteAccess>({
-      canonicalizeProjectRoot: canonicalPathWithMissingTail,
-      recordTrustedAttach: async () => {},
-      async openProject(projectRoot) {
-        await service.prepareProject(projectRoot)
-        return createRemoteAccess({ userDataRoot: root, projectRoot, accountHome: root, projectRegistry: registry, lane: "installed", version: "test", publish: () => {} })
+      selectDirectories: registry.directories,
+      isAt: registry.isAt,
+      recordTrustedAttach: () => {},
+      async openProject(id) {
+        await service.prepareProject(id)
+        return createRemoteAccess({ userDataRoot: root, project: registry.entry(id), accountHome: root, projectRegistry: registry, lane: "installed", version: "test", publish: () => {} })
       },
     })
     projects.openAdmission()
     try {
-      await registry.record({ projectRoot: root, label: "Project" })
-      await registry.record({ projectRoot: sibling, label: "Sibling" })
+      const project = registry.record({ projectRoot: root, label: "Project" }).id
+      const asleep = registry.record({ projectRoot: sibling, label: "sibling", lastAttachedAt: 1 }).id
       service = createAccountRelayService({ userDataRoot: root, lane: "installed", version: "test", registry, projects, projectClone: NO_CLONE, keepAwake: NO_KEEP_AWAKE })
       const projectControls = () => [...active].filter(([id]) => id !== "machine").reduce((sum, [, count]) => sum + count, 0)
       await new Promise((resolve) => setTimeout(resolve, 10))
       expect(projectControls()).toBe(2)
       // The machine placement stays announced whatever the projects do.
       expect(active.get("machine")).toBe(1)
-      await projects.open(root)
+      await projects.open(project)
       await new Promise((resolve) => setTimeout(resolve, 10))
       expect(maximum).toBe(1)
       expect(projectControls()).toBe(2)
-      await projects.close(root)
+      await projects.close(project)
       await new Promise((resolve) => setTimeout(resolve, 10))
       expect(maximum).toBe(1)
       expect(projectControls()).toBe(2)
       expect(active.get("machine")).toBe(1)
+      // A record that changes and keeps its label leaves the announcement alone.
+      const placements = active.size
+      labels.length = 0
+      registry.recordUse(asleep)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(labels).toEqual([])
+      renameSync(sibling, join(root, "renamed"))
+      expect(registry.open(join(root, "renamed")).id).toBe(asleep)
+      await until(() => labels.length > 0)
+      expect(labels).toEqual(["renamed"])
+      expect(active.size).toBe(placements)
+      expect(maximum).toBe(1)
+      expect(projectControls()).toBe(2)
     } finally {
       await projects.dispose()
       await service?.dispose()
@@ -251,11 +268,11 @@ describe("account relay service", () => {
   test("answers which projects a phone woke, and takes one keep-awake reference for a continued project that its close releases", async () => {
     // Canonical, as the account names every project root.
     const root = realpathSync(temporary("flywheel-account-relay-awake-"))
-    const woken = join(root, "woken")
-    const continued = join(root, "continued")
-    mkdirSync(woken)
-    mkdirSync(continued)
-    const registry = createAccountProjectRegistry({ userDataRoot: root })
+    const wokenRoot = join(root, "woken")
+    const continuedRoot = join(root, "continued")
+    mkdirSync(wokenRoot)
+    mkdirSync(continuedRoot)
+    const registry = createAccountProjectRegistry(accountAt(root))
     const opens = new Map<string, control.RelayControlChannelOptions["onOpen"]>()
     const controls = fakeControlChannels((options) => {
       // Only projects count here.
@@ -268,8 +285,9 @@ describe("account relay service", () => {
     }))
     const keepAwake = { holds: 0, releases: 0 }
     const projects = createAccountService<{ dispose(): Promise<void> }>({
-      canonicalizeProjectRoot: canonicalPathWithMissingTail,
-      recordTrustedAttach: async () => {},
+      selectDirectories: registry.directories,
+      isAt: registry.isAt,
+      recordTrustedAttach: () => {},
       openProject: async () => ({ dispose: async () => {} }),
     })
     projects.openAdmission()
@@ -279,8 +297,8 @@ describe("account relay service", () => {
       keepAwake: { hold: async () => { keepAwake.holds += 1 }, release: async () => { keepAwake.releases += 1 } },
     })
     try {
-      await registry.record({ projectRoot: woken, label: "Woken" })
-      await registry.record({ projectRoot: continued, label: "Continued" })
+      const woken = registry.record({ projectRoot: wokenRoot, label: "Woken" }).id
+      const continued = registry.record({ projectRoot: continuedRoot, label: "Continued" }).id
       await until(() => opens.size === 2)
       // A phone wakes one project; the other opens for a successor's continuation.
       const wake: OpenFrame = { type: "open", channelId: "channel-1", ticket: "ticket-1", kind: "device", deviceId: "phone" }
@@ -312,8 +330,8 @@ describe("account relay service", () => {
 
   test("a recorded project stays offline until this process pairs a device, with no file watch", async () => {
     const root = temporary("flywheel-account-relay-")
-    const registry = createAccountProjectRegistry({ userDataRoot: root })
-    await registry.record({ projectRoot: root, label: "project" })
+    const registry = createAccountProjectRegistry(accountAt(root))
+    registry.record({ projectRoot: root, label: "project" })
     const dials: string[] = []
     const service = createAccountRelayService({
       userDataRoot: root,
@@ -344,7 +362,7 @@ describe("account relay service", () => {
 
   test("a revocation that `flywheel remote` sends while another device stays paired tells every attached placement at once, and the revoked device's wake starts nothing", async () => {
     const root = realpathSync(temporary("flywheel-account-relay-revoke-"))
-    const registry = createAccountProjectRegistry({ userDataRoot: root })
+    const registry = createAccountProjectRegistry(accountAt(root))
     const sent = new Map<string, RuntimeControlFrame[]>()
     const opens = new Map<string, control.RelayControlChannelOptions["onOpen"]>()
     const controls = fakeControlChannels((options) => {
@@ -365,8 +383,9 @@ describe("account relay service", () => {
     const device = (id: string) => ({ id, label: id, publicKey: toBase64Url(new Uint8Array(32)), pairedAt: 0 })
     let opened = 0
     const projects = createAccountService<{ dispose(): Promise<void> }>({
-      canonicalizeProjectRoot: canonicalPathWithMissingTail,
-      recordTrustedAttach: async () => {},
+      selectDirectories: registry.directories,
+      isAt: registry.isAt,
+      recordTrustedAttach: () => {},
       openProject: async () => { opened += 1; return { dispose: async () => {} } },
     })
     projects.openAdmission()
@@ -376,7 +395,7 @@ describe("account relay service", () => {
         store.identity = STORED_KEY
         store.devices = [device("phone"), device("tablet")]
       })
-      await registry.record({ projectRoot: root, label: "Project" })
+      const project = registry.record({ projectRoot: root, label: "Project" }).id
       service = createAccountRelayService({ userDataRoot: root, lane: "installed", version: "test", registry, projects, projectClone: NO_CLONE, keepAwake: NO_KEEP_AWAKE })
       await until(() => sent.has("Project") && sent.has("machine"))
       await new Promise((resolve) => setTimeout(resolve, 10))
@@ -391,10 +410,10 @@ describe("account relay service", () => {
       await opens.get("Project")!({ type: "open", channelId: "wake", ticket: "wake", kind: "device", deviceId: "tablet" }, (frame) => { answers.push(frame); return true })
       expect(answers).toEqual([{ type: "decline", channelId: "wake", reason: "start_failed" }])
       expect(opened).toBe(0)
-      expect(projects.state(root)).toBeUndefined()
+      expect(projects.state(project)).toBeUndefined()
 
       expect(await answersTo(service, { type: "remote.project.forget", projectRoot: root })).toEqual([{ type: "result", kind: "committed" }])
-      expect(await registry.list()).toEqual([])
+      expect(registry.list()).toEqual([])
       expect(await answersTo(service, { type: "remote.project.forget", projectRoot: root })).toEqual([{ type: "result", kind: "rejected", message: `No project is recorded at ${root}` }])
     } finally {
       await projects.dispose()
@@ -417,7 +436,7 @@ describe("account relay service", () => {
       store.relayUrl = stub.url
       store.devices = [{ id: device.deviceId, label: "Laptop", publicKey: toBase64Url(publicKey), pairedAt: 0 }]
     })
-    const registry = createAccountProjectRegistry({ userDataRoot })
+    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
     const git = fakeOwnedCommandRunner(async (command) => {
       mkdirSync(join(command.at(-1) ?? "", ".git"), { recursive: true })
       return ownedCommandResult()
@@ -425,9 +444,10 @@ describe("account relay service", () => {
     const projectClone = createAccountProjectClone({ projectsRoot, registry, run: git.run, searchPath: () => undefined })
     const opened: string[] = []
     const projects = createAccountService<{ dispose(): Promise<void> }>({
-      canonicalizeProjectRoot: canonicalPathWithMissingTail,
-      recordTrustedAttach: async () => {},
-      openProject: async (projectRoot) => { opened.push(projectRoot); return { dispose: async () => {} } },
+      selectDirectories: registry.directories,
+      isAt: registry.isAt,
+      recordTrustedAttach: () => {},
+      openProject: async (_id, { projectRoot }) => { opened.push(projectRoot); return { dispose: async () => {} } },
     })
     projects.openAdmission()
     const service = createAccountRelayService({ userDataRoot, lane: "installed", version: "test", registry, projects, projectClone, keepAwake: NO_KEEP_AWAKE })
@@ -445,7 +465,7 @@ describe("account relay service", () => {
       expect(opening).toEqual([created])
       expect(git.calls.map((call) => call.command.slice(-2))).toEqual([["https://github.com/owner/tool.git", projectRoot]])
       expect(opened).toEqual([projectRoot])
-      expect((await registry.list()).map((project) => project.projectRoot)).toEqual([projectRoot])
+      expect(registry.list().map((project) => project.projectRoot)).toEqual([projectRoot])
       // Nothing the device and the machine said crossed the relay in the clear.
       const pumped = new TextDecoder().decode(Buffer.concat(stub.pumped))
       expect(pumped).not.toContain("owner/tool")
@@ -488,10 +508,11 @@ describe("account relay service", () => {
     const stub = startRelayStub()
     const home = realpathSync(temporary("flywheel-account-relay-pair-"))
     const userDataRoot = join(home, ".flywheel")
-    const registry = createAccountProjectRegistry({ userDataRoot })
+    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
     const projects = createAccountService<{ dispose(): Promise<void> }>({
-      canonicalizeProjectRoot: canonicalPathWithMissingTail,
-      recordTrustedAttach: async () => {},
+      selectDirectories: registry.directories,
+      isAt: registry.isAt,
+      recordTrustedAttach: () => {},
       openProject: async () => ({ dispose: async () => {} }),
     })
     projects.openAdmission()
@@ -534,7 +555,7 @@ describe("account relay service", () => {
   test("a device whose window is withdrawn during its exchange learns at once, and the machine records nothing", async () => {
     const stub = startRelayStub()
     const userDataRoot = join(realpathSync(temporary("flywheel-account-relay-withdraw-")), ".flywheel")
-    const registry = createAccountProjectRegistry({ userDataRoot })
+    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
     const projects = idleProjects()
     const service = createAccountRelayService({ userDataRoot, lane: "installed", version: "test", registry, projects, projectClone: NO_CLONE, keepAwake: NO_KEEP_AWAKE })
     try {
@@ -566,7 +587,7 @@ describe("account relay service", () => {
   test.each(["keeps its channel open after it paired", "leaves right after its request"] as const)("a device that %s is recorded and does not hold the service's stop", async (behavior) => {
     const stub = startRelayStub()
     const userDataRoot = join(realpathSync(temporary("flywheel-account-relay-linger-")), ".flywheel")
-    const registry = createAccountProjectRegistry({ userDataRoot })
+    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
     const projects = idleProjects()
     const service = createAccountRelayService({ userDataRoot, lane: "installed", version: "test", registry, projects, projectClone: NO_CLONE, keepAwake: NO_KEEP_AWAKE })
     let channel: Awaited<ReturnType<typeof sealDevice>> | undefined
@@ -602,7 +623,7 @@ describe("account relay service", () => {
 
   test("a service that stops ends each request waiting on its window, and a request through another relay than the open window's is refused", async () => {
     const userDataRoot = join(realpathSync(temporary("flywheel-account-relay-stop-")), ".flywheel")
-    const registry = createAccountProjectRegistry({ userDataRoot })
+    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
     const projects = idleProjects()
     const service = createAccountRelayService({ userDataRoot, lane: "installed", version: "test", registry, projects, projectClone: NO_CLONE, keepAwake: NO_KEEP_AWAKE, connectWebSocket: () => new PendingRelaySocket() })
     try {

@@ -17,6 +17,8 @@ import type { WorkflowView } from "../../../../src/workflows/view/types.js"
 import { cleanupProjectRoots, trackProjectRoot, trackEventStore, createDeps, makeWorkflowDeps, fixtureWorkflow } from "./_workflow-controller-fixtures"
 import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
 import type { WorkflowDeliveryAddress } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 afterEach(() => {
   cleanupProjectRoots()
@@ -32,8 +34,8 @@ describe("WorkflowController", () => {
     async function interruptedLaunch(by: "person" | "agent", mixed = false) {
       const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-controller-resume-launch-"))
       trackProjectRoot(projectRoot)
-      const eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store: eventReader })
+      const eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot))))
+      const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store: eventReader })
       const wfDeps = makeWorkflowDeps()
       const prepared = await prepareWorkflowLaunch({
         authProfileId: wfDeps.activeProfileId ?? "default",
@@ -87,7 +89,7 @@ describe("WorkflowController", () => {
       const controller = createWorkflowController(createDeps({
         workflowHosts,
         manager,
-        projectRoot,
+        ...projectFolders(projectRoot),
         eventReader: asAsyncEventReadSurface(eventReader),
         prepareWorkflowDeps: async () => wfDeps,
       }))

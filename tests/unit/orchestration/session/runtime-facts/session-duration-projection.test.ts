@@ -5,11 +5,12 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../helpers/state-requests.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const directories = temporaryDirectories()
 
 test("the durations of more sessions than one state page holds read in pages one state page holds", async () => {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(directories("session-durations-")))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(directories("session-durations-"))))
   try {
     const sessionIds = Array.from({ length: MAX_STATE_PAGE_ROWS + 44 }, (_, index) => `child-${index}`)
     const record = (sessionId: string, accumulatedActiveMs: number) =>

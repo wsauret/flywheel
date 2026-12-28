@@ -8,6 +8,7 @@ import { editDefinition } from "../../../../../../src/orchestration/agent-runtim
 import { createStreamingEditValidationService } from "../../../../../../src/orchestration/agent-runtime/tools/edit/streaming-edit-validation.js"
 import type { StreamingEditValidationWorkerReply, StreamingEditValidationWorkerRequest } from "../../../../../../src/orchestration/agent-runtime/tools/edit/streaming-edit-validation-protocol.js"
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js"
+import { projectFolders } from "../../../../../helpers/directories.js"
 
 function nextResult(worker: Worker): Promise<StreamingEditValidationWorkerReply> {
   return new Promise((resolve, reject) => {
@@ -163,7 +164,7 @@ describe("streaming edit validation worker", () => {
       await queued.promise
       const editing = editDefinition.execute(input, dispatchedToolContext({
         executionCwd: root,
-        userDataRoot: `${root}/.test-account`, projectRoot: root,
+        userDataRoot: `${root}/.test-account`, ...projectFolders(root),
         artifactScopeId: "stale-preview",
         retrievalSessionId: "stale-preview",
       }))

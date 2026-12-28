@@ -19,7 +19,7 @@ import { noAccountRequests } from "../../../helpers/account-requests.js"
 import { createConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer"
 import { briefEntryId } from "../../../../src/orchestration/session/conversation/tree/brief-entry"
 import { attemptBrief, planEveryCapability } from "../../../helpers/attempt-brief"
-import { temporaryDirectories } from "../../../helpers/directories"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories"
 import { repoDefinitions } from "../../../helpers/project-definitions"
 import { testRuntimeConfigCapture } from "../../../helpers/request-tool-surface"
 import { workflowAgentInputs } from "../../../helpers/workflow-agent-inputs"
@@ -107,7 +107,7 @@ describe("what a step holds for the agents that it launches", () => {
     const dir = temporary("step-launch-inheritance-")
     const { store, sessionId } = await publishStep(dir)
     const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) })
-    const conversation = createConversationTreeWriterController({ conversationId: CONVERSATION, sessionId, projectRoot: dir, store: authority.reader, projectionReader: authority.projectionReader, writer: authority.writer })
+    const conversation = createConversationTreeWriterController({ conversationId: CONVERSATION, sessionId, ...projectFolders(dir), store: authority.reader, projectionReader: authority.projectionReader, writer: authority.writer })
     const addressedTo = [{ _tag: "workflow" }] as const
     const original = renderWorkflowRequestSection({
       original: "Earlier",

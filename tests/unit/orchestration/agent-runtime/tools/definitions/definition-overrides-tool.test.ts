@@ -13,6 +13,7 @@ import { createManagedPackageWrites } from "../../../../../../src/orchestration/
 import { loadSkillDefinitions } from "../../../../../../src/workflows/skills/skills.js"
 import { publishSkillRevision } from "../../../../../../src/workflows/skills/skill-schema.js"
 import { reconcilePendingAudits } from "../../../../../../src/orchestration/modules/learning/skills/learning-journal.js"
+import { projectFolders } from "../../../../../helpers/directories.js"
 
 test("refuses unsafe complete package keys before preparation", async () => {
   const root = await mkdtemp(join(tmpdir(), "definition-overrides-tool-"))
@@ -161,7 +162,7 @@ test.each([
     }),
   })
   const publicationWriter: typeof writer = auditPending ? { ...writer, record: (fact) => fact.type === "skill.written" ? Promise.resolve(null) : writer.record(fact) } : writer
-  const context = { ...makeContext(), projectRoot, sessionId: "override-session", toolUseId: "override-call", sessionEventWriter: publicationWriter }
+  const context = { ...makeContext(), ...projectFolders(projectRoot), sessionId: "override-session", toolUseId: "override-call", sessionEventWriter: publicationWriter }
   const input = { action: "adopt-default", path: prepared.target.path }
   try {
     const first = await tool.execute(input, context)
@@ -235,7 +236,7 @@ test("refuses an unmanaged skill override before it asks and before it spends an
       registry: () => publishSkillRevision(1, loadSkillDefinitions({ roots: [{ authority: "external", dir: skillRoot, reach: "project", owned: true }] }).skills),
     }),
   })
-  const context = { ...makeContext(), projectRoot, sessionId: "override-session", toolUseId: "override-call", sessionEventWriter: writer }
+  const context = { ...makeContext(), ...projectFolders(projectRoot), sessionId: "override-session", toolUseId: "override-call", sessionEventWriter: writer }
   const input = { action: "adopt-default", path: skillPath }
   try {
     const first = await tool.execute(input, context)
@@ -283,7 +284,7 @@ test.each(["global", "project"] as const)("%s override publication refuses escap
     origin: { kind: "agent", sessionId: "override-session" }, store: asAsyncEventReadSurface(store), sessionId: "override-session", userDataRoot,
     registry: () => { throw new Error("An escaped store must not reach the planner") },
   })
-  const input = { projectRoot, mutation: { kind: "remove_package" as const, name: "demo" }, writer, toolUseId: "override-call" }
+  const input = { project: projectFolders(projectRoot), mutation: { kind: "remove_package" as const, name: "demo" }, writer, toolUseId: "override-call" }
   try {
     const result = await (reach === "global" ? packages.applyGlobal(input) : packages.applyProject(input))
     expect(result.kind).toBe("refused")

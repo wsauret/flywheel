@@ -25,7 +25,7 @@ export interface RuntimeBackgroundLane extends Pick<RuntimeBackgroundClient, "tr
 }
 
 export interface RuntimeBackgroundLaneOptions {
-  readonly createClient: (projectRoot: string) => RuntimeBackgroundClient
+  readonly createClient: () => RuntimeBackgroundClient
   readonly setTimer?: (fire: () => void) => () => void
 }
 
@@ -114,7 +114,7 @@ export function createRuntimeBackgroundLane(
 
   function ensureClient(): RuntimeBackgroundClient {
     if (disposed) throw new DOMException("Runtime background lane is disposed", "AbortError")
-    client ??= options.createClient(projectRoot)
+    client ??= options.createClient()
     return client
   }
 

@@ -19,7 +19,7 @@ import { workflowCard, workflowCardCut, workflowCardSettled } from "../../../../
 import { workflowOutline } from "../../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import * as outline from "../../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { WorkflowSessionFactSchema } from "../../../../../src/workflows/vm/facts/session-facts.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../helpers/state-requests.js"
 import { workflowTree } from "../../../../../src/workflows/vm/view/view-tree.js"
 import { attemptOf, items, mapWorkflow, stage } from "../../../workflows/vm/_map-fixtures.js"
@@ -36,6 +36,7 @@ import { EPISODE_EVIDENCE_FACT_TYPES } from "../../../../../src/orchestration/se
 import { publishWorkerAttempt } from "../../workflow-host/_workflow-host-fixtures.js"
 import { memberCreated, usageFact } from "../../../../fixtures/session-summary-history.js"
 import type { SessionToolSummaryReader, ToolHistorySummary } from "../../../../../src/orchestration/module-contract/module-seams.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const tmp = temporaryDirectories()
 let store: LocalSqliteEventStore
@@ -44,8 +45,8 @@ let root: string
 
 beforeEach(() => {
   root = tmp("workflow-tool-summary-")
-  store = createSqliteEventStore(resolveEventStoreDbFile(root))
-  manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
+  manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
 })
 afterEach(() => { store.close() })
 
@@ -542,7 +543,7 @@ describe("workflow card summaries", () => {
      *  half of 2M calls spread round robin over M members. */
     const factsPerCall = async (memberCount: number) => {
       const dir = tmp("workflow-tool-summary-members-")
-      const own = createSqliteEventStore(resolveEventStoreDbFile(dir))
+      const own = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
       try {
         const base = asAsyncEventReadSurface(own)
         const bindings = Array.from({ length: memberCount }, (_, index) => ({ attemptId: `a${index}`, conversationId: `conv-${index}` }))

@@ -7,6 +7,7 @@ import type { ToolAttributionIdentity } from "../../../../agent-runtime/tools/ty
 import { MachineLost } from "../../connection/machine-connection.js"
 import { SCRATCH_LIMIT } from "../../connection/machine-scratch.js"
 import type { Machine, MachineFilesStart } from "../../connection/machine.js"
+import type { Answer } from "../../messages/messages.js"
 import type { ConflictTurns } from "../../landing/conflict-turns.js"
 import type { LandingRecordTarget } from "../../landing/landing-record.js"
 import type { AgentWork, WorkLandings } from "../../landing/work-landings.js"
@@ -57,6 +58,19 @@ export interface HeldCapture extends Pick<AgentWork, "base" | "work" | "pack"> {
   readonly atMs: number
 }
 
+/** An entry of a scratch folder that does not cross to this computer. */
+type LeftScratch = Answer<"scratch">["left"][number]
+
+/** What came to this computer before a planned end of a machine. */
+interface Brought {
+  /** The newest capture has the files as they are now. */
+  readonly captured: boolean
+  /** The scratch entries that an end of the machine loses, one line of a list for the agent each. */
+  readonly lost: readonly string[]
+  /** Why a part is only on the machine that could come, or is not stored here for the next runtime. */
+  readonly failure?: Error
+}
+
 type LandingPurpose = "handoff" | "child" | "pause" | "end"
 interface Unlanded { readonly kind: "unlanded"; readonly work: { readonly reason: string; readonly files: readonly string[]; readonly kept?: string } }
 export type Landed = { readonly kind: "landed" } | Unlanded | { readonly kind: "refused"; readonly text: string }
@@ -69,8 +83,9 @@ export interface MachineWorkCopy {
   start(start: MachineFilesStart, scratchDir: string, signal?: AbortSignal): Promise<{ readonly setupFailure?: string }>
   /** The newest capture since the last landing, or undefined for none. After a merge it still has the base from before. */
   readonly newest: HeldCapture | undefined
-  /** Captures the files as they are now, before a planned end of the machine. */
-  capture(): Promise<void>
+  /** Brings what only the machine has, before a planned end of it: the files as they are now, and the scratch files.
+   *  Never rejects. */
+  bring(): Promise<Brought>
   /** Merge newer project files in place, without replacing a running command or publishing a local edit.
    *  Supply `onBlocked` to allow repairs when a partial capture would otherwise reject the call. */
   refresh(changes: WorkLandings["refresh"], onBlocked?: (notice: string) => void): Promise<readonly string[]>
@@ -189,18 +204,21 @@ export function createMachineWork({ machine, landings, turns, directory, agent, 
     }
   }, intervalMs)
 
-  /** The project's files must still land when a scratch entry cannot come back. */
-  const takeScratch = async (signal?: AbortSignal) => {
+  const bringScratch = async (signal?: AbortSignal): Promise<readonly LeftScratch[]> => {
     try {
       const left = await machine.scratch.take(mergeAbortSignals(signal, stopped.signal))
       failures.end("scratch")
       return left
     } catch (error) {
-      if (error instanceof MachineLost || signal?.aborted) throw error
-      failures.observe("scratch", failureKind(error))
-      return undefined
+      if (!(error instanceof MachineLost) && !signal?.aborted) failures.observe("scratch", failureKind(error))
+      throw error
     }
   }
+  /** The project's files must still land when a scratch entry cannot come back. */
+  const takeScratch = async (signal?: AbortSignal): Promise<readonly LeftScratch[] | undefined> => await bringScratch(signal).catch((error: unknown) => {
+    if (error instanceof MachineLost || signal?.aborted) throw error
+    return undefined
+  })
 
   const merge = async (merging: WorkPosition, pack: Uint8Array) => {
     const { base } = state
@@ -309,7 +327,16 @@ export function createMachineWork({ machine, landings, turns, directory, agent, 
     }),
     wrote: timer.wrote,
     commandRuns: timer.commandRuns,
-    capture: async () => { await lane.run(takeNow) },
+    async bring() {
+      const [files, scratch] = await Promise.allSettled([lane.run(takeNow), bringScratch()])
+      const failed = [files, scratch].find((part) => part.status === "rejected")
+      const failure = failed ? asError(failed.reason) : newest !== undefined && !isKept ? new Error("This computer could not store them.") : undefined
+      return {
+        captured: files.status === "fulfilled",
+        lost: scratch.status === "fulfilled" ? scratch.value.map(leftScratchText) : ["- Some scratch files could not be brought back."],
+        ...(failure === undefined ? {} : { failure }),
+      }
+    },
     async stop() {
       timer.stop()
       stopped.abort(new Error("The work on the files of the cloud machine was stopped."))
@@ -338,7 +365,7 @@ export function createMachineWork({ machine, landings, turns, directory, agent, 
         ...items.map(({ kind, name, detail }) => ({ key: `${kind} ${name}`, text: `- ${kind} ${name}: ${detail}` })),
         ...scratch === undefined
           ? [{ key: "scratch", text: "- Some scratch files could not be brought back to the project's computer." }]
-          : scratch.map(({ path, bytes, reason }) => ({ key: `scratch ${path}`, text: `- scratch ${path}: ${reason === "repository" ? "it holds a Git repository" : `${Math.ceil(bytes / 1024 / 1024)} MB, and the limit for scratch files is ${SCRATCH_LIMIT} together`}` })),
+          : scratch.map((entry) => ({ key: `scratch ${entry.path}`, text: leftScratchText(entry) })),
       ].filter(({ key }) => !named.has(key))
       if (lines.length === 0) return undefined
       for (const { key } of lines) named.add(key)
@@ -350,6 +377,10 @@ export function createMachineWork({ machine, landings, turns, directory, agent, 
     },
   }
 }
+
+/** Why an entry of a scratch folder stays on the machine, as one line of a list for the agent. */
+const leftScratchText = ({ path, bytes, reason }: LeftScratch): string =>
+  `- scratch ${path}: ${reason === "repository" ? "it holds a Git repository" : `${Math.ceil(bytes / 1024 / 1024)} MB, and the limit for scratch files is ${SCRATCH_LIMIT} together`}`
 
 /** Lands work, and again while the record of it is refused: only the same work from the same base completes the record, and
  *  the agent would change more after an answer. `published` names the files of every attempt. */
@@ -378,6 +409,8 @@ export async function landHeld(landings: Pick<WorkLandings, "land">, held: HeldC
 }
 
 const unrecordedReason = (error: string): string => `They are in the directory, but the session could not record them: ${error}`
+
+const asError = (error: unknown): Error => error instanceof Error ? error : new Error(errorMessage(error))
 
 const failureKind = (error: unknown) => error instanceof MachineLost ? error.reason : error instanceof Error ? error.constructor.name : typeof error
 

@@ -12,6 +12,7 @@ import { FUNCTION_TOOL_PRESENTATION, type LLMClient, type ModelClient, type Prov
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import { asModelClient, ownHistoryTarget } from "../_model-client.js"
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 function scriptedClient(
   responses: Array<{ events: ProviderStreamEvent[] }>,
@@ -56,7 +57,7 @@ async function runLoop(input: {
     systemPrompt: () => stableSystemPrompt("test"),
     instruction: input.seed ? null : "work",
     executionCwd: tmpdir(),
-    userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+    userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
     providerSessionKey: input.providerSessionKey ?? "reply-nudge-test",
     promptCacheKey: input.providerSessionKey ?? "reply-nudge-test",
     artifactScopeId: input.providerSessionKey ?? "reply-nudge-test",

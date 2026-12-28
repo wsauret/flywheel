@@ -4,6 +4,7 @@ import type { PreparedPackage, SkillSemanticAuditEvidence } from "../../../agent
  *  The planner and the store both speak it, so neither owns a private copy. */
 
 import type { LearningScope } from "../../../../infra/definitions/learning/learning-scope.js";
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js";
 import type { MutationDiff } from "../../../../infra/substrate/file-mutations/mutation-diff.js";
 import type { SkillPackageIdentity, SkillRegistryRevision } from "../../../../workflows/skills/skill-schema.js";
 
@@ -23,9 +24,11 @@ export type SkillWriteOrigin =
   | { kind: "pruner" };
 
 export interface SkillStoreConfig {
-  /** Canonical project directory that owns the project skill store. Never the
-   *  directory a tool call executes in. */
+  /** Canonical project directory, which names the workspace of an audit. Never
+   *  the directory a tool call executes in. */
   projectRoot: string;
+  /** The data folder of the project, which owns the project skill store. */
+  stateDir: ProjectStateDir;
   /** Startup-selected account data root that owns the user skill store. */
   userDataRoot: string;
   registry: () => SkillRegistryRevision;

@@ -9,6 +9,7 @@ import { fakeAvailability } from "../../agent-runtime/llm/_provider-chain-harnes
 import { testProviderSessionLifetime } from "../../../../helpers/provider-authority.js";
 import { SHELL_CAPABILITIES } from "../../../../helpers/prompt-capabilities.js";
 import { environmentFacts } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 function build(id: string, contextLimit: number, outputLimit: number): AccessProviderBuild {
   const candidate = { kind: "singleton", providerId: "anthropic_api", spendMode: "direct_api" } as const;
@@ -23,7 +24,7 @@ function build(id: string, contextLimit: number, outputLimit: number): AccessPro
       auth: { providers: new Map([["anthropic_api", { kind: "api_key", key: Redacted.make("sk-ant-test") }]]), credentialLineages: {}, droppedCredentials: [] },
       subscriptionCredentials: new Map(),
     },
-    classifySlot: () => "metered", availability: fakeAvailability({}).availability, projectRoot: "/scratch",
+    classifySlot: () => "metered", availability: fakeAvailability({}).availability, ...projectFolders("/scratch"),
     attribution: { candidate, wireModelId: metadata.id, dataUse: "standard", resolvedModelMetadata: metadata },
     recordModelRefusal: () => {},
   };

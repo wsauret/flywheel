@@ -14,6 +14,7 @@
  * to end.
  */
 
+import type { ProjectStateDir } from "../../../../../../infra/platform/files/project-state-directory.js";
 import type { ResponseCreateParamsStreaming, ResponseInput, ResponseStreamEvent } from "openai/resources/responses/responses.js";
 import type { StoredTokens } from "../../../../../../infra/providers/auth/openai/openai-auth-types.js";
 import { isAbortError } from "../../../../../../infra/timing/abort.js";
@@ -31,7 +32,7 @@ const log = Log.create({ service: "chatgpt-adapter-ws" });
 
 interface ChatGptAdapterTransportParams {
   tokenAccessor: ChatGPTTokenAccessor;
-  projectRoot?: string;
+  stateDir?: ProjectStateDir;
   /** The conversation identity. It keys the pooled socket, its continuation,
    *  and the SSE fallback cooldown, so siblings that share a cache group never
    *  share transport state. */
@@ -107,7 +108,7 @@ export async function tryChatGptAdapterTransport(
       accountId,
       sessionId: args.cacheRetention === "none" ? undefined : args.providerSessionKey,
       signal: args.signal,
-      projectRoot: args.projectRoot,
+      stateDir: args.stateDir,
     });
   } catch (error) {
     if (isAbortError(error)) throw error;

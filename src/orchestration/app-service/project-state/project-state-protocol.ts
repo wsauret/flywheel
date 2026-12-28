@@ -16,6 +16,7 @@ import { ToolContentReferenceSchema } from "../../../infra/substrate/runtime-fac
 import { InvariantViolation } from "../../../infra/guards/invariant.js"
 import { isRecord } from "../../../infra/guards/record.js"
 import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import type { LiveContentStagers } from "../../../infra/substrate/content-lifetime/content-holds.js"
 import type { SessionMetadataChange } from "../../session/manager.js"
 import type { RemovedContent } from "../../session/persistence/storage/staged-content-sweep.js"
@@ -152,7 +153,7 @@ export interface ProjectStateWorkerInit {
 export interface ProjectStateReadWorkerInit {
   readonly flywheel: "state.read.init"
   readonly projectRoot: string
-  readonly dbFile: string
+  readonly stateDir: ProjectStateDir
   /** The fact types of the installed modules that delete a session
    *  (`installedConversationDeletionFacts`). The Worker loads no module catalog. */
   readonly moduleDeletionFacts: readonly string[]

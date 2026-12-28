@@ -41,7 +41,7 @@ async function computer(aws: FakeAws = fakeAws(), options: Partial<CloudMachines
     return service
   }
   const service = open()
-  const setUp = (projectRoot = PROJECT) => service.setUp({ ...CHOICE, projectRoot, confirmedAccount: ACCOUNT })
+  const setUp = (addressName = PROJECT) => service.setUp({ ...CHOICE, addressName, confirmedAccount: ACCOUNT })
   const identity = () => createCloudIdentityStore(root, "installed").read({ account: ACCOUNT, region: REGION })
   return { aws, root, config, open, service, setUp, identity }
 }
@@ -131,7 +131,7 @@ describe("account setup", () => {
 
   test("setup stops when the profile reaches another account than the confirmed one", async () => {
     const { aws, service } = await computer()
-    expect(await service.setUp({ ...CHOICE, projectRoot: PROJECT, automatic: true, confirmedAccount: "000000000000" })).toEqual({ kind: "account-changed", account: ACCOUNT })
+    expect(await service.setUp({ ...CHOICE, addressName: PROJECT, automatic: true, confirmedAccount: "000000000000" })).toEqual({ kind: "account-changed", account: ACCOUNT })
     expect(service.automatic()).toBeUndefined()
     expect(aws.roles.size).toBe(0)
   })
@@ -268,7 +268,7 @@ describe("the project's image", () => {
       if (/\/microvm-images\/[^/]+$/.test(new URL(String(input)).pathname)) { looking.resolve(); await held.promise }
       return aws.fetch(input, init)
     }) })
-    await service.setUp({ ...REMOVAL, projectRoot: PROJECT, automatic: true, environmentFiles: [".env"] })
+    await service.setUp({ ...REMOVAL, addressName: PROJECT, automatic: true, environmentFiles: [".env"] })
     const confirmed = { ...CONFIRMED, inherited: true as const, environment_files: [".env"] }
     const first = service.build(PROJECT, archive, confirmed)
     aws.endBuild(await buildStarted(aws), "SUCCESSFUL")
@@ -357,7 +357,7 @@ describe("the project's image", () => {
     await expect(next.followBuild(PROJECT)).rejects.toMatchObject({ failure: { kind: "identity-refused" } })
     expect(next.image(PROJECT)?.state).toBe("building")
     aws.endBuild(arn, "SUCCESSFUL")
-    await next.setUp({ ...CHOICE, projectRoot: PROJECT, confirmedAccount: ACCOUNT })
+    await next.setUp({ ...CHOICE, addressName: PROJECT, confirmedAccount: ACCOUNT })
     while (next.image(PROJECT)?.state === "building") await Bun.sleep(0)
     expect(next.image(PROJECT)?.state).toBe("ready")
   })
@@ -388,7 +388,7 @@ describe("the name of an image", () => {
     // A crash at any moment leaves the project with an image that a refresh replaces.
     expect([...named]).toEqual([first, second])
     await next.remove(REMOVAL)
-    await next.setUp({ ...CHOICE, projectRoot: PROJECT, confirmedAccount: ACCOUNT })
+    await next.setUp({ ...CHOICE, addressName: PROJECT, confirmedAccount: ACCOUNT })
     const third = await build(aws, next)
     expect(new Set([first, second, third]).size).toBe(3)
     // AWS keeps the log group of an image that is gone, and the removal took that of the first one too.

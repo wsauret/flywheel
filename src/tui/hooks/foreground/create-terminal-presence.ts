@@ -1,5 +1,5 @@
 import type { Accessor } from "solid-js"
-import { createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, mapArray, on, onCleanup, untrack } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { AttachedRuntimeClient } from "../../../protocol/runtime/app-service-types.js"
@@ -46,11 +46,20 @@ function holdsClickOrScroll(chunk: Buffer | string): boolean {
   return false
 }
 
+type PresenceClient = Pick<AttachedRuntimeClient, "dispatch" | "onLane">
+
+/** The chat in front, with the connection of its project. */
+interface FrontChat {
+  readonly client: PresenceClient
+  readonly sessionId: string
+}
+
 interface TerminalPresenceDeps {
   readonly renderer: PresenceRenderer
-  readonly client: Pick<AttachedRuntimeClient, "dispatch" | "onLane">
+  /** The connection of each project of this terminal. */
+  readonly clients: Accessor<readonly PresenceClient[]>
   /** The chat in front of this terminal, if any. */
-  readonly frontChat: Accessor<string | undefined>
+  readonly frontChat: Accessor<FrontChat | undefined>
   /** Whether this terminal runs inside a terminal multiplexer. */
   readonly multiplexed: boolean
   readonly now?: () => number
@@ -70,7 +79,8 @@ interface TerminalPresenceDeps {
  *  focus or blur report replaces the input rule.
  *
  *  A report goes out only when the chat that it names changes: a new chat in
- *  front, or the person arriving or leaving. A key press sends nothing when
+ *  front, or the person arriving or leaving. When the front moves to another
+ *  project, the connection that it leaves hears that the person is at no chat. A key press sends nothing when
  *  presence does not change. Presence lasts as long as its connection, so
  *  each new lane hears the current chat again. The report changes nothing
  *  on screen (ARCH-PROTOCOL-062). */
@@ -116,22 +126,27 @@ export function createTerminalPresence(deps: TerminalPresenceDeps): void {
   deps.renderer.stdin.on("data", onData)
 
   const present = () => focused() ?? recentInput()
-  const reported = createMemo(() => present() ? deps.frontChat() : undefined)
-  const report = (sessionId: string | undefined): void => {
-    void deps.client.dispatch(sessionId === undefined ? { type: "chat.presence" } : { type: "chat.presence", sessionId })
+  const reported = createMemo(() => present() ? deps.frontChat() : undefined, undefined, { equals: (left, right) => left?.client === right?.client && left?.sessionId === right?.sessionId })
+  const report = (client: PresenceClient, sessionId: string | undefined): void => {
+    void client.dispatch(sessionId === undefined ? { type: "chat.presence" } : { type: "chat.presence", sessionId })
       .then((result) => { if (!result.ok) log.debug("presence report refused", { error: result.error }) })
       // A report that its lane lost is sent again on the next lane.
       .catch((error: unknown) => { log.debug("presence report not delivered", { error: errorMessage(error) }) })
   }
-  createEffect(on(reported, report, { defer: true }))
+  createEffect(on(reported, (next, previous) => {
+    if (previous !== undefined && previous.client !== next?.client) report(previous.client, undefined)
+    if (next !== undefined) report(next.client, next.sessionId)
+  }, { defer: true }))
   // A new lane holds no presence of this terminal, so only a chat needs saying.
-  const stopLanes = deps.client.onLane(() => {
-    const sessionId = untrack(reported)
-    if (sessionId !== undefined) report(sessionId)
+  const lanes = mapArray(deps.clients, (client) => {
+    onCleanup(client.onLane(() => {
+      const chat = untrack(reported)
+      if (chat?.client === client) report(client, chat.sessionId)
+    }))
   })
+  createEffect(lanes)
 
   onCleanup(() => {
-    stopLanes()
     cancelExpiry?.()
     deps.renderer.off("focus", onFocus)
     deps.renderer.off("blur", onBlur)

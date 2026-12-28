@@ -40,7 +40,7 @@ function refuse(sessionId: string, reason: string, error: string): Result {
 /** Admit through the chat's current policy without preparing an agent request.
  * The session owns both launch and settlement, not the module or a turn. */
 export function createBashHost({ deps, background, state, emit }: ChatModuleHostInput): BashHost | undefined {
-  const { projectRoot, userDataRoot, sessionId, spawnOwned } = deps
+  const { projectRoot, stateDir, userDataRoot, sessionId, spawnOwned } = deps
   if (!spawnOwned || deps.headless || deps.capabilityAccess?.unattended) return undefined
   const platform = process.platform
   const shell = projectShellFor(platform)
@@ -62,9 +62,9 @@ export function createBashHost({ deps, background, state, emit }: ChatModuleHost
       return refuse(sessionId, "restriction", `The shell cannot run here: ${errorMessage(error)}.`)
     }
     const id = newPersonShellId()
-    const scratchDir = sessionScratchDir(resolveSessionDir(sessionId, projectRoot))
+    const scratchDir = sessionScratchDir(resolveSessionDir(sessionId, stateDir))
     const context: ToolContext = {
-      sessionId, conversationId: deps.conversationId, projectRoot, executionCwd: projectRoot, userDataRoot,
+      sessionId, conversationId: deps.conversationId, projectRoot, stateDir, executionCwd: projectRoot, userDataRoot,
       toolUseId: id, artifactScopeId: sessionId, retrievalSessionId: sessionId, scratchDir,
       signal, backgroundSignal: background.signal,
     }

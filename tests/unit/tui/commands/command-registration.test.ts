@@ -80,10 +80,10 @@ describe("built-in command definitions", () => {
   })
 
   it("keeps the bound shortcut separate from the sentence", () => {
-    const definitions = buildCommandDefinitions(id => id === "help" ? "ctrl+p" : "", [
+    const definitions = buildCommandDefinitions(createKeymap({ help: "ctrl+g" }).keymap.chordFor, [
       { id: "help", title: "Commands", description: "List every command", aliases: [], opens: "commands" },
     ])
-    expect(commandsToOptions(commandSpecs(definitions))[0]).toMatchObject({ description: "List every command", rightDetail: "ctrl+p" })
+    expect(commandsToOptions(commandSpecs(definitions))[0]).toMatchObject({ description: "List every command", rightDetail: "ctrl+g" })
   })
 
   it("opens Usage through the module's published command outcome", async () => {

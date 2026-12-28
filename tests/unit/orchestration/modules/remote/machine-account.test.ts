@@ -12,7 +12,7 @@ import { installedCredentialProviderIds, installedCredentialSlotClassifier } fro
 import { openMachineAccount } from "../../../../../src/orchestration/modules/remote/cli/account/machine-account.js"
 import { serveMachineAccount } from "../../../../../src/orchestration/modules/remote/cli/account/machine-account-service.js"
 import { sendProfile, type SendTerminal, type SentProfile } from "../../../../../src/orchestration/modules/remote/terminal/profile-send.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { fakeFetch } from "../../../../helpers/fake-fetch.js"
 import { installCustomProviders } from "../../../../helpers/custom-providers.js"
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js"
@@ -31,7 +31,7 @@ afterEach(() => { globalThis.fetch = realFetch })
 
 function machine(banner: readonly string[] = []) {
   const accountHome = realpathSync(temporary("fw-machine-"))
-  const directories = { accountHome, userDataRoot: join(accountHome, ".flywheel"), projectRoot: accountHome, executionCwd: accountHome }
+  const directories = { accountHome, userDataRoot: join(accountHome, ".flywheel"), ...projectFolders(accountHome), executionCwd: accountHome }
   const commands: string[] = []
   const lines: string[] = []
   const dropped = Promise.withResolvers<number>()

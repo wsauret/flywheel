@@ -11,6 +11,7 @@ import { admitStagedContentSweep, removeStagedContentStep, sweepStagedContent, t
 import { acquireProjectStateGeneration, type SharedProjectStateLease } from "../../../../../../src/orchestration/workspace-state/project-state-lease"
 import { temporaryDirectories } from "../../../../../helpers/directories"
 import { contentForms, DAMAGED_CONTENT, storeFrames } from "../../../../../helpers/stored-content"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporaryDirectory = temporaryDirectories()
 let projectRoot: string
@@ -20,7 +21,7 @@ let store: RuntimeEventStore
 
 beforeEach(() => {
   projectRoot = temporaryDirectory("staged-content-sweep-")
-  dbPath = resolveEventStoreDbFile(projectRoot)
+  dbPath = resolveEventStoreDbFile(projectStateDir(projectRoot))
   lease = openGeneration().downgrade()
   store = createRuntimeEventStore(dbPath)
 })

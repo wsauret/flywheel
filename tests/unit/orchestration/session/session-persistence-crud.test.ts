@@ -9,6 +9,7 @@ import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/pa
 import { createSessionMetadataStore } from "../../../../src/orchestration/session/metadata/catalog/session-metadata-store";
 import { SessionSchema } from "../../../../src/orchestration/session/metadata/schemas";
 import { cleanupTmpRoot, makeTmpDir, minimalSession } from "./_session-persistence-fixtures";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 
 const ownedStores: LocalSqliteEventStore[] = [];
 
@@ -18,7 +19,7 @@ afterEach(() => {
 });
 
 function makeStore(baseDir: string): ReturnType<typeof createSessionMetadataStore> {
-  const eventStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir));
+  const eventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)));
   ownedStores.push(eventStore);
   return createSessionMetadataStore({ reader: asAsyncEventReadSurface(eventStore), writer: asAsyncEventWriter(eventStore) });
 }
@@ -83,7 +84,7 @@ describe("SessionMetadataStore", () => {
       await bothEntered.promise;
     };
     const stores = [0, 1].map(() => {
-      const eventStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir));
+      const eventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)));
       ownedStores.push(eventStore);
       const writer = asAsyncEventWriter(eventStore);
       const guarded = writer;

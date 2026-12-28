@@ -24,6 +24,7 @@ import { prepareWorkspaceState } from "../../../../../src/orchestration/workspac
 import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
 import { fakeModelsClient } from "../../../../helpers/model-tier-fixtures.js"
 import { generationHolders, makeWorkflowDeps } from "./_headless-run-fixtures.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const directory = temporaryDirectories()
 const launcher = { spawnOwned: async () => { throw new Error("unused") }, adoptOwned: async () => { throw new Error("unused") }, open() { return this }, close: async () => ({ settled: true as const }) }
@@ -40,7 +41,7 @@ describe("runHeadlessTask ownership", () => {
           void (async () => {
             if (options.conversation.kind !== "durable-tree") throw new Error("expected durable conversation")
             const conversation = options.conversation
-            const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+            const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
             try {
               const key = `${conversation.conversationId}:finished-tool`
               store.putInFlight(conversation.sessionId, "finalized-tool-result", key, {
@@ -121,7 +122,7 @@ describe("runHeadlessTask ownership", () => {
     }
     const result = await runHeadlessTask("work", { modelsClient: fakeModelsClient, directories: testDirectories(projectRoot), launcher, printErrorsToStderr: false, prepareWorkflowDeps: async () => makeWorkflowDeps(createAgent) })
     expect(result.error).toBeUndefined()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     try {
       expect(store.read({ types: ["tool.background_command.recorded"] }).map(({ payload }) => payload)).toMatchObject([{ toolUseId: "toolu_script", state: "running" }, { toolUseId: "toolu_script", state: "settled", status: "completed" }])
     } finally { store.close() }
@@ -150,7 +151,7 @@ describe("runHeadlessTask ownership", () => {
 
   test("drains disposal events and closes the store after the runner settles", async () => {
     const projectRoot = testDirectories(directory("headless-owned-store-")).projectRoot
-    const dbFile = resolveEventStoreDbFile(projectRoot)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(projectRoot))
     const order: string[] = []
     const close = Database.prototype.close
     const closing = spyOn(Database.prototype, "close").mockImplementation(function (this: Database) {
@@ -194,7 +195,7 @@ describe("runHeadlessTask ownership", () => {
 
   test("a failed cleanup stage does not stop the later stages, leaves the session active, closes the store, and reports every failure", async () => {
     const projectRoot = directory("headless-dispose-failure-")
-    const dbFile = resolveEventStoreDbFile(testDirectories(projectRoot).projectRoot)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(testDirectories(projectRoot).projectRoot))
     const order: string[] = []
     const createOwner = backgroundOwner.createBackgroundExecutionOwner
     // Background close is the first cleanup stage, so every later stage runs after a failure.
@@ -417,7 +418,7 @@ describe("runHeadlessTask ownership", () => {
         prepareWorkflowDeps: async () => ({ ...makeWorkflowDeps(completedAgent), accountHome: home, userDataRoot: directories.userDataRoot }),
       })
       if (!result.completed || !result.sessionId) throw new Error(result.error ?? "task did not publish a session")
-      const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+      const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
       try {
         expect((await readSessionMetadata(asAsyncEventReadSurface(store), result.sessionId))?.authProfileId).toBe("headless-work")
       } finally {

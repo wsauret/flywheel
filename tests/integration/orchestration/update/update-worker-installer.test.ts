@@ -176,9 +176,10 @@ describe("the account's update Worker", () => {
   test("a job opens no log file: its records reach the account service's one stream", async () => {
     const { spareDir } = account(3);
     const accountHome = path.join(TMP, `log-home-${accounts}`);
-    const logDir = resolveDebugLogDirectory(accountHome);
+    const logHome = { userDataRoot: path.join(accountHome, ".flywheel") };
+    const logDir = resolveDebugLogDirectory(logHome);
     fs.mkdirSync(accountHome);
-    await DebugLog.init({ dir: accountHome });
+    await DebugLog.init(logHome);
     DebugLog.setVerbose(true);
     try {
       const { guardian } = countingGuardian();
@@ -195,7 +196,7 @@ describe("the account's update Worker", () => {
     expect(records.filter((record) => record.type === "runtime.worker.allocated").map((record) => record.payload)).toEqual([{ kind: "update" }]);
     // Written on the Worker, filed by the account thread.
     expect(records.some((record) => record.type === "log.info" && typeof record.payload === "object" && record.payload !== null && "message" in record.payload && record.payload.message === "collected installed builds")).toBe(true);
-    expect(fs.existsSync(resolveDebugLogDirectory(path.dirname(userDataRoot)))).toBe(false);
+    expect(fs.existsSync(resolveDebugLogDirectory({ userDataRoot }))).toBe(false);
   });
 
   test("a withdrawal posted to a running Worker stops its sweep between two removals", async () => {

@@ -43,7 +43,7 @@ Persistent mode decides how far the agent checks its own work, and it starts on 
 ## Sessions
 
 - `Ctrl+N` opens a new session in its own tab.
-- `/find` searches the open transcript, and `Ctrl+S` finds earlier sessions by content. In the web client, use Find > **All sessions**.
+- `/find` searches the open transcript, and `Ctrl+S` lists the sessions of all your projects and finds earlier ones by content. In the web client, use Find > **All sessions**.
 - `/btw` asks a side question without interrupting the job.
 - `/fork` branches the conversation.
 - `/compact` makes room in the context now.
@@ -83,10 +83,10 @@ Choose a project, read the list of what setup sends, and press Enter to start. A
 
 - the project with its uncommitted files, branches, and stashes
 - all of the project's sessions and the auth profiles they use
-- your settings, skills, and memory
+- your account settings, skills, and memory
 - the project's private files, each shown by path first
 
-Sign-in tokens never leave your computer. Sessions that were working wait on the machine until you resume them. If the upload stops, run setup again to continue it.
+Sign-in tokens never leave your computer. The settings of a single project stay there too, because they can hold keys. Sessions that were working wait on the machine until you resume them. If the upload stops, run setup again to continue it.
 
 ### Start fresh
 

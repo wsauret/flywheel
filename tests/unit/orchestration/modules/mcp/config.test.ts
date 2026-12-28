@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Redacted, Result, Schema } from "effect";
+import { projectSettingsFile } from "../../../../../src/infra/platform/files/paths.js";
+import { projectEntryDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
 import { loadConfig } from "../../../../../src/orchestration/config/loader.js";
 import { configSection } from "../../../../../src/orchestration/config/schema/config-section.js";
 import {
@@ -68,6 +70,33 @@ describe("MCP config", () => {
     const texts = (root: string) => Object.entries(resolveMcpConfig(config, root).metadata).map(([name, source]) => [name, source.description]);
     expect(texts("/a")).toEqual([["shared", "Project shared"], ["off", "Global off"], ["own", undefined], ["plain", undefined]]);
     expect(texts("/b")).toEqual([["shared", "Global shared"], ["off", "Global off"], ["own", "Global own"], ["plain", undefined]]);
+  });
+
+  it("ignores an enabled override of a server that is gone in a project's own file, with one warning, and refuses every other fault there", () => {
+    const userDataRoot = temporaryDirectory("flywheel-mcp-config-");
+    const file = join(userDataRoot, "flywheel.toml");
+    const settingsDir = projectEntryDir(userDataRoot, "a-1");
+    mkdirSync(settingsDir, { recursive: true, mode: 0o700 });
+    writeFileSync(file, '[mcp.servers.real]\ncommand = "bun"\n');
+    const load = (entry: string) => {
+      writeFileSync(projectSettingsFile(settingsDir), `auth_profile = "work"\n[mcp.servers.gone]\n${entry}\n`);
+      const { config, warnings } = loadConfig(file, {}, userDataRoot, { projectRoot: "/a", settingsDir });
+      return { servers: Object.keys(resolveMcpConfig(configSection(config, mcpConfigSection), "/a").servers), profile: config.auth.project_profiles["/a"], warnings };
+    };
+    const ignored = load("enabled = true");
+    expect(ignored).toMatchObject({ servers: ["real"], profile: "work" });
+    expect(ignored.warnings).toHaveLength(1);
+    expect(ignored.warnings[0]).toContain('mcp.projects."/a".servers.gone');
+    for (const [entry, message] of [
+      ["", "enabled-only boolean"],
+      ["enabled = true\nextra = 1", "enabled-only boolean"],
+      ['command = "bun"\nurl = "https://example.test"', "exactly one MCP transport"],
+    ] as const) {
+      const faulty = load(entry);
+      expect(faulty.profile).toBeUndefined();
+      expect(faulty.warnings).toHaveLength(1);
+      expect(faulty.warnings[0]).toContain(message);
+    }
   });
 
   it("ignores the text of a name that no definition has, with one warning, and keeps the file and every server", () => {

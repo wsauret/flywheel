@@ -70,7 +70,9 @@ export interface ModuleExecutionEnvironments {
 
 /** A project as the runtime that serves it gives it to the owner of its environments. */
 export interface ServedProject {
-  readonly directories: Pick<ProjectDirectories, "projectRoot" | "userDataRoot">
+  /** The name of the project that a rename of its folder keeps (`ProjectRecord.address`). */
+  readonly addressName: string
+  readonly directories: Pick<ProjectDirectories, "projectRoot" | "stateDir" | "userDataRoot">
   readonly projectionReader: AsyncEventStateReadSurface
   readonly eventWriter: AsyncEventWriter
   readonly launcher: Pick<LauncherScope, "spawnOwned">

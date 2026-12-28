@@ -3,11 +3,15 @@ import { Redacted } from "effect"
 
 import { AGENT_SESSION_ENV, serveLaneFor, sourceCheckout, type ServeLane } from "../../infra/platform/cli-subprocess.js"
 import type { StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
+import type { ProjectId } from "../../infra/projects/project-records.js"
 import { accountServeErrorLogPath, accountServeRecordPath, accountServeSocketPath } from "../../infra/platform/files/paths.js"
 import { launchPersistentSubprocess, type PersistentSubprocess } from "../../infra/supervision/persistent/persistent-subprocess.js"
 import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
 import { AccountAttachFailedError, type RuntimeStartupStatus } from "../../protocol/runtime/app-service-types.js"
-import { createAccountAttachResponseReader, encodeAccountAttach, type AccountModuleAnswerHandler, type AccountModuleRequest } from "../../protocol/runtime/account-attach.js"
+import { createAccountAttachResponseReader, encodeAccountAttach, type AccountAttachResponseReader, type AccountModuleAnswerHandler, type AccountModuleRequest, type ForgetProjectOutcome } from "../../protocol/runtime/account-attach.js"
+import type { ConnectAccountFeed } from "../../protocol/client/session/account-feed-reader.js"
+import type { AccountProjects } from "../../protocol/client/projects/account-projects-reader.js"
+import { readAccountFeed } from "./account-feed-connection.js"
 import { requestAccountModule } from "./account-module-request.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../protocol/runtime-liveness.js"
 import { createServeStatusReader, decodeServeStartRefusal, ServeStartupFailure, startRefusalOf } from "../../protocol/runtime/serve-handshake.js"
@@ -73,26 +77,38 @@ export interface AccountRuntimeAttach {
   /** The lane this process attaches in: the one its own executable serves. */
   readonly lane: ServeLane
   readonly socketPath: string
-  readonly connectionPreface: () => Uint8Array
+  /** The bytes that select a project for one runtime connection, which uses
+   *  the project or only looks at one that is open. `projectRoot` is canonical.
+   *  With `project`, the service refuses the connection when the folder there
+   *  is not that project any more. */
+  readonly connectionPreface: (projectRoot: string, project?: ProjectId, intent?: "runtime" | "look") => Uint8Array
   /** Finds, starts, or replaces the lane's service, and resolves once one
    *  this client can speak to listens, with that service's identity record:
    *  the service this client reached after any cutover or launch. The record
    *  is undefined only when it vanished in the instant after that decision. */
   ensure(report: (status: RuntimeStartupStatus) => void): Promise<RuntimeIdentity | undefined>
-  /** Opens the project and its web client, and resolves with a link to the
+  /** Opens the project that this client started in and its web client, and resolves with a link to the
    *  project list that lets one browser in once, within minutes. Rejects with
    *  the reason when the project cannot serve its page. */
   openProject(): Promise<string>
   /** States the person's word that the Flywheel on another system that had
-   *  the project open has ended, so the next attach can open the project.
-   *  `since` is the time that the refusal of the project named.
+   *  the project at `projectRoot` open has ended, so the next attach can open
+   *  the project. `since` is the time that the refusal of the project named.
    *  Rejects with the reason when the service could not act on it. */
-  confirmEnded(since: number): Promise<void>
+  confirmEnded(projectRoot: string, since: number): Promise<void>
   /** Sends `request` to the account-lifetime service of `module` on a
    *  connection that opens no project, and calls `onAnswer` with each answer
    *  until the service ends the request. Rejects with the service's failure,
    *  or when the connection closes first. Call it once `ensure` resolved. */
   requestModule(module: string, request: AccountModuleRequest, onAnswer: AccountModuleAnswerHandler): Promise<void>
+  /** Opens one connection of the account feed, as `ConnectAccountFeed` states,
+   *  once the lane's service runs. The feed reader calls it again after a break. */
+  readonly connectFeed: ConnectAccountFeed
+  /** Removes the known project `project` from the list until
+   *  this machine opens it again. A project in use stays. */
+  forgetProject(project: string): Promise<ForgetProjectOutcome>
+  /** Reaches every project of this machine, once the lane's service runs. */
+  readonly projects: AccountProjects
   /** Restarts the account service and this terminal in place
    *  (PI-INTERACTION-048). It asks the service that serves now to make way
    *  for a successor, waits as a cutover waits while that service's blockers
@@ -187,9 +203,10 @@ export function createAccountRuntimeAttach(options: AccountRuntimeAttachOptions,
   return {
     lane,
     socketPath,
-    connectionPreface: () => new TextEncoder().encode(encodeAccountAttach({
-      intent: "runtime",
-      projectRoot: options.projectRoot,
+    connectionPreface: (projectRoot, project, intent = "runtime") => new TextEncoder().encode(encodeAccountAttach({
+      intent,
+      projectRoot,
+      ...(project === undefined ? {} : { project }),
       credential: Redacted.value(credential),
     })),
     ensure: (report) => ensure(report),
@@ -201,21 +218,37 @@ export function createAccountRuntimeAttach(options: AccountRuntimeAttachOptions,
       return restartInFlight
     },
     openProject() {
-      return askAboutProject(socketPath, new TextEncoder().encode(encodeAccountAttach({
+      return requestAccountAnswer(socketPath, new TextEncoder().encode(encodeAccountAttach({
         intent: "browser",
         projectRoot: options.projectRoot,
         credential: Redacted.value(credential),
-      })), (answer) => answer.kind === "browser" ? { value: answer.link } : undefined)
+      })), (response) => response.kind === "browser" ? { answer: response.link } : undefined, "The account service closed before the project was ready")
     },
-    async confirmEnded(since) {
+    async connectFeed(onData, signal) {
+      await ensure(() => {})
+      await readAccountFeed(socketPath, new TextEncoder().encode(encodeAccountAttach({ intent: "feed", credential: Redacted.value(credential) })), onData, signal)
+    },
+    async forgetProject(project) {
+      await ensure(() => {})
+      return await requestAccountAnswer(socketPath, new TextEncoder().encode(encodeAccountAttach({ intent: "forget", project, credential: Redacted.value(credential) })),
+        (response) => response.kind === "forgot" ? { answer: response.outcome } : undefined, "The account service closed before it answered")
+    },
+    projects: {
+      async connect(onData, signal) {
+        await ensure(() => {})
+        await readAccountFeed(socketPath, new TextEncoder().encode(encodeAccountAttach({ intent: "projects", credential: Redacted.value(credential) })), onData, signal)
+      },
+      async request(request) {
+        await ensure(() => {})
+        return await requestAccountAnswer(socketPath, new TextEncoder().encode(encodeAccountAttach({ intent: "project", request, credential: Redacted.value(credential) })),
+          (response) => response.kind === "project" ? { answer: response.answer } : undefined, "The account service closed before it answered")
+      },
+    },
+    async confirmEnded(projectRoot, since) {
       // The service can have slept since it refused the project.
       await ensure(() => {})
-      await askAboutProject(socketPath, new TextEncoder().encode(encodeAccountAttach({
-        intent: "confirm-ended",
-        projectRoot: options.projectRoot,
-        since,
-        credential: Redacted.value(credential),
-      })), (answer) => answer.kind === "confirmed" ? { value: undefined } : undefined)
+      await requestAccountAnswer(socketPath, new TextEncoder().encode(encodeAccountAttach({ intent: "confirm-ended", projectRoot, since, credential: Redacted.value(credential) })),
+        (response) => response.kind === "confirmed" ? { answer: undefined } : undefined, "The account service closed before it answered")
     },
     requestModule(module, request, onAnswer) {
       return requestAccountModule(socketPath, new TextEncoder().encode(encodeAccountAttach({ intent: "module", module, request, credential: Redacted.value(credential) })), onAnswer)
@@ -228,23 +261,20 @@ export function createAccountRuntimeAttach(options: AccountRuntimeAttachOptions,
   }
 }
 
-/** Sends one request about a project on a short-lived account connection, and
- * waits for the answer that `accept` takes. Closing the connection leaves
- * registration durable while the normal idle owner decides when the runtime
- * can sleep. */
-function askAboutProject<A>(
-  socketPath: string,
-  preface: Uint8Array,
-  accept: (answer: ReturnType<ReturnType<typeof createAccountAttachResponseReader>["push"]>) => { readonly value: A } | undefined,
-): Promise<A> {
+/** Authenticates one short-lived account connection and waits for the answer
+ * that `answerOf` accepts, or fails with `unanswered` when the connection ends
+ * before it. Closing the connection of an opened project leaves registration
+ * durable while the normal idle owner decides when the runtime can sleep. */
+function requestAccountAnswer<A>(socketPath: string, preface: Uint8Array, answerOf: (response: ReturnType<AccountAttachResponseReader["push"]>) => { readonly answer: A } | undefined, unanswered: string): Promise<A> {
   const reader = createAccountAttachResponseReader()
   return new Promise((resolve, reject) => {
     let settled = false
-    const finish = (socket: { end(): void } | undefined, settle: () => void): void => {
+    const finish = (socket: { end(): void } | undefined, outcome: { readonly answer: A } | { readonly error: unknown }): void => {
       if (settled) return
       settled = true
       socket?.end()
-      settle()
+      if ("answer" in outcome) resolve(outcome.answer)
+      else reject(outcome.error)
     }
     void Bun.connect({
       unix: socketPath,
@@ -253,17 +283,17 @@ function askAboutProject<A>(
         data(socket, chunk) {
           try {
             const result = reader.push(chunk)
-            const accepted = accept(result)
-            if (accepted !== undefined) finish(socket, () => { resolve(accepted.value) })
-            else if (result.kind === "failed") finish(socket, () => { reject(new AccountAttachFailedError(result.error, result.refusal)) })
+            const answered = answerOf(result)
+            if (answered !== undefined) finish(socket, answered)
+            else if (result.kind === "failed") finish(socket, { error: new AccountAttachFailedError(result.error, result.refusal) })
           } catch (error) {
-            finish(socket, () => { reject(error) })
+            finish(socket, { error })
           }
         },
-        error(socket, error) { finish(socket, () => { reject(error) }) },
-        close() { finish(undefined, () => { reject(new Error("The account service closed before it answered for the project")) }) },
+        error(socket, error) { finish(socket, { error }) },
+        close() { finish(undefined, { error: new Error(unanswered) }) },
       },
-    }).catch((error: unknown) => { finish(undefined, () => { reject(error) }) })
+    }).catch((error: unknown) => { finish(undefined, { error }) })
   })
 }
 

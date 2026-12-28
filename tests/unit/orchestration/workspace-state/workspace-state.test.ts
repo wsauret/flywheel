@@ -16,16 +16,21 @@ import type { LocalSqliteEventStore } from "../../../../src/infra/substrate/stor
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
-import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
+import { prepareWorkspaceState, readWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
 import { CREATED_STATE_EPOCH, NEWEST_READABLE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
-import { ServeStartupFailure, startRefusalOf } from "../../../../src/protocol/runtime/serve-handshake.js"
+import { startRefusalOf } from "../../../../src/protocol/runtime/serve-handshake.js"
 import { openContainedDirectory } from "../../../../src/infra/platform/files/descriptor-directory.js"
 import { releaseLockSyncIn } from "../../../../src/infra/process/locks/lock-steps.js"
 import { LockRefusal, tryAcquireLockSyncIn } from "../../../../src/infra/process/locks/ownership-file-lock.js"
-import { testDirectories } from "../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { contentForms, storeFrames } from "../../../helpers/stored-content.js"
 import type { ProjectDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
 import { startupPhase, type StartupReached } from "../../../../src/protocol/runtime/startup-steps.js"
+import { expectMemoryWriteUpgradedOnce, flywheelDir, refusalOf, seededWorkspace, seedEarlierMemoryWrite, stateEntries } from "./_workspace-state-fixtures.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { openProject } from "../../../../src/infra/projects/project-records.js"
+import { projectDirectories as directoriesOf } from "../../../../src/infra/projects/project-place.js"
+import { Cut, cutAt, machine } from "../app-service/place/_place-fixture.js"
 
 const tmpRoot = path.join(os.tmpdir(), `flywheel-workspace-state-${process.pid}-${Date.now()}`)
 
@@ -62,7 +67,7 @@ describe("prepareWorkspaceState", () => {
   ])("refuses a store of an earlier release with $written, names the remedy, and leaves every byte as it was", async ({ prepare, epoch }) => {
     const directories = makeWorkspace()
     const baseDir = directories.projectRoot
-    const dbFile = resolveEventStoreDbFile(baseDir)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(baseDir))
     fs.mkdirSync(path.dirname(dbFile), { recursive: true })
     await seedChatSession(baseDir, dbFile)
     prepare(dbFile)
@@ -102,7 +107,7 @@ describe("prepareWorkspaceState", () => {
     let healthyId: string
     let sessionId: string
     try {
-      const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+      const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store })
       healthyId = await manager.createChat({ name: "Healthy" })
       sessionId = await manager.createChat({ name: "Invalid snapshot" })
       store.append({
@@ -127,7 +132,7 @@ describe("prepareWorkspaceState", () => {
     try {
       expect(readEpoch(result.dbFile)).toBe(CREATED_STATE_EPOCH)
       expect(fs.existsSync(path.join(flywheelDir(baseDir), "sessions", sessionId))).toBe(true)
-      const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store: reopened })
+      const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store: reopened })
       expect((await manager.listMetadata()).sessions.map(({ id }) => id).sort()).toEqual([healthyId, sessionId].sort())
     } finally {
       reopened.close()
@@ -138,7 +143,7 @@ describe("prepareWorkspaceState", () => {
   it("refuses orphaned workspace members, which prove no epoch, and leaves their layout exactly as it was", () => {
     const directories = makeWorkspace()
     const baseDir = directories.projectRoot
-    const dbFile = resolveEventStoreDbFile(baseDir)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(baseDir))
     fs.mkdirSync(path.dirname(dbFile), { recursive: true })
     fs.writeFileSync(`${dbFile}-wal`, "orphan log")
     fs.writeFileSync(`${dbFile}-shm`, "orphan shared memory")
@@ -157,7 +162,7 @@ describe("prepareWorkspaceState", () => {
   it("refuses a database it cannot open, and discards none of its bytes", () => {
     const directories = makeWorkspace()
     const baseDir = directories.projectRoot
-    const dbFile = resolveEventStoreDbFile(baseDir)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(baseDir))
     fs.mkdirSync(path.dirname(dbFile), { recursive: true })
     const corrupt = Buffer.from("not a sqlite database")
     fs.writeFileSync(dbFile, corrupt)
@@ -175,7 +180,7 @@ describe("prepareWorkspaceState", () => {
     const roots = [userDataRoot, flywheelDir(projectRoot)]
     for (const root of roots) writeUnder(path.join(root, "steps", "flywheel"), "plan-create.md", LEGACY_STEP)
 
-    const directories = { projectRoot, accountHome, userDataRoot }
+    const directories = { ...projectFolders(projectRoot), accountHome, userDataRoot }
     prepareWorkspaceState(directories).generation.release()
 
     for (const root of roots) {
@@ -187,17 +192,17 @@ describe("prepareWorkspaceState", () => {
   it("refuses the first generation that it cannot read, which a newer release wrote, and leaves every byte as it was", async () => {
     const directories = makeWorkspace()
     const baseDir = directories.projectRoot
-    const dbFile = resolveEventStoreDbFile(baseDir)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(baseDir))
     fs.mkdirSync(path.dirname(dbFile), { recursive: true })
     await seedChatSession(baseDir, dbFile)
-    stampEpoch(dbFile, 4)
+    stampEpoch(dbFile, 5)
     const before = stateSnapshot(baseDir)
 
     // Only a later release stamps a higher epoch, so the refusal names that
     // cause for the person instead of the lane reset, which cannot open it.
     const refused = refusalOf(directories)
-    expect(refused).toMatchObject({ message: "workspace state cannot be prepared: a newer release wrote workspace state epoch 4; this release reads no epoch above 3" })
-    expect(startRefusalOf(refused)).toEqual({ kind: "state-from-newer-release", stateEpoch: 4, readableEpoch: 3 })
+    expect(refused).toMatchObject({ message: "workspace state cannot be prepared: a newer release wrote workspace state epoch 5; this release reads no epoch above 4" })
+    expect(startRefusalOf(refused)).toEqual({ kind: "state-from-newer-release", stateEpoch: 5, readableEpoch: 4 })
 
     expect(stateSnapshot(baseDir)).toEqual(before)
   })
@@ -234,7 +239,7 @@ describe("prepareWorkspaceState", () => {
       return sha256
     })
     expect(created).toBe(CREATED_STATE_EPOCH)
-    stampEpoch(resolveEventStoreDbFile(directories.projectRoot), NEWEST_READABLE_STATE_EPOCH)
+    stampEpoch(resolveEventStoreDbFile(directories.stateDir), NEWEST_READABLE_STATE_EPOCH)
 
     const node = planSessionContent("a staged node")
     const [plain, raised] = open((store) => {
@@ -314,11 +319,11 @@ describe("prepareWorkspaceState", () => {
     const outside = path.join(tmpRoot, `outside-${crypto.randomUUID()}.wal`)
     fs.writeFileSync(outside, "not ours")
     fs.mkdirSync(flywheelDir(baseDir), { recursive: true })
-    fs.symlinkSync(outside, `${resolveEventStoreDbFile(baseDir)}-wal`)
+    fs.symlinkSync(outside, `${resolveEventStoreDbFile(projectStateDir(baseDir))}-wal`)
 
     expect(() => prepareWorkspaceState(directories)).toThrow(CONTAINMENT_REFUSAL)
     expect(fs.readFileSync(outside, "utf8")).toBe("not ours")
-    expect(fs.existsSync(resolveEventStoreDbFile(baseDir))).toBe(false)
+    expect(fs.existsSync(resolveEventStoreDbFile(projectStateDir(baseDir)))).toBe(false)
   })
 
   it("refuses a session tree that is a symlink and moves nothing outside the project", () => {
@@ -331,7 +336,7 @@ describe("prepareWorkspaceState", () => {
 
     expect(() => prepareWorkspaceState(directories)).toThrow(CONTAINMENT_REFUSAL)
     expect(fs.readFileSync(path.join(outside, "evidence.txt"), "utf8")).toBe("not ours")
-    expect(fs.existsSync(resolveEventStoreDbFile(baseDir))).toBe(false)
+    expect(fs.existsSync(resolveEventStoreDbFile(projectStateDir(baseDir)))).toBe(false)
   })
 
   it("adopts interrupted results and image messages in place once, leaving damaged rows untouched", () => {
@@ -363,6 +368,36 @@ describe("prepareWorkspaceState", () => {
     expect(open()).toEqual(after)
   })
 
+  it("upgrades and holds the store for a command that only reads, and makes no entry for the project", async () => {
+    const directories = makeWorkspace()
+    const dbFile = seededWorkspace(directories, seedEarlierMemoryWrite)
+    const userDataRoot = path.join(tmpRoot, "account-without-entry")
+    const locks = () => fs.readdirSync(flywheelDir(directories.projectRoot)).filter((name) => name.startsWith("project-generation.lock"))
+
+    const held = await readWorkspaceState({ ...directories, userDataRoot }, async (store) => {
+      expect([...store.read({ types: ["memory.written"] })]).toMatchObject([{ version: 4 }])
+      return locks()
+    })
+
+    expect(held).toHaveLength(1)
+    expect(locks()).toEqual([])
+    expectMemoryWriteUpgradedOnce(dbFile)
+    expect(fs.existsSync(userDataRoot)).toBe(false)
+  })
+
+  it("refuses a command that only reads while a cut move left the store without its name", async () => {
+    const project = machine(makeWorkspace().projectRoot)
+    await project.addFormerChat("one")
+    project.choose()
+    await expect(project.settle({ step: cutAt("name") })).rejects.toBeInstanceOf(Cut)
+    const account = { userDataRoot: project.userDataRoot, accountHome: path.dirname(project.userDataRoot) }
+    const read = () => readWorkspaceState(directoriesOf(account, openProject(project.userDataRoot, project.root)), async (store) => store.read({ types: ["session.created"] }).length)
+
+    await expect(read()).rejects.toThrow("did not finish moving")
+    await project.open()
+    expect(await read()).toBe(1)
+  })
+
   it("reruns upgrades only for new facts or changed passes", async () => {
     const directories = makeWorkspace()
     const dbFile = seededWorkspace(directories, seedEarlierMemoryWrite)
@@ -392,7 +427,7 @@ describe("prepareWorkspaceState", () => {
     // A new fact can need an upgrade, so every pass looks again.
     const store = createSqliteEventStore(dbFile)
     try {
-      await createSessionManager({ projectRoot: directories.projectRoot, executionCwd: directories.projectRoot, store }).createChat({ name: "Chat" })
+      await createSessionManager({ ...projectFolders(directories.projectRoot), executionCwd: directories.projectRoot, store }).createChat({ name: "Chat" })
     } finally {
       store.close()
     }
@@ -429,19 +464,6 @@ describe("prepareWorkspaceState", () => {
   })
 })
 
-/** One prepared workspace holding the facts `seed` writes, with its generation
- *  released: every case below prepares it again, and a lease left open reads as
- *  a live owner of the generation that start inspects. */
-function seededWorkspace(directories: ProjectDirectories, seed: (dbFile: string) => void): string {
-  const prepared = prepareWorkspaceState(directories)
-  try {
-    seed(prepared.dbFile)
-  } finally {
-    prepared.generation.release()
-  }
-  return prepared.dbFile
-}
-
 /** Seed one chat session into the database at `dbFile`, unstamped.
  *
  *  The facts are written into a workspace of their own and the settled file is
@@ -454,7 +476,7 @@ async function seedChatSession(baseDir: string, dbFile: string): Promise<void> {
   fs.mkdirSync(seedRoot, { recursive: true })
   const store = createSqliteEventStore(seedFile)
   try {
-    await createSessionManager({ projectRoot: seedRoot, executionCwd: seedRoot, store }).createChat({ name: "Chat" })
+    await createSessionManager({ ...projectFolders(seedRoot), executionCwd: seedRoot, store }).createChat({ name: "Chat" })
   } finally {
     // Closing folds the write-ahead log back into the file, so the copy below
     // carries every fact the seed wrote.
@@ -462,30 +484,6 @@ async function seedChatSession(baseDir: string, dbFile: string): Promise<void> {
   }
   fs.copyFileSync(seedFile, dbFile)
   fs.rmSync(seedRoot, { recursive: true, force: true })
-}
-
-/** A memory write as version 3 recorded it, without its changes. */
-function seedEarlierMemoryWrite(dbFile: string): void {
-  const store = createSqliteEventStore(dbFile)
-  try {
-    store.append({
-      aggregateId: "session:earlier",
-      type: "memory.written",
-      version: 3,
-      timestamp: 1,
-      actor: "agent",
-      sessionId: "earlier",
-      payload: {
-        target: "project",
-        action: "add",
-        origin: { kind: "agent", sessionId: "earlier" },
-        identity: { kind: "recorded", mutationId: "mutation-1" },
-        contentHash: "hash",
-      },
-    })
-  } finally {
-    store.close()
-  }
 }
 
 type StartOutcome = "admitted" | "refused"
@@ -528,18 +526,6 @@ async function raceWithSecondStart(directories: ProjectDirectories): Promise<voi
   }
 }
 
-function expectMemoryWriteUpgradedOnce(dbFile: string): void {
-  const db = new Database(dbFile, { readonly: true })
-  try {
-    const payloads = (type: string) => db.query<{ version: number; payload: string }, [string]>("select version, payload from event where type = ?").all(type)
-      .map(({ version, payload }) => ({ version, payload: JSON.parse(payload) }))
-    expect(payloads("memory.written")).toMatchObject([{ version: 4, payload: { changes: { kind: "unrecorded" } } }])
-    expect(payloads("workspace.facts.migrated").filter(({ payload }) => payload.migrationId === "memory-written-v4")).toMatchObject([{ payload: { repaired: 1 } }])
-  } finally {
-    db.close()
-  }
-}
-
 /** A fresh workspace and the directory authorities startup would publish for
  *  it. Each case owns its own project root and its own account state. */
 function makeWorkspace(): ProjectDirectories {
@@ -548,29 +534,9 @@ function makeWorkspace(): ProjectDirectories {
   return testDirectories(dir)
 }
 
-function flywheelDir(baseDir: string): string {
-  return path.join(baseDir, ".flywheel")
-}
-
-/** Everything the project holds that is not the generation gate, sorted. */
-function stateEntries(baseDir: string): string[] {
-  return fs.readdirSync(flywheelDir(baseDir)).filter((name) => !name.startsWith("project-generation.lock")).sort()
-}
-
 function writeUnder(directory: string, name: string, content: string): void {
   fs.mkdirSync(directory, { recursive: true })
   fs.writeFileSync(path.join(directory, name), content)
-}
-
-/** The failure of a start that refuses the workspace, or undefined when it opens. */
-function refusalOf(directories: ProjectDirectories): ServeStartupFailure | undefined {
-  try {
-    prepareWorkspaceState(directories).generation.release()
-    return undefined
-  } catch (error) {
-    if (error instanceof ServeStartupFailure) return error
-    throw error
-  }
 }
 
 function stateSnapshot(baseDir: string) {

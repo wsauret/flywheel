@@ -6,6 +6,8 @@ export type RootCliAction =
     readonly kind: "run"
     readonly args: readonly string[]
     readonly projectRootOption?: string
+    /** The folder that `--project-data` names, as it was given (`named-project-data.ts`). */
+    readonly projectDataOption?: string
     readonly sessionId?: string
     readonly allowPersistentProcesses?: true
     /** The terminal opens a project on a paired machine through the relay
@@ -17,6 +19,8 @@ export type RootCliAction =
   | { readonly kind: "error"; readonly message: string }
 
 const PROJECT_ROOT_FLAG = "--project-root"
+const PROJECT_DATA_FLAG = "--project-data"
+const VALUE_ROOT_FLAGS = [PROJECT_ROOT_FLAG, PROJECT_DATA_FLAG] as const
 const ALLOW_PERSISTENT_PROCESSES_FLAG = "--allow-persistent-processes"
 const REMOTE_FLAG = "--remote"
 const BOOLEAN_LAUNCH_FLAGS = new Set(["--print-logs", "--headless", "--jsonl", "--acp", "--unattended"])
@@ -37,14 +41,15 @@ export async function rootCliAction(args: readonly string[]): Promise<RootCliAct
   const run: RootCliAction = {
     kind: "run",
     args: rest,
-    ...(extracted.value === undefined ? {} : { projectRootOption: extracted.value }),
+    ...(extracted.projectRoot === undefined ? {} : { projectRootOption: extracted.projectRoot }),
+    ...(extracted.projectData === undefined ? {} : { projectDataOption: extracted.projectData }),
     ...(extracted.allowPersistentProcesses ? { allowPersistentProcesses: true as const } : {}),
     ...(extracted.remote ? { remote: true as const } : {}),
   }
 
   const first = rest[0]
   if (extracted.remote) {
-    if (extracted.value !== undefined) return { kind: "error", message: `${REMOTE_FLAG} opens a project on another machine; it is not valid with ${PROJECT_ROOT_FLAG}` }
+    if (extracted.projectRoot !== undefined) return { kind: "error", message: `${REMOTE_FLAG} opens a project on another machine; it is not valid with ${PROJECT_ROOT_FLAG}` }
     if (first !== undefined && !first.startsWith("-")) return { kind: "error", message: `${REMOTE_FLAG} opens the terminal; it is not valid with a subcommand` }
     if (rest.includes("--headless")) return { kind: "error", message: `${REMOTE_FLAG} opens the terminal; it is not valid with --headless` }
   }
@@ -113,7 +118,8 @@ function parseLaunchFlags(run: Extract<RootCliAction, { kind: "run" }>, isHeadle
 type RootLaunchOptionsExtraction =
   | {
     readonly ok: true
-    readonly value?: string
+    readonly projectRoot: string | undefined
+    readonly projectData: string | undefined
     readonly allowPersistentProcesses: boolean
     readonly remote: boolean
     readonly rest: readonly string[]
@@ -124,7 +130,7 @@ type RootLaunchOptionsExtraction =
  *  reads. It reads no subcommand table. */
 function extractRootLaunchOptions(args: readonly string[]): RootLaunchOptionsExtraction {
   const rest: string[] = []
-  let value: string | undefined
+  const values = new Map<typeof VALUE_ROOT_FLAGS[number], string>()
   let allowPersistentProcesses = false
   let remote = false
   for (let index = 0; index < args.length; index += 1) {
@@ -142,20 +148,17 @@ function extractRootLaunchOptions(args: readonly string[]): RootLaunchOptionsExt
       remote = true
       continue
     }
-    const separated = arg === PROJECT_ROOT_FLAG
-    const joined = arg.startsWith(`${PROJECT_ROOT_FLAG}=`)
-    if (!separated && !joined) {
+    const flag = VALUE_ROOT_FLAGS.find((candidate) => arg === candidate || arg.startsWith(`${candidate}=`))
+    if (flag === undefined) {
       rest.push(arg)
       continue
     }
-    if (value !== undefined) return { ok: false, message: `${PROJECT_ROOT_FLAG} may be given once` }
-    const given = separated ? args[++index] : arg.slice(PROJECT_ROOT_FLAG.length + 1)
-    if (!given || given.startsWith("--")) return { ok: false, message: `${PROJECT_ROOT_FLAG} requires a value` }
-    value = given
+    if (values.has(flag)) return { ok: false, message: `${flag} may be given once` }
+    const given = arg === flag ? args[++index] : arg.slice(flag.length + 1)
+    if (!given || given.startsWith("--")) return { ok: false, message: `${flag} requires a value` }
+    values.set(flag, given)
   }
-  return value === undefined
-    ? { ok: true, allowPersistentProcesses, remote, rest }
-    : { ok: true, value, allowPersistentProcesses, remote, rest }
+  return { ok: true, projectRoot: values.get(PROJECT_ROOT_FLAG), projectData: values.get(PROJECT_DATA_FLAG), allowPersistentProcesses, remote, rest }
 }
 
 interface LaunchValueValidation {

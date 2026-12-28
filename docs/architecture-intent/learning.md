@@ -25,7 +25,7 @@ The proposer of a change to a durable source is not automatically its approver. 
 
 ## ARCH-LEARNING-005: Learning scope is one independent property
 
-Every memory entry and learned skill has exactly one scope, project or global, and project scope binds to the project root, never to the execution directory of a session. Scope is independent of authorship, mutation ownership, and loading state, and no one of these properties implies another.
+Every memory entry and learned skill has exactly one scope, project or global, and project scope binds to the project, never to the execution directory of a session. Scope is independent of authorship, mutation ownership, and loading state, and no one of these properties implies another.
 
 ## ARCH-LEARNING-006: Learning artifacts keep distinct authorities
 

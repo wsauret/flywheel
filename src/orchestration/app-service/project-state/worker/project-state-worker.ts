@@ -252,7 +252,7 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
 }
 
 export function runProjectStateWorker(worker: WorkerSelf, init: ProjectStateWorkerInit): Promise<void> {
-  return runProjectStatePort(worker, { port: init.port, logBase: init.directories.projectRoot, role: "state" }, () => createWorkerProjectStateService(init))
+  return runProjectStatePort(worker, { port: init.port, stateDir: init.directories.stateDir, role: "state" }, () => createWorkerProjectStateService(init))
 }
 
 async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
@@ -280,7 +280,7 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
     // Recovery folds the same conversations and tool histories that the
     // executor folds, so both placements share their versioned pages. The
     // file opens on its first use, so this adds nothing to the start.
-    foldCache = openProjectionFoldCache(resolveProjectionFoldCacheDbFile(init.directories.projectRoot), runningFoldCodeIdentity())
+    foldCache = openProjectionFoldCache(resolveProjectionFoldCacheDbFile(init.directories.stateDir), runningFoldCodeIdentity())
     attachProjectionFoldCache([projectionReader], foldCache, "state")
     const ownedFoldCache = foldCache
     const writerLane = await runtime.runPromise(EventStoreWriterLaneService)

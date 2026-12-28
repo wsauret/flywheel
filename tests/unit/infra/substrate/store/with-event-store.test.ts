@@ -6,6 +6,7 @@ import type { LocalSqliteEventStore } from "../../../../../src/infra/substrate/s
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths"
 import { withEventStore } from "../../../../../src/infra/substrate/store/with-event-store"
 import { temporaryDirectories } from "../../../../helpers/directories"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const makeTmpDir = temporaryDirectories()
 
@@ -29,7 +30,7 @@ describe("withEventStore", () => {
 
     let result = ""
     try {
-      result = withEventStore(baseDir, (store) => {
+      result = withEventStore(projectStateDir(baseDir), (store) => {
         appendFact(store, "fact.recorded")
         return "ok"
       })
@@ -41,7 +42,7 @@ describe("withEventStore", () => {
     expect(result).toBe("ok")
     expect(closeCount).toBe(1)
 
-    const reopened = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const reopened = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     try {
       expect(reopened.read({ aggregateId: "session:with-store" }).map((event) => event.type)).toEqual(["fact.recorded"])
     } finally {
@@ -57,7 +58,7 @@ describe("withEventStore", () => {
 
     let caught: unknown
     try {
-      withEventStore(baseDir, (store) => {
+      withEventStore(projectStateDir(baseDir), (store) => {
         appendFact(store, "fact.before-error")
         throw original
       })
@@ -71,7 +72,7 @@ describe("withEventStore", () => {
     expect(caught).toBe(original)
     expect(closeCount).toBe(1)
 
-    const reopened = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const reopened = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     try {
       expect(reopened.read({ aggregateId: "session:with-store" }).map((event) => event.type)).toEqual(["fact.before-error"])
     } finally {

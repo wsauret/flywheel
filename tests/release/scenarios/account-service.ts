@@ -10,6 +10,7 @@ import { median, type MetricValues } from "../lib/metrics.js"
 import { readDebugLogRecords, type DebugLogRecord } from "../lib/debug-log-reader.js"
 import { settledSample } from "../lib/process-table.js"
 import type { ScenarioContext, ScenarioResult } from "./scenario-context.js"
+import { accountAt } from "../../helpers/directories.js"
 
 const READY_TIMEOUT_MS = 60_000
 
@@ -111,7 +112,7 @@ export async function runAccountServiceScenario(context: ScenarioContext): Promi
   const seeded = seedConfigDefaults({ userDataRoot })
   if (!seeded.ok) return { metrics, failures: [`account service config seed failed: ${seeded.error.message}`] }
 
-  const registry = createAccountProjectRegistry({ userDataRoot })
+  const registry = createAccountProjectRegistry(accountAt(userDataRoot))
   const projects: RegisteredProject[] = []
   try {
     for (const projectRoot of roots) {

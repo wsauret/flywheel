@@ -12,7 +12,9 @@ import {
   encodeProjectExecutorInitialization,
   projectExecutorChannelLimits,
 } from "../../../../../src/orchestration/app-service/executor/project-executor-protocol.js"
+import { projectEntryDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 import { endpointPair } from "../project-execution-channel-fixtures.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 test("executor channels carry a whole bounded state page as one message and lifecycle has no run stub", () => {
   expect(projectExecutorChannelLimits("state")).toEqual({ maxFrameBytes: 1024 * 1024, maxMessageBytes: 64 * 1024 * 1024, maxQueuedBytes: 8 * 1024 * 1024 })
@@ -59,6 +61,7 @@ function initialization(auth: ReturnType<typeof createProjectExecutorAuthenticat
   return {
     projectId: "project-a",
     projectLabel: "project-a",
+    addressName: "/project-a",
     generation: 7,
     workerUrl: "worker.ts",
     allowPersistentProcesses: false,
@@ -67,7 +70,7 @@ function initialization(auth: ReturnType<typeof createProjectExecutorAuthenticat
     directories: {
       userDataRoot: "/user",
       accountHome: "/account",
-      projectRoot: "/project",
+      ...projectFolders("/project"),
       executionCwd: "/project",
     },
     endpoints: {
@@ -103,6 +106,9 @@ describe("project executor authentication", () => {
     expect(decodedInit && String(decodedInit.credentials.control)).toBe("<redacted>")
     expect(decodedInit && Redacted.value(decodedInit.credentials.control)).toEqual(Redacted.value(runtimeInit.credentials.control))
     expect(decodedInit?.heartbeatIntervalMs).toBe(100)
+    const settingsDir = projectEntryDir("/home/person/.flywheel", "app-1")
+    const withSettings = encodeProjectExecutorInitialization({ ...runtimeInit, directories: { ...runtimeInit.directories, settingsDir } })
+    expect(decodeProjectExecutorInitialization(withSettings)?.directories.settingsDir).toBe(settingsDir)
     const { heartbeatIntervalMs: _period, ...withoutPeriod } = initDto
     expect(decodeProjectExecutorInitialization(withoutPeriod)).toBeUndefined()
     expect(decodeProjectExecutorInitialization({ ...initDto, heartbeatIntervalMs: 0 })).toBeUndefined()

@@ -16,6 +16,8 @@ import type { ResolvedAgent } from "../../../workflows/definitions/agent-resolut
 import { agentPersonaRun, personaTask } from "../attempt/agent-persona.js"
 import type { AgentOutput } from "../../../workflows/vm/host/agent-outcome.js"
 import type { AttemptReport, ComposeAttemptBrief } from "../../../workflows/vm/host/attempt-runner.js"
+import type { ProjectFolders } from "../../../infra/platform/files/directory-authorities.js"
+import { stateDirLocation } from "../../../infra/platform/files/project-state-directory.js"
 import { contextFilesLocation, recordedContextFiles, writeContextFiles } from "../../../workflows/context-bundle/context-files.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js"
@@ -80,7 +82,7 @@ import { maxLLMCallsOf, type TurnBudget } from "../../../infra/definitions/turn-
 
 const log = Log.create({ service: "workflow-agent" })
 
-export interface WorkerCallbackDeps {
+export interface WorkerCallbackDeps extends ProjectFolders {
   /** The session manager's lifecycle authority (ARCH-SESSIONS-003): an
    *  agent's session is active while the agent runs. */
   updateLifecycleState(sessionId: string, state: SessionLifecycleState): Promise<void>
@@ -96,10 +98,6 @@ export interface WorkerCallbackDeps {
   resolveRoles: RoleResolver
   emit: EmitFn
   sessionId: string
-  /** Canonical directory that owns this project's durable state: the memory
-   *  snapshot, the session directory, and project instructions all name the
-   *  project through it. */
-  projectRoot: string
   /** Startup-selected account data root every runner this worker builds reads
    *  account-global state from. */
   userDataRoot: string
@@ -194,7 +192,7 @@ export function createWorkerCallback(
 ): WorkerCallbackControls {
   const {
     createAgent, availableModels, auth,
-    sessionId: workflowId, projectRoot,
+    sessionId: workflowId, projectRoot, stateDir,
     eventStore, resolvedAgents,
   } = opts
 
@@ -202,7 +200,7 @@ export function createWorkerCallback(
   const slots = new Map<string, WorkerSlot>()
   const moduleWaiters = createModuleWaiters()
   // One captured prefix for all workers in this admitted workflow.
-  const memorySnapshot = opts.moduleSelection.contributions.flatMap((entry) => entry.domain === "memory" ? [entry.value.snapshot({ projectRoot, accountHome: opts.accountHome })] : []).filter((value): value is string => value !== null).join("\n\n") || null
+  const memorySnapshot = opts.moduleSelection.contributions.flatMap((entry) => entry.domain === "memory" ? [entry.value.snapshot({ stateDir, accountHome: opts.accountHome })] : []).filter((value): value is string => value !== null).join("\n\n") || null
 
   const worker = async (attempt: AttemptRow, composeBrief: ComposeAttemptBrief, signal?: AbortSignal, conversationId?: string, report?: AttemptReport, request?: WorkflowRequest, attemptTurnBudget?: TurnBudget): Promise<AgentOutput> => {
     if (!conversationId) throw new Error("worker invoked without a conversationId; workflow host must mint and persist it before invoking the attempt runner")
@@ -226,13 +224,14 @@ export function createWorkerCallback(
     // holds the brief under that attempt's id.
     const briefEntry = briefEntryId(member.membership.attemptId)
     // The files that the brief names sit beside it, keyed by the same attempt.
-    const contextFiles = contextFilesLocation(projectRoot, sessionScratchRelativeDir(sessionId), member.membership.attemptId)
+    const scratch = stateDirLocation(stateDir, sessionScratchRelativeDir(sessionId))
+    const contextFiles = contextFilesLocation(scratch.baseDir, scratch.relativePath, member.membership.attemptId)
     // The session of a reopened or restarted attempt went inactive when its
     // earlier run settled; a new session starts active.
     await opts.updateLifecycleState(sessionId, "active")
     const resources = await openChildExecutionResources({
       kind: "workflow-agent", workflowId, sessionId, conversationId, description: attempt.name,
-      executionCwd: opts.executionCwd, projectRoot, eventStore,
+      executionCwd: opts.executionCwd, projectRoot, stateDir, eventStore,
       projectionReader: opts.projectionReader, writer: opts.eventWriter,
     }).catch(async (error: unknown) => { await opts.updateLifecycleState(sessionId, "inactive"); throw error })
     const resolveRoles = createSessionRoleResolver({
@@ -486,13 +485,11 @@ export function createWorkerCallback(
         requestSelection: (currentRoles) => selectModel(currentRoles) ?? { roleId: "workflow-agent" },
         roleHold,
         ...(persona === undefined ? {} : { toolGrant: persona.toolGrant, ...(persona.readOnly ? { readOnly: true } : {}) }), ...(turnBudget === undefined ? {} : { maxLLMCalls: maxLLMCallsOf(turnBudget) }), turnBudgetOverride: agentInput.turnBudgetOverride,
-        executionCwd: opts.executionCwd,
-        projectRoot,
-        userDataRoot: opts.userDataRoot,
-        accountHome: opts.accountHome,
-        sessionDir: resolveSessionDir(sessionId, projectRoot),
+        executionCwd: opts.executionCwd, projectRoot, stateDir,
+        userDataRoot: opts.userDataRoot, accountHome: opts.accountHome,
+        sessionDir: resolveSessionDir(sessionId, stateDir),
         createChildConversation: (childRunId) => createConversationTreeWriterController({
-          conversationId: childRunId, sessionId, projectRoot, store: eventStore,
+          conversationId: childRunId, sessionId, projectRoot, stateDir, store: eventStore,
           projectionReader: opts.projectionReader, writer: opts.eventWriter,
         }),
         memorySnapshot,

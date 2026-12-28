@@ -2,7 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { realpathSync, writeFileSync } from "node:fs";
 import { Redacted } from "effect";
 import { join } from "node:path";
-import { temporaryDirectories } from "../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../helpers/directories.js";
 import {
   createBenchmarkRuntime,
   type BenchmarkRuntimeComposition,
@@ -93,7 +93,7 @@ describe("benchmark process runtime", () => {
       conversation: { kind: "stateless" },
       lifecycle: { kind: "one-shot" },
       executionCwd: root,
-      projectRoot: root,
+      ...projectFolders(root),
       accountHome: runtime.deps.accountHome,
       userDataRoot: runtime.deps.userDataRoot,
       toolNames: ["read", "code"],
@@ -116,7 +116,7 @@ describe("benchmark process runtime", () => {
       connection: { ...connection, subscriptionCredentials: new Map([["chatgpt", [{
         instanceId: "test", credential: { type: "oauth", access: Redacted.make("fixture"), expires: Date.now() + 3_600_000 },
       }]]]) },
-      projectRoot: root, availability: fakeAvailability({}).availability,
+      ...projectFolders(root), availability: fakeAvailability({}).availability,
       modelsClient,
       classifySlot: () => "subscription", notify: () => {}, recordModelRefusal: () => {},
     };
@@ -174,7 +174,7 @@ describe("benchmark process runtime", () => {
     };
     const root = directory("benchmark-definitions-");
     const definitions = createInstalledDefinitionRegistry({
-      projectRoot: root,
+      ...projectFolders(root),
       accountHome: root,
       userDataRoot: join(root, ".flywheel"),
     });

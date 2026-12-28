@@ -5,17 +5,19 @@ import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/s
 import type { AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js"
 import type { ChildSessionConversation } from "../../../../../src/orchestration/module-contract/module-seams.js"
 import { createConversationTreeWriterController } from "../../../../../src/orchestration/chat/tree-writer.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 /** A durable event store in `projectRoot`, whose children write real conversation trees. */
 export function createDurableHarness(projectRoot: string) {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   const sessionId = "durable-subagent-session"
   const writer = asAsyncEventWriter(store)
   const createChildConversation = (childRunId: string): ChildSessionConversation =>
     createConversationTreeWriterController({
       conversationId: childRunId,
       sessionId,
-      projectRoot,
+      ...projectFolders(projectRoot),
       store: asAsyncEventReadSurface(store),
       projectionReader: asAsyncEventReadSurface(store),
       writer,

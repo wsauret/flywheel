@@ -16,13 +16,15 @@ import { parseConversationTreeFact } from "../../../../src/orchestration/session
 import { toOpenAIResponsesRequestInput } from "../../../../src/orchestration/agent-runtime/llm/conversions/openai-responses";
 import { toAnthropicMessagesRequest } from "../../../../src/orchestration/agent-runtime/llm/conversions/anthropic-messages";
 import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../helpers/directories.js";
 
 let baseDir: string;
 let store: LocalSqliteEventStore;
 
 beforeEach(() => {
   baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-tree-handle-"));
-  store = createSqliteEventStore(resolveEventStoreDbFile(baseDir));
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)));
 });
 
 afterEach(() => {
@@ -106,7 +108,7 @@ describe("tryOpenConversationTree", () => {
     }])
     const malformedEventId = store.read({ aggregateId: `conversation:${conversationId}` }).find((event) => event.timestamp === 2)?.id
     if (!malformedEventId) throw new Error("missing malformed fixture event")
-    const db = new Database(resolveEventStoreDbFile(baseDir))
+    const db = new Database(resolveEventStoreDbFile(projectStateDir(baseDir)))
     db.query("update event set payload = ? where id = ?").run(JSON.stringify({ entries: [] }), malformedEventId)
     db.close()
 
@@ -128,7 +130,7 @@ describe("tryOpenConversationTree", () => {
     }
     const lost = store.read({ aggregateId }).find((event) => JSON.stringify(event.payload).includes('"id":"u2"'))
     if (!lost) throw new Error("missing the fixture fact")
-    const db = new Database(resolveEventStoreDbFile(baseDir))
+    const db = new Database(resolveEventStoreDbFile(projectStateDir(baseDir)))
     db.query("update event set payload = ? where id = ?").run('{"entries":', lost.id)
     db.close()
 
@@ -185,7 +187,7 @@ describe("tryOpenConversationTree re-key sentinel", () => {
   // a conversationId is expected must NOT silently open the dead `conversation:<sessionId>`
   // key and return an empty tree. There is no fallback to the old session: key.
   it("opens only by conversation id and leaves the borrowed store usable on disposal", async () => {
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
+    const mgr = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store });
     const id = await mgr.createChat({ name: "My Chat" });
     const tree = await tryOpenConversationTree({ conversationId: id, sessionId: id, store: asAsyncEventReadSurface(store) });
     expect(tree).toBeNull();
@@ -247,7 +249,7 @@ describe("model deliberation persistence", () => {
   const openaiAttribution = { accessProvider: "github_copilot", provider: "openai", api: "openai-responses", model: "gpt-5-mini" } as const;
 
   it("round-trips deliberation and attribution, and the converter replays the reasoning item", async () => {
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
+    const mgr = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store });
     const id = await mgr.createChat({ name: "Reasoning Chat" });
     const conversationId = await conversationIdOf(mgr, id);
     const tree = await openExistingTree({ conversationId, sessionId: id, store, writer: immediateWriter(store) });
@@ -285,7 +287,7 @@ describe("model deliberation persistence", () => {
 
   it("replays rebuilt Anthropic thinking with its signature", async () => {
     const anthropicAttribution = { accessProvider: "anthropic_api", provider: "anthropic", api: "anthropic-messages", model: "claude-sonnet-4" } as const;
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
+    const mgr = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store });
     const id = await mgr.createChat({ name: "Thinking Chat" });
     const conversationId = await conversationIdOf(mgr, id);
     const tree = await openExistingTree({ conversationId, sessionId: id, store, writer: immediateWriter(store) });
@@ -313,7 +315,7 @@ describe("model deliberation persistence", () => {
 
   it("keeps a response's reported reasoning tokens and request effort through a rebuild while every entries fact keeps the shape an earlier build reads", async () => {
     const anthropicAttribution = { accessProvider: "anthropic_api", provider: "anthropic", api: "anthropic-messages", model: "claude-sonnet-5-5" } as const;
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
+    const mgr = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store });
     const id = await mgr.createChat({ name: "Reasoning Count Chat" });
     const conversationId = await conversationIdOf(mgr, id);
     const tree = await openExistingTree({ conversationId, sessionId: id, store, writer: immediateWriter(store) });
@@ -353,7 +355,7 @@ describe("model deliberation persistence", () => {
   });
 
   it("records a move of the chat once, in its own fact, and reads it back after a reopen and in the catalog", async () => {
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
+    const mgr = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store });
     const id = await mgr.createChat({ name: "Moving Chat" });
     const conversationId = await conversationIdOf(mgr, id);
     const tree = await openExistingTree({ conversationId, sessionId: id, store, writer: immediateWriter(store) });
@@ -376,7 +378,7 @@ describe("model deliberation persistence", () => {
   });
 
   it("keeps deliberation and canonical tool_use on an incomplete assistant message", async () => {
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
+    const mgr = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store });
     const id = await mgr.createChat({ name: "Aborted Chat" });
     const conversationId = await conversationIdOf(mgr, id);
     const tree = await openExistingTree({ conversationId, sessionId: id, store, writer: immediateWriter(store) });
@@ -404,7 +406,7 @@ describe("model deliberation persistence", () => {
   });
 
   it("round-trips a content-substitution decision into the rebuilt context", async () => {
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
+    const mgr = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store });
     const id = await mgr.createChat({ name: "Repair Chat" });
     const conversationId = await conversationIdOf(mgr, id);
     const tree = await openExistingTree({ conversationId, sessionId: id, store, writer: immediateWriter(store) });
@@ -424,7 +426,7 @@ describe("dangling tool_use sweep at adoption", () => {
   // assistant message whose tool_use never got results. Adoption-time
   // reconciliation persists the interrupted tombstones once.
   async function sessionWithDanglingToolUse(): Promise<{ id: string; conversationId: string }> {
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
+    const mgr = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store });
     const id = await mgr.createChat({ name: "My Chat" });
     const conversationId = await conversationIdOf(mgr, id);
     const tree = await openExistingTree({ conversationId, sessionId: id, store, writer: immediateWriter(store) });
@@ -445,10 +447,10 @@ describe("dangling tool_use sweep at adoption", () => {
 
   it("leaves live tools alone and persists interrupted tombstones only once after the owner dies", async () => {
     const { id, conversationId } = await sessionWithDanglingToolUse();
-    const options = { conversationId, sessionId: id, store: asAsyncEventReadSurface(store), writer: immediateWriter(store), projectRoot: baseDir };
+    const options = { conversationId, sessionId: id, store: asAsyncEventReadSurface(store), writer: immediateWriter(store), ...projectFolders(baseDir) };
     const live = await readReconciledBranch(options);
     expect(live?.map((entry) => entry.kind === "message" ? entry.message.kind : entry.kind)).toEqual(["user", "assistant", "toolResult"]);
-    removeOwnerPid(id, baseDir);
+    removeOwnerPid(id, projectStateDir(baseDir));
     const branch = await readReconciledBranch(options);
     const last = branch?.at(-1);
     expect(last?.kind).toBe("message");
@@ -465,8 +467,8 @@ describe("dangling tool_use sweep at adoption", () => {
   it("disposes one recovery transcript handle on success and failure", async () => {
     const successful = await sessionWithDanglingToolUse();
     const failing = await sessionWithDanglingToolUse();
-    removeOwnerPid(successful.id, baseDir);
-    removeOwnerPid(failing.id, baseDir);
+    removeOwnerPid(successful.id, projectStateDir(baseDir));
+    removeOwnerPid(failing.id, projectStateDir(baseDir));
     const originalDispose = ConversationTreeStorage.prototype.dispose;
     let disposals = 0;
     ConversationTreeStorage.prototype.dispose = function (): void {
@@ -479,7 +481,7 @@ describe("dangling tool_use sweep at adoption", () => {
         sessionId: successful.id,
         store: asAsyncEventReadSurface(store),
         writer: immediateWriter(store),
-        projectRoot: baseDir,
+        stateDir: projectStateDir(baseDir),
       });
       expect(transcript?.at(-1)).toMatchObject({ kind: "message", message: { kind: "toolResult", toolUseId: "t2", interrupted: true } });
       expect(disposals).toBe(1);
@@ -496,7 +498,7 @@ describe("dangling tool_use sweep at adoption", () => {
         sessionId: failing.id,
         store: asAsyncEventReadSurface(store),
         writer: rejectingWriter,
-        projectRoot: baseDir,
+        stateDir: projectStateDir(baseDir),
       })).rejects.toThrow("write failed");
       expect(disposals).toBe(1);
     } finally {
@@ -505,7 +507,7 @@ describe("dangling tool_use sweep at adoption", () => {
   });
 
   it("appends nothing when every trailing tool_use is answered", async () => {
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
+    const mgr = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store });
     const id = await mgr.createChat({ name: "Complete Chat" });
     const conversationId = await conversationIdOf(mgr, id);
     const tree = await openExistingTree({ conversationId, sessionId: id, store, writer: immediateWriter(store) });
@@ -515,8 +517,8 @@ describe("dangling tool_use sweep at adoption", () => {
       { kind: "toolResult", toolUseId: "t1", content: [{ type: "text", text: "ok" }] },
     ]);
     await tree.dispose();
-    removeOwnerPid(id, baseDir);
-    const branch = await readReconciledBranch({ conversationId, sessionId: id, store: asAsyncEventReadSurface(store), writer: immediateWriter(store), projectRoot: baseDir });
+    removeOwnerPid(id, projectStateDir(baseDir));
+    const branch = await readReconciledBranch({ conversationId, sessionId: id, store: asAsyncEventReadSurface(store), writer: immediateWriter(store), stateDir: projectStateDir(baseDir) });
     expect(branch?.length).toBe(3);
   });
 });
@@ -524,7 +526,7 @@ describe("dangling tool_use sweep at adoption", () => {
 describe("readReconciledBranch ownership gate", () => {
 
   it("repairs abandoned siblings without settling a protected question", async () => {
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
+    const mgr = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store });
     const id = await mgr.createChat({ name: "Mixed tools" });
     const conversationId = await conversationIdOf(mgr, id);
     const tree = await openExistingTree({ conversationId, sessionId: id, store, writer: immediateWriter(store) });
@@ -537,14 +539,14 @@ describe("readReconciledBranch ownership gate", () => {
       ],
     });
     await tree.dispose();
-    removeOwnerPid(id, baseDir);
+    removeOwnerPid(id, projectStateDir(baseDir));
 
     const branch = await readReconciledBranch({
       conversationId,
       sessionId: id,
       store: asAsyncEventReadSurface(store),
       writer: immediateWriter(store),
-      projectRoot: baseDir,
+      stateDir: projectStateDir(baseDir),
       protectedToolUseIds: new Set(["ask-1"]),
     });
     const results = branch?.flatMap((entry) => entry.kind === "message" && entry.message.kind === "toolResult" ? [entry.message] : []) ?? [];
@@ -554,21 +556,21 @@ describe("readReconciledBranch ownership gate", () => {
   });
 
   it("passes protected tool ids through reconciled transcript reads", async () => {
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
+    const mgr = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store });
     const id = await mgr.createChat({ name: "Protected transcript" });
     const conversationId = await conversationIdOf(mgr, id);
     const tree = await openExistingTree({ conversationId, sessionId: id, store, writer: immediateWriter(store) });
     await tree.appendMessage({ kind: "user", content: "start workflow" });
     await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "workflow-1", name: "workflow", input: {} }] });
     tree.dispose();
-    removeOwnerPid(id, baseDir);
+    removeOwnerPid(id, projectStateDir(baseDir));
 
     const transcript = await readReconciledTranscript({
       conversationId,
       sessionId: id,
       store: asAsyncEventReadSurface(store),
       writer: immediateWriter(store),
-      projectRoot: baseDir,
+      stateDir: projectStateDir(baseDir),
       protectedToolUseIds: new Set(["workflow-1"]),
     });
 

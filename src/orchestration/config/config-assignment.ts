@@ -1,3 +1,5 @@
+import { isRecord } from "../../infra/guards/record.js";
+
 /** The file as lines, with a final empty element so an appended assignment
  * keeps the file newline-terminated. Nothing else is normalized: `\r` stays on
  * each line and trailing blank lines stay, so every byte this writer does not
@@ -331,6 +333,13 @@ export function quoteTomlKey(value: string): string {
 /** The body of a basic TOML string that holds `value`. */
 export function escapeTomlString(value: string): string {
   return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+}
+
+/** One line of TOML for a value that TOML can state. A member that is undefined is left out. */
+export function tomlValueLiteral(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(tomlValueLiteral).join(", ")}]`;
+  if (!isRecord(value)) return JSON.stringify(value);
+  return `{ ${Object.entries(value).filter(([, item]) => item !== undefined).map(([key, item]) => `${JSON.stringify(key)} = ${tomlValueLiteral(item)}`).join(", ")} }`;
 }
 
 /** Rename one table wherever the document names it: in a table header, in a

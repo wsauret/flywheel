@@ -24,6 +24,7 @@ import { asModelClient } from "./_model-client.js"
 import { assembledRuntime } from "./_runtime-assembly-harness.js"
 import { fakeAvailability } from "./llm/_provider-chain-harness.js"
 import { wireResponse } from "./llm/_wire-fixtures.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 /** One JSON object of the wire: a stream frame or a request body. */
 interface WireJson { readonly [key: string]: unknown }
@@ -90,7 +91,7 @@ async function claudeEnginePresentation(): Promise<ToolPresentation> {
       auth: { providers: new Map(), credentialLineages: {}, droppedCredentials: [] },
       subscriptionCredentials: new Map([[candidate.providerId, [{ instanceId: candidate.instanceId, identity: "person@example.com", lineageId: candidate.instanceId, credential: { type: "external", configDir: "/scratch/claude-config" } }]]]),
     },
-    classifySlot: () => "subscription", availability: fakeAvailability({}).availability, projectRoot: PROJECT_ROOT,
+    classifySlot: () => "subscription", availability: fakeAvailability({}).availability, ...projectFolders(PROJECT_ROOT),
     attribution: { candidate, wireModelId: metadata.id, dataUse: "standard", resolvedModelMetadata: metadata },
     recordModelRefusal: () => {},
     providerSessionLifetime: { providerSessionKey: "conversation", scope: lifetime },

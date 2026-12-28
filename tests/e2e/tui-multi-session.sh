@@ -70,7 +70,7 @@ send_text "write a 500 word essay about space exploration"
 sleep 2
 send_keys C-s
 wait_and_capture 1 "T-17a-modal-during-active.log"
-assert_contains "T-17a-modal-during-active.log" "Sessions" "T-17a-modal" || true
+assert_contains "T-17a-modal-during-active.log" "esc close" "T-17a-modal" || true
 send_keys Escape
 wait_and_capture "$WAIT_RESPONSE" "T-17b-after-modal.log"
 assert_contains "T-17b-after-modal.log" "space" "T-17b-continued" || true

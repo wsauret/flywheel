@@ -20,6 +20,7 @@ import type { ProviderRequestAuditFact } from "../../../../src/orchestration/ses
 import { hashSystemPrompt, hashToolSurface } from "../../../../src/orchestration/session/diagnostics/provider-request-audit-hash"
 import { createProviderRequestAuditWriter } from "../../../../src/orchestration/agent-runtime/llm/provider-request-audit"
 import { auditTool, providerRequestFacts } from "./_provider-request-audit-fixtures"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const roots = new Set<string>()
 
@@ -69,7 +70,7 @@ const requestBase = {
 
 describe("provider request audit recorder", () => {
   test("publishes all request evidence in one durable batch before observers run", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTmpDir()))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(makeTmpDir())))
     const commits: string[][] = []
     const lane = createEventStoreWriterLane({
       commitItems(items) {
@@ -96,7 +97,7 @@ describe("provider request audit recorder", () => {
   })
 
   test("an invalid final request fact leaves no partial evidence or dedup state", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTmpDir()))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(makeTmpDir())))
     const writer = createSessionFactWriter({ sessionId: "invalid-audit", writer: asAsyncEventWriter(store) })
     const dedup: ConversationDedup = {}
     const observed: ProviderRequestAuditFact[] = []
@@ -114,7 +115,7 @@ describe("provider request audit recorder", () => {
   })
 
   test("a failed commit publishes no observation or dedup advance and retry retains complete evidence", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(makeTmpDir()))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(makeTmpDir())))
     let failing = true
     const lane = createEventStoreWriterLane({ commitItems(items) {
       if (failing) throw new Error("disk unavailable")
@@ -143,10 +144,10 @@ describe("provider request audit recorder", () => {
 
   test("persists replayable request audit facts while raw stream telemetry stays diagnostic", async () => {
     const baseDir = makeTmpDir()
-    await DebugLog.init({ dir: baseDir })
+    await DebugLog.init({ stateDir: projectStateDir(baseDir) })
     DebugLog.setVerbose(false)
     const sessionId = "session-stream"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
     const audit = { sessionId, writer }
 
@@ -193,7 +194,7 @@ describe("provider request audit recorder", () => {
 
   test("records a provider stream's completion at the default level only when it failed, stalled, or ran slow", async () => {
     const baseDir = makeTmpDir()
-    await DebugLog.init({ dir: baseDir })
+    await DebugLog.init({ stateDir: projectStateDir(baseDir) })
     DebugLog.setVerbose(false)
     const audit = { sessionId: "session-completions" }
     const completion = { turn: 1, eventCount: 4, lastEventKind: "done" }
@@ -252,7 +253,7 @@ describe("provider request audit recorder", () => {
   test("recorded provider options omit arbitrary and identifying values while retaining behavior controls", async () => {
     const baseDir = makeTmpDir()
     const sessionId = "session-privacy"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
     const audit = createProviderRequestAuditWriter({
       sessionId,

@@ -7,6 +7,7 @@ import { createSessionManager } from "../../../../src/orchestration/session/mana
 import { createRuntimeSupervisor } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
 import { createSessionViewLoader } from "../../../../src/orchestration/app-service/projections/session-view.js"
 import { mockRunner, supervisorBaseDeps, createSupervisorTestContext, disposeSupervisorTestContext, supervisorConversationFixture, type SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 let ctx: SupervisorTestContext
 const { commitUserTurn } = supervisorConversationFixture(() => ctx)
@@ -24,7 +25,7 @@ describe("RuntimeSupervisor re-activation execution directory", () => {
     // Work never moves into the project root (ARCH-DIRECTORIES-007): no
     // runner is created and no directory is repaired.
     const executionCwd = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-reactivation-gone-cwd-")))
-    const manager = createSessionManager({ projectRoot: ctx.baseDir, executionCwd, store: ctx.store })
+    const manager = createSessionManager({ ...projectFolders(ctx.baseDir), executionCwd, store: ctx.store })
     const sessionId = "reactivate-missing-cwd"
     await manager.createChat({ name: "Gone", initialState: "inactive", id: sessionId })
     await commitUserTurn(sessionId)
@@ -48,7 +49,7 @@ describe("RuntimeSupervisor re-activation execution directory", () => {
   test("a person's command attaches the runner of a chat whose recorded directory is gone, and agent work waits until the directory exists again", async () => {
     const executionCwd = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-command-gone-cwd-")))
     try {
-      const manager = createSessionManager({ projectRoot: ctx.baseDir, executionCwd, store: ctx.store })
+      const manager = createSessionManager({ ...projectFolders(ctx.baseDir), executionCwd, store: ctx.store })
       const sessionId = "command-missing-cwd"
       await manager.createChat({ name: "Gone", initialState: "inactive", id: sessionId })
       await commitUserTurn(sessionId)

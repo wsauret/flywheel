@@ -16,8 +16,8 @@ const status = {
 const config = {
   revision: 1,
   values: {
-    header: [], headerTabs: 1, disabledPromptSections: [], moduleSelection: [], allowPersistentProcesses: false, foregroundBashHoldSeconds: 0, showThinking: true, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0,
-    writeSyntaxTheme: "nord", requireWorkflowConfirmation: true, diffColors: "theme", compatibleRendering: "auto",
+    header: [], headerTabs: 1, disabledPromptSections: [], moduleSelection: [], allowPersistentProcesses: false, foregroundBashHoldSeconds: 0, showThinking: true, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, projectData: "project-folder",
+    writeSyntaxTheme: "nord", requireWorkflowConfirmation: true, diffColors: "theme", compatibleRendering: "auto", sessionListPreview: 5, sessionListSide: "right", reduceMotion: false,
     webSearchProvider: "chatgpt", fontTipDismissed: false, tabsHintDismissed: false, proactiveCompactionThreshold: 80,
     showBuild: false, moduleSections: {}, autoInstall: false, notificationsDesktop: false,
     profiles: {}, keybindings: {}, budget: { max_invocations: 1, max_tokens: 1, max_wall_clock_minutes: 1 },

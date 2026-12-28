@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { createAccountRuntimeAttach } from "../../../../src/cli/account-service/runtime-attach.js"
 import type { RuntimeStartupStatus } from "../../../../src/protocol/runtime/app-service-types.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../src/protocol/runtime-liveness.js"
-import { temporaryDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories.js"
 
 const temporaryDirectory = temporaryDirectories()
 
@@ -16,7 +16,7 @@ test("shares startup phases with callers joining an early launch without replayi
   let serving = false
   let launches = 0
   const attach = createAccountRuntimeAttach({
-    projectRoot: root,
+    ...projectFolders(root),
     executionCwd: root,
     accountHome: root,
     userDataRoot: join(root, ".flywheel"),

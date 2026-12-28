@@ -18,6 +18,8 @@ import {
   toolResultMessage,
   type SavePointTestContext,
 } from "./_save-point-fixtures";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../helpers/directories.js";
 
 let ctx: SavePointTestContext;
 let tree: ConversationTree;
@@ -63,7 +65,7 @@ describe("finalized tool result checkpoint recovery", () => {
         toolState: { type: "tool_state_reference", owner: "search", content: reference },
       });
       if (id.startsWith("damaged-")) {
-        const db = new Database(resolveEventStoreDbFile(ctx.baseDir));
+        const db = new Database(resolveEventStoreDbFile(projectStateDir(ctx.baseDir)));
         try {
           const damage = withImage ? "content = '{}'" : "session_content_node = 0";
           expect(db.query(`UPDATE tool_content SET ${damage} WHERE session_id = ? AND sha256 = ?`).run(ctx.sessionId, reference.root).changes).toBe(1);
@@ -76,7 +78,7 @@ describe("finalized tool result checkpoint recovery", () => {
     const resumed = await attachingProcess();
     try {
       const recover = () => recoverFinalizedToolResultCheckpoints({
-        conversationId: ctx.conversationId, sessionId: ctx.sessionId, projectRoot: ctx.baseDir,
+        conversationId: ctx.conversationId, sessionId: ctx.sessionId, ...projectFolders(ctx.baseDir),
         store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store), tree: resumed,
       });
       const messages = await recover();
@@ -111,7 +113,7 @@ describe("finalized tool result checkpoint recovery", () => {
     const resumed = await attachingProcess();
     try {
       await recoverFinalizedToolResultCheckpoints({
-        conversationId: ctx.conversationId, sessionId: ctx.sessionId,
+        conversationId: ctx.conversationId, sessionId: ctx.sessionId, ...projectFolders(ctx.baseDir),
         store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store), tree: resumed,
       });
       expect((await resumed.getBranch()).filter(entry => entry.kind === "message" && entry.message.kind === "toolResult")).toHaveLength(1);
@@ -136,7 +138,7 @@ describe("finalized tool result checkpoint recovery", () => {
     const resumed = await attachingProcess();
     try {
       await recoverFinalizedToolResultCheckpoints({
-        conversationId: ctx.conversationId, sessionId: ctx.sessionId,
+        conversationId: ctx.conversationId, sessionId: ctx.sessionId, ...projectFolders(ctx.baseDir),
         store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store), tree: resumed,
       });
       const results = (await resumed.getBranch()).flatMap(entry => entry.kind === "message" && entry.message.kind === "toolResult" ? [entry.message] : []);
@@ -207,7 +209,7 @@ describe("finalized tool result checkpoint recovery", () => {
       });
       const resumed = await attachingProcess();
       await recoverFinalizedToolResultCheckpoints({
-        conversationId: ctx.conversationId, sessionId: ctx.sessionId,
+        conversationId: ctx.conversationId, sessionId: ctx.sessionId, ...projectFolders(ctx.baseDir),
         store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store), tree: resumed,
       });
       expect(ctx.store.readInFlight(ctx.sessionId, "finalized-tool-result")).toEqual([]);
@@ -251,7 +253,7 @@ describe("finalized tool result checkpoint recovery", () => {
     const resumed = await attachingProcess();
     try {
       await recoverFinalizedToolResultCheckpoints({
-        conversationId: ctx.conversationId, sessionId: ctx.sessionId, projectRoot: ctx.baseDir,
+        conversationId: ctx.conversationId, sessionId: ctx.sessionId, ...projectFolders(ctx.baseDir),
         store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store), tree: resumed,
       });
       const results = (await resumed.getBranch()).flatMap((entry) => entry.kind === "message" && entry.message.kind === "toolResult" ? [entry.message] : []);
@@ -312,6 +314,7 @@ describe("finalized tool result checkpoint recovery", () => {
     };
     await recoverFinalizedToolResultCheckpoints({
       conversationId: ctx.conversationId,
+      ...projectFolders(ctx.baseDir),
       sessionId: ctx.sessionId,
       store: reader,
       writer: asAsyncEventWriter(ctx.store),

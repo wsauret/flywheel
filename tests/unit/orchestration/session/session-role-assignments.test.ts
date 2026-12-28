@@ -9,6 +9,7 @@ import { SessionSchema, type RoleAssignments, type Session } from "../../../../s
 import { RoleSettingEntrySchema } from "../../../../src/infra/providers/role-settings.js"
 import { cleanupTmpRoot, makeTmpDir, minimalSession } from "./_session-manager-fixtures.js"
 import { makeMetadataStore } from "./_session-metadata-test-helpers.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const ownedStores: LocalSqliteEventStore[] = []
 const T1 = "2026-03-20T10:00:00.000Z"
@@ -25,7 +26,7 @@ afterEach(() => {
 })
 
 function openStore(root = makeTmpDir()): LocalSqliteEventStore {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
   ownedStores.push(store)
   return store
 }

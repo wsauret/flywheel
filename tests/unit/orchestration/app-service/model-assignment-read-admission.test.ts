@@ -22,7 +22,7 @@ import { AuthProfileManager } from "../../../../src/orchestration/auth/auth-prof
 import { composeFirstPartyModules, installedCredentialProviderIds } from "../../../../src/orchestration/module-contract/module-composition.js"
 import { decodeModuleState } from "../../../../src/orchestration/config/module-descriptor.js"
 import { roleSlot } from "../../../../src/orchestration/config/models/role-selection.js"
-import { temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { modelInfo } from "../../../helpers/model-tier-fixtures.js"
 import { repoDefinitions, repoModules } from "../../../helpers/project-definitions.js"
 import { testAuthContext } from "../../../helpers/auth-context.js"
@@ -213,7 +213,7 @@ test("reads saved model, assignment, and effort options for defaults and session
   const service = createAdmittedModelAssignmentService({
     capacityWaits: { recheck: () => {} },
     userDataRoot: directories.userDataRoot,
-    projectRoot: dir,
+    ...projectFolders(dir),
     manager,
     sessionStore: { get: () => undefined },
     eventReader: asAsyncEventReadSurface(inMemoryEventReader([])),
@@ -356,7 +356,7 @@ test("a save says when its saved model cannot serve and that its agents wait, na
   const service = createAdmittedModelAssignmentService({
     capacityWaits: { recheck: (serves) => { if (serves === undefined) rechecks += 1 } },
     userDataRoot: directories.userDataRoot,
-    projectRoot: dir,
+    ...projectFolders(dir),
     manager,
     sessionStore: { get: () => undefined },
     eventReader: asAsyncEventReadSurface(inMemoryEventReader([])),
@@ -447,7 +447,7 @@ test("each model row names the provider that would serve now, read afresh from t
   const service = createAdmittedModelAssignmentService({
     capacityWaits: { recheck: () => {} },
     userDataRoot: directories.userDataRoot,
-    projectRoot: dir,
+    ...projectFolders(dir),
     manager: managerDouble(),
     sessionStore: { get: () => undefined },
     eventReader: asAsyncEventReadSurface(inMemoryEventReader([])),

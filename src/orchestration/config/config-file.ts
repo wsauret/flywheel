@@ -97,7 +97,8 @@ export interface ConfigOwnership {
   write(text: string): Error | undefined;
 }
 
-function configFilePath(location: ConfigFileLocation): string {
+/** The path of the file that `location` names. */
+export function configFilePath(location: ConfigFileLocation): string {
   if (location.configPath !== undefined) return location.configPath;
   if (location.userDataRoot === undefined) throw new Error("a config operation names either a config path or an account data root");
   return globalConfigFile(location.userDataRoot);
@@ -248,6 +249,9 @@ function configOwnership(held: HeldConfigFile): ConfigOwnership {
 }
 
 export interface ConfigWatchOptions {
+  /** A second file whose replacement is reported too. The periodic check alone examines it, so its directory needs no
+   *  watch of its own. */
+  readonly companion?: ConfigFileLocation;
   readonly debounceMs?: number;
   readonly revalidateMs?: number;
   /** How the directory that holds the config file is watched. `onChanged`
@@ -274,18 +278,19 @@ export interface ConfigWatchOptions {
  *  is never reported at all. */
 export function watchConfigFile(location: ConfigFileLocation, onChange: () => void, options: ConfigWatchOptions = {}) {
   const configPath = path.resolve(configFilePath(location));
+  const files = [configPath, ...(options.companion === undefined ? [] : [path.resolve(configFilePath(options.companion))])];
   const debounceMs = options.debounceMs ?? WATCH_DEBOUNCE_MS;
   const lease = leaseDirectoryWatch(path.dirname(configPath));
   // Taken before the watch arms, so a replacement the watch misses while it
   // arms still differs at the first revalidation.
-  let observed = publishedIdentitySync(configPath);
+  let observed = files.map(publishedIdentitySync).join("|");
   let pending: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
 
   // One at a time, so each compares with what the one before it saw.
   const revalidate = coalescedRuns(async () => {
     if (disposed) return;
-    const identity = await publishedIdentity(configPath);
+    const identity = (await Promise.all(files.map(publishedIdentity))).join("|");
     if (disposed || identity === observed) return;
     observed = identity;
     lease.changed();

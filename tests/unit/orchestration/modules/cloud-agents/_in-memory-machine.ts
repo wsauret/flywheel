@@ -18,6 +18,7 @@ import { createToolHost, type ToolHost, type ToolHostDependencies } from "../../
 import { parseFileChangeFact, type FileChangeFact } from "../../../../../src/orchestration/session/file-mutations/file-mutation-facts.js"
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js"
 import { createForegroundBashHoldController } from "../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js"
 import { testKernelToolDeps } from "../../../../helpers/request-tool-surface.js"
 import { bashExecution, makeMockOwnedProcess, ownedSpawnProbe, streamOf, type OwnedExit } from "../../agent-runtime/tools/bash/_bash-fixtures.js"
@@ -140,7 +141,7 @@ export function homeRuntime(input: {
   const { root, stored = durableSession(), name = "runtime-1" } = input
   const losses: string[] = []
   const machine = input.opened ?? openMachine({
-    machine: "machine-1", runtime: name, met: false, projectRoot: root, workTree: root, skillPackages: [], timings, offerAgainMs: 5,
+    machine: "machine-1", runtime: name, met: false, ...projectFolders(root), workTree: root, skillPackages: [], timings, offerAgainMs: 5,
     address: async () => ({ url: "ws://machine.test", headers: Redacted.make({ authorization: "machine-credential" }) }),
     lives: async () => true, lost: ({ reason }) => { losses.push(reason) }, openSocket: input.openSocket, ...input.machine,
   })
@@ -189,7 +190,7 @@ export function homeRuntime(input: {
   /** One call as the dispatcher makes it: its preparation, its policy, and its execution. */
   const call = async (definition: RuntimeTool, args: RuntimeToolInput, context: Partial<ToolContext & DispatchedToolContext> = {}, registration = definition.name): Promise<ToolResult> => {
     const tool = session.tool(registration, definition, kernel)
-    const whole = dispatchedToolContext({ executionCwd: root, projectRoot: root, userDataRoot: "/scratch/account", artifactScopeId: SESSION, retrievalSessionId: SESSION, scratchDir, readLedger, sessionId: SESSION, capabilityAccess: { available: () => true, admit: async ({ operation, required }) => ({ ok: true, grant: { ...defaultModuleState(), operation, required } }) }, ...context })
+    const whole = dispatchedToolContext({ executionCwd: root, ...projectFolders(root), userDataRoot: "/scratch/account", artifactScopeId: SESSION, retrievalSessionId: SESSION, scratchDir, readLedger, sessionId: SESSION, capabilityAccess: { available: () => true, admit: async ({ operation, required }) => ({ ok: true, grant: { ...defaultModuleState(), operation, required } }) }, ...context })
     const { toolUseId, parentToolUseId, modelRequestId = "request-1" } = whole
     inputs.set(toolUseId, {
       toolUseId, providerCallId: toolUseId, providerToolName: definition.name, toolName: definition.name, modelRequestId, input: args, inputBytes: 0, inputSha256: NO_TEXT.sha256, inputPreview: "",

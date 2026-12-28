@@ -1,7 +1,9 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Schema } from "effect"
+import { Log } from "../../../../../src/infra/diagnostics/log.js"
+import { ensureProjectsDir } from "../../../../../src/infra/projects/project-records.js"
 import { CONFIG_DEFAULTS, type FlywheelConfig } from "../../../../../src/orchestration/config/schema/schema.js"
 import { projectSettings } from "../../../../../src/orchestration/config/schema/setting-definitions.js"
 import { CONFIG_VALUE_ABSENT, createRuntimeConfigOwner, type ConfigMutationResult, type RuntimeConfigOwner, type RuntimeConfigSnapshot } from "../../../../../src/orchestration/config/runtime-config-owner.js"
@@ -9,19 +11,15 @@ import { ConfigWriteError } from "../../../../../src/orchestration/config/writer
 import { createRuntimeConfigProjection } from "../../../../../src/orchestration/app-service/projections/runtime-config-projection.js"
 import { runtimeQueryResultSchema } from "../../../../../src/protocol/rpc/runtime-protocol-schemas.js"
 import { RuntimeConfigMutationSchema, RuntimeConfigSnapshotResultSchema } from "../../../../../src/protocol/settings/runtime-config-protocol-schemas.js"
-import type { RuntimeConfigMutation } from "../../../../../src/protocol/settings/runtime-config-protocol-types.js"
 import { changePromptSections, type PromptSectionChange } from "../../../../../src/protocol/settings/prompt-sections.js"
 import { decodeRuntimeUiPatch } from "../../../../helpers/runtime-ui-patch.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { runtimeConfigView } from "../../../../helpers/runtime-config-view.js"
 
 const PROJECT = "/scratch/project"
+const ACCOUNT = "/scratch/account"
 const projectRuntimeConfig = (source: RuntimeConfigSnapshot) => runtimeConfigView(source, PROJECT)
 const temporaryDirectory = temporaryDirectories()
-type ProjectWrite = Extract<RuntimeConfigMutation, { readonly target: { readonly kind: "project" } }>
-/** A header write as a client sends it, through the schema that the runtime decodes it with. */
-const headerWrite = (setting: Extract<ProjectWrite["setting"], { readonly id: "header" | "headerTabs" }>) =>
-  Schema.decodeUnknownSync(RuntimeConfigMutationSchema)({ type: "config.mutate", target: { kind: "project" }, setting })
 
 const snapshot = (overrides: Partial<RuntimeConfigSnapshot> = {}): RuntimeConfigSnapshot => ({
   revision: 4,
@@ -94,6 +92,15 @@ describe("runtime config projection", () => {
     expect(malformed.diagnostics).toEqual([{ kind: "setting", settingId: "allowPersistentProcesses", reason: "normalized-value" }])
   })
 
+  test("names the project's settings file for a fault there, after a fault of the account's file is repaired", () => {
+    const project = { projectStatus: { kind: "malformed", fallback: "last-valid", message: "raw" }, diagnostics: [{ kind: "project-setting", settingId: "autoDeleteSessionDays", projectRoot: PROJECT, reason: "invalid-value" }] } as const satisfies Partial<RuntimeConfigSnapshot>
+    const faulty = projectRuntimeConfig(snapshot(project))
+    expect(faulty.status).toEqual({ kind: "malformed", fallback: "last-valid", message: "This project's settings.toml, in its folder under ~/.flywheel/projects, is malformed. The project's last valid settings remain active." })
+    expect(faulty.diagnostics).toEqual([{ kind: "setting", settingId: "autoDeleteSessionDays", reason: "invalid-value" }])
+    expect(Schema.decodeUnknownSync(RuntimeConfigSnapshotResultSchema)({ snapshotPosition: 1, config: faulty }).config.status).toEqual(faulty.status)
+    expect(projectRuntimeConfig(snapshot({ ...project, status: { kind: "malformed", fallback: "defaults", message: "raw" } })).status).toMatchObject({ message: "The configuration is malformed. Default values are active." })
+  })
+
   test("wire schema rejects recursive sentinels and excess fields", () => {
     const config = projectRuntimeConfig(snapshot())
     const patch = { cursor: { scope: "workspace", domain: "config" }, position: 2, prevPosition: 1, payload: { kind: "config.changed", config } }
@@ -164,7 +171,7 @@ describe("runtime config projection", () => {
       dispose: async () => {},
     })
     const patches: unknown[] = []
-    const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: (patch) => { patches.push(patch) } })
+    const projection = createRuntimeConfigProjection({ owner, userDataRoot: ACCOUNT, projectRoot: PROJECT, publish: (patch) => { patches.push(patch) } })
     let acknowledged = false
     const pending = projection.mutate({ type: "config.mutate", setting: { id: "webSearchProvider", expected: { kind: "absent" }, desired: "exa" } }).then((result) => { acknowledged = true; return result })
     await Promise.resolve()
@@ -201,7 +208,7 @@ describe("runtime config projection", () => {
       dispose: async () => {},
     })
     const patches: unknown[] = []
-    const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: (patch) => { patches.push(patch) } })
+    const projection = createRuntimeConfigProjection({ owner, userDataRoot: ACCOUNT, projectRoot: PROJECT, publish: (patch) => { patches.push(patch) } })
     const setting = { id: "provider", providerId: "github_copilot", key: "monthly_credit_cap" } as const
     const stale = await projection.mutate({ type: "config.mutate", target: { kind: "profile", profileId: "work" }, setting: { ...setting, expected: { kind: "value", value: 1_000 }, desired: 0 } })
     expect(stale.kind).toBe("stale")
@@ -232,7 +239,7 @@ describe("runtime config projection", () => {
       },
       dispose: async () => {},
     })
-    const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {} })
+    const projection = createRuntimeConfigProjection({ owner, userDataRoot: ACCOUNT, projectRoot: PROJECT, publish: () => {} })
     const result = await projection.mutate({ type: "config.mutate", target: { kind: "profile", profileId: "work" }, setting: { id: "allowTrainingRoutes", expected: { kind: "absent" }, desired: true } })
     expect(result).toEqual({ kind: "committed", revision: 5 })
     expect(calls).toEqual([["allowTrainingRoutes", "work", false, true]])
@@ -257,7 +264,7 @@ describe("runtime config projection", () => {
       dispose: async () => {},
     })
     const patches: unknown[] = []
-    const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: (patch) => { patches.push(patch) } })
+    const projection = createRuntimeConfigProjection({ owner, userDataRoot: ACCOUNT, projectRoot: PROJECT, publish: (patch) => { patches.push(patch) } })
     expect(projection.view().values).toMatchObject({ autoDeleteSessionDays: 0 })
     const days = await projection.mutate({ type: "config.mutate", target: { kind: "project" }, setting: { id: "autoDeleteSessionDays", expected: { kind: "absent" }, desired: 14 } })
     expect(days).toEqual({ kind: "committed", revision: 5 })
@@ -273,8 +280,8 @@ describe("runtime config projection", () => {
     writeFileSync(configPath, table(1))
     const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
     const noop = () => {}
-    const attached = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: noop })
-    const other = createRuntimeConfigProjection({ owner, projectRoot: "/scratch/other", publish: noop })
+    const attached = createRuntimeConfigProjection({ owner, userDataRoot: ACCOUNT, projectRoot: PROJECT, publish: noop })
+    const other = createRuntimeConfigProjection({ owner, userDataRoot: ACCOUNT, projectRoot: "/scratch/other", publish: noop })
     try {
       writeFileSync(configPath, table(-1))
       const view = await attached.refresh()
@@ -288,95 +295,11 @@ describe("runtime config projection", () => {
     }
   })
 
-  test("each project has its own header: the default until it is set, and an edit in one project leaves the other's bytes and view", async () => {
-    const configPath = join(temporaryDirectory("config-header-"), "flywheel.toml")
-    const other = '[projects."/scratch/other"] # work\nheader = ["ci", "pull-request"] # both\n'
-    writeFileSync(configPath, other)
-    const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
-    const attached = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {} })
-    const neighbour = createRuntimeConfigProjection({ owner, projectRoot: "/scratch/other", publish: () => {} })
-    const headerOf = ({ view }: typeof attached) => { const { header, headerTabs } = view().values; return { header, headerTabs } }
-    try {
-      const defaults = ["project", "context", "money-spent", "subscription-value", "time", "token-speed"]
-      expect(headerOf(attached)).toEqual({ header: defaults, headerTabs: 1 })
-      expect(headerOf(neighbour)).toEqual({ header: ["ci", "pull-request"], headerTabs: 1 })
-
-      expect((await attached.mutate(headerWrite({ id: "headerTabs", expected: { kind: "value", value: 1 }, desired: 3 }))).kind).toBe("committed")
-      expect(readFileSync(configPath, "utf8")).toBe(`projects.${JSON.stringify(PROJECT)}.header_tabs = 3\n${other}`)
-      expect(headerOf(attached)).toEqual({ header: defaults, headerTabs: 3 })
-      expect((await attached.mutate(headerWrite({ id: "header", expected: { kind: "value", value: defaults }, desired: [] }))).kind).toBe("committed")
-      expect(readFileSync(configPath, "utf8")).toEndWith(`\n${other}`)
-      expect(headerOf(attached)).toEqual({ header: [], headerTabs: 3 })
-      await neighbour.refresh()
-      expect(headerOf(neighbour)).toEqual({ header: ["ci", "pull-request"], headerTabs: 1 })
-
-      const stale = await attached.mutate(headerWrite({ id: "header", expected: { kind: "value", value: defaults }, desired: ["time"] }))
-      expect(stale.kind).toBe("stale")
-      expect(headerOf(attached)).toEqual({ header: [], headerTabs: 3 })
-    } finally {
-      await attached.dispose()
-      await neighbour.dispose()
-      await owner.dispose()
-    }
-  })
-
-  test("an unknown reading stays in its project's list through edits, warns once in that project only, and Reset to defaults leaves the header", async () => {
-    const configPath = join(temporaryDirectory("config-header-unknown-"), "flywheel.toml")
-    const table = (header: string) => `[projects.${JSON.stringify(PROJECT)}]\nheader = ${header} # mine\n`
-    writeFileSync(configPath, "")
-    const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
-    const notifications: unknown[] = []
-    const elsewhere: unknown[] = []
-    const attached = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {}, notify: (operation) => { notifications.push(operation) } })
-    const neighbour = createRuntimeConfigProjection({ owner, projectRoot: "/scratch/other", publish: () => {}, notify: (operation) => { elsewhere.push(operation) } })
-    try {
-      writeFileSync(configPath, table('["time", "from-a-newer-build", "branch"]'))
-      const view = await attached.refresh()
-      expect(view.values.header).toEqual(["time", "from-a-newer-build", "branch"])
-      expect(view.diagnostics).toEqual([{ kind: "setting", settingId: "header", reason: "unknown-entry" }])
-      expect(owner.snapshot().warnings).toEqual([expect.stringContaining(`"projects.${JSON.stringify(PROJECT)}.header": from-a-newer-build.`)])
-      expect(Schema.decodeUnknownSync(RuntimeConfigSnapshotResultSchema, { onExcessProperty: "error" })({ snapshotPosition: 1, config: view }).config).toEqual(view)
-      const desired = ["time", "from-a-newer-build"]
-      expect((await attached.mutate(headerWrite({ id: "header", expected: { kind: "value", value: view.values.header }, desired }))).kind).toBe("committed")
-      expect(readFileSync(configPath, "utf8")).toBe(table('["time", "from-a-newer-build"]'))
-      expect(notifications).toMatchObject([{ type: "raise" }])
-      expect((await neighbour.refresh()).diagnostics).toEqual([])
-      expect(elsewhere).toEqual([])
-
-      expect((await attached.mutate({ type: "config.reset", profileId: "work" })).kind).toBe("committed")
-      expect(attached.view().values.header).toEqual(desired)
-    } finally {
-      await attached.dispose()
-      await neighbour.dispose()
-      await owner.dispose()
-    }
-  })
-
-  test("a header write that does not name the project is refused, and an account-wide header is an unknown key", async () => {
-    const setting = { id: "header", expected: { kind: "absent" }, desired: ["time"] }
-    const tabs = { id: "headerTabs", expected: { kind: "absent" }, desired: 0 }
-    const accepts = Schema.is(RuntimeConfigMutationSchema)
-    for (const target of [{}, { target: { kind: "workspace" } }, { target: { kind: "profile", profileId: "work" } }]) {
-      expect([setting, tabs].map((candidate) => accepts({ type: "config.mutate", ...target, setting: candidate }))).toEqual([false, false])
-    }
-    expect([setting, tabs, { ...tabs, desired: -1 }].map((candidate) => accepts({ type: "config.mutate", target: { kind: "project" }, setting: candidate }))).toEqual([true, true, false])
-
-    const configPath = join(temporaryDirectory("config-header-account-"), "flywheel.toml")
-    writeFileSync(configPath, 'header = ["time"]\n')
-    const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
-    try {
-      expect(owner.snapshot().warnings).toEqual([expect.stringContaining('Unrecognized config key "header"')])
-      expect(owner.snapshot().diagnostics).toEqual([{ kind: "document", reason: "unmapped-setting" }])
-    } finally {
-      await owner.dispose()
-    }
-  })
-
   test("the list of instruction sections that are off is empty until a person sets it, and keeps an unknown id through edits and a reset", async () => {
     const configPath = join(temporaryDirectory("config-sections-"), "flywheel.toml")
     writeFileSync(configPath, "")
     const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
-    const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {} })
+    const projection = createRuntimeConfigProjection({ owner, userDataRoot: ACCOUNT, projectRoot: PROJECT, publish: () => {} })
     const write = (change: PromptSectionChange) => {
       const { disabledPromptSections } = projection.view().values
       return projection.mutate(Schema.decodeUnknownSync(RuntimeConfigMutationSchema)({ type: "config.mutate", setting: {
@@ -402,33 +325,11 @@ describe("runtime config projection", () => {
       await owner.dispose()
     }
   })
-  test.each(["header_tabs = -1", 'header = ["time", 3]'])("%s warns on its project's Header row, which edits both settings", async (line) => {
-    const configPath = join(temporaryDirectory("config-header-invalid-"), "flywheel.toml")
-    writeFileSync(configPath, "")
-    const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
-    const notifications: unknown[] = []
-    const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {}, notify: (operation) => { notifications.push(operation) } })
-    const other = createRuntimeConfigProjection({ owner, projectRoot: "/scratch/other", publish: () => {} })
-    try {
-      writeFileSync(configPath, `[projects.${JSON.stringify(PROJECT)}]\n${line}\n`)
-      expect((await projection.refresh()).diagnostics).toEqual([{ kind: "setting", settingId: "header", reason: "invalid-value" }])
-      expect(other.view().diagnostics).toEqual([])
-      expect(notifications).toMatchObject([{ type: "raise" }])
-      writeFileSync(configPath, "")
-      expect((await projection.refresh()).diagnostics).toEqual([])
-      expect(notifications).toMatchObject([{ type: "raise" }, { type: "resolve" }])
-    } finally {
-      await projection.dispose()
-      await other.dispose()
-      await owner.dispose()
-    }
-  })
-
   test("module edits require the declared scope and project a module-only profile with effective defaults", async () => {
     const configPath = join(temporaryDirectory("config-module-profile-"), "flywheel.toml")
     writeFileSync(configPath, "[notifications]\ndesktop = false\n")
     const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
-    const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {} })
+    const projection = createRuntimeConfigProjection({ owner, userDataRoot: ACCOUNT, projectRoot: PROJECT, publish: () => {} })
     const setting = { id: "module", section: "subscription_usage", key: "alert_thresholds", expected: { kind: "absent" }, desired: [] } as const
     const target = { kind: "profile", profileId: "work" } as const
     try {
@@ -463,6 +364,7 @@ write_syntax_theme = "vesper"
 diff_colors = "standard"
 compatible_rendering = "on"
 proactive_compaction_threshold = 400000
+project_data = "flywheel-folder"
 disabled_modules = ["remote"]
 allow_persistent_processes = true
 require_workflow_confirmation = false
@@ -494,8 +396,8 @@ monthly_credit_cap = 200
 `)
     const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
     const patches: unknown[] = []
-    const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: (patch) => { patches.push(patch) } })
-    const attached = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {} })
+    const projection = createRuntimeConfigProjection({ owner, userDataRoot: ACCOUNT, projectRoot: PROJECT, publish: (patch) => { patches.push(patch) } })
+    const attached = createRuntimeConfigProjection({ owner, userDataRoot: ACCOUNT, projectRoot: PROJECT, publish: () => {} })
     const before = owner.snapshot()
     try {
       const result = await projection.mutate({ type: "config.reset", profileId: "work" })
@@ -506,7 +408,7 @@ monthly_credit_cap = 200
       expect(text).toContain("# retained")
       expect(Bun.TOML.parse(text)).toMatchObject({
         theme: "flywheel", show_thinking: false, write_syntax_theme: "nord", diff_colors: "theme",
-        compatible_rendering: "auto", proactive_compaction_threshold: 500_000,
+        compatible_rendering: "auto", proactive_compaction_threshold: 500_000, project_data: "flywheel-folder",
         notifications: { desktop: true }, web_search: { provider: "chatgpt" },
         subscription_usage: { profiles: { work: { alert_thresholds: [70, 90, 100] }, personal: { alert_thresholds: [] } } },
         disabled_modules: ["remote"], remote: { keep_awake: false },
@@ -531,6 +433,57 @@ monthly_credit_cap = 200
     }
   })
 
+  /** An account whose first project was one of this release, or one that an earlier release used. */
+  function accountRoot(age: "new" | "earlier"): string {
+    const userDataRoot = temporaryDirectory("project-data-")
+    if (age === "earlier") writeFileSync(join(userDataRoot, "availability-authority-v1.sqlite"), "")
+    ensureProjectsDir(userDataRoot)
+    return userDataRoot
+  }
+
+  test.each([
+    { age: "earlier", stated: undefined, holds: "project-folder" },
+    { age: "new", stated: undefined, holds: "flywheel-folder" },
+    { age: "earlier", stated: "flywheel-folder", holds: "flywheel-folder" },
+    { age: "new", stated: "project-folder", holds: "project-folder" },
+  ] as const)("shows $holds as the place of project data for an account of age $age that states $stated", async ({ age, stated, holds }) => {
+    const userDataRoot = accountRoot(age)
+    const configPath = join(userDataRoot, "flywheel.toml")
+    if (stated !== undefined) writeFileSync(configPath, `project_data = "${stated}"\n`)
+    await using cleanup = new AsyncDisposableStack()
+    const owner = cleanup.adopt(await createRuntimeConfigOwner({ configPath, watch: false, env: {} }), (opened) => opened.dispose())
+    expect(createRuntimeConfigProjection({ owner, userDataRoot, projectRoot: PROJECT, publish: () => {} }).view().values.projectData).toBe(holds)
+  })
+
+  test("a choice of the place of project data states the value that shows, also while the file states none, and leaves one record", async () => {
+    const userDataRoot = accountRoot("earlier")
+    const configPath = join(userDataRoot, "flywheel.toml")
+    writeFileSync(configPath, "show_thinking = true\n")
+    const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
+    const projection = createRuntimeConfigProjection({ owner, userDataRoot, projectRoot: PROJECT, projectId: "project-0a1b2c3d", publish: () => {} })
+    using info = spyOn(Log.create({ service: "runtime-config-protocol" }), "info").mockImplementation(() => {})
+    const choose = (expected: string, desired: string) => projection.mutate(Schema.decodeUnknownSync(RuntimeConfigMutationSchema)({ type: "config.mutate", setting: { id: "projectData", expected: { kind: "value", value: expected }, desired } }))
+    try {
+      expect((await choose("flywheel-folder", "project-folder")).kind).toBe("stale")
+      expect(info).not.toHaveBeenCalled()
+
+      expect((await choose("project-folder", "flywheel-folder")).kind).toBe("committed")
+      expect(Bun.TOML.parse(readFileSync(configPath, "utf8"))).toEqual({ show_thinking: true, project_data: "flywheel-folder" })
+      expect(projection.view().values.projectData).toBe("flywheel-folder")
+
+      // Another client still shows the value from before that choice.
+      expect((await choose("project-folder", "flywheel-folder")).kind).toBe("stale")
+      expect((await choose("flywheel-folder", "project-folder")).kind).toBe("committed")
+      expect(info.mock.calls.map(([, fields]) => fields)).toEqual([
+        { projectId: "project-0a1b2c3d", chosen: "flywheel-folder", before: "project-folder" },
+        { projectId: "project-0a1b2c3d", chosen: "project-folder", before: "flywheel-folder" },
+      ])
+    } finally {
+      await projection.dispose()
+      await owner.dispose()
+    }
+  })
+
   test("failed mutations expose only closed public messages", async () => {
     const failureKinds = ["stale", "disposed", "lock-failed", "parse-or-decode-failed", "write-not-applied", "write-outcome-unknown"] as const
     let currentFailure: (typeof failureKinds)[number] = failureKinds[0]
@@ -543,7 +496,7 @@ monthly_credit_cap = 200
       mutate: async (): Promise<ConfigMutationResult> => ({ ok: false, kind: currentFailure, error: new ConfigWriteError(sentinel) }),
       dispose: async () => {},
     })
-    const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {} })
+    const projection = createRuntimeConfigProjection({ owner, userDataRoot: ACCOUNT, projectRoot: PROJECT, publish: () => {} })
     for (const kind of failureKinds) {
       currentFailure = kind
       const serialized = JSON.stringify(await projection.mutate({ type: "config.mutate", setting: { id: "showThinking", expected: { kind: "value", value: false }, desired: true } }))
@@ -565,7 +518,7 @@ monthly_credit_cap = 200
       await release.promise
       throw new Error("private application failure")
     })
-    const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {} })
+    const projection = createRuntimeConfigProjection({ owner, userDataRoot: ACCOUNT, projectRoot: PROJECT, publish: () => {} })
     let acknowledged = false
     const pending = projection.mutate({ type: "config.reset", profileId: "work" }).then((result) => { acknowledged = true; return result })
     try {
@@ -600,7 +553,7 @@ monthly_credit_cap = 200
     const patches: unknown[] = []
     const notifications: unknown[] = []
     const projection = createRuntimeConfigProjection({
-      owner, projectRoot: PROJECT,
+      owner, userDataRoot: ACCOUNT, projectRoot: PROJECT,
       publish: (patch) => { patches.push(patch) },
       notify: (operation) => { notifications.push(operation) },
     })

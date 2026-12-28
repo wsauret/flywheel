@@ -4,6 +4,7 @@ import { buildMemoryHostFixture } from "../test-support/budget-render-test-loade
 import { fakeRuntimeConnection } from "../test-support/runtime-connection-fixture.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import { commandCatalogs, publishedCommands } from "../../../tests/helpers/command-catalog.js"
+import { UNKNOWN_COMMAND_NOTICE } from "../../../src/protocol/client/commands/slash-route.js"
 
 const fixture: typeof import("./app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
 type Mounted = ReturnType<typeof fixture.mountAppReadiness>
@@ -11,13 +12,16 @@ const find = (mounted: Mounted, name: string) => mounted.elements().find(node =>
 const settle = async () => { for (let turn = 0; turn < 12; turn++) await Promise.resolve() }
 
 for (const { name, catalog, moduleIds } of commandCatalogs()) {
-  for (const phone of [false, true]) test(`${name} Commands lists all published tokens and descriptions on ${phone ? "phone" : "desktop"}`, () => {
+  for (const phone of [false, true]) test(`${name} Commands lists the published tokens and descriptions of every surface it has on ${phone ? "phone" : "desktop"}`, () => {
+    // Only the terminal has the Projects view.
+    const offered = catalog.builtInCommands.filter(command => command.id !== "projects")
+    assert.equal(offered.length, catalog.builtInCommands.length - 1)
     const mounted = fixture.mountAppReadiness({ phone, chat: true, catalog, moduleIds })
     try {
       mounted.command({ type: "openSheet", sheet: "commands" })
       const rows = mounted.elements().filter(node => node.properties.class === "sheet-row-label")
-      assert.deepEqual(rows.map(mounted.textOf).sort(), catalog.builtInCommands.map(command => `/${command.id}`).sort())
-      for (const command of catalog.builtInCommands) {
+      assert.deepEqual(rows.map(mounted.textOf).sort(), offered.map(command => `/${command.id}`).sort())
+      for (const command of offered) {
         const row = rows.find(node => mounted.textOf(node) === `/${command.id}`)?.closest(".sheet-row")
         assert.ok(row)
         assert.equal(mounted.textOf(row), `/${command.id}${command.description}`)
@@ -25,6 +29,37 @@ for (const { name, catalog, moduleIds } of commandCatalogs()) {
     } finally { mounted.dispose() }
   })
 }
+
+function typeCommand(mounted: Mounted, value: string) {
+  const editor = mounted.elements().find(node => node.tag === "textarea")
+  const input = editor?.properties.onInput
+  const send = find(mounted, "composer-send")?.properties.onClick
+  assert.ok(editor && typeof input === "function" && typeof send === "function")
+  input({ currentTarget: { value, selectionStart: value.length, style: {}, scrollHeight: 20 } })
+  return { editor, send }
+}
+
+function clickButton(mounted: Mounted, label: string) {
+  click(mounted.elements().find(node => node.tag === "button" && mounted.textOf(node) === label))
+}
+
+function click(node: ReturnType<typeof find>) {
+  const action = node?.properties.onClick
+  assert.ok(typeof action === "function")
+  action()
+}
+
+for (const phone of [true, false]) test(`the ${phone ? "phone" : "desktop"} composer answers the terminal's Projects command as an unknown one`, () => {
+  const mounted = fixture.mountAppReadiness({ phone, chat: true, ...commandCatalogs()[0] })
+  try {
+    const { editor, send } = typeCommand(mounted, "/projects")
+    const listed = mounted.elements().filter(node => String(node.properties.class).split(" ").includes("panel-row"))
+    assert.deepEqual(listed.filter(node => mounted.textOf(node).includes("/projects")), [])
+    send()
+    assert.equal(editor.properties.value, "/projects")
+    assert.ok(mounted.text().includes(UNKNOWN_COMMAND_NOTICE))
+  } finally { mounted.dispose() }
+})
 
 for (const phone of [true, false]) test(`${phone ? "Touch" : "Host"} Commands keeps unsent work separate from command picks`, async () => {
   const connection = fakeRuntimeConnection({ queries: { restartReadiness: () => ({ kind: "ready", serviceStart: "first" }) } })
@@ -35,11 +70,6 @@ for (const phone of [true, false]) test(`${phone ? "Touch" : "Host"} Commands ke
     const attach = mounted.elements().find(node => node.properties.type === "file")?.properties.onChange
     assert.ok(editor && typeof input === "function" && typeof attach === "function")
     const type = (value: string) => input({ currentTarget: { value, selectionStart: value.length, style: {}, scrollHeight: 20 } })
-    const click = (node: ReturnType<typeof find>) => {
-      const action = node?.properties.onClick
-      assert.ok(typeof action === "function")
-      action()
-    }
     const open = () => phone ? click(find(mounted, "composer-slash")) : mounted.command({ type: "openCommands" })
     const pick = (token: string) => {
       const search = find(mounted, "sheet-search")?.properties.onInput
@@ -77,7 +107,7 @@ for (const phone of [true, false]) test(`${phone ? "Touch" : "Host"} Commands ke
     pick("/restart")
     await settle()
     assert.ok(mounted.elements().some(node => node.properties.role === "alertdialog"))
-    click(mounted.elements().find(node => node.tag === "button" && mounted.textOf(node) === "Cancel"))
+    clickButton(mounted, "Cancel")
     const chip = find(mounted, "attachment-name")
     assert.ok(chip)
     assert.equal(mounted.textOf(chip), "draft.txt")
@@ -107,19 +137,13 @@ test("a phone without a provider keeps one restart notice through a fast success
   const mounted = fixture.mountAppReadiness({ phone: true, noProvider: true, chat: true, connection, catalog })
   try {
     closeSetup(mounted)
-    const input = mounted.elements().find(node => node.tag === "textarea")?.properties.onInput
-    const send = find(mounted, "composer-send")?.properties.onClick
-    assert.ok(typeof input === "function" && typeof send === "function")
-    input({ currentTarget: { value: "/restart", selectionStart: 8, style: {}, scrollHeight: 20 } })
-    send()
+    typeCommand(mounted, "/restart").send()
     await settle()
     assert.equal(mounted.elements().filter(node => node.properties.role === "alertdialog").length, 1)
     assert.deepEqual(mounted.sent(), [])
     assert.deepEqual(mounted.uses, ["restart"])
     assert.equal(writes.length, 0)
-    const confirm = mounted.elements().find(node => node.tag === "button" && mounted.textOf(node) === "Restart")?.properties.onClick
-    assert.ok(typeof confirm === "function")
-    confirm()
+    clickButton(mounted, "Restart")
     await settle()
     assert.deepEqual(writes, ["service.restart"])
     assert.match(mounted.text(), /Restarting\./)
@@ -148,19 +172,11 @@ for (const [command, reason] of [
   })
   const mounted = fixture.mountAppReadiness({ phone: true, chat: true, connection, ...commandCatalogs()[0] })
   try {
-    const composer = mounted.elements().find(node => node.tag === "textarea")
-    const input = composer?.properties.onInput
-    const send = find(mounted, "composer-send")?.properties.onClick
-    assert.ok(composer && typeof input === "function" && typeof send === "function")
-    input({ currentTarget: { value: command, selectionStart: command.length, style: {}, scrollHeight: 20 } })
+    const { editor, send } = typeCommand(mounted, command)
     send()
-    if (command === "/font install") {
-      const confirm = mounted.elements().find(node => node.tag === "button" && mounted.textOf(node) === "Install")?.properties.onClick
-      assert.ok(typeof confirm === "function")
-      confirm()
-    }
+    if (command === "/font install") clickButton(mounted, "Install")
     await settle()
-    assert.equal(composer.properties.value, command)
+    assert.equal(editor.properties.value, command)
     assert.ok(mounted.text().includes(reason))
     assert.equal(mounted.elements().filter(node => node.tag === "textarea").length, 1)
     assert.deepEqual(mounted.sent(), [])
@@ -222,39 +238,33 @@ for (const scenario of ["Theme", "Font", "pending install", "confirmed install",
     assert.ok(content && composer)
     composer.focus()
     mounted.command({ type: "openSheet", sheet: "settings" })
-    const clickButton = (name: string) => {
+    const focusAndClickButton = (name: string) => {
       const button = mounted.elements().find(node => node.tag === "button" && mounted.textOf(node).startsWith(name))
       assert.ok(button && typeof button.properties.onClick === "function", name)
       button.focus()
       button.properties.onClick()
     }
-    clickButton("Appearance & notifications")
-    clickButton(scenario === "Theme" ? "Theme" : "Font")
+    focusAndClickButton("Appearance & notifications")
+    focusAndClickButton(scenario === "Theme" ? "Theme" : "Font")
     await settle()
     assert.equal(content.inert, true)
     const close = mounted.elements().filter(node => node.properties["aria-label"] === "Close")
     assert.equal(close.length, 2)
     const dialog = () => mounted.elements().find(node => node.properties.role === "alertdialog")
     if (scenario === "Theme" || scenario === "Font") {
-      const click = close.at(-1)?.properties.onClick
-      assert.ok(typeof click === "function")
-      click()
+      click(close.at(-1))
     } else {
       if (scenario === "independent confirmation") mounted.capture()("restart")
-      else clickButton("Install Monaspace Argon")
+      else focusAndClickButton("Install Monaspace Argon")
       await settle()
       const question = dialog()
       assert.ok(question)
-      if (scenario === "confirmed install") {
-        const confirm = mounted.elements().find(node => node.tag === "button" && mounted.textOf(node) === "Install")
-        assert.ok(confirm && typeof confirm.properties.onClick === "function")
-        confirm.properties.onClick()
-      }
+      if (scenario === "confirmed install") clickButton(mounted, "Install")
       mounted.command({ type: "attendQuestion", sessionId: "chat" })
       if (scenario === "independent confirmation") {
         assert.equal(content.inert, true)
         assert.ok(dialog() === question && question.contains(content.ownerDocument.activeElement))
-        clickButton("Cancel")
+        focusAndClickButton("Cancel")
       }
       await settle()
       assert.equal(dialog(), undefined)
@@ -283,10 +293,8 @@ test("Back from an account destination retains the Settings result, query and sc
     assert.ok(result && typeof open === "function")
     body.scrollTop = 53
     open()
-    const back = button("Back to Settings")?.properties.onClick
-    assert.ok(typeof back === "function")
     assert.ok(mounted.elements().includes(result))
-    back()
+    click(button("Back to Settings"))
     assert.equal(button("Back to Settings"), undefined)
     assert.ok(button("Authentication") === result)
     assert.ok(find(mounted, "sheet-search") === search)
@@ -319,9 +327,7 @@ test("Back from docked Status restores the same Settings result and scroll posit
     open()
     assert.ok(find(mounted, "workspace-panel"))
     assert.ok(mounted.elements().includes(result))
-    const back = button("Back to Settings")?.properties.onClick
-    assert.ok(typeof back === "function")
-    back()
+    click(button("Back to Settings"))
     assert.equal(find(mounted, "workspace-panel"), undefined)
     assert.ok(button("Status") === result)
     assert.equal(search.properties.value, "status")
@@ -384,8 +390,8 @@ test("A relay host's wide rail names the project and machine and opens the machi
     assert.ok(button)
     assert.equal(mounted.textOf(button), "ProjectMachine")
     assert.doesNotMatch(mounted.text(), /1 project open/)
-    const click = button.properties.onClick
-    if (typeof click === "function") click({})
+    const onClick = button.properties.onClick
+    if (typeof onClick === "function") onClick({})
     await settle()
     assert.match(mounted.text(), /Machine1 project open/)
   } finally { mounted.dispose() }
@@ -446,9 +452,7 @@ test("App keeps the phone list, screen transform, filter and focus through offli
 function closeSetup(mounted: Mounted) {
   const sheet = find(mounted, "sheet")
   assert.ok(sheet && mounted.textOf(sheet).includes("Authentication"))
-  const close = mounted.elements().find(node => node.properties["aria-label"] === "Close" && sheet.contains(node))?.properties.onClick
-  assert.ok(typeof close === "function")
-  close()
+  click(mounted.elements().find(node => node.properties["aria-label"] === "Close" && sheet.contains(node)))
 }
 
 test("The phone can submit to a loaded chat without presence, but holds the draft without a provider", async () => {
@@ -479,8 +483,8 @@ test("The phone can submit to a loaded chat without presence, but holds the draf
     await settle()
     assert.equal(send.properties["aria-disabled"], true)
     closeSetup(mounted)
-    const click = send.properties.onClick
-    if (typeof click === "function") click()
+    const onClick = send.properties.onClick
+    if (typeof onClick === "function") onClick()
     closeSetup(mounted)
     const keydown = editor.properties.onKeyDown
     if (typeof keydown === "function") keydown({ key: "Enter", preventDefault() {}, isComposing: false })
@@ -490,14 +494,14 @@ test("The phone can submit to a loaded chat without presence, but holds the draf
     mounted.publish("usable")
     await settle()
     assert.notEqual(send.properties["aria-disabled"], true)
-    if (typeof click === "function") click()
+    if (typeof onClick === "function") onClick()
     await settle()
     assert.deepEqual(mounted.sent(), ["Keep this draft"])
     assert.equal(editor.properties.value, "")
     mounted.presence("dormant")
     mounted.health({ kind: "faulted", since: 1 })
     if (typeof input === "function") input({ currentTarget: { value: "Next", selectionStart: 4, style: {}, scrollHeight: 20 } })
-    if (typeof click === "function") click()
+    if (typeof onClick === "function") onClick()
     await settle()
     assert.deepEqual(mounted.sent(), ["Keep this draft", "Next"])
     assert.equal(editor.properties.value, "")

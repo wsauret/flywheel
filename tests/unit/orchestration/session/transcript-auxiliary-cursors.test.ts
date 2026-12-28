@@ -24,6 +24,8 @@ import { buildMutationDiffEntries } from "../../../../src/infra/substrate/file-m
 import { buildMutationEvidence, readMutationEvidenceFiles } from "../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
 import { resolveRetainedPatch } from "../../../../src/orchestration/session/metadata/catalog/session-change-sources.js"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 let baseDir: string
 let store: LocalSqliteEventStore
@@ -39,7 +41,7 @@ describe("transcript auxiliary cursor readers", () => {
     const tree = await openExistingTree({ sessionId, conversationId, store })
     const counter = countStateRequests(asAsyncEventReadSurface(store))
     const reader = counter.reader
-    const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+    const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store })
     const chat = await manager.read(sessionId)
     const options = { sessionId, conversationId, store: reader, executionCwd: "/other" }
     const projection = new SessionTranscriptProjection(options)
@@ -158,7 +160,7 @@ describe("transcript auxiliary cursor readers", () => {
     })
     await sources.replay(["healthy"])
     appendSessionFact("damaged", { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: {} })
-    const db = new Database(resolveEventStoreDbFile(baseDir))
+    const db = new Database(resolveEventStoreDbFile(projectStateDir(baseDir)))
     try {
       db.run("update event set payload = '{' where aggregate_id = ?", ["session:damaged"])
     } finally { db.close() }

@@ -5,6 +5,7 @@ import { installedModuleConfigSettings } from "../../config/schema/config-sectio
 import { Schema } from "effect"
 import type { ModuleConfigNumberListControl, ModuleConfigSectionBooleanControl, ModuleProviderSetting } from "../../../protocol/runtime/module-protocol-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
+import { dataPlaceInForce } from "../../../infra/projects/project-place.js"
 import type { FlywheelConfig } from "../../config/schema/schema.js"
 import type { RuntimeUiPatchInput } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
 import { runtimeConfigCursor, type RuntimeConfigDiagnostic, type RuntimeConfigMutation, type RuntimeConfigMutationResult, type RuntimeConfigStatusView, type RuntimeConfigView, type RuntimeConfigValues } from "../../../protocol/settings/runtime-config-protocol-types.js"
@@ -77,7 +78,7 @@ function projectModuleSettings(config: FlywheelConfig) {
   return { sections, profiles }
 }
 
-function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, projectRoot: string): RuntimeConfigView {
+function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, { userDataRoot, projectRoot }: { readonly userDataRoot: string; readonly projectRoot: string }): RuntimeConfigView {
   const config = snapshot.config
   const project = projectSettings(config, projectRoot)
   const declaredProviderSettings = installedProviderSettings()
@@ -98,6 +99,9 @@ function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, projectRoot: stri
     requireWorkflowConfirmation: config.require_workflow_confirmation,
     diffColors: config.diff_colors,
     compatibleRendering: config.compatible_rendering,
+    sessionListPreview: config.session_list_preview,
+    sessionListSide: config.session_list_side,
+    reduceMotion: config.reduce_motion,
     webSearchProvider: config.web_search.provider,
     fontTipDismissed: config.font_tip_dismissed,
     tabsHintDismissed: config.tabs_hint_dismissed,
@@ -105,6 +109,7 @@ function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, projectRoot: stri
     proactiveCompactionThreshold: config.proactive_compaction_threshold,
     showBuild: config.show_build,
     autoDeleteSessionDays: project.auto_delete_session_days,
+    projectData: dataPlaceInForce(userDataRoot, config.project_data),
     moduleSections: modules.sections,
     autoInstall: config.updates.auto_install,
     notificationsDesktop: config.notifications.desktop,
@@ -136,6 +141,12 @@ function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, projectRoot: stri
 }
 
 function statusView(snapshot: RuntimeConfigSnapshot): RuntimeConfigStatusView {
+  const { status, projectStatus } = snapshot
+  if ((status.kind === "valid" || status.kind === "missing") && projectStatus?.kind === "malformed") {
+    return projectStatus.fallback === "defaults"
+      ? { kind: "malformed", fallback: "defaults", message: "This project's settings.toml, in its folder under ~/.flywheel/projects, is malformed. The project's settings have their default values." }
+      : { kind: "malformed", fallback: "last-valid", message: "This project's settings.toml, in its folder under ~/.flywheel/projects, is malformed. The project's last valid settings remain active." }
+  }
   switch (snapshot.status.kind) {
     case "valid": return { kind: "valid" }
     case "missing": return { kind: "missing", message: "The configuration file is missing. Default values are active." }
@@ -155,12 +166,15 @@ export interface RuntimeConfigProjection {
 
 export function createRuntimeConfigProjection(options: {
   readonly owner: RuntimeConfigOwner
+  readonly userDataRoot: string
   /** Canonical root of the attached project: the key its project settings are read and written under. */
   readonly projectRoot: string
+  /** The attached project's id, which the record of a choice names. */
+  readonly projectId?: string | undefined
   readonly publish: (patch: RuntimeUiPatchInput) => void
   readonly notify?: (episode: NotificationEpisodeInput) => void
 }): RuntimeConfigProjection {
-  let view = projectRuntimeConfig(options.owner.snapshot(), options.projectRoot)
+  let view = projectRuntimeConfig(options.owner.snapshot(), options)
   let warningActive: boolean | undefined
   const publishWarningCondition = (next: RuntimeConfigView): void => {
     const hasWarnings = next.diagnostics.length > 0
@@ -175,7 +189,7 @@ export function createRuntimeConfigProjection(options: {
   publishWarningCondition(view)
   const publish = (snapshot: RuntimeConfigSnapshot): RuntimeConfigView => {
     if (snapshot.revision === view.revision) return view
-    view = projectRuntimeConfig(snapshot, options.projectRoot)
+    view = projectRuntimeConfig(snapshot, options)
     publishWarningCondition(view)
     options.publish({ cursor: runtimeConfigCursor(), payload: { kind: "config.changed", config: view } })
     return view
@@ -212,6 +226,14 @@ export function createRuntimeConfigProjection(options: {
           return { kind: "parse-or-decode-failed", message: "The configuration is invalid and was not changed." }
         }
         result = await options.owner.mutateProfileProviderSetting(command.target.profileId, providerId, key, expected.kind === "absent" ? declared.defaultValue : expected.value, desired, declared.defaultValue)
+      } else if (command.setting.id === "projectData") {
+        const { id, expected, desired } = command.setting
+        const chosen = options.owner.snapshot().config.project_data
+        const before = dataPlaceInForce(options.userDataRoot, chosen)
+        // A client states the value that it shows, and the file states none while no one chose.
+        const showsUnchosen = expected.kind === "value" && chosen === undefined && expected.value === before
+        result = await options.owner.mutate(id, expected.kind === "absent" || showsUnchosen ? CONFIG_VALUE_ABSENT : expected.value, desired)
+        if (result.ok) log.info("a person chose the place of project data", { projectId: options.projectId, chosen: desired, before })
       } else {
         const { id, expected, desired } = command.setting
         result = await options.owner.mutate(id, expected.kind === "absent" ? CONFIG_VALUE_ABSENT : expected.value, desired)

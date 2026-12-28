@@ -8,7 +8,8 @@ import { prepareSkillPackage } from "./skill-package-planning.js";
 
 export interface LearnedSkillEligibilityInput {
   readonly revision: SkillRegistryRevision;
-  readonly projectRoot: string;
+  /** The skill store of the project. */
+  readonly projectStore: string;
   readonly globalRoot?: string;
   readonly reach: "project" | "project-and-global";
 }
@@ -40,7 +41,7 @@ interface EligibilityContext {
 }
 
 function eligibilityContext(input: LearnedSkillEligibilityInput): EligibilityContext {
-  const project = canonicalRoot(input.projectRoot);
+  const project = canonicalRoot(input.projectStore);
   const global = input.reach === "project-and-global" ? canonicalRoot(input.globalRoot) : undefined;
   return { roots: [project, global].filter((root): root is string => root !== undefined) };
 }

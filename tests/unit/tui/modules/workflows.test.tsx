@@ -210,7 +210,7 @@ it.each(["completed", "interrupted"] as const)("opens the run and an agent of a 
   } finally { chats.dispose() }
 })
 
-it("follows a workflow link to the one view it names over the chat in front, and goes to a background target over the chat that launched it", async () => {
+it("follows a workflow link to the one view it names over the chat in front, and goes to a background target over the chat that launched it unless the person left during its read", async () => {
   const chats = await mountFork()
   try {
     for (const uri of ["flywheel://workflow/run", "flywheel://workflow/run#agent=scout"]) {
@@ -220,6 +220,11 @@ it("follows a workflow link to the one view it names over the chat in front, and
       expect(await chats.frame()).toContain("Title of fork")
       expect(await chats.key("escape")).toContain("↗ Open")
     }
+    const left = chats.client.openTarget?.({ kind: "workflow", workflowId: "run" })
+    chats.switchTo("other")
+    expect(await left).toBe(true)
+    expect(chats.navigated).toEqual([])
+    expect(chats.views()).toBe(0)
     expect(await chats.client.openTarget?.({ kind: "workflow", workflowId: "run" })).toBe(true)
     expect(chats.navigated).toEqual(["parent"])
     expect(await chats.frame()).toContain("Title of parent")

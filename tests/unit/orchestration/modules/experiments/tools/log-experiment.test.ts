@@ -9,6 +9,7 @@ import type { InFlightRecord } from "../../../../../../src/infra/substrate/store
 import type { ExperimentSnapshot } from "../../../../../../src/orchestration/modules/experiments/state/projection.js"
 import type { ExperimentRunRecordedFact } from "../../../../../../src/orchestration/modules/experiments/state/facts.js"
 import { EXPERIMENT_OPERATION_KIND, experimentInterruptionMessage, makeContext, storedExperimentFact, testExperimentOperation } from "../../../agent-runtime/tools/_fixtures.js"
+import { projectFolders } from "../../../../../helpers/directories.js"
 
 type PendingExperimentResult = Parameters<ExperimentOperation["measured"]>[0]
 
@@ -40,7 +41,7 @@ const snapshot: ExperimentSnapshot = {
   sealedPaths: [],
   initializedSinceStart: true, guardRevision: 2,
 }
-const context = makeContext({ executionCwd: "/worktree", projectRoot: "/worktree" })
+const context = makeContext({ executionCwd: "/worktree", ...projectFolders("/worktree") })
 
 /** An operation that measured one result and holds it for settlement. */
 async function pending(status: PendingExperimentResult["status"] = "passed", resultTree = "measured-tree") {
@@ -66,7 +67,7 @@ test("settles a pending result only once and only in the experiment worktree", a
     settle: async () => {},
   })
 
-  expect(await tool.execute({ metric: 8, status: "discard", theme: "cache", description: "elsewhere" }, makeContext({ executionCwd: "/repo", projectRoot: "/repo" }))).toEqual({
+  expect(await tool.execute({ metric: 8, status: "discard", theme: "cache", description: "elsewhere" }, makeContext({ executionCwd: "/repo", ...projectFolders("/repo") }))).toEqual({
     outcome: "error",
     content: "The session's current directory is not the experiment worktree /worktree. Call change_directory with that path first.",
   })

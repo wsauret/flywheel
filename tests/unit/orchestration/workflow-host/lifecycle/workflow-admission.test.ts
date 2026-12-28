@@ -18,6 +18,7 @@ import type { WorkflowDefinition } from "../../../../../src/workflows/schema/wor
 import { testSkill, testSkillRevision } from "../../../../helpers/skill-fixtures.js"
 import { moduleDisabledReason } from "../../../../../src/protocol/runtime/module-ids"
 import { loadedWorkflow } from "../../../../helpers/workflow-files.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const reviewer: AgentDefinition = {
   kind: "persona",
@@ -233,7 +234,7 @@ describe("the definition of a run that already launched", () => {
 
   /** Resolves the definition of a run whose launch recorded `definition`. */
   async function resolved(definition: WorkflowDefinition, revise: (fact: WorkflowSessionFact) => WorkflowSessionFact = (fact) => fact) {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(temporary("flywheel-run-definition-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(temporary("flywheel-run-definition-"))))
     try {
       const facts = buildWorkflowCompilationFacts({
         workflow: definition, agents: [...resolveWorkflowAgents(definition).values()], skills: [], attempts: [],

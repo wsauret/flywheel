@@ -6,6 +6,7 @@ import type { ReasoningEffort } from "../../../../../src/infra/providers/llm/mod
 import { asModelClient, ownHistoryTarget } from "../_model-client.js";
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 describe("agent loop live reasoning effort", () => {
   test("re-reads the effort accessor at every turn boundary", async () => {
@@ -40,7 +41,7 @@ describe("agent loop live reasoning effort", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "work",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "live-effort", promptCacheKey: "live-effort", artifactScopeId: "live-effort", retrievalSessionId: "live-effort",
       onEvent: () => {},
       reasoningEffort: async () => {

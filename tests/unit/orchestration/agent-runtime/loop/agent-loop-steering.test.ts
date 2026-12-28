@@ -9,6 +9,7 @@ import { WorkflowInjectionQueue } from "../../../../../src/orchestration/workflo
 import { fixedRequestToolSurface, RequestToolMap } from "../../../../helpers/request-tool-surface.js"
 import { asModelClient, ownHistoryTarget } from "../_model-client.js"
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 test("delivers every queued steering message in receive order before the next request", async () => {
   const toolStarted = Promise.withResolvers<void>()
@@ -56,7 +57,7 @@ test("delivers every queued steering message in receive order before the next re
     systemPrompt: () => stableSystemPrompt("test"),
     instruction: "work",
     executionCwd: tmpdir(),
-    userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+    userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
     providerSessionKey: "queued-steering", promptCacheKey: "queued-steering",
     artifactScopeId: "queued-steering",
     retrievalSessionId: "queued-steering",

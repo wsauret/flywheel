@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
-import { createToastState } from "../../../../src/tui/context/toast.js"
+import { createProjectToast, createToastState } from "../../../../src/tui/context/toast.js"
 
 describe("createToastState", () => {
   beforeEach(() => { jest.useFakeTimers() })
@@ -39,5 +39,20 @@ describe("createToastState", () => {
     expect(toast.current).toEqual({ message: "second", variant: "error" })
     jest.advanceTimersByTime(20)
     expect(toast.current).toEqual({ message: "second", variant: "error" })
+  })
+})
+
+describe("createProjectToast", () => {
+  it("names the project in a notice from behind, also in one that follows a value, and leaves one from the project in front as it is", () => {
+    const toast = createToastState()
+    let inFront = true
+    const project = createProjectToast(toast, { name: "store", inFront: () => inFront })
+    project.show({ message: "saved", variant: "success" })
+    expect(toast.current?.message).toBe("saved")
+    inFront = false
+    project.show({ message: "failed", variant: "error" })
+    expect(toast.current?.message).toBe("store: failed")
+    project.show(() => ({ message: "retrying", variant: "info" }))
+    expect(toast.current?.message).toBe("store: retrying")
   })
 })

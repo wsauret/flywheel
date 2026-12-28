@@ -1,4 +1,5 @@
 import type { Scope } from "effect"
+import type { ProjectStateDir } from "../../infra/platform/files/project-state-directory.js"
 import type { AuthContext } from "../../infra/providers/auth/auth-context.js"
 import type { EnvCaptureResolver } from "../../infra/environment/env-detection.js"
 import type { OwnedCommandRunner } from "../../infra/owned-command.js"
@@ -35,6 +36,7 @@ export interface ChatSessionDeps {
   /** Invocation-owned completion, published only after accepted handoff and durable turn settlement. */
   rootChatCompletion?: ReturnType<typeof createChatInvocationCompletion>
   projectRoot: string
+  stateDir: ProjectStateDir
   /** The chat's current execution directory, read at each use: a move changes it (ARCH-DIRECTORIES-027). Agent tools
    *  resolve relative paths here. */
   readonly executionCwd: string

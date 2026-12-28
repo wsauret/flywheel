@@ -18,7 +18,7 @@ import type { WorkflowLiveView } from "../../../../../../src/protocol/session/wo
 import { MODULE_DOMAIN_BINDINGS } from "../../../../../../src/protocol/client/modules/module-domain.js"
 import { recoverWorkflowControl } from "../../../../../../src/workflows/vm/recovery/recovery.js"
 import { WORKFLOW_ROOT_FACT_TYPES } from "../../../../../../src/workflows/control-facts/workflow-root.js"
-import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { projectFolders, temporaryDirectories } from "../../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
 import { commitWorkflowEvent, publishWorkerAttempt } from "../../../workflow-host/_workflow-host-fixtures.js"
 
@@ -73,7 +73,7 @@ function countingReader(reader: AsyncEventStateReadSurface) {
 describe("workflow live protocol projection", () => {
   it("reads durable state only for the facts that can change it", async () => {
     const dir = temporary("flywheel-workflow-live-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectFolders(dir).stateDir))
     try {
       const base = asAsyncEventReadSurface(store)
       const { member } = await publishWorkerAttempt({
@@ -122,7 +122,7 @@ describe("workflow live protocol projection", () => {
 
   it("installs a snapshot in order with the refresh work, so the snapshot and the patches after it reach the current state", async () => {
     const dir = temporary("flywheel-workflow-live-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectFolders(dir).stateDir))
     const reader = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
     const { member } = await publishWorkerAttempt({ projectRoot: dir, reader, writer, workflowId: "wf", attemptId: "a", conversationId: "conv-a" })
@@ -170,7 +170,7 @@ describe("workflow live protocol projection", () => {
 
   it("publishes settlements after a rename and while a read of started agents waits", async () => {
     const dir = temporary("flywheel-workflow-live-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectFolders(dir).stateDir))
     const reader = asAsyncEventReadSurface(store)
     const { manager, workflow } = await publishWorkerAttempt({
       projectRoot: dir, reader, writer: asAsyncEventWriter(store), workflowId: "wf",
@@ -224,7 +224,7 @@ describe("workflow live protocol projection", () => {
 
   it("applies a settlement that lands while the first snapshot of a workflow loads", async () => {
     const dir = temporary("flywheel-workflow-live-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectFolders(dir).stateDir))
     const reader = asAsyncEventReadSurface(store)
     const { manager, workflow } = await publishWorkerAttempt({
       projectRoot: dir, reader, writer: asAsyncEventWriter(store), workflowId: "wf",
@@ -270,7 +270,7 @@ describe("workflow live protocol projection", () => {
     /** What one commit that settles one agent costs the view, with `siblingCount` other agents started. */
     const commitCost = async (siblingCount: number) => {
       const dir = temporary("flywheel-workflow-live-")
-      const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+      const store = createSqliteEventStore(resolveEventStoreDbFile(projectFolders(dir).stateDir))
       try {
         const base = asAsyncEventReadSurface(store)
         const { manager, workflow } = await publishWorkerAttempt({
@@ -330,7 +330,7 @@ describe("workflow live protocol projection", () => {
 
   it("publishes the view that each persisted transition produces", async () => {
     const dir = temporary("flywheel-workflow-live-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectFolders(dir).stateDir))
     try {
       const reader = asAsyncEventReadSurface(store)
       const writer = asAsyncEventWriter(store)
@@ -477,7 +477,7 @@ describe("workflow live protocol projection", () => {
 
   it("shows an agent interrupted at its cut while the store answers no read, and running again once it is handed back", async () => {
     const dir = temporary("flywheel-workflow-live-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectFolders(dir).stateDir))
     const base = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
     const { member } = await publishWorkerAttempt({ projectRoot: dir, reader: base, writer, workflowId: "wf", attemptId: "a", conversationId: "conv-a" })
@@ -552,7 +552,7 @@ describe("workflow live protocol projection", () => {
      *  of 2M changes spread round robin over M agents. */
     const workPerChange = async (agentCount: number) => {
       const dir = temporary("flywheel-workflow-live-")
-      const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+      const store = createSqliteEventStore(resolveEventStoreDbFile(projectFolders(dir).stateDir))
       try {
         const base = asAsyncEventReadSurface(store)
         const writer = asAsyncEventWriter(store)

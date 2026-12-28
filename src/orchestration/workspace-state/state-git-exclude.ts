@@ -1,7 +1,7 @@
 import * as fs from "node:fs"
 import * as path from "node:path"
 
-import { FLYWHEEL_DIR_NAME } from "../../infra/platform/files/directory-authorities.js"
+import { FLYWHEEL_DIR_NAME } from "../../infra/platform/files/project-state-directory.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { readGitMetadata } from "../../infra/platform/git-metadata.js"
 

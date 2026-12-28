@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ConfigStaleWriteError, patchProjectSetting, updateDefinedSetting, updateModelAssignments } from "../../../../src/orchestration/config/writer.js";
+import { projectSettingsFile } from "../../../../src/infra/platform/files/paths.js";
+import { projectEntryDir } from "../../../../src/infra/platform/files/project-state-directory.js";
+import { ConfigStaleWriteError, removeAuthProjectProfile, setAuthProjectProfile, updateDefinedSetting, updateModelAssignments } from "../../../../src/orchestration/config/writer.js";
 import { createRuntimeConfigOwner } from "../../../../src/orchestration/config/runtime-config-owner.js";
 import { roleSlot } from "../../../../src/orchestration/config/models/role-selection.js";
 import { AuthProfileManager } from "../../../../src/orchestration/auth/auth-profile-manager.js";
@@ -85,17 +87,39 @@ describe("compare-and-swap model assignment and project binding writes", () => {
   });
 });
 
+test("a project's own file takes a new auth profile beside an override of a global MCP server", async () => {
+  await withConfig('[mcp.servers.shared]\ncommand = "bun"\n', async (configPath, dir) => {
+    const settingsDir = projectEntryDir(dir, "app-1");
+    await mkdir(settingsDir, { recursive: true, mode: 0o700 });
+    const override = "[mcp.servers.shared]\nenabled = false\n";
+    await writeFile(projectSettingsFile(settingsDir), `auth_profile = "work"\n${override}`);
+    const options = { configPath, userDataRoot: dir, settingsDir };
+    expect(setAuthProjectProfile("/work/app", "home", "work", options)).toEqual({ ok: true });
+    expect(await readFile(projectSettingsFile(settingsDir), "utf8")).toBe(`auth_profile = "home"\n${override}`);
+    expect(removeAuthProjectProfile("/work/app", "home", options)).toEqual({ ok: true });
+    expect(await readFile(projectSettingsFile(settingsDir), "utf8")).toBe(override);
+  });
+});
+
 describe("project setting writes", () => {
   test.each([
     ["commented headers for both projects", '[projects."/scratch/a"] # mine\nauto_delete_session_days = 30\n\n[projects."/scratch/b"] # kept\nauto_delete_session_days = 90\n'],
     ["an inline projects table", 'projects = { "/scratch/a" = { auto_delete_session_days = 30 }, "/scratch/b" = { auto_delete_session_days = 90 } }\n'],
     ["dotted project keys", '[projects]\n"/scratch/a".auto_delete_session_days = 30\n"/scratch/b".auto_delete_session_days = 90\n'],
-  ])("writes into that project only, with %s", (_authoredAs, text) => {
-    expect(Bun.TOML.parse(patchProjectSetting(text, "/scratch/a", "auto_delete_session_days", 1))).toEqual({
-      projects: { "/scratch/a": { auto_delete_session_days: 1 }, "/scratch/b": { auto_delete_session_days: 90 } },
-    });
-    expect(Bun.TOML.parse(patchProjectSetting(text, "/scratch/a", "header", ["time", "ci"]))).toEqual({
-      projects: { "/scratch/a": { auto_delete_session_days: 30, header: ["time", "ci"] }, "/scratch/b": { auto_delete_session_days: 90 } },
+  ])("writes into that project only, with %s", async (_authoredAs, text) => {
+    await withConfig(text, async (configPath) => {
+      const owner = await createRuntimeConfigOwner({ configPath, env: {}, watch: false });
+      try {
+        expect((await owner.mutateProjectSetting("autoDeleteSessionDays", "/scratch/a", 30, 1)).ok).toBe(true);
+        expect(await readFile(configPath, "utf8")).toBe(text.replace("= 30", "= 1"));
+        const { header } = owner.snapshot().config.projects["/scratch/a"]!;
+        expect((await owner.mutateProjectSetting("header", "/scratch/a", header, ["time", "ci"])).ok).toBe(true);
+      } finally {
+        await owner.dispose();
+      }
+      expect(Bun.TOML.parse(await readFile(configPath, "utf8"))).toEqual({
+        projects: { "/scratch/a": { auto_delete_session_days: 1, header: ["time", "ci"] }, "/scratch/b": { auto_delete_session_days: 90 } },
+      });
     });
   });
 });

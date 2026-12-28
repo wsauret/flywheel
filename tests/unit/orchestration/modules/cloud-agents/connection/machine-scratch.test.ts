@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync, mkdirSync, realpathSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
+import { projectEntryDir, projectStateDir, stateInEntry } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 import { createMachineCalls } from "../../../../../../src/orchestration/modules/cloud-agents/connection/machine-calls.js"
 import { createMachinePaths } from "../../../../../../src/orchestration/modules/cloud-agents/connection/machine-paths.js"
 import { createMachineScratch } from "../../../../../../src/orchestration/modules/cloud-agents/connection/machine-scratch.js"
@@ -13,10 +14,11 @@ const closing: (() => void)[] = []
 afterEach(() => { for (const close of closing.splice(0)) close() })
 
 /** A machine that names these files as what the agent wrote into scratch folders. */
-function machineThatNames(root: string, ...paths: readonly string[]) {
+const machineThatNames = (root: string, ...paths: readonly string[]) => machineOf({ root, machine: {} }, ...paths)
+function machineOf(at: Pick<Parameters<typeof homeRuntime>[0], "root" | "machine">, ...paths: readonly string[]) {
   const value: Json = { atMs: 1, left: [], files: paths.map((path) => ({ path, size: 0, executable: false })) }
   const { openSocket } = hostileToolHost((message) => message.kind === "request" && message.request.kind === "scratch" ? { kind: "answer", id: message.id, value } : undefined)
-  const { machine } = homeRuntime({ root, openSocket })
+  const { machine } = homeRuntime({ ...at, openSocket })
   closing.push(() => { machine.close() })
   return machine
 }
@@ -27,6 +29,17 @@ describe.skipIf(process.platform === "win32")("the scratch files that a machine 
     const path = join(root, ".flywheel/sessions/other/scratch/notes/bin/a.md")
     expect(await machineThatNames(root, path).scratch.take()).toEqual([])
     expect(existsSync(path)).toBe(true)
+  })
+
+  test("arrive in the session folders of a project whose data is in its entry, and not in those of another project", async () => {
+    const root = realpathSync(directory("cloud-scratch-"))
+    const userDataRoot = realpathSync(directory("cloud-scratch-account-"))
+    const entry = projectEntryDir(userDataRoot, "app")
+    mkdirSync(entry, { recursive: true })
+    const taken = (folder: string) => machineOf({ root, machine: { stateDir: stateInEntry(entry) } }, join(folder, "sessions/agent-1/scratch/a.md")).scratch.take()
+    expect(await taken(entry)).toEqual([])
+    expect(existsSync(join(entry, "sessions/agent-1/scratch/a.md"))).toBe(true)
+    for (const foreign of [projectEntryDir(userDataRoot, "other"), join(root, ".flywheel")]) expect(await taken(foreign).catch(String)).toContain("in no scratch folder")
   })
 
   test.each([
@@ -69,7 +82,7 @@ test("scratch files over the limit together are refused before the first write",
     const value = { atMs: 1, left: [], files: files.map((path, i) => ({ path: paths.toMachine(path), size: i === 0 ? 1 : bytes.length - 1, executable: false })) }
     calls.receive({ kind: "answer", id: message.id, value }, bytes)
   } })
-  const scratch = createMachineScratch({ projectRoot, paths, ask: calls.ask, files: { send: async () => [] } })
+  const scratch = createMachineScratch({ stateDir: projectStateDir(projectRoot), paths, ask: calls.ask, files: { send: async () => [] } })
   await expect(scratch.take()).rejects.toThrow("50 MB")
   expect(files.map((file) => existsSync(file))).toEqual([false, false])
 })

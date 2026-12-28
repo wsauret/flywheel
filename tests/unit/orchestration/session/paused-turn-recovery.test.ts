@@ -14,6 +14,7 @@ import {
   type SavePointTestContext,
 } from "./_save-point-fixtures";
 import { interruptedTurnMessage, turnEndEntryId, turnEndOfEntry } from "../../../../src/orchestration/session/conversation/turn-end-record";
+import { projectFolders } from "../../../helpers/directories.js";
 
 // A turn's end reason is what Resume reads. Recovery over a dead owner must
 // record an unanswered turn that left no work, and must leave an interrupted
@@ -92,7 +93,7 @@ describe("a turn that ends by an interrupt or dies before its first tool call", 
 describe("a live interrupt of a turn parked on a wait", () => {
   it("records only its own turn end, never a crash record over the turn it ends", async () => {
     const writer = createConversationTreeWriterController({
-      conversationId: ctx.conversationId, sessionId: ctx.sessionId, projectRoot: ctx.baseDir, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
+      conversationId: ctx.conversationId, sessionId: ctx.sessionId, ...projectFolders(ctx.baseDir), store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store),
       projectionReader: asAsyncEventReadSurface(ctx.store),
     });
     try {

@@ -25,6 +25,7 @@ import { fixedRequestToolSurface, RequestToolMap } from "../../../../helpers/req
 import { cleanupTmpRoot, makeDepsWithStore, makeTmpDir, publishTestSubagent } from "../../session/_session-manager-fixtures.js"
 import { asModelClient, ownHistoryTarget } from "../_model-client.js"
 import { unusedChildSessionControl } from "../../../../helpers/child-session-control.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 afterEach(() => {
   cleanupTmpRoot()
@@ -114,7 +115,7 @@ async function hopOfResumedTurn(history: ConversationMessage[]): Promise<number 
     systemPrompt: () => stableSystemPrompt("test"),
     instruction: null,
     executionCwd: tmpdir(),
-    userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+    userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
     providerSessionKey: "turn-hop", promptCacheKey: "turn-hop",
     artifactScopeId: "turn-hop",
     retrievalSessionId: "turn-hop",
@@ -342,7 +343,7 @@ test("a child that asks its idle parent six questions in one run and waits for e
       systemPrompt: () => stableSystemPrompt("test"),
       instruction: "do the work",
       executionCwd: tmpdir(),
-      userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+      userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
       providerSessionKey: "child", promptCacheKey: "child",
       artifactScopeId: "child",
       retrievalSessionId: "child",
@@ -402,7 +403,7 @@ test("a running chat that wakes an idle peer each round and reads each reply mid
       systemPrompt: () => stableSystemPrompt("test"),
       instruction: "do the work",
       executionCwd: tmpdir(),
-      userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+      userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
       providerSessionKey: "sender", promptCacheKey: "sender",
       artifactScopeId: "sender",
       retrievalSessionId: "sender",

@@ -5,7 +5,7 @@ import { parseConversationTreeFact } from "../../session/conversation/conversati
 import { storeEntryImages } from "../../session/conversation/tree/conversation-tree-content-extraction.js"
 import { parseSessionRuntimeFact } from "../../session/runtime-facts/session-runtime-event-types.js"
 import { parseSessionMetadataFact } from "../../session/metadata/session-metadata-facts.js"
-import { withRoleSpeed } from "../../config/retired-config-names.js"
+import { withRoleSpeed } from "../../config/conversion/retired-config-names.js"
 import { isRecord } from "../../../infra/guards/record.js"
 import { migrateFactVersions, restateAs, unreadableWhenRefused } from "./engine.js"
 import { roleSpeedUpgrade, snapshotWithSpeed } from "./role-speed.js"

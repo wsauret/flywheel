@@ -2,6 +2,7 @@ import { ConversationTreeStorage } from "./conversation-tree-storage.js";
 import { ConversationTree } from "./conversation-tree.js";
 import { isSessionOwnerGone } from "../../pid-lock.js";
 import type { ConversationTreeTranscriptEntry } from "../conversation-projection.js";
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js";
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js";
 import type { ConversationEntry } from "../conversation-entry-types.js";
 import { abandonedExchangeResults } from "./conversation-history-correction.js";
@@ -50,7 +51,7 @@ export async function readTranscript(options: Omit<OpenConversationTreeOptions, 
  *  deliberately: unlike a plain read, this call may append a fact - a tool
  *  result the crashed turn never recorded - before returning. */
 export async function readReconciledBranch(
-  options: OpenConversationTreeOptions & { writer: AsyncEventWriter; projectRoot: string; protectedToolUseIds?: ReadonlySet<string> },
+  options: OpenConversationTreeOptions & { writer: AsyncEventWriter; stateDir: ProjectStateDir; protectedToolUseIds?: ReadonlySet<string> },
 ): Promise<ConversationEntry[] | null> {
   const tree = await tryOpenConversationTree(options);
   if (!tree) return null;
@@ -65,7 +66,7 @@ export async function readReconciledBranch(
 /** Reconcile crash-surviving entries and read the degraded-aware transcript from
  *  the same refreshed storage handle. The handle is disposed exactly once. */
 export async function readReconciledTranscript(
-  options: OpenConversationTreeOptions & { writer: AsyncEventWriter; projectRoot: string; protectedToolUseIds?: ReadonlySet<string> },
+  options: OpenConversationTreeOptions & { writer: AsyncEventWriter; stateDir: ProjectStateDir; protectedToolUseIds?: ReadonlySet<string> },
 ): Promise<ConversationTreeTranscriptEntry[] | null> {
   const tree = await tryOpenConversationTree(options);
   if (!tree) return null;
@@ -79,9 +80,9 @@ export async function readReconciledTranscript(
 
 async function reconcileConversationTree(
   tree: ConversationTree,
-  options: { readonly sessionId: string; readonly projectRoot: string; readonly protectedToolUseIds?: ReadonlySet<string> },
+  options: { readonly sessionId: string; readonly stateDir: ProjectStateDir; readonly protectedToolUseIds?: ReadonlySet<string> },
 ): Promise<void> {
-  if (!isSessionOwnerGone(options.sessionId, options.projectRoot)) return;
+  if (!isSessionOwnerGone(options.sessionId, options.stateDir)) return;
   // An interrupted turn is reported at context-build time from the facts its
   // actions already wrote, so reconciliation no longer promotes a chain into
   // the branch. Deriving instead of adopting is what removes the cross-process

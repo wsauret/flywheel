@@ -20,6 +20,7 @@ const directories = testDirectories(FIXTURE_EXECUTION_CWD)
  *  isolated ones this test process owns. */
 export const titleRoots = {
   projectRoot: directories.projectRoot,
+  stateDir: directories.stateDir,
   userDataRoot: directories.userDataRoot,
   accountHome: directories.accountHome,
 }

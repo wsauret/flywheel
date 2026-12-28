@@ -15,6 +15,7 @@
  * before they start external work, and the owner's close awaits them there.
  */
 
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js";
 import { Cause, Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import { registerToolInput } from "../../../session/persistence/session-fact-writer.js";
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js";
@@ -204,7 +205,7 @@ interface ToolEntry {
 interface FinalizeContext {
   tools: ReadonlyMap<string, RuntimeTool>;
   executionCwd: string;
-  projectRoot: string;
+  stateDir: ProjectStateDir;
   artifactScopeId: string;
   outputBound: TurnOutputBound;
   toolContext: ToolContext;
@@ -218,7 +219,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
   const finalizeCtx: FinalizeContext = {
     tools: deps.tools,
     executionCwd: deps.toolContext.executionCwd,
-    projectRoot: deps.toolContext.projectRoot,
+    stateDir: deps.toolContext.stateDir,
     artifactScopeId: deps.artifactScopeId,
     outputBound: deps.outputBound,
     toolContext: deps.toolContext,
@@ -565,7 +566,7 @@ async function finalizeEntry(entry: ToolEntry, ctx: FinalizeContext): Promise<vo
     retainedFullContent: entry.result.retainedFullContent,
     ...(uncapped ? { maxBytes: Number.POSITIVE_INFINITY } : {}),
     executionCwd: ctx.executionCwd,
-    projectRoot: ctx.projectRoot,
+    stateDir: ctx.stateDir,
     artifactScopeId: ctx.artifactScopeId,
     toolName: entry.tc.name,
     ...(ctx.toolContext.capabilities ? { capabilities: ctx.toolContext.capabilities } : {}),
@@ -761,7 +762,7 @@ async function applyTurnBudget(
   const replacements = await enforceTurnBudget(budgetEntries, {
     budgetChars: ctx.outputBound.chars,
     executionCwd: ctx.executionCwd,
-    projectRoot: ctx.projectRoot,
+    stateDir: ctx.stateDir,
     artifactScopeId: ctx.artifactScopeId,
     ...(ctx.toolContext.capabilities ? { capabilities: ctx.toolContext.capabilities } : {}),
   });

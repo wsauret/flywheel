@@ -4,7 +4,8 @@ import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/fi
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store"
 import { readChildCompletionConversation } from "../../../../../../src/orchestration/session/control/children/child-completion-conversation"
 import { createSessionManager } from "../../../../../../src/orchestration/session/manager"
-import { temporaryDirectories } from "../../../../../helpers/directories"
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporaryDirectory = temporaryDirectories()
 const stores: LocalSqliteEventStore[] = []
@@ -12,9 +13,9 @@ afterEach(() => { for (const store of stores.splice(0)) store.close() })
 
 async function parentConversation() {
   const projectRoot = temporaryDirectory("child-completion-conversation-")
-  const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   stores.push(store)
-  const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+  const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
   const sessionId = await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent", initialState: "inactive" })
   const input = { reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) }
   return { store, sessionId, conversationId: "parent-conversation", input }

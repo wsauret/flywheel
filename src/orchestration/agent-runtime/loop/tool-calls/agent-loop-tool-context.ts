@@ -54,6 +54,7 @@ export function createAgentLoopToolContext(input: AgentLoopToolContextInput): Ag
     executionEnvironment: options.executionEnvironment,
     readLedger: new FileReadLedger(),
     projectRoot: options.projectRoot,
+    stateDir: options.stateDir,
     userDataRoot: options.userDataRoot,
     protectedTraversalRoots: options.protectedTraversalRoots,
     signal,

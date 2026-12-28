@@ -1,5 +1,6 @@
 import type { Redacted } from "effect";
 import type { CapabilityAdmission, CapabilityGrant, CapabilityRequest, ModulePolicy } from "../../config/policy/module-policy.js";
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js";
 import type { LauncherScope } from "../../../infra/process-supervisor.js";
 import type { ToolAction } from "../../../infra/definitions/workflow/workflow-types.js";
 import type { SessionFactWriter } from "../../session/persistence/session-fact-writer.js";
@@ -486,7 +487,7 @@ export interface ToolNameMap {
 }
 
 /** The part of a tool context known before a call is admitted. */
-export type ToolAdmissionContext = Pick<ToolContext, "executionCwd" | "executionEnvironment" | "protectedTraversalRoots" | "scratchDir" | "readToolPath"> & Partial<Pick<ToolContext, "projectRoot">>;
+export type ToolAdmissionContext = Pick<ToolContext, "executionCwd" | "executionEnvironment" | "protectedTraversalRoots" | "scratchDir" | "readToolPath"> & Partial<Pick<ToolContext, "projectRoot" | "stateDir" | "userDataRoot">>;
 
 /** Reads a path as a tool input spells it, relative to `root`, into the absolute path that it names. */
 export type ToolPathReader = (root: string, rawPath: string) => Promise<string>;
@@ -531,6 +532,8 @@ export interface ToolContext {
    *  audit and consent evidence - is scoped to this directory, never to
    *  `executionCwd`. */
   projectRoot: string;
+  /** The directory that holds the state of the project. */
+  stateDir: ProjectStateDir;
   /** Startup-owned account directory. Never derived from the shell's HOME. */
   userDataRoot: string;
   /** Canonical credential roots rejected only when directory traversal discovers them through a linked child. */
@@ -602,7 +605,7 @@ export interface ToolContext {
    *  level). With `modelRequestId` it is the identity pair every durable fact
    *  of this call must echo, or startup replay rejects the ledger. */
   parentToolUseId?: string;
-  /** Stable directory scope for dropped output under `.flywheel/agent-outputs/`. */
+  /** Stable directory scope for dropped output under `agent-outputs/` of the project's data folder. */
   artifactScopeId: string;
   /** Stable scope for remote search result references. */
   retrievalSessionId: string;

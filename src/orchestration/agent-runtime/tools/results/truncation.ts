@@ -11,13 +11,14 @@
  *    truncate and save the original `content` as the breadcrumb.
  *
  * Either way the saved file lives under
- * `.flywheel/agent-outputs/<artifactScopeId>/<toolName>_<ts>_<id>.txt`, and a
- * single recovery notice is appended to the returned text. Aged-out
+ * `agent-outputs/<artifactScopeId>/<toolName>_<ts>_<id>.txt` of the project's
+ * data folder, and a single recovery notice is appended to the returned text. Aged-out
  * breadcrumbs are swept project-wide by `session/persistence/storage/session-artifacts.ts`; a
  * resumed session's durable transcript can still instruct the model to read a
  * breadcrumb written before the runner that created it exited.
  */
 
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js";
 import { displayRelativePath } from "../../../../infra/substrate/output/tools/detail-helpers.js";
 import type { LlmToolOutputPart } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import type { ContentBlock } from "../../../../infra/providers/llm/conversation/conversation-message.js";
@@ -50,7 +51,7 @@ function retrievalWays(has: CapabilityCheck): RetrievalWays {
 /** Where a dropped payload is saved, and who reads the notice that names it. */
 interface OutputArtifactContext {
   executionCwd: string;
-  projectRoot: string;
+  stateDir: ProjectStateDir;
   /** Breadcrumb tree the dropped payload is saved into. */
   artifactScopeId: string;
   /** The agent check of the agent that reads the result, which decides how the notice says to retrieve the saved
@@ -90,7 +91,7 @@ export async function limitOutput(
     retainedFullContent,
     maxBytes = TOOL_RESULT_MAX_BYTES,
     executionCwd,
-    projectRoot,
+    stateDir,
     artifactScopeId,
     toolName = "output",
     capabilities,
@@ -106,7 +107,7 @@ export async function limitOutput(
     };
   }
 
-  const savedPath = retainedFullContent?.path ?? await saveFullOutput(fullContent ?? content, toolName, projectRoot, artifactScopeId);
+  const savedPath = retainedFullContent?.path ?? await saveFullOutput(fullContent ?? content, toolName, stateDir, artifactScopeId);
   const notice = savedPath
     ? savedOutputNotice(savedPath, executionCwd, capabilities)
     // Breadcrumb write failed: every shell drop still shows its own inline
@@ -194,7 +195,7 @@ export async function enforceTurnBudget(
     if (total <= budget) break;
     const text = joinTextParts(entry.content);
     const savedPath = entry.fullContentPath
-      ?? await saveFullOutput(text, entry.toolName, options.projectRoot, options.artifactScopeId);
+      ?? await saveFullOutput(text, entry.toolName, options.stateDir, options.artifactScopeId);
     const block = persistedPreviewBlock(text, savedPath ? displayRelativePath(savedPath, options.executionCwd) : null, options.capabilities);
     const imageParts = entry.content.filter((part) => part.type === "image");
     replacements.push({ toolUseId: entry.toolUseId, content: [{ type: "text", text: block }, ...imageParts] });

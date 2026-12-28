@@ -18,7 +18,7 @@ import { createSessionFactWriter } from "../../../../../src/orchestration/sessio
 import { WorkflowInjectionQueue } from "../../../../../src/orchestration/workflow-host/execution/injection-queue.js"
 import { backgroundScriptMeta } from "../../../../../src/orchestration/session/control/background-work/background-scripts.js"
 import { readBackgroundCommands } from "../../../../../src/orchestration/session/runtime-facts/background-index-projection.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { handedOverRow, handoverAuthority } from "../../agent-runtime/_command-handover-fixtures.js"
 
 const temporaryDirectory = temporaryDirectories()
@@ -59,7 +59,7 @@ test.each(["closing", "closed"] as const)("a command that settles while its host
   const store = createSqliteEventStore(join(projectRoot, "facts.sqlite"))
   const reader = asAsyncEventReadSurface(store)
   const writer = asAsyncEventWriter(store)
-  const deps = { conversationId: "conversation", sessionId: "child", projectRoot, store: reader, projectionReader: reader, writer }
+  const deps = { conversationId: "conversation", sessionId: "child", ...projectFolders(projectRoot), store: reader, projectionReader: reader, writer }
   const conversation = createConversationTreeWriterController(deps)
   const attempts = spyOn(conversation, "holdBackgroundNotification")
   const background = createChildBackgroundExecution({
@@ -108,7 +108,7 @@ test("closing a child cancels an already scheduled delivery retry and leaves rec
   const store = createSqliteEventStore(join(projectRoot, "facts.sqlite"))
   const reader = asAsyncEventReadSurface(store)
   const writer = asAsyncEventWriter(store)
-  const deps = { conversationId: "conversation", sessionId: "child", projectRoot, store: reader, projectionReader: reader, writer }
+  const deps = { conversationId: "conversation", sessionId: "child", ...projectFolders(projectRoot), store: reader, projectionReader: reader, writer }
   const conversation = createConversationTreeWriterController(deps)
   const hold = conversation.holdBackgroundNotification.bind(conversation)
   const admitted = Promise.withResolvers<void>()
@@ -239,7 +239,7 @@ test.each([
   /** One process of the child: its host over the shared store, which crashes at the write of a settled script when told to. */
   const start = (crashes: boolean) => {
     const conversation = createConversationTreeWriterController({
-      conversationId: "conversation", sessionId: "child", projectRoot, store: reader, projectionReader: reader,
+      conversationId: "conversation", sessionId: "child", ...projectFolders(projectRoot), store: reader, projectionReader: reader,
       writer: { ...writer, append: async (event) => {
         if (!crashes || event.type !== "tool.background_command.recorded") return await writer.append(event)
         const stored = cut === "after" ? await writer.append(event) : undefined

@@ -14,9 +14,11 @@ import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.j
  *  label is what the help modal and the generated key reference show; adjacent
  *  rows with one label share one help row. */
 export const DEFAULT_BINDINGS = [
-  { commandId: "help", chord: "ctrl+p", label: KERNEL_COMMAND_NAMES.help },
+  { commandId: "chat.pin", chord: "ctrl+p", label: "Pin or unpin session" },
   { commandId: "new", chord: "ctrl+n", label: KERNEL_COMMAND_NAMES.new },
   { commandId: "sessions", chord: "ctrl+s", label: KERNEL_COMMAND_NAMES.sessions },
+  { commandId: "chat.last", chord: "ctrl+o", label: "Last session (quick presses go further back)" },
+  { commandId: "chat.needs-you", chord: "ctrl+l", label: "Next session that needs you" },
   { commandId: "find", chord: "ctrl+f", label: KERNEL_COMMAND_NAMES.find },
   { commandId: "tab.close", chord: "ctrl+w", label: "Close tab" },
   { commandId: "resume", chord: "ctrl+r", label: "Resume an interrupted session" },
@@ -37,9 +39,10 @@ export const DEFAULT_BINDINGS = [
   { commandId: "output.half-page-down", chord: "ctrl+pagedown", label: "Scroll half page" },
   { commandId: "output.top", chord: "home", label: "Jump to top / bottom" },
   { commandId: "output.bottom", chord: "end", label: "Jump to top / bottom" },
+  { commandId: "help", chord: "", label: KERNEL_COMMAND_NAMES.help },
 ] as const
 
-type KeymapCommandId = (typeof DEFAULT_BINDINGS)[number]["commandId"]
+export type KeymapCommandId = (typeof DEFAULT_BINDINGS)[number]["commandId"]
 
 /** The normalized key-event shape the resolver consumes. */
 interface KeymapKeyEvent {
@@ -52,7 +55,7 @@ interface KeymapKeyEvent {
 export interface Keymap {
   /** Effective binding lookup: key event -> semantic command id. */
   resolve(evt: KeymapKeyEvent): KeymapCommandId | null
-  /** Effective chord for display. Total: overrides replace, never remove. */
+  /** Effective chord for display. An empty string means no default or override. */
   chordFor(commandId: KeymapCommandId): string
 }
 
@@ -76,7 +79,7 @@ function isKeymapCommandId(id: string): id is KeymapCommandId {
 /** The effective chord of the keymap command that shares a slash command's
  *  id, so a command menu shows the shortcut of any command that has one. */
 export function chordForCommand(chordFor: Keymap["chordFor"], commandId: string): string | undefined {
-  return isKeymapCommandId(commandId) ? chordFor(commandId) : undefined
+  return isKeymapCommandId(commandId) ? chordFor(commandId) || undefined : undefined
 }
 
 function canonical(modifiers: ReadonlySet<string>, key: string): string {
@@ -137,6 +140,7 @@ export function createKeymap(overrides: KeybindingOverrides = {}) {
   const issues: string[] = []
   const defaults = new Map<KeymapCommandId, string>()
   for (const binding of DEFAULT_BINDINGS) {
+    if (!binding.chord) continue
     const parsed = parseChord(binding.chord)
     if (!parsed.ok) throw new Error(`Invalid default chord "${binding.chord}" for "${binding.commandId}": ${parsed.reason}`)
     defaults.set(binding.commandId, parsed.chord)
@@ -147,7 +151,7 @@ export function createKeymap(overrides: KeybindingOverrides = {}) {
     if (!isKeymapCommandId(commandId)) {
       issues.push(
         `Ignoring [keybindings] entry for unknown command "${commandId}". ` +
-          `Known commands: ${[...defaults.keys()].join(", ")}.`,
+          `Known commands: ${[...COMMAND_IDS].join(", ")}.`,
       )
       continue
     }
@@ -196,9 +200,7 @@ export function createKeymap(overrides: KeybindingOverrides = {}) {
       return chord ? (commandByChord.get(chord) ?? null) : null
     },
     chordFor(commandId) {
-      const chord = effective.get(commandId)
-      if (!chord) throw new Error(`No chord for keymap command "${commandId}"`)
-      return chord
+      return effective.get(commandId) ?? ""
     },
   }
   return { keymap, issues }

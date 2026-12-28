@@ -13,24 +13,25 @@ import { acquireSessionSummaryIndex } from "../../../../../src/orchestration/ses
 import { buildSessionCreatedFact } from "../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { createSessionMetadataProjection } from "../../../../../src/orchestration/session/metadata/session-metadata-projection.js"
 import { buildSessionMetadataAppend } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { entriesVisited } from "../../../../helpers/entries-visited.js"
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
 import { minimalSession } from "../../session/_session-persistence-fixtures.js"
 import { contextEvent, recordRuntimeEvent } from "../../session/_budget-store-fixtures.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
 /** A store of `count` chat sessions `s0`, `s1`, ..., each updated one second after the one before. */
 function storeOfSessions(count: number) {
   const root = temporary("runtime-background-scoped-")
-  const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
   store.appendBatch(Array.from({ length: count }, (_, index) => buildSessionMetadataAppend(`s${index}`, buildSessionCreatedFact(minimalSession({
     label: `s${index}`,
     lifecycleState: "inactive",
     lastUpdated: new Date(Date.UTC(2026, 0, 1) + index * 1_000).toISOString(),
   })))))
-  const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(root), asAsyncEventReadSurface(store), { shared: false })
+  const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectStateDir(root)), asAsyncEventReadSurface(store), { shared: false })
   return {
     root,
     store,
@@ -45,10 +46,10 @@ function storeOfSessions(count: number) {
 describe("createRuntimeBackgroundSnapshotProjector", () => {
   test("returns cold metadata immediately, then exact summary totals after joined replay", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-background-snapshot-test-"))
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(tmpDir), asAsyncEventReadSurface(store), { shared: false })
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
+    const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectStateDir(tmpDir)), asAsyncEventReadSurface(store), { shared: false })
     try {
-      const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
+      const manager = createSessionManager({ ...projectFolders(tmpDir), executionCwd: tmpDir, store })
       const sessionId = await manager.createChat({ name: "Session bug", initialState: "inactive" })
       const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
       await recordRuntimeEvent(writer.record, {
@@ -98,10 +99,10 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
     const workspace = storeOfSessions(2)
     try {
       await workspace.index.replay()
-      const db = new Database(resolveSessionSummaryDbFile(workspace.root))
+      const db = new Database(resolveSessionSummaryDbFile(projectStateDir(workspace.root)))
       try { db.exec("pragma user_version = 15") } finally { db.close() }
       workspace.store.append(buildSessionMetadataAppend("later", buildSessionCreatedFact(minimalSession({ label: "later", lifecycleState: "inactive" }))))
-      const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(workspace.root), asAsyncEventReadSurface(workspace.store), { shared: false, rebuilds: false })
+      const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectStateDir(workspace.root)), asAsyncEventReadSurface(workspace.store), { shared: false, rebuilds: false })
       try {
         const projector = createRuntimeBackgroundSnapshotProjector(asAsyncEventReadSurface(workspace.store), index, workspace.root)
         const read = await projector.readImmediate()
@@ -119,10 +120,10 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
 
   test("a corrupt stream summary states a budget error naming the generation speed and keeps the totals", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-background-snapshot-generation-"))
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(tmpDir), asAsyncEventReadSurface(store), { shared: false })
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
+    const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectStateDir(tmpDir)), asAsyncEventReadSurface(store), { shared: false })
     try {
-      const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
+      const manager = createSessionManager({ ...projectFolders(tmpDir), executionCwd: tmpDir, store })
       const sessionId = await manager.createChat({ name: "Damaged speed", initialState: "inactive" })
       const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
       await recordRuntimeEvent(writer.record, { type: "model.turn.completed", data: { total_cost_usd: 1.5, usage: { input_tokens: 1_000, output_tokens: 200 } } })
@@ -143,10 +144,10 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
 
   test("reports exact zero totals before the first use and catches up with appended usage", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-background-snapshot-incremental-"))
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(tmpDir), asAsyncEventReadSurface(store), { shared: false })
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
+    const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectStateDir(tmpDir)), asAsyncEventReadSurface(store), { shared: false })
     try {
-      const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
+      const manager = createSessionManager({ ...projectFolders(tmpDir), executionCwd: tmpDir, store })
       const sessionId = await manager.createChat({ name: "Incremental", initialState: "inactive" })
       const projector = createRuntimeBackgroundSnapshotProjector(asAsyncEventReadSurface(store), index, tmpDir)
 
@@ -234,10 +235,10 @@ describe("createRuntimeBackgroundSnapshotProjector", () => {
 
   test("matches foreground degraded recovery rows", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-background-degraded-parity-"))
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
-    const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(tmpDir), asAsyncEventReadSurface(store), { shared: false })
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
+    const index = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectStateDir(tmpDir)), asAsyncEventReadSurface(store), { shared: false })
     try {
-      const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store })
+      const manager = createSessionManager({ ...projectFolders(tmpDir), executionCwd: tmpDir, store })
       const sessionId = await manager.createChat({ name: "Recovered", initialState: "inactive" })
       store.append({
         aggregateId: `session:${sessionId}`,

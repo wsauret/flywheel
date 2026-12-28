@@ -44,10 +44,10 @@ export function placeOf(imageArn: string): CloudPlace {
 }
 
 /** The image from which the machines of a project start in one account and region, or undefined for none. */
-export function servingImage(images: ReadonlyMap<string, StoredImage>, projectRoot: string, { account, region }: CloudPlace): ServingImage | undefined {
-  for (const [arn, { projectRoot: root, active }] of images) {
+export function servingImage(images: ReadonlyMap<string, StoredImage>, addressName: string, { account, region }: CloudPlace): ServingImage | undefined {
+  for (const [arn, { projectRoot: name, active }] of images) {
     const place = placeOf(arn)
-    if (root === projectRoot && place.account === account && place.region === region && active) return { arn, version: active.version, inputs: active.inputs }
+    if (name === addressName && place.account === account && place.region === region && active) return { arn, version: active.version, inputs: active.inputs }
   }
   return undefined
 }

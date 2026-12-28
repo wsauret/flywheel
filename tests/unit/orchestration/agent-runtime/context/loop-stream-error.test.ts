@@ -10,6 +10,7 @@ import { asModelClient, ownHistoryTarget } from "../_model-client.js";
 import { assemblyPinned, RequestToolMap } from "../../../../helpers/request-tool-surface.js";
 import { compactInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 
 describe("agent loop stream_error recovery", () => {
@@ -39,7 +40,7 @@ describe("agent loop stream_error recovery", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "work",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "failed-checkpoint", promptCacheKey: "failed-checkpoint",
       artifactScopeId: "failed-checkpoint",
       retrievalSessionId: "failed-checkpoint",
@@ -102,7 +103,7 @@ describe("agent loop stream_error recovery", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "work",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "content-filter", promptCacheKey: "content-filter",
       artifactScopeId: "content-filter",
       retrievalSessionId: "content-filter",
@@ -167,7 +168,7 @@ describe("agent loop stream_error recovery", () => {
           inputSchema: { type: "object", properties: {} }, execute: async () => ({ content: "unused", outcome: "ok" }),
         }]])),
         systemPrompt: stableSystemPrompt("test"), instruction: null,
-        executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+        executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
         providerSessionKey: "content-refusal", promptCacheKey: "content-refusal", artifactScopeId: "content-refusal", retrievalSessionId: "content-refusal",
         onEvent: () => {},
         onSystemMessage: (message) => { shown.push(message); },

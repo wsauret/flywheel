@@ -4,7 +4,8 @@ import * as path from "node:path"
 import { AuthProfileManager } from "../../../src/orchestration/auth/auth-profile-manager.js"
 import { AuthProfileStore } from "../../../src/infra/providers/auth/store/auth-profile-store.js"
 import { attachProjectRuntime, canonicalDirectories, stopProjectRuntime } from "./_project-runtime.js"
-import { socketTemporaryRoot } from "../../helpers/directories.js"
+import { foldersAt } from "../../../src/infra/projects/project-place.js"
+import { socketTemporaryRoot, projectFolders } from "../../helpers/directories.js"
 
 // Short on purpose: the runtime binds a unix socket under this account home,
 // and a socket path is bounded (104 bytes on macOS).
@@ -41,8 +42,8 @@ describe("cross-owner auth profile observation", () => {
       operation.create("client").close()
     })
 
-    const firstDirectories = canonicalDirectories({ executionCwd: firstProject, projectRoot: firstProject, accountHome, userDataRoot })
-    const secondDirectories = canonicalDirectories({ executionCwd: secondProject, projectRoot: secondProject, accountHome, userDataRoot })
+    const firstDirectories = canonicalDirectories({ executionCwd: firstProject, ...projectFolders(firstProject), accountHome, userDataRoot })
+    const secondDirectories = canonicalDirectories({ executionCwd: secondProject, ...projectFolders(secondProject), accountHome, userDataRoot })
     let disposeFirst: (() => Promise<void>) | undefined
     let disposeSecond: (() => Promise<void>) | undefined
     try {
@@ -110,7 +111,7 @@ describe("cross-owner auth profile observation", () => {
 
       // The runtime resolves its project root through the filesystem; the binding
       // it watches is keyed by that resolved spelling.
-      const secondManager = new AuthProfileManager({ userDataRoot, projectRoot: secondDirectories.projectRoot })
+      const secondManager = new AuthProfileManager({ userDataRoot, ...foldersAt(userDataRoot, secondDirectories.projectRoot) })
       expect((await secondManager.bind("client")).ok).toBe(true)
       await waitFor("second owner project default", secondDefaults, (view) => view.auth.profile.id === "client")
       expect((await firstDefaults()).auth.profile.id).toBe("work")

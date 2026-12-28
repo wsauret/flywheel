@@ -2,13 +2,13 @@ import { Database, SQLiteError } from "bun:sqlite"
 import { copyFileSync, constants, existsSync, rmSync, statSync } from "node:fs"
 
 import { errorMessage } from "../../diagnostics/error-message.js"
-import type { EventStoreReadSurface } from "./event-store-types.js"
-import { openReadonlyEventReader, type EventStoreReader } from "./sqlite-event-store.js"
+import { openReadonlyEventReader, type EventStoreReader, type EventStoreReaderOptions } from "./sqlite-event-store.js"
 
 /** How often a snapshot or a read starts again because another process opened
  *  or closed the store under it, which is rare. */
 const ATTEMPTS = 5
 const RETRY_MS = 200
+const JOURNAL_POLL_MS = 5
 
 /** Copies the event store at `source` to the new file `target` as one
  *  committed state, while other processes write and checkpoint it, and never
@@ -45,30 +45,59 @@ export async function snapshotEventStore(source: string, target: string): Promis
   }
 }
 
-/** Reads the event store at `file`, which another process can open, write, or
- *  close meanwhile, and never writes it. macOS opens no store read-only that
- *  was left in WAL mode with no log. Nothing has such a store open, so its
- *  file alone is the state, and a read that somebody opened it under starts
- *  again. */
-export function readEventStoreFile<Result>(file: string, read: (reader: EventStoreReadSurface) => Result): Result {
+/** Reads the event store at `file`, which another connection can open, write,
+ *  or close meanwhile, and never writes it. `read` finishes before it returns,
+ *  because the store closes then, and it can run more than once.
+ *
+ *  A store that nothing changes is read as its file alone, with no lock
+ *  (ARCH-RUNTIME-092). A store left in WAL mode with no log opens for no
+ *  reader on macOS in another way. Such a read can see a change half done, so
+ *  one that the store changed under starts again, also when it threw.
+ *
+ *  A store with a log is read with locks, unless `mayLock` answers no. A
+ *  caller passes it when its own process can own the store: on macOS the locks
+ *  of a second connection in the owner's process make the owner's open,
+ *  writes, and close fail with an I/O error. A store with a rollback journal
+ *  is in the middle of a transaction, such as a migration at an open, so the
+ *  read waits for its end as it waits for a lock.
+ *
+ *  It throws `SQLITE_BUSY` when that wait passes `busyTimeoutMs`, when the
+ *  store changed under every attempt, and when it may not lock. */
+export function readEventStoreFile<Result>(file: string, read: (reader: Omit<EventStoreReader, "close">) => Result, { mayLock = () => true, busyTimeoutMs = 5_000 }: EventStoreReaderOptions & { readonly mayLock?: () => boolean } = {}): Result {
   const readFrom = (reader: EventStoreReader): Result => {
     try { return read(reader) } finally { reader.close() }
   }
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return readFrom(openReadonlyEventReader(file))
-    } catch (cause) {
-      if (!(cause instanceof SQLiteError) || cause.code !== "SQLITE_CANTOPEN" || attempt === ATTEMPTS) throw cause
+  const deadline = performance.now() + busyTimeoutMs
+  let changedUnder: unknown
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+    while (existsSync(`${file}-journal`)) {
+      if (performance.now() >= deadline) throw storeBusy(`the event store at ${file} is in the middle of a transaction`)
+      Bun.sleepSync(JOURNAL_POLL_MS)
+    }
+    if (existsSync(`${file}-wal`)) {
+      if (!mayLock()) throw storeBusy(`the event store at ${file} is open in this process`)
+      try {
+        return readFrom(openReadonlyEventReader(file, { busyTimeoutMs }))
+      } catch (cause) {
+        // The last connection closed between the two looks at the store.
+        if (!(cause instanceof SQLiteError) || cause.code !== "SQLITE_CANTOPEN" || attempt === ATTEMPTS) throw cause
+      }
+      continue
     }
     const before = restingIdentity(file)
-    if (before === undefined) continue
     try {
-      const result = readFrom(openReadonlyEventReader(file, { immutable: true }))
-      if (restingIdentity(file) === before) return result
+      const result = readFrom(openReadonlyEventReader(file, { busyTimeoutMs, immutable: true }))
+      if (before !== undefined && restingIdentity(file) === before) return result
     } catch (cause) {
       if (restingIdentity(file) === before) throw cause
+      changedUnder = cause
     }
   }
+  throw storeBusy(`the event store at ${file} changed under every read`, changedUnder)
+}
+
+function storeBusy(message: string, cause?: unknown): Error {
+  return Object.assign(new Error(message, { cause }), { code: "SQLITE_BUSY" })
 }
 
 /** Copies under a read transaction, or answers nothing when the last
@@ -114,12 +143,13 @@ function copyAtRest(source: string, target: string): number | undefined {
   }
 }
 
-/** What stays the same while nothing opens the store at `file`, or nothing
- *  when somebody has it open. */
+/** What stays the same while nothing changes the store at `file`, or nothing
+ *  when it is absent or has a log or a rollback journal, whose connection can
+ *  change it now. */
 function restingIdentity(file: string): string | undefined {
-  if (existsSync(`${file}-wal`)) return undefined
-  const { ino, size, mtimeNs, ctimeNs } = statSync(file, { bigint: true })
-  return [ino, size, mtimeNs, ctimeNs].join(":")
+  if (existsSync(`${file}-wal`) || existsSync(`${file}-journal`)) return undefined
+  const found = statSync(file, { bigint: true, throwIfNoEntry: false })
+  return found && [found.ino, found.size, found.mtimeNs, found.ctimeNs].join(":")
 }
 
 function newestPosition(db: Database): number {

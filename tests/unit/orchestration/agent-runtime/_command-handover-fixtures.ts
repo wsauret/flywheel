@@ -8,6 +8,7 @@ import type { LauncherScope } from "../../../../src/infra/process-supervisor"
 import type { CommandHandoverAuthority } from "../../../../src/orchestration/agent-runtime/background-execution/command-handover"
 import type { CommandHandoverRow } from "../../../../src/orchestration/session/command-handover"
 import type { SavedWorkRow } from "../../../../src/orchestration/session/control/saved-work"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 export type AdoptionAnswer = Awaited<ReturnType<LauncherScope["adoptOwned"]>>
 
@@ -65,7 +66,7 @@ export function handoverAuthority(input: {
       spawnOwned: input.spawnOwned ?? (async () => { throw new Error("this executor launches nothing") }),
     },
     userDataRoot: USER_DATA_ROOT,
-    projectRoot: input.projectRoot ?? "/scratch/project",
+    stateDir: projectStateDir(input.projectRoot ?? "/scratch/project"),
     lane: "dev",
     handsOver: () => typeof input.handsOver === "function" ? input.handsOver() : input.handsOver === true,
     takeKept: input.takeKept ?? (async () => undefined),

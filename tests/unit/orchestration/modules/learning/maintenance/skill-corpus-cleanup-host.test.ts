@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runSkillCorpusCleanupForProject } from "../../../../../../src/orchestration/modules/learning/maintenance/skill-corpus-cleanup-host.js";
 import { runSkillMaintenanceForProject } from "../../../../../../src/orchestration/modules/learning/maintenance/skill-maintenance-host.js";
-import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { withEventStore } from "../../../../../../src/infra/substrate/store/with-event-store.js";
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import type { StartupDirectories } from "../../../../../../src/infra/platform/files/directory-authorities.js";
@@ -32,10 +32,10 @@ describe("skill maintenance request hosts", () => {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: candidate-${index}\ndescription: Use for candidate ${index}.\nmanaged: flywheel\n---\nA repeatable procedure.\n`);
     }
-    return { accountHome, userDataRoot, projectRoot, executionCwd: projectRoot };
+    return { accountHome, userDataRoot, ...projectFolders(projectRoot), executionCwd: projectRoot };
   }
   const hosts = [
-    { name: "cleanup", run: (dirs: StartupDirectories) => withEventStore(dirs.projectRoot, (store) => runSkillCorpusCleanupForProject({ directories: dirs, launcher, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), force: true })) },
+    { name: "cleanup", run: (dirs: StartupDirectories) => withEventStore(dirs.stateDir, (store) => runSkillCorpusCleanupForProject({ directories: dirs, launcher, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), force: true })) },
     { name: "maintain", run: (dirs: StartupDirectories) => runSkillMaintenanceForProject({ directories: dirs, launcher, surveyOnly: true }) },
   ];
 

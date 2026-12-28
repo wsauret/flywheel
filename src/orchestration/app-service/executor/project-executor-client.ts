@@ -195,6 +195,7 @@ export function createProjectExecutorClient(input: {
   readonly admit: () => Promise<void>
   readonly projectId: string
   readonly projectLabel: string
+  readonly addressName: string
   readonly generation: number
   readonly directories: StartupDirectories
   readonly endpoints: ProjectExecutorInitialization["endpoints"]
@@ -257,7 +258,7 @@ export function createProjectExecutorClient(input: {
     lifecycle: authenticator.issue("lifecycle").credential,
   }
   const init = encodeProjectExecutorInitialization({
-    projectId: input.projectId, projectLabel: input.projectLabel, generation: input.generation,
+    projectId: input.projectId, projectLabel: input.projectLabel, addressName: input.addressName, generation: input.generation,
     directories: input.directories, endpoints: input.endpoints, credentials,
     workerUrl: input.workerUrl, allowPersistentProcesses: input.allowPersistentProcesses, heartbeatIntervalMs,
     accountPid: process.pid,
@@ -647,7 +648,7 @@ export function createProjectExecutorClient(input: {
       }
       // The executor is gone with its container, so its log files are closed
       // and can be kept past routine ones for whoever reads this record.
-      const logFiles = executorPid === undefined ? [] : DebugLog.markUnexpectedExit(resolveDebugLogDirectory(input.directories.projectRoot), executorPid)
+      const logFiles = executorPid === undefined ? [] : DebugLog.markUnexpectedExit(resolveDebugLogDirectory({ stateDir: input.directories.stateDir }), executorPid)
       log.error("executor process exited unexpectedly", {
         executorPid, supervisorPid: owned.pid, lifetimeMs,
         ...(exit.signal === null ? { code: exit.code } : { signal: exit.signal }), statusOf: exit.statusOf,

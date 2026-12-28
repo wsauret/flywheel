@@ -76,7 +76,7 @@ A project is open in at most one process of a lane and in at most one lane at a 
 
 ## ARCH-RUNTIME-094: A holder on another system counts until it is known to be gone
 
-A holder record names the system that wrote it, and a record of another system counts as a live holder. Nobody opens, moves, joins, or rebuilds a store with such a holder, and a command that only reads a store is a holder while it reads. Its own system removes the record when the holder closes. Where two systems share one kernel, as two containers do, the kernel says whether the holder runs, and nobody is asked. For any other holder that was killed, the person's answer removes the records that they were asked about, never a later one.
+A holder record names the system that wrote it, and a record of another system counts as a live holder. Nobody opens, moves, joins, rebuilds, or reads a store with such a holder. Whoever only reads a store is a holder while they read; only other systems count the reader of closed projects (ARCH-RUNTIME-092). Its own system removes a holder's record on close. Where two systems share one kernel, as two containers do, the kernel says whether the holder runs. For any other killed holder, the person's answer removes the records that they were asked about, never a later one.
 
 Because: Neither a lock of the store nor a question to the kernel crosses the border of a virtual machine, and two systems that write one store destroy it.
 Not: Reading a record of another boot as one that an earlier start of this system left.
@@ -130,9 +130,9 @@ Passive catalog, detail, workflow-view, change-summary, and module reads for ses
 
 Because: Browsing history must not wake execution, and live tail and settlement state stay intact only where they are produced.
 
-## ARCH-RUNTIME-092: A read of a closed project's store claims nothing
+## ARCH-RUNTIME-092: A read of a closed project's store claims nothing on its own system
 
-A read of a closed project's store is read-only and short, holds no state lease, and tries again when an open or a close is in progress. While a client reads the account feed, the service checks each closed store at a fixed interval for changes by another process, and folds only those changes.
+A read of a closed project's store is read-only and short, holds no state lease, and tries again when an open or a close is in progress. Only another system counts the reader, for as long as it reads (ARCH-RUNTIME-094). The account service checks each closed store at a fixed interval for changes by another process, even between readers, and folds only those changes. A check of a store whose files did not change opens and writes nothing.
 Because: A reader that holds the lease makes an open beside it skip its maintenance.
 Not: A file watch, which misses the commits of a process that keeps its store open.
 
@@ -376,7 +376,7 @@ Not: An account-wide role or provider-setting layer that profiles fall back to.
 
 ## ARCH-RUNTIME-086: Each setting declares one scope
 
-Every setting declares exactly one scope: the account, one project, or one auth profile, and every client reads the scope from that one declaration. A project setting lives in the account configuration keyed by the canonical project root, never in project-local configuration. No account-wide layer sits under a project setting, and no project falls back to another project's value.
+Every setting declares exactly one scope: the account, one project, or one auth profile, and every client reads the scope from that one declaration. A project setting lives in the account data root, in one file of the project's entry once the account chose the entries, never in the project root, where a repository could bring it. No account-wide layer sits under a project setting, and no project falls back to another project's value.
 
 Not: An account-wide default that each project overrides, which lets a change made for one project act on every other project.
 

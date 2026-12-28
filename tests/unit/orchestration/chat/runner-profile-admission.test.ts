@@ -5,13 +5,14 @@ import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/pa
 import type { AuthProfileResolution } from "../../../../src/orchestration/auth/auth-profile-manager.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
 import { createSessionAuthAdmission } from "../../../../src/orchestration/auth/session-auth-profile.js"
-import { temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { createAgentRuntime } from "../../../../src/orchestration/agent-runtime/runner/factory.js"
 import { describeAgentFailure } from "../../../../src/orchestration/agent-runtime/runner/failure-message.js"
 import { providerModelEligibilityDecision } from "../../../../src/orchestration/config/models/provider-model-eligibility.js"
 import { testAuthContext } from "../../../helpers/auth-context.js"
 import { fixtureDefinitions } from "../../../helpers/project-definitions.js"
 import { testCapabilityModules, testRuntimeConfigCapture } from "../../../helpers/request-tool-surface.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporaryDirectory = temporaryDirectories()
 
@@ -204,8 +205,8 @@ describe("session auth admission", () => {
 
   test("keeps a held admission intact when an environment override changes the session's effective profile", async () => {
     const projectRoot = temporaryDirectory("flywheel-auth-profile-readmission-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
-    const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
+    const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
     const sessionId = await manager.createChat({ name: "Profile readmission", authProfileId: "profile-a" })
     let resolution: AuthProfileResolution = {
       id: "profile-a",

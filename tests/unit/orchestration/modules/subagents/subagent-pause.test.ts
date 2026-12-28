@@ -11,6 +11,7 @@ import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { registerTestChildRun } from "../../../../helpers/live-child-run.js"
 import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
 import { continuationParentHost, continuationService, createRoot, heldRunner, runs, subagentChildHarnesses } from "./_subagent-child-fixtures.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 const createHarness = subagentChildHarnesses()
 
@@ -24,12 +25,12 @@ test.each(["person", "agent"] as const)("an interrupt of a subagent by the %s en
   const access = makeContext().capabilityAccess
   const host = continuationService(harness, runner.createAgent, {}, async () => rootHost.runner)
   const children = createChildSessionControl({
-    manager: harness.manager, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer, projectRoot: harness.projectRoot,
+    manager: harness.manager, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer, ...projectFolders(harness.projectRoot),
     modules: composeModuleServices([["subagents", host.service]]), deliverNotification: async () => false,
     hosts: () => composeModuleHosts([]), interrupt: async () => false,
   })
   const rootHost = continuationParentHost(harness, root.sessionId, root.conversationId, runner.createAgent, undefined, access, children)
-  const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
+  const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
   const dispatch = { agentRegistry: repoDefinitions().personas() }
   try {
     const launched = await harness.tool(root.sessionId, { ...dispatch, inheritableRuntimeSurfaces: rootHost.surfaces }).execute({ persona: "general", prompt: "Inspect the assignment.", rationale: TEST_RATIONALE }, context)
@@ -72,7 +73,7 @@ test("the parent agent's interrupt cuts its live child while the store holds the
   const cut: string[] = []
   const release = registerTestChildRun(harness.reader, { sessionId: "child", runId: "run", parentSessionId: "parent", parentConversationId: "conversation", parentToolCallId: "dispatch" })
   const children = createChildSessionControl({
-    manager: { ...harness.manager, read: () => new Promise(() => {}) }, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer, projectRoot: harness.projectRoot,
+    manager: { ...harness.manager, read: () => new Promise(() => {}) }, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer, ...projectFolders(harness.projectRoot),
     modules: composeModuleServices([]), deliverNotification: async () => false,
     hosts: () => composeModuleHosts([]), interrupt: async (id) => { cut.push(id); return true },
   })
@@ -93,7 +94,7 @@ test("an exit right after a person's interrupt of a subagent leaves its subagent
   const harness = createHarness(runner.createAgent)
   try {
     const root = await createRoot(harness.manager)
-    const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, availableTools: new Set(["read"]) })
+    const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, availableTools: new Set(["read"]) })
     const chain: string[] = []
     let parent = root
     for (const name of ["child", "grandchild", "great-grandchild"]) {

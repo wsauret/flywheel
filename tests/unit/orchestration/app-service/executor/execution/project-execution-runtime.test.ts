@@ -27,6 +27,8 @@ import { ACCOUNT_UPDATES_ONLY } from "../../../../../../src/orchestration/app-se
 import { unusedChildSessionControl } from "../../../../../helpers/child-session-control.js"
 import type { NotificationEpisodeInput } from "../../../../../../src/infra/substrate/events/notification-episode.js"
 import { AuthProfileManager } from "../../../../../../src/orchestration/auth/auth-profile-manager.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../../../helpers/directories.js"
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "execution-runtime-"))
@@ -35,10 +37,10 @@ function fixture() {
   const userDataRoot = join(accountHome, ".flywheel")
   mkdirSync(projectRoot, { recursive: true })
   mkdirSync(userDataRoot, { recursive: true })
-  const served = servedProjectState({ projectRoot, accountHome, userDataRoot })
+  const served = servedProjectState({ ...projectFolders(projectRoot), accountHome, userDataRoot })
   return {
     ...served,
-    paths: { projectRoot, executionCwd: projectRoot, accountHome, userDataRoot },
+    paths: { ...projectFolders(projectRoot), executionCwd: projectRoot, accountHome, userDataRoot },
     async close() { await served.close(); rmSync(root, { recursive: true, force: true }) },
   }
 }
@@ -52,7 +54,7 @@ const WORKER_BOOT_TEST_TIMEOUT_MS = 60_000
 
 function composeExecution(f: ReturnType<typeof fixture>, persistent: ReturnType<typeof createPersistentProcessManager>, notify?: (episode: NotificationEpisodeInput) => Promise<void>) {
   return createProjectExecutionRuntime({
-    ...f.paths, state: f.state, accountPid: process.pid,
+    ...f.paths, addressName: f.paths.projectRoot, state: f.state, accountPid: process.pid,
     workerUrl: new URL("../../../../../../src/cli/composition/worker-entry.ts", import.meta.url).href,
     launcher: {
       spawnOwned: async () => { throw new Error("No process may start during this test") },
@@ -94,7 +96,7 @@ test("execution composition opens no primary state connection and no usage datab
   const primaryConnections = new Map<Database, string>()
   const original = Database.prototype.exec
   const probe = spyOn(Database.prototype, "exec").mockImplementation(function(this: Database, sql: string) {
-    if (this.filename === resolveEventStoreDbFile(f.paths.projectRoot) && !primaryConnections.has(this)) primaryConnections.set(this, new Error(sql).stack ?? sql)
+    if (this.filename === resolveEventStoreDbFile(projectStateDir(f.paths.projectRoot)) && !primaryConnections.has(this)) primaryConnections.set(this, new Error(sql).stack ?? sql)
     if (this.filename === usageDbFile) usageConnections.push(new Error(sql).stack ?? sql)
     return original.call(this, sql)
   })
@@ -323,7 +325,7 @@ test("a settled child releases the conversation tree its writer held in the exec
       reader: kernel.runtime.runSync(EventReaderService),
       projectionReader: kernel.projectionReader,
       writer: kernel.eventWriter,
-      projectRoot: f.paths.projectRoot,
+      ...projectFolders(f.paths.projectRoot),
     })
     const childSessionId = authority.allocateId()
     const childConversationId = authority.allocateId()

@@ -10,7 +10,7 @@ import type { RuntimeSessionDetailView } from "../../../../src/protocol/session/
 import type { RuntimeUiPatch } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { fixture } from "./_project-control-client-fixture.js"
 import { durableRow } from "./_frontend-projection-fixtures.js"
-import { temporaryDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types.js"
@@ -22,16 +22,17 @@ import { publishTestWorkflow, startTestWorkflowMember } from "../session/_sessio
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js"
 import { replayDecodedWorkflow, transitionDecodedWorkflow } from "../../../../src/workflows/vm/control/transition.js"
 import { testSessionDetailProjection } from "../../../helpers/session-detail-projection.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 describe("runtime session protocol contract", () => {
   const tmp = temporaryDirectories()
   test("committed turn and parent Stop evidence replace held detail without activity or token churn", async () => {
     const projectRoot = tmp("detail-admission-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const reader = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
     const f = fixture()
-    const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+    const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
     const flowId = await publishTestWorkflow(manager)
     const childId = await startTestWorkflowMember(manager, store, flowId)
     const child = await manager.read(childId)

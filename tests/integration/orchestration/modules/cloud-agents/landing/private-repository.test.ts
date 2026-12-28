@@ -18,7 +18,7 @@ const keptText = async (home: Project, landing: Landing, path: string): Promise<
 }
 
 describe("work that did not land", () => {
-  test("stays whole when the project drops what the copy borrowed, until it lands and the agent is released", async () => {
+  test("stays whole when the project drops what the copy borrowed and the folder that keeps it moves, until it lands and the agent is released", async () => {
     const home = await project({ maxFileBytes: 1024 * 1024 })
     home.write("staged.txt", "first\n")
     await home.git("add", "staged.txt")
@@ -34,11 +34,46 @@ describe("work that did not land", () => {
     await home.git("gc", "--quiet", "--prune=now")
     expect([await keptText(home, landing, "staged.txt"), await keptText(home, landing, "own.txt")]).toEqual(["first", "own"])
 
-    expect(await home.restart().land({ directory: home.root, agent: "a", ...captured })).toMatchObject({ kind: "landed" })
+    const stateRoot = `${home.stateRoot}-moved`
+    renameSync(home.stateRoot, stateRoot)
+    const later = home.restart({ stateRoot })
+    expect(await later.land({ directory: home.root, agent: "a", ...captured })).toMatchObject({ kind: "landed" })
     expect([home.text("own.txt"), home.text("staged.txt")]).toEqual(["own\n", "second\n"])
-    await home.landings.release(home.root, "a")
-    const packs = join(home.stateRoot, readdirSync(home.stateRoot)[0]!, "objects", "pack")
+    await later.release(home.root, "a")
+    expect(existsSync(home.stateRoot)).toBe(false)
+    const packs = join(stateRoot, readdirSync(stateRoot)[0]!, "objects", "pack")
     expect(readdirSync(packs).filter(name => name.endsWith(".keep"))).toEqual([])
+  })
+
+  test("that came with a second store is taken in whole, also after a cut, beside what is kept here", async () => {
+    let cut = false
+    const home = await project({ maxFileBytes: 1024 * 1024, beforeLaunch: command => {
+      if (cut && command.includes("--honor-pack-keep")) throw new Error("cut")
+    } })
+    home.write("staged.txt", "first\n")
+    await home.git("add", "staged.txt")
+    const agent = await home.machine("a")
+    agent.write("large.bin", new Uint8Array(1024 * 1024 + 1))
+    const landing = await agent.land()
+    if (landing.kind !== "failed" || !landing.kept) throw new Error("the landing kept nothing")
+    const stateRoot = `${home.stateRoot}-own`
+    const own = await home.restart({ stateRoot }).capture(home.root, ["b"])
+    const [name = ""] = readdirSync(stateRoot)
+    const joined = join(stateRoot, `${name}.joined-1`)
+    renameSync(join(home.stateRoot, name), joined)
+    home.write("staged.txt", "second\n")
+    await home.git("add", "staged.txt")
+
+    cut = true
+    await home.restart({ stateRoot }).measure(home.root, own.commit)
+    expect(existsSync(joined)).toBe(true)
+    cut = false
+    await home.restart({ stateRoot }).measure(home.root, own.commit)
+    expect(readdirSync(stateRoot)).toEqual([name])
+    await home.git("gc", "--quiet", "--prune=now")
+    const gitDir = `--git-dir=${join(stateRoot, name)}`
+    expect(await home.git(gitDir, "show", `${landing.kept.commit}:staged.txt`)).toBe("first")
+    expect((await home.git(gitDir, "for-each-ref", "--format=%(refname)")).split("\n")).toEqual(["refs/flywheel/a/base", "refs/flywheel/a/work", "refs/flywheel/b/base"])
   })
 
   test("says so when it cannot be kept", async () => {

@@ -181,7 +181,7 @@ Not: Reference counts, or a scan of history beside a live project.
 
 ## ARCH-SUBSTRATE-063: Session content is readable compressed one release before it is written so
 
-A session content row holds its exact text or one self-contained compressed frame of that text. One seam at the store's statements restores it. Every hash, size, budget, and reader states text, and no statement reads inside stored content. This release reads both forms and state generations 2 and 3, and it writes plain text and generation 2 only. A release that writes a frame first raises the store to generation 3.
+A session content row holds its exact text or one self-contained compressed frame of that text. One seam at the store's statements restores it. Every hash, size, budget, and reader states text, and no statement reads inside stored content. This release reads both forms and state generations 2 to 4, and it writes plain text only. A release that writes a frame first raises the store to generation 3. Generation 4 says that a build that does not know the projects' entries does not find all data of the project there, and its store can hold frames too.
 
 Because: A build without this seam stops on a frame, so it must refuse the store instead.
 

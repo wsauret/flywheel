@@ -7,6 +7,7 @@ import { listDefinition } from "../../../../../../src/orchestration/agent-runtim
 import { executePreparedTool, prepareToolCall } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js";
 import { admitEveryTool } from "../../../../../helpers/request-tool-surface.js";
 import { makeContext, pathLines } from "../_fixtures.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 describe("list tool", () => {
   let tmpDir: string;
@@ -26,7 +27,7 @@ describe("list tool", () => {
     }
     const dispatch = (target: string) => executePreparedTool(
       prepareToolCall({ id: "list", name: "list", input: { path: target } }, new Map([["list", listDefinition]]), admitEveryTool),
-      makeContext({ executionCwd: tmpDir, projectRoot: tmpDir }),
+      makeContext({ executionCwd: tmpDir, ...projectFolders(tmpDir) }),
     );
     expect((await dispatch("src tests")).content).toBe("src tests/a.ts");
     const result = await dispatch("tests,src");

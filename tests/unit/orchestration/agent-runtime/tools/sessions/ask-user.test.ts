@@ -14,7 +14,7 @@ import type { SessionFact, SessionFactWriter } from "../../../../../../src/orche
 import { asRecord, isRecord } from "../../../../../../src/infra/guards/record.js";
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js";
 import { discardingSessionFactWriter } from "../../../../../helpers/event-writer-doubles.js";
-import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { REFUSED, workCopyEnvironment } from "../../../../../helpers/work-copy.js";
 import { writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -39,7 +39,7 @@ function recordingWriter(recorded: SessionFact[] = []): SessionFactWriter {
 function makeContext(toolUseId = "tool_question"): DispatchedToolContext {
   return dispatchedToolContext({
     executionCwd: "/scratch",
-    projectRoot: "/scratch",
+    ...projectFolders("/scratch"),
     userDataRoot: "/scratch/.test-account",
     artifactScopeId: "conversation-1",
     retrievalSessionId: "conversation-1",

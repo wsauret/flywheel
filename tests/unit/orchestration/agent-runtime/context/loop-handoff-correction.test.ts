@@ -10,6 +10,7 @@ import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime
 import type { ProviderStreamEvent, StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { ProviderRequestValidationError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { normalizeProviderAttemptFailure } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 // Item 3 of the Postel adoption list: the handoff correction loop is bounded.
 // Workflow workers run without a maxLLMCalls cap, so without this bound a
@@ -71,7 +72,7 @@ describe("agent-loop bounded handoff correction", () => {
     const run = runAgentLoop({
       signal: abort.signal,
       client, systemPrompt: stableSystemPrompt("test"), instruction: "go", executionCwd: "/scratch",
-      projectRoot: "/scratch", userDataRoot: "/scratch/account", providerSessionKey: "correction", promptCacheKey: "correction", artifactScopeId: "correction", retrievalSessionId: "correction",
+      ...projectFolders("/scratch"), userDataRoot: "/scratch/account", providerSessionKey: "correction", promptCacheKey: "correction", artifactScopeId: "correction", retrievalSessionId: "correction",
       persistence: { history: { append() {} } }, seed: { kind: "fresh" },
       handoff: { onContent() {} }, onEvent() {}, lifecycle: { onHandoffStarted() { closed++; } },
       tools: new RequestToolMap([["handoff", createHandoffTool({ schema: REQUIRED_SUMMARY_SCHEMA })], ["later", extra]]),
@@ -94,7 +95,7 @@ describe("agent-loop bounded handoff correction", () => {
     });
     const run = runAgentLoop({
       client, systemPrompt: stableSystemPrompt("test"), instruction: "go", executionCwd: "/scratch", signal: abort.signal,
-      projectRoot: "/scratch", userDataRoot: "/scratch/account", providerSessionKey: "correction", promptCacheKey: "correction", artifactScopeId: "correction", retrievalSessionId: "correction",
+      ...projectFolders("/scratch"), userDataRoot: "/scratch/account", providerSessionKey: "correction", promptCacheKey: "correction", artifactScopeId: "correction", retrievalSessionId: "correction",
       persistence: { history: { append() {} } }, seed: { kind: "fresh" },
       handoff: { onContent() {} }, onEvent() {}, lifecycle: { onHandoffStarted() {} },
       tools: new RequestToolMap([["handoff", createHandoffTool({ schema: REQUIRED_SUMMARY_SCHEMA })]]),
@@ -118,7 +119,7 @@ describe("agent-loop bounded handoff correction", () => {
     ]);
     const result = await runAgentLoop({
       client, systemPrompt: stableSystemPrompt("test"), instruction: "go", executionCwd: "/scratch",
-      projectRoot: "/scratch", userDataRoot: "/scratch/account", providerSessionKey: "correction", promptCacheKey: "correction", artifactScopeId: "correction", retrievalSessionId: "correction",
+      ...projectFolders("/scratch"), userDataRoot: "/scratch/account", providerSessionKey: "correction", promptCacheKey: "correction", artifactScopeId: "correction", retrievalSessionId: "correction",
       persistence: { history: { append() {} } }, seed: { kind: "fresh" },
       handoff: { onContent() {} }, onEvent() {}, lifecycle: { onHandoffStarted() { closed++; } },
       tools: new RequestToolMap([["handoff", createHandoffTool({ schema: REQUIRED_SUMMARY_SCHEMA })], ["later", extra]]),
@@ -140,7 +141,7 @@ describe("agent-loop bounded handoff correction", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "produce handoff",
       executionCwd: "/scratch",
-      projectRoot: "/scratch", userDataRoot: "/scratch/account", providerSessionKey: "correction", promptCacheKey: "correction", artifactScopeId: "correction", retrievalSessionId: "correction",
+      ...projectFolders("/scratch"), userDataRoot: "/scratch/account", providerSessionKey: "correction", promptCacheKey: "correction", artifactScopeId: "correction", retrievalSessionId: "correction",
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
       handoff: { onContent: (content) => { handoffs.push(content); } },

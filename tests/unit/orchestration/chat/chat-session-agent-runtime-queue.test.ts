@@ -18,6 +18,7 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { QUEUED_USER_INPUT_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/queued-user-inputs"
 import { temporaryDirectories } from "../../../helpers/directories"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 describe("chat session with agent runtime — queued message delivery", () => {
   let session: ChatRunner | null = null
 
@@ -299,7 +300,7 @@ describe("chat session queued message recall", () => {
 
   it("a recall whose cell retirement fails keeps the message queued, and a recall that succeeds returns the words only after the cell is gone", async () => {
     const projectRoot = temporary("chat-recall-retirement-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const sessionId = "chat-recall"
     const cells = () => store.readInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)
     // The store refuses the retirement, as a spent lock retry budget does.

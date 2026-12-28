@@ -9,8 +9,7 @@
 import type { ProjectDirectories, StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 import { asAsyncEventReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
-import { withEventStore } from "../../../../infra/substrate/store/with-event-store.js"
-import { prepareWorkspaceState } from "../../../workspace-state/workspace-state.js"
+import { readWorkspaceState } from "../../../workspace-state/workspace-state.js"
 import { memoryHistoryRows, memoryJournal, renderMemoryHistory } from "../curation/memory-journal.js"
 import { convertMarkdownMemory } from "../migrations/markdown-memory.js"
 import { renderMemoryCurationProposal } from "../curation/memory-curation.js"
@@ -62,7 +61,7 @@ export function runMemoryShow(args: readonly string[], directories: ProjectDirec
   }
   // This verb opens no project, so it cannot rely on the conversion that an open runs.
   convertMarkdownMemory(directories)
-  const config = createMemoryStoreConfig(directories.projectRoot, directories.accountHome)
+  const config = createMemoryStoreConfig(directories.stateDir, directories.accountHome)
   const targets: readonly LearningScope[] = LEARNING_REACHES
   if (options.json) {
     const stores = targets.map((target) => {
@@ -125,16 +124,7 @@ export async function runMemoryHistory(args: readonly string[], directories: Pro
     process.exitCode = 1
     return
   }
-  // The project's state generation is held for the read, and its named fact
-  // upgrades run first, so a write an earlier release recorded decodes under
-  // the current schema.
-  const prepared = prepareWorkspaceState(directories)
-  let rows: ReturnType<typeof memoryHistoryRows>
-  try {
-    rows = await withEventStore(directories.projectRoot, async (store) => memoryHistoryRows(await memoryJournal(asAsyncEventReadSurface(store)).replay(), options.store))
-  } finally {
-    prepared.generation.release()
-  }
+  const rows = await readWorkspaceState(directories, async (store) => memoryHistoryRows(await memoryJournal(asAsyncEventReadSurface(store)).replay(), options.store))
   console.log(options.json ? JSON.stringify(rows, null, 2) : renderMemoryHistory(rows))
 }
 

@@ -101,7 +101,7 @@ async function openedState() {
   const cleanup = setup.move()
   return {
     owner, state,
-    dbFile: resolveEventStoreDbFile(directories.projectRoot),
+    dbFile: resolveEventStoreDbFile(directories.stateDir),
     acquire: () => cleanup.adopt(owner.acquire(), (client) => client.close()),
     [Symbol.asyncDispose]: () => cleanup.disposeAsync(),
   }

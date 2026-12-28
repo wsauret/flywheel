@@ -66,7 +66,7 @@ import { createIdleCompactionPolicy } from "../../../chat/idle-compaction.js"
 import type { RuntimeRunnerCapabilities, RuntimeSupervisor } from "../../supervisor/runtime-supervisor-types.js"
 import { createFastSwitch } from "../../definitions/commands/fast-command.js"
 import { createCommandInvokeService } from "../../definitions/commands/command-invoke-service.js"
-import { doctorReport } from "../../module-health.js"
+import { doctorReport } from "../../definitions/commands/module-health.js"
 import { createRuntimeBackgroundLane } from "../../background/runtime-background-lane.js"
 import { runRuntimeShutdownBarrier, shutdownOwner, type RuntimeShutdownRequest, type RuntimeShutdownResult } from "../../runtime/runtime-shutdown.js"
 import { createRuntimeOwnership, type RuntimeOwnership } from "../../runtime/runtime-ownership.js"
@@ -96,6 +96,7 @@ import { createRuntimeWorkSettlement, serveChatSettlement, createSettledRuntimeD
 import { heldSessionLineage, sessionSubtree } from "../../../session/metadata/catalog/session-subtree.js"
 import { readChatTurnEnd } from "../../../session/control/chat-session-run-evidence.js"
 import { isResumableTurnEnd } from "../../../session/conversation/turn-end-record.js"
+import { stateFirstRoot } from "../../../workspace-state/former-data-folder.js"
 import type { MutationEvidenceService } from "../../projections/changes/mutation-evidence-service.js"
 import type { UsageAuthorityHost } from "../../../../infra/providers/llm/usage/usage-authority-host.js"
 const log = Log.create({ service: "runtime-composition" })
@@ -104,9 +105,11 @@ export interface RuntimeCompositionOptions extends StartupDirectories {
   /** The state Worker of the account service that serves this runtime. Its
    *  repairs record what an exit cut, and the next start continues it.
    *  Absent for a one-shot runtime, which continues nothing. */
-  readonly served?: Pick<ProjectStateSessionManager, "settleRecovery" | "recoverOrphanedRuns">
+  readonly served?: Pick<ProjectStateSessionManager, "settleRecovery" | "recoverOrphanedRuns"> & { readonly addressName: string }
   /** Resolves an invocation completion port for its bound root only. */
   readonly rootChatCompletion?: RuntimeRunnerCapabilities["rootChatCompletion"]
+  /** The project's id, which the record of a person's choice names. Absent for a one-shot runtime. */
+  readonly projectId?: string
   /** The account registry's label for this project, carried by every
    *  replacement blocker this composition reports. Defaults to the directory name. */
   readonly projectLabel?: string
@@ -237,12 +240,13 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   startupTrace("runtime composition start")
   const executionCwd = resolve(options.executionCwd)
   const projectRoot = resolve(options.projectRoot)
-  const { userDataRoot, accountHome, served } = options
-  const directories = { projectRoot, userDataRoot, accountHome } satisfies ProjectDirectories
+  const { userDataRoot, accountHome, stateDir, settingsDir, served } = options
+  const directories = { projectRoot, stateDir, ...(settingsDir === undefined ? {} : { settingsDir }), userDataRoot, accountHome } satisfies ProjectDirectories
   log.debug("runtime composition start", { projectRoot, executionCwd })
+  stateFirstRoot(directories, served?.addressName)
   scope.own("event-loop-lag-sampler", ensureEventLoopLagSampler({ observeStallsFromMs: RUNTIME_LOOP_STALL_OBSERVE_MS, warnOnStallMs: RUNTIME_LOOP_STALL_WARN_MS }), (sampler) => { sampler[Symbol.dispose]() })
   scope.own("persistent-process-client", options.persistentProcesses, (client) => { client.close() })
-  const runtimeConfig = scope.own("runtime-config", await createRuntimeConfigOwner({ userDataRoot }), (owner) => owner.dispose())
+  const runtimeConfig = scope.own("runtime-config", await createRuntimeConfigOwner({ userDataRoot, project: directories }), (owner) => owner.dispose())
   const { config: initialConfig, warnings: initialConfigWarnings } = runtimeConfig.snapshot()
   publishCustomProvidersFromConfig(initialConfig)
   if (initialConfigWarnings.length > 0) log.warn("runtime-config-normalized", { code: "runtime-config-normalized", count: initialConfigWarnings.length })
@@ -260,15 +264,15 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // Construct the lazy lane before the executor kernel so every foreground
   // summary view shares it. Construction does not start its Worker.
   const backgroundClient = scope.own(
-    "background-process-client", createProcessBackgroundClient({ workerUrl: options.workerUrl, logBase: projectRoot, rebuildsSummaries: false }), (owned) => owned.dispose(),
+    "background-process-client", createProcessBackgroundClient({ workerUrl: options.workerUrl, logHome: { stateDir }, rebuildsSummaries: false }), (owned) => owned.dispose(),
   )
   const backgroundLane = scope.own("background-lane", createRuntimeBackgroundLane(projectRoot, {
-    createClient: (laneCwd) => backgroundClient.acquire(laneCwd),
+    createClient: () => backgroundClient.acquire(directories),
   }), (lane) => lane.dispose())
   // One owner of the breadcrumb sweep for this runtime, which the runners of
   // every prepared profile ask. A pass reads every breadcrumb file of the
   // project, so it runs on the background Worker, never on this loop (ARCH-RUNTIME-011).
-  const breadcrumbMaintenance = createBreadcrumbMaintenance(projectRoot, (root) => backgroundClient.sweepBreadcrumbs(root))
+  const breadcrumbMaintenance = createBreadcrumbMaintenance(stateDir, () => backgroundClient.sweepBreadcrumbs(stateDir))
   startupTrace("runtime background lane prepared")
   endPrepare()
   const endKernel = beginStage("kernel")
@@ -310,10 +314,8 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // The ledger closes as the stop begins, so every wait the stop ends
   // continues in the next executor.
   const capacityWaits = scope.own("capacity-waits", registerCapacityWaits(eventReader, { reader: projectionReader, writer: eventWriter, ...(options.recordCapacityWake ? { recordWake: options.recordCapacityWake } : {}) }), (ledger) => { ledger.dispose() })
-  const commandHandover = composeExecutorCommandHandover({ reader: eventReader, projectionReader, writer: eventWriter, launcher: options.launcher, userDataRoot, projectRoot, keeper })
-  const streamingEditValidation = scope.own(
-    "streaming-edit-validation", createStreamingEditValidationService(), (service) => service.dispose(),
-  )
+  const commandHandover = composeExecutorCommandHandover({ reader: eventReader, projectionReader, writer: eventWriter, launcher: options.launcher, userDataRoot, stateDir, keeper })
+  const streamingEditValidation = scope.own("streaming-edit-validation", createStreamingEditValidationService(), (service) => service.dispose())
   const backgroundIndex = scope.own("background-index", composeBackgroundIndex({ reader: projectionReader, readSession: manager.read, onStored: eventStore.onStored, publish: bus.publish, snapshotPosition: bus.snapshotPosition, sessionStore, onKeptChange: keeper.onChange }), (index) => { index.dispose() })
   // One service per enabled module, once per process, before any producer
   // can raise: the notify seam reads the live selection, so a module turned
@@ -346,7 +348,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // after the runners that hold these controls, so each control reads them
   // when it runs.
   const childSessions = createChildSessionControl({
-    manager, reader: eventReader, projectionReader, writer: eventWriter, projectRoot,
+    manager, reader: eventReader, projectionReader, writer: eventWriter, projectRoot, stateDir,
     modules: moduleServices.services, deliverNotification: attachedRunnerDelivery(sessionStore),
     hosts: () => moduleHosts,
     interrupt: (sessionId, address) => runtimeSupervisor.interruptSession(sessionId, "agent", address),
@@ -355,7 +357,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // account service refuses it, the send fails, or no answer arrives.
   const settledNotify: (episode: NotificationEpisodeInput) => Promise<void> = options.notify ?? createNotifySeam(moduleSelection, () => moduleServices.services)
   const { notify } = scope.own("notification-delivery-failures", containNotifyFailures(settledNotify), (contained) => { contained.end() })
-  const configProjection = scope.own("runtime-config-projection", createRuntimeConfigProjection({ owner: runtimeConfig, projectRoot, publish: bus.publish, notify }), (projection) => projection.dispose())
+  const configProjection = scope.own("runtime-config-projection", createRuntimeConfigProjection({ owner: runtimeConfig, userDataRoot, projectRoot, projectId: options.projectId, publish: bus.publish, notify }), (projection) => projection.dispose())
   const gitAiAttributionService = scope.own("git-ai-attribution-service", createGitAiAttributionService({ runOwnedCommand: ownedCommandRunner(backgroundLauncher(options.launcher)), runDaemonizingCommand }), (service) => service.dispose())
   const gitAiAttribution = scope.own("git-ai-attribution-projection", createGitAiAttributionProjection({ service: gitAiAttributionService, publish: bus.publish }), (projection) => { projection.dispose() })
 
@@ -407,8 +409,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const commandUsage = scope.own("command-usage-projection", createCommandUsageProjection({ filePath: commandUsageFile(userDataRoot), publish: bus.publish }), (projection) => { projection.dispose() })
   startupTrace("runtime command catalog created")
   const authRuntime: AuthRuntime = scope.own("auth-runtime-core", await createAuthRuntime({
-    userDataRoot,
-    projectRoot,
+    ...directories,
     manager,
     capabilities,
     moduleSelection,
@@ -506,7 +507,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   if (served) {
     scope.own("startup-recovery", queueStartupRecovery(served.recoverOrphanedRuns, log), (cancel) => { cancel() })
     scope.own("execution-environments", serveExecutionEnvironments({
-      directories, projectionReader, eventWriter, launcher: options.launcher, config: runtimeConfig, deliverNotification: attachedRunnerDelivery(sessionStore),
+      addressName: served.addressName, directories, projectionReader, eventWriter, launcher: options.launcher, config: runtimeConfig, deliverNotification: attachedRunnerDelivery(sessionStore),
       adoptWorkspace: async sessionId => { await (await openChatRunner(sessionId))?.adoptHandedOver() },
     }, runtimeDefinitions), (environments) => environments?.dispose())
   }
@@ -553,7 +554,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     runnerCapabilities: () => runnerCapabilities,
     authProfileId: authRuntime.newSessionProfileId,
     onRunnerError,
-    sessionStops: bindSessionStops({ hosts: moduleHosts, modules: moduleServices.services, reader: eventReader, projectionReader, writer: eventWriter, projectRoot, read: manager.read, deliverNotification: attachedRunnerDelivery(sessionStore) }),
+    sessionStops: bindSessionStops({ hosts: moduleHosts, modules: moduleServices.services, reader: eventReader, projectionReader, writer: eventWriter, projectRoot, stateDir, read: manager.read, deliverNotification: attachedRunnerDelivery(sessionStore) }),
     reconcileChildSessionCompletions: (parentSessionId, sweep) => reconcileChildSessionCompletions({
       parentSessionId,
       reader: eventReader,

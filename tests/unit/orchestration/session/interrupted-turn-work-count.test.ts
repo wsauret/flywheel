@@ -17,6 +17,7 @@ import {
   userMessage,
   type SavePointTestContext,
 } from "./_save-point-fixtures";
+import { projectFolders } from "../../../helpers/directories.js";
 
 // Owed recovery, a first send, and a first tool batch read the tail of the
 // selected branch and the fold's evidence, never the history before the
@@ -118,7 +119,7 @@ function sendFirstToolTurn(turns: number) {
     const history = await seedHistory(conversation, turns);
     const counted = await watchEntryReads(conversation, history);
     const writer = createConversationTreeWriterController({
-      conversationId: ctx.conversationId, sessionId: ctx.sessionId, projectRoot: ctx.baseDir, store: reader, projectionReader: reader, writer: asAsyncEventWriter(ctx.store),
+      conversationId: ctx.conversationId, sessionId: ctx.sessionId, ...projectFolders(ctx.baseDir), store: reader, projectionReader: reader, writer: asAsyncEventWriter(ctx.store),
     });
     try {
       await writer.commitUserTurn("fix the parser");

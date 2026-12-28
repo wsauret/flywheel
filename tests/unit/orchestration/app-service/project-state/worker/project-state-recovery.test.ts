@@ -198,11 +198,11 @@ describe("project execution recovery after a generation closes", () => {
     const { reader, store, manager, directories } = state
     const dead = await cutChat(state, "abandoned")
     const live = await cutChat(state, "other process")
-    const record = resolveOwnerPidPath(live.sessionId, directories.projectRoot)
+    const record = resolveOwnerPidPath(live.sessionId, directories.stateDir)
     // A bare PID is the supported owner record from older releases.
     await manager.updateLifecycleState(live.sessionId, "active")
     writeFileSync(record, String(process.ppid))
-    expect(isSessionOwnedBy(live.sessionId, directories.projectRoot, process.ppid)).toBe(true)
+    expect(isSessionOwnedBy(live.sessionId, directories.stateDir, process.ppid)).toBe(true)
     const ports = { directories, reader, writer: store }
 
     expect(await recoverProject(ports, true)).toEqual({ sessionIds: [dead.sessionId], degraded: [] })
@@ -210,9 +210,9 @@ describe("project execution recovery after a generation closes", () => {
     expect(readFileSync(record, "utf8")).toBe(String(process.ppid))
     expect(await manager.read(live.sessionId)).toMatchObject({ lifecycleState: "active" })
     expect(await readChatTurnEnd(reader, live.conversationId)).toMatchObject({ recorded: false })
-    removeOwnerPid(live.sessionId, directories.projectRoot)
+    removeOwnerPid(live.sessionId, directories.stateDir)
     expect(await recoverProject(ports, true)).toMatchObject({ sessionIds: expect.arrayContaining([live.sessionId]), degraded: [] })
-    expect(isSessionOwnedBy(live.sessionId, directories.projectRoot, process.pid)).toBe(true)
+    expect(isSessionOwnedBy(live.sessionId, directories.stateDir, process.pid)).toBe(true)
     expect(await readOwedWork(reader, live.sessionId)).toEqual({ kind: "chat", ...live })
   })
 
@@ -240,7 +240,7 @@ describe("project execution recovery after a generation closes", () => {
 
     expect(await reader.sessionsWithInFlight(kind)).toEqual([])
     expect(await readOwedWork(reader, chat.sessionId)).toEqual({ kind: "chat", ...chat })
-    expect(isSessionOwnedBy(chat.sessionId, directories.projectRoot, process.pid)).toBe(true)
+    expect(isSessionOwnedBy(chat.sessionId, directories.stateDir, process.pid)).toBe(true)
     expect(await readCapacityWait(reader, waiting)).toEqual({ sessionId: waiting, ...wait })
     expect(await readOwedWork(reader, waiting)).toBeUndefined()
     expect((await recoverProject(ports, true)).degraded).toEqual([])
@@ -286,7 +286,7 @@ describe("project execution recovery after a generation closes", () => {
   test.skipIf(!POSIX_FAILURE_STAGING)("a process start leaves an active session whose owner record it cannot read active and untouched", async () => {
     const { reader, writer, manager, directories } = fixture()
     const unreadable = await manager.createChat({ name: "unreadable owner", initialState: "active" })
-    const ownerRecord = resolveOwnerPidPath(unreadable, directories.projectRoot)
+    const ownerRecord = resolveOwnerPidPath(unreadable, directories.stateDir)
     const recorded = readFileSync(ownerRecord)
     chmodSync(ownerRecord, 0o000)
 
@@ -488,7 +488,7 @@ describe("project execution recovery after a generation closes", () => {
       }
     } finally { tree.dispose() }
     expect(await readOwedWork(reader, chat.sessionId)).toBeUndefined()
-    removeOwnerPid(chat.sessionId, directories.projectRoot)
+    removeOwnerPid(chat.sessionId, directories.stateDir)
 
     expect(await recoverProject(ports, true)).toEqual({ sessionIds: [chat.sessionId], degraded: [] })
 

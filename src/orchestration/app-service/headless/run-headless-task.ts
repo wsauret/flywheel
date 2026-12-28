@@ -165,7 +165,7 @@ export async function runHeadlessTask(task: string, options: RunHeadlessTaskOpti
   const sourceArchiveSha256 = validateSourceArchiveSha256(options.sourceArchiveSha256)
   const { directories } = options
   const resolveKey = createKeyResolver(createOwnedCredentialCommandRunner(options.launcher))
-  const { projectRoot, executionCwd, userDataRoot, accountHome } = directories
+  const { projectRoot, stateDir, executionCwd, userDataRoot, accountHome } = directories
   let sessionId: string | undefined
   let finalMessage: string | undefined
   let usage: HeadlessTaskUsage | undefined
@@ -191,7 +191,7 @@ export async function runHeadlessTask(task: string, options: RunHeadlessTaskOpti
       const oneShotConfig = runtimeConfig.snapshot().config
       const definitionRevision = definitions.captureRevision()
       const effectivePersonaRoleIds = personaRoleIds(definitionRevision.personas)
-      const capture = resolveHeadlessAuth({ userDataRoot, projectRoot, config: () => oneShotConfig }, { ...(options.authProfile ? { profile: options.authProfile } : {}), ...(options.authSnapshot === undefined ? {} : { snapshotPath: options.authSnapshot }) }, accessProviderRegistry(moduleSelection()).selection.definitions)
+      const capture = resolveHeadlessAuth({ ...directories, config: () => oneShotConfig }, { ...(options.authProfile ? { profile: options.authProfile } : {}), ...(options.authSnapshot === undefined ? {} : { snapshotPath: options.authSnapshot }) }, accessProviderRegistry(moduleSelection()).selection.definitions)
       // The setup deadline can stop the wait while the capture still runs, so the capture itself registers its release.
       capture.then(({ snapshot }) => {
         if (runEnded) snapshot?.release()
@@ -234,7 +234,7 @@ export async function runHeadlessTask(task: string, options: RunHeadlessTaskOpti
         prepareWorkflowDeps: options.prepareWorkflowDeps ?? prepareWorkflowDeps,
       })
       const wfDeps = await deadline.awaitSetup(profileRuntime.prepare())
-      const workspaceRecovery = await reconcileWorkspacePendingFileMutations({ projectRoot, store: eventState, writer: eventWriter })
+      const workspaceRecovery = await reconcileWorkspacePendingFileMutations({ stateDir, store: eventState, writer: eventWriter })
       for (const recovered of workspaceRecovery) {
         for (const recoveryFailure of recovered.failures) {
           log.error("headless file mutation recovery deferred", {
@@ -262,10 +262,10 @@ export async function runHeadlessTask(task: string, options: RunHeadlessTaskOpti
           writer: eventWriter,
           lane: writerLane.lease({ kind: "session", sessionId: activeSessionId }),
         })
-        const recallIndex = acquireConversationSearchIndex(resolveConversationSearchDbFile(projectRoot), eventState, installedConversationDeletionFacts())
+        const recallIndex = acquireConversationSearchIndex(resolveConversationSearchDbFile(stateDir), eventState, installedConversationDeletionFacts())
         const sessionCatalog = createSessionMetadataProjection(eventState)
         const treeWriter = createConversationTreeWriterController({
-          conversationId, sessionId: activeSessionId, projectRoot, store: eventState, projectionReader: eventState, writer: eventWriter,
+          conversationId, sessionId: activeSessionId, projectRoot, stateDir, store: eventState, projectionReader: eventState, writer: eventWriter,
           recall: createConversationRecall({
             store: eventState,
             index: recallIndex,
@@ -347,9 +347,10 @@ export async function runHeadlessTask(task: string, options: RunHeadlessTaskOpti
                 auth: wfDeps.auth,
                 executionCwd,
                 projectRoot,
+                stateDir,
                 userDataRoot,
                 accountHome,
-                sessionDir: resolveSessionDir(activeSessionId, projectRoot),
+                sessionDir: resolveSessionDir(activeSessionId, stateDir),
                 task: "",
                 purpose: {
                   kind: "headless-task",
@@ -390,6 +391,7 @@ export async function runHeadlessTask(task: string, options: RunHeadlessTaskOpti
                   conversationId: childRunId,
                   sessionId: activeSessionId,
                   projectRoot,
+                  stateDir,
                   store: eventState,
                   projectionReader: eventState,
                   writer: eventWriter,

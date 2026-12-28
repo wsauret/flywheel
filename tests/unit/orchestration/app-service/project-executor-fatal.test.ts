@@ -14,6 +14,7 @@ import type { RuntimeComposition } from "../../../../src/orchestration/app-servi
 import type { ProjectExecutorCommand } from "../../../../src/orchestration/app-service/executor/project-executor-protocol.js"
 import { runProjectExecutorMain } from "../../../../src/orchestration/app-service/executor/execution/project-executor-main.js"
 import * as servingLane from "../../../../src/orchestration/app-service/runtime/project-serving-lane.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 const ENDPOINT_KINDS = ["control", "state", "output", "lifecycle"] as const
 const CREDENTIAL = Buffer.alloc(32, 7).toString("base64url")
@@ -91,9 +92,9 @@ function executor(order: string[], flushDurableState: () => Promise<void>, { pre
   // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: a whole runtime composition opens the project store and boots its Workers, and the executor reads only the members above
   spyOn(executionComposition, "createProjectExecutionRuntime").mockResolvedValue(runtime as RuntimeComposition)
   process.env.FLYWHEEL_PROJECT_EXECUTOR = JSON.stringify({
-    projectId: "project", projectLabel: "project", generation: 1, workerUrl: "file:///worker.ts",
+    projectId: "project", projectLabel: "project", addressName: "/project", generation: 1, workerUrl: "file:///worker.ts",
     allowPersistentProcesses: false, heartbeatIntervalMs: 60_000, accountPid: process.ppid,
-    directories: { userDataRoot: "/scratch/account/.flywheel", accountHome: "/scratch/account", projectRoot: "/scratch/project", executionCwd: "/scratch/project" },
+    directories: { userDataRoot: "/scratch/account/.flywheel", accountHome: "/scratch/account", ...projectFolders("/scratch/project"), executionCwd: "/scratch/project" },
     endpoints: Object.fromEntries(ENDPOINT_KINDS.map((kind) => [kind, kind])),
     credentials: Object.fromEntries(ENDPOINT_KINDS.map((kind) => [kind, CREDENTIAL])),
   })
@@ -137,7 +138,7 @@ describe("a project executor's start", () => {
     await run.start()
     await run.stop()
     expect(Log.init).toHaveBeenCalledTimes(1)
-    expect(Log.init).toHaveBeenCalledWith({ dir: "/scratch/project", openSink: startLogWriter })
+    expect(Log.init).toHaveBeenCalledWith({ stateDir: projectFolders("/scratch/project").stateDir, openSink: startLogWriter })
   })
 
   test("hosts its lock steps and edits on the publication Worker from ready until its stop ends", async () => {

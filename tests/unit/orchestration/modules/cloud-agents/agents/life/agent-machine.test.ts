@@ -3,10 +3,19 @@ import { DebugLog } from "../../../../../../../src/infra/diagnostics/debug-log.j
 import { MachineChanged } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/agent-machine.js"
 import { runHeld } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/machine-holds.js"
 import { createBackgroundWorkRegistry } from "../../../../../../../src/orchestration/session/control/background-work/background-work.js"
+import { projectEntryDir, stateInEntry } from "../../../../../../../src/infra/platform/files/project-state-directory.js"
+import { temporaryDirectories } from "../../../../../../helpers/directories.js"
 import { eventually } from "../../_in-memory-machine.js"
-import { AGENT, commitOf, hours, machineFixture, PLACE, trackBuild, type Agent, type Runtime } from "./_agent-project.js"
+import { AGENT, commitOf, hours, machineFixture, PLACE, trackBuild, type Agent, type Project, type Runtime } from "./_agent-project.js"
 
+const directory = temporaryDirectories()
 const { project, runtimeOf, agentOf, closers } = machineFixture()
+
+async function freshAgent() {
+  const home = project()
+  const runtime = runtimeOf(home)
+  return { home, runtime, agent: await agentOf(runtime) }
+}
 
 const captureOf = async (runtime: Runtime, files: string): Promise<void> => {
   for (let turn = 0; turn < 400; turn += 1) {
@@ -77,9 +86,7 @@ describe("an agent's machine", () => {
   })
 
   test("tells each session once per increase in Linux kills without refusing a handoff", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, agent } = await freshAgent()
     const machine = home.machineAt(await agent.write("half"))
     await agent.continues("child", createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }))
     home.memory.kills += 2
@@ -128,9 +135,7 @@ describe("an agent's machine", () => {
   })
 
   test("lands its files, and ends with its agent once nothing is left to land", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     await agent.write("done")
     expect(await agent.land("handoff")).toEqual({ kind: "landed" })
     expect(home.directory.files).toBe("done")
@@ -140,9 +145,7 @@ describe("an agent's machine", () => {
   })
 
   test("that a pause lets rest goes on for a Resume in time, with its files", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, agent } = await freshAgent()
     const machine = await agent.write("half")
     await agent.land("pause")
     expect(home.directory.files).toBe("half")
@@ -153,9 +156,7 @@ describe("an agent's machine", () => {
   })
 
   test("that ended while its agent waited is replaced from the work that landed, and the agent learns it", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     const machine = await agent.write("half")
     await agent.land("pause")
     home.kill(machine)
@@ -165,9 +166,7 @@ describe("an agent's machine", () => {
   })
 
   test("that rests wakes for a Resume before the agent makes a call, and answers a question that comes before one", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     const machine = await agent.write("half")
     const resting = () => Object.values(home.live.values().next().value?.machines ?? {}).map(({ phase, restsSince }) => [phase, restsSince !== undefined])
     await agent.land("pause")
@@ -182,9 +181,7 @@ describe("an agent's machine", () => {
   })
 
   test("goes on while a child works on it, although the agent itself waits", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     const machine = await agent.write("half")
     await agent.continues("child", createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }))
     await agent.land("pause")
@@ -214,9 +211,7 @@ test.each([1, 8])("a call and the time that passes read no store and ask AWS not
 
 describe("a lost machine", () => {
   test("is replaced from the last capture, and the cut call tells what was restored, how old it is, and which commands ran", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     const machine = await agent.write("half")
     await captureOf(runtime, "half")
     home.memory.usedMiB = 7987
@@ -238,9 +233,7 @@ describe("a lost machine", () => {
   })
 
   test("without a capture is replaced with the files from the start", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     await agent.read()
     home.kill(home.running()[0]!)
     expect(await lossOf(hangs(agent, runtime))).toContain("Your directory has the files that it had when you started")
@@ -248,9 +241,7 @@ describe("a lost machine", () => {
   })
 
   test("refuses a handoff until the agent knows of it, and then lands what was restored and keeps nothing of it", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     const machine = await agent.write("half")
     await captureOf(runtime, "half")
     home.kill(machine)
@@ -278,9 +269,7 @@ describe("a lost machine", () => {
   })
 
   test("is not replaced for an agent that ends, whose last capture lands", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     const machine = await agent.write("half")
     await captureOf(runtime, "half")
     home.kill(machine)
@@ -289,9 +278,7 @@ describe("a lost machine", () => {
   })
 
   test("ends the attempt after three without progress between them, and lands the captured work", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     await agent.write("half")
     await captureOf(runtime, "half")
     for (let loss = 0; loss < 4; loss += 1) {
@@ -309,9 +296,7 @@ describe("a lost machine", () => {
   })
 
   test("does not count against the agent when a change came since the loss before", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     for (const files of ["one", "two", "three", "four"]) {
       const machine = await agent.write(files)
       await captureOf(runtime, files)
@@ -323,9 +308,7 @@ describe("a lost machine", () => {
   })
 
   test("that AWS says runs ends through AWS before another one starts", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     await agent.read()
     const [silent = ""] = home.running()
     home.machineAt(silent).sockets.reach(false)
@@ -338,9 +321,7 @@ describe("a lost machine", () => {
   })
 
   test("is no loss at eight hours: the machine is replaced between two calls with all files", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     const machine = await agent.write("half")
     home.clock.now += hours(7.6)
     await agent.read()
@@ -351,9 +332,7 @@ describe("a lost machine", () => {
   })
 
   test.each(["land", "release"] as const)("whose end AWS does not confirm holds no %s", async (step) => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     await agent.write("half")
     const asked = Promise.withResolvers<void>()
     home.answers.termination = () => { asked.resolve(); return new Promise(() => {}) }
@@ -388,6 +367,60 @@ describe("a lost machine", () => {
 })
 
 describe("the next runtime", () => {
+  /** An agent whose machine still has the paths its project left. */
+  const movedAgent = async (home: Project, options: { readonly legacy?: boolean; readonly commands?: { readonly [sessionId: string]: readonly string[] } } = {}) => {
+    const before = runtimeOf(home)
+    const agent = await agentOf(before)
+    const machine = await agent.write("half")
+    await agent.release("handed_over")
+    const left = await before.states.read(AGENT)
+    if (left?.placedOn && options.legacy) {
+      const { folders: _folders, ...placedOn } = left.placedOn
+      await before.states.write(AGENT, { ...left, placedOn })
+    } else if (left?.placedOn && options.commands) {
+      await before.states.write(AGENT, { ...left, placedOn: { ...left.placedOn, commands: options.commands } })
+    }
+    const after = runtimeOf(home, { stateDir: stateInEntry(projectEntryDir(directory("cloud-account-"), "app")) })
+    const again = await agentOf(after)
+    await again.continues(AGENT, after.registry)
+    return { after, again, machine }
+  }
+
+  test.each(["this build", "a build that did not record them"])("brings the files of a machine whose paths, from %s, the project left, and goes on with another one", async (build) => {
+    const home = project()
+    const { after, again, machine } = await movedAgent(home, { legacy: build !== "this build" })
+    expect(await again.read()).toBe("half")
+    expect(home.running()).not.toContain(machine)
+    expect(home.running()).toHaveLength(1)
+    expect(again.news(AGENT)).toContain("The project moved to another folder")
+    expect((await after.states.read(AGENT))?.losses).toBe(0)
+  })
+
+  test("keeps a machine with the former paths until its files are here", async () => {
+    const home = project()
+    const { after, again, machine } = await movedAgent(home)
+    home.answers.capture = async () => { throw new Error("no space left on the machine") }
+    expect(await lossOf(again.read())).toContain("no space left on the machine")
+    expect(home.running()).toEqual([machine])
+    expect((await after.holds.of(AGENT))[0]).not.toHaveProperty("ending")
+    home.answers.capture = async () => {}
+    expect(await again.read()).toBe("half")
+    expect(home.running()).not.toContain(machine)
+  })
+
+  test.each([
+    ["ended", (again: Agent) => { again.leaves("child-1") }],
+    ["did not come back in a minute", (_again: Agent, home: Project) => { home.clock.now += 61_000 }],
+  ] as const)("keeps a machine with the former paths for a command of a child, until the child %s", async (_name, change) => {
+    const home = project()
+    const { again, machine } = await movedAgent(home, { commands: { "child-1": ["Watch the files"] } })
+    expect(await lossOf(again.read())).toContain("- Watch the files")
+    expect(home.running()).toEqual([machine])
+    change(again, home)
+    expect(await again.read()).toBe("half")
+    expect(home.running()).not.toContain(machine)
+  })
+
   test.each([
     ["of an older image that an exit left during a start", { imageVersion: "2.0", ending: false }],
     ["whose end an exit left under way", { imageVersion: "3.0", ending: true }],
@@ -504,9 +537,7 @@ describe("the next runtime", () => {
 
 describe("work that does not land", () => {
   test("stays after the machine ended, and a Resume continues from it with all its tries", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     for (const newer of ["one", "two"]) {
       await agent.write("half")
       home.landings.push(() => ({ kind: "conflict", conflicts: [{ path: "a.txt", kind: "same_lines" }], base: commitOf(newer), pack: new Uint8Array(0), published: [] }))
@@ -542,9 +573,7 @@ describe("work that does not land", () => {
 
 describe("an identity that AWS refuses", () => {
   test("fails the agent with the reason, tells the clients, and keeps the captured work until it lands", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     const machine = await agent.write("half")
     await captureOf(runtime, "half")
     home.identity.refused = true
@@ -557,9 +586,7 @@ describe("an identity that AWS refuses", () => {
   })
 
   test("fails an agent at the replacement of its machine, whose hold stays to be ended, and holds neither its landing nor its release", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     await agent.write("half")
     await captureOf(runtime, "half")
     home.identity.refused = true
@@ -575,9 +602,7 @@ describe("an identity that AWS refuses", () => {
   })
 
   test("fails an agent whose silent machine AWS does not permit to end", async () => {
-    const home = project()
-    const runtime = runtimeOf(home)
-    const agent = await agentOf(runtime)
+    const { home, runtime, agent } = await freshAgent()
     const machine = await agent.write("half")
     home.cloud.denied.add("lambda:TerminateMicrovm")
     home.machineAt(machine).sockets.reach(false)

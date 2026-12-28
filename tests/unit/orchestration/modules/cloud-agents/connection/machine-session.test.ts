@@ -1,9 +1,19 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test"
-import { realpathSync } from "node:fs"
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { projectEntryDir, stateInEntry } from "../../../../../../src/infra/platform/files/project-state-directory.js"
+import { applyPatchDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/edit/apply-patch.js"
 import { writeDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/edit/write.js"
 import { readDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/read/read.js"
+import type { RuntimeTool, RuntimeToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/types.js"
+import type { WireCall } from "../../../../../../src/orchestration/modules/cloud-agents/messages/values.js"
+import { createHostCalls } from "../../../../../../src/orchestration/modules/cloud-agents/tool-host/host-calls.js"
+import { createHostSession } from "../../../../../../src/orchestration/modules/cloud-agents/tool-host/host-session.js"
+import { keepFirstRoot } from "../../../../../../src/orchestration/workspace-state/former-data-folder.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
-import { durableSession, eventually, onSharedDisk, oneMachine, type homeRuntime } from "../_in-memory-machine.js"
+import { ownedSpawnProbe } from "../../../agent-runtime/tools/bash/_bash-fixtures.js"
+import { durableSession, eventually, homeRuntime, hostileToolHost, onSharedDisk, oneMachine, SESSION } from "../_in-memory-machine.js"
 
 const directory = temporaryDirectories()
 const closing: (() => void)[] = []
@@ -187,5 +197,85 @@ describe("the takeover of a machine", () => {
     const left = home({ name: "runtime-3" })
     left.machine.close()
     await expect(left.session.takenOver).rejects.toThrow("left the cloud machine")
+  })
+})
+
+describe("a path at the first root of a project that has another name now", () => {
+  const FIRST_NOTICE = "The project's .flywheel folder is now"
+
+  /** A project in its entry that had another root first, and what this computer asks a machine about a call. The machine
+   *  answers nothing, so its side of a call runs apart, after this process forgot the first root as another one never knew it. */
+  function renamed() {
+    const top = realpathSync(directory("cloud-machine-renamed-"))
+    const [root, first] = [join(top, "now"), join(top, "first")]
+    const stateDir = stateInEntry(projectEntryDir(join(top, ".flywheel"), "first-1a2b3c4d"))
+    const scratchDir = join(stateDir, "sessions", SESSION, "scratch")
+    for (const folder of [root, first, scratchDir]) mkdirSync(folder, { recursive: true })
+    writeFileSync(join(scratchDir, "note.md"), "note\n")
+    keepFirstRoot(stateDir, first)
+    const machine = hostileToolHost((message) => message.kind === "request" && message.request.kind === "put" ? { kind: "answer", id: message.id, value: { kept: true } } : undefined)
+    const runtime = homeRuntime({ root, openSocket: machine.openSocket, machine: { stateDir } })
+    closing.push(() => { runtime.machine.close(); keepFirstRoot(stateDir, null) })
+    const context = { projectRoot: root, stateDir, scratchDir }
+    /** The preparation that this computer asks for. */
+    const asked = async (definition: RuntimeTool, input: RuntimeToolInput) => {
+      const before = machine.requests().length
+      void runtime.call(definition, input, context).catch(() => {})
+      const prepare = () => machine.requests().slice(before).find((request) => request.kind === "prepare")
+      await eventually("the preparation", () => prepare() !== undefined)
+      const request = prepare()
+      if (request?.kind !== "prepare") throw new Error("unreachable")
+      const { kind: _kind, ...call } = request
+      return call
+    }
+    /** The preparation of a call in a process that knows only what the call says. */
+    const there = async (call: WireCall) => {
+      keepFirstRoot(stateDir, null)
+      const host = createHostSession({ sessionId: SESSION, spawnOwned: ownedSpawnProbe().spawnOwned, suspended: { observe: () => {}, stop: () => {}, ofCommand: () => ({ heldMs: () => 0, hold: () => undefined, wait: () => undefined, others: () => 0 }) }, post: () => {}, tail: () => {}, rankLines: async () => undefined })
+      const calls = createHostCalls({ session: () => host, send: () => {}, shellReady: async () => {} })
+      try { return await calls.prepare("1", call) } finally {
+        await host.end()
+        keepFirstRoot(stateDir, first)
+      }
+    }
+    return { first, stateDir, scratchDir, asked, there, local: (definition: RuntimeTool, input: RuntimeToolInput) => definition.prepareAdmission?.(input, { executionCwd: root, ...context }) }
+  }
+
+  onSharedDisk("is mapped on the machine as on this computer, with one notice, also for a name that the entry has for itself", async () => {
+    const { first, stateDir, scratchDir, asked, there, local } = renamed()
+    const old = join(first, ".flywheel", "sessions", SESSION, "scratch")
+    const settings = join(stateDir, "kept-files", "settings.toml")
+    const cases: readonly (readonly [RuntimeTool, RuntimeToolInput, readonly string[]])[] = [
+      [readDefinition, { path: join(old, "note.md") }, [join(scratchDir, "note.md")]],
+      [readDefinition, { path: [join(old, "note.md"), join(scratchDir, "note.md")] }, [join(scratchDir, "note.md"), join(scratchDir, "note.md")]],
+      [writeDefinition, { path: join(old, "new.md"), content: "x\n" }, [join(scratchDir, "new.md")]],
+      [writeDefinition, { path: join(first, ".flywheel", "settings.toml"), content: "x\n" }, [settings]],
+      [applyPatchDefinition, { input: `*** Begin Patch\n*** Add File: ${join(old, "added.md")}\n+x\n*** End Patch` }, [join(scratchDir, "added.md")]],
+    ]
+    for (const [definition, input, reserved] of cases) {
+      const answer = await there(await asked(definition, input))
+      expect(answer.reservedPaths).toEqual([...reserved])
+      expect(answer.repair?.notice.split(FIRST_NOTICE)).toHaveLength(2)
+      expect(await local(definition, input)).toMatchObject({ reservedPaths: reserved, repair: { notice: answer.repair?.notice } })
+    }
+  })
+
+  onSharedDisk("means what it says on the machine too once something else has that folder on this computer", async () => {
+    const { first, asked, there } = renamed()
+    const path = join(first, ".flywheel", "sessions", SESSION, "scratch", "new.md")
+    mkdirSync(join(first, ".flywheel"))
+    const call = await asked(writeDefinition, { path, content: "x\n" })
+    // The machine has its own disk, where nothing is at that place.
+    rmSync(join(first, ".flywheel"), { recursive: true })
+    expect(await there(call)).toEqual({ reservedPaths: [path] })
+  })
+
+  onSharedDisk("tells the agent also when the path starts at the home directory", async () => {
+    const { stateDir, scratchDir, asked, there } = renamed()
+    const [name, inScratch] = ["flywheel-test-no-such-project", join(".flywheel", "sessions", SESSION, "scratch", "new.md")]
+    keepFirstRoot(stateDir, join(homedir(), name))
+    const answer = await there(await asked(writeDefinition, { path: `~/${name}/${inScratch}`, content: "x\n" }))
+    expect(answer.reservedPaths).toEqual([join(scratchDir, "new.md")])
+    expect(answer.repair?.notice).toContain(FIRST_NOTICE)
   })
 })

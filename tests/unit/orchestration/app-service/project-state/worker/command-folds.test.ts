@@ -6,6 +6,7 @@ import { Log } from "../../../../../../src/infra/diagnostics/log.js"
 import { READ_WINDOW_SESSION_LIMIT } from "../../../../../../src/infra/diagnostics/store-read-counter.js"
 import { attachProjectionFoldCache, openProjectionFoldCache, type ProjectionFoldCache } from "../../../../../../src/infra/substrate/projection/projection-fold-cache.js"
 import { asAsyncEventReadSurface, MAX_STATE_PAGE_ROWS, type AsyncEventStateReadSurface, type EventStoreAppend } from "../../../../../../src/infra/substrate/store/event-store-types.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { commandFolds, prepareCommandFolds, type CommandFold } from "../../../../../../src/orchestration/app-service/project-state/worker/command-folds.js"
 import type { ProjectStateReadWorkerInit, ProjectStateWorkerInit } from "../../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
@@ -190,7 +191,7 @@ test("a later process prepares the folds from the cache and reads only the facts
 /** The records of the preparation that `run` causes, at the default level. */
 async function preparationRecords(run: () => Promise<void>) {
   const dir = directory("command-folds-log-")
-  await Log.init({ dir, level: "INFO" })
+  await Log.init({ stateDir: projectStateDir(dir), level: "INFO" })
   try {
     await run()
   } finally {

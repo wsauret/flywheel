@@ -3,15 +3,19 @@ import { createRoot, createSignal, type Accessor } from "solid-js"
 import type { LauncherScope } from "../../../../../src/infra/process-supervisor.js"
 import type { RuntimeClient, RuntimeQuery } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeAuthLoginQuestion, RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
-import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"
+import { createOverlayLayers, createProjectLayers } from "../../../../../src/tui/components/modal-stack.js"
 import { createModalModals, inspectActiveProfileConsent } from "../../../../../src/tui/hooks/overlays/create-modals.js"
+import { createLazyController } from "../../../../../src/tui/hooks/overlays/lazy-controller.js"
+import { createTerminalChats } from "../../../../../src/tui/shell/terminal/terminal-chats.js"
 import { createShellState } from "../../../../../src/tui/hooks/state/shell-state.js"
+import { useAutomaticAuth } from "../../../../../src/tui/hooks/overlays/questions/automatic-dialogs.js"
 import { useLoginQuestion } from "../../../../../src/tui/hooks/overlays/questions/use-login-question.js"
 import { kernelModalControllers } from "../../../../../src/tui/modals/lazy-modal-registry.js"
 import { signInPage } from "../../../../../src/tui/terminal-attach.js"
 import { testDirectories } from "../../../../helpers/directories.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
+import { onePlace } from "../../../../helpers/terminal-places.js"
 import { headerDisplay } from "../../header-fixtures.js"
 
 const accountCorrelationId = "account-correlation"
@@ -107,28 +111,39 @@ function spyOnControllerLoads() {
   return Object.fromEntries(Object.keys(kernelModalControllers).filter(isController).map((key) => [key, spyOn(kernelModalControllers, key)]))
 }
 
-/** The kernel modals over a shell state whose runtime answers nothing, as at startup. */
-function startModals(published: Accessor<RuntimeAuthView | undefined>) {
+/** The kernel modals of one project over a shell state whose runtime answers nothing, as at startup. */
+function startModals(published: Accessor<RuntimeAuthView | undefined>, inFront: Accessor<boolean> = () => true) {
+  const dispatched: string[] = []
+  const toasts: string[] = []
   const appService = {
     query: async () => { throw new Error("no runtime query in this test") },
-    dispatch: async () => { throw new Error("no runtime mutation in this test") },
+    dispatch: async (request: { readonly type: string }) => { dispatched.push(request.type); throw new Error("no runtime mutation in this test") },
     subscribe: () => () => {},
     ...fakeLanes().client,
   }
   const runtimeConfig = { view: () => undefined, settlePublication: async () => false }
-  const { signals, services } = createShellState({ appService, runtimeConfig, now: () => 0, projectRoot: "/scratch/flywheel-test", setTerminalTitle: () => {}, showToast: () => {} })
-  const modal = createModalStack()
+  const { signals, services } = createShellState({ appService, runtimeConfig, now: () => 0, projectRoot: "/scratch/flywheel-test", place: onePlace().place, showToast: ({ message }) => { toasts.push(message) } })
+  const modal = createProjectLayers(createOverlayLayers(), inFront).dialog
+  // The terminal owns the one Sessions list, and each project opens it.
+  const sessionList = createLazyController(kernelModalControllers.sessions, ({ useSessionModal }) => useSessionModal({
+    userDataRoot: "/scratch/account",
+    modal, keys: { resolve: () => null, closingArrow: () => "left", lastChat: () => {}, nextNeedsYou: () => {} }, now: () => 0, connected: () => new Map(), front: () => ({ project: "/scratch/flywheel-test", sessionId: undefined }),
+    chats: createTerminalChats({ feed: undefined, connected: () => [], ready: () => false }),
+    connections: { client: () => { throw new Error("no connection in this test") }, look: () => undefined, keep: () => {}, release: () => {} },
+    openChat: refuse, newChat: refuse, joinWaiting: refuse, openById: refuse, closeChat: refuse, removeTab: () => {}, toastAbout: () => () => {}, showToast: () => {},
+    clipboard: { copy: async () => "clipboard", readImage: async () => null },
+  }))
   const modals = createModalModals({
-    directories: testDirectories(process.cwd()), launcher, clipboard: { copy: async () => "clipboard", readImage: async () => null }, modal,
+    directories: testDirectories(process.cwd()), launcher, clipboard: { copy: async () => "clipboard", readImage: async () => null }, modal, inFront,
     signals: { ...signals, auth: published }, services, appService,
-    tabs: () => [], activeSessionCount: () => 0, appVersion: "test", currentThemeName: () => "flywheel",
-    startChat: refuse, switchForeground: refuse, activateSession: refuse, activateSessionById: refuse, closeSessionTab: () => {}, closeChat: refuse,
+    activeSessionCount: () => 0, appVersion: "test", currentThemeName: () => "flywheel",
+    sessionList, projectsView: undefined,
     settings: services.settings, header: headerDisplay(), runtimeConfig, settingsOperations: { getFontStatus: () => fontStatus, installBundledFont: refuse, fontInstallSummary: () => "" },
     signInPage: signInPage({ kind: "local" }), onPaletteActivate: () => {}, commands: () => [],
     moduleStatusRows: () => [], refreshModuleStatus: () => {}, moduleSettingsRows: () => [], activateModuleRow: () => {},
     navigateToProcess: () => {}, openTarget: refuse,
   })
-  return { modal, modals }
+  return { modal, modals, dispatched, toasts }
 }
 
 test("startup loads no kernel modal controller, and the first sessions open loads and creates its controller once", async () => {
@@ -182,6 +197,16 @@ test("a first open whose controller still loads does not present after a later o
   })
 })
 
+test("a terminal on another machine says where its projects are, and opens no Projects view", async () => {
+  await createRoot(async (dispose) => {
+    const { modal, modals, toasts } = startModals(() => undefined)
+    await modals.surfaces.projects({})
+    expect(toasts).toEqual(["This project is on another machine. Open Projects in a terminal there."])
+    expect(modal.stack).toHaveLength(0)
+    dispose()
+  })
+})
+
 test("Available models opens provider setup without asking the outstanding paid-use question", async () => {
   const loadAuth = kernelModalControllers.auth
   const loads = spyOnControllerLoads()
@@ -207,9 +232,10 @@ test("Available models opens provider setup without asking the outstanding paid-
   })
 })
 
+const question: RuntimeAuthLoginQuestion = { questionId: "episode", providerId: "claude_agent_sdk", instanceId: "account", profileId: "default", profileDisplayName: "Default", providerDisplayName: "Anthropic Subscription", accountDisplayName: "personal@example.com" }
+
 test("an automatic login question still opens at startup through the lazily loaded auth controller", async () => {
   process.env.FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS = "0"
-  const question: RuntimeAuthLoginQuestion = { questionId: "episode", providerId: "claude_agent_sdk", instanceId: "account", profileId: "default", profileDisplayName: "Default", providerDisplayName: "Anthropic Subscription", accountDisplayName: "personal@example.com" }
   const loadAuth = kernelModalControllers.auth
   const loads = spyOnControllerLoads()
   const authViews: Array<() => { readonly kind: string }> = []
@@ -240,6 +266,54 @@ test("an automatic login question still opens at startup through the lazily load
     expect(authViews.map((view) => view().kind)).toEqual(["login-question"])
     // The settings root sits under the question, so the left arrow returns there.
     expect(modal.stack).toHaveLength(2)
+    dispose()
+  })
+})
+
+type Modals = ReturnType<typeof startModals>["modals"]
+
+test.each([
+  { name: "sign-in", published: auth, shown: "list", ask: (modals: Modals, overlayOpen: () => boolean) => { useAutomaticAuth({ auth: () => auth, overlayOpen, open: modals.openAuthModal }) } },
+  { name: "refused-login", published: { ...auth, loginQuestions: [question] }, shown: "login-question", ask: (modals: Modals, overlayOpen: () => boolean) => { useLoginQuestion({ auth: () => ({ ...auth, loginQuestions: [question] }), overlayOpen, open: modals.openLoginQuestion }) } },
+])("the $name question of a project that left the front while its controller loaded opens once on the return", async ({ published, shown, ask }) => {
+  process.env.FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS = "0"
+  const loadAuth = kernelModalControllers.auth
+  const loads = spyOnControllerLoads()
+  const gate = Promise.withResolvers<void>()
+  const views: Array<() => { readonly kind: string }> = []
+  loads.auth?.mockImplementation(async () => {
+    const loaded = await loadAuth()
+    await gate.promise
+    return { ...loaded, useAuthModal: (...args: Parameters<typeof loaded.useAuthModal>) => {
+      const controller = loaded.useAuthModal(...args)
+      views.push(controller.authView)
+      return controller
+    } }
+  })
+  await createRoot(async (dispose) => {
+    const [inFront, setInFront] = createSignal(true)
+    const { modal, modals, dispatched } = startModals(() => published, inFront)
+    ask(modals, () => !inFront() || modal.stack.length > 0 || modals.opening())
+    await Promise.resolve()
+    expect(modals.opening()).toBe(true)
+
+    setInFront(false)
+    gate.resolve()
+    while (modals.opening()) await Bun.sleep(0)
+    await Bun.sleep(0)
+    expect(views).toHaveLength(1)
+
+    setInFront(true)
+    expect(modal.stack).toHaveLength(2)
+    expect(views.map((view) => view().kind)).toEqual([shown])
+    // Nothing declined the question before the person saw it.
+    expect(dispatched).toEqual([])
+
+    // The person has seen the question now, so another visit does not repeat it.
+    modal.clear()
+    setInFront(false)
+    setInFront(true)
+    expect(modal.stack).toHaveLength(0)
     dispose()
   })
 })

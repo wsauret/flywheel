@@ -20,7 +20,7 @@ import { installedPersonaToolEntries } from "../../../../../../src/orchestration
 import { createProjectDefinitionRegistry } from "../../../../../../src/workflows/definitions/definition-registry.js";
 import { loadEngineeringDoctrine, loadSystemPrompt } from "../../../../../../src/infra/definitions/agent-assets/system-prompt.js";
 import { planPromptRequest, promptParts, type PromptAssembly } from "../../../../../../scripts/prompt-assembly.js";
-import { testDirectories } from "../../../../../helpers/directories.js";
+import { testDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { promptOptions, type ToolPromptFields } from "../../../../../helpers/prompt-capabilities.js";
 
 const spec = (name: string, opts: Partial<ToolPromptFields> = {}): ToolPromptFields => ({ action: "ui_meta", description: `${name} tool`, ...opts, name });
@@ -309,7 +309,7 @@ function expectSharedFinishingRule(text: string): void {
   for (const sentence of SHARED_FINISHING_RULE.split(". ")) expect(occurrences(text, sentence)).toBe(1);
 }
 
-const definitions = createProjectDefinitionRegistry({ projectRoot: promptRealmRoot, userDataRoot: promptRealmRoot, accountHome: promptRealmRoot, skillRoots: [], bundles: installedDefinitionBundles(), personaToolEntries: installedPersonaToolEntries() }).captureRevision();
+const definitions = createProjectDefinitionRegistry({ ...projectFolders(promptRealmRoot), userDataRoot: promptRealmRoot, accountHome: promptRealmRoot, skillRoots: [], bundles: installedDefinitionBundles(), personaToolEntries: installedPersonaToolEntries() }).captureRevision();
 const modules = composeFirstPartyModules();
 const loadedConfig = loadConfig(undefined, {}, promptRealmRoot);
 const runtimeConfig = captureRuntimeConfigRequest({ revision: 0, config: loadedConfig.config, warnings: loadedConfig.warnings, diagnostics: loadedConfig.diagnostics, sourceIdentity: "model-chat-body", status: { kind: "missing" } }, "default");

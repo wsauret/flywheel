@@ -1,5 +1,7 @@
 import type { RGBA } from "@opentui/core"
 import type { TuiTheme } from "../../context/theme/tui-theme.js"
+import type { AccountFeedChat } from "../../../protocol/rpc/account-feed.js"
+import type { StoppedChat } from "../../../protocol/session/unread-protocol-types.js"
 import type { NeedsYou } from "../../../protocol/client/session/needs-you.js"
 
 /** The glyph of each chat mark. A tab and a picker row of one chat carry the
@@ -29,8 +31,19 @@ export type ChatMark = "question" | "stopped" | "failed" | "unread"
 export function chatMarks(needsYou: NeedsYou): ReadonlyMap<string, ChatMark> {
   const marks = new Map<string, ChatMark>()
   for (const row of needsYou.rows) {
-    marks.set(row.sessionId, row.kind === "question" ? "question" : row.stopped.ending.kind === "completed" ? "stopped" : "failed")
+    marks.set(row.sessionId, row.kind === "question" ? "question" : stopMark(row.stopped))
   }
   for (const sessionId of needsYou.unread) marks.set(sessionId, "unread")
   return marks
+}
+
+/** The mark of one chat of the Sessions list. */
+export function listedChatMark({ question, stopped, unread }: Pick<AccountFeedChat, "question" | "stopped" | "unread">): ChatMark | undefined {
+  if (question !== undefined) return "question"
+  if (stopped !== undefined) return stopMark(stopped)
+  return unread ? "unread" : undefined
+}
+
+function stopMark({ ending }: Pick<StoppedChat, "ending">): ChatMark {
+  return ending.kind === "completed" ? "stopped" : "failed"
 }

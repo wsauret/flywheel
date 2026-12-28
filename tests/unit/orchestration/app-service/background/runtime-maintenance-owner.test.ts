@@ -4,7 +4,11 @@ import type { StartupDirectories } from "../../../../../src/infra/platform/files
 import { connectOwnedProcessBridge } from "../../../../../src/infra/owned-process-bridge.js"
 import type { GuardianControl } from "../../../../../src/infra/process-supervisor.js"
 import { createMaintenanceQueue, type MaintenanceQueue } from "../../../../../src/orchestration/app-service/background/runtime-maintenance-owner.js"
+import type { PlaceFacts } from "../../../../../src/orchestration/app-service/place/project-data-work.js"
+import { projectEntryDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 import type { RuntimeMaintenanceWorkerInit } from "../../../../../src/orchestration/app-service/background/runtime-maintenance-worker.js"
+import { startRefusalOf } from "../../../../../src/protocol/runtime/serve-handshake.js"
+import { projectAt, projectFolders } from "../../../../helpers/directories.js"
 
 /** A guardian that declares a generation and proves it empty on close; no job
  *  under test leases anything into it. */
@@ -30,6 +34,10 @@ class FakeWorker extends EventTarget {
   postMessage(message: RuntimeMaintenanceWorkerInit): void {
     if (FakeWorker.failInit) throw new Error("maintenance init failed")
     this.init = message
+  }
+  projectRoot(): string | undefined {
+    if (this.init === undefined) return undefined
+    return "directories" in this.init ? this.init.directories.projectRoot : "facts" in this.init ? this.init.facts.projectRoot : undefined
   }
   terminate(): void {
     this.terminated++
@@ -59,7 +67,7 @@ afterEach(() => {
 })
 
 function directories(projectRoot: string): StartupDirectories {
-  return { projectRoot, executionCwd: projectRoot, accountHome: "/home/me", userDataRoot: "/home/me/.flywheel" }
+  return { ...projectFolders(projectRoot), executionCwd: projectRoot, accountHome: "/home/me", userDataRoot: "/home/me/.flywheel" }
 }
 
 /** A project's job whose state channel records its serving. */
@@ -67,6 +75,7 @@ function job(projectRoot: string) {
   const served = { opened: 0, stopped: 0 }
   const spec: Parameters<MaintenanceQueue["project"]>[0] = {
     kind: "startup",
+    projectId: projectAt(projectRoot),
     directories: directories(projectRoot),
     serveState: () => {
       served.opened++
@@ -92,6 +101,101 @@ async function nextWorker(count: number): Promise<FakeWorker> {
   return worker
 }
 
+/** What an open knows of a project whose data moves. */
+const PLACE: PlaceFacts = {
+  userDataRoot: "/home/me/.flywheel", projectRoot: "/work/alpha", entryDir: projectEntryDir("/home/me/.flywheel", "alpha-1"),
+  addressName: "/project", formerRoots: [], chosen: true, proven: true, oneDisk: true, storeTracked: false, tracked: [],
+}
+
+describe("the move of a project's data", () => {
+  test("runs beside the job of another project, and answers with the words of its failure or of a Worker that ended without one", async () => {
+    const maintenance = queue()
+    maintenance.project(job("/work/beta").spec).admit()
+    const other = await nextWorker(1)
+    const moved = maintenance.settlePlace(PLACE)
+    const worker = await nextWorker(2)
+    expect(worker.init).toMatchObject({ job: "place", facts: PLACE })
+    worker.dispatchEvent(new MessageEvent("message", { data: { flywheel: "maintenance.placed" } }))
+    worker.exit()
+    await moved
+
+    const failed = maintenance.settlePlace(PLACE)
+    const failing = await nextWorker(3)
+    failing.dispatchEvent(new MessageEvent("message", { data: { flywheel: "maintenance.placed", error: "the disk is full" } }))
+    failing.exit()
+    await expect(failed).rejects.toThrow("the disk is full")
+
+    const lost = maintenance.settlePlace(PLACE)
+    // The account ends only after the Worker did.
+    const disposed = maintenance.dispose()
+    expect(await isPending(disposed)).toBe(true)
+    ;(await nextWorker(4)).exit()
+    await expect(lost).rejects.toThrow("ended without an answer")
+    other.exit()
+    await disposed
+    await expect(maintenance.settlePlace(PLACE)).rejects.toThrow("The account service is stopping.")
+  })
+})
+
+describe("the end of a project and the numbers of the Projects view", () => {
+  const request = { userDataRoot: "/scratch/home/.flywheel", project: projectAt("app-1") }
+
+  test("an end answers why it was refused, and says that it continues later when its Worker is lost", async () => {
+    const maintenance = queue()
+    const refused = maintenance.leave(request)
+    const worker = await nextWorker(1)
+    expect(worker.init).toMatchObject({ job: "leave", request })
+    worker.dispatchEvent(new MessageEvent("message", { data: { flywheel: "maintenance.left", refusal: { kind: "held", by: "dev" } } }))
+    worker.exit()
+    expect(await refused).toEqual({ kind: "held", by: "dev" })
+    const done = maintenance.leave(request)
+    const second = await nextWorker(2)
+    second.dispatchEvent(new MessageEvent("message", { data: { flywheel: "maintenance.left" } }))
+    second.exit()
+    expect(await done).toBeUndefined()
+    const lost = maintenance.leave(request)
+    ;(await nextWorker(3)).exit()
+    expect(await lost).toEqual({ kind: "failed", message: "Flywheel stopped before it finished. It continues when it starts again." })
+    await maintenance.dispose()
+  })
+
+  test("the open of a folder gets the failure of what an ended project owes there, with its refusal", async () => {
+    const maintenance = queue()
+    const project = { id: projectAt("app-1"), root: "/work/app" }
+    const refusal = { kind: "open-on-another-system", since: 5, running: false } as const
+    const held = maintenance.finishLeft(request.userDataRoot, project)
+    const worker = await nextWorker(1)
+    expect(worker.init).toMatchObject({ job: "finish-left", userDataRoot: request.userDataRoot, project })
+    worker.dispatchEvent(new MessageEvent("message", { data: { flywheel: "maintenance.placed", error: "in use", refusal } }))
+    worker.exit()
+    const failure: unknown = await held.catch((error: unknown) => error)
+    expect(failure).toMatchObject({ message: "in use" })
+    expect(startRefusalOf(failure)).toEqual(refusal)
+    const lost = maintenance.finishLeft(request.userDataRoot, project)
+    ;(await nextWorker(2)).exit()
+    await expect(lost).rejects.toThrow("Open the project again.")
+    await maintenance.dispose()
+  })
+
+  test("the numbers come one project after the other, until the view closes, which ends the Worker", async () => {
+    const maintenance = queue()
+    const closing = new AbortController()
+    const told: string[] = []
+    const measuring = maintenance.measure([{ id: "app-1", projectRoot: "/scratch/app", stateDir: projectFolders("/scratch/app").stateDir, chats: true, sized: [] }], ({ id }) => { told.push(id) }, closing.signal)
+    const worker = await nextWorker(1)
+    worker.exitWhenCut()
+    const tell = (id: string): void => { worker.dispatchEvent(new MessageEvent("message", { data: { flywheel: "maintenance.measured", measure: { id, chats: 1 } } })) }
+    tell("app-1")
+    closing.abort()
+    tell("late")
+    await measuring
+    expect(told).toEqual(["app-1"])
+    await maintenance.measure([], () => {}, new AbortController().signal)
+    expect(FakeWorker.instances).toHaveLength(1)
+    await maintenance.dispose()
+  })
+})
+
 describe("the account's startup maintenance queue", () => {
   test("runs projects one at a time in separate Workers and immediately drops a withdrawn queued job", async () => {
     const maintenance = queue()
@@ -104,7 +208,7 @@ describe("the account's startup maintenance queue", () => {
     maintenance.project(beta.spec).admit()
 
     const first = await nextWorker(1)
-    expect(first.init?.directories.projectRoot).toBe("/work/alpha")
+    expect(first.projectRoot()).toBe("/work/alpha")
     expect(alpha.served.opened).toBe(1)
     await Bun.sleep(5)
     expect(FakeWorker.instances).toHaveLength(1)
@@ -112,7 +216,7 @@ describe("the account's startup maintenance queue", () => {
 
     first.exit()
     const second = await nextWorker(2)
-    expect(second.init?.directories.projectRoot).toBe("/work/beta")
+    expect(second.projectRoot()).toBe("/work/beta")
     second.exit()
     await maintenance.dispose()
     expect(FakeWorker.instances).toHaveLength(2)
@@ -151,7 +255,7 @@ describe("the account's startup maintenance queue", () => {
 
     maintenance.project(job("/work/beta").spec).admit()
     const next = await nextWorker(2)
-    expect(next.init?.directories.projectRoot).toBe("/work/beta")
+    expect(next.projectRoot()).toBe("/work/beta")
     next.exit()
     await maintenance.dispose()
   })

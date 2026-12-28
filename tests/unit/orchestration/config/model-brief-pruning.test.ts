@@ -13,7 +13,7 @@ import { pruneStaleConfig, updateModelAssignments } from "../../../../src/orches
 import { roleSlot } from "../../../../src/orchestration/config/models/role-selection.js";
 import { composeFirstPartyModules } from "../../../../src/orchestration/module-contract/module-composition.js";
 import { createPersonaRegistryOwner, type PersonaRegistryRevision } from "../../../../src/workflows/agents/registry.js";
-import { testDirectories } from "../../../helpers/directories.js";
+import { testDirectories, projectFolders } from "../../../helpers/directories.js";
 import { refusingEventWriter } from "../../../helpers/event-writer-doubles.js";
 import { fakeListingClient } from "../../../helpers/fake-listing-client.js";
 import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js";
@@ -50,7 +50,7 @@ async function openPicker(dir: string, configPath: string, personaRevision: Pers
     const service = createRuntimeModelAssignmentService({
       roleCaptureStore: managerDouble(),
       sessionStore: { get: () => undefined },
-      projectRoot: dir,
+      ...projectFolders(dir),
       eventStore: asAsyncEventReadSurface(inMemoryEventReader([])),
       eventWriter: UNUSED_EVENT_WRITER,
       availability,

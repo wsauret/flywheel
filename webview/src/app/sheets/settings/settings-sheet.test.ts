@@ -69,14 +69,14 @@ test("Settings shows every catalog row, by its catalog name and in catalog order
   })
   try {
     await mounted.ready()
-    const catalog: readonly string[] = settingCatalogRows().map((row) => row.label)
+    const catalog: readonly string[] = settingCatalogRows("browser").map((row) => row.label)
     const topics = mounted.outline().find(([name]) => name === "All settings")?.slice(1)
     mounted.search("/")
     const shown = mounted.rowLabels()
     assert.deepEqual(shown.filter((label) => catalog.includes(label)), catalog)
     assert.deepEqual(mounted.outline(), [
-      ["Appearance & notifications", "Header", "Theme", "Compatible rendering", "Diff colors", "Font", "Show build", "Show thinking", "Write syntax theme"],
-      ["Sessions & storage", "Sessions", "Auto compact at", "Auto-delete unused sessions", "Idle compaction"],
+      ["Appearance & notifications", "Header", "Theme", "Compatible rendering", "Diff colors", "Font", "Reduce motion", "Session list preview", "Session list side", "Show build", "Show thinking", "Write syntax theme"],
+      ["Sessions & storage", "Sessions", "Auto compact at", "Auto-delete unused sessions", "Idle compaction", "Project data"],
       ["Accounts & models", "Authentication", "Manage profiles", "Models", "Available models", "Active profile", "Profile for this project", "GitHub Copilot"],
       ["Usage & costs", "Copilot limit"],
       ["Agents & workflows", "Built-in instructions", "Subagents", "Workflow mode"],
@@ -92,7 +92,7 @@ test("Settings shows every catalog row, by its catalog name and in catalog order
       await mounted.renameProfile(profile)
       const marks = mounted.rowMarks()
       const expected = { account: undefined, project: "tidewater", profile, chat: "New sessions" } as const
-      for (const row of settingCatalogRows()) assert.equal(marks.get(row.label), expected[row.scope], row.label)
+      for (const row of settingCatalogRows("browser")) assert.equal(marks.get(row.label), expected[row.scope], row.label)
       assert.equal(marks.get("Copilot limit"), profile)
       for (const label of ["GitHub Copilot", "Bash", "Steps"]) assert.equal(marks.get(label), undefined, label)
     }

@@ -4,7 +4,7 @@ import * as fs from "node:fs"
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { selectStartupDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
+import { selectStartupDirectories } from "../../../../src/infra/projects/startup-selection.js"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
 import { DebugLog } from "../../../../src/infra/diagnostics/debug-log.js"
 import { hasRequestIndex } from "../../../../src/infra/substrate/store/sqlite-event-store-core.js"
@@ -15,6 +15,8 @@ import { registerSharedHolderIn, releaseSharedHolderIn } from "../../../../src/i
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { acquireProjectStateGeneration } from "../../../../src/orchestration/workspace-state/project-state-lease.js"
 import { CREATED_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 const created: string[] = []
 
@@ -27,7 +29,7 @@ function repository(): string {
 
 /** A closed store at the project's own path, stamped with `epoch`. */
 function closedStore(root: string, epoch = CREATED_STATE_EPOCH): string {
-  const dbPath = resolveEventStoreDbFile(root)
+  const dbPath = resolveEventStoreDbFile(projectStateDir(root))
   createSqliteEventStore(dbPath).close()
   const db = new Database(dbPath)
   try {
@@ -55,7 +57,7 @@ async function runPrinting(argv: string[], projectRoot: string, options?: Parame
   console.error = (...values: unknown[]) => errors.push(values.map(String).join(" "))
   console.log = (...values: unknown[]) => printed.push(...values.map(String).join(" ").split("\n"))
   try {
-    await runMaintain(argv, projectRoot, options)
+    await runMaintain(argv, projectFolders(projectRoot), options)
     return { errors, printed, exitCode: Number(process.exitCode ?? 0) }
   } finally {
     console.error = originalError
@@ -81,7 +83,7 @@ describe("flywheel maintain project directory", () => {
     const { projectRoot } = selectStartupDirectories({ env: { FLYWHEEL_PROJECT_ROOT: link }, cwd: root })
 
     expect(await runCapturing(["--stats"], projectRoot)).toEqual({
-      errors: [`No Flywheel SQLite event store found at ${resolveEventStoreDbFile(real)}`],
+      errors: [`No Flywheel SQLite event store found at ${resolveEventStoreDbFile(projectStateDir(real))}`],
       exitCode: 1,
     })
   })
@@ -214,7 +216,7 @@ describe("flywheel maintain and a live runtime", () => {
 
   test.each(["--stats", "--dry-run", "--full"])("%s refuses an earlier store before reading stats and hands the project back", async (option) => {
     const root = repository()
-    const dbPath = resolveEventStoreDbFile(root)
+    const dbPath = resolveEventStoreDbFile(projectStateDir(root))
     mkdirSync(join(root, ".flywheel"))
     const source = join(root, "source.sqlite")
     const db = new Database(source)

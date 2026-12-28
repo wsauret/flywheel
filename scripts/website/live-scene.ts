@@ -67,7 +67,7 @@ const RETURN: Pick<Clip, "from" | "beats" | "still"> = {
   beats: [
     { until: /shop \$ *\n*$/, seconds: 2.5 },
     { until: /shop \$ f/, seconds: 1.5 },
-    { until: /ctrl\+e rename/, seconds: 1.5 },
+    { until: /Preview · /, seconds: 1.5 },
     { until: CARD_IN_CHAT, seconds: 1.5 },
     ...VERDICTS_AND_END,
   ],
@@ -167,7 +167,7 @@ async function returnToWorkingChat(client: TmuxApp): Promise<void> {
   await client.pollPane("the working chat in the list", (pane) => /Working[^\n]*\n[^\n]*>[ •][^\s] (?!New session)\S/.test(pane), 30_000)
   await Bun.sleep(1_200)
   await press(client, "Enter")
-  await client.pollPane("the chat", (pane) => !pane.includes("ctrl+e rename"), 15_000)
+  await client.pollPane("the chat", (pane) => !pane.includes("Preview · "), 15_000)
 }
 
 /** Scrolls up to the card of the run, because the main agent can write on below it while the others work. */

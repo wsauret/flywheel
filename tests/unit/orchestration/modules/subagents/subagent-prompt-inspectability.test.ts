@@ -29,6 +29,7 @@ import { createSessionFactWriter } from "../../../../../src/orchestration/sessio
 import { createProjectStateSessionManager, createProjectStateSessionsService } from "../../../../../src/orchestration/app-service/project-state/project-state-sessions.js";
 import { encodeProjectStateRequest } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js";
 import { stageSessionContentBatches } from "../../../../../src/infra/substrate/session-content.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 // What a dispatched subagent leaves behind must describe what actually
 // happened: the launch fact states the task instructions it was given, and the
@@ -127,7 +128,7 @@ describe("dispatched subagent prompt inspectability", () => {
         { persona: "explorer", rationale: RATIONALE, prompt: "find the config loader", user_messages: [1], ...(mode === "fork" ? { fork: true } : {}) },
         {
           executionCwd: harness.projectRoot,
-          projectRoot: harness.projectRoot,
+          ...projectFolders(harness.projectRoot),
           artifactScopeId: sessionId,
           toolUseId: "tc-1",
           conversationId,
@@ -240,7 +241,7 @@ describe("dispatched subagent images", () => {
         resolveRoles: async () => new Map([["explorer", { roleId: "explorer", model: "claude-test", effort: "medium" }]]),
       }).execute(
         { persona: "explorer", rationale: RATIONALE, prompt: "describe the screenshots", images },
-        { executionCwd: harness.projectRoot, projectRoot: harness.projectRoot, artifactScopeId: sessionId, toolUseId: "tc-1", conversationId,
+        { executionCwd: harness.projectRoot, ...projectFolders(harness.projectRoot), artifactScopeId: sessionId, toolUseId: "tc-1", conversationId,
           capabilityAccess: capabilityAccessHolding(["subagents"]), snapshotConversation: async () => [], ...context },
       );
       if (result.outcome === "ok") await reconciled.promise;
@@ -312,7 +313,7 @@ describe("dispatched subagent reset", () => {
         resolveRoles: async () => new Map([["explorer", { roleId: "explorer", model: "claude-test", effort: "medium" }]]),
       }).execute(
         { persona: "explorer", rationale: RATIONALE, prompt: "find the config loader" },
-        { executionCwd: harness.projectRoot, projectRoot: harness.projectRoot, artifactScopeId: sessionId, toolUseId: "tc-1", conversationId,
+        { executionCwd: harness.projectRoot, ...projectFolders(harness.projectRoot), artifactScopeId: sessionId, toolUseId: "tc-1", conversationId,
           capabilityAccess: capabilityAccessHolding(["subagents"]), snapshotConversation: async () => [] },
       );
       await reconciled.promise;
@@ -336,7 +337,7 @@ describe("resumed subagent", () => {
     const root = await createRoot(harness.manager)
     await createConversationCheckpointOwner(harness.reader, createSessionFactWriter({ sessionId: root.sessionId, writer: harness.writer }), { kind: "session", sessionId: root.sessionId }, root.conversationId)
       .replace("designIntent", { text: "Preserve the root intent.", approved: true })
-    const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
+    const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
     const result = await harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas() }).execute({ persona: "general", prompt: "Inspect the saved assignment.", rationale: TEST_RATIONALE }, context)
     const child: string = JSON.parse(result.content).session_id
     await liveChildRun(harness.reader, child)?.child.interrupt("person")
@@ -381,7 +382,7 @@ describe("dispatched subagent instruction chain", () => {
         { persona: "explorer", rationale: RATIONALE, prompt: "find the config loader", ...(cwd ? { cwd } : {}) },
         {
           executionCwd: projectRoot,
-          projectRoot,
+          ...projectFolders(projectRoot),
           artifactScopeId: sessionId,
           toolUseId: `tc-${dispatches}`,
           conversationId,

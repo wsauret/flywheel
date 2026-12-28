@@ -9,13 +9,13 @@ export interface LiveAccount {
   /** The account service, which also states an identity that a runtime found refused (PI-CLOUD-017). It owns the view. */
   readonly account: CloudMachinesAccountService
   /** Asks once for each finding of a runtime that the image does not fit its project (PI-CLOUD-003). */
-  followOutdated(refresh: (projectRoot: string, reasons: readonly RefreshReason[]) => void): void
+  followOutdated(refresh: (addressName: string, reasons: readonly RefreshReason[]) => void): void
 }
 
 export function createLiveAccount(account: CloudMachinesAccountService, view: LiveView): LiveAccount {
-  const refusalOf = (projectRoot: string): string | undefined => {
-    const project = account.project(projectRoot)
-    return account.identityRefusal(projectRoot) ?? (project && view.refusal(project))
+  const refusalOf = (addressName: string): string | undefined => {
+    const project = account.project(addressName)
+    return account.identityRefusal(addressName) ?? (project && view.refusal(project))
   }
   const refusals = (): string => JSON.stringify([...account.projects().keys()].map(refusalOf))
   return {
@@ -41,11 +41,11 @@ export function createLiveAccount(account: CloudMachinesAccountService, view: Li
       const current = Schema.is(RefreshReasonSchema)
       const asked = new Map<string, number>()
       const follow = (): void => {
-        for (const [projectRoot, { reasons, at }] of view.outdated()) {
-          if (at <= Math.max(asked.get(projectRoot) ?? 0, account.image(projectRoot)?.active?.builtAt ?? 0)) continue
-          asked.set(projectRoot, at)
+        for (const [addressName, { reasons, at }] of view.outdated()) {
+          if (at <= Math.max(asked.get(addressName) ?? 0, account.image(addressName)?.active?.builtAt ?? 0)) continue
+          asked.set(addressName, at)
           const active = reasons.filter(current)
-          if (active.length > 0) refresh(projectRoot, active)
+          if (active.length > 0) refresh(addressName, active)
         }
       }
       view.subscribe(follow)

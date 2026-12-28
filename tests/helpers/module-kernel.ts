@@ -8,6 +8,7 @@ import { testDirectories } from "./directories.js"
 import { inMemoryEventReader } from "./in-memory-event-reader.js"
 import { refusingLauncher } from "./launcher-fake.js"
 import { refusingEventWriter } from "./event-writer-doubles.js"
+import type { AccountProjectRegistry } from "../../src/orchestration/app-service/account/account-project-registry.js"
 
 /** The kernel authorities a module's process-scoped service receives, without
  *  the two that composition adds itself. */
@@ -15,6 +16,15 @@ type KernelPorts = Omit<ModuleProcessServices, "modules" | "enabled">
 
 const refuse = (port: string) => (): never => {
   throw new Error(`this test provides no ${port}`)
+}
+
+/** The account's project registry for a fixture whose owner reads none of it: every call refuses. */
+export function refusingProjectRegistry(): AccountProjectRegistry {
+  const refuse = (call: string) => (): never => { throw new Error(`this fixture's owner calls no registry.${call}`) }
+  return {
+    list: refuse("list"), read: refuse("read"), ids: refuse("ids"), find: refuse("find"), entry: refuse("entry"), open: refuse("open"), present: refuse("present"), folders: refuse("folders"), directories: refuse("directories"), isAt: refuse("isAt"), record: refuse("record"),
+    register: refuse("register"), recordUse: refuse("recordUse"), forget: refuse("forget"), decline: refuse("decline"), joinsLater: refuse("joinsLater"), place: refuse("place"), reload: refuse("reload"), watch: refuse("watch"), profileStore: refusingProfileStore(), dispose: refuse("dispose"),
+  }
 }
 
 /** A profile state store that holds nothing and refuses every write and listener. */

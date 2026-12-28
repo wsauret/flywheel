@@ -4,6 +4,7 @@ import { parentPort, workerData } from "node:worker_threads"
 import type { ProjectDirectories } from "../../../../../src/infra/platform/files/directory-authorities.js"
 import { LockRefusal } from "../../../../../src/infra/process/locks/ownership-file-lock.js"
 import { prepareWorkspaceState } from "../../../../../src/orchestration/workspace-state/workspace-state.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 /** A second thread that prepares the same workspace, so a test can race two
  *  starts against one event store. It reports readiness once its imports are
@@ -16,7 +17,7 @@ if (typeof data !== "object" || data === null || !("directories" in data)) throw
 const directories = data.directories
 if (typeof directories !== "object" || directories === null) throw new Error("worker directories are invalid")
 const projectDirectories: ProjectDirectories = {
-  projectRoot: String("projectRoot" in directories ? directories.projectRoot : ""),
+  ...projectFolders(String("projectRoot" in directories ? directories.projectRoot : "")),
   accountHome: String("accountHome" in directories ? directories.accountHome : ""),
   userDataRoot: String("userDataRoot" in directories ? directories.userDataRoot : ""),
 }

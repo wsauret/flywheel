@@ -9,7 +9,7 @@ import { createRuntimeModelAssignmentService } from "../../../../../../src/orche
 import { createAdmittedModelAssignmentService } from "../../../../../../src/orchestration/app-service/auth/models/model-assignment-admission.js"
 import { loadConfig } from "../../../../../../src/orchestration/config/loader.js"
 import { createRuntimeConfigOwner } from "../../../../../../src/orchestration/config/runtime-config-owner.js"
-import { testDirectories } from "../../../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../../../helpers/directories.js"
 import { modelInfo } from "../../../../../helpers/model-tier-fixtures.js"
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js"
 import { CONFIG_DEFAULTS } from "../../../../../../src/orchestration/config/schema/schema.js"
@@ -98,7 +98,7 @@ describe("active profile model overlays", () => {
     const service = createRuntimeModelAssignmentService({
       roleCaptureStore: manager,
       sessionStore: transientChatStore(),
-      projectRoot: dir,
+      ...projectFolders(dir),
       eventStore: asAsyncEventReadSurface(UNUSED_EVENT_READER),
       eventWriter: UNUSED_EVENT_WRITER,
       availability: FULL_AVAILABILITY,
@@ -139,7 +139,7 @@ describe("held global default roles", () => {
     const service = createRuntimeModelAssignmentService({
       roleCaptureStore: managerDouble(),
       sessionStore: transientChatStore(),
-      projectRoot: dir,
+      ...projectFolders(dir),
       eventStore: asAsyncEventReadSurface(UNUSED_EVENT_READER),
       eventWriter: UNUSED_EVENT_WRITER,
       availability: FULL_AVAILABILITY,
@@ -207,7 +207,7 @@ describe("admitted global default role projection", () => {
     const service = createAdmittedModelAssignmentService({
       capacityWaits: { recheck: () => {} },
       userDataRoot: directories.userDataRoot,
-      projectRoot: dir,
+      ...projectFolders(dir),
       manager: managerDouble(),
       sessionStore: transientChatStore(),
       eventReader: asAsyncEventReadSurface(UNUSED_EVENT_READER),

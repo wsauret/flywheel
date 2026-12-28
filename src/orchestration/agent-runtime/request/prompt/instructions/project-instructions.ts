@@ -3,8 +3,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { canonicalPathWithMissingTail } from "../../../../../infra/platform/files/canonical-path.js";
 import type { OwnedCommandRunner } from "../../../../../infra/owned-command.js";
-import { readFullSync } from "../../../../../infra/platform/files/read-full.js";
+import { readFullSync } from "./read-full.js";
 import { globalAgentsFile } from "../../../../../infra/platform/files/paths.js";
+import type { ProjectStateDir } from "../../../../../infra/platform/files/project-state-directory.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import { extractMentionPaths } from "./instruction-mentions.js";
 import { SYSTEM_PROMPT_SEPARATOR } from "../../../llm/system-prompt-tiers.js";
@@ -69,6 +70,8 @@ export function loadAgentInstructionSet(input: AgentInstructionsInput): AgentIns
 interface AgentInstructionsInput {
   executionCwd: string;
   projectRoot: string;
+  /** The data folder of the project. Instruction symlinks and imports cannot resolve into it. */
+  stateDir: ProjectStateDir;
   /** Startup-selected account home. The account-global AGENTS.md derives from
    *  it; nothing here looks the account up. */
   accountHome: string;
@@ -94,8 +97,8 @@ interface CollectedInstructions {
  *  four synchronous file calls on the caller's thread at each turn start. A set that cannot be resolved is not held. */
 const resolvedBoundaries = new Map<string, InstructionBoundaries>();
 
-function instructionBoundaries(projectRoot: string, accountHome: string, userDataRoot: string): InstructionBoundaries {
-  const roots = [projectRoot, accountHome, userDataRoot].join("\0");
+function instructionBoundaries(projectRoot: string, stateDir: ProjectStateDir, accountHome: string, userDataRoot: string): InstructionBoundaries {
+  const roots = [projectRoot, stateDir, accountHome, userDataRoot].join("\0");
   let boundaries = resolvedBoundaries.get(roots);
   if (boundaries === undefined) {
     boundaries = {
@@ -103,7 +106,7 @@ function instructionBoundaries(projectRoot: string, accountHome: string, userDat
       homeRoots: uniquePaths(accountHome, canonicalPathWithMissingTail(accountHome)),
       protectedRoots: uniquePaths(
         canonicalPathWithMissingTail(userDataRoot),
-        canonicalPathWithMissingTail(join(projectRoot, ".flywheel")),
+        canonicalPathWithMissingTail(stateDir),
       ),
     };
     resolvedBoundaries.set(roots, boundaries);
@@ -114,7 +117,7 @@ function instructionBoundaries(projectRoot: string, accountHome: string, userDat
 function collectInstructionSections(input: AgentInstructionsInput): CollectedInstructions {
   const projectRoot = resolve(input.projectRoot);
   const accountHome = resolve(input.accountHome);
-  const boundaries = { ...instructionBoundaries(projectRoot, accountHome, input.userDataRoot), withhold: input.withhold };
+  const boundaries = { ...instructionBoundaries(projectRoot, input.stateDir, accountHome, input.userDataRoot), withhold: input.withhold };
   const omissions: InstructionOmission[] = [];
   const projectFiles = walkForInstructionFiles(
     startDir(input.executionCwd, projectRoot),

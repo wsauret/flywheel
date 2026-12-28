@@ -20,6 +20,7 @@ import { ownHistoryTarget } from "../agent-runtime/_model-client.js";
 import { durableSubagentCompletionNotification } from "../../../../src/orchestration/session/control/background-work/background-work-notifications"
 import type { BackgroundWorkResult } from "../../../../src/orchestration/session/control/background-work/background-work-types"
 import type { BackgroundWorkRegistry, BackgroundWorkTracking } from "../../../../src/orchestration/session/control/background-work/background-work"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 
 function isBackgroundWorkRegistry(tasks: BackgroundWorkTracking): tasks is BackgroundWorkRegistry {
   return "deliverWatchEvent" in tasks
@@ -423,7 +424,7 @@ describe("chat session with agent runtime — background-work notification (f06c
   const temporary = temporaryDirectories()
   it("holds a watch's events in a chat whose stored turn end is an interruption, with no turn in the slot, and paints the event that wakes it after Resume as a live row", async () => {
     const projectRoot = temporary("chat-watch-stored-interrupt-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const capture = captureBlocks()
     const { chat, calls, parked } = await createStoredChatSession({
       sessionId: "chat-watch-stored", conversationId: "conversation-watch-stored", projectRoot,

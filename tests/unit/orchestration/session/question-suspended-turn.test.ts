@@ -17,6 +17,7 @@ import {
   userMessage,
   type SavePointTestContext,
 } from "./_save-point-fixtures";
+import { projectFolders } from "../../../helpers/directories.js";
 
 // A stop while a turn waits on a person's question suspends the turn rather
 // than interrupting it: the question stays the open exchange, and nothing in
@@ -78,6 +79,7 @@ describe.each<ResultLanding>(["loop", "checkpoint"])("a turn suspended on a ques
       recoverFinalizedToolResults: async () => {
         await recoverFinalizedToolResultCheckpoints({
           conversationId: ctx.conversationId,
+          ...projectFolders(ctx.baseDir),
           sessionId: ctx.sessionId,
           store: asAsyncEventReadSurface(ctx.store),
           writer: asAsyncEventWriter(ctx.store),

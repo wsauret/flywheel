@@ -14,7 +14,8 @@ import { buildSessionContext } from "../../../../src/orchestration/session/conve
 import { createConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { sharedPromptTextWriter, sharePromptText } from "../../../../src/orchestration/workspace-state/migrations/shared-prompt-text"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state"
-import { temporaryDirectories, testDirectories } from "../../../helpers/directories"
+import { temporaryDirectories, testDirectories, projectFolders } from "../../../helpers/directories"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 import { section, SEPARATOR, storeInline } from "../../../helpers/shared-prompt-facts"
 
 const temporaryDirectory = temporaryDirectories()
@@ -40,7 +41,7 @@ async function reconstruct(sessionId: string, requestId: string, ...flags: strin
   const log = spyOn(console, "log").mockImplementation((...args: unknown[]) => { out.push(args.map(String).join(" ")) })
   const error = spyOn(console, "error").mockImplementation((...args: unknown[]) => { err.push(args.map(String).join(" ")) })
   try {
-    await runEventSearch(["--session", sessionId, "--reconstruct", requestId, ...flags], tmpDir)
+    await runEventSearch(["--session", sessionId, "--reconstruct", requestId, ...flags], projectFolders(tmpDir))
   } finally {
     clock.mockRestore()
     log.mockRestore()
@@ -60,7 +61,7 @@ async function recordFirstOfTurnRequest(
   systemPrompt = "be helpful",
   offered = tools,
 ): Promise<string> {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
   const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
   await tree.appendMessage({ kind: "user", content: "first question" })
   const leafEntryId = await tree.getLeafId()
@@ -90,7 +91,7 @@ async function recordFirstOfTurnRequest(
 // records of {ts, sessionId, type, actor, payload}; the conversation tree
 // stays durable in the store.
 async function recordFirstOfTurnRequestInDebugLog(sessionId: string, conversationId: string): Promise<string> {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
   const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
   await tree.appendMessage({ kind: "user", content: "first question" })
   const leafEntryId = await tree.getLeafId()
@@ -111,7 +112,7 @@ async function recordFirstOfTurnRequestInDebugLog(sessionId: string, conversatio
     model: "m", accessProvider: "anthropic_api", modelFamily: "anthropic",
     treeLeafEntryId: leafEntryId,
   }, {})
-  const logDir = resolveDebugLogDirectory(tmpDir)
+  const logDir = resolveDebugLogDirectory({ stateDir: projectStateDir(tmpDir) })
   mkdirSync(logDir, { recursive: true })
   writeFileSync(
     join(logDir, "2026-01-01T000000000Z-1-test.jsonl"),
@@ -157,7 +158,7 @@ describe("events search --reconstruct", () => {
     const systemPrompt = [section("stable"), section("session")].join(SEPARATOR)
     const offered = [auditTool("read", section("Read"))]
     const requestId = await recordFirstOfTurnRequest(sessionId, "conv-cli-recon-shared", "session", systemPrompt, offered)
-    const dbFile = resolveEventStoreDbFile(tmpDir)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(tmpDir))
     const stored = () => {
       using db = new Database(dbFile, { readonly: true })
       return db.query("select type, version from event where type in ('prompt.assembled', 'tool_surface.selected') order by type").all()

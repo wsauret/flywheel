@@ -26,6 +26,8 @@ import { applySessionNoticeOperation, type SessionNotice } from "../../../../src
 import { EventBus } from "../../../../src/infra/substrate/events/event-bus"
 import { captureBlocks, createTestChatSessionDeps, inFlightCellsIn } from "./_chat-session-agent-runtime-fixtures"
 import { ownHistoryTarget } from "../agent-runtime/_model-client.js";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../helpers/directories.js";
 
 /** `deps` with the session's in-flight cells in `store`, where its
  *  conversation commits retire them. */
@@ -83,10 +85,10 @@ describe("chat session with agent runtime request-owned recovery", () => {
 
   it("commits a fork's command goal and its turn context once before its first request and keeps both after reconnect", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-chat-fork-command-"))
-    const database = resolveEventStoreDbFile(tmpDir)
+    const database = resolveEventStoreDbFile(projectStateDir(tmpDir))
     let store = createSqliteEventStore(database)
     const source = createConversationTreeWriterController({
-      projectRoot: tmpDir, sessionId: "source", conversationId: "source", store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store),
+      ...projectFolders(tmpDir), sessionId: "source", conversationId: "source", store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store),
     })
     const privateContext = "Private loop instructions for this request only."
     const recordedContext: ConversationMessage = { kind: "user", content: privateContext, origin: "system", framing: "turn-context" }
@@ -96,7 +98,7 @@ describe("chat session with agent runtime request-owned recovery", () => {
     const secondRequest = Promise.withResolvers<void>()
     const startupFailure = Promise.withResolvers<void>()
     const createTree = () => createConversationTreeWriterController({
-      projectRoot: tmpDir, sessionId: "fork", conversationId: "fork", store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store),
+      ...projectFolders(tmpDir), sessionId: "fork", conversationId: "fork", store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store),
     })
     const reader = createTree()
     const createClient = async () => {
@@ -131,7 +133,7 @@ describe("chat session with agent runtime request-owned recovery", () => {
         catch (error) { startupFailure.resolve(); throw error }
       }
       return createChatSession({ onError() {}, onEnded() {} }, createTestChatSessionDeps({
-        sessionId: "fork", conversationId: "fork", projectRoot: tmpDir, executionCwd: tmpDir, hasPriorBlocks: true,
+        sessionId: "fork", conversationId: "fork", ...projectFolders(tmpDir), executionCwd: tmpDir, hasPriorBlocks: true,
         treeWriter, createAgent: (options) => newTestRunner(options, createClient),
       }))
     }
@@ -296,7 +298,7 @@ describe("chat session with agent runtime request-owned recovery", () => {
 
   it("replays the stable user turn without exposing an incomplete stream fragment", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-chat-retry-tree-"))
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const requestMessages: StreamOptions["messages"][] = []
     const treeFailures: unknown[] = []
     const replayStreamEntered = Promise.withResolvers<void>()
@@ -331,12 +333,12 @@ describe("chat session with agent runtime request-owned recovery", () => {
       session = await createChatSession({ onError: () => {}, onEnded: () => {} }, withStoreCells(createTestChatSessionDeps({
         sessionId: "chat-retry-tree-context-test",
         createAgent: (options) => newTestRunner(options, createClient),
-        projectRoot: tmpDir,
+        ...projectFolders(tmpDir),
         executionCwd: tmpDir,
         treeWriter: createConversationTreeWriterController({
           conversationId: "conv-chat-retry-tree-context-test",
           sessionId: "chat-retry-tree-context-test",
-          projectRoot: tmpDir,
+          ...projectFolders(tmpDir),
           store: asAsyncEventReadSurface(store),
           projectionReader: asAsyncEventReadSurface(store),
           writer: asAsyncEventWriter(store),
@@ -375,7 +377,7 @@ describe("chat session with agent runtime request-owned recovery", () => {
 
   it("records the stall guidance once after each stalled generation of a request-owned stall", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-chat-stall-recovery-"))
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const requestMessages: StreamOptions["messages"][] = []
     const recoveryStreamEntered = Promise.withResolvers<void>()
     const recoveryRendered = Promise.withResolvers<void>()
@@ -383,7 +385,7 @@ describe("chat session with agent runtime request-owned recovery", () => {
     const treeWriter = createConversationTreeWriterController({
       conversationId: "conv-chat-stall-recovery-test",
       sessionId: "chat-stall-recovery-test",
-      projectRoot: tmpDir,
+      ...projectFolders(tmpDir),
       store: asAsyncEventReadSurface(store),
       projectionReader: asAsyncEventReadSurface(store),
       writer: asAsyncEventWriter(store),
@@ -437,7 +439,7 @@ describe("chat session with agent runtime request-owned recovery", () => {
       session = await createChatSession({ onError: () => {}, onEnded: () => {} }, withStoreCells(createTestChatSessionDeps({
         sessionId: "chat-stall-recovery-test",
         createAgent: (options) => newTestRunner(options, createClient),
-        projectRoot: tmpDir,
+        ...projectFolders(tmpDir),
         executionCwd: tmpDir,
         treeWriter,
         updateEntry: blockView.updateEntry,

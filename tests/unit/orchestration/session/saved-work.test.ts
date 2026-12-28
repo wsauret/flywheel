@@ -9,6 +9,7 @@ import { COMMAND_HANDOVER_IN_FLIGHT_KIND, commandHandoverRetirement, commandHand
 import { claimSavedWork, forgetCommand, readSavedWork, SAVED_WORK_IN_FLIGHT_KIND, savedWorkOf, storeCommandEnd, writeSavedWork, type CommandEnd } from "../../../../src/orchestration/session/control/saved-work.js"
 import { handedOverRow, savedScriptRow } from "../agent-runtime/_command-handover-fixtures.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 let cleanup = new DisposableStack()
@@ -23,7 +24,7 @@ const END: CommandEnd = { content: "{}", script: "json", completion: { key: "com
 const LATER: CommandEnd = { content: "unknown outcome", script: "reject" }
 
 async function openStore() {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(temporary("saved-work-row-")))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(temporary("saved-work-row-"))))
   cleanup.defer(() => { store.close() })
   const rows = { reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) }
   await writeSavedWork(rows.writer, WORK)

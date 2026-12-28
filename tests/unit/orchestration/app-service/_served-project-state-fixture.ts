@@ -12,6 +12,7 @@ import { admitStagedContentSweep, removeStagedContentStep } from "../../../../sr
 import { createSessionManager, type SessionMetadataChange } from "../../../../src/orchestration/session/manager.js"
 import { sharedPromptTextWriter } from "../../../../src/orchestration/workspace-state/migrations/shared-prompt-text.js"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 export interface ServedProjectStateOptions {
   /** Lets the writer run maintenance steps on the store. It awaits
@@ -30,7 +31,7 @@ const unexpected = (step: string) => () => { throw new Error(`unexpected ${step}
  *  the directories. */
 export function servedProjectState(directories: ProjectDirectories, options: ServedProjectStateOptions = {}) {
   const prepared = prepareWorkspaceState(directories)
-  const dbFile = resolveEventStoreDbFile(directories.projectRoot)
+  const dbFile = resolveEventStoreDbFile(directories.stateDir)
   const store = createRuntimeEventStore(dbFile)
   const requests: string[] = []
   let response: ((frame: ProjectStateResponseFrame) => boolean) | undefined
@@ -52,7 +53,7 @@ export function servedProjectState(directories: ProjectDirectories, options: Ser
     sweepableContentOpen: maintenance ? () => admitStagedContentSweep(dbFile, prepared.generation.ifSoleOwner) ? store.openId : null : unexpected("sweep of staged content"),
     removeStagedContentStep: maintenance ? (nodes) => removeStagedContentStep(dbFile, nodes) : unexpected("sweep of staged content"),
     sharePromptText: maintenance ? sharedPromptTextWriter(dbFile) : { rewrite: unexpected("move of prompt text"), settle: unexpected("move of prompt text") },
-    sessions: createProjectStateSessionsService(createSessionManager({ projectRoot: directories.projectRoot, executionCwd: directories.projectRoot, store, writer: store })),
+    sessions: createProjectStateSessionsService(createSessionManager({ ...projectFolders(directories.projectRoot), executionCwd: directories.projectRoot, store, writer: store })),
     async *commandFolds() {},
     notifySessionChange: (change) => changed?.(change),
     onStored: store.onStored,

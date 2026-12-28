@@ -11,6 +11,7 @@ import { PromptPrefixHold, type PrefixHoldClock } from "../../../../../../src/or
 import type { RuntimeTool } from "../../../../../../src/orchestration/agent-runtime/tools/types.js"
 import { fixedRequestToolSurface, RequestToolMap } from "../../../../../helpers/request-tool-surface.js"
 import { asModelClient, ownHistoryTarget } from "../../_model-client.js"
+import { projectFolders } from "../../../../../helpers/directories.js"
 
 /** A clock whose sleeps resolve only when the test advances it. */
 function fakeClock() {
@@ -318,7 +319,7 @@ test("a workflow step enters the hold only for the first request of its run", as
     promptPrefixHold: new CountingHold(),
     instruction: "work",
     executionCwd: tmpdir(),
-    userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+    userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
     providerSessionKey: "prefix-hold", promptCacheKey: "prefix-hold", artifactScopeId: "prefix-hold", retrievalSessionId: "prefix-hold",
     persistence: { history: { append: () => {} } },
     seed: { kind: "fresh" },

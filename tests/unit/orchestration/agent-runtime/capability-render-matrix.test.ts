@@ -43,6 +43,8 @@ import type { SessionIdentity } from "../../../../src/orchestration/session/cont
 import { unusedSessionMessaging } from "../../../helpers/child-session-control.js";
 import { makeContext } from "./tools/_fixtures.js";
 import { resetOpening } from "./context/_loop-fixtures.js";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../helpers/directories.js";
 
 // The render matrix of capability-aware prompt text (ARCH-CONTEXT-033). For each module configuration it renders
 // every surface that an agent reads, through the production assembly that the prompt dump uses, with a stand-in host
@@ -73,7 +75,7 @@ writeFileSync(join(worktreeGitDirectory, "commondir"), "../..\n");
 // Bundled definitions only, and no user or project package. The request plans over the definitions of this test
 // realm's installed catalog, whose requirements the kernel resolves; skill loads and persona bodies render from the
 // definitions of the whole catalog, development included, whose requirements resolve against that catalog.
-const bundledRegistry = (bundles: ReturnType<typeof installedDefinitionBundles>) => createProjectDefinitionRegistry({ projectRoot: root, userDataRoot: root, accountHome: root, skillRoots: [], bundles, personaToolEntries: installedPersonaToolEntries() });
+const bundledRegistry = (bundles: ReturnType<typeof installedDefinitionBundles>) => createProjectDefinitionRegistry({ ...projectFolders(root), userDataRoot: root, accountHome: root, skillRoots: [], bundles, personaToolEntries: installedPersonaToolEntries() });
 const definitions = bundledRegistry(installedDefinitionBundles()).captureRevision();
 const catalogRegistry = bundledRegistry(installedDefinitionBundles(CATALOG));
 const catalogDefinitions = catalogRegistry.captureRevision();
@@ -92,8 +94,8 @@ async function catalogAvailability(live: FirstPartyModuleComposition, disabledTy
 const loaded = loadConfig(undefined, {}, root);
 const runtimeConfig = captureRuntimeConfigRequest({ revision: 0, config: loaded.config, warnings: loaded.warnings, diagnostics: loaded.diagnostics, sourceIdentity: "render-matrix", status: { kind: "missing" } }, "default");
 const sources = {
-  corePrompt: loadSystemPrompt({ projectRoot: root, userDataRoot: root }),
-  engineeringDoctrine: loadEngineeringDoctrine({ projectRoot: root, userDataRoot: root }),
+  corePrompt: loadSystemPrompt({ stateDir: projectStateDir(root), userDataRoot: root }),
+  engineeringDoctrine: loadEngineeringDoctrine({ stateDir: projectStateDir(root), userDataRoot: root }),
   agentsMd: undefined,
   memory: () => "",
 };
@@ -232,13 +234,13 @@ async function render(capture: FirstPartyModuleComposition, live: FirstPartyModu
   own("wait-expired notice", await waitExpiredNotice());
   own("reset opening", await resetOpening({ checkpoint: undefined, brief: undefined, saved: false, recallAvailable: has("recall"), capabilities: has }));
   own("reset opening with brief", await resetOpening({ checkpoint: undefined, brief: "Do the task.", saved: false, recallAvailable: has("recall"), capabilities: has }));
-  const truncated = await limitOutput({ content: "x".repeat(40_000), executionCwd: root, projectRoot: root, artifactScopeId: "matrix", capabilities: has });
+  const truncated = await limitOutput({ content: "x".repeat(40_000), executionCwd: root, stateDir: projectStateDir(root), artifactScopeId: "matrix", capabilities: has });
   own("truncation notice", truncated.text.slice(-600));
-  const budget = await enforceTurnBudget([{ toolUseId: "matrix", toolName: "bash", exempt: false, content: [{ type: "text", text: "y".repeat(20_000) }] }], { budgetChars: 1_000, executionCwd: root, projectRoot: root, artifactScopeId: "matrix", capabilities: has });
+  const budget = await enforceTurnBudget([{ toolUseId: "matrix", toolName: "bash", exempt: false, content: [{ type: "text", text: "y".repeat(20_000) }] }], { budgetChars: 1_000, executionCwd: root, stateDir: projectStateDir(root), artifactScopeId: "matrix", capabilities: has });
   for (const replacement of budget) own("turn budget preview", JSON.stringify(replacement));
 
   // The results that the usable file and discovery tools give for a path they cannot serve.
-  const context = makeContext({ executionCwd: root, projectRoot: root, userDataRoot: root, capabilities: has });
+  const context = makeContext({ executionCwd: root, ...projectFolders(root), userDataRoot: root, capabilities: has });
   const result = async (name: string, input: RuntimeToolInput) => {
     if (!planned.usable.has(name)) return undefined;
     const content = (await planned.tools.get(name)?.execute(input, context))?.content;

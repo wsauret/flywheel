@@ -30,13 +30,13 @@ export async function runMemoryCurationForProject(input: {
   readonly launcher: LauncherScope
 }): Promise<MemoryCurationOutcome> {
   const { directories } = input
-  const { projectRoot, executionCwd, userDataRoot, accountHome } = directories
+  const { projectRoot, stateDir, executionCwd, userDataRoot, accountHome } = directories
   return await runHeadlessBootstrap<MemoryCurationOutcome>({ directories, launcher: input.launcher }, async ({ capabilityPolicy, moduleSelection, definitions, runtimeConfig, eventWriter }) => {
     const admission = await capabilityPolicy.policy.admit({ operation: "memory:maintain", required: moduleRequirementsForContribution("tools", "memory") })
     if (!admission.ok) return { result: { kind: "unavailable", reason: admission.reason } }
     const read = readMemoryCurationState(
-      createMemoryStoreConfig(projectRoot, accountHome),
-      loadAgentInstructionSet({ executionCwd, projectRoot, accountHome, userDataRoot }),
+      createMemoryStoreConfig(stateDir, accountHome),
+      loadAgentInstructionSet({ executionCwd, projectRoot, stateDir, accountHome, userDataRoot }),
     )
     if (read.kind === "unreadable") return { result: { kind: "unavailable", reason: read.reason } }
     const curationInput = buildMemoryCurationInput({
@@ -46,7 +46,7 @@ export async function runMemoryCurationForProject(input: {
     })
     try {
       const config = runtimeConfig.snapshot().config
-      const authProfile = await resolveHeadlessAuthProfile(new AuthProfileManager({ userDataRoot, projectRoot, config: () => config }))
+      const authProfile = await resolveHeadlessAuthProfile(new AuthProfileManager({ ...directories, config: () => config }))
       const requestConfig = captureRuntimeConfigRequest(runtimeConfig.snapshot(), authProfile.id)
       const resolveKey = createKeyResolver(createOwnedCredentialCommandRunner(input.launcher))
       return await withHeadlessProfileRuntime({
@@ -60,7 +60,7 @@ export async function runMemoryCurationForProject(input: {
       }, async (wfDeps): Promise<{ result: MemoryCurationOutcome }> => {
         const execution = createLearningReviewExecution({
           roleId: MEMORY_CURATION_ROLE_ID,
-          projectRoot, userDataRoot, accountHome, executionCwd,
+          projectRoot, stateDir, userDataRoot, accountHome, executionCwd,
           moduleSelection: moduleSelection(),
           captureProviderConnection: wfDeps.captureProviderConnection,
         })

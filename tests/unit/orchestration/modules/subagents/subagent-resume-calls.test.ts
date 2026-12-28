@@ -7,6 +7,7 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { createSubagentRunsByToolUseIdCursorReader } from "../../../../../src/orchestration/modules/subagents/history/subagent-history.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const directory = temporaryDirectories()
 const opened: { close(): void | Promise<void> }[] = []
@@ -68,7 +69,7 @@ const linked = (childSessionId: string) => fact(parent, "session.child.linked", 
  *  its first catch-up of the parent's runs read. */
 async function reopenCost(settledCalls: number, settledChildren: number) {
   const root = directory("subagent-resume-calls-")
-  const store: LocalSqliteEventStore = createSqliteEventStore(resolveEventStoreDbFile(root))
+  const store: LocalSqliteEventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
   opened.push(store)
   store.appendBatch(Array.from({ length: settledCalls }, (_, index) => [toolInput(`read-${index}`, "read", { path: "a" }), toolResult(`read-${index}`)]).flat())
   store.appendBatch(Array.from({ length: settledChildren }, (_, index) => [linked(`settled-${index}`), runCreated(`settled-run-${index}`, `settled-${index}`, `settled-dispatch-${index}`), runFailed(`settled-run-${index}`, `settled-${index}`)]).flat())

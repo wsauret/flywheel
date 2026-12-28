@@ -6,7 +6,7 @@ import { runDevices, runPair, runProjects, runStatus } from "../../../../../src/
 import { mutateRemotePairingStore, readRemotePairingStore } from "../../../../../src/orchestration/modules/remote/remote-pairing-store.js"
 import type { AccountModuleAnswerHandler, AccountModuleRequest } from "../../../../../src/protocol/runtime/account-attach.js"
 import type { RemoteAccountAnswer } from "../../../../../src/protocol/modules/remote/account-requests.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { unusedLauncher } from "../../../cli/account-service/_serve-fixtures.js"
 import { installationOf } from "../../app-service/_account-service-fixtures.js"
 
@@ -20,7 +20,7 @@ const installation = (installed: boolean | null, lingerOffFor: string | undefine
 async function statusLines(of: AccountServiceInstallation): Promise<string[]> {
   const accountHome = temporaryDirectory("fw-remote-status-")
   const lines: string[] = []
-  const directories = { accountHome, userDataRoot: join(accountHome, ".flywheel"), projectRoot: accountHome, executionCwd: accountHome }
+  const directories = { accountHome, userDataRoot: join(accountHome, ".flywheel"), ...projectFolders(accountHome), executionCwd: accountHome }
   await runStatus(directories, unusedLauncher(), { log: (line) => { lines.push(line) }, error: (line) => { lines.push(line) } }, of)
   return lines
 }
@@ -48,7 +48,7 @@ const PHONE = { id: "phone", label: "Phone", publicKey: "AAAA", pairedAt: 0 }
 
 function account() {
   const accountHome = temporaryDirectory("fw-remote-cli-")
-  const directories = { accountHome, userDataRoot: join(accountHome, ".flywheel"), projectRoot: accountHome, executionCwd: accountHome }
+  const directories = { accountHome, userDataRoot: join(accountHome, ".flywheel"), ...projectFolders(accountHome), executionCwd: accountHome }
   const lines: string[] = []
   const errors: string[] = []
   return { directories, lines, errors, io: { log: (line: string) => { lines.push(line) }, error: (line: string) => { errors.push(line) } } }

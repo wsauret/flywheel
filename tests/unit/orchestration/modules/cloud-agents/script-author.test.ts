@@ -180,7 +180,7 @@ describe("the model that writes the setup script", () => {
       ],
     })
     const { accountHome, projectRoot } = made.directories
-    const memory = createMemoryStoreConfig(projectRoot, accountHome)
+    const memory = createMemoryStoreConfig(made.directories.stateDir, accountHome)
     const installed = join(ownedSkillStoreDirs(made.directories).project, "warehouse", "SKILL.md")
     for (const [path, text] of [
       [installed, "---\ndescription: Query warehouse records\n---\nUse snow sql.\nSNOW_PASSWORD=private-skill"],

@@ -14,7 +14,7 @@ import { moduleRequirementsForContribution } from "../../../../../src/orchestrat
 import { DEFAULT_MODULE_IDS, MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js";
 import { createProjectDefinitionRegistry } from "../../../../../src/workflows/definitions/definition-registry.js";
 import { noAccountRequests } from "../../../../helpers/account-requests.js";
-import { testDirectories } from "../../../../helpers/directories.js";
+import { testDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { personaToolEntries } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-registry.js";
 import { loadStandalonePersonaRegistry } from "../../../../../src/workflows/agents/registry.js";
 import { personaToolNames } from "../../../../../src/workflows/agents/subagent-reachability.js";
@@ -120,7 +120,7 @@ describe("the development module runtime", () => {
       purpose,
       userDataRoot: "/scratch/flywheel-test-account",
       accountHome: "/scratch/flywheel-test-home",
-      projectRoot: "/repo",
+      ...projectFolders("/repo"),
       executionCwd: "/repo",
       conversation: { providerSessionKey: "test-conversation", artifactScopeId: "test-conversation" },
       promptKind: "chat",

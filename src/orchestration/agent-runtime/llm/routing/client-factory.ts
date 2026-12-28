@@ -15,6 +15,7 @@
  * a child and have every client spend the same account without copying secrets.
  */
 
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js";
 import { type AuthContext, captureProviderConnection, captureSubscriptionCredentials, singletonApiKeyCredential, usableCredential, type ProviderConnection, type RuntimeCredential } from "../../../../infra/providers/auth/auth-context.js";
 import { unsetVariableReason } from "../../../../infra/providers/auth/resolve-key.js";
 import type { AuthStoreCondition } from "../../../../infra/providers/auth/store/auth-store.js";
@@ -69,6 +70,7 @@ export interface AccessProviderBuild {
   readonly classifySlot: CredentialSlotClassifier;
   readonly availability: ProviderAvailability;
   readonly projectRoot: string;
+  readonly stateDir: ProjectStateDir;
   /** The candidate's attribution in the admission that built the adapter. The transport reads its wire facts and the
    *  model metadata that it opens with; each request stages and binds its own attribution (`ProviderAdapter.stage`). */
   readonly attribution: AccessProviderCandidateAttribution;
@@ -188,10 +190,11 @@ export interface AdmittedClientOptions {
   /** The training-route permission that a request reads when it states no capture of its own
    *  (`ModelRequestCapture`). */
   allowTrainingRoutes: boolean;
-  /** Startup-selected project root (ARCH-DIRECTORIES-003). The ChatGPT transport writes its
+  projectRoot: string;
+  /** The project's data folder (ARCH-DIRECTORIES-003). The ChatGPT transport writes its
    *  opted-in failed-request dump under it, so no adapter resolves a directory
    *  of its own. */
-  projectRoot: string;
+  stateDir: ProjectStateDir;
   /** Captures all profile-bound spend evidence once before lazy chain construction. */
   requestAdmission: (candidates: readonly AccessProviderCandidate[]) => Promise<RequestAdmission>;
   /** Overrides the process-local availability owner. Tests only. */
@@ -405,6 +408,7 @@ function buildChainClient(
           classifySlot: credentialSlotClassifier(options.providers.composition),
           availability: owner.forCandidates(connection.profileId, [candidate]),
           projectRoot: options.projectRoot,
+          stateDir: options.stateDir,
           providerSessionLifetime: options.providerSessionLifetime,
           ...(options.launcher === undefined ? {} : { launcher: options.launcher }),
           recordModelRefusal: (wireModelId, refusal) => { record?.({ connection, candidate, wireModelId, refusal }); },

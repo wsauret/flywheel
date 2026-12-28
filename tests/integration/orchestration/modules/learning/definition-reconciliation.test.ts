@@ -9,7 +9,7 @@ import type { ModulePolicy } from "../../../../../src/orchestration/config/polic
 import { createProjectDefinitionRegistry, type ProjectDefinitionRegistry } from "../../../../../src/workflows/definitions/definition-registry.js";
 import type { SkillRegistryRevision } from "../../../../../src/workflows/skills/skill-schema.js";
 import type { SkillStoreRoot } from "../../../../../src/workflows/skills/skills.js";
-import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js";
 
 // Integration tier: the pass condition is real filesystem event delivery, whose
 // latency exceeds any useful deadline when the parallel unit shards saturate the
@@ -59,7 +59,7 @@ function writeSkill(root: string, dirName: string, description: string): void {
  *  or in an event. The registry then names what a change runs. */
 function startWatcher(onReloaded: () => void | Promise<void>, roots: readonly SkillStoreRoot[], capabilities?: Pick<ModulePolicy, "admit">): void {
   watcher = watchDefinitionRoots({ roots, debounceMs: DEBOUNCE_MS });
-  definitions = createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(), projectRoot: join(caseDir, "project"), accountHome: join(caseDir, "home"), userDataRoot: join(caseDir, "home", ".flywheel"), skillRoots: roots });
+  definitions = createProjectDefinitionRegistry({ bundles: installedDefinitionBundles(), ...projectFolders(join(caseDir, "project")), accountHome: join(caseDir, "home"), userDataRoot: join(caseDir, "home", ".flywheel"), skillRoots: roots });
   watcher.bind({
     reload: () => skillOwner().reload(),
     onReloaded,

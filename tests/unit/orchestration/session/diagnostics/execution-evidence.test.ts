@@ -15,6 +15,7 @@ import { hashSystemPrompt, hashToolSurface } from "../../../../../src/orchestrat
 import { buildSessionCreatedFact } from "../../../../../src/orchestration/session/metadata/session-metadata-facts.js";
 import { buildSessionMetadataAppend } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js";
 import { canonicalTestDirectory, temporaryDirectories, testDirectories } from "../../../../helpers/directories.js";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
 
 const temporary = temporaryDirectories();
 const noLaunch = (): Promise<never> => Promise.reject(new Error("execution evidence must not launch a process"));
@@ -108,7 +109,7 @@ describe("durable execution evidence", () => {
 
   test("returns current descendants, safe attempts, and canonical entries without changing the closed store", async () => {
     const root = canonicalTestDirectory(temporary("execution-evidence-"));
-    const file = resolveEventStoreDbFile(root);
+    const file = resolveEventStoreDbFile(projectStateDir(root));
     const store = sqliteEventStore.createSqliteEventStore(file);
     try {
       session(store, root, "root");
@@ -183,7 +184,7 @@ describe("durable execution evidence", () => {
 
   test("reports absent usage as unavailable and refuses missing, deleted, and corrupt roots", async () => {
     const root = canonicalTestDirectory(temporary("execution-evidence-empty-"));
-    const store = sqliteEventStore.createSqliteEventStore(resolveEventStoreDbFile(root));
+    const store = sqliteEventStore.createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)));
     try {
       session(store, root, "empty");
       append(store, "empty", "session.child.linked", 1, { childSessionId: "missing-child", lastUpdated: "2026-10-13T00:00:00.000Z" });
@@ -209,7 +210,7 @@ describe("durable execution evidence", () => {
     }
     const missingRoot = temporary("execution-evidence-no-store-");
     expect((await invoke(missingRoot, "missing")).code).toBe(1);
-    expect(existsSync(resolveEventStoreDbFile(missingRoot))).toBe(false);
+    expect(existsSync(resolveEventStoreDbFile(projectStateDir(missingRoot)))).toBe(false);
   });
 
   test("rejects invalid options without opening a store and accepts help", async () => {
@@ -230,7 +231,7 @@ describe("durable execution evidence", () => {
       expect(process.exitCode).toBe(0);
       expect(output.mock.calls).toHaveLength(1);
       expect(output.mock.calls[0]?.[0]).toContain("--project-root");
-      expect(existsSync(resolveEventStoreDbFile(root))).toBe(false);
+      expect(existsSync(resolveEventStoreDbFile(projectStateDir(root)))).toBe(false);
     } finally {
       output.mockRestore();
       error.mockRestore();

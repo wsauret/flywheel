@@ -1,8 +1,7 @@
-import { isSessionHistoryFailure, type AsyncEventReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventReadSurface, StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { createBackgroundLane } from "../../../infra/diagnostics/operation-log.js"
 import { AGENT_INPUT_FACT_TYPES } from "../../session/agent-input/agent-input-facts.js"
-import { loadSessionsWithPendingInput, loadWaitingSession } from "../../session/agent-input/agent-input-projection.js"
+import { loadPendingInputFold, type PendingInputFold, type PendingInputState } from "../../session/agent-input/agent-input-projection.js"
 import { waitingSessionsCursor, type RuntimeWaitingSessionsSnapshotResult, type WaitingSession } from "../../../protocol/session/question-protocol-types.js"
 import type { RuntimePosition, RuntimeUiPatchInput } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
 import type { RuntimeReadAnchor } from "./runtime-ui-patch-sequencer.js"
@@ -16,10 +15,17 @@ export interface WaitingSessionsProjection {
    *  reads the baseline, which publishes nothing, so a question that already
    *  waited pages no one. */
   snapshot(): Promise<RuntimeWaitingSessionsSnapshotResult>
+  /** Resolves once the set covers every question fact stored before the call. */
+  load(): Promise<void>
+  /** What one session of the loaded set waits on, with no scan. */
+  waiting(sessionId: string): WaitingSession | undefined
+  /** Tells the listener the sessions that a change of the loaded set moved. */
+  watch(listener: (sessionIds: ReadonlySet<string>) => void): () => void
   dispose(): void
 }
 
 export interface WaitingSessionsProjectionDeps {
+  readonly restored?: { readonly state: PendingInputState; readonly tail: readonly StoredFact[] }
   readonly reader: AsyncEventReadSurface
   readonly onStored: (listener: (events: readonly StoredFact[]) => void) => () => void
   readonly bus: {
@@ -35,89 +41,53 @@ const EVENT_TYPES = new Set<string>(AGENT_INPUT_FACT_TYPES)
  *  answers while the project's executor is paused, and it folds the same
  *  agent-input facts with the same reducer as the question dock.
  *
- *  Nothing is read at construction. The first request reads the baseline,
- *  off the lane that advances the set, so no read waits for the scan. Each
- *  committed question fact after the baseline rereads only its own session
- *  through that session's held fold and publishes the whole set when the
- *  session joined or left it, or its docked question changed. A session whose question history cannot be
- *  folded stays out of the set and is recorded once. */
-export function createWaitingSessionsProjection(deps: WaitingSessionsProjectionDeps): WaitingSessionsProjection {
-  let waiting: Map<string, WaitingSession> | undefined
-  let baseline: Promise<Map<string, WaitingSession>> | undefined
-  // Sessions whose question facts were committed while the baseline read
-  // ran. Each is read again once the baseline lands, so a fact on either
-  // side of the baseline's ceiling reaches the set exactly once.
-  const touchedDuringBaseline = new Set<string>()
-  const reportedUnreadable = new Set<string>()
-  const lane = createBackgroundLane(log, "waiting-sessions")
+ *  Nothing is read at construction. The first request reads the baseline and
+ *  keeps its folds. Each question fact stored after it advances the fold of
+ *  its own session with no read, and publishes the whole set when the session
+ *  joined or left it, or its docked question changed. A session whose
+ *  question history cannot be folded stays out of the set and is recorded
+ *  once. */
+export function createWaitingSessionsProjection(options: WaitingSessionsProjectionDeps): WaitingSessionsProjection & { checkpoint(): PendingInputState } {
+  const { restored: initial, ...deps } = options
+  let restored = initial
+  let fold: PendingInputFold | undefined
+  let baseline: Promise<PendingInputFold> | undefined
+  // Question facts stored while the baseline read ran, on either side of its
+  // ceiling. The fold takes those above it once the baseline lands.
+  const heldDuringBaseline: StoredFact[] = []
+  const watchers = new Set<(sessionIds: ReadonlySet<string>) => void>()
   let disposed = false
 
   // `cause` is a kind, never an error message: the message of a corrupt row
   // quotes the stored payload.
-  function reportUnreadable(sessionIds: Iterable<string>, cause: string): void {
-    const fresh = [...sessionIds].filter((sessionId) => !reportedUnreadable.has(sessionId))
-    if (fresh.length === 0) return
-    for (const sessionId of fresh) reportedUnreadable.add(sessionId)
-    log.warn("question history unreadable; sessions left out of the waiting set", { count: fresh.length, sessionIds: fresh, cause })
+  function reportUnreadable(sessionIds: readonly string[], cause: string): void {
+    if (sessionIds.length > 0) log.warn("question history unreadable; sessions left out of the waiting set", { count: sessionIds.length, sessionIds, cause })
   }
 
-  async function readSession(sessionId: string): Promise<WaitingSession | undefined> {
-    try {
-      return await loadWaitingSession(deps.reader, sessionId)
-    } catch (error) {
-      // A read that the store did not serve says nothing about the session.
-      if (!isSessionHistoryFailure(error)) throw error
-      reportUnreadable([sessionId], error instanceof Error ? error.name : typeof error)
-      return undefined
-    }
+  function advance(held: PendingInputFold, facts: readonly StoredFact[]): void {
+    const { changed, damaged } = held.advance(facts)
+    reportUnreadable(damaged, "stored fact")
+    if (changed.size === 0 || disposed) return
+    deps.bus.publish({ cursor: waitingSessionsCursor(), payload: { kind: "waitingSessions.changed", sessions: [...held.waiting.values()] } })
+    for (const watcher of watchers) watcher(changed)
   }
 
-  // An advance that failed left the set behind the stored facts. The next
-  // request reads the baseline again, which covers every fact it missed.
-  function forget(held: Map<string, WaitingSession>): void {
-    if (waiting !== held) return
-    waiting = undefined
-    baseline = undefined
-  }
-
-  async function advanceOrForget(held: Map<string, WaitingSession>, sessionIds: Iterable<string>): Promise<void> {
-    try {
-      await advance(held, sessionIds)
-    } catch (error) {
-      forget(held)
-      throw error
-    }
-  }
-
-  async function advance(held: Map<string, WaitingSession>, sessionIds: Iterable<string>): Promise<void> {
-    let changed = false
-    for (const sessionId of sessionIds) {
-      const now = await readSession(sessionId)
-      const previous = held.get(sessionId)
-      if (now?.openedAt === previous?.openedAt && now?.question === previous?.question) continue
-      if (now === undefined) held.delete(sessionId)
-      else held.set(sessionId, now)
-      changed = true
-    }
-    if (changed && !disposed) deps.bus.publish({ cursor: waitingSessionsCursor(), payload: { kind: "waitingSessions.changed", sessions: [...held.values()] } })
-  }
-
-  function load(): Promise<Map<string, WaitingSession>> {
+  /** The fold, which covers every question fact stored before the call. */
+  function load(): Promise<PendingInputFold> {
     baseline ??= (async () => {
-      const result = await loadSessionsWithPendingInput(deps.reader)
-      if (result.unreadable.size > 0) reportUnreadable(result.unreadable, "baseline read")
-      const held = new Map(result.waiting)
-      const touched = [...touchedDuringBaseline]
-      touchedDuringBaseline.clear()
-      waiting = held
-      if (touched.length > 0) await lane.run(() => advanceOrForget(held, touched))
+      const held = await loadPendingInputFold(deps.reader, restored && {
+        state: restored.state, questions: restored.tail.filter((fact) => EVENT_TYPES.has(fact.type)),
+      })
+      restored = undefined
+      reportUnreadable([...held.unreadable], "baseline read")
+      fold = held
+      advance(held, heldDuringBaseline.splice(0))
       return held
     })().catch((error: unknown) => {
       // The next request reads the baseline again, and that read covers
       // every fact that this one would have.
-      waiting = undefined
       baseline = undefined
-      touchedDuringBaseline.clear()
+      heldDuringBaseline.length = 0
       throw error
     })
     return baseline
@@ -125,26 +95,29 @@ export function createWaitingSessionsProjection(deps: WaitingSessionsProjectionD
 
   const unsubscribeStored = deps.onStored((events) => {
     if (disposed) return
-    const touched = new Set<string>()
-    for (const event of events) if (EVENT_TYPES.has(event.type)) touched.add(event.sessionId)
-    if (touched.size === 0) return
-    const held = waiting
-    if (held) lane.runInBackground("waiting sessions push", () => advanceOrForget(held, touched))
-    else if (baseline) for (const sessionId of touched) touchedDuringBaseline.add(sessionId)
+    const questions = events.filter((event) => EVENT_TYPES.has(event.type))
+    if (questions.length === 0) return
+    if (fold) advance(fold, questions)
+    else if (baseline) heldDuringBaseline.push(...questions)
   })
 
   return {
+    checkpoint() {
+      if (!fold) throw new Error("The question fold has not loaded")
+      return fold.state
+    },
     // A read answers with every question fact stored before it. Its
     // position is taken first, so a patch that the read already covers is
     // one that a client applies again, never one that it misses.
     async snapshot() {
       const snapshotPosition = deps.bus.snapshotPosition({ kind: "cursor", cursor: waitingSessionsCursor() })
-      for (;;) {
-        const held = await load()
-        await lane.settled()
-        // A failed advance forgot the set while this read waited: read again.
-        if (waiting === held) return { sessions: [...held.values()], snapshotPosition }
-      }
+      return { sessions: [...(await load()).waiting.values()], snapshotPosition }
+    },
+    load: () => load().then(() => {}),
+    waiting: (sessionId) => fold?.waiting.get(sessionId),
+    watch(listener) {
+      watchers.add(listener)
+      return () => { watchers.delete(listener) }
     },
     dispose() {
       disposed = true

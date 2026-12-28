@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { Schema } from "effect"
-import { FIXTURE_EXECUTION_CWD, temporaryDirectories } from "../../../helpers/directories.js"
+import { FIXTURE_EXECUTION_CWD, temporaryDirectories, projectFolders } from "../../../helpers/directories.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore, type FactQuery, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { publishWorkerAttempt } from "../workflow-host/_workflow-host-fixtures.js"
 import { contentEvidence } from "../../../../src/infra/substrate/runtime-facts/content-evidence.js"
@@ -28,6 +28,7 @@ import { readWorkflowMemberEvidence } from "../../../../src/orchestration/workfl
 import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership.js"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
 import { dropHostedWorkflow, putHostedWorkflow } from "../../../../src/orchestration/session/control/hosted-workflow-cell.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const tmp = temporaryDirectories()
 function register(store: LocalSqliteEventStore) {
@@ -64,10 +65,10 @@ function state(store: LocalSqliteEventStore, status: "idle" | "running" | "pause
 describe("workflow aggregate detail controls", () => {
   test("bounds a crash-cut interval by member evidence, not recovery downtime", async () => {
     const root = tmp("workflow-duration-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     const clock = spyOn(Date, "now").mockReturnValue(0)
     try {
-      const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+      const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
       const workflowId = await publishTestWorkflow(manager, { id: "duration" })
       const reader = asAsyncEventReadSurface(store)
       clock.mockReturnValue(1000)
@@ -94,10 +95,10 @@ describe("workflow aggregate detail controls", () => {
      *  follows a read with nothing moved. */
     const timed = async (cuts: number) => {
       const root = tmp("workflow-duration-cuts-")
-      const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+      const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
       const clock = spyOn(Date, "now").mockReturnValue(1000)
       try {
-        const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+        const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
         const workflowId = await publishTestWorkflow(manager, { id: "cuts" })
         await startTestWorkflowMember(manager, store, workflowId)
         const cut = (timestamp: number, recorded: { readonly by: "person"; readonly timestamp: number } | null) =>
@@ -127,10 +128,10 @@ describe("workflow aggregate detail controls", () => {
   })
   test("an agent resumed alone runs the time of its held run, which offers Resume until the whole run continues", async () => {
     const root = tmp("workflow-held-detail-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     const clock = spyOn(Date, "now").mockReturnValue(1000)
     try {
-      const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+      const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
       const reader = asAsyncEventReadSurface(store)
       const detail = createWorkflowDetailReader({ projectRoot: root, manager, reader, isRunning: () => true })
       const cut = (workflowId: string, timestamp: number, recorded: { readonly by: "person"; readonly timestamp: number; readonly scope?: "unstarted" } | null) =>
@@ -167,11 +168,11 @@ describe("workflow aggregate detail controls", () => {
   })
   test("a member's interrupt never moves the member's evidence ahead of the queued release of a run cut", async () => {
     const root = tmp("workflow-duration-release-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     const lane = createEventStoreWriterLane(store)
     const clock = spyOn(Date, "now").mockReturnValue(1000)
     try {
-      const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+      const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
       const workflowId = await publishTestWorkflow(manager, { id: "release" })
       const memberId = await startTestWorkflowMember(manager, store, workflowId)
       const ofMember = { aggregateId: `session:${memberId}`, sessionId: memberId, version: 1, actor: "agent", payload: {} }
@@ -189,10 +190,10 @@ describe("workflow aggregate detail controls", () => {
   })
   test("measures an open interval to the newest member evidence while the workflow head stays", async () => {
     const root = tmp("workflow-duration-evidence-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     const clock = spyOn(Date, "now").mockReturnValue(1000)
     try {
-      const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+      const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
       const workflowId = await publishTestWorkflow(manager, { id: "evidence" })
       const memberId = await startTestWorkflowMember(manager, store, workflowId)
       const reader = asAsyncEventReadSurface(store)
@@ -216,7 +217,7 @@ describe("workflow aggregate detail controls", () => {
     ["cold", "timestamp"], ["warm", "timestamp"],
   ] as const)("%s duration matches fresh member evidence with %s ordering", async (temperature, scenario) => {
     const root = tmp("workflow-duration-latest-")
-    const dbFile = resolveEventStoreDbFile(root)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(root))
     const store = createSqliteEventStore(dbFile)
     const clock = spyOn(Date, "now").mockReturnValue(1000)
     try {
@@ -254,7 +255,7 @@ describe("workflow aggregate detail controls", () => {
   test("measures an open interval across workflow commits with member evidence reads independent of the member count", async () => {
     const evidenceReads = async (memberCount: number) => {
       const root = tmp("workflow-duration-members-")
-      const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+      const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
       try {
         const base = asAsyncEventReadSurface(store)
         const bindings = Array.from({ length: memberCount }, (_, index) => ({ attemptId: `a${index}`, conversationId: `conv-${index}` }))
@@ -281,10 +282,10 @@ describe("workflow aggregate detail controls", () => {
   })
   test("reads and transitions the workflow only through the shared recovery owner while the aggregate grows", async () => {
     const root = tmp("workflow-duration-growth-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     const transitions = spyOn(transition, "transitionRecordedWorkflow")
     try {
-      const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+      const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
       const workflowId = await publishTestWorkflow(manager, { id: "growth" })
       const base = asAsyncEventReadSurface(store)
       let folded = 0
@@ -338,7 +339,7 @@ describe("workflow aggregate detail controls", () => {
     } finally { transitions.mockRestore() }
   })
   test.each(["idle", "running", "paused", "completed", "failed"] as const)("steering follows unfinished %s work without a session row", async (status) => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmp("workflow-detail-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmp("workflow-detail-"))))
     try {
       store.append(workflowControlInitializedEvent("child-flow", 0))
       state(store, status)
@@ -353,7 +354,7 @@ describe("workflow aggregate detail controls", () => {
   })
 
   test("repeated held detail reads read the workflow again only when it grows", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmp("workflow-held-detail-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmp("workflow-held-detail-"))))
     const reads: FactQuery[] = []
     try {
       for (const event of workflowLaunchEvents("child-flow", 0)) store.append(event)
@@ -373,9 +374,9 @@ describe("workflow aggregate detail controls", () => {
   test("a held detail read after one more workflow fact reads only that fact, however long the history", async () => {
     const factsReadAfterGrowth = async (updates: number) => {
       const root = tmp("workflow-detail-growth-")
-      const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+      const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
       try {
-        const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+        const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
         const workflowId = await publishTestWorkflow(manager, { id: "growth" })
         await startTestWorkflowMember(manager, store, workflowId)
         const reader = asAsyncEventReadSurface(store)
@@ -410,7 +411,7 @@ describe("workflow aggregate detail controls", () => {
   })
 
   test("definition drift preserves Resume and publishes only safe component identities", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmp("workflow-drift-detail-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmp("workflow-drift-detail-"))))
     try {
       for (const event of workflowLaunchEvents("child-flow", 0)) store.append(event)
       register(store)
@@ -430,7 +431,7 @@ describe("workflow aggregate detail controls", () => {
   })
 
   test("a workflow a successor owes its continuation offers Interrupt instead of Resume", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmp("workflow-owed-detail-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmp("workflow-owed-detail-"))))
     try {
       for (const event of workflowLaunchEvents("child-flow", 0)) store.append(event)
       register(store)
@@ -449,7 +450,7 @@ describe("workflow aggregate detail controls", () => {
   })
 
   test("unreadable saved progress offers Restart from its recorded request, never Resume", async () => {
-    const dbFile = resolveEventStoreDbFile(tmp("workflow-restart-detail-"))
+    const dbFile = resolveEventStoreDbFile(projectStateDir(tmp("workflow-restart-detail-")))
     const store = createSqliteEventStore(dbFile)
     try {
       store.append({ aggregateId: "workflow:child-flow", sessionId: "child-flow", type: "context.input.seeded", version: 1, timestamp: 0, actor: "flywheel", payload: { workflowDefinitionId: "fixture-workflow", userRequest: "Do the work" } })
@@ -471,12 +472,12 @@ describe("workflow aggregate detail controls", () => {
 
   test.each([2, 40])("damaged detail recovery advances after renames with %i retained settings changes", async (updates) => {
     const root = tmp("workflow-damaged-detail-growth-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     try {
       store.append(workflowControlInitializedEvent("child-flow", 0))
       state(store, "paused", 99)
       const reader = asAsyncEventReadSurface(store)
-      const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
+      const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store })
       await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
       register(store)
       const runs = workflowRunWriter(reader, manager.commitWorkflow)

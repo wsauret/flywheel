@@ -17,6 +17,14 @@ interface ErrorComponentProps {
   appService: Pick<RuntimeClient, "dispatch">
   appVersion: string
   sessionId?: string
+  /** The project whose view failed, when the rest of the terminal still
+   *  works. Absent when the whole terminal failed. */
+  project?: {
+    readonly name: string
+    readonly reopen: () => void
+    /** Whether another project has a tab, which the failure left working. */
+    readonly othersWork: () => boolean
+  }
   /** Builds the crash reports of the installed modules, so this screen
    *  depends on no module registry. */
   createReports: (props: TuiErrorReportProps) => readonly TuiErrorReport[]
@@ -41,16 +49,21 @@ export function ErrorComponent(props: ErrorComponentProps) {
   }
 
   const handleExit = () => {
-    if (process.stdout.isTTY) {
+    if (props.project === undefined && process.stdout.isTTY) {
       process.stdout.write('\x1b[2J\x1b[H\x1b[?25h')
     }
     props.onExit()
   }
 
+  const remedy = () => {
+    if (props.project === undefined) return "Use Exit Now to close this crashed TUI"
+    return props.project.othersWork() ? "The tabs of other projects still work" : "Use Open Again to go back to your sessions"
+  }
+
   return (
     <box flexDirection="column" flexGrow={1} gap={1} padding={2}>
       <box flexDirection="row" flexShrink={0} gap={2} alignItems="center">
-        <text fg={theme.error} attributes={BOLD} flexShrink={0}>Fatal Error</text>
+        <text fg={theme.error} attributes={BOLD} flexShrink={0}>{props.project ? `${props.project.name} stopped showing` : "Fatal Error"}</text>
         <Button label="Copy Report" onPress={() => { void copyError() }} />
         <Show when={copied()}>{(outcome) => <text fg={copyNotice(outcome()).variant === "warning" ? theme.warning : theme.textMuted}>{copyNotice(outcome(), "report").message}</text>}</Show>
       </box>
@@ -65,7 +78,8 @@ export function ErrorComponent(props: ErrorComponentProps) {
         </box>}</Show>
       </>}</For>
       <box flexDirection="row" flexShrink={0} gap={2}>
-        <text fg={theme.textMuted} flexShrink={0}>Use Exit Now to close this crashed TUI</text>
+        <text fg={theme.textMuted} flexShrink={0}>{remedy()}</text>
+        <Show when={props.project}>{(project) => <Button label="Open Again" onPress={() => project().reopen()} />}</Show>
         <Button label="Exit Now" onPress={handleExit} />
       </box>
       <box height={1} />

@@ -17,7 +17,7 @@ import { openReplyWait, readReplyWaitViews } from "../../../../../src/orchestrat
 import type { Session } from "../../../../../src/orchestration/session/metadata/schemas"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer"
 import type { ActiveBackgroundCommandView } from "../../../../../src/protocol/session/status-protocol-types"
-import { temporaryDirectories } from "../../../../helpers/directories"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories"
 import { createSessionManager } from "../../../../../src/orchestration/session/manager"
 import { workflowRunWriter } from "../../../../../src/orchestration/module-contract/module-catalog.js"
 import { publishTestWorkflow } from "../../session/_session-manager-fixtures"
@@ -32,6 +32,7 @@ import type { BackgroundWorkRow } from "../../../../../src/protocol/session/back
 import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types"
 import type { SessionStore } from "../../../../../src/orchestration/session-store/types"
 import { chatEntry } from "../app-service-doubles"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 interface SessionRecord {
   readonly kind: "chat" | "subagent"
@@ -49,12 +50,12 @@ function project(temporaryDirectory: (prefix: string) => string) {
   const stores: LocalSqliteEventStore[] = []
   const dir = temporaryDirectory("fw-background-index-")
   const open = () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
     stores.push(store)
     return store
   }
   const store = open()
-  const manager = createSessionManager({ projectRoot: dir, executionCwd: dir, store })
+  const manager = createSessionManager({ ...projectFolders(dir), executionCwd: dir, store })
   const sessions = new Map<string, SessionRecord>()
   const live = new Map<string, readonly ActiveBackgroundCommandView[]>()
   // Every session the index read in full, in order.

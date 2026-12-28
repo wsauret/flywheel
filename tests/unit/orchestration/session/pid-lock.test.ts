@@ -8,6 +8,7 @@ import { Log } from "../../../../src/infra/diagnostics/log";
 import { resolveOwnerPidPath } from "../../../../src/infra/platform/files/paths";
 import { decodeHolderText, processHolders } from "../../../../src/infra/process/process-holder";
 import { isSessionOwnerGone, removeOwnerPid, writeOwnerPid } from "../../../../src/orchestration/session/pid-lock";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 
 const sessionId = "pid-lock-test";
 /** 2^30 exceeds every platform's pid_max (Linux caps at 2^22), so the kernel
@@ -19,7 +20,7 @@ let pidPath: string;
 
 beforeEach(() => {
   baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-pid-lock-"));
-  pidPath = resolveOwnerPidPath(sessionId, baseDir);
+  pidPath = resolveOwnerPidPath(sessionId, projectStateDir(baseDir));
   fs.mkdirSync(path.dirname(pidPath), { recursive: true });
 });
 
@@ -29,7 +30,7 @@ afterEach(() => {
 
 describe("writeOwnerPid", () => {
   it("records this process's identity in a text an earlier build still reads as the pid", () => {
-    writeOwnerPid(sessionId, baseDir);
+    writeOwnerPid(sessionId, projectStateDir(baseDir));
 
     const text = fs.readFileSync(pidPath, "utf-8");
     expect(decodeHolderText(text)).toEqual({ kind: "identified", pid: process.pid, identity: own });
@@ -51,11 +52,11 @@ describe("writeOwnerPid", () => {
     const ownIdentity = spyOn(processHolders, "own").mockImplementation(() => holders.own());
     const warn = spyOn(Log.create({ service: "process-holder" }), "warn").mockImplementation(() => {});
     try {
-      writeOwnerPid(sessionId, baseDir);
+      writeOwnerPid(sessionId, projectStateDir(baseDir));
       expect(fs.readFileSync(pidPath, "utf-8")).toBe(String(process.pid));
 
       failing = false;
-      writeOwnerPid(sessionId, baseDir);
+      writeOwnerPid(sessionId, projectStateDir(baseDir));
       expect(decodeHolderText(fs.readFileSync(pidPath, "utf-8"))).toEqual({ kind: "identified", pid: process.pid, identity: own });
     } finally {
       ownIdentity.mockRestore();
@@ -66,35 +67,35 @@ describe("writeOwnerPid", () => {
 
 describe("isSessionOwnerGone", () => {
   it("tracks ownership from a missing record through a live owner to removal", () => {
-    expect(isSessionOwnerGone(sessionId, baseDir)).toBe(true);
-    writeOwnerPid(sessionId, baseDir);
-    expect(isSessionOwnerGone(sessionId, baseDir)).toBe(false);
-    removeOwnerPid(sessionId, baseDir);
-    expect(isSessionOwnerGone(sessionId, baseDir)).toBe(true);
+    expect(isSessionOwnerGone(sessionId, projectStateDir(baseDir))).toBe(true);
+    writeOwnerPid(sessionId, projectStateDir(baseDir));
+    expect(isSessionOwnerGone(sessionId, projectStateDir(baseDir))).toBe(false);
+    removeOwnerPid(sessionId, projectStateDir(baseDir));
+    expect(isSessionOwnerGone(sessionId, projectStateDir(baseDir))).toBe(true);
   });
 
   it("is gone when the recorded pid now holds a process with another start stamp", () => {
     fs.writeFileSync(pidPath, [process.pid, 1, "1", ...(own.boot === undefined ? [] : [own.boot])].join(" "));
-    expect(isSessionOwnerGone(sessionId, baseDir)).toBe(true);
+    expect(isSessionOwnerGone(sessionId, projectStateDir(baseDir))).toBe(true);
   });
 
   it.skipIf(own.boot === undefined)("is gone when the record names another boot, even with this process's pid and start", () => {
     fs.writeFileSync(pidPath, `${process.pid} 1 ${own.start} ${"0".repeat(32)}`);
-    expect(isSessionOwnerGone(sessionId, baseDir)).toBe(true);
+    expect(isSessionOwnerGone(sessionId, projectStateDir(baseDir))).toBe(true);
   });
 
   it("keeps a record whose identity version this build does not know, even when its pid is free", () => {
     fs.writeFileSync(pidPath, `${DEAD_PID} 7 5 ${"a".repeat(32)}`);
-    expect(isSessionOwnerGone(sessionId, baseDir)).toBe(false);
+    expect(isSessionOwnerGone(sessionId, projectStateDir(baseDir))).toBe(false);
   });
 
   it.skipIf(!POSIX_FAILURE_STAGING)("keeps a record it cannot read, and warns once for the session", () => {
-    writeOwnerPid(sessionId, baseDir);
+    writeOwnerPid(sessionId, projectStateDir(baseDir));
     fs.chmodSync(pidPath, 0o000);
     const warn = spyOn(Log.create({ service: "session-pid-lock" }), "warn").mockImplementation(() => {});
     try {
-      expect(isSessionOwnerGone(sessionId, baseDir)).toBe(false);
-      expect(isSessionOwnerGone(sessionId, baseDir)).toBe(false);
+      expect(isSessionOwnerGone(sessionId, projectStateDir(baseDir))).toBe(false);
+      expect(isSessionOwnerGone(sessionId, projectStateDir(baseDir))).toBe(false);
       expect(warn.mock.calls.map(([, fields]) => fields?.code)).toEqual(["EACCES"]);
     } finally {
       warn.mockRestore();
@@ -105,12 +106,12 @@ describe("isSessionOwnerGone", () => {
   describe("a record an earlier build wrote, a bare pid", () => {
     it("is not gone while its pid runs", () => {
       fs.writeFileSync(pidPath, String(process.pid));
-      expect(isSessionOwnerGone(sessionId, baseDir)).toBe(false);
+      expect(isSessionOwnerGone(sessionId, projectStateDir(baseDir))).toBe(false);
     });
 
     it("is gone for a pid beyond the OS pid range", () => {
       fs.writeFileSync(pidPath, String(DEAD_PID));
-      expect(isSessionOwnerGone(sessionId, baseDir)).toBe(true);
+      expect(isSessionOwnerGone(sessionId, projectStateDir(baseDir))).toBe(true);
     });
 
     it.skipIf(!POSIX_FAILURE_STAGING)("is not gone while its pid runs as another user", () => {
@@ -118,12 +119,12 @@ describe("isSessionOwnerGone", () => {
       // run as root, belongs to another user. The kernel still answers for
       // it, so the owner reads as live.
       fs.writeFileSync(pidPath, "1");
-      expect(isSessionOwnerGone(sessionId, baseDir)).toBe(false);
+      expect(isSessionOwnerGone(sessionId, projectStateDir(baseDir))).toBe(false);
     });
   });
 
   it("is gone for garbled record content", () => {
     fs.writeFileSync(pidPath, "not-a-pid");
-    expect(isSessionOwnerGone(sessionId, baseDir)).toBe(true);
+    expect(isSessionOwnerGone(sessionId, projectStateDir(baseDir))).toBe(true);
   });
 });

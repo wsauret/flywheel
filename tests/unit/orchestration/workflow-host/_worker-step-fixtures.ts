@@ -15,7 +15,7 @@ import { resolveWorkflowAgents, type ResolvedAgent } from "../../../../src/workf
 import type { AttemptRow } from "../../../../src/workflows/view/types"
 import { planEveryCapability } from "../../../helpers/attempt-brief"
 import { testAuthContext } from "../../../helpers/auth-context"
-import { testDirectories } from "../../../helpers/directories"
+import { testDirectories, projectFolders } from "../../../helpers/directories"
 import { fixedAvailability, repoDefinitions } from "../../../helpers/project-definitions"
 import { workflowAgentInputs } from "../../../helpers/workflow-agent-inputs"
 import { publishWorkerAttempt } from "./_workflow-host-fixtures"
@@ -25,6 +25,7 @@ import { newTestRunner } from "../../../helpers/agent-runner"
 import { refusingLauncher } from "../../../helpers/launcher-fake"
 import { asModelClient } from "../agent-runtime/_model-client"
 import type { ProviderStreamEvent, StreamOptions } from "../../../../src/orchestration/agent-runtime/llm/types"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 export const WORKFLOW = "workflow-1"
 export const CONVERSATION = "agent-step-1"
@@ -32,7 +33,7 @@ export const STEP: AttemptRow = { id: "step-1", definitionId: "work", workflowDe
 
 /** A project store in `dir` whose workflow has admitted `STEP` in `CONVERSATION`, with the step's session. */
 export async function publishStep(dir: string) {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
   const published = await publishWorkerAttempt({ projectRoot: dir, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), workflowId: WORKFLOW, attemptId: STEP.id, conversationId: CONVERSATION })
   return { store, sessionId: published.member.sessionId, manager: published.manager, workflow: published.workflow }
 }
@@ -42,7 +43,7 @@ export function handoverWorker(dir: string, createAgent: AgentFactory, commandHa
   id: "wf", name: "Workflow", phases: [{ phase: "work", brief: "Do the work.", name: "Work" }],
 })), personas: ReadonlyMap<string, AgentDefinition> = new Map(), onBackgroundCommandsChanged?: (commands: readonly ActiveBackgroundCommandDescriptor[]) => void, workflowId = WORKFLOW, overrides: Partial<Pick<Parameters<typeof createWorkerCallback>[0], "agentInputs" | "moduleSelection" | "headless" | "attachChildProjection" | "planCapabilities" | "capabilityAccess" | "commandEvidenceSource" | "resolvedAgents">> = {}) {
   const { accountHome, userDataRoot } = testDirectories(dir)
-  const manager = createSessionManager({ projectRoot: dir, executionCwd: dir, projectionReader: commandHandover.projectionReader, writer: commandHandover.writer })
+  const manager = createSessionManager({ ...projectFolders(dir), executionCwd: dir, projectionReader: commandHandover.projectionReader, writer: commandHandover.writer })
   return createWorkerCallback({
     ...makeWorkflowDeps(),
     createAgent,
@@ -53,7 +54,7 @@ export function handoverWorker(dir: string, createAgent: AgentFactory, commandHa
     resolveRoles: async (): Promise<ResolvedRoles> => new Map([["workflow-agent", { roleId: "workflow-agent", model: "test-model", effort: "high" }]]),
     emit,
     sessionId: workflowId,
-    projectRoot: dir,
+    ...projectFolders(dir),
     userDataRoot,
     accountHome,
     executionCwd: dir,

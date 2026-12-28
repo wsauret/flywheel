@@ -18,6 +18,17 @@ describe("runtime notice copy", () => {
     })
   })
 
+  // The service answers and serves its other projects, whose work a reset
+  // would end.
+  test("a project that the service could not open states the cause, names no reset, and says that other projects work", () => {
+    expect(runtimeFaultCopy({ kind: "faulted", since: 1, cause: "file is not a database", refusal: { kind: "project-open" } }, "dev")).toEqual({
+      tone: "fault",
+      title: "Flywheel cannot open this project: file is not a database",
+      remedy: "Flywheel keeps trying to open it. Your other projects are not affected.",
+      detail: "If this keeps happening, the debug log at ~/.flywheel/log has the details. A turn that was running opens interrupted; Resume or your next message continues it.",
+    })
+  })
+
   // `flywheel kill` does not clear this, so a notice that asked for it would
   // name a remedy that does not work.
   test("a start that its address refuses names the address and says to fix its permissions or remove it, and asks for no reset", () => {
@@ -86,6 +97,22 @@ describe("runtime notice copy", () => {
       title: "Flywheel cannot open this project: Flywheel on another system, such as a container, may have it open.",
       remedy: `It opened the project ${words}. Close it there, then open the project again.`,
     })
+  })
+
+  test("a project whose folder moved names the new path, not the lane reset", () => {
+    expect(runtimeFaultCopy({ kind: "faulted", since: 1, cause: "refused", refusal: { kind: "project-moved", projectRoot: "/work/renamed" } }, "installed")).toEqual({
+      tone: "fault",
+      title: "The folder of this project is at another path now: /work/renamed.",
+      remedy: "Start Flywheel in that folder. The sessions of the project continue there.",
+    })
+  })
+
+  test.each([
+    { refusal: { kind: "project-ended" }, title: "The Flywheel data of this project was deleted.", remedy: "Close this tab. A new session in the folder starts a new project." },
+    { refusal: { kind: "project-ended", joined: "app" }, title: "The sessions of this project joined the project app, which has this folder now.", remedy: "Close this tab. Its sessions are under app in Sessions." },
+    { refusal: { kind: "project-replaced" }, title: "Another project has the folder of this project now.", remedy: "Close this tab. To go on with its sessions, give the project another folder with /projects in a terminal." },
+  ] as const)("a project that is not in its folder any more says what became of it: $title", ({ refusal, title, remedy }) => {
+    expect(runtimeFaultCopy({ kind: "faulted", since: 1, cause: "refused", refusal }, "installed")).toEqual({ tone: "fault", title, remedy })
   })
 
   // The protocol versions say which side is older, and only an older

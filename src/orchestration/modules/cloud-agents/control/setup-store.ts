@@ -37,13 +37,13 @@ export type StoredSetup = typeof SetupSchema.Type
 const StoreSchema = Schema.Struct({ version: Schema.Literal(1), projects: Schema.Record(Schema.String, SetupSchema) })
 const decodeStore = Schema.decodeUnknownSync(StoreSchema)
 
-/** The unattended setups of one lane, by canonical project root (ARCH-RUNTIME-107). A setup that made its image has no
+/** The unattended setups of one lane, by the project's `address.name` (ARCH-RUNTIME-107). A setup that made its image has no
  *  entry. The account service alone writes it. It holds no credential and no log. */
 export interface SetupStore {
   /** Throws for a file that this release cannot read. */
   read(): ReadonlyMap<string, StoredSetup>
   /** Undefined forgets the setup of the project. */
-  write(projectRoot: string, setup: StoredSetup | undefined): Promise<void>
+  write(addressName: string, setup: StoredSetup | undefined): Promise<void>
 }
 
 export function createSetupStore(userDataRoot: string, lane: ServeLane): SetupStore {
@@ -59,10 +59,10 @@ export function createSetupStore(userDataRoot: string, lane: ServeLane): SetupSt
       if (state.tag === "malformed") throw new Error(`This release of Flywheel cannot read ${lockedJsonStorePath(options.location)}.`)
       return state.tag === "valid" ? state.value : new Map()
     },
-    async write(projectRoot, setup) {
+    async write(addressName, setup) {
       await mutateLockedJsonStore(options, (projects) => {
-        if (setup === undefined) projects.delete(projectRoot)
-        else projects.set(projectRoot, setup)
+        if (setup === undefined) projects.delete(addressName)
+        else projects.set(addressName, setup)
       })
     },
   }

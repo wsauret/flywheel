@@ -10,6 +10,7 @@ import { entriesVisited } from "../../../helpers/entries-visited.js"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
 import { sessionAdoption } from "./_session-manager-fixtures.js"
 import { minimalSession } from "./_session-persistence-fixtures.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
@@ -17,7 +18,7 @@ describe("SessionMetadataStore targeted reads", () => {
   it("read the changed session's new facts only, whatever the session count", async () => {
     const factsPerChange = async (sessions: number) => {
       const root = temporary("metadata-store-reads-")
-      const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+      const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
       try {
         const { reader, take } = countStateRequests(asAsyncEventReadSurface(store))
         const metadata = createSessionMetadataStore({ reader, writer: asAsyncEventWriter(store) })
@@ -47,7 +48,7 @@ describe("SessionMetadataStore targeted reads", () => {
 
   it("serves placements without a durable read until a placement fact commits, and sees an adoption after skipped batches", async () => {
     const root = temporary("metadata-store-placements-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     try {
       const base = asAsyncEventReadSurface(store)
       const metadata = createSessionMetadataStore({ reader: base, writer: asAsyncEventWriter(store) })
@@ -78,7 +79,7 @@ describe("SessionMetadataStore targeted reads", () => {
     // whole workspace.
     const visitsPerChange = async (sessions: number) => {
       const root = temporary("metadata-store-placement-cost-")
-      const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+      const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
       try {
         const reader = asAsyncEventReadSurface(store)
         const metadata = createSessionMetadataStore({ reader, writer: asAsyncEventWriter(store) })
@@ -106,7 +107,7 @@ describe("SessionMetadataStore targeted reads", () => {
     // whole workspace.
     const catchUp = async (sessions: number) => {
       const root = temporary("metadata-catalog-copy-")
-      const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+      const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
       try {
         const ids = Array.from({ length: sessions }, (_, index) => `s${index}`)
         store.appendBatch(ids.map((id) => buildSessionMetadataAppend(id, buildSessionCreatedFact(minimalSession({ label: id })))))
@@ -129,10 +130,10 @@ describe("SessionMetadataStore targeted reads", () => {
 
   it("sees a placement that another process committed once it observes a later batch", async () => {
     const root = temporary("metadata-store-foreign-placement-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     // A headless run shares the project's store through its own connection,
     // whose commits this connection never announces.
-    const other = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const other = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     try {
       const reader = asAsyncEventReadSurface(store)
       const metadata = createSessionMetadataStore({ reader, writer: asAsyncEventWriter(store) })

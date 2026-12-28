@@ -14,7 +14,6 @@ const { ThemeProvider, useTheme } = await import("../../../../../../src/tui/cont
 const { ITALIC } = await import("../../../../../../src/tui/terminal/text-attributes.js")
 const { TranscriptViewportHeightProvider } = await import("../../../../../../src/tui/context/transcript/transcript-viewport.js")
 const { ModalProvider, OverlayHost, useOverlay } = await import("../../../../../../src/tui/components/modal/modal.js")
-const { QuestionInputProvider } = await import("../../../../../../src/tui/components/modal/question-input.js")
 const { ModalFrame } = await import("../../../../../../src/tui/components/modal/modal-frame.js")
 const { ToastProvider } = await import("../../../../../../src/tui/context/toast.js")
 
@@ -321,9 +320,9 @@ describe("sent image previews", () => {
         pending: false, injected: false,
         images: [{ mediaType: "image/png", data: twoColorPng(800, 600) }] }} />
     }
-    const result = await testRender(() => <ToastProvider><ThemeProvider mode="dark"><QuestionInputProvider>
+    const result = await testRender(() => <ToastProvider><ThemeProvider mode="dark">
       <ModalProvider><Harness /><OverlayHost clipboard={{ copy: async () => "clipboard", readImage: async () => null }} /></ModalProvider>
-    </QuestionInputProvider></ThemeProvider></ToastProvider>, { width: 90, height: 40 })
+    </ThemeProvider></ToastProvider>, { width: 90, height: 40 })
     try {
       const [preview] = await loadImages(result)
       if (!preview || !overlay) throw new Error("Missing image harness")

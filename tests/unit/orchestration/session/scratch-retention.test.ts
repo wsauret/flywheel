@@ -6,6 +6,7 @@ import type { OwnedCommandRunner } from "../../../../src/infra/owned-command";
 import { mutationGitDirectoryName, mutationGitRuntimeExists, prepareMutationGitEnvironment } from "../../../../src/orchestration/agent-runtime/tools/bash/git/bash-git-wrapper";
 import { sweepIdleScratch } from "../../../../src/orchestration/session/persistence/storage/session-artifacts";
 import { temporaryDirectories } from "../../../helpers/directories";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** The sweep's retention contract: an entry over 100 MiB that nobody wrote to
@@ -29,8 +30,8 @@ function plantFile(file: string, bytes: number): string {
 }
 
 function scratchOf(projectRoot: string, sessionId: string): string {
-  ensureSessionDir(sessionId, projectRoot);
-  return path.join(resolveSessionDir(sessionId, projectRoot), "scratch");
+  ensureSessionDir(sessionId, projectStateDir(projectRoot));
+  return path.join(resolveSessionDir(sessionId, projectStateDir(projectRoot)), "scratch");
 }
 
 function recordingGit() {
@@ -59,11 +60,11 @@ describe("the idle scratch sweep", () => {
     const script = plantFile(path.join(scratch, "audit.ts"), 4_096);
     const { runGit } = recordingGit();
 
-    const fresh = await sweepIdleScratch({ projectRoot, now: Date.now() + (SCRATCH_IDLE_DAYS - 1) * DAY_MS, signal: new AbortController().signal, runGit, mutationGit });
+    const fresh = await sweepIdleScratch({ stateDir: projectStateDir(projectRoot), now: Date.now() + (SCRATCH_IDLE_DAYS - 1) * DAY_MS, signal: new AbortController().signal, runGit, mutationGit });
     expect(fresh.removedEntries).toBe(0);
     expect(fs.existsSync(pack)).toBe(true);
 
-    const swept = await sweepIdleScratch({ projectRoot, now: idleNow(), signal: new AbortController().signal, runGit, mutationGit });
+    const swept = await sweepIdleScratch({ stateDir: projectStateDir(projectRoot), now: idleNow(), signal: new AbortController().signal, runGit, mutationGit });
 
     expect(fs.existsSync(path.join(scratch, "clone"))).toBe(false);
     expect(fs.existsSync(script)).toBe(true);
@@ -82,7 +83,7 @@ describe("the idle scratch sweep", () => {
     plantFile(path.join(scratch, "mutations", "copy-small", PRIVATE_COPY_RECORD), 64);
     const { runGit } = recordingGit();
 
-    await sweepIdleScratch({ projectRoot, now: idleNow(), signal: new AbortController().signal, runGit, mutationGit });
+    await sweepIdleScratch({ stateDir: projectStateDir(projectRoot), now: idleNow(), signal: new AbortController().signal, runGit, mutationGit });
 
     expect(fs.existsSync(path.join(scratch, "mutations", "copy-large"))).toBe(false);
     expect(fs.existsSync(small)).toBe(true);
@@ -94,7 +95,7 @@ describe("the idle scratch sweep", () => {
     plantFile(path.join(scratch, "mutations", "unfinished", "tree", "a.ts"), 128);
     const recorded = plantFile(path.join(scratch, "mutations", "recorded", PRIVATE_COPY_RECORD), 64);
     const { runGit } = recordingGit();
-    const sweep = (after: number) => sweepIdleScratch({ projectRoot, now: Date.now() + after, signal: new AbortController().signal, runGit, mutationGit });
+    const sweep = (after: number) => sweepIdleScratch({ stateDir: projectStateDir(projectRoot), now: Date.now() + after, signal: new AbortController().signal, runGit, mutationGit });
 
     // A copy still being taken has no record yet either; it keeps writing.
     expect((await sweep(10 * 60 * 1000)).removedEntries).toBe(0);
@@ -112,8 +113,8 @@ describe("the idle scratch sweep", () => {
     const current = plantFile(path.join(shims, mutationGitDirectoryName(process.execPath, process.platform), "git"), 128);
     const { runGit } = recordingGit();
 
-    expect((await sweepIdleScratch({ projectRoot, now: Date.now() + (SCRATCH_IDLE_DAYS - 1) * DAY_MS, signal: new AbortController().signal, runGit, mutationGit })).removedEntries).toBe(0);
-    expect((await sweepIdleScratch({ projectRoot, now: idleNow(), signal: new AbortController().signal, runGit, mutationGit })).removedEntries).toBe(1);
+    expect((await sweepIdleScratch({ stateDir: projectStateDir(projectRoot), now: Date.now() + (SCRATCH_IDLE_DAYS - 1) * DAY_MS, signal: new AbortController().signal, runGit, mutationGit })).removedEntries).toBe(0);
+    expect((await sweepIdleScratch({ stateDir: projectStateDir(projectRoot), now: idleNow(), signal: new AbortController().signal, runGit, mutationGit })).removedEntries).toBe(1);
 
     expect(fs.existsSync(path.join(shims, "0b6c6a0e-legacy-per-command"))).toBe(false);
     expect(fs.existsSync(current)).toBe(true);
@@ -135,7 +136,7 @@ describe("the idle scratch sweep", () => {
     fs.rmSync(path.dirname(collectedRuntime), { recursive: true });
     const { runGit } = recordingGit();
 
-    expect((await sweepIdleScratch({ projectRoot, now: idleNow(), signal: new AbortController().signal, runGit, mutationGit })).removedEntries).toBe(1);
+    expect((await sweepIdleScratch({ stateDir: projectStateDir(projectRoot), now: idleNow(), signal: new AbortController().signal, runGit, mutationGit })).removedEntries).toBe(1);
 
     expect(fs.existsSync(kept)).toBe(true);
     expect(fs.existsSync(collected)).toBe(false);
@@ -146,7 +147,7 @@ describe("the idle scratch sweep", () => {
     const shims = path.join(scratchOf(projectRoot, "session-backlog"), "mutation-git");
     for (let index = 0; index <= MUTATION_GIT_REMOVALS_PER_SWEEP; index += 1) plantFile(path.join(shims, `legacy-${index}`, "git"), 1);
     const { runGit } = recordingGit();
-    const sweep = () => sweepIdleScratch({ projectRoot, now: idleNow(), signal: new AbortController().signal, runGit, mutationGit });
+    const sweep = () => sweepIdleScratch({ stateDir: projectStateDir(projectRoot), now: idleNow(), signal: new AbortController().signal, runGit, mutationGit });
 
     expect((await sweep()).removedEntries).toBe(MUTATION_GIT_REMOVALS_PER_SWEEP);
     expect(fs.readdirSync(shims)).toHaveLength(1);
@@ -163,7 +164,7 @@ describe("the idle scratch sweep", () => {
     fs.writeFileSync(path.join(worktree, ".git"), `gitdir: ${repository.replaceAll("\\", "/")}/.git/worktrees/candidate\n`);
     const { runGit, commands } = recordingGit();
 
-    await sweepIdleScratch({ projectRoot, now: idleNow(), signal: new AbortController().signal, runGit, mutationGit });
+    await sweepIdleScratch({ stateDir: projectStateDir(projectRoot), now: idleNow(), signal: new AbortController().signal, runGit, mutationGit });
 
     expect(commands).toEqual([["git", "--git-dir", path.join(repository, ".git"), "worktree", "remove", "--force", "--force", fs.realpathSync(projectRoot) + worktree.slice(projectRoot.length)]]);
     expect(fs.existsSync(path.join(scratch, "bench"))).toBe(false);

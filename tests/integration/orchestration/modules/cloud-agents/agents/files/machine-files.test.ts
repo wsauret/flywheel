@@ -60,7 +60,6 @@ async function machineOf(home: Project, image: Capture, hostRun: OwnedCommandRun
       host.start(startFilesOf(capture, { workTree: at(tree), runsSetup, commit }), (await home.landings.startOf(capture.directory, commit, { commit: image.commit, head: image.checkout.head })).pack),
   }
 }
-type TestMachine = Awaited<ReturnType<typeof machineOf>>
 
 /** The side of the project's computer, on a machine that it reaches without a connection. */
 function workOn(host: HostWork, home: Project, state: WorkState, options: { readonly save?: (state: WorkState) => Promise<void>; readonly mergeAnswer?: () => void; readonly takeScratch?: MachineScratch["take"]; readonly record?: LandingRecordTarget } = {}) {
@@ -105,7 +104,7 @@ async function changedProject(setup = SETUP): Promise<Project> {
   return home
 }
 
-async function started(home: Project): Promise<{ readonly machine: TestMachine; readonly capture: Capture }> {
+async function started(home: Project) {
   const capture = await home.capture("a")
   const machine = await machineOf(home, capture)
   await machine.start(capture)
@@ -212,7 +211,7 @@ describe.skipIf(process.platform === "win32")("what is sent for the machines of 
     const out = directory("cloud-machine-archive-")
     const bundle = emptyBundle(host === "base" ? CLOUD_BASE.digest : "0123456789abcdef")
     {
-      await using archive = await createImageArchive({ landings: home.landings, capture, bundle })
+      await using archive = await createImageArchive({ landings: home.landings, capture, bundle, userDataRoot: "/srv/person/.flywheel" })
       expect(archive.inputs).toEqual({ ...capture.setup, recipe: recipeOf(bundle), commit: capture.commit, head: await home.git("rev-parse", "HEAD") })
       await Bun.write(join(out, "image.zip"), archive.file)
     }
@@ -227,6 +226,10 @@ describe.skipIf(process.platform === "win32")("what is sent for the machines of 
       expect(readFileSync(join(out, "tool-host.tgz"))).toEqual(readFileSync(bundle.path))
       expect(docker).toContain(bundle.digest)
     }
+    // The agent's user has to make the session folders of a project whose data is in the Flywheel folder.
+    const command: string[] = JSON.parse(/^RUN (.*chown.*)$/m.exec(docker)?.[1] ?? "[]")
+    expect(command[2]).toContain('chown agent:agent "$folder"')
+    expect(command.slice(4)).toEqual(expect.arrayContaining(["/", home.root, "/srv", "/srv/person", "/srv/person/.flywheel"]))
     const files = (await sh(`git --git-dir=all.git ls-tree -r --name-only ${capture.commit}`)).split("\n")
     expect([files.includes("new.txt"), files.includes(".env"), files.includes("x.log")]).toEqual([true, false, false])
     expect(await sh("grep -c 'user:token\\|A=secret' Dockerfile project/start.json || true")).toBe("Dockerfile:0\nproject/start.json:0")

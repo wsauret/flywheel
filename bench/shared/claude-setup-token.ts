@@ -5,7 +5,7 @@
 // external-harness arm.
 import "../../scripts/shipped-modules.js";
 import { join } from "node:path";
-import { FLYWHEEL_DIR_NAME } from "../../src/infra/platform/files/directory-authorities.js";
+import { FLYWHEEL_DIR_NAME } from "../../src/infra/platform/files/project-state-directory.js";
 import { loadAuthStoreWithDiagnostics } from "../../src/infra/providers/auth/store/auth-store.js";
 import { getAuthStatusWithDiagnostics } from "../../src/orchestration/auth/auth-actions.js";
 import { AuthProfileManager } from "../../src/orchestration/auth/auth-profile-manager.js";

@@ -17,7 +17,8 @@ import { recordShellFileReads, recordShownFileVersions } from "./bash-file-reads
 import { gitChanges, observeWrittenFiles } from "./bash-write-credit.js";
 import { hasShellBackgroundJob } from "./policy/bash-parser.js";
 import { bashToolSurface, type BashSurfaceOptions, type FileEditToolName } from "./bash-guidance.js";
-import { resolveToolPath, sessionPathInput } from "../files/tool-paths.js";
+import { movedDataNotice, placedPathInput, resolveToolPath } from "../files/tool-paths.js";
+import { namesFormerDataDir } from "../../../workspace-state/former-data-folder.js";
 import { checkNumericRange } from "../input/numeric-input.js";
 import { isNestedToolCall } from "../../../../infra/substrate/runtime-facts/runtime-tool-records.js";
 import { boundedStringCodeModeOutput, type AdvertisedTool, type BashOperations, type BoundedStringCodeModeOutput, type DispatchedToolContext, type RuntimeTool, type RuntimeToolInput, type ShellCommand, type ToolAdmissionContext, type ToolContext, type ToolResult } from "../types.js";
@@ -156,7 +157,7 @@ export function shellDialect(platform: RuntimePlatform): ShellDialect {
 export function shellPolicyOptions(context: ToolContext, cwd: string, platform: RuntimePlatform, readOnly: boolean, writeGuard: boolean): BashPolicyOptions {
   return {
     ...(context.capabilities ? { capabilities: context.capabilities } : {}),
-    ...(readOnly || writeGuard ? { scope: { ...(context.commandFiles ? { temporaryDirectory: cwd } : {}), projectRoot: context.projectRoot, userDataRoot: context.userDataRoot, cwd, scratchDir: context.scratchDir, env: process.env, dialect: shellDialect(platform), readOnly } } : {}),
+    ...(readOnly || writeGuard ? { scope: { ...(context.commandFiles ? { temporaryDirectory: cwd } : {}), projectRoot: context.projectRoot, stateDir: context.stateDir, userDataRoot: context.userDataRoot, cwd, scratchDir: context.scratchDir, env: process.env, dialect: shellDialect(platform), readOnly } } : {}),
     ids: { sessionId: context.sessionId, toolUseId: context.toolUseId, modelRequestId: context.modelRequestId },
   };
 }
@@ -476,18 +477,21 @@ export function bashShellCommand(input: Readonly<BashInput>, executionCwd: strin
   return typeof input.command === "string" ? { command: input.command, cwd: bashCommandCwd(input, executionCwd) } : undefined;
 }
 
-/** Interprets timeout units, a home-relative `cwd`, and an implied background before the shell owner's admission. */
+/** Interprets timeout units, a `cwd` in the home directory or in the project's former data folder, and an implied
+ *  background before the shell owner's admission. A command that names that folder runs as it is written, because only
+ *  its author knows whether the path is a file to open or a text, so the agent only learns where the data is now. */
 function repairShellInput(input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext): { readonly input: RuntimeToolInput; readonly notice: string } | undefined {
   const notices: string[] = [];
   const paths: RuntimeToolInput = {};
   const cwd = input.cwd;
-  if (typeof cwd === "string" && cwd.startsWith("~")) {
-    const home = sessionPathInput({ path: cwd }, context, "directory");
-    if (home.repair) {
-      paths.cwd = home.repair.input.path;
-      notices.push(home.repair.notice);
-    }
+  const placed = typeof cwd === "string" ? placedPathInput({ path: cwd }, context) : {};
+  if (placed.repair) {
+    paths.cwd = placed.repair.input.path;
+    notices.push(placed.repair.notice);
   }
+  const { projectRoot, stateDir, userDataRoot } = context;
+  if (placed.movedTo === undefined && typeof input.command === "string" && projectRoot !== undefined && stateDir !== undefined
+    && namesFormerDataDir({ projectRoot, stateDir, userDataRoot }, input.command, () => bashCommandCwd({ ...input, ...paths }, context.executionCwd))) notices.push(movedDataNotice(context));
   let timeout = input.timeout;
   if (typeof timeout === "number" && Number.isFinite(timeout)) {
     if (timeout >= 10000) {

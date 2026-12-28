@@ -17,6 +17,7 @@ import { installedBuildId } from "../../../../src/orchestration/app-service/runt
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../src/protocol/runtime-liveness.js"
 import { ServeLifetime } from "../../../../src/orchestration/app-service/account/serve-lifetime.js"
 import { IDLE_SERVE, shortAccountHomes, unusedLauncher } from "./_serve-fixtures.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 // A serve run in this test process runs through Bun, so it serves the dev lane.
 const lane = serveLaneFor(process.execPath)
@@ -62,7 +63,7 @@ async function serveFrom(
   const seams: ServeSeams = whileListening === undefined ? { ...IDLE_SERVE, ...extraSeams } : { ...IDLE_SERVE, ...extraSeams, serveLifetime: () => new ServeLifetime({ resident: client.promise.then(() => false, () => false), startupGraceMs: 20, idleGraceMs: 10 }) }
   const manager = createPersistentProcessManager()
   try {
-    const exitCode = await runServe([], { executionCwd: home.accountHome, projectRoot: home.accountHome, accountHome: home.accountHome, userDataRoot: home.userDataRoot }, unusedLauncher(), manager, false, seams)
+    const exitCode = await runServe([], { executionCwd: home.accountHome, ...projectFolders(home.accountHome), accountHome: home.accountHome, userDataRoot: home.userDataRoot }, unusedLauncher(), manager, false, seams)
     if (whileListening !== undefined) await client.promise
     return { exitCode, reports: reported.mock.calls.length, published }
   } finally {
@@ -111,7 +112,7 @@ describe("a dev service's source snapshot", () => {
     // protocol than this checkout declares, and it reads the checkout with
     // the production reader, not a seam's build.
     const home = devHome()
-    expect(installedBuildId({ ...home, projectRoot: home.accountHome, executionCwd: home.accountHome }, { execPath: process.execPath })).toBe(`source:protocol-${RUNTIME_PROTOCOL_VERSION}`)
+    expect(installedBuildId({ ...home, ...projectFolders(home.accountHome), executionCwd: home.accountHome }, { execPath: process.execPath })).toBe(`source:protocol-${RUNTIME_PROTOCOL_VERSION}`)
     const { answers, exitCode, requests } = await cutoverOf(home, UNCHANGED, "cutover", {
       ownBuildId: () => `source:protocol-${RUNTIME_PROTOCOL_VERSION - 1}`,
       installedBuild: undefined,

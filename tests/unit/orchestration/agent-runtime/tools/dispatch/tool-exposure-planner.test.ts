@@ -39,6 +39,7 @@ import { DEFAULT_MODEL_INTERACTION_PROFILE, resolveModelInteractionProfile } fro
 import { unusedSessionMessaging } from "../../../../../helpers/child-session-control.js";
 import { asRecord } from "../../../../../../src/infra/guards/record.js";
 import { promptOptions } from "../../../../../helpers/prompt-capabilities.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 /** The inputs that the short forms of the dispatch and message tools state (ARCH-CONTEXT-038). */
 const TEXT = { type: "string" };
@@ -325,7 +326,7 @@ describe("planToolExposure", () => {
       }, [["learning", learningRuntime(runtimeRoot)]]);
       expect(decisionProperties(planned)).toBeUndefined();
       const context = makeContext({
-        projectRoot,
+        ...projectFolders(projectRoot),
         executionCwd: projectRoot,
         sessionEventWriter: writer,
         conversationId: "conversation-1",

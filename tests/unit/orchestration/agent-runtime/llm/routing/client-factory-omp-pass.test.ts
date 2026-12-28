@@ -15,7 +15,7 @@ import { createAdmittedClient, type ModelRefusalRecord } from "../../../../../..
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { accessProviderRegistry } from "../../../../../../src/orchestration/config/models/access-provider-registry.js";
 import { authProviders } from "../../../../../helpers/auth-context.js";
-import { testDirectories } from "../../../../../helpers/directories.js";
+import { testDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { modelInfo } from "../../../../../helpers/model-tier-fixtures.js";
 import { testCapabilityModules, testEligibility, testProviderSessionLifetime } from "../../../../../helpers/provider-authority.js";
 import { fakeAvailability, requestEvents } from "../_provider-chain-harness.js";
@@ -58,7 +58,7 @@ async function sentRequest(model: string, wireModelId: string, transport: Offeri
       providers.selection.plan(model, connection, eligibility),
       createModelsClient(modelsSnapshotFile(DIRECTORIES.userDataRoot)),
       connection,
-      { notify: () => {}, recordModelRefusal: ({ wireModelId: refused, refusal }) => { refusals.push({ wireModelId: refused, refusal }); }, providerSessionLifetime: testProviderSessionLifetime(), projectRoot: DIRECTORIES.projectRoot, providers, eligibility, allowTrainingRoutes: false, requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }), availability: { forCandidates: () => fakeAvailability({}).availability } },
+      { notify: () => {}, recordModelRefusal: ({ wireModelId: refused, refusal }) => { refusals.push({ wireModelId: refused, refusal }); }, providerSessionLifetime: testProviderSessionLifetime(), ...projectFolders(DIRECTORIES.projectRoot), providers, eligibility, allowTrainingRoutes: false, requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }), availability: { forCandidates: () => fakeAvailability({}).availability } },
     );
     try {
       await requestEvents(client, { messages: [{ kind: "user", content: "hi" }], tools: [], systemPrompt: stableSystemPrompt(""), providerSessionKey: "provider-session-stable", cacheRetention: "none", reasoningEffort });

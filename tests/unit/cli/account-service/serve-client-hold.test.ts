@@ -11,6 +11,7 @@ import { serveLaneFor } from "../../../../src/infra/platform/cli-subprocess.js"
 import { accountServeSocketPath, accountServeTokenPath } from "../../../../src/infra/platform/files/paths.js"
 import { encodeAccountAttach } from "../../../../src/protocol/runtime/account-attach.js"
 import { unprobedLoginShellPath, unusedLauncher, waitFor } from "./_serve-fixtures.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 // A serve run in this test process serves the lane of this process's executable.
 const lane = serveLaneFor(process.execPath)
@@ -90,7 +91,7 @@ async function clientBuildServe(prefix: string) {
     }
   }
   const manager = createPersistentProcessManager()
-  const serving = runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, unusedLauncher(), manager, false, {
+  const serving = runServe([], { executionCwd: temporaryRoot, ...projectFolders(temporaryRoot), accountHome, userDataRoot }, unusedLauncher(), manager, false, {
     drainWatchdog: () => ({ arm() {}, dispose: async () => {} }),
     collectorRaiser: () => undefined,
     loginShellPath: unprobedLoginShellPath(),

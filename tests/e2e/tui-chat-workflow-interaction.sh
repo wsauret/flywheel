@@ -18,7 +18,7 @@ capture "CW-01b-workflow.log"
 # Open modal — both should be visible
 send_keys C-s; sleep 1
 capture "CW-01c-modal.log"
-assert_contains "CW-01c-modal.log" "Sessions" "CW-01c-modal-open" || true
+assert_contains "CW-01c-modal.log" "esc close" "CW-01c-modal-open" || true
 
 # Switch back to chat
 send_keys Down; sleep 0.3
@@ -47,7 +47,7 @@ assert_not_contains "CW-02b-clean-chat.log" "steps" "CW-02b-no-wf-leak" || true
 echo "CW-03: Workflow in Modal"
 send_keys C-s; sleep 1
 capture "CW-03a-modal.log"
-assert_contains "CW-03a-modal.log" "Sessions" "CW-03a-modal" || true
+assert_contains "CW-03a-modal.log" "esc close" "CW-03a-modal" || true
 send_keys Escape; sleep 1
 
 # ── CHILD-01: Chat-launched workflow is a separate child session (ARCH-SESSIONS-009) ──

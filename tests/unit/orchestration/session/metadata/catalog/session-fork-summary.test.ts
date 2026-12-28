@@ -5,6 +5,7 @@ import { createSqliteEventStore } from "../../../../../../src/infra/substrate/st
 import { readForks } from "../../../../../../src/orchestration/session/metadata/catalog/session-fork-summary.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 import { countStateRequests, factsRead } from "../../../../../helpers/state-requests.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
@@ -18,7 +19,7 @@ function appendFork(store: LocalSqliteEventStore, targetSessionId: string, paylo
 describe("readForks", () => {
   it("reads only the facts committed since the last read, whatever the session count", async () => {
     const workPerChange = async (sessions: number) => {
-      const store = createSqliteEventStore(resolveEventStoreDbFile(temporary("session-forks-")))
+      const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(temporary("session-forks-"))))
       try {
         const ids = Array.from({ length: sessions }, (_, index) => `s${index}`)
         for (const id of ids) appendFork(store, id)
@@ -70,7 +71,7 @@ describe("readForks", () => {
   })
 
   it("scopes an unreadable fork fact to the session that holds it", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(temporary("session-forks-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(temporary("session-forks-"))))
     try {
       appendFork(store, "good")
       appendFork(store, "bad", { copiedEntryCount: -1 })

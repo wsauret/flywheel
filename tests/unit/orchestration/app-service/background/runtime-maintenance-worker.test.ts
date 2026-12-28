@@ -17,7 +17,7 @@ import type { ProjectStateControlOperation } from "../../../../../src/orchestrat
 import type { StoreUsage } from "../../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js";
 import { prepareWorkspaceState } from "../../../../../src/orchestration/workspace-state/workspace-state.js";
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js";
-import { canonicalTestDirectory } from "../../../../helpers/directories.js";
+import { projectAt, canonicalTestDirectory, projectFolders } from "../../../../helpers/directories.js";
 import { refusingEventWriter } from "../../../../helpers/event-writer-doubles.js";
 import { withEventStore } from "../../../../../src/infra/substrate/store/with-event-store.js";
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js";
@@ -66,6 +66,7 @@ function maintainedProject(holdCorrection: Promise<void>, kind: "startup" | "idl
   const reported: StoreUsage[] = [];
   const searched: { [search: string]: number } = {};
   const job = {
+    projectId: projectAt(directories.projectRoot),
     kind,
     directories,
     onUsage: (usage: StoreUsage) => { reported.push(usage) },
@@ -108,7 +109,7 @@ describe("the idle reclaim job", () => {
     for (const output of ["tail", "settled"]) {
       await project.store.append({ aggregateId: "session:s", type: "tool.execution_output.recorded", version: 3, timestamp: 1, actor: "flywheel", sessionId: "s", payload: { toolUseId: "call", output } });
     }
-    const db = new Database(resolveEventStoreDbFile(project.job.directories.projectRoot), { readonly: true });
+    const db = new Database(resolveEventStoreDbFile(project.job.directories.stateDir), { readonly: true });
     const tailBytes = db.query<{ bytes: number }, []>("select length(payload) as bytes from event order by position limit 1").get()!.bytes;
     db.close();
     const maintenance = createMaintenanceQueue({ workerUrl: WORKER_URL, guardian: idleGuardian });
@@ -177,7 +178,7 @@ describe("the idle reclaim job after a chat was deleted", () => {
     const project = maintainedProject(Promise.resolve(), "idle-reclaim");
     const { projectRoot } = project.job.directories;
     writeFileSync(join(projectRoot, "package.json"), JSON.stringify({ name: packageName }));
-    const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store: project.store, writer: asAsyncEventWriter(project.store) });
+    const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store: project.store, writer: asAsyncEventWriter(project.store) });
     await manager.createChat({ id: "gone", conversationId: "gone-conversation", name: "gone" });
     await finalizeTestSessionDeletion(manager, "gone");
     for (const output of ["tail", "settled"]) {
@@ -210,7 +211,7 @@ describe("the idle reclaim job over prompt text of an older release", () => {
     const project = maintainedProject(Promise.resolve(), "idle-reclaim");
     const { store } = project;
     for (const sessionId of ["one", "two"]) await store.append(promptFixed(sessionId, [section("core")]));
-    const db = new Database(resolveEventStoreDbFile(project.job.directories.projectRoot));
+    const db = new Database(resolveEventStoreDbFile(project.job.directories.stateDir));
     storeInline(db, store.read({}));
     // The sweep runs beside this text and its name, which belong to the session that it sweeps. The conversion
     // does not store them again.
@@ -246,7 +247,7 @@ describe("the reclaim job", () => {
   test("a rebuild whose copy fails its check answers what failed and that the old store stays, and is recorded once", async () => {
     const directories = workspace("[]");
     prepareWorkspaceState(directories).generation.release();
-    const dbPath = resolveEventStoreDbFile(directories.projectRoot);
+    const dbPath = resolveEventStoreDbFile(directories.stateDir);
     {
       using db = new Database(dbPath);
       db.exec("create table damaged (x integer); insert into damaged values (1), (2); create index damaged_idx on damaged(x) where x > 1");
@@ -337,13 +338,13 @@ function workspace(disabled: string) {
   mkdirSync(projectRoot, { recursive: true });
   mkdirSync(userDataRoot, { recursive: true });
   writeFileSync(join(userDataRoot, "flywheel.toml"), `disabled_modules = ${disabled}\n`);
-  return { projectRoot, executionCwd: projectRoot, userDataRoot, accountHome: home };
+  return { ...projectFolders(projectRoot), executionCwd: projectRoot, userDataRoot, accountHome: home };
 }
 
 /** The lifecycle pass over the project's own store, as the maintenance
  *  Worker hands it a reader and the writer its facts reach. */
 function maintainLifecycle(directories: ReturnType<typeof workspace>, signal = new AbortController().signal) {
-  return withEventStore(directories.projectRoot, (store) => maintainSkillLifecycleIfAdmitted({ directories, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), signal }));
+  return withEventStore(directories.stateDir, (store) => maintainSkillLifecycleIfAdmitted({ directories, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), signal }));
 }
 
 describe("startup maintenance under capability policy", () => {
@@ -362,7 +363,7 @@ describe("startup maintenance under capability policy", () => {
       expect(await maintainLifecycle(directories)).toEqual({ ran: true });
       expect(existsSync(skillDirectory)).toBe(false);
       expect(existsSync(join(directories.projectRoot, ".flywheel", "skills", ".archive", "ancient"))).toBe(true);
-      const store = createSqliteEventStore(resolveEventStoreDbFile(directories.projectRoot));
+      const store = createSqliteEventStore(resolveEventStoreDbFile(directories.stateDir));
       try {
         const audits = store.read({ aggregateId: "session:skill-pruner", types: ["skill.written"] });
         expect(audits).toHaveLength(1);
@@ -385,7 +386,7 @@ describe("startup maintenance under capability policy", () => {
       async close() { return { settled: true }; },
     };
     /** Learning's passes over a store that refuses the first write of each. */
-    const failures = (withdrawn: boolean) => withEventStore(directories.projectRoot, async (store) => {
+    const failures = (withdrawn: boolean) => withEventStore(directories.stateDir, async (store) => {
       const job = new AbortController();
       const failed: string[] = [];
       const refuse = (pass: string) => async (): Promise<never> => {

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "bun:test"
 import { BoxRenderable, TextRenderable, fg } from "@opentui/core"
 import { testRender } from "@opentui/solid"
-import { displayWidth, fitChunks, shareWidth, truncateToWidth, useWrappedLineCount } from "../../../../src/tui/terminal/text"
+import { displayWidth, fitChunks, shareWidth, truncateToWidth, useWrappedLineCount, wrapToWidth } from "../../../../src/tui/terminal/text"
 
 describe("wrappedLineCount", () => {
   it("still matches native text rows after a terminal reply changes the width method", async () => {
@@ -140,5 +140,16 @@ describe("fitChunks", () => {
   it("drops a cut chunk when only whitespace would precede the ellipsis", () => {
     const chunks = [fg("#ffffff")("gates"), fg("#888888")("        "), fg("#888888")("3/3 done")]
     expect(texts(fitChunks(chunks, 9))).toEqual(["gates"])
+  })
+})
+
+describe("wrapToWidth", () => {
+  it.each([
+    { name: "breaks between words", text: "one two  three", width: 7, lines: ["one two", "three"] },
+    { name: "breaks a word that is wider than a line", text: "a abcdefgh i", width: 3, lines: ["a", "abc", "def", "gh", "i"] },
+    { name: "keeps wide characters whole", text: "日本語", width: 3, lines: ["日", "本", "語"] },
+    { name: "gives one line for no text", text: " ", width: 4, lines: [""] },
+  ])("$name", ({ text, width, lines }) => {
+    expect(wrapToWidth(text, width)).toEqual([...lines])
   })
 })

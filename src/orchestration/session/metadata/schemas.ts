@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { isAbsolute, resolve } from "node:path";
 import { AuthProfileIdSchema } from "../../../infra/platform/auth-profile-id-schema.js";
-import { normalizeRoleAssignments } from "../../config/retired-config-names.js";
+import { normalizeRoleAssignments } from "../../config/conversion/retired-config-names.js";
 import { SessionLifecycleStateSchema } from "./types.js";
 import { RoleAssignmentSnapshotSchema, RoleSettingEntrySchema, RoleSettingsSchema } from "../../../infra/providers/role-settings.js";
 import { WorkflowMembershipSchema } from "../../../infra/definitions/workflow/session-workflow-membership.js";

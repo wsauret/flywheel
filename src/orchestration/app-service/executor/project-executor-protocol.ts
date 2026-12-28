@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto"
 import { Redacted, Schema } from "effect"
+import { isProjectSettingsDir, isProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import type { InternalProcessChannelLimits, InternalProcessEndpoint } from "../../../infra/process/channels/internal-process-channel.js"
 import { isRecord, type UnknownRecord } from "../../../infra/guards/record.js"
 import { PROJECT_STATE_MAX_BYTES } from "../project-state/project-state-protocol.js"
@@ -59,6 +60,8 @@ const ProjectExecutorInitializationDtoSchema = Schema.Struct({
   /** The account registry's label for the project, which every blocker the
    *  executor reports carries so a person in another project can name it. */
   projectLabel: NonEmptyString,
+  /** `ServedProject.addressName`. */
+  addressName: NonEmptyString,
   generation: PositiveInteger,
   workerUrl: NonEmptyString,
   allowPersistentProcesses: Schema.Boolean,
@@ -75,6 +78,8 @@ const ProjectExecutorInitializationDtoSchema = Schema.Struct({
     userDataRoot: NonEmptyString,
     accountHome: NonEmptyString,
     projectRoot: NonEmptyString,
+    stateDir: Schema.declare(isProjectStateDir),
+    settingsDir: Schema.optionalKey(Schema.declare(isProjectSettingsDir)),
     executionCwd: NonEmptyString,
   }),
   endpoints: Schema.Struct({

@@ -8,6 +8,8 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths";
 import { cleanupTmpRoot, finalizeTestSessionDeletion, makeDeps, makeDepsWithStore, makeTmpDir } from "./_session-manager-fixtures";
 import { writeArtifactBreadcrumb } from "../../../../src/orchestration/session/persistence/storage/session-artifacts";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../helpers/directories.js";
 
 afterEach(cleanupTmpRoot);
 
@@ -26,10 +28,10 @@ describe("SessionManager deletion finalization", () => {
     fs.mkdirSync(traceDir, { recursive: true });
     const tracePath = path.join(traceDir, "trace.jsonl");
     const logPath = path.join(traceDir, "session.log");
-    const eventStorePath = resolveEventStoreDbFile(baseDir);
+    const eventStorePath = resolveEventStoreDbFile(projectStateDir(baseDir));
     fs.writeFileSync(tracePath, "{}\n");
     fs.writeFileSync(logPath, "session log\n");
-    const breadcrumb = writeArtifactBreadcrumb({ projectRoot: baseDir, artifactScopeId: active, toolName: "search", content: "full output" });
+    const breadcrumb = writeArtifactBreadcrumb({ stateDir: projectStateDir(baseDir), artifactScopeId: active, toolName: "search", content: "full output" });
     expect(fs.existsSync(breadcrumb)).toBe(true);
 
     await finalizeTestSessionDeletion(mgr, active);
@@ -69,7 +71,7 @@ describe("SessionManager deletion finalization", () => {
     await expect(finalizeTestSessionDeletion(mgr, id)).rejects.toThrow(CONTAINMENT_REFUSAL);
 
     expect((await mgr.listMetadata()).sessions.find((session) => session.id === id)).toBeTruthy();
-    const verify = createSqliteEventStore(resolveEventStoreDbFile(baseDir));
+    const verify = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)));
     try {
       expect(verify.read({ aggregateId: `session:${id}` }).map((event) => event.type)).not.toContain("session.deleted");
     } finally {
@@ -94,16 +96,16 @@ describe("SessionManager deletion finalization", () => {
         return store.appendBatch(events);
       },
     };
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store: failing });
+    const mgr = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store: failing });
     const id = await mgr.createChat({ name: "Test" });
-    const breadcrumb = writeArtifactBreadcrumb({ projectRoot: baseDir, artifactScopeId: id, toolName: "search", content: "full output" });
+    const breadcrumb = writeArtifactBreadcrumb({ stateDir: projectStateDir(baseDir), artifactScopeId: id, toolName: "search", content: "full output" });
     refuseAppends = true;
 
     await expect(finalizeTestSessionDeletion(mgr, id)).rejects.toThrow("append refused");
 
     expect(fs.existsSync(path.join(baseDir, ".flywheel", "sessions", id))).toBe(false);
     expect(fs.existsSync(breadcrumb)).toBe(false);
-    const verify = createSqliteEventStore(resolveEventStoreDbFile(baseDir));
+    const verify = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)));
     try {
       const types = verify.read({ aggregateId: `session:${id}` }).map((event) => event.type);
       expect(types).toContain("session.created");

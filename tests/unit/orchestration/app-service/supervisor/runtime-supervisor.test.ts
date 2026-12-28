@@ -19,6 +19,8 @@ import type { ConversationEntry } from "../../../../../src/orchestration/session
 import type { SessionStore } from "../../../../../src/orchestration/session-store/types.js"
 import { createSessionViewLoader, type ChatSessionView } from "../../../../../src/orchestration/app-service/projections/session-view.js"
 import { createDeferred, createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorBaseDeps, supervisorWithRunner, type SupervisorTestContext } from "../../../../fixtures/runtime-supervisor-fixtures.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 let ctx: SupervisorTestContext
 beforeEach(() => { ctx = createSupervisorTestContext() })
 afterEach(async () => { await disposeSupervisorTestContext(ctx) })
@@ -83,7 +85,7 @@ describe("RuntimeSupervisor", () => {
   test("discarding an untouched blank chat removes its durable row and artifacts", async () => {
     const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId))
     const sessionId = await supervisor.openSessionRuntime()
-    const sessionDir = resolveSessionDir(sessionId, ctx.baseDir)
+    const sessionDir = resolveSessionDir(sessionId, projectStateDir(ctx.baseDir))
     expect(existsSync(sessionDir)).toBe(true)
 
     await expect(supervisor.discardTransientChat(sessionId)).resolves.toEqual({ removed: true })
@@ -97,7 +99,7 @@ describe("RuntimeSupervisor", () => {
     const nested = join(ctx.baseDir, "packages", "nested")
     mkdirSync(nested, { recursive: true })
     const executionCwd = realpathSync(nested)
-    const manager = createSessionManager({ projectRoot: ctx.baseDir, executionCwd, store: ctx.store })
+    const manager = createSessionManager({ ...projectFolders(ctx.baseDir), executionCwd, store: ctx.store })
     let runnerCwd: string | undefined
     const supervisor = createRuntimeSupervisor({
       ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => {
@@ -332,7 +334,7 @@ describe("RuntimeSupervisor", () => {
     expect(destination.lifecycleState).toBe("inactive")
     expect(ctx.sessionStore.has(destinationSessionId)).toBe(false)
     expect(supervisor.runtimeState(destinationSessionId)).toBeNull()
-    expect(existsSync(join(resolveSessionDir(destinationSessionId, ctx.baseDir), "owner.pid"))).toBe(false)
+    expect(existsSync(join(resolveSessionDir(destinationSessionId, projectStateDir(ctx.baseDir)), "owner.pid"))).toBe(false)
     expect(createCalls).toBe(0)
 
     expect(await supervisor.sendChat(destinationSessionId, "follow-up")).toEqual({ ok: true })

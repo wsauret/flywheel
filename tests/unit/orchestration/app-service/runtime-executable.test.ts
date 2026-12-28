@@ -9,7 +9,7 @@ import { executableBuild } from "../../../../src/infra/update/live-builds.js"
 import { installedBuild, installedBuildId, installedExecutable, runningBuildId } from "../../../../src/orchestration/app-service/runtime-executable.js"
 import { processRunningBuild, runningDisplayBuildId, type RunningBuild } from "../../../../src/infra/update/distribution/running-build.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../src/protocol/runtime-liveness.js"
-import { temporaryDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories.js"
 import { useWin32ContainedDirectories } from "../../../helpers/win32-contained-directories.js"
 import { snapshotFixture } from "../../../helpers/source-snapshot-fixture.js"
 
@@ -23,7 +23,7 @@ function startedFrom(execPath: string): RunningBuild {
 }
 
 function sourceDirectories(root: string) {
-  return { userDataRoot: join(root, ".flywheel"), accountHome: root, projectRoot: root, executionCwd: root }
+  return { userDataRoot: join(root, ".flywheel"), accountHome: root, ...projectFolders(root), executionCwd: root }
 }
 
 describe("a source checkout's build identity", () => {
@@ -77,7 +77,7 @@ describe("the installed build identity", () => {
   test("on Windows is the build the pointer names, and nothing before the first activation", () => {
     const root = temporaryDirectory("flywheel-installed-build-")
     const userDataRoot = join(root, ".flywheel")
-    const directories = { userDataRoot, accountHome: root, projectRoot: root, executionCwd: root }
+    const directories = { userDataRoot, accountHome: root, ...projectFolders(root), executionCwd: root }
     const running = placeBuild(userDataRoot, "0.0.9", "e".repeat(64), "win32")
     placeBuild(userDataRoot, "0.0.10", "f".repeat(64), "win32")
     const host = { platform: "win32" as const, execPath: running }
@@ -92,7 +92,7 @@ describe("the running build identity", () => {
   test("is read off this process's own executable, so an install that activates a newer build does not change it", () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-running-build-"))
     const userDataRoot = join(root, ".flywheel")
-    const directories = { userDataRoot, accountHome: root, projectRoot: root, executionCwd: root }
+    const directories = { userDataRoot, accountHome: root, ...projectFolders(root), executionCwd: root }
     const executableName = process.platform === "win32" ? "flywheel-bin.exe" : "flywheel-bin"
     const build = (version: string, buildId: string): string => {
       const directory = join(versionsDir(userDataRoot), version, buildId)

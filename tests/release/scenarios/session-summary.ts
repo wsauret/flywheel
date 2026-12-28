@@ -18,6 +18,7 @@ import { readDebugLogRecords } from "../lib/debug-log-reader.js"
 import type { MetricValues } from "../lib/metrics.js"
 import { percentile } from "../lib/metrics.js"
 import type { ScenarioContext, ScenarioResult } from "./scenario-context.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 const READY_TIMEOUT_MS = 60_000
 const TARGET_SESSION = `session-${LARGE_SESSION_SUMMARY_HISTORY.sessions - 1}`
@@ -70,9 +71,9 @@ function fixedTypeProbes(dbFile: string): FixedTypeProbeResult {
 }
 
 async function productionFreshnessP95(projectRoot: string): Promise<number> {
-  const reader = openReadonlyEventReader(resolveEventStoreDbFile(projectRoot))
+  const reader = openReadonlyEventReader(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   const index = acquireSessionSummaryIndex(
-    resolveSessionSummaryDbFile(projectRoot),
+    resolveSessionSummaryDbFile(projectStateDir(projectRoot)),
     asAsyncEventReadSurface(reader),
     { shared: false },
   )
@@ -93,7 +94,7 @@ async function productionFreshnessP95(projectRoot: string): Promise<number> {
 
 function warmOpenRows(projectRoot: string): WarmOpenResult {
   const started = performance.now()
-  const db = new Database(resolveSessionSummaryDbFile(projectRoot), { readonly: true })
+  const db = new Database(resolveSessionSummaryDbFile(projectStateDir(projectRoot)), { readonly: true })
   try {
     const rows = db.query<{ session_id: string }, []>("select session_id from session_summary_local order by session_id").all()
     return { elapsedMs: performance.now() - started, rows: rows.length }
@@ -163,7 +164,7 @@ export async function runSessionSummaryScenario(context: ScenarioContext): Promi
     await waitFor("runtime connection", () => connected ? true : undefined)
     await runtimeClient.query({ type: "statusSnapshot", sessionIds: [] })
     metrics["sessionSummary.attachReadyMs"] = performance.now() - attachStarted
-    const openedDb = new Database(resolveEventStoreDbFile(context.workDir), { readonly: true })
+    const openedDb = new Database(resolveEventStoreDbFile(projectStateDir(context.workDir)), { readonly: true })
     let rebuildTarget: number
     try {
       const tail = openedDb.query<{ position: number }, []>("select max(position) as position from event").get()
@@ -243,7 +244,7 @@ export async function runSessionSummaryScenario(context: ScenarioContext): Promi
     metrics["sessionSummary.warmOpen633RowsMs"] = warmRows.elapsedMs
     if (warmRows.rows !== LARGE_SESSION_SUMMARY_HISTORY.sessions) throw new Error(`warm summary open returned ${warmRows.rows} rows`)
 
-    const probes = fixedTypeProbes(resolveEventStoreDbFile(context.workDir))
+    const probes = fixedTypeProbes(resolveEventStoreDbFile(projectStateDir(context.workDir)))
     metrics["sessionSummary.productionFreshnessP95Ms"] = await productionFreshnessP95(context.workDir)
     metrics["sessionSummary.unindexedTypePlans"] = probes.unindexedPlans
   } catch (error) {

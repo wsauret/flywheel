@@ -15,6 +15,7 @@ import { holdQueuedBackgroundNotification } from "../../../../src/orchestration/
 import { chatSessionActions, readChatTurnEnd } from "../../../../src/orchestration/session/control/chat-session-run-evidence.js"
 import { countStateRequests } from "../../../helpers/state-requests.js"
 import { type Step, askCall, ask, reply, type Chat, newSupervisor, until, quiesce, describeMessage, fromAsk, heldCells, pendingAsk, settle, questionAtRest, attach, expectHeld, expectContinued, askedQuestion, peerMessage, displayedRows, storedRows, displayedBlocks, storedBlocks, questionHoldChats } from "./_question-hold-fixtures.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 const withChat = questionHoldChats()
 
@@ -415,7 +416,7 @@ describe("the conversation writer's hold", () => {
     tree.dispose()
   }
 
-  const controller = (chat: Chat) => createConversationTreeWriterController({ conversationId: chat.conversationId, sessionId: chat.sessionId, projectRoot: chat.ctx.baseDir, store: asAsyncEventReadSurface(chat.ctx.store), projectionReader: asAsyncEventReadSurface(chat.ctx.store), writer: chat.writer })
+  const controller = (chat: Chat) => createConversationTreeWriterController({ conversationId: chat.conversationId, sessionId: chat.sessionId, ...projectFolders(chat.ctx.baseDir), store: asAsyncEventReadSurface(chat.ctx.store), projectionReader: asAsyncEventReadSurface(chat.ctx.store), writer: chat.writer })
 
   // A learning review can finish after a person interrupted the parked turn,
   // and subagent recovery writes its turn through a writer it disposes at once.
@@ -471,7 +472,7 @@ describe("the conversation writer's hold", () => {
         await askedQuestion(chat)
         for (let cell = 0; cell < held; cell += 1) await holdQueuedBackgroundNotification(chat.writer, chat.sessionId, chat.conversationId, `held ${cell}`, `held-${cell}`)
         const cold = countStateRequests(asAsyncEventReadSurface(chat.ctx.store))
-        const delivery = createBackgroundNotificationDelivery({ sessionId: chat.sessionId, projectRoot: chat.ctx.baseDir, projectionReader: cold.reader, eventWriter: chat.writer, admitsDelivery: () => true, sweepAfterCommit: () => {} })
+        const delivery = createBackgroundNotificationDelivery({ sessionId: chat.sessionId, ...projectFolders(chat.ctx.baseDir), projectionReader: cold.reader, eventWriter: chat.writer, admitsDelivery: () => true, sweepAfterCommit: () => {} })
         const entry = chat.ctx.sessionStore.get(chat.sessionId)
         if (entry?.kind !== "chat") throw new Error("missing chat entry")
         expect(await delivery.drainHeld({ ...entry, runner: null })).toEqual({ questionWaits: true, landed: false })
@@ -480,7 +481,7 @@ describe("the conversation writer's hold", () => {
 
         // Give the writer its own reader so it cannot reuse the cold drain's projections.
         const counter = countStateRequests(asAsyncEventReadSurface(chat.ctx.store))
-        const writer = createConversationTreeWriterController({ conversationId: chat.conversationId, sessionId: chat.sessionId, projectRoot: chat.ctx.baseDir, store: counter.reader, projectionReader: counter.reader, writer: chat.writer })
+        const writer = createConversationTreeWriterController({ conversationId: chat.conversationId, sessionId: chat.sessionId, ...projectFolders(chat.ctx.baseDir), store: counter.reader, projectionReader: counter.reader, writer: chat.writer })
         try {
           expect(await writer.awaitsAnswer()).toBe(true)
           counter.take()

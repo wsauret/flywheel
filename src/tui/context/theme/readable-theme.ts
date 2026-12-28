@@ -4,11 +4,16 @@ import { oklchToRgb, rgbToOklch } from "./oklch.js"
 import type { TuiTheme } from "./tui-theme.js"
 
 const UI_SURFACES = ["background", "backgroundRaised", "backgroundPanel", "backgroundElement", "backgroundMenu"] as const
+// The session list draws interface text alone, so transcript colors keep clear of these.
+const DRAWER_SURFACES = ["backgroundDrawer", "backgroundDrawerSelected"] as const
 const DIFF_SURFACES = ["diffAddedBg", "diffRemovedBg", "diffContextBg", "diffAddedLineNumberBg", "diffRemovedLineNumberBg"] as const
 const BODY = ["text", "textBright", "markdownText", "markdownCodeBlock", "diffLineNumber"] as const
-const LABELS = [
+const INTERFACE_LABELS = [
   "primary", "primaryBright", "secondary", "sessionMessage", "accent", "phaseName", "agentName", "error", "warning", "success", "info",
-  "textMuted", "textSubtle", "selectedListItemText", "diffHunkHeader", "diffContext",
+  "textMuted", "textSubtle", "selectedListItemText",
+] as const
+const TRANSCRIPT_LABELS = [
+  "diffHunkHeader", "diffContext",
   "markdownHeading", "markdownLink", "markdownLinkText", "markdownCode", "markdownBlockQuote", "markdownEmph",
   "markdownStrong", "markdownHorizontalRule", "markdownListItem", "markdownListEnumeration", "markdownImage", "markdownImageText",
   "chatCodeComment", "chatCodeKeyword", "chatCodeFunction", "chatCodeVariable", "chatCodeString",
@@ -18,6 +23,10 @@ const LABELS = [
 // that still read as a highlight. Hover and landing highlights paint the element fill, so a
 // theme below this step shows none.
 const ELEMENT_MINIMUM_LIGHTNESS_STEP = 0.03
+// The bundled panel shades differ too much for this: many are lighter than their ground.
+const DRAWER_LIGHTNESS_STEP = 0.04
+// About #050505. Below it no display shows a step of OKLCH lightness.
+const DARKEST_DRAWER_LIGHTNESS = 0.12
 const MUTED = ["textMuted", "chatCodeComment", "chatCodePunctuation", "markdownBlockQuote", "markdownHorizontalRule", "diffContext", "diffLineNumber"] as const
 const BODY_HIERARCHY = ["text", "markdownText", "markdownCodeBlock", "selectedListItemText"] as const
 
@@ -66,6 +75,15 @@ function distinctFrom(ground: RGBA, fill: RGBA, pole: RGBA, direction: 0 | 1): R
   return correctContrast(fill, distinct, l => paint(source, l), source.l, direction === 1 ? 0 : 1)
 }
 
+/** The surface of the session list on `ground`, one lightness step darker. A ground with no room
+ *  below it, or whose text pole would not be readable there, takes the step lighter. */
+export function drawerSurface(ground: RGBA): RGBA {
+  const source = perceptual(ground)
+  const darker = source.l - DRAWER_LIGHTNESS_STEP
+  if (darker >= DARKEST_DRAWER_LIGHTNESS && contrastRatio(textPole(ground), paint(source, darker)) >= TEXT_MINIMUM_CONTRAST) return paint(source, darker)
+  return paint(source, Math.max(source.l, DARKEST_DRAWER_LIGHTNESS) + DRAWER_LIGHTNESS_STEP)
+}
+
 /** The highest-contrast pole follows the rendered ground, not the mode label. */
 export function textPole(background: RGBA): RGBA {
   const black = RGBA.fromInts(0, 0, 0)
@@ -86,14 +104,17 @@ export function readableTheme(original: TuiTheme, { hueSources = original, prese
   const theme = { ...original }
   const pole = textPole(theme.background)
   const direction = pole.r === 1 ? 1 : 0
-  for (const key of [...UI_SURFACES, ...DIFF_SURFACES]) {
+  for (const key of [...UI_SURFACES, ...DRAWER_SURFACES, ...DIFF_SURFACES]) {
     if (key !== "background") theme[key] = correct(opaqueOn(theme[key], theme.background), [pole], direction === 1 ? 0 : 1)
   }
   theme.backgroundElement = distinctFrom(theme.background, theme.backgroundElement, pole, direction)
+  theme.backgroundDrawerSelected = distinctFrom(theme.backgroundDrawer, theme.backgroundElement, pole, direction)
   const ui: [RGBA, ...RGBA[]] = [theme.background, ...UI_SURFACES.slice(1).map(key => theme[key])]
-  const all: [RGBA, ...RGBA[]] = [...ui, ...DIFF_SURFACES.map(key => theme[key])]
+  const withDrawer: [RGBA, ...RGBA[]] = [...ui, ...DRAWER_SURFACES.map(key => theme[key])]
+  const all: [RGBA, ...RGBA[]] = [...withDrawer, ...DIFF_SURFACES.map(key => theme[key])]
   for (const key of BODY) theme[key] = correct(theme[key], all, direction, undefined, hueSources[key])
-  for (const key of LABELS) theme[key] = correct(theme[key], ui, direction, undefined, hueSources[key])
+  for (const key of INTERFACE_LABELS) theme[key] = correct(theme[key], withDrawer, direction, undefined, hueSources[key])
+  for (const key of TRANSCRIPT_LABELS) theme[key] = correct(theme[key], ui, direction, undefined, hueSources[key])
   theme.diffContext = correct(theme.diffContext, [...ui, theme.diffContextBg], direction)
   theme.diffAdded = correct(theme.diffAdded, [theme.diffAddedBg], direction)
   theme.diffRemoved = correct(theme.diffRemoved, [theme.diffRemovedBg], direction)
@@ -119,7 +140,7 @@ export function readableTheme(original: TuiTheme, { hueSources = original, prese
 export function subduedTheme(theme: TuiTheme): Readonly<TuiTheme> {
   const subdued = { ...theme }
   const ground = perceptual(theme.background).l
-  for (const key of [...BODY, ...LABELS, "diffAdded", "diffRemoved"] as const) {
+  for (const key of [...BODY, ...INTERFACE_LABELS, ...TRANSCRIPT_LABELS, "diffAdded", "diffRemoved"] as const) {
     const source = perceptual(theme[key])
     subdued[key] = paint(source, ground + (source.l - ground) * theme.thinkingOpacity)
   }

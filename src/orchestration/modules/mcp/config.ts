@@ -183,8 +183,8 @@ export function resolveMcpConfig(config: McpConfig, projectRoot: string): McpRes
   const project = Object.hasOwn(config.projects, projectRoot) ? config.projects[projectRoot] : undefined;
   for (const [name, value] of Object.entries(project?.servers ?? {})) {
     if (isMcpEnabledOverride(value)) {
-      // SAFETY: The section decoder rejects overrides without a global definition.
-      const base = config.servers[name]!;
+      const base = ownEntry(config.servers, name);
+      if (base === undefined) continue;
       servers.set(name, { ...base, enabled: value.enabled });
       metadata.set(name, { definitionScope: "global", enabledScope: "project", enabled: value.enabled, hasGlobalFallback: false });
     } else {
@@ -266,6 +266,7 @@ export const mcpConfigSection = {
   owner: "MCP servers",
   applications: [{ mode: "replace-resource", path: [] }],
   protocolExposure: "secret",
+  projectKeyed: true,
   portableKeys: ["claude_ai_connectors", "connectors"],
   ownerIssues: mcpOwnerIssues,
   ownerWarnings: mcpOwnerWarnings,
@@ -302,15 +303,20 @@ function mcpOwnerIssues(raw: unknown): readonly ConfigOwnerIssue[] {
   return issues;
 }
 
-/** A text for a name without a definition is harmless: an older release that removes a server leaves its text. */
+/** A text for a name without a definition is harmless: an older release that removes a server leaves its text. That
+ *  release also does not know the settings files of the projects, so an enabled override can stay there. The account's
+ *  file cannot hold such an override, because `mcpOwnerIssues` refuses it there. */
 function mcpOwnerWarnings(raw: unknown): readonly ConfigOwnerIssue[] {
   const config = Schema.decodeUnknownSync(McpConfigSchema)(raw);
   const orphans = (descriptions: { readonly [name: string]: string }, path: readonly string[], defined: (name: string) => boolean): ConfigOwnerIssue[] =>
     Object.keys(descriptions).filter((name) => !defined(name)).map((name) => ({ path: [...path, name], message: "No MCP server has this name. The description is ignored." }));
   return [
     ...orphans(config.descriptions, ["mcp", "descriptions"], (name) => Object.hasOwn(config.servers, name)),
-    ...Object.entries(config.projects).flatMap(([root, project]) =>
-      orphans(project.descriptions ?? {}, ["mcp", "projects", root, "descriptions"], (name) => Object.hasOwn(project.servers, name) || Object.hasOwn(config.servers, name))),
+    ...Object.entries(config.projects).flatMap(([root, project]) => [
+      ...Object.entries(project.servers).filter(([name, entry]) => isMcpEnabledOverride(entry) && !Object.hasOwn(config.servers, name))
+        .map(([name]) => ({ path: ["mcp", "projects", root, "servers", name], message: "No global MCP server has this name. The enabled override is ignored." })),
+      ...orphans(project.descriptions ?? {}, ["mcp", "projects", root, "descriptions"], (name) => Object.hasOwn(project.servers, name) || Object.hasOwn(config.servers, name)),
+    ]),
   ];
 }
 

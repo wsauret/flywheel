@@ -20,6 +20,7 @@ import { listDefinition } from "../../../agent-runtime/tools/search/list.js"
 import { searchDefinition } from "../../../agent-runtime/tools/search/search.js"
 import type { DispatchedToolContext, ReplyStream, RuntimeTool, ToolContext, ToolPathReader } from "../../../agent-runtime/tools/types.js"
 import { createForegroundBashHoldController, type ForegroundBashReleaseReason } from "../../../session/control/background-work/foreground-bash-hold.js"
+import { keepFirstRoot } from "../../../workspace-state/former-data-folder.js"
 import type { AgentOptions, WireCall, WireEvent } from "../messages/values.js"
 import { createSessionCommands, type SessionCommands } from "./session-commands.js"
 import { createSessionRecords } from "./session-records.js"
@@ -131,7 +132,8 @@ export function createHostSession(dependencies: HostSessionDependencies): HostSe
       return tool
     },
     context({ call, context }, { readToolPath, signal, onOutput, bytes, stream }) {
-      const { loopId, capabilities, presentedNames, unattended, citesCommands, script, toolUseId = call, ...fields } = context
+      const { loopId, capabilities, presentedNames, unattended, citesCommands, script, toolUseId = call, firstRoot, ...fields } = context
+      if (firstRoot !== undefined) keepFirstRoot(context.stateDir, firstRoot)
       if (context.scratchDir !== undefined) mkdirSync(context.scratchDir, { recursive: true })
       const known = new Set(capabilities)
       const { writer, reader } = records.ofCall(context.toolUseId)

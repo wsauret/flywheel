@@ -117,7 +117,7 @@ run_once() {
   local start elapsed run_exit verify_exit
   start=$(date +%s)
   set +e
-  (cd "$workspace" && FLYWHEEL_PROJECT_ROOT="$workspace" flywheel --headless --task "$TASK_TEXT" | tee "$workspace/run-output.log")
+  (cd "$workspace" && FLYWHEEL_PROJECT_ROOT="$workspace" FLYWHEEL_PROJECT_DATA="$workspace/.flywheel" flywheel --headless --task "$TASK_TEXT" | tee "$workspace/run-output.log")
   run_exit=$?
   set -e
   elapsed=$(( $(date +%s) - start ))

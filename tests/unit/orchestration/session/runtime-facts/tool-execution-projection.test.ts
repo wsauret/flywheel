@@ -12,6 +12,7 @@ import { InvariantViolation } from "../../../../../src/infra/guards/invariant"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths"
 import { createToolExecutionProjection as createAsyncToolExecutionProjection, toolExecutionTimelineFromProjection } from "../../../../../src/orchestration/session/runtime-facts/tool-execution-projection"
 import type { SessionRuntimeFact } from "../../../../../src/orchestration/session/runtime-facts/session-runtime-event-types"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const TMP_ROOT = path.join(
   os.tmpdir(),
@@ -50,7 +51,7 @@ afterEach(() => {
 
 describe("tool execution projection", () => {
   it("rebuilds runtime-origin workflow adoptions without agent identity", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const sessionId = "runtime-workflow-invocations"
 
     appendFact(store, sessionId, {
@@ -102,7 +103,7 @@ describe("tool execution projection", () => {
   })
 
   it("rejects a runtime workflow adoption with non-migration provenance", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const sessionId = "runtime-workflow-invalid-adoption"
     store.append({
       aggregateId: `session:${sessionId}`,
@@ -125,7 +126,7 @@ describe("tool execution projection", () => {
   })
 
   it("preserves the recorded result and excludes durable output text from the tool timeline", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const sessionId = "tool-execution-1"
 
     appendFact(store, sessionId, {
@@ -230,7 +231,7 @@ describe("tool execution projection", () => {
   })
 
   it("rebuilds a tool whose input fact was lost from its execution output and marks the gap", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const sessionId = "tool-execution-output-orphan"
     appendFact(store, sessionId, {
       type: "tool.execution_output.recorded",
@@ -248,7 +249,7 @@ describe("tool execution projection", () => {
   it("rebuilds a tool whose input fact was lost from its result and keeps the recorded outcome", async () => {
     // The executor of 2026-09-17 died with the input fact's write rejected and
     // the result committed two seconds later; the session must still open.
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const sessionId = "tool-orphan-1"
     appendFact(store, sessionId, {
       type: "tool.result.recorded",
@@ -271,7 +272,7 @@ describe("tool execution projection", () => {
   })
 
   it("persists canonical provider and executable identities while allowing provider ids across requests", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const sessionId = "tool-identity-v2"
     appendFact(store, sessionId, inputFactV2("canonical-a", "request-a", "provider-call", "Bash", "bash"))
     appendFact(store, sessionId, resultFactV2("canonical-a", "request-a"))
@@ -308,7 +309,7 @@ describe("tool execution projection", () => {
     ]
     for (const [name, [original, collision]] of cases) {
       const dir = makeTmpDir()
-      const caseStore = createSqliteEventStore(resolveEventStoreDbFile(dir))
+      const caseStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
       const saved = Promise.withResolvers<void>()
       const cache = openProjectionFoldCache(path.join(dir, "folds.sqlite"), "test", {
         afterFacts: 1, quietMs: 0, onPageSave: () => saved.resolve(),
@@ -335,7 +336,7 @@ describe("tool execution projection", () => {
   // identity-less follow-up facts, and a reader that throws on them loses the
   // session. Only conflicting asserted identity fails closed.
   it("rejects a result that asserts a different modelRequestId", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const sessionId = "tool-parity-mismatch"
     appendFact(store, sessionId, {
       type: "tool.input.completed",
@@ -370,7 +371,7 @@ describe("tool execution projection", () => {
   })
 
   it("rebuilds a tool whose input fact was lost from its acknowledgement", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const sessionId = "tool-orphan-2"
     appendFact(store, sessionId, {
       type: "tool.result.acknowledged",
@@ -386,7 +387,7 @@ describe("tool execution projection", () => {
   })
 
   it("the active subagent index includes in-flight subagents and excludes workflow launches", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const sessionId = "active-subagents-1"
 
     // Subagent in flight (called, not yet completed).
@@ -473,7 +474,7 @@ describe("tool execution projection", () => {
 
 describe("tool execution projection scale", () => {
   it("keeps the tools index stable while folding a large provider call history", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const sessionId = "provider-alias-scale"
     store.transaction(() => {
       for (let index = 0; index < 2_000; index += 1) {

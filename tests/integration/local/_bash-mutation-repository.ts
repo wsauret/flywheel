@@ -13,7 +13,7 @@ import { quotePowerShell } from "../../../src/orchestration/agent-runtime/tools/
 import { createShellRuntime } from "../../../src/orchestration/agent-runtime/background-execution/shell-runtime.js"
 import type { ShellRuntime } from "../../../src/orchestration/agent-runtime/tools/bash/execution/shell-runtime-types.js"
 import type { ToolResult } from "../../../src/orchestration/agent-runtime/tools/types.js"
-import { temporaryDirectories } from "../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../helpers/directories.js"
 import { dispatchedToolContext } from "../../helpers/dispatched-tool-context.js"
 
 /** A mutation command against a real Git repository, real clones, and a real
@@ -64,7 +64,7 @@ export function repositoryHarness() {
       objects: await git("count-objects", "-v"),
     })
     const bashContext = {
-      executionCwd: root, userDataRoot: `${root}/.test-account`, projectRoot: root, scratchDir: join(root, ".flywheel", "scratch"),
+      executionCwd: root, userDataRoot: `${root}/.test-account`, ...projectFolders(root), scratchDir: join(root, ".flywheel", "scratch"),
       availableTools: new Set(["bash", "edit", "write"]), artifactScopeId: "bash-mutation", retrievalSessionId: "bash-mutation", sessionId: "bash-mutation", toolUseId: "bash-mutations-1",
     }
     // Each session owns one shell runtime, whose real pool and real process table decide reuse.
@@ -101,7 +101,7 @@ export function repositoryHarness() {
     const copyCommand: CopyCommand = async (command, options = {}) => {
       const scratchDir = join(root, ".flywheel", "scratch")
       const newHome = join(scratchDir, crypto.randomUUID())
-      const context = { executionCwd: root, userDataRoot: `${root}/.test-account`, projectRoot: root, scratchDir, sessionId: "bash-mutation", artifactScopeId: "bash-mutation", retrievalSessionId: "bash-mutation", toolUseId: crypto.randomUUID() }
+      const context = { executionCwd: root, userDataRoot: `${root}/.test-account`, ...projectFolders(root), scratchDir, sessionId: "bash-mutation", artifactScopeId: "bash-mutation", retrievalSessionId: "bash-mutation", toolUseId: crypto.randomUUID() }
       const pool = options.pool ?? createPrivateCopyPool()
       const result = await runInPrivateCopy({
         context, spawnOwned: generation.spawnOwned, command, env: process.env, home: newHome, scratchDir, pool,

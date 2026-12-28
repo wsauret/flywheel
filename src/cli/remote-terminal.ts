@@ -1,3 +1,4 @@
+import { resolveComposerHistoryPath } from "../infra/platform/files/paths.js"
 import { importComposing } from "./composition/module-registries.js"
 import { resolveDebugLogDirectory } from "../infra/diagnostics/debug-log.js"
 import type { AccountDirectories, StartupDirectories } from "../infra/platform/files/directory-authorities.js"
@@ -74,17 +75,23 @@ export function launchRelayRuntime(remote: RemoteAttach, directories: StartupDir
     install: (version) => installTerminalRelease(directories, launcher, version),
     follow: (successor) => handoff.follow(successor),
   })
+  const release = async (): Promise<void> => {
+    install.stop()
+    await client.close()
+  }
   return {
-    client,
-    dispose: async () => {
-      install.stop()
-      await client.close()
+    project: {
+      id: directories.projectRoot,
+      projectRoot: remote.project,
+      promptHistoryPath: () => resolveComposerHistoryPath(directories),
+      appService: client,
+      release,
+      // The terminal keeps its own log under the machine's state root, not in
+      // the account log a local terminal's notice names.
+      attach: { kind: "relay", machine: remote.machine, install, log: collapseHome(resolveDebugLogDirectory({ stateDir: directories.stateDir }), directories.accountHome) },
+      attachedIdentity: Promise.resolve({ version: remote.release.version, buildId: null }),
     },
-    // The terminal keeps its own log under the machine's state root, not in
-    // the account log a local terminal's notice names.
-    attach: { kind: "relay", machine: remote.machine, install, log: collapseHome(resolveDebugLogDirectory(directories.projectRoot), directories.accountHome) },
-    projectRoot: remote.project,
-    attachedIdentity: Promise.resolve({ version: remote.release.version, buildId: null }),
+    dispose: release,
   }
 }
 

@@ -9,8 +9,9 @@ import { createProcessTool } from "../../../../../src/orchestration/agent-runtim
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js";
 import { makeCaptureClient } from "./_loop-fixtures.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
-const loopIdentity = { userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", providerSessionKey: "run-end", promptCacheKey: "run-end", artifactScopeId: "run-end", retrievalSessionId: "run-end" };
+const loopIdentity = { userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), providerSessionKey: "run-end", promptCacheKey: "run-end", artifactScopeId: "run-end", retrievalSessionId: "run-end" };
 
 test("a run that cannot wait completes over a running background command and tells the model once that the command ends with the run, where it can launch one to persist", async () => {
   // A run that can wait parks on the command as owed work. One that cannot

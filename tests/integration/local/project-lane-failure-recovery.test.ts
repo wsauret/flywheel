@@ -28,12 +28,14 @@ import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../src/infra/
 import { createSessionManager } from "../../../src/orchestration/session/manager.js"
 import { loadAgentInputProjection } from "../../../src/orchestration/session/agent-input/agent-input-projection.js"
 import { dropFrames, frameKind, recordAccountLog, silenceHeartbeatsAfter, TEST_EXECUTOR_HEARTBEAT_INTERVAL_MS } from "./_executor-heartbeats.js"
+import type { ProjectFolders } from "../../../src/infra/platform/files/directory-authorities.js"
+import { projectFolders } from "../../helpers/directories.js"
 
 test("the real state Worker fences every executor state producer while account writes remain admitted", async () => {
   // Recovery reads project files without following links, so a root below the
   // macOS /var link would make recovery fail instead of proving its outcome.
   const root = await realpath(await mkdtemp(join(process.env.FLYWHEEL_TEST_SCRATCH_ROOT ?? tmpdir(), "lane-fence-")))
-  const directories = { projectRoot: root, executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
+  const directories = { ...projectFolders(root), executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
   await mkdir(join(root, ".git"))
   const worker = spawnProjectStateWorker(directories, root, runtimeWorkerUrl())
   const state = worker.acquire()
@@ -143,8 +145,7 @@ test("the real state Worker fences every executor state producer while account w
 }, 30_000)
 
 /** Where one lane case keeps its project, its account, and its saved state. */
-interface LaneDirectories {
-  readonly projectRoot: string
+interface LaneDirectories extends ProjectFolders {
   readonly executionCwd: string
   readonly accountHome: string
   readonly userDataRoot: string
@@ -166,7 +167,7 @@ async function withLaneRuntime(
   use: (lane: { readonly runtime: ProjectControlRuntime; readonly root: string; readonly ends: () => Promise<{ readonly [key: string]: unknown }[]> }) => Promise<void>,
 ): Promise<void> {
   const root = await mkdtemp(join(process.env.FLYWHEEL_TEST_SCRATCH_ROOT ?? tmpdir(), prefix))
-  const directories = { projectRoot: root, executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
+  const directories = { ...projectFolders(root), executionCwd: root, accountHome: join(root, "account"), userDataRoot: join(root, "account", ".flywheel") }
   const cwd = process.cwd()
   try {
     await mkdir(join(root, ".git"))
@@ -175,8 +176,9 @@ async function withLaneRuntime(
     const log = await recordAccountLog(join(root, "account-log"))
     process.chdir(root)
     const launcher = await createCliLauncher()
-    const registry = createAccountProjectRegistry({ userDataRoot: directories.userDataRoot })
-    const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logBase: directories.accountHome, rebuildsSummaries: true })
+    const registry = createAccountProjectRegistry(directories)
+    const background = createProcessBackgroundClient({ workerUrl: runtimeWorkerUrl(), logHome: { userDataRoot: directories.userDataRoot }, rebuildsSummaries: true })
+    const projectId = registry.open(directories.projectRoot).id
     const opened = Promise.withResolvers<ProjectControlRuntime>()
     const wakes = options.automaticWake ? createProjectWakes({
       lane: "installed", store: registry,
@@ -184,8 +186,8 @@ async function withLaneRuntime(
     }) : undefined
     try {
       const runtime = await createProjectControlRuntime({
-        directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
-        createBackgroundClient: (projectRoot) => background.acquire(projectRoot),
+        projectId, directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
+        createBackgroundClient: () => background.acquire(directories),
         persistentProcesses: createPersistentProcessManager(), allowPersistentProcesses: false,
         executorHeartbeatIntervalMs: TEST_EXECUTOR_HEARTBEAT_INTERVAL_MS,
         updates: idleAccountUpdates(),
@@ -196,9 +198,9 @@ async function withLaneRuntime(
         sessionHolds: { holdProject: () => undefined, projectIdleGraceMs: undefined },
         listen: options.listen,
         ...(wakes ? { wakes: {
-          wake: () => wakes.wake(root),
-          report: (at) => wakes.report(root, at),
-          rearm: () => wakes.rearm(root),
+          wake: () => wakes.wake(projectId),
+          report: (at) => wakes.report(projectId, at),
+          rearm: () => wakes.rearm(projectId),
         } } : {}),
         ...(options.replacement === undefined ? {} : { replacement: options.replacement }),
       })

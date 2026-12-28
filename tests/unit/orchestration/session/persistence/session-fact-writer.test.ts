@@ -12,7 +12,8 @@ import type { SessionBudgetStore } from "../../../../../src/orchestration/sessio
 import { wireSessionSubscribers } from "../../../../../src/orchestration/session/persistence/create-session-infra"
 import type { SessionToolExecutionStore } from "../../../../../src/orchestration/session/runtime-facts/tool-execution-types"
 import { servedProjectState } from "../../app-service/_served-project-state-fixture"
-import { temporaryDirectories } from "../../../../helpers/directories"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const createDirectory = temporaryDirectories()
 let tmpDir: string
@@ -69,7 +70,7 @@ beforeEach(() => {
 
 describe("SessionFactWriter", () => {
   it.each(["record", "recordGuarded", "recordBatch", "transaction", "enqueue"] as const)("%s waits for publication after commit and propagates failure", async (method) => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const lane = createEventStoreWriterLane(store)
     const started = Promise.withResolvers<{ fact: StoredFact; committed: readonly StoredFact[] }>()
     const publication = Promise.withResolvers<void>()
@@ -117,7 +118,7 @@ describe("SessionFactWriter", () => {
     ["flush", "recordGuarded"],
     ["drain", "enqueue"],
   ] as const)("%s joins %s publication and propagates failure", async (barrier, method) => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const lane = createEventStoreWriterLane(store)
     const started = Promise.withResolvers<void>()
     const publication = Promise.withResolvers<void>()
@@ -162,7 +163,7 @@ describe("SessionFactWriter", () => {
       await releaseFlush.promise
       return { kind: "drained", acked: [] }
     }
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const writer = createSessionFactWriter({
       sessionId: "s1",
       writer: asAsyncEventWriter(store),
@@ -192,7 +193,7 @@ describe("SessionFactWriter", () => {
   })
 
   it("projects committed writes once and does not project rejected writes", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const lane = createEventStoreWriterLane(store)
     const projected: StoredFact[] = []
     const writer = createSessionFactWriter({
@@ -231,7 +232,7 @@ describe("SessionFactWriter", () => {
   })
 
   it("keeps independent session sequences and leaves the borrowed store open after disposal", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     try {
       const writerA = createSessionFactWriter({ sessionId: "a", writer: asAsyncEventWriter(store) })
       const writerB = createSessionFactWriter({ sessionId: "b", writer: asAsyncEventWriter(store) })
@@ -260,17 +261,17 @@ describe("SessionFactWriter", () => {
   // may drop the cell that guards an operation or accept a stale swap.
   describe.each([
     ["the executor lane", (projectRoot: string) => {
-      const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+      const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
       const lane = createEventStoreWriterLane(store)
       return { writer: lane, reader: store, close: async () => { await lane.dispose(); store.close() } }
     }],
     ["the local runtime store", (projectRoot: string) => {
-      const store = createRuntimeEventStore(resolveEventStoreDbFile(projectRoot))
+      const store = createRuntimeEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
       return { writer: store, reader: store, close: () => store.close() }
     }],
     ["the project state client", (projectRoot: string) => {
       const accountHome = createDirectory("flywheel-session-event-writer-account-")
-      const served = servedProjectState({ projectRoot, accountHome, userDataRoot: accountHome })
+      const served = servedProjectState({ ...projectFolders(projectRoot), accountHome, userDataRoot: accountHome })
       return { writer: served.state.writer, reader: served.store, close: () => served.close() }
     }],
   ] as const)("on %s", (_name, open) => {
@@ -295,7 +296,7 @@ describe("SessionFactWriter", () => {
   })
 
   it("batches transactions and rejects async callbacks", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     try {
       const writer = createSessionFactWriter({ sessionId: "s1", writer: asAsyncEventWriter(store) })
       await writer.transaction(() => {
@@ -315,7 +316,7 @@ describe("SessionFactWriter", () => {
   })
 
   it("records papercuts on the owning session aggregate and rejects malformed payloads", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     try {
       const writer = createSessionFactWriter({ sessionId: "owner", writer: asAsyncEventWriter(store) })
       const papercut: SessionFact = {
@@ -345,7 +346,7 @@ describe("SessionFactWriter", () => {
   })
 
   it("rejects facts outside the session runtime vocabulary", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     try {
       const writer = createSessionFactWriter({ sessionId: "s1", writer: asAsyncEventWriter(store) })
       const fact: SessionRuntimeFact = {
@@ -369,7 +370,7 @@ describe("SessionFactWriter", () => {
 
   it("retries only the pressured record after the lane delay without reordering writes", async () => {
     const delays: number[] = []
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const acceptedPayloads: EventStoreAppend["payload"][] = []
     let enqueues = 0
     const writer = createSessionFactWriter({
@@ -399,7 +400,7 @@ describe("SessionFactWriter", () => {
   })
 
   it("surfaces a session notice when persistence exhausts four attempts", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     let enqueues = 0
     const writer = createSessionFactWriter({
       sessionId: "s1",
@@ -439,7 +440,7 @@ describe("SessionFactWriter", () => {
   })
 
   it("can flush a supplied lane without closing the session lease", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const lane = createEventStoreWriterLane(store)
     try {
       const writer = createSessionFactWriter({ sessionId: "s1", writer: asAsyncEventWriter(store), lane: lane.lease({ kind: "session", sessionId: "s1" }) })
@@ -462,7 +463,7 @@ describe("SessionFactWriter", () => {
   })
 
   it("keeps a peer sequence conflict out of the session durability barrier", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const lane = createEventStoreWriterLane(store)
     try {
       await lane.append({ ...errorFact("peer-existing"), aggregateId: "session:s2", sessionId: "s2", timestamp: Date.now() })
@@ -489,7 +490,7 @@ describe("SessionFactWriter", () => {
   })
 
   it("session disposal rejects lane enqueues without closing the workspace lane", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const lane = createEventStoreWriterLane(store)
     try {
       const writer = createSessionFactWriter({ sessionId: "s1", writer: asAsyncEventWriter(store), lane: lane.lease({ kind: "session", sessionId: "s1" }) })

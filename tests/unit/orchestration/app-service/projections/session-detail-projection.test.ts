@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test"
 import { Schema } from "effect"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
-import { FIXTURE_EXECUTION_CWD, temporaryDirectories } from "../../../../helpers/directories.js"
+import { FIXTURE_EXECUTION_CWD, temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter, type LocalSqliteEventStore, type EventStoreReadSurface, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
@@ -29,6 +29,7 @@ import { branchBlocks } from "../../../../helpers/branch-blocks.js"
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
 import { publishTestWorkflow, startTestWorkflowMember } from "../../session/_session-manager-fixtures.js"
 import { testSessionDetailProjection } from "../../../../helpers/session-detail-projection.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 function createSessionDetailProjection(deps: Omit<Parameters<typeof testSessionDetailProjection>[0], "reader" | "projectionReader"> & {
   reader: EventStoreReadSurface
@@ -115,10 +116,10 @@ describe("history query status projection", () => {
   test("ordinary member output keeps its live tail after durable history without another member's output", async () => {
     const directories = temporaryDirectories()
     const projectRoot = directories("fw-roster-tail-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const reader = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
-    const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+    const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
     const flow = await publishTestWorkflow(manager)
     const memberId = await startTestWorkflowMember(manager, store, flow)
     const member = await manager.read(memberId)
@@ -402,7 +403,7 @@ describe("controls of a session a successor owes its continuation", () => {
 
   function openStore() {
     const projectRoot = tmp("fw-owed-detail-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     return { store, writer: asAsyncEventWriter(store) }
   }
 

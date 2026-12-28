@@ -101,6 +101,7 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 - **ancestry**: immutable creation, link, and adoption relationships used for inspection and request accounting, never deletion authority.
 - **runtime-origin invocation**: a tool invocation that Flywheel recorded during a workflow adoption migration, without a provider identity.
 - **account service**: the resident `flywheel serve` process that owns the account socket, opens isolated project compositions on demand, and serves terminal, editor, browser, and paired-phone clients. It is the only interactive serving owner.
+- **account feed**: the live list, on the account socket, of every known project with its state and its listed chats. A read of it opens no project.
 - **Process initiation**: the explicit `on`, `off`, or `unavailable` state of the login-session installation that starts the account service. The user-facing spelling is title case. Retires: host installed, remote startup service.
 - **auth profile**: a named account credential scope identified by an immutable, lowercase profile ID. Session metadata persists the selected ID; the environment selector is a non-mutating effective override.
 - **conversation**: the durable append-only message tree, keyed by `conversation:<conversationId>`. One stem for its classes, writers, and projections. `conversationId` means this key and nothing else; the provider continuation token is named for the provider at the adapter boundary. Retires: session tree, chat tree, thread history (branch history describes a resolved path).
@@ -206,7 +207,7 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 
 - **provider request audit**: the session-lifetime fact set for one model request, including prompt assembly, tool-surface selection, request and response evidence, usage, and the aggregate stream summary. Reconstruction and diagnostic projections replay it. Raw stream events remain debug-log telemetry.
 - **telemetry**: provider stream timing only. The aggregate summary is durable when a session projection reads it; raw provider, watchdog, and normalized stream observations are diagnostics. UI performance measurements are diagnostics, and diagnostic keys never take the dotted shape of fact types.
-- **debug log**: the retention-bounded JSONL diagnostics stream under `.flywheel/log/` (`*.jsonl`), written by `infra/diagnostics/debug-log.ts`; `Log.*` calls land there as `log.<level>` records. No projection, replay, resume, recovery, or product behavior reads it. Retires: text log, verbose log.
+- **debug log**: the retention-bounded JSONL diagnostics stream under `log/` of the data directory (`*.jsonl`), written by `infra/diagnostics/debug-log.ts`; `Log.*` calls land there as `log.<level>` records. No projection, replay, resume, recovery, or product behavior reads it. Retires: text log, verbose log.
 
 ### Config, CLI, UI, directories
 
@@ -221,6 +222,9 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 - **toast**: a transient auto-dismissing message. **notice**: a persistent message until resolved, which is also the name of the presentation channel. Retires: banner, and card as a name for a notice.
 - **pane**: a split region; **viewport**: the scrolling region of the output window; **tab**: a session slot in the tab bar.
 - **directory authorities**: `userDataRoot`, `projectRoot`, `executionCwd` (ARCH-DIRECTORIES-001, ARCH-NAMING-013). No aliases: base dir, workspace root, project dir, and root dir retire.
+- **project entry**: the directory `~/.flywheel/projects/<name>/` of one project. Its **project record**, `project.json`, names the project folder. The name of the entry is the **project id** (`ProjectId`, `projectId`), which stays the same when the folder gets another name or place (ARCH-DIRECTORIES-004).
+- **data directory**: the one directory that holds all data of a project, `stateDir` in code: the project entry, the `.flywheel` folder of the project, or the folder that a headless run names with `--project-data` (ARCH-DIRECTORIES-040, PI-AGENT-210). People-facing text says data folder.
+- **stub**: the small store file that a move leaves in the `.flywheel` folder of a project whose data is now in its entry. It holds no facts, and it names the entry and the computer.
 - **workspace**: the project-scoped durable state and its protocol scope literal. The handoff validation directory is the handoff staging directory; the per-session disposable directory is scratch.
 
 ### Evaluation

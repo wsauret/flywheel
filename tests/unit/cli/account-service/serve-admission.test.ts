@@ -20,6 +20,7 @@ import { ServeLifetime } from "../../../../src/orchestration/app-service/account
 import type { AccountUpdates } from "../../../../src/orchestration/update/account-updates.js"
 import * as accountRelay from "../../../../src/orchestration/modules/remote/account-relay-service.js"
 import { countStart, heldSamplers, IDLE_SERVE, shortAccountHomes, startRecordText, unusedLauncher, waitFor } from "./_serve-fixtures.js"
+import { accountOfEarlierRelease, projectFolders } from "../../../helpers/directories.js"
 
 // A serve run in this test process serves the lane of this process's executable.
 const lane = serveLaneFor(process.execPath)
@@ -44,10 +45,10 @@ async function accountWithProject(prefix: string) {
   const projectRoot = path.join(root, "project")
   fs.mkdirSync(projectRoot, { recursive: true })
   await countStart(userDataRoot)
-  const registry = createAccountProjectRegistry({ userDataRoot })
+  const registry = createAccountProjectRegistry(accountOfEarlierRelease(userDataRoot))
   const project = await registry.record({ projectRoot, label: "project" })
   await registry.dispose()
-  return { directories: { executionCwd: root, projectRoot: root, accountHome: home, userDataRoot }, userDataRoot, projectRoot, projectId: project.id }
+  return { directories: { executionCwd: root, ...projectFolders(root), accountHome: home, userDataRoot }, userDataRoot, projectRoot, projectId: project.id }
 }
 
 /** Waits for the serve's listening record, and fails at once when the serve
@@ -67,7 +68,7 @@ describe("a start of the account service", () => {
     const { directories, userDataRoot, projectRoot, projectId } = await accountWithProject("fw-serve-admit-")
     // The test holds the project in the other lane, so the open that
     // proceeds is refused at its claim and opens nothing.
-    const otherLane = await claimProjectServing(projectRoot, lane === "installed" ? "dev" : "installed")
+    const otherLane = await claimProjectServing(projectFolders(projectRoot), lane === "installed" ? "dev" : "installed")
     // The listen confirms the start's count, so the record no longer counts it.
     const listened = () => !("unlistened" in JSON.parse(startRecordText(userDataRoot)))
     // Whether the start record had confirmed the start when each began.
@@ -115,7 +116,7 @@ describe("a start of the account service", () => {
     })
     const manager = createPersistentProcessManager()
     try {
-      await runServe([], { executionCwd: root, projectRoot: root, accountHome: home, userDataRoot }, unusedLauncher(), manager, false, {
+      await runServe([], { executionCwd: root, ...projectFolders(root), accountHome: home, userDataRoot }, unusedLauncher(), manager, false, {
         ...IDLE_SERVE,
         startHub: () => ({ origin: "http://127.0.0.1:41000", held: () => true, stop() { events.push("hub stopped") } }),
         collectorRaiser: () => {
@@ -169,7 +170,7 @@ describe("a start of the account service", () => {
     const write = spyOn(process.stdout, "write").mockImplementation((chunk) => { output.push(String(chunk)); return true })
     const manager = createPersistentProcessManager()
     try {
-      const serving = runServe([], { executionCwd: root, projectRoot: root, accountHome: home, userDataRoot }, unusedLauncher(), manager, false, {
+      const serving = runServe([], { executionCwd: root, ...projectFolders(root), accountHome: home, userDataRoot }, unusedLauncher(), manager, false, {
         ...IDLE_SERVE,
         serveLifetime: () => new ServeLifetime({ resident: true }),
         createUpdates: () => reportingUpdates(() => {}),

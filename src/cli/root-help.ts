@@ -17,9 +17,9 @@ const ROOT_SYNOPSIS = [
 /** The summary paragraphs. The help wraps each one on lines of its own; the
  *  reference joins them. */
 const ROOT_SUMMARY = [
-  "Running flywheel with no arguments starts the interactive TUI. An explicit --project-root or FLYWHEEL_PROJECT_ROOT wins, then an established ancestor .flywheel directory. Otherwise, an interactive terminal chooses between the nearest Git root and starting directory before project services start. Once .flywheel is created, later launches discover and reuse that project root. Silent and headless invocations use the same explicit and established precedence, then silently use the nearest Git root or current directory.",
+  "Running flywheel with no arguments starts the interactive TUI. An explicit --project-root or FLYWHEEL_PROJECT_ROOT wins. Then the nearest directory wins, up to the Git root, that this machine knows as a project or that has a .flywheel directory. Otherwise, an interactive terminal chooses between the nearest Git root and starting directory before project services start, and later launches find that project again. Silent and headless invocations use the same precedence, then silently use the nearest Git root or current directory.",
   "The account home is a project only when --project-root or FLYWHEEL_PROJECT_ROOT names it. Started in the account home, the interactive TUI opens the project used last on this machine, and headless and web runs refuse. A terminal paired with another machine also offers that machine's projects when it asks.",
-  "Account-global settings live in ~/.flywheel/flywheel.toml.",
+  "Account-global settings live in ~/.flywheel/flywheel.toml. Each project has one data folder for its sessions, memory, skills, and logs: its folder in ~/.flywheel/projects/, or the .flywheel folder of the project. The Project data setting says where, and /projects shows the place of each project.",
 ] as const
 
 interface RootOptionForm {
@@ -37,7 +37,8 @@ interface RootOption {
 const ROOT_OPTIONS: readonly RootOption[] = [
   { flags: "-h, --help", description: "Show this help and exit." },
   { flags: "-v, --version", description: "Print the Flywheel version and exit." },
-  { flags: "--project-root <dir>", description: "Directory that owns durable project state. Overrides FLYWHEEL_PROJECT_ROOT, established .flywheel discovery, and interactive or silent fallback selection." },
+  { flags: "--project-root <dir>", description: "Folder of the project. Overrides FLYWHEEL_PROJECT_ROOT, the search for a known project, and interactive or silent fallback selection." },
+  { flags: "--project-data <dir>", description: "Data folder of a headless run that hosts its own session (--task, --unattended, --disable-tool, or --auth-snapshot), or of a command that reads stored project data, such as 'flywheel events search' on exported evidence. The run keeps the project's sessions, memory, settings, and logs only there, and makes the folder when it is missing. Overrides FLYWHEEL_PROJECT_DATA." },
   { flags: "--remote", description: "Choose a project on a machine this terminal is paired with, and open it through the relay. Set up a machine with 'flywheel remote machines setup'." },
   { flags: "--session-id <id>, --session <id>", description: "Open an existing session as the first terminal tab. Use the full 12-digit hexadecimal ID from 'flywheel sessions list' or /status. In the terminal, press Ctrl+S, select a session, then press Ctrl+Y to copy its ID. Opening a session does not resume paused work. If the selected project has no matching session, Flywheel exits with status 1 without creating one. Not for --headless." },
   { flags: "--print-logs", description: "Mirror structured logs to stderr. While the TUI draws on the terminal, only a redirected stderr gets them." },

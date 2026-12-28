@@ -13,6 +13,7 @@ import type { ModelSelectionEffort, RuntimeSessionModelPlanResult } from "../../
 import { createBenchmarkAccounting } from "../accounting/accounting.js";
 import { unavailableBenchmarkAccounting } from "../accounting/evidence.js";
 import type { HeadlessBenchmarkExecution } from "./headless-execution-contract.js";
+import { PROJECT_DATA_ENV, projectStateDir } from "../../../../../infra/platform/files/project-state-directory.js";
 import { captureBenchmarkPipe as capturePipe } from "./artifact-capture.js";
 
 interface HeadlessBenchmarkEnvironment {
@@ -188,7 +189,8 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
   const scope = input.launcher.open({ priority: "background" });
   const artifacts: CapturedArtifacts = {};
   const { env } = input;
-  const launch = { cwd: input.projectRoot, env };
+  // The evidence is read in the workspace (ARCH-DIRECTORIES-015). A release without the variable keeps its data there by itself.
+  const launch = { cwd: input.projectRoot, env: { ...env, [PROJECT_DATA_ENV]: projectStateDir(input.projectRoot) } };
   // Designs may name a dashed alias; the public plan always reports the canonical id.
   const model = canonicalModelId(input.model);
   const command = (args: readonly string[]) => {
@@ -390,7 +392,7 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
       if (input.stagedAuth) {
         await input.stagedAuth.write(snapshot);
       } else {
-        const exportLaunch = input.authExport ? { ...launch, env: { ...env, ...input.authExport.environment } } : launch;
+        const exportLaunch = input.authExport ? { ...launch, env: { ...launch.env, ...input.authExport.environment } } : launch;
         const exported = await runCaptured(scope, command(authSnapshotExportArgs(input.profile, snapshot, input.authExport)), exportLaunch, artifacts,
           [["authSnapshot", join(input.artifactDir, "auth-snapshot.txt")], ["authSnapshotStderr", join(input.artifactDir, "auth-snapshot-stderr.txt")]]);
         if (!exported) {

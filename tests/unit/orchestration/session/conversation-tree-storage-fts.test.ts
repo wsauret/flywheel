@@ -10,6 +10,7 @@ import { resolveEventStoreDbFile, resolveConversationSearchDbFile } from "../../
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import type { ConversationEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types"
 import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 let baseDir: string
 let store: LocalSqliteEventStore
@@ -40,8 +41,8 @@ async function createStorage(): Promise<ConversationTreeStorage> {
 beforeEach(() => {
   baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-session-tree-"))
   nowCounter = 0
-  store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
-  index = acquireConversationSearchIndex(resolveConversationSearchDbFile(baseDir), asAsyncEventReadSurface(store), [])
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
+  index = acquireConversationSearchIndex(resolveConversationSearchDbFile(projectStateDir(baseDir)), asAsyncEventReadSurface(store), [])
 })
 
 afterEach(async () => {

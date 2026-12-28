@@ -11,6 +11,7 @@ import { createReplacementReport, type ReplacementBlocker } from "../../../../..
 import { makeMockOwnedProcess } from "../../../agent-runtime/tools/bash/_bash-fixtures.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 import { freshProcessorClaims } from "../../../../../helpers/processor-claims.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
@@ -118,13 +119,13 @@ describe("executor lifecycle commands", () => {
   })
 
   test.each(["requested", "draining"] as const)("command handover at stop follows the replacement frame (%s)", async (kind) => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(temporary("executor-lifecycle-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(temporary("executor-lifecycle-"))))
     const reader = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
     const keeper = createCommandKeeper({ reader, writer, manager: { subscribe: () => () => {} } })
     const handover = composeExecutorCommandHandover({
       reader, projectionReader: reader, writer, launcher: { adoptOwned: async () => { throw new Error("nothing is adopted") }, spawnOwned: async () => { throw new Error("nothing is launched") } },
-      userDataRoot: "/home/a/.flywheel", projectRoot: "/scratch/project", keeper,
+      userDataRoot: "/home/a/.flywheel", stateDir: projectStateDir("/scratch/project"), keeper,
     })
     const report = createReplacementReport({
       projectRoot: "/work/app", projectLabel: undefined, listActive: async () => ({ sessions: [], errors: [] }), listForIds: async () => ({ sessions: [], errors: [] }), runningChildren: () => [], runningWorkflows: () => [], keptSessions: () => [],

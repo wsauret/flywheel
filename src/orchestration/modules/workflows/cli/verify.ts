@@ -294,8 +294,8 @@ function contextExclusionLines(facts: readonly StoredFact[], toolContent: Conten
 /** Read one workflow aggregate from the project's store through a
  *  read-only connection. It runs no migration, because one can write. */
 function verifyStoredWorkflowRun(workflowId: string, directories: ProjectDirectories): WorkflowRunVerification {
-  return withStoreHeld(directories.projectRoot, () => {
-    const reader = openReadonlyEventReader(resolveEventStoreDbFile(directories.projectRoot))
+  return withStoreHeld(directories.stateDir, () => {
+    const reader = openReadonlyEventReader(resolveEventStoreDbFile(directories.stateDir))
     try {
       return verifyWorkflowRun(workflowId, reader.readTolerant({ aggregateId: workflowAggregateId(workflowId) }), reader.toolContent)
     } finally {

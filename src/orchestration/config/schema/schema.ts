@@ -14,6 +14,7 @@ const FlywheelConfigSchema = Schema.Struct({
 export type FlywheelConfig = typeof FlywheelConfigSchema.Type;
 export type DiffColorMode = FlywheelConfig["diff_colors"];
 export type CompatibleRenderingMode = FlywheelConfig["compatible_rendering"];
+export type SessionListSide = FlywheelConfig["session_list_side"];
 export type WebSearchProvider = FlywheelConfig["web_search"]["provider"];
 
 

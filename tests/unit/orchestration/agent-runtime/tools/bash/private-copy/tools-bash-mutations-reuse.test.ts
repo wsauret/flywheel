@@ -18,6 +18,7 @@ import { handoverAuthority } from "../../../_command-handover-fixtures.js";
 import { makeMockOwnedProcess, type OwnedExit } from "../_bash-fixtures.js";
 import { createRecordingFileMutationStore } from "../../_fixtures.js";
 import { bashMutationHarness, bashMutationSession, settled } from "./_bash-mutations-harness.js";
+import { projectStateDir } from "../../../../../../../src/infra/platform/files/project-state-directory.js";
 
 const createDirectory = temporaryDirectories();
 
@@ -258,7 +259,7 @@ describe("bash tool: a session's mutating commands reuse its private copy", () =
   it("discards the copy of a command that ended after its handover row named the copy, before its supervisor took it", async () => {
     const root = project([["a.txt", "a\n"]]);
     const s = session();
-    const store = createSqliteEventStore(resolveEventStoreDbFile(createDirectory("agent-bash-mutations-store-")));
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(createDirectory("agent-bash-mutations-store-"))));
     const ended: OwnedExit = { code: 0, signal: null, statusOf: "payload", ownership: "surrendered" };
     // The supervisor answers the handover only after the command ended, so this build lands the copy.
     const container = (): OwnedProcess => {

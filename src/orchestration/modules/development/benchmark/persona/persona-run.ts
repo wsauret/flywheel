@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { projectStateDir } from "../../../../../infra/platform/files/project-state-directory.js";
 import type { AgentDefinition } from "../../../../../infra/definitions/agent-definition.js";
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js";
 import { DURABLE_RUNTIME_EVENT_TYPES, type RuntimeEvent } from "../../../../../infra/substrate/runtime-facts/runtime-event-types.js";
@@ -264,6 +265,7 @@ export async function runPersonaTask(deps: BenchmarkRuntime, request: PersonaTas
       purpose: { kind: "persona-benchmark" },
       executionCwd: request.workspace,
       projectRoot: request.workspace,
+      stateDir: projectStateDir(request.workspace),
       userDataRoot: deps.userDataRoot,
       accountHome: deps.accountHome,
       onEvent,

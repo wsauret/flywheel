@@ -30,6 +30,7 @@ import { CONTINUATION_MESSAGES } from "../../../../../src/orchestration/session/
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { messageInput, type AgentLoopMessageInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js"
 import type { HostEnvironment } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 describe("logical tool authorization", () => {
   it.each([
@@ -90,7 +91,7 @@ describe("logical tool authorization", () => {
       client, initialPlannedAttempt: attempt, tools: surface,
       ...(budget ? { maxLLMCalls: 0 } : {}),
       systemPrompt: () => stableSystemPrompt("literal"), instruction: "work",
-      executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+      executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
       persistence: { history: { append: (message) => { persisted.push(message) } } }, seed: { kind: "resume", priorMessages: [{ kind: "user", origin: "human", content: "work" }] },
       onUserMessage: (content, origin) => { echoed.push({ content, origin }) },
       flushCanonicalMessages: async () => { saved.push([...persisted]) },
@@ -162,7 +163,7 @@ async function runSingleCandidate(input: { stalls: (request: number) => boolean;
     systemPrompt: () => stableSystemPrompt("literal"), instruction: input.prior ? null : "work",
     ...(input.queued ? { inputSource: { drainPending: () => pending.shift() ?? null } } : {}),
     ...(input.turnContext === undefined ? {} : { initialRequestContext: input.turnContext }),
-    executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+    executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
     persistence: { history: { append: (message) => { persisted.push(message) } } },
     seed: input.prior ? { kind: "resume", priorMessages: input.prior } : { kind: "fresh" },
     flushCanonicalMessages: async () => { flushes += 1 },
@@ -279,7 +280,7 @@ describe("per-request persistent-process policy", () => {
         systemPrompt: () => stableSystemPrompt("test"),
         instruction: "start server",
         executionCwd: tmpdir(),
-        userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+        userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
         providerSessionKey: "provider-session", promptCacheKey: "provider-session",
         artifactScopeId: "artifact-scope",
         retrievalSessionId: "retrieval-session",
@@ -367,7 +368,7 @@ describe("per-request persistent-process policy", () => {
       systemPrompt: () => stableSystemPrompt("test"),
       instruction: "work",
       executionCwd: tmpdir(),
-      userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+      userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
       persistence: { history: { append: (message) => { canonical.push(message) } }, committedTree: async () => tree },
       seed: { kind: "resume", priorMessages: buildSessionContext(entries).messages },
       onEvent: (event) => { events.push(event) },
@@ -455,7 +456,7 @@ describe("per-request persistent-process policy", () => {
       systemPrompt: () => stableSystemPrompt("test"),
       instruction: "remember",
       executionCwd: tmpdir(),
-      userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+      userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
       onEvent: (event) => { events.push(event) },
@@ -538,7 +539,7 @@ describe("per-request provider admission", () => {
       systemPrompt: () => stableSystemPrompt("test"),
       instruction: "work",
       executionCwd: tmpdir(),
-      userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+      userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
       onEvent: () => {},
@@ -588,7 +589,7 @@ describe("per-request provider admission", () => {
     const run = runAgentLoop({
       client, tools: surface,
       systemPrompt: () => stableSystemPrompt("test"), instruction: "work",
-      executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
+      executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, ...projectFolders(tmpdir()),
       persistence: { history: { append: () => {} } }, seed: { kind: "fresh" },
       onEvent: () => {}, providerSessionKey: "provider-session", promptCacheKey: "provider-session", artifactScopeId: "artifact-scope", retrievalSessionId: "retrieval-session",
       onUserMessage: (content) => {

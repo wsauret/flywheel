@@ -60,4 +60,4 @@ Not: Plugin or capability as the noun for a module.
 
 ## ARCH-NAMING-013: One vocabulary names the directory values
 
-Production interfaces name the user data root, the project root, and the execution directory by their canonical names and store none of them under another alias. The name cwd appears only at a direct platform call or as the external selection input.
+Production interfaces name the user data root, the project root, the project's data directory, and the execution directory by their canonical names and store none of them under another alias. The name cwd appears only at a direct platform call or as the external selection input.

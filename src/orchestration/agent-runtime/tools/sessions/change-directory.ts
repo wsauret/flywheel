@@ -3,6 +3,7 @@ import { startsAgents, type CapabilityCheck } from "../../../../infra/definition
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { executionEnvironmentOf } from "../environment/local-environment.js";
+import { movedDataNotice, movedInputOf } from "../files/tool-paths.js";
 import type { AdvertisedTool, RuntimeTool, ToolResult } from "../types.js";
 
 const CHANGE_DIRECTORY_TOOL_NAME = "change_directory";
@@ -47,6 +48,10 @@ function refuse(kind: "shared-message" | "invalid-target", sessionId: string | u
 export const createChangeDirectoryTool = (has: CapabilityCheck): RuntimeTool => ({
   ...changeDirectoryToolDefinition(has),
   deferUntilAssistantCommitted: true,
+  prepareAdmission: async (input, context) => {
+    const path = typeof input.path === "string" ? await movedInputOf(context, input.path) : undefined;
+    return path === undefined ? {} : { repair: { input: { ...input, path }, notice: movedDataNotice(context, [path]) } };
+  },
   async execute(input, context): Promise<ToolResult> {
     const calls = context.messageCallCount?.() ?? 1;
     if (calls > 1) {

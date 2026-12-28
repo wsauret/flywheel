@@ -6,7 +6,8 @@ import { IncludedChatGPTSchema } from "../../src/orchestration/modules/developme
 import { ApiError } from "../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js";
 import { ensureEventLoopLagSampler } from "../../src/infra/diagnostics/event-loop-lag.js";
 import { createOwnedCredentialCommandRunner, createKeyResolver } from "../../src/infra/providers/auth/resolve-key.js";
-import { selectStartupDirectories, type StartupDirectories } from "../../src/infra/platform/files/directory-authorities.js";
+import { selectStartupDirectories } from "../../src/infra/projects/startup-selection.js";
+import type { StartupDirectories } from "../../src/infra/platform/files/directory-authorities.js";
 import { findConfigFile } from "../../src/infra/platform/files/paths.js";
 import {
   acquireSharedProviderAvailability,

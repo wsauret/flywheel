@@ -9,7 +9,7 @@ import { harnessShellRestriction, SHELL_RESTRICTED_HARNESS_ID } from "../../../.
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js";
 import { createForegroundBashHoldController } from "../../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
 import type { PersistentProcessRecord } from "../../../../../../src/infra/supervision/persistent/persistent-process-manager.js";
-import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { bashExecution, commandOutputOps, makeMockOps, mutationSpawnProbe, ownedSpawnProbe } from "./_bash-fixtures.js";
 import { capabilityAccessHolding, makeContext } from "../_fixtures.js";
 import { bashMutationHarness } from "./private-copy/_bash-mutations-harness.js";
@@ -66,7 +66,7 @@ describe("bash tool: acceptance harness shell restriction", () => {
     const spawn = mutationSpawnProbe((cwd) => fs.writeFileSync(path.join(cwd, "a.txt"), "mine\n"));
     using guard = spyOn(mutationGuard, "hostMutationGuard").mockResolvedValue({ kind: "seatbelt", pidNamespace: false });
     const result = await createBashDefinition({ shell: caseShell(), foregroundBashHold: createForegroundBashHoldController(() => {}), operations: commandOutputOps("mock output\n", { ensureDir: (dir) => { fs.mkdirSync(dir, { recursive: true }); } }), shellRestriction: () => restriction })
-      .execute({ command: "reshape", mutates: true }, makeContext({ projectRoot: root, executionCwd: root, scratchDir: path.join(root, ".flywheel", "scratch"), spawnOwned: spawn.spawnOwned }));
+      .execute({ command: "reshape", mutates: true }, makeContext({ ...projectFolders(root), executionCwd: root, scratchDir: path.join(root, ".flywheel", "scratch"), spawnOwned: spawn.spawnOwned }));
 
     expect(guard).toHaveBeenCalled();
     expect(result.content).not.toContain("could not take a private copy");
@@ -85,7 +85,7 @@ describe("bash tool: acceptance harness shell restriction", () => {
     const spawn = mutationSpawnProbe(() => {});
     using guard = spyOn(mutationGuard, "hostMutationGuard").mockResolvedValue({ kind: "none", pidNamespace: false });
     const result = await createBashDefinition({ shell: caseShell(), foregroundBashHold: createForegroundBashHoldController(() => {}), operations: commandOutputOps("mock output\n", { ensureDir: (dir) => { fs.mkdirSync(dir, { recursive: true }); } }), shellRestriction: () => restriction })
-      .execute({ command: "reshape", mutates: true }, makeContext({ projectRoot: root, executionCwd: root, scratchDir: path.join(root, ".flywheel", "scratch"), spawnOwned: spawn.spawnOwned }));
+      .execute({ command: "reshape", mutates: true }, makeContext({ ...projectFolders(root), executionCwd: root, scratchDir: path.join(root, ".flywheel", "scratch"), spawnOwned: spawn.spawnOwned }));
 
     expect(guard).toHaveBeenCalled();
     expect(result.content).toContain("could not take a private copy");

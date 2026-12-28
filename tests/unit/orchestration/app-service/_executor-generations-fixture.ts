@@ -178,7 +178,7 @@ export function fixture(options: FakeExecutorOptions & { readonly reportFault?: 
       error: (message, fields) => { errors.push(`${message} ${JSON.stringify(fields)}`) },
     },
     now: clock.now, setTimer: clock.setTimer,
-    buildProof: { executorReady: () => { proofs.push("ready") }, failedToOpen: () => { proofs.push("failed to open") } },
+    buildProof: { proven: async () => true, executorReady: () => { proofs.push("ready") }, failedToOpen: () => { proofs.push("failed to open") } },
   })
   return { generations, clock, executors, published, writes, errors, records, proofs, changes: () => changes, latest: () => executors.at(-1)! }
 }

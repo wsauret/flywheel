@@ -1,6 +1,7 @@
 import { AuthProfileStore, openExistingAuthProfileDirectory } from "../../../infra/providers/auth/store/auth-profile-store.js"
 import type { KeyResolver } from "../../../infra/providers/auth/resolve-key.js"
 import { authDir } from "../../../infra/platform/files/paths.js"
+import type { ProjectFolders } from "../../../infra/platform/files/directory-authorities.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { AsyncEventWriter, AsyncEventStateReadSurface, StoredFact } from "../../../infra/substrate/store/event-store-types.js"
@@ -67,9 +68,8 @@ import { isExternalLoginDefinition } from "../../../infra/providers/auth/provide
 import type { UsageAuthorityHost } from "../../../infra/providers/llm/usage/usage-authority-host.js"
 const log = Log.create({ service: "auth-runtime" })
 
-export interface AuthRuntimeOptions {
+export interface AuthRuntimeOptions extends ProjectFolders {
   readonly userDataRoot: string
-  readonly projectRoot: string
   readonly manager: SessionManager
   readonly capabilities: Pick<ModulePolicy, "onChange">
   readonly moduleSelection: FirstPartyModuleSnapshot
@@ -150,7 +150,7 @@ export interface AuthRuntime {
 export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<AuthRuntime> {
   // The runtime's launch authority, which the usage checks, the eligibility preparation, and profile removal start CLIs in.
   const launcher = options.workflowPreparation.launcher
-  const { profiles: profileManager, profile: initialProfile, snapshot } = await resolveHeadlessAuth({ userDataRoot: options.userDataRoot, projectRoot: options.projectRoot, config: () => options.runtimeConfig.snapshot().config }, options.headlessAuth, accessProviderRegistry(options.moduleSelection()).selection.definitions)
+  const { profiles: profileManager, profile: initialProfile, snapshot } = await resolveHeadlessAuth({ userDataRoot: options.userDataRoot, projectRoot: options.projectRoot, settingsDir: options.settingsDir, config: () => options.runtimeConfig.snapshot().config }, options.headlessAuth, accessProviderRegistry(options.moduleSelection()).selection.definitions)
   options.own("auth-headless-snapshot", snapshot, (captured) => { captured?.release() })
   let currentProfile = initialProfile
   const workflowRuns = workflowRunReader(options.eventReader)

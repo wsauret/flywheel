@@ -9,6 +9,7 @@ import { createChatGPTClient } from "../../../../../../../src/orchestration/agen
 import { dumpFailedChatGptRequest } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-chatgpt.js";
 import { createProviderAvailability } from "../../../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability.js";
 import { CHATGPT_RATE_LIMIT_HEADER_PREFIX } from "../../../../../../../src/infra/providers/auth/openai/openai-auth-types.js";
+import { projectStateDir } from "../../../../../../../src/infra/platform/files/project-state-directory.js";
 
 const DUMP_RELATIVE_DIR = join(".flywheel", "log", "chatgpt-adapter-failures");
 const CONNECTION = { authDir: join(tmpdir(), "flywheel-chatgpt-dump-auth"), oauthPersistence: "memory-only" as const };
@@ -28,7 +29,7 @@ const failingTransport = async (): Promise<Response> =>
   new Response(JSON.stringify({ error: { message: "bad request", code: "invalid_request" } }), { status: 400 });
 
 async function request(projectRoot: string, input = "hello"): Promise<void> {
-  const client = createChatGPTClient({ auth: chatGptAuth(), projectRoot, transportFetch: failingTransport, ...CONNECTION });
+  const client = createChatGPTClient({ auth: chatGptAuth(), stateDir: projectStateDir(projectRoot), transportFetch: failingTransport, ...CONNECTION });
   await client.responses.create({ model: "gpt-5.4", input }).catch(() => {});
 }
 
@@ -52,7 +53,7 @@ describe("ChatGPT failed-request dump", () => {
     const verify = spyOn(windowsAcl, "windowsDirectoryIsOwnerOnly").mockReturnValue(true);
     let sentBody: unknown;
     const client = createChatGPTClient({
-      auth: chatGptAuth(), projectRoot, ...CONNECTION,
+      auth: chatGptAuth(), stateDir: projectStateDir(projectRoot), ...CONNECTION,
       transportFetch: async (_url, init) => {
         sentBody = JSON.parse(String(init?.body));
         return failingTransport();
@@ -98,7 +99,7 @@ describe("ChatGPT failed-request dump", () => {
     const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
     try {
       Object.defineProperty(process, "platform", { value: "win32" });
-      dumpFailedChatGptRequest(projectRoot, 400, { input: "private-marker" }, { error: "rejected" });
+      dumpFailedChatGptRequest(projectStateDir(projectRoot), 400, { input: "private-marker" }, { error: "rejected" });
     } finally {
       Object.defineProperty(process, "platform", platform);
       apply.mockRestore();

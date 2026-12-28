@@ -7,6 +7,8 @@ import { Effect } from "effect";
 
 import { launderToolError } from "../../../../infra/substrate/output/output-formatter.js";
 import { resultDisplayText } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js";
+import { FLYWHEEL_DIR_NAME } from "../../../../infra/platform/files/project-state-directory.js";
+import { movedDataPath, type MovedDataPath } from "../../../workspace-state/former-data-folder.js";
 import { listFiles } from "./ripgrep.js";
 import type { RuntimeToolInput, ToolAdmissionContext, ToolPathReader, ToolResult } from "../types.js";
 
@@ -206,12 +208,12 @@ export function within(path: string, root: string): boolean {
 
 /**
  * Whether an existing path may be offered to the model or substituted for its
- * input. The walker follows symlinks, so a path below the execution directory
- * can lead outside it.
+ * input. The walker follows symlinks, so a path below `scopeRoot`, the
+ * execution directory by default, can lead outside it.
  */
-async function admissible(scope: ToolAdmissionContext, path: string): Promise<boolean> {
-  const [real, cwd] = await Promise.all([realPathOf(path), realPathOf(scope.executionCwd)]);
-  return within(real, cwd) && !(scope.protectedTraversalRoots ?? []).some((root) => within(real, root));
+async function admissible(scope: ToolAdmissionContext, path: string, scopeRoot = scope.executionCwd): Promise<boolean> {
+  const [real, top] = await Promise.all([realPathOf(path), realPathOf(scopeRoot)]);
+  return within(real, top) && !(scope.protectedTraversalRoots ?? []).some((root) => within(real, root));
 }
 
 /** Find exact basename matches below `directory`, without treating metacharacters as selectors. */
@@ -353,6 +355,9 @@ export async function missingPathHint(context: ToolAdmissionContext, resolvedPat
 /** An input repair: the replacement input and the notice that leads the tool result. */
 export interface PathInputRepair {
   readonly repair?: { readonly input: RuntimeToolInput; readonly notice: string };
+  /** The new path of an input that named the project's former data folder. A
+   *  call with several of them tells the agent once (`movedDataNotice`). */
+  readonly movedTo?: string;
   /** No unique target was established, so a search must not widen instead. */
   readonly ambiguous?: boolean;
   readonly reservedPaths?: readonly string[];
@@ -368,26 +373,41 @@ async function projectPathCandidate(context: ToolAdmissionContext, requested: st
   return within(candidate, root) && await hasKind(candidate, kind) && await admissible({ ...context, executionCwd: root }, candidate) ? candidate : undefined;
 }
 
+/** One path of a path list. */
+export interface ListedPath {
+  /** As the list spells it, with its selector. */
+  readonly written: string;
+  /** The file or directory that it names. */
+  readonly path: string;
+  /** It named the project's former data folder, and `path` is its place now. */
+  readonly moved: boolean;
+}
+
 /**
  * Read an existing path list without choosing between valid separator
  * interpretations. An exact existing path, including a valid selector, wins.
+ * A path in the project's former data folder counts as its place now.
  * Lookup work is bounded; uncertainty refuses rather than selecting a prefix.
  */
-export async function existingPathList(raw: string, context: ToolAdmissionContext, kind: PathKind, split: PathSplit = wholePath): Promise<readonly string[] | undefined> {
+export async function existingPathList(raw: string, context: ToolAdmissionContext, kind: PathKind, split: PathSplit = wholePath): Promise<readonly ListedPath[] | undefined> {
+  const named = async (written: string, path: string): Promise<ListedPath> => {
+    const moved = await movedInputOf(context, path);
+    return { written, path: moved ?? await toolPathOf(context, path), moved: moved !== undefined };
+  };
   const exact = split(raw);
-  if (exact.valid !== false && await hasKind(await toolPathOf(context, exact.path), kind)) return undefined;
+  if (exact.valid !== false && await hasKind((await named(raw, exact.path)).path, kind)) return undefined;
   if (raw.startsWith("~")) return undefined;
   const boundaries = [...raw.matchAll(/[,\s]/g)].map((match) => match.index);
   const tooMany = () => new Error(`Path '${raw}' has too many possible separators. Send each path in a separate call.`);
   if (boundaries.length > LOOKUP_ENTRY_LIMIT) throw tooMany();
   let probes = 0;
-  const memo = new Map<number, readonly (readonly string[])[]>();
-  const visit = async (start: number): Promise<readonly (readonly string[])[]> => {
+  const memo = new Map<number, readonly (readonly ListedPath[])[]>();
+  const visit = async (start: number): Promise<readonly (readonly ListedPath[])[]> => {
     if (start === raw.length) return [[]];
     const cached = memo.get(start);
     if (cached) return cached;
-    const alternatives = new Map<string, readonly string[]>();
-    const add = (paths: readonly string[]) => { alternatives.set(JSON.stringify(paths), paths); };
+    const alternatives = new Map<string, readonly ListedPath[]>();
+    const add = (paths: readonly ListedPath[]) => { alternatives.set(JSON.stringify(paths.map(({ written }) => written)), paths); };
     for (const end of [...boundaries.filter((boundary) => boundary >= start), raw.length]) {
       const part = raw.slice(start, end).trim();
       if (part.length === 0) {
@@ -395,10 +415,10 @@ export async function existingPathList(raw: string, context: ToolAdmissionContex
       } else {
         if (++probes > LOOKUP_ENTRY_LIMIT) throw tooMany();
         const parsed = split(part);
-        const path = await toolPathOf(context, parsed.path);
-        if (parsed.valid === false || !await hasKind(path, kind) || !await admissible(context, path)) continue;
-        if (end === raw.length) add([part]);
-        else for (const paths of await visit(end + 1)) add([part, ...paths]);
+        const member = await named(part, parsed.path);
+        if (parsed.valid === false || !await hasKind(member.path, kind) || !await admissible(context, member.path, member.moved ? context.stateDir : undefined)) continue;
+        if (end === raw.length) add([member]);
+        else for (const paths of await visit(end + 1)) add([member, ...paths]);
       }
       if (alternatives.size > 1) break;
     }
@@ -407,7 +427,7 @@ export async function existingPathList(raw: string, context: ToolAdmissionContex
     return result;
   };
   const alternatives = (await visit(0)).filter((parts) => parts.length > 1);
-  if (alternatives.length > 1) throw new Error(`Path '${raw}' can name different path lists: ${alternatives.map((parts) => parts.map((path) => `'${path}'`).join(", ")).join(" or ")}. Send each path in a separate call.`);
+  if (alternatives.length > 1) throw new Error(`Path '${raw}' can name different path lists: ${alternatives.map((parts) => parts.map(({ written }) => `'${written}'`).join(", ")).join(" or ")}. Send each path in a separate call.`);
   const parts = alternatives[0];
   if (parts !== undefined && exact.valid !== false) {
     // Only literal whole paths compete with existing batch members. Basename
@@ -416,7 +436,7 @@ export async function existingPathList(raw: string, context: ToolAdmissionContex
       Effect.runPromise(sessionPathFor(waitingProbe, context, exact.path, kind, waitingReading(context))),
       projectPathCandidate(context, exact.path, kind, true),
     ])).filter((path): path is string => path !== undefined))];
-    if (whole.length > 0) throw new Error(`Path '${raw}' can name the existing path ${whole.map((path) => `'${path}${exact.suffix}'`).join(" or ")} or the path list ${parts.map((path) => `'${path}'`).join(", ")}. Send one explicit path or each list member in a separate call.`);
+    if (whole.length > 0) throw new Error(`Path '${raw}' can name the existing path ${whole.map((path) => `'${path}${exact.suffix}'`).join(" or ")} or the path list ${parts.map(({ written }) => `'${written}'`).join(", ")}. Send one explicit path or each list member in a separate call.`);
   }
   return parts;
 }
@@ -446,11 +466,12 @@ export async function prepareReadOnlyPathInput(
     const raw = input.path;
     const parts = await existingPathList(raw, context, kind, split);
     multiple = parts !== undefined;
-    paths = parts ? [...parts] : [raw];
+    paths = parts ? parts.map(({ written }) => written) : [raw];
   }
   const notices: string[] = [];
   if (multiple && typeof input.path === "string") notices.push(`[Path '${input.path}' names several paths; ${action} each in order.]`);
   let ambiguous = false;
+  const moved: string[] = [];
   const prepared: string[] = [];
   for (const path of paths) {
     signal?.throwIfAborted();
@@ -459,8 +480,10 @@ export async function prepareReadOnlyPathInput(
     ambiguous ||= healed.ambiguous === true;
     const finalPath = healed.repair?.input.path;
     prepared.push(typeof finalPath === "string" ? finalPath : path);
-    if (healed.repair) notices.push(healed.repair.notice);
+    if (healed.movedTo !== undefined) moved.push(healed.movedTo);
+    else if (healed.repair) notices.push(healed.repair.notice);
   }
+  if (moved.length > 0) notices.push(movedDataNotice(context, moved));
   return {
     ...(ambiguous ? { ambiguous: true } : {}),
     reservedPaths: await Promise.all(prepared.map((path) => toolPathOf(context, split(path).path))),
@@ -542,6 +565,7 @@ type SessionPathTarget = PathKind | "new-file";
 /** How the caller reads a path that is relative to the execution directory. */
 type PathReading = (rawPath: string) => Effect.Effect<string>;
 const waitingReading = (context: ToolAdmissionContext): PathReading => (rawPath) => Effect.promise(() => toolPathOf(context, rawPath));
+const literalReading = (context: ToolAdmissionContext): PathReading => (rawPath) => Effect.succeed(resolve(context.executionCwd, rawPath));
 
 /**
  * The session-directory path that a relative tool path names in Flywheel's
@@ -568,28 +592,75 @@ const sessionPathFor = Effect.fnUntraced(function* (probe: PathProbe, { executio
   return fits(yield* probe.kind(sessionPath), target) ? sessionPath : undefined;
 });
 
-const sessionPathRepair = Effect.fnUntraced(function* (probe: PathProbe, input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext, target: SessionPathTarget, split: PathSplit, reading: PathReading) {
+/** What tells the agent, once for each call, that the project's data has
+ *  another place now, and the new `paths` that the call uses. */
+export function movedDataNotice({ stateDir }: Pick<ToolAdmissionContext, "stateDir">, paths: readonly string[] = []): string {
+  const used = paths.map((path) => `'${path}'`).join(", ");
+  const consequence = used === "" ? ", and this command names the old one" : `; using ${used}`;
+  return `[The project's ${FLYWHEEL_DIR_NAME} folder is now '${stateDir}'${consequence}.]`;
+}
+
+type MovedPathContext = Pick<ToolAdmissionContext, "projectRoot" | "stateDir" | "userDataRoot">;
+
+const movedPlace = ({ projectRoot, stateDir, userDataRoot }: MovedPathContext, path: string): MovedDataPath | undefined =>
+  projectRoot === undefined || stateDir === undefined ? undefined : movedDataPath({ projectRoot, stateDir, userDataRoot }, path);
+
+/** Where the data now is that the absolute `path` names in a former data folder of the project. Undefined for a path
+ *  that exists or that names something else. Only a path in such a folder costs a file call. */
+const movedPath = Effect.fnUntraced(function* (probe: PathProbe, context: MovedPathContext, path: string) {
+  const moved = movedPlace(context, path);
+  return moved === undefined || (yield* probe.exists(moved.unless)) ? undefined : moved.path;
+});
+
+/** `movedPath` with no file call on the calling thread. */
+export const movedPathOf = (context: MovedPathContext, path: string): Promise<string | undefined> => Effect.runPromise(movedPath(waitingProbe, context, path));
+
+/** `movedPath` for a path as the input spells it. A second reading of a spelling only ever names a path that exists,
+ *  so a path that names no former data folder as it is written is not read at all. */
+const movedInput = Effect.fnUntraced(function* (probe: PathProbe, context: ToolAdmissionContext, rawPath: string, reading: PathReading) {
+  if (!rawPath.startsWith("~") && movedPlace(context, placed(context.executionCwd, rawPath)) === undefined) return undefined;
+  return yield* movedPath(probe, context, yield* reading(rawPath));
+});
+
+/** `movedInput` with no file call on the calling thread. */
+export const movedInputOf = (context: ToolAdmissionContext, rawPath: string): Promise<string | undefined> =>
+  Effect.runPromise(movedInput(waitingProbe, context, rawPath, waitingReading(context)));
+
+const placedPathRepair = Effect.fnUntraced(function* (probe: PathProbe, input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext, split: PathSplit, reading: PathReading) {
   const none: PathInputRepair = {};
   if (typeof input.path !== "string") return none;
   const { path: requested, suffix } = split(input.path);
   const swapped = (path: string, notice: string): PathInputRepair => ({ repair: { input: { ...input, path: `${path}${suffix}` }, notice } });
   const expanded = yield* homePath(probe, context.executionCwd, requested);
-  if (expanded !== undefined) return swapped(expanded, `[Path '${requested}' was expanded to '${expanded}' in the user's home directory.]`);
-  const sessionPath = yield* sessionPathFor(probe, context, requested, target, reading);
-  return sessionPath === undefined ? none
-    : swapped(sessionPath, `[Path '${requested}' does not exist in the execution directory; using '${sessionPath}' in the session directory instead.]`);
+  const movedTo = yield* expanded === undefined ? movedInput(probe, context, requested, reading) : movedPath(probe, context, expanded);
+  if (movedTo !== undefined) return { ...swapped(movedTo, movedDataNotice(context, [movedTo])), movedTo };
+  return expanded === undefined ? none : swapped(expanded, `[Path '${requested}' was expanded to '${expanded}' in the user's home directory.]`);
 });
 
-/** `prepareSessionPathInput` for a caller that cannot wait. It asks the file system on the calling thread. */
-export function sessionPathInput(input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext, target: SessionPathTarget): PathInputRepair {
-  return Effect.runSync(sessionPathRepair(blockingProbe, input, context, target, wholePath, (rawPath) => pathReading(blockingProbe, context.executionCwd, rawPath)));
+const sessionPathRepair = Effect.fnUntraced(function* (probe: PathProbe, input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext, target: SessionPathTarget, split: PathSplit, reading: PathReading) {
+  const placedInput = yield* placedPathRepair(probe, input, context, split, reading);
+  if (placedInput.repair || typeof input.path !== "string") return placedInput;
+  const { path: requested, suffix } = split(input.path);
+  const sessionPath = yield* sessionPathFor(probe, context, requested, target, reading);
+  return sessionPath === undefined ? placedInput : { repair: {
+    input: { ...input, path: `${sessionPath}${suffix}` },
+    notice: `[Path '${requested}' does not exist in the execution directory; using '${sessionPath}' in the session directory instead.]`,
+  } } satisfies PathInputRepair;
+});
+
+/** The absolute path of a `path` input that names the home directory or the project's former data folder. It asks the
+ *  file system on the calling thread, and only for such a path. */
+export function placedPathInput(input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext): PathInputRepair {
+  return Effect.runSync(placedPathRepair(blockingProbe, input, context, wholePath, (rawPath) => pathReading(blockingProbe, context.executionCwd, rawPath)));
 }
 
 /**
  * Admission preparation for a path tool: swaps a session-relative `path`
  * input (see `sessionPathFor`) for its absolute session-directory path,
- * keeping any selector suffix `split` separates. Every later resolution of
- * the call, including its reserved paths, then sees that one file.
+ * keeping any selector suffix `split` separates. A path in the home
+ * directory, and one in the project's former data folder (`movedPath`), gets
+ * its absolute path here too. Every later resolution of the call, including
+ * its reserved paths, then sees that one file.
  * `literal` is for a tool that takes its paths as they are written.
  */
 export function prepareSessionPathInput(
@@ -598,7 +669,7 @@ export function prepareSessionPathInput(
   target: SessionPathTarget,
   { split = wholePath, literal = false }: { readonly split?: PathSplit; readonly literal?: boolean } = {},
 ): Promise<PathInputRepair> {
-  return Effect.runPromise(sessionPathRepair(waitingProbe, input, context, target, split, literal ? (rawPath) => Effect.succeed(resolve(context.executionCwd, rawPath)) : waitingReading(context)));
+  return Effect.runPromise(sessionPathRepair(waitingProbe, input, context, target, split, (literal ? literalReading : waitingReading)(context)));
 }
 
 /** Admission preparation for a tool that changes the one file that its `path` names: the session repair, and the

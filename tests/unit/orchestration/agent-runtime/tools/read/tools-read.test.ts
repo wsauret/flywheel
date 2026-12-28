@@ -15,6 +15,7 @@ import { testKernelToolDeps, admitEveryTool } from "../../../../../helpers/reque
 import { FileReadLedger } from "../../../../../../src/orchestration/agent-runtime/tools/files/file-read-ledger.js";
 import { canonicalMutationPath } from "../../../../../../src/infra/process/locks/file-mutation-queue.js";
 import { makeContext } from "../_fixtures.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 describe("read tool", () => {
   let tmpDir: string;
@@ -29,7 +30,7 @@ describe("read tool", () => {
 
   const dispatch = (input: RuntimeToolInput) => executePreparedTool(
     prepareToolCall({ id: "read", name: "read", input }, new Map([["read", readDefinition]]), admitEveryTool),
-    makeContext({ executionCwd: tmpDir, projectRoot: tmpDir }),
+    makeContext({ executionCwd: tmpDir, ...projectFolders(tmpDir) }),
   );
 
   it("reads several files in order with one header per path, while keeping an existing spaced path intact", async () => {
@@ -63,7 +64,7 @@ describe("read tool", () => {
     for (const name of ["a.txt", "b.txt"]) fs.writeFileSync(path.join(cwd, name), "local");
     const refused = await executePreparedTool(
       prepareToolCall({ id: "read", name: "read", input: { path: "a.txt b.txt" } }, new Map([["read", readDefinition]]), admitEveryTool),
-      makeContext({ executionCwd: cwd, projectRoot: tmpDir }),
+      makeContext({ executionCwd: cwd, ...projectFolders(tmpDir) }),
     );
     expect(refused.outcome).toBe("error");
     expect(refused.content).toContain(path.join(tmpDir, "a.txt b.txt"));
@@ -422,7 +423,7 @@ describe("read tool", () => {
       fs.writeFileSync(filePath, Array.from({ length: 400 }, (_, i) => `wire line ${i + 1}`).join("\n"));
       const read = (toolResultWireBytes?: number) => executePreparedTool(
         prepareToolCall({ id: "read", name: "read", input: { path: filePath } }, new Map([["read", readDefinition]]), admitEveryTool),
-        makeContext({ executionCwd: tmpDir, projectRoot: tmpDir, ...(toolResultWireBytes === undefined ? {} : { toolResultWireBytes }) }),
+        makeContext({ executionCwd: tmpDir, ...projectFolders(tmpDir), ...(toolResultWireBytes === undefined ? {} : { toolResultWireBytes }) }),
       ).then((result) => String(result.content));
       const paged = await read(2_000);
       expect(Buffer.byteLength(paged)).toBeLessThanOrEqual(2_000);

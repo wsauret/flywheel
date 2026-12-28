@@ -24,6 +24,8 @@ import {
   readDescendantUsage,
   readStoredSessionSummary,
   readSummaryErrors,
+  readSummaryWatermark,
+  sessionSummaryRebuilds,
   type SessionSummaryScope,
   type StoredSessionSummary,
 } from "./session-summary-index-sql.js"
@@ -95,6 +97,35 @@ export function readSessionSummary(db: Database, sessionId: string): SessionSumm
     ...(speed === null ? {} : { averageGenerationTokensPerSecond: speed }),
     errors,
   }
+}
+
+/** The diff stats of every session that changed a file, through `position`.
+ *  `null` marks a session whose counts damage withholds. */
+export interface CommittedDiffStats {
+  readonly position: number
+  readonly stats: ReadonlyMap<string, DiffStatSummary | null>
+}
+
+/** Reads the diff stats that the tables hold, in one query and without a
+ *  replay, or nothing while they wait for a rebuild. The reader folds the
+ *  later facts itself, and every fact when the tables cannot say. Releases
+ *  since v0.1.7 fill the columns that it reads; it throws for tables without
+ *  them. */
+export function readCommittedDiffStats(db: Database): CommittedDiffStats | undefined {
+  return db.transaction(() => {
+    const position = readSummaryWatermark(db)
+    if (position === undefined || sessionSummaryRebuilds(db)) return undefined
+    const rows = db.query<{ session_id: string; added: number; modified: number; removed: number }, []>(
+      "select session_id, diff_added added, diff_modified modified, diff_removed removed from session_summary_local where diff_added is not null").all()
+    const withheld = db.query<{ session_id: string }, []>("select session_id from session_summary_error where scope = 'diffStats'").all()
+    return {
+      position,
+      stats: new Map<string, DiffStatSummary | null>([
+        ...rows.map(({ session_id, added, modified, removed }) => [session_id, { added, modified, removed }] as const),
+        ...withheld.map(({ session_id }) => [session_id, null] as const),
+      ]),
+    }
+  }).deferred()
 }
 
 /** Folds one stored fact, and names the session that it placed in the launch

@@ -20,6 +20,7 @@ import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-ru
 import { RequestToolMap } from "../../../../../helpers/request-tool-surface"
 import { makeCaptureClient } from "../../../agent-runtime/context/_loop-fixtures"
 import { readHeldAddressedMessages } from "../../../../../../src/orchestration/session/conversation/addressed-workflow-messages"
+import { projectFolders } from "../../../../../helpers/directories.js"
 
 afterEach(cleanupReplyWaitTest)
 
@@ -40,7 +41,7 @@ describe("the end rules", () => {
     ])
     const run = runAgentLoop({
       client, tools: new RequestToolMap([["message_session", createMessageSessionTool(here.messaging, w.tasks)]]),
-      systemPrompt: stableSystemPrompt("test"), instruction: "ask the child", executionCwd: here.root, userDataRoot: `${here.root}/.test-account`, projectRoot: here.root,
+      systemPrompt: stableSystemPrompt("test"), instruction: "ask the child", executionCwd: here.root, userDataRoot: `${here.root}/.test-account`, ...projectFolders(here.root),
       providerSessionKey: waiter, promptCacheKey: waiter, artifactScopeId: waiter, retrievalSessionId: waiter, sessionId: waiter, conversationId: `${waiter}-conversation`,
       seed: { kind: "fresh" }, persistence: { history: { append: () => {} } },
       inputSource: mailbox, background: createBackgroundExecutionOwner(w.tasks), completeOnIdle: {},

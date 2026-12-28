@@ -1,6 +1,7 @@
 import type { AsyncEventStateReadSurface, AsyncEventWriter, EventStoreAppend, GuardedAppendResult, GuardedEventStoreAppend } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { ensureSessionDir } from "../../../infra/platform/files/paths.js"
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import { pruneSupersededWorkflowViewFacts } from "../../../workflows/view/view-store.js"
 import { removeOwnerPid, writeOwnerPid } from "../pid-lock.js"
 import { buildSessionMetadataAppend, type LifecycleTransitionResult } from "../metadata/catalog/session-metadata-store.js"
@@ -15,7 +16,7 @@ interface SessionLifecycleMetadata {
 }
 
 interface SessionLifecyclePublicationDeps {
-  readonly projectRoot: string
+  readonly stateDir: ProjectStateDir
   readonly reader: AsyncEventStateReadSurface
   readonly writer: AsyncEventWriter
   readonly metadata: SessionLifecycleMetadata
@@ -31,12 +32,12 @@ export interface SessionLifecyclePublication {
 /** Owns lifecycle publication, including atomic activation facts, the process-local owner marker, close maintenance, and catalog change signals. */
 export function createSessionLifecyclePublication(deps: SessionLifecyclePublicationDeps): SessionLifecyclePublication {
   function installOwner(id: string): void {
-    ensureSessionDir(id, deps.projectRoot)
-    writeOwnerPid(id, deps.projectRoot)
+    ensureSessionDir(id, deps.stateDir)
+    writeOwnerPid(id, deps.stateDir)
   }
 
   async function maintainClosedSession(id: string): Promise<void> {
-    removeOwnerPid(id, deps.projectRoot)
+    removeOwnerPid(id, deps.stateDir)
     // Pruning is best-effort: a failure must not reverse a committed lifecycle
     // transition. Superseded rows remain safe and the next close retries.
     try {

@@ -16,7 +16,7 @@ import { installedCliNouns, installedModules, type FirstPartyModule } from "../.
 import { DEVELOPMENT_MODULES } from "../../../src/orchestration/development-modules.js"
 import type { CliNounContribution, CliVerb, CommandProcessResources } from "../../../src/orchestration/module-contract/cli-contribution.js"
 import { refusingLauncher } from "../../helpers/launcher-fake.js"
-import { canonicalTestDirectory, temporaryDirectories } from "../../helpers/directories.js"
+import { canonicalTestDirectory, temporaryDirectories, projectFolders } from "../../helpers/directories.js"
 
 const noLaunch = (): Promise<never> => Promise.reject(new Error("no help answer starts a process"))
 const launcher: LauncherContext = { scope: refusingLauncher, guardian: { openGeneration: noLaunch, pid: noLaunch }, startGuardian: noLaunch }
@@ -82,7 +82,7 @@ function isolatedDirectories(disabled: readonly string[] = []): StartupDirectori
   mkdirSync(userDataRoot, { recursive: true })
   writeFileSync(join(userDataRoot, "flywheel.toml"), `disabled_modules = [${disabled.map((id) => `"${id}"`).join(", ")}]\n`)
   const projectRoot = canonicalTestDirectory(temporary("flywheel-help-project-"))
-  return { projectRoot, executionCwd: projectRoot, accountHome, userDataRoot }
+  return { ...projectFolders(projectRoot), executionCwd: projectRoot, accountHome, userDataRoot }
 }
 
 interface Answer {

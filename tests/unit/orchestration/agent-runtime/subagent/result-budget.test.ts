@@ -8,6 +8,7 @@ import {
   type ResultBudget,
 } from "../../../../../src/orchestration/modules/subagents/execution/result/result-budget.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
 
 const temporaryDirectory = temporaryDirectories();
 // The static per-result ceiling, in characters.
@@ -40,7 +41,7 @@ describe("boundHandoff", () => {
   const usage = 400_000;
 
   function budget(dir: string, cap: number, overrides: Partial<ResultBudget> = {}): ResultBudget {
-    return { cap, executionCwd: dir, projectRoot: dir, artifactScopeId: "session-1", agentType: "explorer", ...overrides };
+    return { cap, executionCwd: dir, stateDir: projectStateDir(dir), artifactScopeId: "session-1", agentType: "explorer", ...overrides };
   }
 
   it("names oversized fields and the displaced child field in the truncation marker and keeps the card summary", async () => {
@@ -57,7 +58,7 @@ describe("boundHandoff", () => {
     };
     const cap = resultCharBudget(usage, 1);
 
-    const text = await boundHandoff(handoff, budget(executionCwd, cap, { projectRoot }));
+    const text = await boundHandoff(handoff, budget(executionCwd, cap, { stateDir: projectStateDir(projectRoot) }));
 
     expect(text.length).toBeLessThanOrEqual(cap);
     const bounded = JSON.parse(text);

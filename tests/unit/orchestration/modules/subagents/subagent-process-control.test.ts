@@ -32,6 +32,7 @@ import { buildSubagentCompleted } from "../../../../../src/orchestration/modules
 import { stopSubagentSession } from "../../../../../src/orchestration/modules/subagents/execution/control/direct-child-control.js"
 import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 const createHarness = subagentChildHarnesses()
 
@@ -65,7 +66,7 @@ function heldRunner() {
  *  workflow child whose launch host records the controls it receives. */
 async function parentWithChildren(harness: SubagentChildHarness, createAgent: ReturnType<typeof heldRunner>["createAgent"]) {
   const root = await createRoot(harness.manager)
-  const dispatchContext = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
+  const dispatchContext = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
   const launch = await harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas() })
     .execute({ persona: "general", prompt: "Inspect the saved assignment.", rationale: TEST_RATIONALE }, dispatchContext)
   const subagent: string = JSON.parse(launch.content).session_id
@@ -100,7 +101,7 @@ async function parentWithChildren(harness: SubagentChildHarness, createAgent: Re
   }
   const continuation = continuationService(harness, createAgent)
   const children = createChildSessionControl({
-    manager: harness.manager, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer, projectRoot: harness.projectRoot,
+    manager: harness.manager, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer, ...projectFolders(harness.projectRoot),
     modules: composeModuleServices([["subagents", continuation.service]]),
     deliverNotification: async () => false,
     hosts: () => composeModuleHosts([bindModuleHost(workflowLaunchHost, host)]),
@@ -142,7 +143,7 @@ describe("a parent's process control of its own children", () => {
       const notifications: string[] = []
       const children = createChildSessionControl({
         manager: harness.manager, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer,
-        projectRoot: harness.projectRoot, modules: composeModuleServices([]), hosts: () => composeModuleHosts([]),
+        ...projectFolders(harness.projectRoot), modules: composeModuleServices([]), hosts: () => composeModuleHosts([]),
         interrupt: async () => false,
         deliverNotification: async (_parent, notification) => { notifications.push(notification.text); return false },
       })
@@ -504,7 +505,7 @@ describe("a parent's process control of its own children", () => {
       if (middle?.kind !== "subagent") throw new Error("Expected the child")
       const launch = await harness.tool(parent.subagent, { agentRegistry: repoDefinitions().personas() }).execute(
         { persona: "general", prompt: "Inspect a part of the assignment.", rationale: TEST_RATIONALE },
-        makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: middle.conversationId, availableTools: new Set(["read"]) }),
+        makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: middle.conversationId, availableTools: new Set(["read"]) }),
       )
       const grandchild: string = JSON.parse(launch.content).session_id
       expect(runs(harness.store, grandchild).at(-1)).toMatchObject({ status: "created" })

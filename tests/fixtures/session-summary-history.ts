@@ -6,6 +6,7 @@ import type { StoredFact } from "../../src/infra/substrate/store/event-store-typ
 import { configureSqliteEventStore } from "../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { resolveEventStoreDbFile } from "../../src/infra/platform/files/paths.js"
 import { CREATED_STATE_EPOCH } from "../../src/orchestration/workspace-state/workspace-state-generation.js"
+import { projectStateDir } from "../../src/infra/platform/files/project-state-directory.js"
 
 export const SESSION_SUMMARY_FIXTURE_FACT_TYPES = [
   "budget.process.started",
@@ -48,7 +49,7 @@ export const LARGE_SESSION_SUMMARY_HISTORY = {
  * constants, so the performance scenario can refuse a partial fixture before
  * it starts any clock. */
 export function createSessionSummaryHistoryFixture(projectRoot: string): SessionSummaryFixtureDimensions {
-  const dbFile = resolveEventStoreDbFile(projectRoot)
+  const dbFile = resolveEventStoreDbFile(projectStateDir(projectRoot))
   const db = new Database(dbFile, { create: true })
   let relevantFacts = 0
   const semanticUsageIds = new Set<string>()

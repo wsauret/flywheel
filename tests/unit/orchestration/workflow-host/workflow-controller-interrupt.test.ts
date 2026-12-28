@@ -22,6 +22,7 @@ import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fac
 import { newTestRunner } from "../../../helpers/agent-runner.js"
 import { asModelClient } from "../agent-runtime/_model-client.js"
 import { cleanup, compose, context, modelCall, parentChat } from "../app-service/_runtime-supervisor-workflow-launch-fixtures.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 afterEach(() => {
   cleanupProjectRoots()
@@ -225,9 +226,9 @@ describe("a canceled workflow child in a workflow host", () => {
     // files and a consistent snapshot of its store, with no teardown.
     const crashDir = mkdtempSync(join(tmpdir(), "flywheel-crash-left-"))
     cpSync(first.ctx.baseDir, crashDir, { recursive: true })
-    const crashedStore = resolveEventStoreDbFile(crashDir)
+    const crashedStore = resolveEventStoreDbFile(projectStateDir(crashDir))
     for (const suffix of ["", "-wal", "-shm"]) rmSync(`${crashedStore}${suffix}`, { force: true })
-    const live = new Database(resolveEventStoreDbFile(first.ctx.baseDir), { readonly: true })
+    const live = new Database(resolveEventStoreDbFile(projectStateDir(first.ctx.baseDir)), { readonly: true })
     live.run(`VACUUM INTO '${crashedStore}'`)
     live.close()
 

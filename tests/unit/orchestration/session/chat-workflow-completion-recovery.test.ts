@@ -28,7 +28,7 @@ import { childSessionProjectionAttachment } from "../../../../src/orchestration/
 import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts.js"
 import { initializedWorkflowFacts } from "../../../helpers/workflow-root-fixtures.js"
 import { mockRunner, supervisorBaseDeps } from "../../../fixtures/runtime-supervisor-fixtures.js"
-import { testDirectories } from "../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { createBackgroundNotificationDelivery } from "../../../../src/orchestration/workflow-host/execution/background-notification-delivery.js"
 import { createBackgroundWorkRegistry } from "../../../../src/orchestration/session/control/background-work/background-work.js"
 import type { BackgroundWorkResult } from "../../../../src/orchestration/session/control/background-work/background-work-types.js"
@@ -45,6 +45,7 @@ import { readWorkflowCompletionEvidence, workflowCompletionContent } from "../..
 import { recordWorkflowCall, recordCompletionEntry, recordTerminalResult, setupWorkflowParent } from "./_child-session-reconciliation-fixtures.js"
 import { loadQueueFromEvents } from "../../../../src/workflows/vm/recovery/workflow-view.js"
 import { buildHandoffWrittenFact } from "../../../../src/workflows/output-contract/facts.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const directories: string[] = []
 
@@ -132,9 +133,9 @@ async function acknowledgeLaunch(store: ReturnType<typeof openStore>["store"], p
 }
 
 function openStore(baseDir: string) {
-  const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(baseDir)))
+  const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(projectStateDir(baseDir))))
   const store = runtime.runSync(LocalEventStoreService)
-  const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+  const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store })
   return { runtime, store, manager }
 }
 
@@ -152,7 +153,7 @@ async function commitDeliveredNotification(
   const treeWriter = createConversationTreeWriterController({
     conversationId: session.conversationId,
     sessionId,
-    projectRoot: baseDir,
+    ...projectFolders(baseDir),
     store: asAsyncEventReadSurface(cycle.store),
     projectionReader: asAsyncEventReadSurface(cycle.store),
     writer: cycle.store,
@@ -343,7 +344,7 @@ ${FILE}  - phase: report
     const runnerStarts = { value: 0 }
     const neverSettles = Promise.withResolvers<void>()
     const treeWriter = createConversationTreeWriterController({
-      conversationId: parent.conversationId, sessionId: parentSessionId, projectRoot: baseDir,
+      conversationId: parent.conversationId, sessionId: parentSessionId, ...projectFolders(baseDir),
       store: asAsyncEventReadSurface(cycle.store), projectionReader: asAsyncEventReadSurface(cycle.store), writer: cycle.store,
     })
     await treeWriter.getState()
@@ -492,7 +493,7 @@ ${FILE}  - phase: report
   test.each(["result", "entry", "hold"] as const)("restores the previous completion text from its %s without redelivery after reopen", async (saved) => {
     const baseDir = mkdtempSync(join(tmpdir(), "flywheel-completion-words-"))
     directories.push(baseDir)
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     const { parentSessionId, conversationId, toolUseId, writer } = await setupWorkflowParent(store, baseDir, "completed", "", {})
     const [attempt] = loadQueueFromEvents(store.read({ aggregateId: "workflow:child" }))?.attempts ?? []
     if (!attempt) throw new Error("Missing workflow attempt")

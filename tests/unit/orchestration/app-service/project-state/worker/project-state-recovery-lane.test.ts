@@ -124,7 +124,7 @@ describe("project recovery behind the writer lane", () => {
     expect((await readChatTurnEnd(reader, chat.conversationId))?.end).toEqual(continues ? { reason: "crash", recovery: true } : { reason: "crash" })
     expect(await readOwedWork(reader, chat.sessionId)).toEqual(continues ? { kind: "chat", ...chat } : undefined)
     expect(await manager.read(chat.sessionId)).toMatchObject({ lifecycleState: continues ? "active" : "inactive" })
-    expect(isSessionOwnedBy(chat.sessionId, directories.projectRoot, process.pid)).toBe(continues)
+    expect(isSessionOwnedBy(chat.sessionId, directories.stateDir, process.pid)).toBe(continues)
     expect(await crashRecords(reader, chat.conversationId)).toHaveLength(1)
   })
 
@@ -220,7 +220,7 @@ describe("project recovery behind the writer lane", () => {
       } })
       for (const key of ["z", "a"]) await holdQueuedUserInput(store, sessionId, { target: "conversation", conversationId }, key, key)
       const { gate, projectionReader, sessions } = openProjectState({ directories, reader, writer: store })
-      registerHistoryCorrection(projectionReader, createHistoryCorrection({ dbFile: resolveEventStoreDbFile(directories.projectRoot), store: projectionReader, writer: store }))
+      registerHistoryCorrection(projectionReader, createHistoryCorrection({ dbFile: resolveEventStoreDbFile(directories.stateDir), store: projectionReader, writer: store }))
       store.writerLane.admitWritesThrough(gate.admission)
       await sessions.request({ kind: "session.defer-recovery", id: sessionId, conversationId, owner: "gone" })
       expect(await reader.readInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)).toHaveLength(2)
@@ -245,9 +245,9 @@ describe("project recovery behind the writer lane", () => {
     gate.owe((await open(true)).owed)
     expect(gate.owed()).toEqual([cut.sessionId])
     await manager.updateLifecycleState(cut.sessionId, "active")
-    const path = resolveOwnerPidPath(cut.sessionId, directories.projectRoot)
+    const path = resolveOwnerPidPath(cut.sessionId, directories.stateDir)
     writeFileSync(path, String(process.ppid))
-    expect(isSessionOwnedBy(cut.sessionId, directories.projectRoot, process.ppid)).toBe(true)
+    expect(isSessionOwnedBy(cut.sessionId, directories.stateDir, process.ppid)).toBe(true)
     store.writerLane.admitWritesThrough(gate.admission)
 
     await gate.settle([cut.sessionId])
@@ -255,7 +255,7 @@ describe("project recovery behind the writer lane", () => {
     expect(gate.owed()).toEqual([])
     expect(await manager.read(cut.sessionId)).toMatchObject({ lifecycleState: "active" })
     expect(await crashRecords(reader, cut.conversationId)).toEqual([])
-    expect(isSessionOwnedBy(cut.sessionId, directories.projectRoot, process.ppid)).toBe(true)
+    expect(isSessionOwnedBy(cut.sessionId, directories.stateDir, process.ppid)).toBe(true)
   })
 
   test("repair restores a result that landed after the claim without reissuing the tool", async () => {
@@ -365,7 +365,7 @@ describe("project recovery behind the writer lane", () => {
    *  client tab shows until the process crashes. */
   async function leftActive(fixtureState: ReturnType<typeof laneFixture>, sessionId: string) {
     await fixtureState.manager.updateLifecycleState(sessionId, "active")
-    removeOwnerPid(sessionId, fixtureState.directories.projectRoot)
+    removeOwnerPid(sessionId, fixtureState.directories.stateDir)
   }
 
   for (const first of ["the child settles", "a write reaches the parent"] as const) {
@@ -429,7 +429,7 @@ describe("project recovery behind the writer lane", () => {
     const { directories, reader, store } = state
     const { gate, claim, sessions, manager } = openProjectState({ directories, reader, writer: store })
     const cut = await cutChat(state, "pending repair")
-    writeOwnerPid(cut.sessionId, directories.projectRoot)
+    writeOwnerPid(cut.sessionId, directories.stateDir)
     const tree = await tryOpenConversationTree({ ...cut, store: reader, writer: store })
     if (!tree) throw new Error("missing tree")
     try {

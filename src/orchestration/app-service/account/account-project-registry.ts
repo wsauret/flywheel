@@ -1,26 +1,38 @@
-import { randomUUID } from "node:crypto"
-import { existsSync, watch as watchDirectory } from "node:fs"
-import { basename, dirname } from "node:path"
+import { watch as watchDirectory } from "node:fs"
+import { isDeepStrictEqual } from "node:util"
 
 import { canonicalPathWithMissingTail } from "../../../infra/platform/files/canonical-path.js"
+import type { AccountDirectories, ProjectFolders, StartupDirectories } from "../../../infra/platform/files/directory-authorities.js"
+import { coalescedRuns } from "../../../infra/async/coalesced-runs.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { createEventProjection, parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
-import { asAsyncEventReadSurface, type InFlightRecord, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
+import { changeProject, ensureProjectsDir, entryName, isAtRecordedPath, isEntryName, locateProject, openProject, placeProject, ProjectFolderGoneError, projectsDir, recordChanges, recordedProject, recordedProjects, type ProjectId, type ProjectRecord, type RecordedProject } from "../../../infra/projects/project-records.js"
+import { projectDirectories, projectFolders } from "../../../infra/projects/project-place.js"
+import { projectEntryDir, stateInEntry } from "../../../infra/platform/files/project-state-directory.js"
+import { asAsyncEventReadSurface, type InFlightRecord } from "../../../infra/substrate/store/event-store-types.js"
 import { accountEventStoreDbFile } from "../../../infra/platform/files/paths.js"
-import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"
 import { createRuntimeEventStore } from "../../../infra/substrate/store/sqlite-event-store.js"
-import { parseAccountProjectFact } from "./account-project-facts.js"
 import type { ProfileStateStore } from "../executor/execution/module-service-host.js"
+import { type FormerProject, formerListTaken, formerProjects, newcomersAtFormerPorts, newsOfFormerProjects, recordFormerListTaken } from "./former-projects.js"
 
-const AGGREGATE_ID = "account-project-registry"
-const FACT_TYPE = "account.project.registration.updated"
 const HANDOFF_IN_FLIGHT_KIND = "account.replacement_handoff"
-const CAPACITY_WAKE_IN_FLIGHT_KIND = "account.capacity_wake"
+const CAPACITY_WAKE_IN_FLIGHT_KIND = "account.project_wake"
+/** The wakes that releases up to v0.1.7 keep, by the project's path. */
+const FORMER_WAKE_IN_FLIGHT_KIND = "account.capacity_wake"
+/** The time of each former wake that this release took. */
+const TAKEN_WAKE_IN_FLIGHT_KIND = "account.capacity_wake_taken"
 /** A client that reconnects this soon after the project's last recorded use
  *  goes on with that use. */
 const SAME_USE_MS = 60_000
+/** One write of a record gives several events of the watched directory. */
+const RELOAD_DELAY_MS = 25
+/** The floor under the watch of the records. A loaded Mac was seen to deliver
+ *  the events of a directory ten seconds late, and every reader answers from
+ *  the records in memory. With no missing folders a quiet period costs one `stat`. */
+const REVALIDATE_MS = 1_000
+/** Bound synchronous path checks even when a whole disk is missing. */
+const FOLDERS_PER_CHECK = 32
 
 const log = Log.create({ service: "account-project-registry" })
 
@@ -35,28 +47,79 @@ export interface ReleasedHandoff {
   readonly phoneAwakeRoots: readonly string[]
 }
 
-interface AccountProject {
-  readonly id: string
+/** A project that the lists show. */
+export interface AccountProject extends Pick<RecordedProject, "id" | "label" | "address" | "stay"> {
+  /** Where the project's folder is. */
   readonly projectRoot: string
-  readonly label: string
   /** When a client last attached to the project. The newest one names the
    *  project that a terminal opens from the account home (PI-INTERACTION-069). */
   readonly lastAttachedAt: number
 }
 
+export interface FoundProject {
+  readonly project: RecordedProject
+  readonly folderGone: boolean
+}
+
+/** The account service's view of the project records, which are the one list
+ *  of known projects (ARCH-DIRECTORIES-004). It holds the records in memory and
+ *  advances them by the changes that it and every other process make, so no
+ *  reader opens a file. */
 export interface AccountProjectRegistry {
-  list(): Promise<readonly AccountProject[]>
-  record(input: { readonly projectRoot: string; readonly label: string; readonly lastAttachedAt?: number }): Promise<AccountProject>
-  /** Makes the project known. One that is known already keeps its last use,
+  /** The projects that the lists show: each that a client opened, that no
+   *  person forgot since, and whose folder is there. A folder that got another
+   *  name in its own directory is found again. The answer writes nothing: the
+   *  record takes the new path right after, and then the watchers are told. */
+  list(): readonly AccountProject[]
+  /** The project `id` while the lists show it. */
+  read(id: ProjectId): AccountProject | undefined
+  /** Every project that has an entry, listed or not. */
+  ids(): readonly ProjectId[]
+  /** The project `id`, listed or not, with its folder where it is now, or
+   *  where it was last when it is gone. Undefined for a project that ended. */
+  find(id: ProjectId): FoundProject | undefined
+  /** The record of a project that has an entry, listed or not. */
+  entry(id: ProjectId): RecordedProject
+  /** Which project the folder at `projectRoot` is. The first open of a folder
+   *  makes its entry, which no list shows before `register`. Throws
+   *  `ProjectFolderGoneError` where no folder is. */
+  open(projectRoot: string): RecordedProject
+  /** The project with its folder where it is now. Throws
+   *  `ProjectFolderGoneError` when the folder is gone, so no open makes it
+   *  again. */
+  present(id: ProjectId): RecordedProject
+  /** The folders of the project as the disk says them now. When its folder is
+   *  gone, its data is in its entry alone, because the old path can be another
+   *  project's now. Opens no record and writes nothing. */
+  folders(id: ProjectId): ProjectFolders
+  /** The directories of the project, where its folder and its data are now.
+   *  Throws as `present` does. */
+  directories(id: ProjectId): StartupDirectories
+  /** Whether the project's folder is at `projectRoot`, or was there before it was gone. */
+  isAt(id: ProjectId, projectRoot: string): boolean
+  /** Lists the project at `projectRoot` under `label`, as one used now. */
+  record(input: { readonly projectRoot: string; readonly label: string; readonly lastAttachedAt?: number }): AccountProject
+  /** Lists the project. One that is listed already keeps its last use,
    *  because the service also opens projects that no client asked for. */
-  register(projectRoot: string): Promise<void>
+  register(id: ProjectId): void
   /** Records that a client attached to the project. Writes nothing within a
-   *  minute of the last recorded use, and nothing for a project that is not
-   *  known: a project that was forgotten while it is open stays forgotten
+   *  minute of the last recorded use, and nothing for a project that no list
+   *  shows: a project that was forgotten while it is open stays forgotten
    *  until it opens again. */
-  recordUse(projectRoot: string): Promise<void>
-  forget(projectRoot: string): Promise<void>
-  watch(listener: (projects: readonly AccountProject[]) => void): () => void
+  recordUse(id: ProjectId): void
+  /** Takes the project out of the lists until this machine opens it again. Its entry stays. */
+  forget(id: ProjectId): void
+  /** Records that the folder of `id` is not that of the earlier project `other` (PI-INTERACTION-256). */
+  decline(id: ProjectId, other: ProjectId): void
+  /** Records that a person said that the Flywheel ended whose chats wait to join `id`, for the lists to say. */
+  joinsLater(id: ProjectId): void
+  /** Makes the folder at `projectRoot` the folder of `id` (`placeProject`). */
+  place(id: ProjectId, projectRoot: string): void
+  /** Takes over what the records of these projects say now, for a caller that
+   *  cannot wait for the watch. */
+  reload(ids: readonly ProjectId[]): void
+  /** Tells the listener when a record changes or a missing folder returns to its recorded path. */
+  watch(listener: (id: ProjectId) => void): () => void
   /** The account store, which keeps the state of auth profiles for every
    *  project this account serves (ARCH-RUNTIME-052). It lives as long as
    *  the registry. */
@@ -78,229 +141,304 @@ export interface ReleasedHandoffStore {
  *  reported. In-flight state, not history: rewritten at each report and
  *  retired when the project reports none. */
 interface CapacityWake {
-  readonly projectRoot: string
+  readonly project: ProjectId
   readonly at: number
 }
 
 /** The account store's capacity wake rows, one per project of a lane,
  *  which only the serving process reads and writes. */
 export interface CapacityWakeStore {
-  /** The wakes the lane holds. A row of a shape this release cannot read is
-   *  reported and left in place. */
-  capacityWakes(lane: ServeLane): readonly CapacityWake[]
+  /** The wakes the lane holds, with those that a release up to v0.1.7 left
+   *  since the last call. A row of a shape this release cannot read is reported
+   *  and left in place. */
+  capacityWakes(lane: ServeLane): Promise<readonly CapacityWake[]>
   /** Records the project's wake, or retires it for null. */
-  recordCapacityWake(lane: ServeLane, projectRoot: string, at: number | null): Promise<void>
+  recordCapacityWake(lane: ServeLane, project: ProjectId, at: number | null): Promise<void>
 }
 
-interface AccountProjectRegistryOptions {
-  readonly userDataRoot: string
+interface AccountProjectRegistryOptions extends AccountDirectories {
   readonly now?: () => number
+  /** How often the changes of the records are read without a report of the watch. Default: `REVALIDATE_MS`. */
+  readonly revalidateMs?: number
 }
 
-type Registration =
-  | { readonly status: "known"; readonly project: AccountProject }
-  | { readonly status: "forgotten"; readonly id: string; readonly projectRoot: string }
-
-interface RegistryState {
-  readonly registrations: ReadonlyMap<string, Registration>
-}
-
-/** Owns the account-scoped project fact writer and its cross-process replay projection. */
 export function createAccountProjectRegistry(options: AccountProjectRegistryOptions): AccountProjectRegistry & ReleasedHandoffStore & CapacityWakeStore {
-  const store = createRuntimeEventStore(accountEventStoreDbFile(options.userDataRoot))
-  const reader = asAsyncEventReadSurface(store)
+  const { userDataRoot } = options
   const now = options.now ?? Date.now
-  const projection = heldProjection(reader, "account-project-registration", () => createEventProjection(reader, {
-    name: "account-project-registry",
-    aggregateId: AGGREGATE_ID,
-    factTypes: [FACT_TYPE],
-    initialState: (): RegistryState => ({ registrations: new Map() }),
-    reduce: reduceRegistration,
-  }))
-  const watchers = new Set<(projects: readonly AccountProject[]) => void>()
+  const dbFile = accountEventStoreDbFile(userDataRoot)
+  // The open makes what the store lacks: another process can be making the store of a new account now, and such a start can have been cut.
+  const store = createRuntimeEventStore(dbFile)
+  let formerList: readonly FormerProject[] | undefined
+  try {
+    formerList = formerListTaken(userDataRoot) ? undefined : formerProjects(store)
+  } catch (error) {
+    // A list that cannot be read stops the start.
+    void store.close()
+    throw error
+  }
+  const watchers = new Set<(id: ProjectId) => void>()
+  const projects = new Map<ProjectId, RecordedProject>()
+  // Where the folder of each project is that is not at its recorded path, or undefined for one that is gone.
+  // Looked for once: a project leaves when its record changes or its folder is back.
+  const located = new Map<ProjectId, RecordedProject | undefined>()
   let disposed = false
-  let refreshPending: ReturnType<typeof setTimeout> | undefined
 
-  const current = (): readonly AccountProject[] =>
-    [...projection.getState().registrations.values()]
-      .filter((registration): registration is Extract<Registration, { status: "known" }> => registration.status === "known")
-      .map((registration) => registration.project)
-
-  const publish = (): void => {
-    const projects = current()
-    for (const watcher of watchers) watcher(projects)
+  /** Takes over what the record of `id` says now. */
+  const hold = (id: ProjectId, project: RecordedProject | undefined): void => {
+    if (isDeepStrictEqual(projects.get(id), project)) return
+    located.delete(id)
+    if (project === undefined) projects.delete(id)
+    else projects.set(id, project)
+    for (const watcher of watchers) watcher(id)
   }
 
-  const replay = async (): Promise<void> => {
-    const previous = projection.getPosition()
-    await projection.replay()
-    if (projection.getPosition() !== previous) publish()
+  const reload = (id: ProjectId): void => { hold(id, recordedProject(userDataRoot, id)) }
+
+  const change = (id: ProjectId, next: (project: ProjectRecord) => ProjectRecord): void => { hold(id, changeProject(userDataRoot, id, next)) }
+
+  /** Takes over the record of an open, which also changes the record of a project that lost its path to it. */
+  const opened = (project: RecordedProject): RecordedProject => {
+    hold(project.id, project)
+    for (const other of projects.values()) if (other.id !== project.id && other.root === project.root && other.displaced === undefined) reload(other.id)
+    return project
   }
 
-  const unsubscribe = store.onStored((events) => {
-    const previous = projection.getPosition()
-    void projection.apply(events).then(() => {
-      if (projection.getPosition() !== previous) publish()
-    })
+  ensureProjectsDir(userDataRoot)
+  // The watch starts before the first read, so no change falls between the two.
+  const touched = new Set<ProjectId>()
+  let reloading: ReturnType<typeof setTimeout> | undefined
+  const recordWatcher = watchDirectory(projectsDir(userDataRoot), (_event, name) => {
+    // An entry that a person removes by hand names no change.
+    if (name !== null && isEntryName(name)) touched.add(entryName(name))
+    reloading ??= setTimeout(() => {
+      reloading = undefined
+      void takeChanges()
+    }, RELOAD_DELAY_MS)
+    reloading.unref?.()
   })
-  const dbFile = accountEventStoreDbFile(options.userDataRoot)
-  const fileWatcher = watchDirectory(dirname(dbFile), (_event, file) => {
-    if (file !== null && !String(file).startsWith("flywheel.sqlite")) return
-    if (refreshPending) clearTimeout(refreshPending)
-    refreshPending = setTimeout(() => {
-      refreshPending = undefined
-      // A refresh the directory watch starts has no caller to answer, so its
-      // failure is logged here. The store can be unreadable because its
-      // directory is gone, such as a harness home that another run removed:
-      // the service then retires on its build tick, and a later read fails
-      // to its own caller.
-      if (!disposed) void replay().catch((error: unknown) => {
-        log.warn("the account project registry could not refresh from its store", { error: errorMessage(error) })
-      })
-    }, 25)
-    refreshPending.unref?.()
-  })
-  fileWatcher.on("error", () => {})
-  fileWatcher.unref()
-
-  async function append(payload: RegistrationPayload): Promise<void> {
-    for (;;) {
-      await replay()
-      const result = await store.appendGuarded({
-          aggregateId: AGGREGATE_ID,
-          type: FACT_TYPE,
-          version: 1,
-          timestamp: now(),
-          actor: "system",
-          sessionId: "account",
-          payload,
-          expectedSeq: store.aggregateSeq(AGGREGATE_ID) + 1,
-      })
-      if (result.kind === "stored") return
+  recordWatcher.on("error", (error) => { log.warn("the watch of the project records ended; a change by another process shows within a second", { error: errorMessage(error) }) })
+  recordWatcher.unref()
+  const changesSince = recordChanges(userDataRoot)
+  let readable = true
+  const takeChanges = coalescedRuns(async () => {
+    try {
+      const ids = await changesSince()
+      readable = true
+      if (disposed) return
+      for (const id of new Set([...touched, ...ids])) reload(id)
+      touched.clear()
+    } catch (error) {
+      if (readable && !disposed) log.warn("the changes of the project records could not be read; the lists keep what they show", { error: errorMessage(error) })
+      readable = false
     }
-  }
+  })
+  let checkingFolders = located.entries()
+  const revalidation = setInterval(() => {
+    void takeChanges()
+    // A missing project has no feed source left to check its folder.
+    if (!watchers.size || !located.size) return
+    for (let count = 0; count < FOLDERS_PER_CHECK; count++) {
+      const next = checkingFolders.next()
+      if (next.done) {
+        checkingFolders = located.entries()
+        break
+      }
+      const [id, there] = next.value
+      if (there === undefined) present(entry(id))
+    }
+  }, options.revalidateMs ?? REVALIDATE_MS)
+  revalidation.unref()
+  for (const project of recordedProjects(userDataRoot)) projects.set(project.id, project)
+  if (formerList !== undefined) takeFormerProjects(formerList)
 
-  async function knownProject(projectRoot: string): Promise<AccountProject | undefined> {
-    await replay()
-    const registration = projection.getState().registrations.get(canonicalPathWithMissingTail(projectRoot))
-    return registration?.status === "known" ? registration.project : undefined
-  }
-
-  async function forget(projectRoot: string): Promise<void> {
-    const project = await knownProject(projectRoot)
-    if (project === undefined) return
-    await append({ status: "forgotten", projectRoot: project.projectRoot, id: project.id })
-    store.pruneSupersededKeyedEvents(AGGREGATE_ID, FACT_TYPE, "$.projectRoot")
-  }
-
-  const record: AccountProjectRegistry["record"] = async (input) => {
-    const projectRoot = canonicalPathWithMissingTail(input.projectRoot)
-    for (;;) {
-      await replay()
-      const existing = projection.getState().registrations.get(projectRoot)
-      const attachedAt = input.lastAttachedAt ?? now()
-      if (existing?.status === "known" && existing.project.lastAttachedAt >= attachedAt) return existing.project
-      const id = existing === undefined ? randomUUID() : existing.status === "known" ? existing.project.id : existing.id
-      const result = await store.appendGuarded({
-          aggregateId: AGGREGATE_ID,
-          type: FACT_TYPE,
-          version: 1,
-          timestamp: attachedAt,
-          actor: "system",
-          sessionId: "account",
-          payload: { status: "known", projectRoot, id, label: input.label, lastAttachedAt: attachedAt },
-          expectedSeq: store.aggregateSeq(AGGREGATE_ID) + 1,
-      })
-      if (result.kind === "stored") {
-        const recorded = projection.getState().registrations.get(projectRoot)
-        if (recorded?.status !== "known") throw new Error(`Stored account project did not project: ${projectRoot}`)
-        store.pruneSupersededKeyedEvents(AGGREGATE_ID, FACT_TYPE, "$.projectRoot")
-        return recorded.project
+  /** Gives each project that an earlier release listed its entry, with the
+   *  addresses that it had there. Once every one of them has it, the records are
+   *  the one list, and no start reads the earlier one again.
+   *  Compatibility: last written by v0.1.7. */
+  function takeFormerProjects(list: readonly FormerProject[]): void {
+    const recorded = [...projects.values()]
+    const news = newsOfFormerProjects(list, recorded)
+    for (const { id, address } of newcomersAtFormerPorts(news, recorded)) change(id, (record) => ({ ...record, address }))
+    let failed = 0
+    for (const { former, recorded: known, change: said } of news) {
+      try {
+        const { id } = known ?? opened(openProject(userDataRoot, former.root))
+        change(id, ({ forgottenAt: _forgotten, ...record }) => ({ ...record, ...said }))
+      } catch (error) {
+        failed += 1
+        log.warn("a project of an earlier release has no entry yet; the next start tries again", { projectRoot: former.root, error: errorMessage(error) })
       }
     }
+    if (failed === 0) recordFormerListTaken(userDataRoot)
+    if (news.length > 0) log.info("projects that an earlier release listed have entries", { projects: news.length - failed })
+  }
+
+  /** The project with its folder where it is now, or undefined while the folder is gone. */
+  function present(project: RecordedProject): RecordedProject | undefined {
+    const { id } = project
+    if (isAtRecordedPath(project)) {
+      if (located.delete(id)) {
+        // A list or a single read can see the return before revalidation. Finish that read first.
+        queueMicrotask(() => { for (const watcher of watchers) watcher(id) })
+      }
+      return project
+    }
+    if (located.has(id)) return located.get(id)
+    const there = locateProject(project, projects.values())
+    located.set(id, there)
+    if (there === undefined) log.info("the folder of a project is gone, so the lists leave the project out; its entry stays", { projectId: id, projectRoot: project.root })
+    // A reader asked, so the record changes, and the watchers are told, only after its answer.
+    else queueMicrotask(() => { recordPlace(there) })
+    return there
+  }
+
+  function recordPlace({ id, root }: RecordedProject): void {
+    if (disposed) return
+    try {
+      opened(openProject(userDataRoot, root))
+    } catch (error) {
+      log.warn("the new path of a project's folder could not be recorded; its next open tries again", { projectId: id, projectRoot: root, error: errorMessage(error) })
+    }
+  }
+
+  function listed(project: RecordedProject | undefined): AccountProject | undefined {
+    const there = project?.lastAttachedAt === undefined ? undefined : present(project)
+    if (there?.lastAttachedAt === undefined) return undefined
+    const { id, root, label, address, lastAttachedAt, stay } = there
+    return { id, projectRoot: root, label, address, lastAttachedAt, ...(stay === undefined ? {} : { stay }) }
+  }
+
+  function entry(id: ProjectId): RecordedProject {
+    const project = projects.get(id)
+    if (project === undefined) throw new Error(`No project has the entry ${id}`)
+    return project
+  }
+
+  function openPresent(id: ProjectId): RecordedProject {
+    const project = entry(id)
+    const there = locateProject(project, projects.values())
+    if (there === undefined) throw new ProjectFolderGoneError(project.root)
+    return opened(openProject(userDataRoot, there.root))
+  }
+
+  const use = (id: ProjectId, at: number, label?: string): void => {
+    change(id, ({ forgottenAt: _forgotten, ...project }) => ({ ...project, lastAttachedAt: Math.max(at, project.lastAttachedAt ?? 0), ...(label === undefined ? {} : { label }) }))
   }
 
   return {
-    // A project whose directory is gone is forgotten at the read that finds
-    // it gone, so no surface offers it and no open makes its directory again.
-    async list() {
-      await replay()
-      const gone = current().filter((project) => !existsSync(project.projectRoot))
-      for (const project of gone) {
-        log.info("forgetting a registered project whose directory is gone", { projectId: project.id })
-        await forget(project.projectRoot)
-      }
-      return current()
+    list: () => [...projects.values()].toSorted((left, right) => left.id < right.id ? -1 : 1).flatMap((project) => listed(project) ?? []),
+    read: (id) => listed(projects.get(id)),
+    ids: () => [...projects.keys()],
+    find(id) {
+      const project = projects.get(id)
+      const there = project && present(project)
+      return project && { project: there ?? project, folderGone: there === undefined }
     },
-    record,
-    async register(projectRoot) {
-      if (await knownProject(projectRoot) === undefined) await record({ projectRoot, label: basename(projectRoot) || projectRoot })
+    entry,
+    open: (projectRoot) => opened(openProject(userDataRoot, canonicalPathWithMissingTail(projectRoot))),
+    present: openPresent,
+    folders(id) {
+      const project = entry(id)
+      const there = present(project)
+      if (there !== undefined) return projectFolders(userDataRoot, there)
+      return { ...projectFolders(userDataRoot, project), stateDir: stateInEntry(projectEntryDir(userDataRoot, id)) }
     },
-    async recordUse(projectRoot) {
-      const project = await knownProject(projectRoot)
-      if (project === undefined || now() - project.lastAttachedAt < SAME_USE_MS) return
-      await record({ projectRoot: project.projectRoot, label: project.label })
+    directories: (id) => projectDirectories(options, openPresent(id)),
+    isAt(id, projectRoot) {
+      const project = projects.get(id)
+      return project !== undefined && (present(project) ?? project).root === projectRoot
     },
-    forget,
-    profileStore: { dbFile, reader, writer: store, onStored: store.onStored },
+    record({ projectRoot, label, lastAttachedAt }) {
+      const { id } = opened(openProject(userDataRoot, canonicalPathWithMissingTail(projectRoot)))
+      use(id, lastAttachedAt ?? now(), label)
+      const project = listed(projects.get(id))
+      if (project === undefined) throw new Error(`The project could not be recorded: ${projectRoot}`)
+      return project
+    },
+    register(id) {
+      if (entry(id).lastAttachedAt === undefined) use(id, now())
+    },
+    recordUse(id) {
+      const last = projects.get(id)?.lastAttachedAt
+      if (last !== undefined && now() - last >= SAME_USE_MS) use(id, now())
+    },
+    forget(id) {
+      if (projects.get(id)?.lastAttachedAt === undefined) return
+      change(id, ({ lastAttachedAt: _last, ...project }) => ({ ...project, forgottenAt: now() }))
+    },
+    decline(id, other) { change(id, (project) => ({ ...project, notProjects: [...(project.notProjects ?? []), other] })) },
+    joinsLater(id) { change(id, ({ stay, ...project }) => stay?.waiting === undefined ? { ...project, ...(stay === undefined ? {} : { stay }) } : { ...project, stay: { ...stay, waiting: { ...stay.waiting, ended: true } } }) },
+    place(id, projectRoot) { opened(placeProject(userDataRoot, id, projectRoot)) },
+    reload(ids) { for (const id of ids) reload(id) },
+    profileStore: { dbFile, reader: asAsyncEventReadSurface(store), writer: store, onStored: store.onStored },
     watch(listener) {
       watchers.add(listener)
       return () => { watchers.delete(listener) }
     },
     releasedHandoffs(lane) {
-      return store.readInFlight(handoffScope(lane), HANDOFF_IN_FLIGHT_KIND).flatMap((row) => {
+      return store.readInFlight(laneScope(lane), HANDOFF_IN_FLIGHT_KIND).flatMap((row) => {
         const handoff = decodeReleasedHandoff(row)
         if (handoff === undefined) log.warn("replacement handoff row has a shape this release cannot read; it is left in place", { lane, key: row.key, version: String(row.payload.version) })
         return handoff ?? []
       })
     },
     async retireReleasedHandoff(lane, handoffId) {
-      await store.dropInFlight(handoffScope(lane), HANDOFF_IN_FLIGHT_KIND, handoffId)
+      await store.dropInFlight(laneScope(lane), HANDOFF_IN_FLIGHT_KIND, handoffId)
     },
-    capacityWakes(lane) {
-      return store.readInFlight(handoffScope(lane), CAPACITY_WAKE_IN_FLIGHT_KIND).flatMap((row) => {
-        const { payload } = row
-        const known = Object.keys(payload).sort().join(",") === "at,projectRoot,version"
-        if (known && payload.version === 1 && payload.projectRoot === row.key && typeof payload.at === "number" && Number.isSafeInteger(payload.at)) {
-          return [{ projectRoot: row.key, at: payload.at }]
-        }
-        log.warn("capacity wake row has a shape this release cannot read; it is left in place", { lane, key: row.key, version: String(payload.version) })
+    async capacityWakes(lane) {
+      await takeFormerWakes(lane)
+      return store.readInFlight(laneScope(lane), CAPACITY_WAKE_IN_FLIGHT_KIND).flatMap((row) => {
+        const at = wakeTime(row)
+        const project = projects.get(entryName(row.key))
+        if (at !== undefined && project !== undefined) return [{ project: project.id, at }]
+        log.warn("a capacity wake row names no project or has a shape this release cannot read; it is left in place", { lane, key: row.key, version: String(row.payload.version) })
         return []
       })
     },
-    async recordCapacityWake(lane, projectRoot, at) {
-      if (at === null) await store.dropInFlight(handoffScope(lane), CAPACITY_WAKE_IN_FLIGHT_KIND, projectRoot)
-      else await store.putInFlight(handoffScope(lane), CAPACITY_WAKE_IN_FLIGHT_KIND, projectRoot, { version: 1, projectRoot, at })
+    async recordCapacityWake(lane, project, at) {
+      if (at === null) await store.dropInFlight(laneScope(lane), CAPACITY_WAKE_IN_FLIGHT_KIND, project)
+      else await store.putInFlight(laneScope(lane), CAPACITY_WAKE_IN_FLIGHT_KIND, project, { version: 1, at })
     },
     async dispose() {
-      if (disposed) return
       disposed = true
       watchers.clear()
-      unsubscribe()
-      if (refreshPending) clearTimeout(refreshPending)
-      fileWatcher.close()
+      clearTimeout(reloading)
+      clearInterval(revalidation)
+      recordWatcher.close()
       await store.close()
     },
   }
+
+  /** Takes each wake that a release up to v0.1.7 recorded and that this one
+   *  has not taken yet. The former row stays, so that such a release finds it
+   *  when it starts again.
+   *  Compatibility: last written by v0.1.7. */
+  async function takeFormerWakes(lane: ServeLane): Promise<void> {
+    const scope = laneScope(lane)
+    const taken = new Map(store.readInFlight(scope, TAKEN_WAKE_IN_FLIGHT_KIND).map((row) => [row.key, wakeTime(row)]))
+    for (const row of store.readInFlight(scope, FORMER_WAKE_IN_FLIGHT_KIND)) {
+      const at = wakeTime(row)
+      if (at === undefined) {
+        log.warn("capacity wake row has a shape this release cannot read; it is left in place", { lane, key: row.key, version: String(row.payload.version) })
+        continue
+      }
+      const project = [...projects.values()].find((candidate) => candidate.address.name === row.key)
+      if (project === undefined || taken.get(row.key) === at) continue
+      await store.putInFlight(scope, CAPACITY_WAKE_IN_FLIGHT_KIND, project.id, { version: 1, at })
+      await store.putInFlight(scope, TAKEN_WAKE_IN_FLIGHT_KIND, row.key, { version: 1, at })
+    }
+  }
 }
 
-type RegistrationPayload =
-  | { readonly status: "known"; readonly projectRoot: string; readonly id: string; readonly label: string; readonly lastAttachedAt: number }
-  | { readonly status: "forgotten"; readonly projectRoot: string; readonly id: string }
-
-function reduceRegistration(state: RegistryState, event: StoredFact): RegistryState {
-  const fact = parseProjectionFact(event, parseAccountProjectFact)
-  const registrations = new Map(state.registrations)
-  const payload = fact.payload
-  registrations.set(payload.projectRoot, payload.status === "known"
-    ? { status: "known", project: { id: payload.id, projectRoot: payload.projectRoot, label: payload.label, lastAttachedAt: payload.lastAttachedAt } }
-    : { status: "forgotten", id: payload.id, projectRoot: payload.projectRoot })
-  return { registrations }
+/** The time that a wake row of either shape holds. */
+function wakeTime({ key, payload }: InFlightRecord): number | undefined {
+  const { version, at, projectRoot = key, ...unknown } = payload
+  return version === 1 && projectRoot === key && Object.keys(unknown).length === 0 && typeof at === "number" && Number.isSafeInteger(at) ? at : undefined
 }
 
 /** Each lane keeps its own capacity wakes: a service reads only what a
  *  service of its own lane left. */
-function handoffScope(lane: ServeLane): string {
+function laneScope(lane: ServeLane): string {
   return `serve:${lane}`
 }
 

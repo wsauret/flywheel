@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { limitOutput } from "../../../../../src/orchestration/agent-runtime/tools/results/truncation.js";
 import { Effect } from "effect";
 import { codeModeServices, codeToolOver } from "../../../../helpers/code-mode-worker.js";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 const codeModeService = codeModeServices();
 
@@ -21,7 +23,7 @@ describe("limitOutput", () => {
 
   test("returns short output unchanged without writing a file", async () => {
     const output = "short output";
-    const result = await limitOutput({ content: output, executionCwd: testDir, projectRoot: testDir, artifactScopeId: "sess-short" });
+    const result = await limitOutput({ content: output, executionCwd: testDir, stateDir: projectStateDir(testDir), artifactScopeId: "sess-short" });
     expect(result.text).toBe(output);
     expect(readdirSync(testDir)).toEqual([]);
     expect(result.truncated).toBe(false);
@@ -35,7 +37,7 @@ describe("limitOutput", () => {
     const result = await tool.execute({
       source: `console.log("retained"); console.log("x".repeat(60_000)); console.log("not-retained"); return ${JSON.stringify(returned)}`,
     }, {
-      executionCwd: testDir, userDataRoot: `${testDir}/.test-account`, projectRoot: testDir, artifactScopeId: "code-full", retrievalSessionId: "code-full", toolUseId: "outer",
+      executionCwd: testDir, userDataRoot: `${testDir}/.test-account`, ...projectFolders(testDir), artifactScopeId: "code-full", retrievalSessionId: "code-full", toolUseId: "outer",
       assistantCommitted: () => Promise.resolve(),
       createNestedToolDispatchBatch: () => ({
         execute: () => Effect.die(new Error("No nested call expected")),
@@ -46,7 +48,7 @@ describe("limitOutput", () => {
     expect(typeof result.content).toBe("string");
     // The code tool bounds its own result, so the boundary applies no byte cap and saves the whole text.
     const limited = await limitOutput({
-      content: String(result.content), fullContent: result.fullContent, maxBytes: Number.POSITIVE_INFINITY, executionCwd: testDir, projectRoot: testDir, artifactScopeId: "code-full", toolName: "code",
+      content: String(result.content), fullContent: result.fullContent, maxBytes: Number.POSITIVE_INFINITY, executionCwd: testDir, stateDir: projectStateDir(testDir), artifactScopeId: "code-full", toolName: "code",
     });
     expect(limited.semanticTruncated).toBe(true);
     expect(limited.byteTruncated).toBe(false);
@@ -65,7 +67,7 @@ describe("limitOutput", () => {
     const artifactScopeId = "sess-large";
     const executionCwd = join(testDir, "package");
     mkdirSync(executionCwd);
-    const result = await limitOutput({ content, executionCwd, projectRoot: testDir, artifactScopeId });
+    const result = await limitOutput({ content, executionCwd, stateDir: projectStateDir(testDir), artifactScopeId });
     expect(result).toMatchObject({ truncated: true, byteTruncated: true, semanticTruncated: false });
     expect(result.text).toMatch(/^A{100,}\n\[\.\.\. \d+ bytes omitted \.\.\.\]\nZ{100,}\n/);
     const dir = join(testDir, ".flywheel", "agent-outputs", artifactScopeId);
@@ -77,14 +79,14 @@ describe("limitOutput", () => {
 
   test("keeps the whole result, notice included, within maxBytes when the saved path is long", async () => {
     const executionCwd = join(testDir, ...Array.from({ length: 60 }, (_, i) => `nested-directory-${i}`));
-    const result = await limitOutput({ content: "L".repeat(50_000), maxBytes: 2_000, executionCwd, projectRoot: testDir, artifactScopeId: "sess-deep", capabilities: () => true });
+    const result = await limitOutput({ content: "L".repeat(50_000), maxBytes: 2_000, executionCwd, stateDir: projectStateDir(testDir), artifactScopeId: "sess-deep", capabilities: () => true });
     expect(result.text.length).toBeLessThanOrEqual(2_000);
     expect(result.text).toStartWith("LLL");
     expect(result.text).toEndWith("; grep it with the search tool if you need the removed content]");
   });
 
   test("names only the retrieval tool that the reading agent holds", async () => {
-    const notice = async (held: readonly string[]) => (await limitOutput({ content: "N".repeat(50_000), executionCwd: testDir, projectRoot: testDir, artifactScopeId: "sess-capabilities", capabilities: (term) => held.includes(term) })).text;
+    const notice = async (held: readonly string[]) => (await limitOutput({ content: "N".repeat(50_000), executionCwd: testDir, stateDir: projectStateDir(testDir), artifactScopeId: "sess-capabilities", capabilities: (term) => held.includes(term) })).text;
     expect(await notice(["read"])).toEndWith("; read it with offset and limit if you need the removed content]");
     expect(await notice(["bash"])).toEndWith("; inspect it with a shell command if you need the removed content]");
     expect(await notice([])).toEndWith("[Output was truncated. The rest of the output is not available with your tools.]");
@@ -96,7 +98,7 @@ describe("limitOutput", () => {
       content: "summary line",
       fullContent: "FULL_RAW_PAYLOAD",
       executionCwd: testDir,
-      projectRoot: testDir,
+      stateDir: projectStateDir(testDir),
       artifactScopeId: sessionId,
       toolName: "search",
     });
@@ -121,7 +123,7 @@ describe("limitOutput", () => {
       content: "X".repeat(50_000),
       retainedFullContent: { path: retained },
       executionCwd: testDir,
-      projectRoot: testDir,
+      stateDir: projectStateDir(testDir),
       artifactScopeId: "sess-retained",
       toolName: "bash",
       capabilities: () => true,
@@ -141,7 +143,7 @@ describe("limitOutput", () => {
       content: bigContent,
       fullContent: "ORIGINAL_RAW",
       executionCwd: testDir,
-      projectRoot: testDir,
+      stateDir: projectStateDir(testDir),
       artifactScopeId: sessionId,
     });
     expect(result.truncated).toBe(true);

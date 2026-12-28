@@ -4,7 +4,6 @@ import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
 import { startupTrace } from "../../../../infra/diagnostics/startup-trace.js"
 import type { AttachedRuntimeClient, FrontendEvent, FrontendMutation, MutationResult, RuntimeClient, RuntimeQuery, RuntimeQueryResult, RuntimeStartupStatus, Unsubscribe } from "../../../../protocol/runtime/app-service-types.js"
 import { createRuntimeConnection } from "../../../../protocol/client/runtime/connection.js"
-import { RuntimeLaneLost } from "../../../../protocol/client/runtime/connection-failures.js"
 import { ServeStartupFailure } from "../../../../protocol/runtime/serve-handshake.js"
 import { withLoggedRuntimeClient } from "../../runtime/app-service-logging.js"
 import { bunSocketClientLayer } from "./bun-socket-rpc.js"
@@ -95,17 +94,8 @@ export function createSocketRuntimeClient(options: SocketRuntimeClientOptions): 
   // that timed out behind it would read as a dead runtime.
   let attaching: Promise<void> | undefined
   let attached = false
-  const attach = async (): Promise<void> => {
-    await ensure()
-    try {
-      await connection.ready()
-    } catch (cause) {
-      // The socket's own error only says that an open failed. The lane's says why.
-      throw new RuntimeLaneLost(cause)
-    }
-  }
   const ready = (): Promise<void> => {
-    attaching ??= attach().then(() => {
+    attaching ??= ensure().then(() => connection.ready()).then(() => {
       attached = true
       startupTrace("socket runtime client attached")
     }, (cause: unknown) => {

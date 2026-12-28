@@ -3,6 +3,7 @@ import type {
 	Tool as OpenAITool,
 	ResponseInput,
 } from "openai/resources/responses/responses.js";
+import type { ProjectStateDir } from "../../../../../../infra/platform/files/project-state-directory.js";
 
 export const JWT_CLAIM_PATH = "https://api.openai.com/auth" as const;
 export const WEBSOCKET_MESSAGE_TOO_BIG_CLOSE_CODE = 1009;
@@ -20,7 +21,7 @@ export interface ChatGptAdapterResponsesOptions {
 	sessionId?: string;
 	accountId?: string;
 	signal?: AbortSignal;
-	projectRoot?: string;
+	stateDir?: ProjectStateDir;
 }
 
 export type ChatGptAdapterTransportPhase = "setup" | "call" | "read";

@@ -8,6 +8,7 @@ import { registerLiveSessionControl } from "../../../../../../src/orchestration/
 import { createModelPayerNotices } from "../../../../../../src/orchestration/session/control/messaging/model-payer-notices"
 import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { createSessionManager } from "../../../../../../src/orchestration/session/manager"
+import { projectFolders } from "../../../../../helpers/directories"
 import { testProviderSelection } from "../../../../../helpers/provider-authority"
 import { countStateRequests } from "../../../../../helpers/state-requests"
 import { workflowParentBinding } from "../../../../../helpers/workflow-parent"
@@ -93,7 +94,7 @@ describe("a paid key takes over a model from a subscription (PI-MODEL-114)", () 
 
   test("the line never enters the model's history, also when it lands inside an open tool exchange", async () => {
     const p = await project()
-    const turn = createConversationTreeWriterController({ sessionId: p.chat, conversationId: "chat-conversation", projectRoot: p.root, store: p.reader, projectionReader: p.reader, writer: p.writer })
+    const turn = createConversationTreeWriterController({ sessionId: p.chat, conversationId: "chat-conversation", ...projectFolders(p.root), store: p.reader, projectionReader: p.reader, writer: p.writer })
     await turn.commitUserTurn("look")
     turn.beginTurn()
     await turn.recordCanonicalMessage({ kind: "assistant", content: [{ type: "tool_use", id: "call-1", name: "search", input: {} }] })

@@ -10,6 +10,7 @@ import type { StartupDirectories } from "../../../src/infra/platform/files/direc
 import { accountHubKeyPath, accountServeRecordPath, accountServeSocketPath } from "../../../src/infra/platform/files/paths.js"
 import { loadOrCreateToken } from "../../../src/orchestration/app-service/account/web-serving/token-auth.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../src/protocol/runtime-liveness.js"
+import { projectFolders } from "../../helpers/directories.js"
 
 // The isolated account service is started through this process's bun, so it serves this process's lane.
 const LANE = serveLaneFor(process.execPath)
@@ -109,7 +110,7 @@ export async function attachAccountProject(directories: StartupDirectories) {
   const canonical = {
     userDataRoot: realpathSync(directories.userDataRoot),
     accountHome: realpathSync(directories.accountHome),
-    projectRoot: realpathSync(directories.projectRoot),
+    ...projectFolders(realpathSync(directories.projectRoot)),
     executionCwd: realpathSync(directories.executionCwd),
   }
   return await launchRuntimeClient({

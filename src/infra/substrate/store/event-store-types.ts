@@ -555,25 +555,29 @@ export function asAsyncEventReadSurface(store: EventReader | EventStoreReadSurfa
       facts: tolerant ? store.readTolerant(query) : store.read(query),
       toolContent: "toolContent" in store ? store.toolContent : NO_CONTENT,
     }),
-    readPage: async (query, upperPosition, afterPosition, tolerant, content, evidence) => {
-      const foldEvidence = evidence && "foldEvidence" in store ? store.foldEvidence(query, evidence.anchorAt) : undefined
-      const ceiling = upperPosition ?? store.currentPosition()
-      const page = pageReadQuery(query, ceiling, afterPosition, LOCAL_READ_PAGE_ROWS)
-      // An idle page captures only the position, without querying fact rows.
-      const rows = ceiling <= page.after ? [] : tolerant ? store.readTolerant(page.query) : store.read(page.query)
-      const facts = rows.slice(0, page.rows)
-      const continuationPosition = rows.length > facts.length ? (facts.at(-1)?.position ?? page.after) : null
-      return {
-        facts,
-        upperPosition: ceiling,
-        continuationPosition,
-        toolContent: content !== "deferred" && "toolContent" in store ? store.toolContent : NO_CONTENT,
-        ...(foldEvidence ? { foldEvidence } : {}),
-      }
-    },
+    readPage: async (...args) => readLocalPage(store, ...args),
   }
   localReadSurfaces.set(store, surface)
   return surface
+}
+
+/** One page of a local store, as `AsyncEventReadSurface.readPage` states it,
+ *  read before it returns: for a caller that closes the store right after. */
+export function readLocalPage(store: EventReader | EventStoreReadSurface, ...[query, upperPosition, afterPosition, tolerant, content, evidence]: Parameters<AsyncEventReadSurface["readPage"]>): AsyncEventReadPage {
+  const foldEvidence = evidence && "foldEvidence" in store ? store.foldEvidence(query, evidence.anchorAt) : undefined
+  const ceiling = upperPosition ?? store.currentPosition()
+  const page = pageReadQuery(query, ceiling, afterPosition, LOCAL_READ_PAGE_ROWS)
+  // An idle page captures only the position, without querying fact rows.
+  const rows = ceiling <= page.after ? [] : tolerant ? store.readTolerant(page.query) : store.read(page.query)
+  const facts = rows.slice(0, page.rows)
+  const continuationPosition = rows.length > facts.length ? (facts.at(-1)?.position ?? page.after) : null
+  return {
+    facts,
+    upperPosition: ceiling,
+    continuationPosition,
+    toolContent: content !== "deferred" && "toolContent" in store ? store.toolContent : NO_CONTENT,
+    ...(foldEvidence ? { foldEvidence } : {}),
+  }
 }
 
 

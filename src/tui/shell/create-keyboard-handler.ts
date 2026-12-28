@@ -1,24 +1,25 @@
 import type { Accessor } from "solid-js"
-import type { TabInfo } from "../hooks/create-tabs.js"
 import type { Keymap } from "../terminal/keymap/keymap.js"
 import type { OutputWindowCommandType } from "../transcript/output-window/output-window.js"
 import type { OverlayLayers } from "../components/modal-stack.js"
 import { shouldShowGlobalHints } from "../components/composer/frame/key-hint-row-state.js"
-import type { QuestionInputContext } from "../components/modal/question-input.js"
+import type { QuestionInputContext } from "./question/question-input.js"
 import type { ComposerPopupKeySlot } from "../components/composer/suggestions/create-composer-popup-key-slot.js"
-import { createAsyncReporter } from "../context/toast-presenter.js"
-import type { ShellServices, ShellSignals } from "../hooks/state/shell-state.js"
+import type { ShellSignals } from "../hooks/state/shell-state.js"
 import type { ChatModeHook } from "../hooks/use-chat-mode.js"
 import type { SessionControlsHook } from "../hooks/sessions/use-session-controls.js"
 import type { FindBar } from "../transcript/output-window/create-find-bar.js"
 import type { TuiFaultAction } from "../tui-module.js"
 
-type KeyboardEventLike = { name: string; ctrl?: boolean; meta?: boolean; shift?: boolean; sequence?: string; raw?: string; preventDefault?: () => void }
+type KeyboardEventLike = { name: string; ctrl?: boolean; meta?: boolean; shift?: boolean; super?: boolean; sequence?: string; raw?: string; preventDefault?: () => void }
 
 interface BindingActions {
   help: (evt: KeyboardEventLike) => void
   new: (evt: KeyboardEventLike) => void
   sessions: (evt: KeyboardEventLike) => void
+  "chat.pin": (evt: KeyboardEventLike) => void
+  "chat.last": (evt: KeyboardEventLike) => void
+  "chat.needs-you": (evt: KeyboardEventLike) => void
   find: (evt: KeyboardEventLike) => void
   "tab.close": (evt: KeyboardEventLike) => void
   resume: (evt: KeyboardEventLike) => void
@@ -41,118 +42,95 @@ interface BindingActions {
   "output.bottom": (evt: KeyboardEventLike) => void
 }
 
+/** What the keys do in the project in front. */
+export interface ProjectKeys {
+  readonly signals: Pick<ShellSignals, "interruptible" | "pendingQuestion">
+  readonly chat: Pick<ChatModeHook, "interruptChat">
+  readonly openSessionsModal: () => void
+  readonly openCommandPalette: () => void
+  readonly sessionControls: Pick<SessionControlsHook, "offered" | "resume">
+  /** The act that the project's fault notice offers now, if any. */
+  readonly faultAction: Accessor<TuiFaultAction | undefined>
+  readonly promptPopup: Pick<ComposerPopupKeySlot, "input">
+  /** Whether the message box holds the keys and no text, so that a left or right arrow has nothing to move over. */
+  readonly messageBoxEmpty: Accessor<boolean>
+  readonly findBar: Pick<FindBar, "open" | "input">
+  readonly dispatchOutputCommand: (command: OutputWindowCommandType) => void
+}
+
 interface KeyboardHandlerDeps {
-  signals: Pick<ShellSignals, "interruptible" | "pendingQuestion">
   keymap: Keymap
-  showToast: ShellServices["showToast"]
   exit: () => void
-  tabs: Accessor<readonly TabInfo[]>
-  startNewChat: () => Promise<void>
-  chat: Pick<ChatModeHook, "interruptChat">
-  openSessionsModal: () => void
-  sessionControls: Pick<SessionControlsHook, "offered" | "resume">
-  /** The act that the fault notice offers now, if any. */
-  faultAction: Accessor<TuiFaultAction | undefined>
-  overlay: OverlayLayers
-  questionInput: QuestionInputContext
-  promptPopup: Pick<ComposerPopupKeySlot, "input">
-  openCommandPalette: () => void
-  findBar: Pick<FindBar, "open" | "input">
-  switchForeground: (tabKey: string) => void
-  dispatchOutputCommand: (command: OutputWindowCommandType) => void
-  closeTab: (tabKey: string) => void
+  overlay: Pick<OverlayLayers, "input" | "isOpen">
+  questionInput: Pick<QuestionInputContext, "input">
+  /** The keys of the project in front, absent while its view failed. The tab
+   *  keys and the exit work also then, and a new chat says that the view must
+   *  open again first. */
+  front: Accessor<ProjectKeys | undefined>
+  /** The moves between the tabs of every project. */
+  navigation: { next(): void; previous(): void; showAt(index: number): void; closeFront(): void }
+  /** The moves to a chat that no tab shows yet. */
+  chats: { pin(): void; last(): void; nextNeedsYou(): void }
+  /** The arrow that points to the side of the Sessions list, which opens it from an empty message box. */
+  openingArrow: Accessor<"left" | "right">
+  /** Starts a chat in the project in front. */
+  newChat: () => void
+  /** Opens the Sessions list while no view is in front, so that the chats of the other projects stay in reach. */
+  openSessions: () => void
 }
 
 /** ESC ownership below the pre-handler key consumers, in priority order. */
 export type EscapeModeId = "interrupt"
 
-interface PromptBarActions {
-  newChat: () => void
-  closeTab: () => void
-  nextTab: () => void
-  sessions: () => void
-}
-
+/** The terminal's one key handler: it gives each key to the open overlay, then
+ *  to the parts of the project in front, then to the keymap. */
 export function createKeyboardHandler(deps: KeyboardHandlerDeps) {
-  const { signals, chat, overlay } = deps
-
-  const reportAsync = createAsyncReporter(deps.showToast)
-
-  function cycleSession(direction: 1 | -1): void {
-    const list = deps.tabs()
-    if (list.length === 0) return
-    const idx = list.findIndex((t) => t.isForeground)
-    if (idx === -1) {
-      const first = list[0]
-      if (first) deps.switchForeground(first.id)
-      return
-    }
-    if (list.length < 2) return
-    const next = list[(idx + direction + list.length) % list.length]
-    if (next && !next.isForeground) deps.switchForeground(next.id)
-  }
-
-  function activateTabByIndex(index: number): void {
-    const list = deps.tabs()
-    const target = list[index]
-    if (target && !target.isForeground) deps.switchForeground(target.id)
-  }
-
-  function closeForegroundTab(): void {
-    const fg = deps.tabs().find((t) => t.isForeground)
-    if (!fg) return
-    deps.closeTab(fg.id)
-  }
-
-  const promptBarActions: PromptBarActions = {
-    newChat: () => reportAsync(deps.startNewChat),
-    closeTab: closeForegroundTab,
-    nextTab: () => cycleSession(1),
-    sessions: deps.openSessionsModal,
-  }
+  const { overlay, navigation } = deps
 
   function handleEscape(): void {
     // Idle Escape remains available to the focused editor.
-    if (signals.interruptible()) chat.interruptChat()
+    const front = deps.front()
+    if (front?.signals.interruptible()) front.chat.interruptChat()
   }
 
   /** The escape mode a press would run now, or null when an earlier key
    *  consumer owns Escape. */
   function activeEscapeMode(): EscapeModeId | null {
-    if (overlay.isOpen()) return null
-    if (signals.pendingQuestion()) return null
-    if (deps.promptPopup.input({ name: "escape" })) return null
-    return signals.interruptible() ? "interrupt" : null
+    const front = deps.front()
+    if (overlay.isOpen() || !front) return null
+    if (front.signals.pendingQuestion()) return null
+    if (front.promptPopup.input({ name: "escape" })) return null
+    return front.signals.interruptible() ? "interrupt" : null
   }
 
-  // Terminal transport quirks are normalized into the key-event shape the
-  // resolver consumes; they are not bindings themselves.
-  function normalizeTerminalQuirks(evt: KeyboardEventLike): KeyboardEventLike {
-    // Some terminals encode Ctrl+O as raw ASCII SI (0x0F) without ctrl/name.
-    if (evt.sequence === "\u000f" || evt.raw === "\u000f") return { ...evt, name: "o", ctrl: true }
-    return evt
+  /** Whether the key opens the list like a drawer (PI-INTERACTION-284). A
+   *  popup of the prompt and its shell mode claim Escape while they are open,
+   *  and an arrow keeps its meaning in them. */
+  function opensDrawer(evt: KeyboardEventLike, front: ProjectKeys | undefined): boolean {
+    if (evt.name !== deps.openingArrow() || evt.ctrl || evt.meta || evt.shift || evt.super) return false
+    return front !== undefined && !front.signals.pendingQuestion() && !front.promptPopup.input({ name: "escape" }) && front.messageBoxEmpty()
   }
 
   function outputCommand(command: OutputWindowCommandType): (evt: KeyboardEventLike) => void {
     return (evt) => {
       evt.preventDefault?.()
-      deps.dispatchOutputCommand(command)
+      deps.front()?.dispatchOutputCommand(command)
     }
   }
 
   // Tab stays with the composer, which must see one inside a paste. A chord that
   // a person bound instead can also be an editing key, such as Ctrl+J.
-  function tabCycle(direction: 1 | -1): (evt: KeyboardEventLike) => void {
+  function tabCycle(cycle: () => void): (evt: KeyboardEventLike) => void {
     return (evt) => {
       if (evt.name !== "tab") evt.preventDefault?.()
-      cycleSession(direction)
+      cycle()
     }
   }
 
   function tabActivation(index: number): (evt: KeyboardEventLike) => void {
     return (evt) => {
       evt.preventDefault?.()
-      activateTabByIndex(index)
+      navigation.showAt(index)
     }
   }
 
@@ -164,34 +142,44 @@ export function createKeyboardHandler(deps: KeyboardHandlerDeps) {
   // preventDefault (Ctrl+w previously both closed the tab AND deleted a word
   // from the draft - close is async, so the renderable's default still
   // fired).
+  const openSessions = (evt: KeyboardEventLike): void => {
+    evt.preventDefault?.()
+    const open = deps.front()?.openSessionsModal ?? deps.openSessions
+    open()
+  }
+
   const bindingActions: BindingActions = {
-    help: (evt) => { evt.preventDefault?.(); deps.openCommandPalette() },
-    new: (evt) => { evt.preventDefault?.(); promptBarActions.newChat() },
-    sessions: (evt) => { evt.preventDefault?.(); promptBarActions.sessions() },
-    find: (evt) => { evt.preventDefault?.(); deps.findBar.open() },
+    help: (evt) => { evt.preventDefault?.(); deps.front()?.openCommandPalette() },
+    new: (evt) => { evt.preventDefault?.(); deps.newChat() },
+    sessions: openSessions,
+    "chat.pin": (evt) => { evt.preventDefault?.(); deps.chats.pin() },
+    "chat.last": (evt) => { evt.preventDefault?.(); deps.chats.last() },
+    "chat.needs-you": (evt) => { evt.preventDefault?.(); deps.chats.nextNeedsYou() },
+    find: (evt) => { evt.preventDefault?.(); deps.front()?.findBar.open() },
     // Browser muscle memory: Ctrl+w closes the tab, deliberately consuming
     // the textarea's "delete word backward" default (see comment above).
-    "tab.close": (evt) => { evt.preventDefault?.(); promptBarActions.closeTab() },
+    "tab.close": (evt) => { evt.preventDefault?.(); navigation.closeFront() },
     // Ctrl+r acts only while its prompt hint shows, by the same two rules the
     // border layout reads; otherwise the key passes to the focused textarea.
     // An open modal gets the key first (the model modal binds its own Ctrl+r
     // reset), because overlay input routes before the keymap. A fault notice
     // that offers an act shows the chord on it, and nothing resumes meanwhile.
     resume: (evt) => {
-      const faultAction = deps.faultAction()
+      const front = deps.front()
+      const faultAction = front?.faultAction()
       if (faultAction) {
         evt.preventDefault?.()
         faultAction.run()
         return
       }
-      const hintShown = deps.sessionControls.offered().primary === "resume"
-        && shouldShowGlobalHints({ hasPendingQuestion: signals.pendingQuestion() !== undefined })
+      const hintShown = front?.sessionControls.offered().primary === "resume"
+        && shouldShowGlobalHints({ hasPendingQuestion: front.signals.pendingQuestion() !== undefined })
       if (!hintShown) return
       evt.preventDefault?.()
-      deps.sessionControls.resume()
+      front.sessionControls.resume()
     },
-    "tab.next": tabCycle(1),
-    "tab.previous": tabCycle(-1),
+    "tab.next": tabCycle(() => { navigation.next() }),
+    "tab.previous": tabCycle(() => { navigation.previous() }),
     "tab.1": tabActivation(0),
     "tab.2": tabActivation(1),
     "tab.3": tabActivation(2),
@@ -212,20 +200,21 @@ export function createKeyboardHandler(deps: KeyboardHandlerDeps) {
   const handleKey = function handleKey(evt: KeyboardEventLike): void {
     if (overlay.input(evt)) return
     if (evt.ctrl && evt.name === "c") { evt.preventDefault?.(); deps.exit(); return }
-    if (deps.findBar.input(evt)) return
+    const front = deps.front()
+    if (front?.findBar.input(evt)) return
     if (deps.questionInput.input(evt)) return
     // The prompt's popups (slash suggestions, history) claim escape (dismiss,
     // not interrupt), plain tab (complete, not session-cycle), and their
     // navigation keys while open; the popups act on them in the prompt
     // textarea's own key handler.
-    if (deps.promptPopup.input(evt)) return
+    if (front?.promptPopup.input(evt)) return
     // Escape is interrupt/mode semantics owned by the escape-mode stack above,
     // not a remappable app command.
     if (evt.name === "escape") { handleEscape(); return }
-    const normalized = normalizeTerminalQuirks(evt)
-    const commandId = deps.keymap.resolve(normalized)
-    if (commandId) bindingActions[commandId](normalized)
+    if (opensDrawer(evt, front)) { openSessions(evt); return }
+    const commandId = deps.keymap.resolve(evt)
+    if (commandId) bindingActions[commandId](evt)
   }
 
-  return { handleKey, activeEscapeMode, promptBarActions }
+  return { handleKey, activeEscapeMode }
 }

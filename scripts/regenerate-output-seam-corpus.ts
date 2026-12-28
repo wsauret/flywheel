@@ -24,6 +24,7 @@ import { readSubagentRunsByToolUseId } from "../src/orchestration/modules/subage
 import { readToolResultDisplayMeta } from "../src/orchestration/session/conversation/transcript/tool-result-meta.js"
 import { workflowMembershipReader } from "../src/orchestration/session/metadata/workflow-membership.js"
 import { outputSeamInlineFixtures, type OutputSeamInlineFixtureId } from "../tests/fixtures/tolerant-reprojection-fixtures.js"
+import { projectStateDir } from "../src/infra/platform/files/project-state-directory.js"
 
 interface StringArrayDictionary { [key: string]: string[] }
 interface SanitizableDictionary { [key: string]: SanitizableValue }
@@ -98,10 +99,10 @@ export async function refreshOutputSeamCorpus(corpus: OutputSeamCorpus, manifest
 function convertedCorpusFacts(corpusCase: CorpusCase, root: string): EventStoreAppend[] {
   const projectRoot = join(root, "project")
   const accountHome = join(root, "home")
-  const directories = { projectRoot, accountHome, userDataRoot: join(accountHome, ".flywheel") }
+  const directories = { projectRoot, stateDir: projectStateDir(projectRoot), accountHome, userDataRoot: join(accountHome, ".flywheel") }
   mkdirSync(join(projectRoot, ".flywheel"), { recursive: true })
   mkdirSync(directories.userDataRoot, { recursive: true })
-  const dbFile = resolveEventStoreDbFile(projectRoot)
+  const dbFile = resolveEventStoreDbFile(projectStateDir(projectRoot))
   const writer = createSqliteEventStore(dbFile)
   try { writer.appendBatch(corpusCase.facts) } finally { writer.close() }
   for (const migration of [...sessionHistoryMigrations, ...installedWorkspaceMigrations("stored-facts")]) migration.run({ dbFile, directories })

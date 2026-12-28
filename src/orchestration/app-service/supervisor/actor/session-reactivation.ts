@@ -32,7 +32,7 @@ type DisplaySeedDeps = Pick<SessionRuntimeActorContext, "projectionReader"> & {
   readonly transcriptCache: Pick<SessionRuntimeActorContext["transcriptCache"], "read">
 }
 type OpenDisplayDeps = DisplaySeedDeps & Pick<SessionRuntimeActorContext, "sessionStore" | "manager"> & {
-  readonly directories: Pick<SessionRuntimeActorContext["directories"], "projectRoot">
+  readonly directories: Pick<SessionRuntimeActorContext["directories"], "projectRoot" | "stateDir">
 }
 type DisplaySeed = Awaited<ReturnType<typeof readBoundedChatDisplaySeed>>
 type RefreshOptions = { readonly keep: "turnInFlight" }
@@ -77,6 +77,7 @@ async function activateOnce(deps: ReactivationDeps, sessionId: string): Promise<
     store: deps.projectionReader,
     writer: deps.eventWriter,
     projectRoot: deps.directories.projectRoot,
+    stateDir: deps.directories.stateDir,
   }
   const protectedToolUseIds = new Set(childWorkflows?.linkedNonterminalWorkflowToolUseIds)
   const tree = await tryOpenConversationTree(treeOptions)
@@ -145,8 +146,8 @@ async function activateOnce(deps: ReactivationDeps, sessionId: string): Promise<
 export function chatExchangeOwner(deps: Pick<SessionRuntimeActorContext, "sessionStore" | "directories" | "sessionOwnerPid">, sessionId: string): ExchangeOwner {
   const entry = deps.sessionStore.get(sessionId)
   if (entry) return holdsTurn(entry) ? "live" : "idle"
-  if (isSessionOwnerGone(sessionId, deps.directories.projectRoot)) return "gone"
-  return isSessionOwnedBy(sessionId, deps.directories.projectRoot, deps.sessionOwnerPid) ? "idle" : "live"
+  if (isSessionOwnerGone(sessionId, deps.directories.stateDir)) return "gone"
+  return isSessionOwnedBy(sessionId, deps.directories.stateDir, deps.sessionOwnerPid) ? "idle" : "live"
 }
 
 /** Whether the chat's runner holds its turn: the turn is in flight, or a

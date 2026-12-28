@@ -14,13 +14,15 @@ import type { SessionEntry } from "../../../../src/orchestration/session-store/t
 import { loadQueueSnapshotFromReader } from "../../../../src/workflows/vm/recovery/workflow-view"
 import { publishTestWorkflow, startTestWorkflowMember } from "./_session-manager-fixtures"
 import { entryRuntimeDefaults } from "../../../../src/orchestration/session-store/entry-defaults"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 let tmpDir: string
 let reader: LocalSqliteEventStore
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "session-view-test-"))
-  reader = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+  reader = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
 })
 
 afterEach(() => {
@@ -29,7 +31,7 @@ afterEach(() => {
 })
 
 async function memberSession() {
-  const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store: reader })
+  const manager = createSessionManager({ ...projectFolders(tmpDir), executionCwd: tmpDir, store: reader })
   const workflowId = await publishTestWorkflow(manager)
   const sessionId = await startTestWorkflowMember(manager, reader, workflowId)
   return { manager, workflowId, sessionId }
@@ -85,7 +87,7 @@ describe("session view loading", () => {
   })
 
   it("returns no view before a chat exists or before its first user turn, then loads its duration", async () => {
-    const manager = createSessionManager({ projectRoot: tmpDir, executionCwd: tmpDir, store: reader })
+    const manager = createSessionManager({ ...projectFolders(tmpDir), executionCwd: tmpDir, store: reader })
     const conversationId = "conv-1"
     const sessionId = "chat-1"
     expect(await loadView(sessionId)).toBeNull()

@@ -34,13 +34,13 @@ const CloudAgentsConfigSchema = Schema.Struct({
   projects: described(Schema.Record(Schema.String, ProjectSchema).pipe(
     Schema.withDecodingDefaultTypeKey(Effect.succeed({})),
     Schema.annotate({ exampleKey: "/workspace/project" }),
-  ), "Cloud agent choices keyed by canonical project root."),
+  ), "Cloud agent choices keyed by the path at which Flywheel first opened the project. A rename of the folder keeps the key."),
 }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ projects: {} })))
 
 export const cloudAgentsConfigSection = {
   key: "cloud_agents", schema: CloudAgentsConfigSchema, owner: "Cloud agents",
   applications: [{ mode: "next-use", path: [] }], protocolExposure: "secret",
-  // A profile name and a project root mean nothing on another computer.
+  // A profile name and a path mean nothing on another computer.
   machineOnly: true,
 } as const satisfies ModuleConfigSection<typeof CloudAgentsConfigSchema>
 
@@ -71,17 +71,17 @@ function effective(project: StoredProject, automatic: Destination | undefined): 
     : { ...choice, agents }
 }
 
-/** Resolve just the requested root on agent launches and model requests. */
-export function cloudAgentsProject(config: Pick<ConfigOwner, "snapshot">, root: string): CloudAgentsProject | undefined {
+/** Resolve just the requested project on agent launches and model requests. */
+export function cloudAgentsProject(config: Pick<ConfigOwner, "snapshot">, addressName: string): CloudAgentsProject | undefined {
   const { projects, automatic } = cloudAgentsConfig(config)
-  const project = projects[root]
+  const project = projects[addressName]
   return project && effective(project, automatic)
 }
 
-/** Every project that is set up, by canonical root. */
+/** Every project that is set up, by its `address.name` (ARCH-DIRECTORIES-031). */
 export function cloudAgentsProjects(config: Pick<ConfigOwner, "snapshot">): ReadonlyMap<string, CloudAgentsProject> {
   const { projects, automatic } = cloudAgentsConfig(config)
-  return new Map(Object.entries(projects).map(([root, project]) => [root, effective(project, automatic)]))
+  return new Map(Object.entries(projects).map(([addressName, project]) => [addressName, effective(project, automatic)]))
 }
 
 interface Changes {
@@ -91,11 +91,11 @@ interface Changes {
 
 /** Reads and edits both scopes under the same file lock. Omit a field to keep it or pass null to delete it.
  * Returns whether an edit was requested. Rejects without publishing if the edit or write fails. */
-export async function editCloudAgents(config: ConfigOwner, root: string | undefined, edit: (project: StoredProject | undefined, automatic: Destination | undefined) => Changes): Promise<boolean> {
+export async function editCloudAgents(config: ConfigOwner, addressName: string | undefined, edit: (project: StoredProject | undefined, automatic: Destination | undefined) => Changes): Promise<boolean> {
   // Returning unchanged TOML still republishes it. Compare under the lock so a declined or resumed enrollment writes nothing.
   let patch: Changes
   const written = await config.mutateSection(cloudAgentsConfigSection, true, ({ projects, automatic }) => {
-    patch = edit(root === undefined ? undefined : projects[root], automatic)
+    patch = edit(addressName === undefined ? undefined : projects[addressName], automatic)
     return patch.automatic !== undefined || patch.project !== undefined
   }, (source) => {
     const apply = (text: string, path: string[], value: StoredProject | Destination | null | undefined) => {
@@ -105,15 +105,15 @@ export async function editCloudAgents(config: ConfigOwner, root: string | undefi
         : upsertSemanticAssignment(text, path, `{ ${Object.entries(value).map(([key, item]) => `${key} = ${JSON.stringify(item)}`).join(", ")} }`)
     }
     const next = apply(source, [cloudAgentsConfigSection.key, "automatic"], patch.automatic)
-    return root === undefined ? next : apply(next, [cloudAgentsConfigSection.key, "projects", root], patch.project)
+    return addressName === undefined ? next : apply(next, [cloudAgentsConfigSection.key, "projects", addressName], patch.project)
   })
   if (!written.ok && written.kind !== "stale") throw written.error
   return written.ok
 }
 
 /** Changes one project's effective choice atomically. Return undefined to forget it. Rejects on edit or write failure. */
-export async function changeCloudAgentsProject(config: ConfigOwner, projectRoot: string, change: (project: CloudAgentsProject | undefined) => CloudAgentsProject | undefined): Promise<void> {
-  await editCloudAgents(config, projectRoot, (before, automatic) => {
+export async function changeCloudAgentsProject(config: ConfigOwner, addressName: string, change: (project: CloudAgentsProject | undefined) => CloudAgentsProject | undefined): Promise<void> {
+  await editCloudAgents(config, addressName, (before, automatic) => {
     const project = change(before && effective(before, automatic))
     if (!project) return { project: null }
     const { inherited, agents, ...choice } = project

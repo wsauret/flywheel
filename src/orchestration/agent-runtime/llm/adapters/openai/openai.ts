@@ -1,6 +1,7 @@
 import OpenAI, { APIConnectionError, APIError } from "openai";
 import { Redacted } from "effect";
 import type { ResponseStreamEvent } from "openai/resources/responses/responses.js";
+import type { ProjectStateDir } from "../../../../../infra/platform/files/project-state-directory.js";
 import type { OpenAIAuth } from "../../../../../infra/providers/auth/openai/openai-auth-types.js";
 import type { AccessProviderCandidate, AccessProviderId } from "../../../../../infra/providers/llm/access/access-provider.js";
 import { computeUsagePrice, servedPricing } from "../../../../../infra/providers/llm/models/llm-helpers.js";
@@ -74,10 +75,10 @@ export async function createOpenAIAdapter(
      *  selection also reads; an adapter built outside it names no account and
      *  states nothing. */
     availability?: ProviderAvailability;
-    /** Startup-selected project root (ARCH-DIRECTORIES-003), injected by the composition
+    /** The project's data folder (ARCH-DIRECTORIES-003), injected by the composition
      *  root. The ChatGPT transport writes an opted-in failed-request dump under
      *  it and never rediscovers a directory of its own. */
-    projectRoot?: string;
+    stateDir?: ProjectStateDir;
   } = {},
 ): Promise<ConnectedClient> {
   const isChatGPT = auth.kind === "chatgpt";
@@ -86,7 +87,7 @@ export async function createOpenAIAdapter(
     : undefined;
   // The runtime owns retries; SDK retries would stack multiplicatively.
   const client = overrides.client ?? (isChatGPT
-    ? createChatGPTClient({ auth, oauthPersistence: overrides.oauthPersistence ?? "profile", tokenAccessor: chatGPTTokenAccessor, ...(overrides.availability && overrides.candidate ? { availability: overrides.availability, candidate: overrides.candidate } : {}), ...(overrides.projectRoot ? { projectRoot: overrides.projectRoot } : {}) })
+    ? createChatGPTClient({ auth, oauthPersistence: overrides.oauthPersistence ?? "profile", tokenAccessor: chatGPTTokenAccessor, ...(overrides.availability && overrides.candidate ? { availability: overrides.availability, candidate: overrides.candidate } : {}), ...(overrides.stateDir ? { stateDir: overrides.stateDir } : {}) })
     : new OpenAI({ apiKey: Redacted.value(auth.apiKey), maxRetries: 0 }));
   const accessProvider = overrides.accessProvider ?? (isChatGPT ? "chatgpt" : "openai_api");
   const extraHeaders = overrides.extraHeaders;
@@ -168,7 +169,7 @@ export async function createOpenAIAdapter(
             if (chatGPTTokenAccessor) {
               const wsResult = await tryChatGptAdapterTransport({
                 tokenAccessor: chatGPTTokenAccessor,
-                projectRoot: overrides.projectRoot,
+                stateDir: overrides.stateDir,
                 providerSessionKey: options.providerSessionKey,
                 promptCacheKey: options.promptCacheKey,
                 cacheRetention: options.cacheRetention,

@@ -413,9 +413,9 @@ Not: A change to a manifest field or a home-screen head tag that asks people to 
 
 ## ARCH-PROTOCOL-071: One account feed reports projects and their chats
 
-The account socket offers one feed of known projects with their state and of each project's listed chats: title, latest turn, working, question, stop, and unread state. It follows open projects from the state that their compositions already hold, without holding them open. It reads a closed project's chats from that project's own store with the same folds. Its rows are whole values, and a reconnect starts from a new snapshot. A client that lists or pages across projects reads this feed.
+The account socket offers one feed of known projects with their state and of each project's listed chats: title, latest turn, working, question, stop, and unread state. It follows open projects from the state that their compositions already hold, without holding them open. The service keeps the catalog between clients. A closed project's store remains authoritative. The service can resume a derived index only after proving its source and applying later changes. A reconnect starts from a current snapshot of whole rows. A client that lists or pages across projects reads this feed.
 Because: A finished chat does not keep its project open, so a closed project can hold chats that need the person.
-Not: A saved copy of a closed project's list, which any other process that opens the project makes wrong.
+Not: Serving saved rows without checking the project store for changes by another process.
 
 ## ARCH-PROTOCOL-072: Stopped and unread chats cross as one project set
 
@@ -428,5 +428,5 @@ When the session list appears, the shared client asks the search owner to bring 
 
 ## ARCH-PROTOCOL-073: One selector groups the session list for every client
 
-One shared selector files every listed chat under Needs you, or under Working or Recent of its project, and orders the projects, the groups, and their chats. A client that lists one project draws the same result without the project level. The terminal and the web client hold no grouping or ordering rule of their own.
+One shared selector files every listed chat under Needs you, or under Working or Recent of its project, and orders the projects, the groups, and their chats. The terminal supplies its local pins for the selector to order Recent within each project. A client that lists one project draws the result without the project level. The terminal and the web client hold no grouping or ordering rule of their own.
 Not: A grouping rule in each client that tests keep in step.

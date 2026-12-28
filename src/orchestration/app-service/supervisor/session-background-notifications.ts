@@ -1,3 +1,4 @@
+import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { completionWorkIds } from "../../session/control/background-work/background-work-notifications.js"
 import { createConversationTreeWriterController } from "../../chat/tree-writer.js"
@@ -11,6 +12,7 @@ type NotifiableEntry = SessionEntry
 interface BackgroundNotificationDeliveryContext {
   readonly sessionId: string
   readonly projectRoot: string
+  readonly stateDir: ProjectStateDir
   readonly projectionReader: AsyncEventStateReadSurface
   readonly eventWriter: AsyncEventWriter
   /** The session owner closes admission before teardown joins durable work. */
@@ -40,6 +42,7 @@ export function createBackgroundNotificationDelivery(ctx: BackgroundNotification
       conversationId,
       sessionId: ctx.sessionId,
       projectRoot: ctx.projectRoot,
+      stateDir: ctx.stateDir,
       store: ctx.projectionReader,
       projectionReader: ctx.projectionReader,
       writer: ctx.eventWriter,

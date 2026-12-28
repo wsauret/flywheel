@@ -78,7 +78,7 @@ describe("Usage module configuration", () => {
   test("generic settings mutations preserve TOML, enforce declarations and stale values, and reset the module default", async () => {
     const path = file("# keep\n[subscription_usage]\nalert_thresholds = [80, 95] # selected\n")
     const owner = await createRuntimeConfigOwner({ configPath: path, watch: false })
-    const projection = createRuntimeConfigProjection({ owner, projectRoot: "/scratch/project", publish: () => {} })
+    const projection = createRuntimeConfigProjection({ owner, userDataRoot: "/scratch/account", projectRoot: "/scratch/project", publish: () => {} })
     const mutate = (key: string, expected: readonly number[], desired: readonly number[]) => projection.mutate({ type: "config.mutate", target: { kind: "profile", profileId: "default" }, setting: { id: "module", section: subscriptionUsageConfigSection.key, key, expected: { kind: "value", value: expected }, desired } })
     try {
       expect(projection.view().values.profiles.default?.moduleSections?.subscription_usage?.alert_thresholds).toEqual([80, 95])
@@ -100,7 +100,7 @@ describe("Usage module configuration", () => {
     const source = 'disabled_modules = ["subscription-usage"]\n[subscription_usage]\nalert_thresholds = [80, 95]\n'
     const path = file(source)
     const owner = await createRuntimeConfigOwner({ configPath: path, watch: false })
-    const projection = createRuntimeConfigProjection({ owner, projectRoot: "/scratch/project", publish: () => {} })
+    const projection = createRuntimeConfigProjection({ owner, userDataRoot: "/scratch/account", projectRoot: "/scratch/project", publish: () => {} })
     try {
       expect(usageAlertThresholds(configSection(owner.snapshot().config, subscriptionUsageConfigSection), "default")).toEqual([80, 95])
       const migrated = readFileSync(path, "utf8")

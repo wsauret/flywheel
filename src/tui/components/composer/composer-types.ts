@@ -14,7 +14,7 @@ import type { ComposerAttachSlot } from "./attachments/create-composer-attach-sl
 import type { SpinnerStatusSource } from "../activity/create-spinner-status.js"
 import type { CommandOption } from "../../commands/command-catalog.js"
 import type { ComposerBorderLayout } from "./frame/composer-border-layout.js"
-import type { QuestionDockProps } from "../../shell/question-dock.js"
+import type { QuestionDockProps } from "../../shell/question/question-dock.js"
 
 interface QuestionAnswers {
   [question: string]: AgentInputAnswer
@@ -26,6 +26,11 @@ export interface ComposerHandle {
   /** Write the live buffer, with its caret, into the foreground's draft. */
   persistDraft(): void
   appendInput(sessionId: string, input: ChatInputLike): void
+  /** Reactive: whether an attachment still loads into a draft of any chat.
+   *  An unmount before it turns false loses the attachment. */
+  loadsAttachment(): boolean
+  /** Reactive: whether the box holds no text, also none of a paste that still arrives. */
+  isEmpty(): boolean
 }
 
 /** How the prompt treats a submission: false keeps the input, true takes it,

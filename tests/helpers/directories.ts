@@ -1,8 +1,11 @@
 import { afterAll, afterEach, onTestFinished } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { canonicalDirectory, FLYWHEEL_DIR_NAME, type StartupDirectories } from "../../src/infra/platform/files/directory-authorities.js";
+import { dirname, join, resolve } from "node:path";
+import { type AccountDirectories, canonicalDirectory, type ProjectFolders, type StartupDirectories } from "../../src/infra/platform/files/directory-authorities.js";
+import { resolveComposerHistoryPath } from "../../src/infra/platform/files/paths.js";
+import { entryName, type ProjectId } from "../../src/infra/projects/project-records.js";
+import { FLYWHEEL_DIR_NAME, projectStateDir } from "../../src/infra/platform/files/project-state-directory.js";
 import { removeWhenReleased } from "./remove-when-released.js";
 
 let accountHome: string | undefined;
@@ -68,6 +71,21 @@ export function temporaryDirectories(): (prefix: string) => string {
   };
 }
 
+/** Removes the folder at `root`, and returns once a folder that is made at the
+ *  same place is another one. ext4 gives the number of a removed folder to the
+ *  next one, and its birth times advance by some milliseconds at a time, so a
+ *  folder that is made at once would be the removed one by both. */
+export function removeForAnother(root: string): void {
+  const birthOf = (path: string): bigint => statSync(path, { bigint: true }).birthtimeNs;
+  const birth = birthOf(root);
+  rmSync(root, { recursive: true });
+  for (let next = birth; next === birth && birth !== 0n;) {
+    const probe = mkdtempSync(`${root}-probe-`);
+    next = birthOf(probe);
+    rmSync(probe, { recursive: true });
+  }
+}
+
 /** The directory to create a temporary directory in when a Unix socket will
  *  be bound inside it. A Unix socket path must stay under 104 bytes, and the
  *  private TMPDIR of a test process on macOS is too deep for that, so a POSIX
@@ -91,17 +109,46 @@ export function fileTemporaryDirectory(prefix: string): string {
   return dir;
 }
 
+/** The folders of the project at `projectRoot`, as a composition selects them.
+ *  A fixture that builds directory values of its own takes both from here. */
+export function projectFolders(projectRoot: string): ProjectFolders {
+  return { projectRoot, stateDir: projectStateDir(projectRoot) };
+}
+
+/** The account whose data root a test placed at `userDataRoot`. */
+export function accountAt(userDataRoot: string): AccountDirectories {
+  return { userDataRoot, accountHome: dirname(userDataRoot) };
+}
+
+/** An account that a release up to v0.1.7 ran projects with, so its new projects keep their data in their own folders. */
+export function accountOfEarlierRelease(userDataRoot: string): AccountDirectories {
+  mkdirSync(userDataRoot, { recursive: true, mode: 0o700 });
+  // Each of those releases makes this file when it runs a project.
+  writeFileSync(join(userDataRoot, "availability-authority-v1.sqlite"), "");
+  return accountAt(userDataRoot);
+}
+
+/** The id of a project for a test of an owner that reads no record. A test that
+ *  opens it by `testDirectories` names it by its root, so one value is both. */
+export const projectAt = (root: string): ProjectId => entryName(root);
+
 /** The directory authorities the CLI would publish for a test whose project and
  *  execution directories are the same, with the isolated account home above. */
 export function testDirectories(projectRoot: string, executionCwd: string = projectRoot): StartupDirectories {
   const home = testAccountHome();
   return {
-    projectRoot: canonicalTestDirectory(projectRoot),
+    ...projectFolders(canonicalTestDirectory(projectRoot)),
     executionCwd: canonicalTestDirectory(executionCwd),
     accountHome: home,
     userDataRoot: join(home, FLYWHEEL_DIR_NAME),
   };
 }
+
+/** What an account service's claim answers for a project whose data stays in its own folder. */
+export const claimedAt = <Claim>(id: ProjectId, claim: Claim) => ({ claim, directories: testDirectories(id) });
+
+/** What a terminal's connection says of the place of the project at `projectRoot`. */
+export const connectionAt = (projectRoot: string) => ({ projectRoot, promptHistoryPath: () => resolveComposerHistoryPath(projectFolders(projectRoot)) });
 
 /** The CLI canonicalizes every authority it publishes, so a fixture publishes
  *  canonical paths too: `/tmp` is a link on this platform, and Flywheel owns the

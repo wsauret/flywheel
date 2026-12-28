@@ -22,7 +22,7 @@ import { createAgentRuntime } from "../../../../../../src/orchestration/agent-ru
 import { isWebSocketSseFallbackActive, recordWebSocketFailure, recordWebSocketSuccess } from "../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/chatgpt-adapter/websocket-session.js";
 import { authDir } from "../../../../../../src/infra/platform/files/paths.js";
 import { createModelsClient } from "../../../../../../src/infra/providers/llm/models/models.js";
-import { temporaryDirectories, testDirectories } from "../../../../../helpers/directories.js";
+import { temporaryDirectories, testDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { testCapabilityModules, testEligibility, testProviderRegistry, testProviderSessionLifetime } from "../../../../../helpers/provider-authority.js";
 import { testRuntimeConfigCapture } from "../../../../../helpers/request-tool-surface.js";
 import { fixedDefinitions, repoDefinitions } from "../../../../../helpers/project-definitions.js";
@@ -51,7 +51,7 @@ const TEST_ELIGIBILITY = testEligibility({
     resolvedModelMetadata: fakeModelsClient.modelInfos.get(model),
   }],
 });
-const CLIENT_DIRECTORIES = { notify: () => {}, authDir: authDir(DIRECTORIES.userDataRoot, "default"), profileId: "default", projectRoot: DIRECTORIES.projectRoot, providers: testProviderRegistry(), eligibility: TEST_ELIGIBILITY, requestAdmission: EMPTY_ADMISSION, allowTrainingRoutes: false, providerSessionLifetime: testProviderSessionLifetime() };
+const CLIENT_DIRECTORIES = { notify: () => {}, authDir: authDir(DIRECTORIES.userDataRoot, "default"), profileId: "default", ...projectFolders(DIRECTORIES.projectRoot), providers: testProviderRegistry(), eligibility: TEST_ELIGIBILITY, requestAdmission: EMPTY_ADMISSION, allowTrainingRoutes: false, providerSessionLifetime: testProviderSessionLifetime() };
 const testModelsClient = () => fakeModelsClient;
 
 describe("createClient universal chain", () => {
@@ -199,7 +199,7 @@ describe("subscription usage binding", () => {
       ? { allowance: "refused", detail: "the current Copilot allowance cannot be verified." } as const
       : { allowance: "unknown" } as const;
     const requestAdmission = async () => Object.freeze({ subscriptionSpendAuthorizationFor, subscriptionAllowanceFor });
-    const options = { notify: () => {}, projectRoot: CLIENT_DIRECTORIES.projectRoot, providers, eligibility: TEST_ELIGIBILITY, availability: owner, requestAdmission, allowTrainingRoutes: false, providerSessionLifetime: testProviderSessionLifetime() };
+    const options = { notify: () => {}, ...projectFolders(CLIENT_DIRECTORIES.projectRoot), providers, eligibility: TEST_ELIGIBILITY, availability: owner, requestAdmission, allowTrainingRoutes: false, providerSessionLifetime: testProviderSessionLifetime() };
     const plan = providers.selection.plan("gpt-6-luna", connection, TEST_ELIGIBILITY);
 
     const ordinary = await createClient("gpt-5.5", testModelsClient(), { ...noKeysAuth, providers: authProviders({ base: noKeysAuth.providers, apiKeys: { openai_api: "api-key" } }),}, { ...options, authDir: connection.authDir, profileId: "default" });
@@ -234,7 +234,7 @@ describe("subscription usage binding", () => {
     const client = await createAdmittedClient(plan, testModelsClient(), connection, {
       notify: () => {},
       providerSessionLifetime: testProviderSessionLifetime(),
-      projectRoot: CLIENT_DIRECTORIES.projectRoot,
+      ...projectFolders(CLIENT_DIRECTORIES.projectRoot),
       providers,
       eligibility: TEST_ELIGIBILITY,
       availability: owner,
@@ -301,7 +301,7 @@ describe("subscription usage binding", () => {
       notify: () => {},
       providerSessionLifetime: testProviderSessionLifetime(),
       providers,
-      projectRoot: CLIENT_DIRECTORIES.projectRoot,
+      ...projectFolders(CLIENT_DIRECTORIES.projectRoot),
       allowTrainingRoutes: false,
       getProviderModelEligibility: eligibility,
       requestAdmission: async () => ({
@@ -602,7 +602,7 @@ describe("createAgentRuntime connection forwarding", () => {
     let selections = 0;
     const agent = capture.admit(new Map([["claude-sonnet-4-6", plan]])).createAgent({
       model: "claude-sonnet-4-6", effort: "low", purpose: { kind: "chat-routing-benchmark" }, onEvent: () => {},
-      executionCwd: DIRECTORIES.projectRoot, projectRoot: DIRECTORIES.projectRoot, userDataRoot: DIRECTORIES.userDataRoot, accountHome: DIRECTORIES.accountHome,
+      executionCwd: DIRECTORIES.projectRoot, ...projectFolders(DIRECTORIES.projectRoot), userDataRoot: DIRECTORIES.userDataRoot, accountHome: DIRECTORIES.accountHome,
       moduleSelection: () => { selections += 1; return composeFirstPartyModules(installed, ["subagents"]); },
       runtimeSurfaces: {}, toolProfile: "none", conversation: { kind: "stateless" }, lifecycle: { kind: "one-shot" },
     });

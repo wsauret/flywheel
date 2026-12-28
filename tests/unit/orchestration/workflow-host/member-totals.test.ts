@@ -9,6 +9,7 @@ import { advanceWorkflowMemberTotals, readHeldWorkflowMemberTotals, readWorkflow
 import { temporaryDirectories } from "../../../helpers/directories.js"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
 import { createdFact, memberCreated, sessionSummaryFact, usageFact } from "../../../fixtures/session-summary-history.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 const opened: { close(): void | Promise<void> }[] = []
@@ -44,7 +45,7 @@ function append(store: LocalSqliteEventStore, { position: _position, id: _id, se
 
 /** A workflow `wf` launched from chat `chat`, with `members` agents that each committed one usage entry. */
 function workflowWithMembers(members: number) {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(temporary("workflow-usage-")))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(temporary("workflow-usage-"))))
   append(store, createdFact(0, "chat", "chat"))
   for (let index = 0; index < members; index++) {
     append(store, memberCreated(`m${index}`, "wf", "chat"))
@@ -60,7 +61,7 @@ function workflowWithMembers(members: number) {
  *  `interleave` commits the members' facts round robin instead of one member
  *  after another, so the second member's row comes first by position. */
 function workflowsWithActivity(interleave: boolean) {
-  const file = resolveEventStoreDbFile(temporary("workflow-activity-"))
+  const file = resolveEventStoreDbFile(projectStateDir(temporary("workflow-activity-")))
   const store = createSqliteEventStore(file)
   append(store, createdFact(0, "chat", "chat"))
   const workflows = { wf: ["a0", "a1"], "wf-tool": ["t0", "t1"], "wf-usage": ["u0", "u1"] }
@@ -217,7 +218,7 @@ describe("readWorkflowUsage", () => {
 
   it.each(["{", "{}"])("isolates an unreadable budget row (%s) to its workflow while healthy totals advance", async (payload) => {
     const root = temporary("workflow-corrupt-usage-")
-    const file = resolveEventStoreDbFile(root)
+    const file = resolveEventStoreDbFile(projectStateDir(root))
     const store = createSqliteEventStore(file)
     try {
       append(store, createdFact(0, "chat", "chat"))
@@ -375,7 +376,7 @@ function appendAll(store: LocalSqliteEventStore, facts: readonly StoredFact[]): 
  *  `OWNERS` names the aggregates of its totals. */
 function workflowTree(unrelated = 0) {
   const root = temporary("workflow-tree-")
-  const file = resolveEventStoreDbFile(root)
+  const file = resolveEventStoreDbFile(projectStateDir(root))
   const store = createSqliteEventStore(file)
   opened.push(store)
   const adopted = (sessionId: string, parentId: string) => sessionSummaryFact(0, sessionId, "session.ownership.adopted", 1, {

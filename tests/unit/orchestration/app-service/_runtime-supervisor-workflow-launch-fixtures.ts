@@ -32,6 +32,8 @@ import { fullAuthority } from "../../../helpers/launch-authority.js"
 import { basename, join } from "node:path"
 import { resolveSessionDir } from "../../../../src/infra/platform/files/paths.js"
 import { stageWorkflowSource } from "../../../../src/orchestration/agent-runtime/tools/definitions/workflow-staging.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 const contexts: SupervisorTestContext[] = []
 const supervisors: RuntimeSupervisor[] = []
@@ -134,7 +136,7 @@ export function compose(ctx: SupervisorTestContext, options: {
         if (session?.kind !== "chat") throw new Error(`Session ${sessionId} is not a chat`)
         const aborted = Promise.withResolvers<void>()
         const { parentTurnEnds } = options
-        const treeWriter = createConversationTreeWriterController({ conversationId: session.conversationId, sessionId, projectRoot: ctx.baseDir, store: reader, projectionReader: reader, writer })
+        const treeWriter = createConversationTreeWriterController({ conversationId: session.conversationId, sessionId, ...projectFolders(ctx.baseDir), store: reader, projectionReader: reader, writer })
         writers.set(sessionId, treeWriter)
         if (options.realChat) {
           const stored = await createStoredChatSession({
@@ -165,7 +167,7 @@ export function compose(ctx: SupervisorTestContext, options: {
     }),
     workflowHosts: activeHosts,
     sessionViewLoader: createSessionViewLoader({ reader, projectionReader: reader }),
-    sessionStops: bindSessionStops({ hosts, modules: NO_MODULE_SERVICES, reader, projectionReader: reader, writer, projectRoot: ctx.baseDir, read: (id) => { options.onStopRead?.(id); return (options.manager ?? ctx.manager).read(id) }, deliverNotification: attachedRunnerDelivery(ctx.sessionStore) }),
+    sessionStops: bindSessionStops({ hosts, modules: NO_MODULE_SERVICES, reader, projectionReader: reader, writer, ...projectFolders(ctx.baseDir), read: (id) => { options.onStopRead?.(id); return (options.manager ?? ctx.manager).read(id) }, deliverNotification: attachedRunnerDelivery(ctx.sessionStore) }),
   })
   supervisors.push(supervisor)
   const createAgent = options.runsWorkflows
@@ -183,7 +185,7 @@ export function compose(ctx: SupervisorTestContext, options: {
   const controller = createWorkflowController({
     ...createDeps({
       manager: options.manager ?? ctx.manager,
-      projectRoot: ctx.baseDir,
+      ...projectFolders(ctx.baseDir),
       eventReader: reader,
       projectionReader: reader,
       eventWriter: writer,
@@ -228,7 +230,7 @@ export async function branch(ctx: SupervisorTestContext, sessionId: string) {
 /** A model's file launch, recorded at the tool boundary of its parent chat. */
 export async function modelCall(ctx: SupervisorTestContext, composition: ReturnType<typeof compose>, parentId: string) {
   const content = readFileSync(join(import.meta.dir, "../../../fixtures/workflow-project/workflows/repair.yaml"), "utf8")
-  const file = stageWorkflowSource({ kind: "content", content }, resolveSessionDir(parentId, ctx.baseDir), ctx.baseDir)
+  const file = stageWorkflowSource({ kind: "content", content }, resolveSessionDir(parentId, projectStateDir(ctx.baseDir)), ctx.baseDir)
   if ("error" in file) throw new Error(file.error)
   const source = { kind: "path" as const, path: join("scratch", "workflows", basename(file.path)) }
   const input = { source, description: "Build it" }

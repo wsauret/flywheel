@@ -1,6 +1,5 @@
 /** The cloud machines of one project's agents, in the one runtime that serves the project (ARCH-RUNTIME-101, 102). */
 
-import { join } from "node:path"
 import { createKeyedLanes } from "../../../../infra/async/ordered-lane.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -32,9 +31,10 @@ import { createConflictTurns } from "../landing/conflict-turns.js"
 import { createWorkLandings } from "../landing/work-landings.js"
 import { createChatEnvironment, type ChatWorkspace, type MachineLease } from "./chat-machine.js"
 import { createCloudEnvironment } from "./cloud-environment.js"
+import { createDirectoryNames } from "./directory-names.js"
 import { readEndedAgent, type EndedAgent } from "./ended-agents.js"
 import { createAgentMachine } from "./life/agent-machine.js"
-import { agentWorkRoot, createAgentStates, resumePoint, type AgentState } from "./life/agent-state.js"
+import { createAgentStates, privateGitFolder, resumePoint, type AgentState } from "./life/agent-state.js"
 import { createMachineEnds } from "./life/machine-ends.js"
 import { createMachineHolds, runHeld, type HoldOwner, type MachineHold } from "./life/machine-holds.js"
 import { machineAddress } from "./life/machine-address.js"
@@ -81,14 +81,15 @@ interface AgentUse extends MachineLease {
   readonly released: Promise<void>
 }
 
-export function createProjectAgents(served: ServedProject, lane: ServeLane, { aws, bundle, connection, sleep = abortableSleep, now = Date.now }: ProjectAgentsPorts = {}): ProjectAgents {
-  const { directories: { projectRoot, userDataRoot }, projectionReader: reader, eventWriter } = served
+export function createProjectAgents(served: ServedProject, lane: ServeLane, { aws, bundle, connection, sleep = abortableSleep, now = Date.now }: ProjectAgentsPorts = {}, rootIdentity?: string | null): ProjectAgents {
+  const { addressName, directories: { projectRoot, stateDir, userDataRoot }, projectionReader: reader, eventWriter } = served
   const leaving = new AbortController()
   const { signal } = leaving
   const run = ownedCommandRunner(served.launcher)
+  const access = createAccessStore(userDataRoot, lane)
   const images = createImageStore(userDataRoot, lane)
   const identities = createCloudIdentityStore(userDataRoot, lane)
-  const recorder = createLiveRecorder({ store: createLiveStore(userDataRoot, lane), projectRoot, now })
+  const recorder = createLiveRecorder({ store: createLiveStore(userDataRoot, lane), addressName, now })
 
   const clients = new Map<string, AwsClient>()
   const awsOf = (place: CloudPlace): AwsClient => {
@@ -98,7 +99,8 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
     return known
   }
 
-  const owner: HoldOwner = { get installation() { return images.installation() }, lane, projectRoot }
+  const owner: HoldOwner = { get installation() { return images.installation() }, lane, projectRoot: addressName }
+  const names = createDirectoryNames({ root: projectRoot, data: stateDir }, addressName)
   const cells = createMachineHolds({ reader, writer: eventWriter, now, owner })
   /** The holds, whose changes the clients see too. */
   const holds: typeof cells = {
@@ -116,9 +118,9 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
       recorder.ended(hold.clientToken)
     },
   }
-  const states = createAgentStates({ owner, reader, writer: eventWriter })
-  const environmentFiles = (): readonly string[] => cloudAgentsProject(served.config, projectRoot)?.environment_files ?? []
-  const landings = createWorkLandings({ stateRoot: join(agentWorkRoot(projectRoot), "git"), run, allowsEnvironmentFile: (path) => environmentFiles().includes(path) })
+  const states = createAgentStates({ owner, names, stateDir, reader, writer: eventWriter })
+  const environmentFiles = (): readonly string[] => cloudAgentsProject(served.config, addressName)?.environment_files ?? []
+  const landings = createWorkLandings({ stateRoot: privateGitFolder(stateDir), run, nameOf: names.nameOf, allowsEnvironmentFile: (path) => environmentFiles().includes(path) })
   const ends = createMachineEnds({ awsOf: ({ imageArn }) => awsOf(placeOf(imageArn)), holds, signal, sleep })
   const share: MachineProject["share"] = async ({ arn }, file) => {
     const place = placeOf(arn)
@@ -128,12 +130,12 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
   const writers = new Map<string, SessionFactWriter>()
 
   const project: MachineProject = {
-    projectRoot, landings, turns: createConflictTurns(), holds, ends, states, reader, awsOf, imageOf: (place) => servingImage(images.images(), projectRoot, place), share, now, sleep, connection,
+    projectRoot, stateDir, landings, turns: createConflictTurns(), holds, ends, states, reader, awsOf, imageOf: (place) => servingImage(images.images(), addressName, place), share, now, sleep, connection,
     access: createProjectAccess({
-      projectRoot, userDataRoot, destination: () => cloudAgentsProject(served.config, projectRoot),
-      read: createAccessStore(userDataRoot, lane).read,
+      projectRoot, userDataRoot, destination: () => cloudAgentsProject(served.config, addressName),
+      read: (_root, place) => access.read(addressName, place),
       cli: createAwsCli({ run, loginShellPath: processLoginShellPath.current }),
-    }),
+    }, rootIdentity),
     groups: createStartGroups({ landings, share, now }),
     live: { ...recorder, get refusal() { return recorder.refusal }, refused(place, message) {
       recorder.refused(place, message)
@@ -253,7 +255,7 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
   async function sweepAll(): Promise<void> {
     while (!signal.aborted) {
       const all = await holds.all()
-      const arns = new Set([...[...images.images()].flatMap(([arn, image]) => image.projectRoot === projectRoot ? [arn] : []), ...all.map(({ imageArn }) => imageArn)])
+      const arns = new Set([...[...images.images()].flatMap(([arn, image]) => image.projectRoot === addressName ? [arn] : []), ...all.map(({ imageArn }) => imageArn)])
       let wait: number | undefined
       for (const arn of arns) {
         const place = placeOf(arn)
@@ -280,6 +282,9 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
   /** Reads what an earlier runtime left. */
   const readLeft = async () => {
     const held = Map.groupBy(await holds.all(), ({ sessionId }) => sessionId)
+    for (const { sessionId, machineId: machine, installation, lane: startedBy, requestedAtMs } of await holds.foreign()) {
+      log.info("another Flywheel started a cloud machine of this project, which only that one can reach or end", { sessionId, machine, installation, lane: startedBy, requestedAtMs })
+    }
     const ended: { readonly sessionId: string; readonly agent: EndedAgent }[] = []
     const chats: string[] = []
     for (const sessionId of new Set([...held.keys(), ...await states.sessions()])) {

@@ -7,7 +7,7 @@ import { observeModelCatalog } from "../model/observe-model-catalog.js"
 import { createListModalKeys } from "../../../../components/modal/select/modal-list-keys.js"
 import { flattenWithCategories } from "../../../../components/modal/select/modal-select-helpers.js"
 import { AUTH_CONTROL_COPY } from "../../../../components/modal/modal-copy.js"
-import type { ProfileModalResult } from "../../../../modals/profile-modal-types.js"
+import type { ProfileModalResult } from "../../../../modals/auth/profile-modal-types.js"
 import type { ModalContext, ModalHandle } from "../../../../components/modal-stack.js"
 import type { ShellServices } from "../../../state/shell-state.js"
 

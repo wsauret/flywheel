@@ -354,7 +354,8 @@ export interface MountedRowRegistry {
    *  inside a mounted row. */
   contentRow(el: Renderable): number | undefined
   /** The first and last mounted block and how many rows mount, for a
-   *  diagnostic record. Walks every mounted row; no frame path calls it. */
+   *  change of the width and a diagnostic record. Walks every mounted row; no
+   *  scroll frame calls it. */
   mountedRange(): { readonly first: number; readonly last: number; readonly count: number } | undefined
 }
 
@@ -598,11 +599,13 @@ export function createViewport(
     if (!snap || snap.generation !== state.generation || first >= v.first || v.scrollTop < v.firstTop) return v
     return { ...v, scrollTop: v.scrollTop + heightIndex().blockIndexToRowOffset(v.first) - v.firstTop }
   })
-  function sync(e: ScrollBoxRenderable, dragging: boolean) {
+  /** `shift` is how far the rows move in the layout that this frame still does. */
+  function sync(e: ScrollBoxRenderable, dragging: boolean, shift = 0) {
+    const scrollTop = Math.max(0, e.scrollTop + shift)
     const first = untrack(snapshot)?.window.startBlockIndex ?? 0
-    publish(v => v.scrollTop === e.scrollTop && v.viewportRows === e.viewport.height && v.dragging === dragging && v.first === first
+    publish(v => v.scrollTop === scrollTop && v.viewportRows === e.viewport.height && v.dragging === dragging && v.first === first
       ? v
-      : { scrollTop: e.scrollTop, viewportRows: e.viewport.height, dragging, first, firstTop: untrack(heightIndex).blockIndexToRowOffset(first) })
+      : { scrollTop, viewportRows: e.viewport.height, dragging, first, firstTop: untrack(heightIndex).blockIndexToRowOffset(first) })
   }
   /** Absolute blocks on screen and one screen on either side. A folded row
    * can hold more than the block budget, so both store trims and explicit

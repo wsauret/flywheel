@@ -1,3 +1,4 @@
+import type { ProjectFolders } from "../../../infra/platform/files/directory-authorities.js"
 import type { ManagedPackageMutation, ManagedPackageReach, ManagedPackageWrites } from "../../module-contract/module-seams.js"
 import type { SkillManageToolDeps } from "./tools/skill-manage.js"
 import { planSkillMutation } from "./skills/skill-mutation-plan.js"
@@ -12,8 +13,8 @@ export function createManagedPackageWrites(deps: SkillManageToolDeps): ManagedPa
   const consent = deps.store && deps.sessionId ? { store: deps.store, sessionId: deps.sessionId } : undefined
   // The check and the publication plan through this one function, so they
   // refuse for the same reasons.
-  const plan = (projectRoot: string, mutation: ManagedPackageMutation, reach: ManagedPackageReach) => {
-    const config = { projectRoot, userDataRoot: deps.userDataRoot, registry: deps.registry }
+  const plan = ({ projectRoot, stateDir }: ProjectFolders, mutation: ManagedPackageMutation, reach: ManagedPackageReach) => {
+    const config = { projectRoot, stateDir, userDataRoot: deps.userDataRoot, registry: deps.registry }
     const uncontained = refuseUncontainedSkillStores(config)
     if (uncontained) return refused(uncontained)
     const planned = planSkillMutation(config, deps.origin, mutation)
@@ -24,21 +25,21 @@ export function createManagedPackageWrites(deps: SkillManageToolDeps): ManagedPa
   return {
     review: deps.origin.kind === "review",
     ...(consent ? { consent } : {}),
-    check({ projectRoot, mutation, reach }) {
+    check({ project, mutation, reach }) {
       if (reach === "global" && !consent) return NO_GLOBAL_AUTHORITY
-      const planned = plan(projectRoot, mutation, reach)
+      const planned = plan(project, mutation, reach)
       return planned.kind === "refused" ? planned.error : undefined
     },
-    async applyGlobal({ projectRoot, mutation, toolUseId, writer }) {
+    async applyGlobal({ project, mutation, toolUseId, writer }) {
       if (!consent) return refused(NO_GLOBAL_AUTHORITY)
-      const planned = plan(projectRoot, mutation, "global")
+      const planned = plan(project, mutation, "global")
       if (planned.kind === "refused") return planned
       const publication = await publishSkillMutation({ config: planned.config, origin: deps.origin, plan: planned.plan, writer, global: { sessionId: consent.sessionId, toolUseId, store: consent.store, writer } })
       if (publication.kind === "refused" || publication.kind === "stale") return refused(publication.error)
       return { kind: "written", auditPending: publication.kind === "published_unsettled" }
     },
-    async applyProject({ projectRoot, mutation, writer }) {
-      const planned = plan(projectRoot, mutation, "project")
+    async applyProject({ project, mutation, writer }) {
+      const planned = plan(project, mutation, "project")
       if (planned.kind === "refused") return planned
       const publication = await publishSkillMutation({ config: planned.config, origin: deps.origin, plan: planned.plan, writer })
       if (publication.kind === "refused" || publication.kind === "stale") return refused(publication.error)

@@ -12,7 +12,6 @@ import type { PrepareImage } from "../../../../../src/orchestration/modules/clou
 import { createCloudAgentsService } from "../../../../../src/orchestration/modules/cloud-agents/service.js"
 import type { CloudAgentsView } from "../../../../../src/protocol/modules/cloud-agents.js"
 import { failedBuildView, runningView } from "../../../../fixtures/cloud-agents.js"
-import { testDirectories } from "../../../../helpers/directories.js"
 import { fakeOwnedCommandRunner, ownedCommandResult } from "../../../../helpers/owned-command-fake.js"
 import { buildRuns, CHOICE, cloudComputers, endBuild, INPUTS, NO_MACHINES, noun, prepared, PROJECT, setUp } from "./_cloud-computer.js"
 import { ACCOUNT, type fakeAws, REGION } from "./_fake-aws.js"
@@ -23,7 +22,10 @@ afterEach(() => { process.exitCode = 0 })
 describe("flywheel cloud-agents", () => {
   test("a managed host issues only a public certificate without AWS sign-in, even after a restart", async () => {
     const machine = { account: ACCOUNT, region: REGION, instance: "i-0123456789abcdef0" }
-    const { account, aws, start } = await computer({ managedMachine: async () => JSON.stringify(machine) })
+    const { account, aws, start } = await computer({
+      managedMachine: async () => JSON.stringify(machine),
+      nameOf: () => { throw new Error("Another project was here before.") },
+    })
     const result = await noun(account)("setup", "--machine-certificate")
     expect(result.exitCode).toBe(0)
     expect(JSON.parse(result.text)).toEqual({ ...machine, authority: expect.stringContaining("BEGIN CERTIFICATE") })
@@ -34,7 +36,10 @@ describe("flywheel cloud-agents", () => {
   })
 
   test("remote setup joins one durable image build and the host stays busy across projects until it ends", async () => {
-    const { aws, account, packed } = await computer()
+    const { aws, account, packed } = await computer({ nameOf: (root) => {
+      if (root !== PROJECT) throw new Error("Another project was here before.")
+      return root
+    } })
     const run = noun(account)
     const idle = () => noun(account, "/another")("status", "--check-idle")
     expect((await idle()).exitCode).toBe(0)
@@ -172,7 +177,7 @@ describe("flywheel cloud-agents", () => {
     while (control.view(PROJECT).image?.state !== "ready") await Bun.sleep(0)
     const restarted = createCloudAgentsControl({ ...ports, account: service, prepareImage: prepared, machines: { ...NO_MACHINES, today: () => [{ region: REGION, ranMs: 7_200_000, running: 0 }] }, buildRole: BUILD_ROLE })
     expect(restarted.machines(PROJECT).today).toBeNull()
-    expect((await noun(createCloudAgentsAccount(service, restarted))("status")).text).toContain("Cost today, all projects: ~$0.25")
+    expect((await noun(createCloudAgentsAccount(service, restarted, (root) => root))("status")).text).toContain("Cost today, all projects: ~$0.25")
   })
 
   test("a broken local assessment store does not prevent AWS cleanup", async () => {
@@ -184,6 +189,26 @@ describe("flywheel cloud-agents", () => {
     expect([aws.buckets.size, aws.anchors.length]).toEqual([0, 0])
     expect(outcome.exitCode).toBe(1)
     expect(outcome.text).toContain("local access assessments")
+  })
+
+  test("a project whose folder was renamed keeps its account, and its files come from where it is now", async () => {
+    const read: string[] = []
+    let root: string | undefined = "/work/renamed"
+    const { aws, account, control, service } = await computer({
+      nameOf: (at) => at === "/work/renamed" ? PROJECT : at, rootOf: () => root,
+      prepareImage: async (at, ...reading) => { read.push(at); return await prepared(at, ...reading) },
+    })
+    await setUp(control)
+    const run = noun(account, "/work/renamed")
+    expect((await run("status")).text).toContain(ACCOUNT)
+    const building = run("build", "--account", ACCOUNT)
+    await endBuild(aws, "SUCCESSFUL")
+    expect((await building).exitCode).toBe(0)
+    expect(new Set(read)).toEqual(new Set(["/work/renamed"]))
+    expect([...service.projects().keys()]).toEqual([PROJECT])
+    expect(await control.removalPlan(PROJECT)).toMatchObject({ projects: ["renamed"] })
+    root = undefined
+    expect(await control.projectFiles(PROJECT)).toEqual({ kind: "problem", problem: { message: "The folder of this project is gone." } })
   })
 
   test("a removal takes the region of the profile, also for a project that is not set up", async () => {
@@ -294,7 +319,7 @@ describe("the control", () => {
     await setUp(control)
     control.build(PROJECT, ACCOUNT)
     await started.promise
-    await service.setUp({ projectRoot: PROJECT, ...CHOICE, confirmedAccount: ACCOUNT, region: "eu-west-1" })
+    await service.setUp({ addressName: PROJECT, ...CHOICE, confirmedAccount: ACCOUNT, region: "eu-west-1" })
     packing.resolve()
     while (control.builds(PROJECT)) await Bun.sleep(0)
     expect(control.view(PROJECT).image).toMatchObject({ state: "failed", failure: { message: expect.stringContaining("in eu-west-1 now") } })
@@ -480,7 +505,7 @@ describe("the project's service", () => {
     }
     const made = createCloudAgentsService({
       accountModules: { service: (handle) => composeModuleServices([["cloud-agents", { control }]]).get(handle), fault: () => undefined, subscribe: () => () => {} },
-      directories: testDirectories(PROJECT), enabled: () => true, chatDefault: () => ({ kind: "pending" }), onSelectionChanged: () => () => {},
+      project: { address: { name: PROJECT } }, enabled: () => true, chatDefault: () => ({ kind: "pending" }), onSelectionChanged: () => () => {},
       notify: async (notice) => { notices.push(notice) },
       publish: ({ payload }) => { if (payload.kind === "cloud_agents.changed") published.push(payload.cloudAgents) },
     })
@@ -496,8 +521,8 @@ describe("the project's service", () => {
       reads.push(args[0])
       return await prepared(...args)
     } })
-    const routes = (projectRoot: string) => {
-      const modules = composeModuleServices([["cloud-agents", { projectRoot, control: () => control, followGuidance: () => {} }]])
+    const routes = (addressName: string) => {
+      const modules = composeModuleServices([["cloud-agents", { addressName, control: () => control, followGuidance: () => {} }]])
       const made = composeAccountModuleProtocolRuntimes([cloudAgentsModule], { modules, publish: () => undefined, snapshotPosition: () => 0 }, () => ["cloud-agents"])
       running.push(made)
       return made

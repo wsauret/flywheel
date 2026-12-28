@@ -1,8 +1,8 @@
 import { useRenderer } from "@opentui/solid"
-import { createMemo, onCleanup } from "solid-js"
+import { createMemo, createSignal, onCleanup } from "solid-js"
 import { useKeymap } from "@tui/context/keymap"
 import { usesPerCommand } from "../../protocol/client/commands/command-menu.js"
-import { launchOutbox, type LaunchState } from "../../infra/update/distribution/launch-state.js"
+import { launchOutbox, type LaunchProjectPlace } from "../../infra/update/distribution/launch-state.js"
 import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import { commandSpecs, commandsToOptions } from "../commands/command-catalog.js"
 import { buildCommandDefinitions } from "../commands/command-definitions.js"
@@ -23,25 +23,25 @@ import { snapshotSeeded } from "../transcript/transcript-store/output-transcript
  *  draft cache, the chat submissions and the drafts they return, the prompt
  *  history, the slots that fill the prompt from outside, the foreground
  *  session's chat actions, and the command catalog its slash popup lists. */
-export function createShellComposer(deps: { readonly appService: AttachedRuntimeClient; readonly stateRoot: string; readonly launchState: LaunchState | undefined }) {
+export function createShellComposer(deps: { readonly appService: AttachedRuntimeClient; readonly promptHistoryPath: () => string; readonly handed: LaunchProjectPlace | undefined }) {
   const { signals, services } = useShellState()
   const { keymap } = useKeymap()
   const renderer = useRenderer()
-  // A predecessor terminal's drafts are in place before the composer mounts.
-  const draftCache = createDraftCache(deps.launchState)
+  // The drafts handed over are in place before the composer mounts.
+  const draftCache = createDraftCache(deps.handed)
   const submissions = createTerminalChatSubmissions({
     dispatch: (sessionId, input) => deps.appService.dispatch({ type: "session.send", sessionId, input }),
     lanes: deps.appService,
-    unsent: deps.launchState === undefined ? [] : launchOutbox(deps.launchState),
+    unsent: deps.handed === undefined ? [] : launchOutbox(deps.handed),
     report: (message, variant) => services.showToast({ message, variant }),
     position: (sessionId) => { const range = services.transcripts.visibleRange(sessionId); return range !== undefined && snapshotSeeded(range) ? range.totalBlocks : undefined },
     transcript: (sessionId) => { const range = services.transcripts.visibleRange(sessionId); return range !== undefined && snapshotSeeded(range) ? { blocks: range.blocks, hasNewer: range.window.hasAfter } : undefined },
     context: () => ({ health: signals.runtimeHealth().kind, foregroundId: signals.foregroundId() }),
   })
   // The mounted prompt replaces this handle; until then a draft goes to the cache.
-  let handle: ComposerHandle = { adoptDraft: draftCache.adopt, persistDraft: () => {}, appendInput: (sessionId, input) => mergeInputIntoDraft(draftCache, sessionId, input) }
+  const [handle, mount] = createSignal<ComposerHandle>({ adoptDraft: draftCache.adopt, persistDraft: () => {}, appendInput: (sessionId, input) => mergeInputIntoDraft(draftCache, sessionId, input), loadsAttachment: () => false, isEmpty: () => false })
   const composerReturns = createTerminalComposerReturns({
-    client: deps.appService, composer: () => handle, drafts: draftCache, submissions: () => submissions,
+    client: deps.appService, composer: handle, drafts: draftCache, submissions: () => submissions,
     row: signals.sessionRow,
     report: (message, variant) => services.showToast({ message, variant }),
   })
@@ -61,9 +61,12 @@ export function createShellComposer(deps: { readonly appService: AttachedRuntime
     draftCache,
     submissions,
     composerReturns,
-    handle: (): ComposerHandle => handle,
-    mount: (mounted: ComposerHandle): void => { handle = mounted },
-    promptHistory: usePromptHistoryPersistence(deps.stateRoot),
+    handle,
+    mount: (mounted: ComposerHandle): void => { mount(mounted) },
+    /** Whether something of the person is still on its way: a message that
+     *  waits for the runtime's answer, or an attachment that loads into its draft. */
+    unsettled: (): boolean => submissions.waits() || handle().loadsAttachment(),
+    promptHistory: usePromptHistoryPersistence(deps.promptHistoryPath),
     // Created ahead of the surface that hands files into it; the composer
     // registers its sink once its textarea mounts.
     attachSlot: createComposerAttachSlot(),

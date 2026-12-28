@@ -23,8 +23,9 @@ import { removeOwnerPid } from "../../../../src/orchestration/session/pid-lock.j
 import { createProjectStateSessionManager } from "../../../../src/orchestration/app-service/project-state/project-state-sessions.js"
 import { ensureSessionRoleSnapshot } from "../../../../src/orchestration/config/models/session-role-resolver.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorBaseDeps } from "../../../fixtures/runtime-supervisor-fixtures.js"
-import { testDirectories } from "../../../helpers/directories.js"
+import { testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { openProjectState } from "../../../helpers/project-recovery.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 async function openExistingTree(options: Parameters<typeof tryOpenConversationTree>[0]) {
   const tree = await tryOpenConversationTree(options)
@@ -39,9 +40,9 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
     const initialMessages: ConversationMessage[] = Array.from({ length: 70 }, (_, index) => ({ kind: "user", content: `durable-${index}` }))
 
     function openCycle() {
-      const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(baseDir)))
+      const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(projectStateDir(baseDir))))
       const store = runtime.runSync(LocalEventStoreService)
-      const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+      const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store })
       const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
       const workflowHosts = createWorkflowHosts({ runtime, writer: runtime.runSync(EventStoreWriterService), served: false, projectionReader: runtime.runSync(EventReaderService), attachChildProjection: childSessionProjectionAttachment(sessionStore) })
       const supervisor = createRuntimeSupervisor({
@@ -114,9 +115,9 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
 
   test("explicit activation reconciles before attaching an idle runner and seeds the reconciled display", async () => {
     const baseDir = mkdtempSync(join(tmpdir(), "flywheel-reactivation-reconcile-"))
-    const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(baseDir)))
+    const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(projectStateDir(baseDir))))
     const store = runtime.runSync(LocalEventStoreService)
-    const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+    const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store })
     const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
     const workflowHosts = createWorkflowHosts({ runtime, writer: runtime.runSync(EventStoreWriterService), served: false, projectionReader: runtime.runSync(EventReaderService), attachChildProjection: childSessionProjectionAttachment(sessionStore) })
     const sessionId = await manager.createChat({ id: "cold-parent", name: "Cold parent", initialState: "inactive" })
@@ -166,9 +167,9 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
   // other call in its writer, so the committed branch does not show it.
   test("activating an open session whose turn waits on a question writes nothing into its open exchange", async () => {
     const baseDir = mkdtempSync(join(tmpdir(), "flywheel-reactivation-live-exchange-"))
-    const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(baseDir)))
+    const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(projectStateDir(baseDir))))
     const store = runtime.runSync(LocalEventStoreService)
-    const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+    const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store })
     const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
     const workflowHosts = createWorkflowHosts({ runtime, writer: runtime.runSync(EventStoreWriterService), served: false, projectionReader: runtime.runSync(EventReaderService), attachChildProjection: childSessionProjectionAttachment(sessionStore) })
     const sessionId = await manager.createChat({ id: "live-exchange", name: "Live exchange", initialState: "inactive" })
@@ -229,11 +230,11 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
     // Committed before the capture's guard reads the session's sequence.
     await ctx.store.append({ aggregateId: `session:${sessionId}`, sessionId, type: "tool.input.completed", version: 2, actor: "agent", timestamp: 1,
       payload: { toolUseId: "cut-read", providerCallId: "cut-read", providerToolName: "read", modelRequestId: "request-1", toolName: "read", input: {}, inputBytes: 2, inputSha256: "input", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false } })
-    removeOwnerPid(sessionId, ctx.baseDir)
+    removeOwnerPid(sessionId, projectStateDir(ctx.baseDir))
     // The state Worker's composition: its recovery gate, and the history
     // barrier of its `history.correct`, which settles an owed recovery first.
     const state = openProjectState({ directories: testDirectories(ctx.baseDir), reader, writer })
-    const correction = createHistoryCorrection({ dbFile: resolveEventStoreDbFile(ctx.baseDir), store: state.projectionReader, writer })
+    const correction = createHistoryCorrection({ dbFile: resolveEventStoreDbFile(projectStateDir(ctx.baseDir)), store: state.projectionReader, writer })
     registerHistoryCorrection(state.projectionReader, { corrected: async (id, owner) => { await state.gate.settle([owner]); return correction.corrected(id, owner) } })
     ctx.store.writerLane.admitWritesThrough(state.gate.admission)
     const manager = {
@@ -282,9 +283,9 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
     ["parked on background work", { runnerState: "idle", waitingOnBackgroundWork: true }],
   ] as const)("activating an open session keeps the display of a turn in flight (%s) and re-reads a display at rest from the log", async (_inFlight, turn) => {
     const baseDir = mkdtempSync(join(tmpdir(), "flywheel-reactivation-open-"))
-    const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(baseDir)))
+    const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(projectStateDir(baseDir))))
     const store = runtime.runSync(LocalEventStoreService)
-    const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+    const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store })
     const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
     const workflowHosts = createWorkflowHosts({ runtime, writer: runtime.runSync(EventStoreWriterService), served: false, projectionReader: runtime.runSync(EventReaderService), attachChildProjection: childSessionProjectionAttachment(sessionStore) })
     const sessionId = await manager.createChat({ id: "open-chat", name: "Open chat", initialState: "inactive" })

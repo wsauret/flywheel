@@ -15,14 +15,14 @@ import { capabilityAccessHolding, makeContext as makeToolContext, testGrant } fr
 import { publishSkillRevision } from "../../../../../../src/workflows/skills/skill-schema.js";
 import { loadSkillDefinitions, ownedSkillStoreDirs } from "../../../../../../src/workflows/skills/skills.js";
 import { parseSkillFact } from "../../../../../../src/workflows/skills/skill-facts.js";
-import { fileTemporaryDirectory } from "../../../../../helpers/directories.js";
+import { fileTemporaryDirectory, projectFolders } from "../../../../../helpers/directories.js";
 import { discardingSessionFactWriter } from "../../../../../helpers/event-writer-doubles.js";
 
 const TMP = fileTemporaryDirectory("flywheel-skill-manage-tool-test-");
 const CWD = join(TMP, "project");
 const HOME = join(TMP, "home");
 // The directory authorities of this test's project and account state (ARCH-DIRECTORIES-001).
-const DIRS = { projectRoot: CWD, accountHome: HOME, userDataRoot: join(HOME, ".flywheel") };
+const DIRS = { ...projectFolders(CWD), accountHome: HOME, userDataRoot: join(HOME, ".flywheel") };
 
 let recorded: Array<{ type: string; payload: { [key: string]: unknown } }> = [];
 let contentNodes = new Map<string, SessionContentNode>();
@@ -64,7 +64,7 @@ function makeTool(publishDefinitions?: SkillManageToolDeps["publishDefinitions"]
 function makeContext(): DispatchedToolContext {
   return makeToolContext({
     executionCwd: CWD,
-    projectRoot: CWD,
+    ...projectFolders(CWD),
     sessionId: "sess-1",
     toolUseId: "tool-global-test",
     sessionEventWriter: discardingSessionFactWriter({

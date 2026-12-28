@@ -104,6 +104,8 @@ const OVERRIDE_README_FOOTER = [
   "",
 ].join("\n")
 
+const PROJECT_DATA_FOLDER = "The data folder of a project is `~/.flywheel/projects/<name>/`, or `.flywheel/` in the project. `/projects` in the terminal shows which."
+
 interface OverrideReadmes {
   readonly [dir: string]: string
 }
@@ -114,7 +116,9 @@ const OVERRIDE_DIR_READMES = {
     "",
     "Files in this directory override the bundled agent personas for every project on this machine. The file name selects the persona it replaces, for example `explorer.md`.",
     "",
-    "Precedence, highest first: `<project>/.flywheel/agents/`, this directory, the bundled defaults.",
+    "Precedence, highest first: the `agents/` directory in the data folder of the project, this directory, the bundled defaults.",
+    "",
+    PROJECT_DATA_FOLDER,
     "",
     OVERRIDE_README_FOOTER,
   ].join("\n"),
@@ -123,7 +127,9 @@ const OVERRIDE_DIR_READMES = {
     "",
     "Skill packages in this directory install for every project on this machine. A package is a directory that holds a `SKILL.md` file, for example `my-skill/SKILL.md`. A package directory with the same name as a bundled package replaces it.",
     "",
-    "Precedence, highest first: `<project>/.flywheel/skills/`, this directory, `~/.agents/skills/`, the bundled defaults.",
+    "Precedence, highest first: the `skills/` directory in the data folder of the project, this directory, `~/.agents/skills/`, the bundled defaults.",
+    "",
+    PROJECT_DATA_FOLDER,
     "",
     OVERRIDE_README_FOOTER,
   ].join("\n"),

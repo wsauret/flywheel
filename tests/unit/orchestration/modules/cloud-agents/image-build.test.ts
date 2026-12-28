@@ -27,7 +27,7 @@ async function failedBuild(aws: FakeAws, end: { readonly log: readonly string[];
       const version = image?.versions.at(-1)
       if (version !== undefined && end.stateReason !== undefined) version.stateReason = end.stateReason
     },
-  }, { account: ACCOUNT, lane: "installed", installation: await store.identify(), projectRoot: "/work/app" }, {
+  }, { account: ACCOUNT, lane: "installed", installation: await store.identify(), addressName: "/work/app" }, {
     file: new Blob(["zip"]), inputs: { setupScript: "a", dependencyFiles: "b", recipe: "1", commit: "c", head: "head-1" }, [Symbol.asyncDispose]: async () => {},
   }, () => {})
   const directory = join(root, "cloud-agents")

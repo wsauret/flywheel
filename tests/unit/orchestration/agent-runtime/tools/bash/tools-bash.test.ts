@@ -18,7 +18,7 @@ import { FileReadLedger } from "../../../../../../src/orchestration/agent-runtim
 import { canonicalMutationPath } from "../../../../../../src/infra/process/locks/file-mutation-queue.js";
 import { agentBrowserBinDir } from "../../../../../../src/infra/platform/native-assets.js";
 import * as treeSitter from "../../../../../../src/infra/parsing/tree-sitter-parser.js";
-import { fileTemporaryDirectory, temporaryDirectories } from "../../../../../helpers/directories.js";
+import { fileTemporaryDirectory, temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import type { RuntimeToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import type { LineRanker } from "../../../../../../src/orchestration/agent-runtime/tools/bash/execution/shell-runtime-types.js";
 import { createNestedToolDispatchBatch } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
@@ -53,7 +53,7 @@ describe("bash tool: file reads count as reads", () => {
     const ledger = new FileReadLedger();
     const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({ exited: Promise.resolve({ code: exitCode, signal: null, statusOf: "payload" as const, ownership: "surrendered" as const }) }));
     const operations = output ? commandOutputOps(output(root)) : makeMockOps();
-    await dispatch(createBashDefinition({ ...bashExecution(), operations, postExitDrainGraceMs: 0, executionOutputThrottleMs: 0 }), { command }, makeContext({ executionCwd: root, projectRoot: root, spawnOwned: spawn.spawnOwned, readLedger: ledger }));
+    await dispatch(createBashDefinition({ ...bashExecution(), operations, postExitDrainGraceMs: 0, executionOutputThrottleMs: 0 }), { command }, makeContext({ executionCwd: root, ...projectFolders(root), spawnOwned: spawn.spawnOwned, readLedger: ledger }));
     return { root, ledger };
   }
 
@@ -323,7 +323,7 @@ describe("bash tool: lines chosen by relevance", () => {
     });
     return { tool, requests };
   }
-  const context = (overrides: Parameters<typeof makeContext>[0] = {}) => makeContext({ executionCwd: root, projectRoot: root, scratchDir: root, spawnOwned: ownedSpawnProbe().spawnOwned, retrievalSessionId: "conversation", ...overrides });
+  const context = (overrides: Parameters<typeof makeContext>[0] = {}) => makeContext({ executionCwd: root, ...projectFolders(root), scratchDir: root, spawnOwned: ownedSpawnProbe().spawnOwned, retrievalSessionId: "conversation", ...overrides });
 
   it("keeps the best line of long output, says what it was scored against, and hands over the full output", async () => {
     const { tool, requests } = rankedBash();
@@ -398,7 +398,7 @@ describe("bash tool: worktrees that a command creates", () => {
   async function recordAfter(command: string, project: string, onLaunch: () => void) {
     const execution = bashExecution();
     const spawn = ownedSpawnProbe(() => { onLaunch(); return makeMockOwnedProcess(); });
-    const result = await dispatch(createBashDefinition({ ...execution, operations: makeMockOps(), postExitDrainGraceMs: 0, executionOutputThrottleMs: 0 }), { command }, makeContext({ executionCwd: project, projectRoot: project, spawnOwned: spawn.spawnOwned }));
+    const result = await dispatch(createBashDefinition({ ...execution, operations: makeMockOps(), postExitDrainGraceMs: 0, executionOutputThrottleMs: 0 }), { command }, makeContext({ executionCwd: project, ...projectFolders(project), spawnOwned: spawn.spawnOwned }));
     expect(result.outcome).toBe("ok");
     return execution.shell.worktrees;
   }
@@ -463,7 +463,7 @@ describe("bash tool: command policy (via tool)", () => {
   const directory = temporaryDirectories();
   const runCommand = (command: string, availableTools: ReadonlySet<string>) => {
     const def = createBashDefinition({ ...bashExecution(), operations: makeMockOps() });
-    return dispatch(def, { command }, makeContext({ executionCwd: "/scratch", projectRoot: "/scratch", availableTools, spawnOwned: ownedSpawnProbe().spawnOwned }));
+    return dispatch(def, { command }, makeContext({ executionCwd: "/scratch", ...projectFolders("/scratch"), availableTools, spawnOwned: ownedSpawnProbe().spawnOwned }));
   };
 
   it("does not intercept inline scripts, even ones doing file I/O", async () => {
@@ -491,7 +491,7 @@ describe("bash tool: command policy (via tool)", () => {
   it("refuses a read-only agent's project and outside writes before launch, and runs its scratch write", async () => {
     const def = createBashDefinition({ ...bashExecution(), operations: makeMockOps(), readOnly: true });
     const spawn = ownedSpawnProbe();
-    const ctx = makeContext({ executionCwd: "/proj", projectRoot: "/proj", scratchDir: "/proj/.flywheel/scratch", availableTools: new Set(["read", "bash"]), spawnOwned: spawn.spawnOwned });
+    const ctx = makeContext({ executionCwd: "/proj", ...projectFolders("/proj"), scratchDir: "/proj/.flywheel/scratch", availableTools: new Set(["read", "bash"]), spawnOwned: spawn.spawnOwned });
 
     const patch = await dispatch(def, {
       command: "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: src/math.ts\n@@\n-return a + b;\n+return a - b;\n*** End Patch\nPATCH",
@@ -519,7 +519,7 @@ describe("bash tool: command policy (via tool)", () => {
     const unplaceable = "rm -rf \"$(cat dirs.txt)\"";
     const run = async (options: { readonly readOnly?: boolean; readonly writeGuard?: boolean }, command: string) => {
       const spawn = ownedSpawnProbe();
-      const ctx = makeContext({ executionCwd: "/proj", projectRoot: "/proj", scratchDir: "/proj/.flywheel/scratch", availableTools: new Set(["read", "bash"]), spawnOwned: spawn.spawnOwned });
+      const ctx = makeContext({ executionCwd: "/proj", ...projectFolders("/proj"), scratchDir: "/proj/.flywheel/scratch", availableTools: new Set(["read", "bash"]), spawnOwned: spawn.spawnOwned });
       const result = await dispatch(createBashDefinition({ ...bashExecution(), operations: makeMockOps(), ...options }), { command }, ctx);
       return { outcome: result.outcome, launched: spawn.launches.length > 0 };
     };
@@ -536,7 +536,7 @@ describe("bash tool: command policy (via tool)", () => {
     const edit = "perl -0pi -e 's/a/b/' src/math.ts";
     const run = async (mutatingDeclaration: boolean, input: RuntimeToolInput, scratchDir = "/proj/.flywheel/scratch") => {
       const spawn = ownedSpawnProbe();
-      const ctx = makeContext({ executionCwd: "/proj", projectRoot: "/proj", scratchDir, spawnOwned: spawn.spawnOwned });
+      const ctx = makeContext({ executionCwd: "/proj", ...projectFolders("/proj"), scratchDir, spawnOwned: spawn.spawnOwned });
       const result = await dispatch(createBashDefinition({ ...bashExecution(), operations: makeMockOps(), mutatingDeclaration }), input, ctx);
       return { outcome: result.outcome, content: String(result.content), cwds: spawn.launches.map((launch) => launch.cwd) };
     };

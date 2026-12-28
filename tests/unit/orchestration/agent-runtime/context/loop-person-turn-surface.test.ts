@@ -6,6 +6,7 @@ import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runti
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js"
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js"
 import { makeCaptureClient, withSessionNotes } from "./_loop-fixtures.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 describe("a person turn after a compaction", () => {
   it("discards the compaction's admitted surface, so the person's first request reads what changed", async () => {
     const recall: RuntimeTool = {
@@ -41,7 +42,7 @@ describe("a person turn after a compaction", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "do it",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "compaction-person-turn", promptCacheKey: "compaction-person-turn",
       artifactScopeId: "compaction-person-turn",
       retrievalSessionId: "compaction-person-turn",

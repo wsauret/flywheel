@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test"
 
+import type { ProjectId } from "../../../../src/infra/projects/project-records.js"
 import type { AccountService, ProjectSlot } from "../../../../src/orchestration/app-service/account/account-service.js"
 import { startAccountWebAddresses, type ProjectBrowserState } from "../../../../src/orchestration/app-service/account/account-web-addresses.js"
+import { createProjectStates } from "../../../../src/orchestration/app-service/account/known/project-states.js"
 import type { ControlUiAssetState } from "../../../../src/orchestration/app-service/account/web-serving/control-ui-assets.js"
 import type { AccountHubOptions, AccountHubProject } from "../../../../src/orchestration/app-service/account/web-serving/hub.js"
+import type { ProjectHolder } from "../../../../src/protocol/runtime/project-holder.js"
 import { ServeStartupFailure } from "../../../../src/protocol/runtime/serve-handshake.js"
+import { projectAt, projectFolders } from "../../../helpers/directories.js"
 
-const record = { id: "opaque-a", projectRoot: "/work/alpha", label: "alpha", lastAttachedAt: 1 }
+const record = { id: projectAt("alpha-1"), projectRoot: "/work/alpha", label: "alpha", lastAttachedAt: 1, address: { name: "/work/alpha", port: 0 } }
 const resolved = { kind: "resolved" as const, root: "/build/webview", identity: "a".repeat(64) }
 
 interface Runtime {
@@ -22,15 +26,12 @@ function browserProject(browserState: ProjectBrowserState | undefined): Runtime 
 
 const runtime = browserProject({ kind: "ready", link: "http://127.0.0.1:43110/#token=a" })
 
-/** The hub's listing of the one registered project while the service holds
- *  `slot` for it and the web client's files are in `assets`. The addresses
- *  stop before they read the registry, so no project address binds. */
-async function hubReading(slot: ProjectSlot<Runtime> | undefined, assets: ControlUiAssetState): Promise<AccountHubProject | undefined> {
-  let hub: AccountHubOptions | undefined
-  const service: AccountService<Runtime> = {
-    open: async () => { throw new Error("the hub's listing opens no project") },
+/** An account service whose one project is in `slot`, and which opens nothing. */
+function serviceHolding(slot: ProjectSlot<Runtime> | undefined): AccountService<Runtime> {
+  return {
+    open: async () => { throw new Error("this test opens no project") },
     close: async () => {},
-    closeFor: async () => { throw new Error("the hub's listing closes no project") },
+    closeFor: async () => { throw new Error("this test closes no project") },
     state: () => undefined,
     project: () => slot,
     slots: () => new Map(),
@@ -39,11 +40,21 @@ async function hubReading(slot: ProjectSlot<Runtime> | undefined, assets: Contro
     closeAdmission: () => {},
     dispose: async () => {},
   }
+}
+
+/** The hub's listing of the one registered project while the service holds
+ *  `slot` for it and the web client's files are in `assets`. The addresses
+ *  stop before they read the registry, so no project address binds. */
+async function hubReading(slot: ProjectSlot<Runtime> | undefined, assets: ControlUiAssetState): Promise<AccountHubProject | undefined> {
+  let hub: AccountHubOptions | undefined
+  const service = serviceHolding(slot)
+  const registry = { list: () => [record], read: () => record, folders: () => projectFolders(record.projectRoot), forget: () => {}, watch: () => () => {} }
   startAccountWebAddresses({
     lane: "installed",
     hubKeyPath: "/scratch/hub.web-token",
     service,
-    registry: { list: async () => [record], forget: async () => {} },
+    registry,
+    known: createProjectStates({ service: () => service, registry, forgotten: () => {} }),
     assets: { prepare: () => assets, openable: async () => {} },
     startHub: (options) => {
       hub = options
@@ -87,5 +98,57 @@ describe("the hub's view of a project", () => {
 
   test("reports closing separately from opening", async () => {
     expect(await hubReading({ state: "closing", closing: Promise.resolve() }, resolved)).toMatchObject({ state: "closing" })
+  })
+})
+
+describe("a project's own address follows its record", () => {
+  test("it answers once another process lists the project and stops once one removes it, and is left to a process that has the project open", async () => {
+    const free = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
+    const origin = `http://127.0.0.1:${free.port}`
+    const project = { ...record, address: { name: record.address.name, port: Number(free.port) } }
+    await free.stop(true)
+    const answers = (): Promise<number | "refused"> => fetch(origin).then(({ status }) => status, () => "refused" as const)
+
+    let listed = false
+    let holder: ProjectHolder | undefined
+    const watchers = new Set<(id: ProjectId) => void>()
+    const registry = {
+      list: () => listed ? [project] : [],
+      read: () => listed ? project : undefined,
+      folders: () => projectFolders(project.projectRoot),
+      forget: () => {},
+      watch: (watcher: (id: ProjectId) => void) => {
+        watchers.add(watcher)
+        return () => { watchers.delete(watcher) }
+      },
+    }
+    const recorded = (shown: boolean): void => {
+      listed = shown
+      for (const watcher of watchers) watcher(project.id)
+    }
+    const service = serviceHolding(undefined)
+    const addresses = startAccountWebAddresses({
+      lane: "installed",
+      hubKeyPath: "/scratch/hub.web-token",
+      service,
+      registry,
+      known: createProjectStates({ service: () => service, registry, forgotten: () => {}, holderOf: () => holder }),
+      assets: { prepare: () => resolved, openable: async () => {} },
+      startHub: () => ({ origin: "http://127.0.0.1:43100", held: () => true, stop: () => {} }),
+    })
+    try {
+      await Promise.resolve()
+      expect(await answers()).toBe("refused")
+      recorded(true)
+      expect(await answers()).toBe(503)
+      recorded(false)
+      expect(await answers()).toBe("refused")
+      holder = "dev"
+      recorded(true)
+      expect(await answers()).toBe("refused")
+    } finally {
+      addresses.stop()
+    }
+    expect(watchers.size).toBe(0)
   })
 })

@@ -15,7 +15,8 @@ import { attachAccountProject, joinIsolatedAccountService, startIsolatedAccountS
 import { owedWork, readStoreFile } from "./_replacement-harness.js"
 import { isSessionTitleRequest } from "./_session-title-request.js"
 import { descendantProcesses } from "../../helpers/real-process-fixture.js"
-import { socketTemporaryRoot } from "../../helpers/directories.js"
+import { socketTemporaryRoot, projectFolders } from "../../helpers/directories.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 // The isolated account service is started through this process's bun, so it serves this process's lane.
 const LANE = serveLaneFor(process.execPath)
@@ -278,7 +279,7 @@ async function stopAccountService(): Promise<void> {
 /** How much a planned replacement left the project's next service: sessions
  *  with a command to adopt, and work to continue. */
 async function successorWork(): Promise<number> {
-  return readStoreFile(resolveEventStoreDbFile(project), (reader) => reader.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND).length) + (await owedWork(project)).length
+  return readStoreFile(resolveEventStoreDbFile(projectStateDir(project)), (reader) => reader.sessionsWithInFlight(COMMAND_HANDOVER_IN_FLIGHT_KIND).length) + (await owedWork(project)).length
 }
 
 /** Lets the handed-over shell command end, and starts the next service as
@@ -287,7 +288,7 @@ async function successorWork(): Promise<number> {
  *  exited with it, and continues the held chat's cut turn. */
 async function consumeHandover(provider: ReturnType<typeof startProvider>): Promise<void> {
   provider.releaseHeldTurn()
-  await startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+  await startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
   await until("the replacement's rows consumed", () => Promise.resolve(successorWork()), (rows) => rows === 0)
 }
 
@@ -333,7 +334,7 @@ async function resumeUnderShownParent(client: RuntimeClient, parent: string, chi
 
 /** Every run of the child, so a new run cannot pass as a continuation. */
 function durableChildRuns(childSessionId: string) {
-  return readStoreFile(resolveEventStoreDbFile(project), (reader) =>
+  return readStoreFile(resolveEventStoreDbFile(projectStateDir(project)), (reader) =>
     loadSubagentRunsFromEvents(reader.read({ aggregateId: `session:${childSessionId}`, types: SUBAGENT_RUN_FACT_TYPES })))
 }
 
@@ -356,7 +357,7 @@ afterAll(async () => {
 
 describe("subagent interrupt and resume", () => {
   test("a person interrupts a running child, the parent keeps waiting on it without a notice, resume completes it exactly once, and neither the child nor a running shell command delays a replacement", async () => {
-    const attached = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+    const attached = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
     const client = attached.client
     try {
       const { parent, child } = await dispatchHeldChild(client, provider)
@@ -420,7 +421,7 @@ describe("subagent interrupt and resume", () => {
     // The dev-lane service of the first case retires once its last client
     // leaves; a fresh one serves this case from the start.
     await stopAccountService()
-    const first = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+    const first = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
     let parent: string
     let child: string
     try {
@@ -432,7 +433,7 @@ describe("subagent interrupt and resume", () => {
     }
     await stopAccountService()
 
-    const second = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+    const second = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
     const client = second.client
     try {
       // Recovery left the interrupted run alone: the row still admits resume
@@ -453,7 +454,7 @@ describe("subagent interrupt and resume", () => {
   async function recoverHeldChild() {
     provider.reset()
     await stopAccountService()
-    const first = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+    const first = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
     let parent: string
     let child: string
     let childRunId: string
@@ -471,7 +472,7 @@ describe("subagent interrupt and resume", () => {
       await first.dispose()
     }
 
-    await startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: TMP, projectRoot: TMP })
+    await startIsolatedAccountService({ accountHome, userDataRoot, executionCwd: TMP, ...projectFolders(TMP) })
     await until("the child continued without a client", async () => provider.childRequests(), (count) => count === 2)
     expect(durableChildRuns(child)).toEqual([expect.objectContaining({ childRunId, parentSessionId: parent, status: "created", continuationCount: 1 })])
     expect(provider.notificationRequests()).toBe(0)
@@ -483,7 +484,7 @@ describe("subagent interrupt and resume", () => {
     provider.releaseChild()
     await until("the parent woke without a client", async () => provider.notificationRequests(), (count) => count === 1)
 
-    const second = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+    const second = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
     const client = second.client
     try {
       // Until this client attached, nothing held the project, so it can close
@@ -507,7 +508,7 @@ describe("subagent interrupt and resume", () => {
   test("a second SIGKILL before the child makes progress leaves that run interrupted until an explicit Resume", async () => {
     const { parent, child, childRunId } = await recoverHeldChild()
     await killAccountServiceUncleanly()
-    const viewer = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, projectRoot: project })
+    const viewer = await attachAccountProject({ accountHome, userDataRoot, executionCwd: project, ...projectFolders(project) })
     try {
       const recovered = await until("child interrupted", () => childRow(viewer.client, child), (row) => row.lifecycleState === "inactive" && row.admittedActions.includes("subagent.resume"))
       expect(recovered.admittedActions).not.toContain("subagent.interrupt")

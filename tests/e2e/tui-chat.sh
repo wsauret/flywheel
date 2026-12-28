@@ -314,7 +314,7 @@ send_keys s; sleep 0.2
 sleep 0.5
 send_keys Enter
 wait_and_capture 1 "T-33b-sessions-opened.log"
-assert_contains "T-33b-sessions-opened.log" "Sessions" "T-33b-sessions-modal" || true
+assert_contains "T-33b-sessions-opened.log" "ctrl+d delete" "T-33b-sessions-modal" || true
 assert_not_contains "T-33b-sessions-opened.log" "Commands" "T-33b-palette-dismissed" || true
 send_keys Escape
 sleep 1

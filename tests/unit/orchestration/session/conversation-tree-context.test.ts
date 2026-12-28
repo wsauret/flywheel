@@ -11,6 +11,7 @@ import type { ConversationEntry } from "../../../../src/orchestration/session/co
 import { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree";
 import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage";
 import { compaction, message, nextTimestamp, resetTimestamps } from "./_conversation-tree-entries";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 
 let baseDir: string;
 let store: LocalSqliteEventStore;
@@ -26,7 +27,7 @@ async function openTree(): Promise<ConversationTree> {
 beforeEach(() => {
   baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-session-tree-ctx-"));
   resetTimestamps();
-  store = createSqliteEventStore(resolveEventStoreDbFile(baseDir));
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)));
 });
 
 afterEach(() => {

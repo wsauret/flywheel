@@ -50,6 +50,11 @@ export function createTerminalChatSubmissions(deps: {
   }
   return {
     ...submissions,
+    /** Whether a message on its way still waits for the runtime's answer. */
+    waits(): boolean {
+      changed()
+      return submissions.unsent().length > 0
+    },
     /** A child composer keeps its draft until this receipt settles. Its viewer reports refusals. */
     sendWithReceipt: submissions.send,
     async send(sessionId: string, input: ChatInput): Promise<void> {

@@ -15,6 +15,10 @@ const Unit = Schema.Struct({
   section: Schema.NonEmptyString,
   /** The unit holds this project, which the machine then lists. */
   project: Schema.optionalKey(Schema.Struct({ root: Schema.NonEmptyString, label: Schema.NonEmptyString })),
+  /** The unit holds, at `path` below it, the data folder of the project at
+   *  `project`, which another unit brings. The machine puts what is in that
+   *  folder into the project's entry, and `to` only names it for the person. */
+  data: Schema.optionalKey(Schema.Struct({ project: Schema.NonEmptyString, path: Schema.NonEmptyString })),
 })
 export type TransferUnit = typeof Unit.Type
 

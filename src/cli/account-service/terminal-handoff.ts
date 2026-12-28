@@ -1,8 +1,7 @@
-import { rmSync } from "node:fs"
-
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { ServeLane } from "../../infra/platform/cli-subprocess.js"
-import type { LaunchState } from "../../infra/update/distribution/launch-state.js"
+import type { LaunchFront, LaunchState } from "../../infra/update/distribution/launch-state.js"
+import { entryName, recordedProject } from "../../infra/projects/project-records.js"
 import { accountServeDir } from "../../infra/platform/files/paths.js"
 import { shutdownSignals } from "../../infra/process/shutdown-signals.js"
 import { REMOTE_HANDOFF_ENV } from "../../orchestration/module-contract/terminal-remote.js"
@@ -30,9 +29,10 @@ export const LAUNCH_STATE_ENV = "FLYWHEEL_LAUNCH_STATE"
 export interface TerminalHandoffOptions {
   readonly lane: ServeLane
   readonly userDataRoot: string
-  /** The project root the successor opens, or for a terminal attached to a
-   *  remote machine the directory of its own state for that project. */
-  readonly projectRoot: string
+  /** The project that this terminal opened first, which the successor opens
+   *  when no place says which project is in front, or for a terminal attached
+   *  to a remote machine the directory of its own state for that project. */
+  readonly project: LaunchFront
   /** The project on a remote machine this terminal shows, which the
    *  successor opens through the relay instead of a local project root. */
   readonly remote?: string
@@ -90,10 +90,20 @@ export function createTerminalHandoff(options: TerminalHandoffOptions, seams: Te
   let failure: Error | undefined
   let pendingSessionId = options.sessionId
 
+  /** Where the project's folder was opened last. It can have moved since this terminal opened it. */
+  function rootOf(project: string): string {
+    if (options.remote !== undefined) return options.project.root
+    const { userDataRoot, project: { id, root } } = options
+    const recorded = recordedProject(userDataRoot, entryName(project))?.root ?? (project === id ? root : undefined)
+    if (recorded === undefined) throw new Error(`The project ${project} has no readable record, so no new build can open it.`)
+    return recorded
+  }
+
   async function follow(target: TerminalSuccessor): Promise<never> {
     // One failed handoff is the fault the person sees; a reconnect loop that
     // suspended and resumed the renderer on every attempt would be noise.
     if (failure !== undefined) throw new Error(failure.message, { cause: failure })
+    const { removeLaunchState, writeLaunchState } = await import("../../infra/update/distribution/launch-state.js")
     const leaveTerminal = seams.leaveTerminal ?? (await import("../../tui/terminal/exit.js")).leaveTerminal
     // Only a successor that replaces this image gets a blank screen; a
     // Windows child draws on the console this process leaves it.
@@ -105,16 +115,21 @@ export function createTerminalHandoff(options: TerminalHandoffOptions, seams: Te
     let successorExitCode = 0
     let restoreSignals = (): void => {}
     try {
-      const state = left.state ?? options.incoming
-      const { writeLaunchState } = await import("../../infra/update/distribution/launch-state.js")
-      if (state !== undefined) statePath = writeLaunchState(accountServeDir(options.userDataRoot, options.lane), state)
+      const place = left.state ?? options.incoming
+      // The requested chat is one of the first project's. An open sheet
+      // belongs to the project that was in front, so it stays only with that one.
+      const state = place !== undefined && sessionId !== undefined && place.front !== options.project.id
+        ? { ...place, front: options.project.id, modal: { kind: "none" } as const }
+        : place
+      const frontRoot = rootOf(state?.front ?? options.project.id)
+      if (state !== undefined) statePath = writeLaunchState(accountServeDir(options.userDataRoot, options.lane), state, frontRoot)
       // A pending --session must travel as an argument: a build that does
       // not support it must refuse it rather than open the wrong chat.
       // `--remote` is newer than some builds, but a relay terminal's
       // successor is always a later release, which parses it.
       const command = [
         ...target.command,
-        ...(options.remote === undefined ? ["--project-root", options.projectRoot] : ["--remote"]),
+        ...(options.remote === undefined ? ["--project-root", frontRoot] : ["--remote"]),
         ...(sessionId === undefined ? [] : ["--session", sessionId]),
         ...(options.allowPersistentProcesses ? ["--allow-persistent-processes"] : []),
         ...(options.printLogs ? ["--print-logs"] : []),
@@ -140,7 +155,7 @@ export function createTerminalHandoff(options: TerminalHandoffOptions, seams: Te
       for (const step of releases) await step()
     } catch (error) {
       restoreSignals()
-      if (statePath !== undefined) rmSync(statePath, { force: true })
+      if (statePath !== undefined) removeLaunchState(statePath)
       await left.resume()
       const failed = error instanceof Error ? error : new Error(String(error))
       failure = failed
@@ -155,7 +170,7 @@ export function createTerminalHandoff(options: TerminalHandoffOptions, seams: Te
         return exec()
       } catch (error) {
         restoreScreen()
-        if (statePath !== undefined) rmSync(statePath, { force: true })
+        if (statePath !== undefined) removeLaunchState(statePath)
         process.stderr.write(`flywheel: the terminal could not become the serving build: ${errorMessage(error)}\n`)
         return exit(1)
       }

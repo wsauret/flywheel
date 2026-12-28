@@ -12,11 +12,13 @@ export interface RemoteIdentity {
   readonly runtimeId: string
   readonly publicKey: Uint8Array
   readonly sign: (bytes: Uint8Array) => Promise<Uint8Array>
-  /** The id the relay and every device know the project at `projectRoot` by:
-   *  an HMAC-SHA256 of the root under a key derived from the private identity
-   *  key, so no one without that key can confirm a guessed path. Stable for as
-   *  long as the identity is. */
-  readonly placementId: (projectRoot: string) => string
+  /** The id the relay and every device know a project by: an HMAC-SHA256 of
+   *  `addressName`, the name in the project's record that its addresses follow
+   *  from, under a key derived from the private identity key. The name can be a
+   *  path, and no one without that key can confirm a guessed one. The id is
+   *  stable for as long as the identity is, also after the project's folder
+   *  got another path. */
+  readonly placementId: (addressName: string) => string
 }
 
 const PLACEMENT_KEY_INFO = "flywheel remote placement id"
@@ -62,6 +64,6 @@ export async function remoteIdentityFrom(store: RemotePairingStore): Promise<Rem
     runtimeId: await keyDigest(publicKey),
     publicKey,
     sign: async (bytes) => new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, ownedBytes(bytes))),
-    placementId: (projectRoot) => createHmac("sha256", Redacted.value(placementKey)).update(projectRoot).digest("base64url"),
+    placementId: (addressName) => createHmac("sha256", Redacted.value(placementKey)).update(addressName).digest("base64url"),
   }
 }

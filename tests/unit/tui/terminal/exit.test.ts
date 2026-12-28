@@ -43,6 +43,22 @@ it("waits for every registered cleanup before leaving the TUI", async () => {
   } finally { forceExit.mockRestore() }
 })
 
+it("runs no cleanup of a project that left the terminal before the exit", async () => {
+  const exitObserved = Promise.withResolvers<void>()
+  setExitHandler(() => { exitObserved.resolve() })
+  const gone = mock(async () => {})
+  const kept = mock(async () => {})
+  const release = registerPreExitCleanup(gone)
+  registerPreExitCleanup(kept)
+  release()
+
+  exitTUI()
+  await exitObserved.promise
+
+  expect(gone).not.toHaveBeenCalled()
+  expect(kept).toHaveBeenCalledTimes(1)
+})
+
 it("observes rejected cleanup and still leaves the TUI", async () => {
   const rejected = Promise.withResolvers<void>()
   const exitObserved = Promise.withResolvers<void>()
@@ -59,7 +75,7 @@ it("observes rejected cleanup and still leaves the TUI", async () => {
 
 it("captures the place before it suspends the renderer, keeps exits off the handed-over terminal, and resumes on failure", async () => {
   const events: string[] = []
-  const place: LaunchState = { version: 3, projectRoot: "/p", foreground: "s", tabs: ["s"], scroll: {}, disclosure: {}, drafts: {}, questionDrafts: {}, modal: { kind: "none" } }
+  const place: LaunchState = { version: 4, front: "/p", tabs: [{ project: "/p", sessionId: "s" }], places: [{ project: "/p", foreground: "s", scroll: {}, disclosure: {}, drafts: {}, questionDrafts: {} }], modal: { kind: "none" } }
   const exited = mock(() => { events.push("exit") })
   setExitHandler(exited)
   setLaunchStateCapture(() => { events.push("capture"); return place })

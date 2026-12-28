@@ -31,6 +31,7 @@ export const efficiencyVerb: CliVerb = {
   syntax: "efficiency [steps|interval] --session <id>",
   description: "Report per-agent model, tool, and cost efficiency for one session.",
   answersHelp: true,
+  readsProjectData: true,
   run: (args, { directories }) => {
     const parsed = parseArgs(args)
     if (!parsed.ok) {
@@ -46,14 +47,14 @@ export const efficiencyVerb: CliVerb = {
       return
     }
     try {
-      const dbPath = resolveEventStoreDbFile(directories.projectRoot)
+      const dbPath = resolveEventStoreDbFile(directories.stateDir)
       if (!fs.existsSync(dbPath)) {
         console.error(`No Flywheel SQLite event store found at ${dbPath}`)
         process.exitCode = 1
         return
       }
 
-      const events = withStoreHeld(directories.projectRoot, () => readEventStoreFile(dbPath, (store) => [
+      const events = withStoreHeld(directories.stateDir, () => readEventStoreFile(dbPath, (store) => [
         ...store.read({ aggregateId: `session:${options.sessionId}` }),
         ...store.read({ aggregateId: `workflow:${options.sessionId}` }),
       ])).sort((left, right) => left.position - right.position)

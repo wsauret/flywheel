@@ -6,6 +6,7 @@ import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files
 import { createToolExecutionProjection } from "../../../../../src/orchestration/session/runtime-facts/tool-execution-projection"
 import type { SessionRuntimeFact } from "../../../../../src/orchestration/session/runtime-facts/session-runtime-event-types"
 import { temporaryDirectories } from "../../../../helpers/directories"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const directory = temporaryDirectories()
 
@@ -27,7 +28,7 @@ describe("tool execution projection - repeated terminal evidence", () => {
     // Incident 2026-09-08: two runtimes shared one store. Crash recovery wrote
     // "interrupted" for a call that a live writer then finished. The real
     // outcome is the truth, so it becomes the entry's terminal evidence.
-    const store = createSqliteEventStore(resolveEventStoreDbFile(directory("tool-dup-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(directory("tool-dup-"))))
     const sessionId = "tool-dup-interrupted-ok"
     input(sessionId, store)
     appendFact(store, sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "tool-dup", outcome: "interrupted", contentPreview: "Interrupted: the session restarted before this tool call completed." } })
@@ -47,7 +48,7 @@ describe("tool execution projection - repeated terminal evidence", () => {
   })
 
   it("counts a failing outcome that replaces the interrupted guess exactly once", async () => {
-    const store = createSqliteEventStore(resolveEventStoreDbFile(directory("tool-dup-")))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(directory("tool-dup-"))))
     const sessionId = "tool-dup-interrupted-error"
     input(sessionId, store)
     appendFact(store, sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: "tool-dup", outcome: "interrupted", contentPreview: "Interrupted: the session restarted before this tool call completed." } })

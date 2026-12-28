@@ -1,5 +1,6 @@
 import { cp, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { projectStateDir } from "../../../../../infra/platform/files/project-state-directory.js";
 import type { AgentDefinition } from "../../../../../infra/definitions/agent-definition.js";
 import type { OwnedCommandRunner } from "../../../../../infra/owned-command.js";
 import { loadStandalonePersonaRegistry } from "../../../../../workflows/agents/registry.js";
@@ -533,7 +534,7 @@ async function runImplementCell(cell: BenchmarkCell, task: ImplementTask, contex
   const sandbox = await provisionTaskSandbox(projectRoot, task, context.scope.run, { evidence });
   try {
     // The sandbox's .flywheel is excluded from the captured diff and copied into evidence below.
-    const result = await runOne(cell, context, sandbox, task.timeoutMs, join(sandbox, ".flywheel", IMPLEMENT_TRANSCRIPT_FILE));
+    const result = await runOne(cell, context, sandbox, task.timeoutMs, join(projectStateDir(sandbox), IMPLEMENT_TRANSCRIPT_FILE));
     let capture;
     try {
       capture = await captureImplementation(task, sandbox, context.scope.run, evidence);
@@ -557,9 +558,9 @@ async function runImplementCell(cell: BenchmarkCell, task: ImplementTask, contex
   } finally {
     try {
       await retainImplementStore(sandbox, evidence.directory);
-      const transcript = join(sandbox, ".flywheel", IMPLEMENT_TRANSCRIPT_FILE);
+      const transcript = join(projectStateDir(sandbox), IMPLEMENT_TRANSCRIPT_FILE);
       if (await Bun.file(transcript).exists()) await cp(transcript, join(context.cellDirectory, "transcript.jsonl"));
-      const roles = join(sandbox, ".flywheel", "roles.json");
+      const roles = join(projectStateDir(sandbox), "roles.json");
       if (await Bun.file(roles).exists()) await cp(roles, join(context.cellDirectory, "roles.json"));
     } finally {
       // A copy into a full results volume fails; the workspace is still removed.

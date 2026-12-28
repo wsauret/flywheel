@@ -11,6 +11,8 @@ import { StartupProgress } from "./startup-progress.js"
 /** Shows blocking startup work before a session owns the viewport. Startup
  *  faults outrank phases, and phases outrank the pending-chat placeholder. */
 export function StartupViewport(props: {
+  /** The name of the project that starts. */
+  readonly project: string
   readonly foregroundKind: "pending" | "session" | undefined
   readonly status: RuntimeStartupStatus | null
   readonly fault: TuiFaultNotice | null
@@ -30,7 +32,7 @@ export function StartupViewport(props: {
     <Match when={phase()}>
       {(current) => (
         <box flexGrow={1} flexDirection="column" justifyContent="center" alignItems="center" gap={1}>
-          <text fg={theme.primary} attributes={BOLD}>Starting Flywheel</text>
+          <text fg={theme.primary} attributes={BOLD}>{`Starting ${props.project}`}</text>
           <text fg={theme.textMuted}>{`${current().label}...`}</text>
           <Show when={current().progress}>
             {(progress) => <StartupProgress step={progress().step} total={progress().total} width={24} />}

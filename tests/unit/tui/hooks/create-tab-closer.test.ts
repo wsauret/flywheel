@@ -1,13 +1,15 @@
 import { describe, expect, it, mock } from "bun:test"
-import { createComputed, createMemo, createRoot, createSignal } from "solid-js"
+import { createComputed, createRoot } from "solid-js"
 import type { FrontendMutation, MutationResult, SessionCatalogRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import { runtimeDispatch } from "../../../helpers/runtime-dispatch.js"
 import { createTabCloser } from "../../../../src/tui/hooks/create-tab-closer.js"
-import type { TabInfo } from "../../../../src/tui/hooks/create-tabs.js"
+import type { TerminalTab } from "../../../../src/tui/hooks/create-tabs.js"
+import { createTerminalPlaces, samePlace, tabKey } from "../../../../src/tui/terminal/terminal-places.js"
+import { chat, opening, placed, PROJECT } from "../../../helpers/terminal-places.js"
 
-function tab(id: string, overrides: Partial<TabInfo> = {}): TabInfo {
+function tab(id: string, overrides: Partial<TerminalTab> = {}): TerminalTab {
   return {
-    kind: "session",
+    ...placed(chat(id)),
     id,
     title: "Chat",
     isForeground: false,
@@ -40,78 +42,76 @@ function recordingDispatch(answer: () => Promise<MutationResult>) {
   return { dispatch: runtimeDispatch({ "session.close": commands }), commands }
 }
 
-interface CloserMocks {
-  closeTab: (tabId: string) => void
-  closeChat: (sessionId: string) => Promise<void>
-  calls: string[]
-  dispatch: ReturnType<typeof mock>
-  showToast: ReturnType<typeof mock>
-}
-
+/** A closer over the terminal's own tab list, which holds `tabs` with the
+ *  foreground one in front, and every step that reaches an owner, in order. */
 function makeCloser(
-  tabs: readonly TabInfo[],
+  tabs: readonly TerminalTab[],
   dispatchImpl: () => Promise<MutationResult>,
-  overrides: { switchForeground?: (id: string) => Promise<void> } = {},
-): CloserMocks {
+  overrides: { readonly startChat?: () => Promise<void> } = {},
+) {
   const calls: string[] = []
   const { dispatch, commands } = recordingDispatch(async () => {
     calls.push("dispatch")
     return await dispatchImpl()
   })
   const showToast = mock((toast: { message: string }) => { calls.push(`toast:${toast.message}`) })
+  const front = tabs.find((row) => row.isForeground)
+  const places = createTerminalPlaces({ front: { project: front?.project ?? PROJECT, target: front?.target }, tabs })
+  const open = () => places.tabs().flatMap((held) => tabs.filter((row) => samePlace(row, held)))
   const { closeTab, closeChat } = createTabCloser({
-    tabs: () => tabs,
-    appService: { dispatch },
-    switchForeground: overrides.switchForeground ?? mock(async (id: string) => { calls.push(`foreground:${id}`) }),
-    startChat: mock(async () => { calls.push("startChat"); return { kind: "foregrounded" } }),
-    closeSessionTab: mock((sessionId: string) => { calls.push(`close:${sessionId}`) }),
-    removePendingTab: mock((key: string) => { calls.push(`remove:${key}`) }),
-    draftCache: { clear: (key) => { calls.push(`clear:${key}`) } },
-    seedSessionCatalogRow: mock((row: SessionCatalogRow) => { calls.push(`seed:${row.id}:${row.lifecycleState}`) }),
-    showToast,
+    tabs: open,
+    places: {
+      front: places.front,
+      setFront: places.setFront,
+      close: (key) => { calls.push(`close:${tabs.find((row) => tabKey(row) === key)?.id}`); places.close(key) },
+    },
+    bring: (next) => { calls.push(`foreground:${tabs.find((row) => samePlace(row, next))?.id}`); places.setFront(next) },
+    startChat: overrides.startChat ?? (async (project) => { calls.push(`startChat:${project}`) }),
+    owner: () => ({
+      appService: { dispatch },
+      view: () => ({
+        clearDraft: (key) => { calls.push(`clear:${key}`) },
+        seedSessionCatalogRow: (row) => { calls.push(`seed:${row.id}:${row.lifecycleState}`) },
+      }),
+      showToast,
+    }),
   })
-  return { closeTab, closeChat, calls, dispatch: commands, showToast }
+  return {
+    closeTab: (id: string) => { closeTab(tabs.find((row) => row.id === id)!) },
+    closeChat: (id: string) => closeChat(PROJECT, id),
+    calls, dispatch: commands, showToast, places,
+  }
 }
 
 describe("createTabCloser", () => {
   it("publishes pending removal and adjacent focus in one local update", () => {
     createRoot((dispose) => {
-      const [rows, setRows] = createSignal([tab("pending", { kind: "pending" }), tab("durable")])
-      const [foreground, setForeground] = createSignal("pending")
-      const tabs = createMemo(() => rows().map((row) => ({ ...row, isForeground: row.id === foreground() })))
-      const frames: boolean[] = []
-      createComputed(() => { frames.push(tabs().some((row) => row.isForeground)) })
-      const { dispatch, commands } = recordingDispatch(async () => ({ ok: true }))
-      const { closeTab: close } = createTabCloser({
-        tabs, appService: { dispatch }, switchForeground: async (key) => { setForeground(key) },
-        startChat: async () => ({ kind: "foregrounded" }), closeSessionTab: () => {},
-        removePendingTab: (key) => { setRows((list) => list.filter((row) => row.id !== key)) },
-        draftCache: { clear: () => {} }, seedSessionCatalogRow: () => {}, showToast: () => {},
-      })
-      close("pending")
-      expect(foreground()).toBe("durable")
-      expect(frames).toEqual([true, true])
-      expect(commands).not.toHaveBeenCalled()
+      const { closeTab, places, dispatch } = makeCloser([tab("pending", { target: opening("pending"), isForeground: true }), tab("durable")], async () => ({ ok: true }))
+      const frames: Array<{ readonly tabs: number; readonly front: unknown }> = []
+      createComputed(() => { frames.push({ tabs: places.tabs().length, front: places.front().target }) })
+      closeTab("pending")
+      expect(frames).toEqual([{ tabs: 2, front: opening("pending") }, { tabs: 1, front: chat("durable") }])
+      expect(dispatch).not.toHaveBeenCalled()
       dispose()
     })
   })
 
   it("closes a pending row locally and clears its draft after adjacent mixed-tab focus", async () => {
     const h = makeCloser([
-      tab("opening", { kind: "pending", isForeground: true }),
-      tab("next", { kind: "pending" }),
+      tab("opening", { target: opening("opening"), isForeground: true }),
+      tab("next", { target: opening("next") }),
     ], async () => ({ ok: true }))
     h.closeTab("opening")
     await settle()
-    expect(h.calls).toEqual(["remove:opening", "foreground:next", "clear:opening"])
+    expect(h.calls).toEqual(["close:opening", "foreground:next", "clear:opening"])
     expect(h.dispatch).not.toHaveBeenCalled()
   })
 
   it("closes the last pending row without a runtime close", async () => {
-    const h = makeCloser([tab("opening", { kind: "pending", title: "Opening", isForeground: true })], async () => ({ ok: true }))
+    const h = makeCloser([tab("opening", { target: opening("opening"), title: "Opening", isForeground: true })], async () => ({ ok: true }))
     h.closeTab("opening")
     await settle()
-    expect(h.calls).toEqual(["remove:opening", "startChat", "clear:opening"])
+    expect(h.calls).toEqual(["close:opening", `startChat:${PROJECT}`, "clear:opening"])
     expect(h.dispatch).not.toHaveBeenCalled()
   })
 
@@ -166,22 +166,22 @@ describe("createTabCloser", () => {
     closeTab("chat-1")
     await settle()
 
-    expect(calls).toEqual(["close:chat-1", "startChat", "dispatch"])
+    expect(calls).toEqual(["close:chat-1", `startChat:${PROJECT}`, "dispatch"])
   })
 
   // The two chains are independent: a broken foreground fallback must not
   // prevent the runtime close (which would leak the session), and vice versa.
-  it("still dispatches the runtime close when the foreground fallback fails", async () => {
+  it("still dispatches the runtime close when the fresh chat fails", async () => {
     const { closeTab, calls } = makeCloser(
-      [tab("chat-1", { isForeground: true }), tab("chat-2")],
+      [tab("chat-1", { isForeground: true })],
       async () => ({ ok: true as const, sessionId: "chat-1" }),
-      { switchForeground: async () => { throw new Error("switch failed") } },
+      { startChat: async () => { throw new Error("start failed") } },
     )
 
     closeTab("chat-1")
     await settle()
 
-    expect(calls).toEqual(["close:chat-1", "dispatch", "toast:switch failed"])
+    expect(calls).toEqual(["close:chat-1", "dispatch", "toast:start failed"])
   })
 
   it("closes a sole New Chat tab that is busy", async () => {
@@ -193,7 +193,7 @@ describe("createTabCloser", () => {
     closeTab("chat-1")
     await settle()
 
-    expect(calls).toEqual(["close:chat-1", "startChat", "dispatch"])
+    expect(calls).toEqual(["close:chat-1", `startChat:${PROJECT}`, "dispatch"])
   })
 
   // Close chat ends the work now, then its tab goes with the same foreground
@@ -213,7 +213,23 @@ describe("createTabCloser", () => {
     await settle()
 
     expect(dispatch.mock.calls[0]?.[0]).toEqual({ type: "session.close", sessionId: "chat-1" })
-    expect(calls).toEqual(["dispatch", "seed:chat-1:inactive", "close:chat-1", "startChat"])
+    expect(calls).toEqual(["dispatch", "seed:chat-1:inactive", "close:chat-1", `startChat:${PROJECT}`])
+  })
+
+  it("goes to the neighbour of any project, and starts the last chat's successor in the project of the closed one", async () => {
+    const other = "/scratch/other"
+    const h = makeCloser([
+      tab("same", { isForeground: true }),
+      tab("twin", { ...placed(chat("same"), other) }),
+    ], async () => ({ ok: true as const, sessionId: "same" }))
+
+    h.closeTab("same")
+    expect(h.places.front()).toMatchObject({ project: other, target: chat("same") })
+    expect(h.places.tabs().map((row) => row.project)).toEqual([other])
+
+    h.closeTab("twin")
+    expect(h.places.front()).toEqual({ project: other, target: undefined })
+    expect(h.calls.filter((call) => call.startsWith("startChat"))).toEqual([`startChat:${other}`])
   })
 
   it("keeps the tab of a chat whose close the runtime refused", async () => {

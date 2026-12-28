@@ -19,6 +19,7 @@ import { ConversationTreeStorage } from "../../../../../../src/orchestration/ses
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
 import { appendBelowWriteGate } from "../../../../../helpers/legacy-conversation-history.js"
 import { laterProcessWithDamagedPages } from "../../../../../helpers/damaged-fold-pages.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const SESSION_ID = "session-correction"
 
@@ -28,7 +29,7 @@ let clock = 0
 
 beforeEach(() => {
   baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-history-correction-"))
-  store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
   clock = 0
 })
 
@@ -319,7 +320,7 @@ describe("history correction pass", () => {
       entry("ask", null, { kind: "user", content: "hello" }),
       entry("reply", "ask", { kind: "assistant", content: "hi" }),
     ])).dispose()
-    const dbFile = resolveEventStoreDbFile(baseDir)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(baseDir))
 
     const corrected = (conversationId: string) => conversationFacts(conversationId).filter((fact) => fact.type === "chat.entries.corrected").length
     const reader = asAsyncEventReadSurface(store)
@@ -345,7 +346,7 @@ describe("history correction pass", () => {
 
   test("keeps the watermark when a candidate fails, so the next start selects it again", async () => {
     (await damaged("damaged", falseTombstoneThenLoweredGap())).dispose()
-    const dbFile = resolveEventStoreDbFile(baseDir)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(baseDir))
     const selected: string[] = []
     const scan = (outcome: "failed" | "corrected") => runHistoryCorrectionScan({
       dbFile, writer: asAsyncEventWriter(store), signal: new AbortController().signal,
@@ -370,7 +371,7 @@ describe("history correction pass", () => {
       entry("two", "one", { kind: "assistant", content: "two" }),
       entry("more", "two", { kind: "user", content: "more" }),
     ])).dispose()
-    const dbFile = resolveEventStoreDbFile(baseDir)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(baseDir))
     const later = await laterProcessWithDamagedPages({ dbFile, cachePath: path.join(baseDir, "folds.sqlite"), conversationId: "paged", marker: "REPLY-MARK" })
     try {
       const correction = createHistoryCorrection({ dbFile, store: later.reader, writer: later.writer })
@@ -395,7 +396,7 @@ describe("history correction pass", () => {
   test("a question fact whose payload is not JSON stops neither the scan nor a reader's wait", async () => {
     (await damaged("damaged", falseTombstoneThenLoweredGap())).dispose()
     store.append({ aggregateId: `session:${SESSION_ID}`, sessionId: SESSION_ID, timestamp: Date.now(), type: "agent_input.requested", version: 1, actor: "flywheel", payload: { conversationId: "damaged" } })
-    const dbFile = resolveEventStoreDbFile(baseDir)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(baseDir))
     const raw = new Database(dbFile)
     raw.run("update event set payload = '{not json' where type = 'agent_input.requested'")
     raw.close()

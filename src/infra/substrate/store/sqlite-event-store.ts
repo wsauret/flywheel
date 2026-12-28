@@ -117,6 +117,8 @@ function readSurfaceOf(store: EventStoreReadSurface): EventStoreReadSurface {
 }
 
 export interface EventStoreReader extends EventStoreReadSurface {
+  /** The epoch of the storage layout that the store is stamped with. */
+  userVersion(): number
   /** Runs `read` in one read transaction, so all its statements read one
    *  committed state of the store. It does not nest, and any other read of
    *  this connection that runs meanwhile reads the same state. */
@@ -124,13 +126,19 @@ export interface EventStoreReader extends EventStoreReadSurface {
   close(): void
 }
 
+export interface EventStoreReaderOptions {
+  /** How long a read waits for a lock before it fails with `SQLITE_BUSY`. */
+  readonly busyTimeoutMs?: number
+}
+
 /** Read-only companion connection for in-process readers that must never hold
  *  write authority (the runtime background Worker): same schema, same read
  *  surface, no write surface, and it never creates the database. An
  *  `immutable` one reads the file alone, without its log or a lock, which is
- *  right only while nothing has the store open. `counter` counts the rows that
- *  its reads return. */
-export function openReadonlyEventReader(filePath: string, { immutable = false, counter }: { readonly immutable?: boolean; readonly counter?: StoreReadCounter } = {}): EventStoreReader {
+ *  right only while nothing has the store open. A reader whose thread serves
+ *  others passes a short `busyTimeoutMs`, because the wait for a lock holds
+ *  the thread. `counter` counts the rows that its reads return. */
+export function openReadonlyEventReader(filePath: string, { immutable = false, busyTimeoutMs = 5_000, counter }: EventStoreReaderOptions & { readonly immutable?: boolean; readonly counter?: StoreReadCounter } = {}): EventStoreReader {
   if (!existsSync(filePath)) throw new Error(`no event store exists at ${filePath}`)
   const db = immutable
     ? new Database(`${pathToFileURL(filePath).href}?immutable=1`, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI)
@@ -138,11 +146,12 @@ export function openReadonlyEventReader(filePath: string, { immutable = false, c
   try {
     // Cross-process courtesy: ride out a checkpoint or maintenance write lock
     // instead of failing the read immediately.
-    db.exec("PRAGMA busy_timeout = 5000")
+    db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`)
     const begin = db.query("begin")
     const commit = db.query("commit")
     return {
       ...createSqliteEventReadSurface(db, counter),
+      userVersion: () => db.query<{ user_version: number }, []>("pragma user_version").get()?.user_version ?? 0,
       async snapshot(read) {
         begin.run()
         try {

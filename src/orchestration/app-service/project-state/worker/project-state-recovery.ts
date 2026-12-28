@@ -1,9 +1,9 @@
-import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { CorruptEventRowError, isSessionHistoryFailure, readCapturedFacts, type AsyncEventStateReadSurface, type AsyncEventWriter, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { parseProjectionFact } from "../../../../infra/substrate/projection/event-projection.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { authDir, resolveEventStoreDbFile } from "../../../../infra/platform/files/paths.js"
+import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { isStorageFailure } from "../../../../infra/platform/files/system-error.js"
 import { InvariantViolation } from "../../../../infra/guards/invariant.js"
 import { summarizeSessionHistoryFailures, type SessionHistoryFailure } from "../../../../infra/substrate/session-history-failure-summary.js"
@@ -132,12 +132,12 @@ function createProjectStateOwners(input: ProjectStateStartup & {
   readonly writer: AsyncEventWriter
 }) {
   const { directories, projectionReader: reader, writer } = input
-  const manager = createSessionManager({ projectRoot: directories.projectRoot, executionCwd: input.executionCwd, projectionReader: reader, writer })
+  const manager = createSessionManager({ projectRoot: directories.projectRoot, stateDir: directories.stateDir, executionCwd: input.executionCwd, projectionReader: reader, writer })
   const owedWork = { reader, writer, manager, settle: input.gate.settle }
   const sessions = createProjectStateSessionsService(manager, {
     deferRecovery: (sessionId, onUse) => input.gate.owe([{ sessionId, onUse }]),
     withoutRepair: input.gate.withoutRepair,
-    recoverOrphanedRuns: () => recoverOrphanedChildRuns({ directories, reader, writer, manager, dbFile: input.dbFile ?? resolveEventStoreDbFile(directories.projectRoot) }),
+    recoverOrphanedRuns: () => recoverOrphanedChildRuns({ directories, reader, writer, manager, dbFile: input.dbFile ?? resolveEventStoreDbFile(directories.stateDir) }),
     // The account asks these while no executor holds the project, so this
     // Worker's writer is the conversation's one writer, and nothing
     // continues the work meanwhile.
@@ -179,7 +179,7 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
    *  service generation that ended. Another process, such as a one-shot run,
    *  keeps its own sessions. */
   const unserved = (sessionId: string): boolean =>
-    isSessionOwnerGone(sessionId, directories.projectRoot) || isSessionOwnedBy(sessionId, directories.projectRoot, process.pid)
+    isSessionOwnerGone(sessionId, directories.stateDir) || isSessionOwnedBy(sessionId, directories.stateDir, process.pid)
 
   /** `continues` says that an account service served the project until the
    *  exit. A one-shot run's exit continues nothing. */
@@ -207,7 +207,7 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
     const row = workflow ? undefined : (await manager.listForIds([sessionId])).sessions[0]
     // Every write of this service waits for the repair, so only another
     // process can have taken the session since its claim.
-    const mayRecover = () => onUse === "gone" ? isSessionOwnerGone(sessionId, directories.projectRoot) : unserved(sessionId)
+    const mayRecover = () => onUse === "gone" ? isSessionOwnerGone(sessionId, directories.stateDir) : unserved(sessionId)
     if (!workflow && !mayRecover()) {
       log.info("session recovery left to a new owner", { sessionId })
       return null
@@ -347,7 +347,7 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
       // Conversations whose unanswered turn recovery recorded; any other is held back.
       const recovered = new Set<string>()
       for (const conversationId of conversationIds) {
-        const options = { conversationId, sessionId, store: projectionReader, writer, projectRoot: directories.projectRoot }
+        const options = { conversationId, sessionId, store: projectionReader, writer, projectRoot: directories.projectRoot, stateDir: directories.stateDir }
         const tree = await tryOpenConversationTree(options)
         if (!tree) continue
         try {
@@ -375,7 +375,7 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
           }
         } finally { tree.dispose() }
       }
-      await recoverSessionHistory({ sessionId, reader: projectionReader, projectionReader, writer, projectRoot: directories.projectRoot, mayRecover })
+      await recoverSessionHistory({ sessionId, reader: projectionReader, projectionReader, writer, projectRoot: directories.projectRoot, stateDir: directories.stateDir, mayRecover })
       if (hasUnfinishedExecutions(await projection.replay()) && mayRecover()) await repairInterruptedToolExecutions(tools, facts, protectedToolUseIds)
       if (stopMayBeOwed && protectedToolUseIds.size === 0) {
         // Only the conversation that the newest start names is read, once that
@@ -525,9 +525,9 @@ async function recoverOrphanedChildRuns(input: ProjectRecoveryPorts & {
     }
     const session = await input.manager.read(sessionId)
     if (session?.kind !== "subagent" || session.lifecycleState !== "inactive") continue
-    if (!isSessionOwnerGone(sessionId, directories.projectRoot) || await readCapacityWait(projectionReader, sessionId) !== undefined) continue
+    if (!isSessionOwnerGone(sessionId, directories.stateDir) || await readCapacityWait(projectionReader, sessionId) !== undefined) continue
     try {
-      await recoverSessionHistory({ sessionId, reader: projectionReader, projectionReader, writer, projectRoot: directories.projectRoot })
+      await recoverSessionHistory({ sessionId, reader: projectionReader, projectionReader, writer, projectRoot: directories.projectRoot, stateDir: directories.stateDir })
       settled += 1
       log.info("orphaned child run settled as interrupted", { sessionId })
     } catch (cause) {
@@ -537,7 +537,7 @@ async function recoverOrphanedChildRuns(input: ProjectRecoveryPorts & {
   // Every launch's pass meets the same unreadable histories again, so they
   // record as one summary that counts the passes.
   recordRecurringCondition({
-    projectRoot: directories.projectRoot,
+    stateDir: directories.stateDir,
     condition: "orphaned-child-runs",
     message: "recover orphaned child run failed",
     clearedMessage: "recover orphaned child run failures cleared",

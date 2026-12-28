@@ -11,6 +11,7 @@ import {
   rowOf,
   valueOf,
 } from "./_settings-modal-fixtures.js"
+import { PROJECT_DATA_COPY } from "../../../../../src/protocol/client/projects/project-data-copy.js"
 import { MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js"
 import { settingCatalogRows } from "../../../../helpers/setting-catalog-rows.js"
 
@@ -56,6 +57,58 @@ describe("useSettingsModal controls", () => {
       activate(modal, "compatible-rendering")
       expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "compatibleRendering", expected: { kind: "value", value: "off" }, desired: "auto" } })
 
+      activate(modal, "session-list-side")
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "sessionListSide", expected: { kind: "value", value: "right" }, desired: "left" } })
+      expect(settings.values.sessionListSide).toBe("left")
+
+      expect(valueOf(modal, "session-list-preview")).toBe("5")
+      activate(modal, "session-list-preview")
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "sessionListPreview", expected: { kind: "value", value: 5 }, desired: 10 } })
+      expect(valueOf(modal, "session-list-preview")).toBe("10")
+      activate(modal, "session-list-preview")
+      expect(settings.values.sessionListPreview).toBe(5)
+
+      activate(modal, "reduce-motion")
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "reduceMotion", expected: { kind: "value", value: false }, desired: true } })
+      expect(settings.values.reduceMotion).toBe(true)
+
+      dispose()
+    })
+  })
+
+  it("moves project data to the Flywheel folder only after its question, by every key, and asks nothing on the way back", async () => {
+    clearMocks()
+    await createRoot(async (dispose) => {
+      const { modal, modals, configDispatch, showToast } = createModal()
+      const { places, confirmation, chosen } = PROJECT_DATA_COPY
+      modal.openSettingsModal()
+      modals.paste("project data")
+      expect(valueOf(modal, "project-data")).toBe(places["project-folder"])
+
+      for (const name of ["left", "right", "return"]) {
+        modals.input({ name })
+        expect(modal.settingsView()).toEqual({ kind: "confirmation", label: confirmation.title, message: confirmation.detail, actionLabel: confirmation.action, choice: "cancel" })
+        modals.input({ name: "return" })
+        expect(modal.settingsView().kind).toBe("list")
+      }
+      await flush()
+      expect(configDispatch).not.toHaveBeenCalled()
+
+      modals.input({ name: "right" })
+      modals.input({ name: "left" })
+      modals.input({ name: "return" })
+      await flush()
+      expect(configDispatch).toHaveBeenCalledTimes(1)
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "projectData", expected: { kind: "value", value: "project-folder" }, desired: "flywheel-folder" } })
+      expect(valueOf(modal, "project-data")).toBe(places["flywheel-folder"])
+      expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({ message: chosen["flywheel-folder"], variant: "success" }))
+
+      modals.input({ name: "left" })
+      await flush()
+      expect(modal.settingsView().kind).toBe("list")
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "projectData", expected: { kind: "value", value: "flywheel-folder" }, desired: "project-folder" } })
+      expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({ message: chosen["project-folder"], variant: "success" }))
+      expect(showToast).toHaveBeenCalledTimes(2)
       dispose()
     })
   })
@@ -303,7 +356,7 @@ describe("useSettingsModal controls", () => {
   it("keeps settings open under the picker and navigation rows", () => {
     clearMocks()
     createRoot((dispose) => {
-      const { modal, modals, openThemeModal, activateModuleRow, openAuthModal, openModelsModal, openSessionsModal } = createModal()
+      const { modal, modals, openThemeModal, activateModuleRow, openAuthModal, openModelsModal, openSessionsModal, openProjectsModal } = createModal()
 
       modal.openSettingsModal()
       expect(rowOf(modal, "theme").kind).toBe("picker")
@@ -327,6 +380,21 @@ describe("useSettingsModal controls", () => {
 
       activate(modal, "sessions")
       expect(openSessionsModal).toHaveBeenCalledTimes(1)
+
+      activate(modal, "projects")
+      expect(openProjectsModal).toHaveBeenCalledTimes(1)
+      dispose()
+    })
+  })
+
+  it("says that the projects are on the other machine in a terminal that shows a project of one", () => {
+    createRoot((dispose) => {
+      const { modal, showToast } = createModal({ remote: true })
+      modal.openSettingsModal()
+      const row = rowOf(modal, "projects")
+      expect(row.unavailableReason?.()).toBe("This project is on another machine. Open Projects in a terminal there.")
+      activate(modal, "projects")
+      expect(showToast).toHaveBeenCalledTimes(0)
       dispose()
     })
   })

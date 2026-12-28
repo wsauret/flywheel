@@ -1,5 +1,6 @@
-import type { Renderable } from "@opentui/core"
+import type { Renderable, ScrollBoxRenderable } from "@opentui/core"
 import type { ScrollPreserveChannel } from "../../context/transcript/scroll-preserve.js"
+import type { HeightIndex } from "./create-height-index.js"
 import type { MountedRowRegistry, TranscriptScrollState } from "./output-window-scroll.js"
 
 type ReadingPosition = Pick<TranscriptScrollState, "offset" | "anchor" | "textPosition" | "textDepth">
@@ -76,4 +77,33 @@ export function createRowHold(mounted: MountedRowRegistry | undefined, reading: 
       return true
     },
   }
+}
+
+/** Adopts the frame's viewport size and returns how many rows it grew.
+ *  Wrapped rows scale ~ oldCols/newCols until they re-measure, which
+ *  `changeWidth` does. Both sizes persist in the slot, so a terminal resized
+ *  while this session was backgrounded rescales on its first frame back in the
+ *  foreground. */
+export function adoptViewportSize(state: Pick<TranscriptScrollState, "lastViewportWidth" | "lastViewportRows">, viewport: Pick<ScrollBoxRenderable["viewport"], "width" | "height">, changeWidth: (ratio: number) => void): number {
+  const { width, height } = viewport
+  if (state.lastViewportWidth > 0 && width > 0 && width !== state.lastViewportWidth) changeWidth(state.lastViewportWidth / width)
+  if (width > 0) state.lastViewportWidth = width
+  const growth = state.lastViewportRows > 0 && height > 0 ? height - state.lastViewportRows : 0
+  if (height > 0) state.lastViewportRows = height
+  return growth
+}
+
+/** Scales the known heights to a new width, and answers how far the mounted
+ *  rows move by it. The row that holds the view says so: the block that is
+ *  read, else the last one, which the tail pins. */
+export function rescaleHeights(index: HeightIndex, mounted: MountedRowRegistry | undefined, ratio: number, leadingRows: number, reading: number | undefined): number {
+  const held = reading !== undefined && mounted?.layoutRows(reading) ? reading : mounted?.mountedRange()?.last
+  const before = held === undefined ? undefined : mounted?.layoutRows(held)?.top
+  index.rescaleKnown(ratio)
+  // The rescale also moved rows whose height the new width kept, and those
+  // rows call no size callback. Every mounted row reports its true height.
+  mounted?.reportHeights(index)
+  if (held === undefined || before === undefined) return 0
+  index.flushMeasurements()
+  return leadingRows + index.blockIndexToRowOffset(held) - before
 }

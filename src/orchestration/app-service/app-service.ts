@@ -25,7 +25,7 @@ import type { RuntimeSummaryProjection } from "./projections/catalog/runtime-sum
 import type { QuestionProtocolProjection } from "./projections/catalog/question-protocol-projection.js"
 import type { RoleProtocolProjection } from "./auth/models/role-protocol-projection.js"
 import { dispatchFrontendMutation } from "./mutations/mutation-handler.js"
-import type { doctorReport } from "./module-health.js"
+import type { doctorReport } from "./definitions/commands/module-health.js"
 import type { CommandInvokeService } from "./definitions/commands/command-invoke-service.js"
 import type { FrontendProjection, SessionChange } from "./projections/frontend-projection.js"
 import type { OutputProjection } from "./projections/output/output-projection.js"

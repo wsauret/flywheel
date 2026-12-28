@@ -11,7 +11,7 @@ import { createPersistentProcessManager } from "../../../../src/infra/supervisio
 import { accountServeRecordPath, accountServeSocketPath } from "../../../../src/infra/platform/files/paths.js"
 import { ServeLifetime } from "../../../../src/orchestration/app-service/account/serve-lifetime.js"
 import { IDLE_SERVE, unusedLauncher } from "./_serve-fixtures.js"
-import { socketTemporaryRoot } from "../../../helpers/directories.js"
+import { socketTemporaryRoot, projectFolders } from "../../../helpers/directories.js"
 
 const lane = serveLaneFor(process.execPath)
 let temporaryRoot: string | undefined
@@ -38,7 +38,7 @@ describe("a resident account service that a newer build retires", () => {
     try {
       // No client is connected, and the account's `current` build is newer
       // than the one this service runs.
-      exitCode = await runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, unusedLauncher(), manager, false, {
+      exitCode = await runServe([], { executionCwd: temporaryRoot, ...projectFolders(temporaryRoot), accountHome, userDataRoot }, unusedLauncher(), manager, false, {
         ...IDLE_SERVE,
         residency: async () => ({ resident: true, followsRegistration: false, startsRegisteredJob: false }),
         serveLifetime: () => new ServeLifetime({ resident: true }),

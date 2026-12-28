@@ -8,6 +8,7 @@ import { createPersistentProcessManager } from "../../../src/infra/supervision/p
 import { createLauncherScope } from "../../../src/infra/process-supervisor.js"
 import { createTestRuntimeComposition } from "../../helpers/runtime-composition.js"
 import { DebugLog } from "../../../src/infra/diagnostics/debug-log.js"
+import { projectFolders } from "../../helpers/directories.js"
 
 /** The embedded (in-process) host of the runtime composition: one shutdown
  *  barrier whose last step closes the event store and hands back this project's
@@ -160,7 +161,7 @@ function workspace(name: string) {
     persistentProcessManager,
     options: {
       executionCwd: projectRoot,
-      projectRoot,
+      ...projectFolders(projectRoot),
       accountHome,
       userDataRoot,
       workerUrl: new URL("../../../src/cli/composition/worker-entry.ts", import.meta.url).href,

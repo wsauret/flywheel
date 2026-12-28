@@ -175,7 +175,7 @@ export async function backgroundEnd(run: ScriptRun, processId: string, context: 
   try {
     const result = await recoverDroppedOutput("code", await run.done, context)
     const parts = typeof result.content === "string" ? [{ type: "text" as const, text: result.content }] : result.content
-    const images = parts.flatMap((part) => part.type === "image" ? [saveOutputImage(part, "code", context.projectRoot, context.artifactScopeId)] : [])
+    const images = parts.flatMap((part) => part.type === "image" ? [saveOutputImage(part, "code", context.stateDir, context.artifactScopeId)] : [])
     const content = [
       ...parts.flatMap((part) => part.type === "text" ? [part.text] : []),
       ...images.map((path) => path === null ? "[An image could not be saved to disk]" : `[Image saved to ${path}]`),

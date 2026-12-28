@@ -11,7 +11,7 @@ import { readDefinition } from "../../../../../../src/orchestration/agent-runtim
 import { executePreparedTool, prepareToolCall } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js"
 import { projectToolResult, TOOL_RESULT_WIRE_BYTES } from "../../../../../../src/orchestration/modules/provider-google-antigravity/tools/result-projection.js"
 import { admitEveryTool } from "../../../../../helpers/request-tool-surface.js"
-import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js"
 import { makeContext } from "../../../agent-runtime/tools/_fixtures.js"
 
 const SCOPE = "session-1"
@@ -22,7 +22,7 @@ function project() {
   const outputs = join(root, ".flywheel", "agent-outputs", SCOPE)
   return {
     root,
-    context: { executionCwd: root, projectRoot: root, artifactScopeId: SCOPE, toolName: "bash", capabilities: () => true },
+    context: { executionCwd: root, ...projectFolders(root), artifactScopeId: SCOPE, toolName: "bash", capabilities: () => true },
     saved: () => { try { return readdirSync(outputs) } catch { return [] } },
   }
 }
@@ -36,7 +36,7 @@ async function readPage(root: string, path: string, offset?: number, reserved = 
   const input = { path, ...offset === undefined ? {} : { offset } }
   const result = await executePreparedTool(
     prepareToolCall({ id: "read", name: "read", input }, new Map([["read", readDefinition]]), admitEveryTool),
-    makeContext({ executionCwd: root, projectRoot: root, toolResultWireBytes: TOOL_RESULT_WIRE_BYTES - reserved }),
+    makeContext({ executionCwd: root, ...projectFolders(root), toolResultWireBytes: TOOL_RESULT_WIRE_BYTES - reserved }),
   )
   return String(result.content)
 }

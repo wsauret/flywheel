@@ -6,6 +6,7 @@ import { IMPLIED_CAPABILITIES } from "../../../../scripts/capability-terms.js";
 import { planPromptRequest, promptParts, type PlannedRequest, type PromptAssembly, type PromptSources } from "../../../../scripts/prompt-assembly.js";
 import { SHIPPED_MODULES } from "../../../../scripts/shipped-modules.js";
 import { loadEngineeringDoctrine, loadSystemPrompt } from "../../../../src/infra/definitions/agent-assets/system-prompt.js";
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 import type { SystemPromptPart } from "../../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
 import { installedPersonaToolEntries } from "../../../../src/orchestration/agent-runtime/tools/dispatch/tool-catalog.js";
 import type { AgentPurpose } from "../../../../src/orchestration/agent-runtime/types.js";
@@ -21,6 +22,7 @@ import type { ModuleId } from "../../../../src/protocol/runtime/module-ids.js";
 import { isPromptSectionSwitch, KERNEL_PROMPT_SECTIONS, PROMPT_SECTION_SWITCHES, promptSectionsOff, type PromptSectionSwitch } from "../../../../src/protocol/settings/prompt-sections.js";
 import { createProjectDefinitionRegistry } from "../../../../src/workflows/definitions/definition-registry.js";
 import { unusedSessionMessaging } from "../../../helpers/child-session-control.js";
+import { projectFolders } from "../../../helpers/directories.js";
 
 // The sections of the built-in instructions (ARCH-CONTEXT-051), read from the prompts that the production assembly
 // builds for each reader: no text without a listed section, and each switch removes its own text alone (PI-CAP-037).
@@ -30,14 +32,14 @@ const ALL_IDS: readonly ModuleId[] = CATALOG.map((module) => module.id);
 const root = mkdtempSync(join(tmpdir(), "flywheel-prompt-sections-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const definitions = createProjectDefinitionRegistry({ projectRoot: root, userDataRoot: root, accountHome: root, skillRoots: [], bundles: installedDefinitionBundles(), personaToolEntries: installedPersonaToolEntries() }).captureRevision();
+const definitions = createProjectDefinitionRegistry({ ...projectFolders(root), userDataRoot: root, accountHome: root, skillRoots: [], bundles: installedDefinitionBundles(), personaToolEntries: installedPersonaToolEntries() }).captureRevision();
 const loaded = loadConfig(undefined, {}, root);
 const configWithout = (disabled: readonly string[]) => captureRuntimeConfigRequest({ revision: 0, config: { ...loaded.config, disabled_prompt_sections: disabled }, warnings: [], diagnostics: [], sourceIdentity: "prompt-sections", status: { kind: "missing" } }, "default");
 
 const PERSON_MEMORY = "# Memory\n\nThe person prefers tabs.";
 const SOURCES: PromptSources = {
-  corePrompt: loadSystemPrompt({ projectRoot: root, userDataRoot: root }),
-  engineeringDoctrine: loadEngineeringDoctrine({ projectRoot: root, userDataRoot: root }),
+  corePrompt: loadSystemPrompt({ stateDir: projectStateDir(root), userDataRoot: root }),
+  engineeringDoctrine: loadEngineeringDoctrine({ stateDir: projectStateDir(root), userDataRoot: root }),
   agentsMd: "Commit nothing.", memory: () => PERSON_MEMORY,
 };
 
@@ -159,7 +161,7 @@ describe("the sections of the built-in instructions", () => {
   } as const satisfies { readonly [id in PromptSectionSwitch]: readonly RegExp[] };
   /** Sentences of tools that use such a word for what the tool itself does. */
   const ABOUT_THE_TOOL: readonly (readonly [tool: string, sentence: RegExp])[] = [
-    ["bash", /^Keep writes inside the project, the \.flywheel folders, and registered worktrees;/],
+    ["bash", /^Keep writes inside the project, Flywheel's own folders, and registered worktrees,/],
     ["change_directory", /\ba worktree that you (?:created|work in)\b/],
     ["log_experiment", /\bcommit\b/],
     ["message_session", /^Peers are not your workers:/],

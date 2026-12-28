@@ -125,7 +125,7 @@ test("ordinary runtime plans the provider and dispatches native Bash", async () 
 });
 
 test("a headless runtime's child offers Bash without mutates, and the write guard setting decides the write-roots sentence", async () => {
-  const writeRoots = "Keep writes inside the project, the .flywheel folders, and registered worktrees";
+  const writeRoots = "Keep writes inside the project, Flywheel's own folders, and registered worktrees";
   const interactive = await assembleBash();
   expect(interactive.bash.inputSchema.properties).toHaveProperty("mutates");
   expect(interactive.bash.description).toContain(writeRoots);

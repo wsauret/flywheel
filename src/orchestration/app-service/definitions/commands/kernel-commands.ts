@@ -49,6 +49,7 @@ const KERNEL_COMMANDS: readonly KernelCommand[] = [
   { id: "shortcuts", title: KERNEL_COMMAND_NAMES.shortcuts, description: "List keyboard shortcuts", aliases: ["hotkeys", "keybindings"], menu: top(140), opens: "keyboard-shortcuts" },
   { id: "new", title: KERNEL_COMMAND_NAMES.new, description: "Start a new session", aliases: [], menu: chat(10), opens: "new-chat" },
   { id: "sessions", title: KERNEL_COMMAND_NAMES.sessions, description: "Find, open, rename, or delete sessions", aliases: [], menu: chat(20), opens: "sessions" },
+  { id: "projects", title: KERNEL_COMMAND_NAMES.projects, description: "List projects, change their folders, or delete their data", aliases: [], opens: "projects" },
   {
     id: "compact",
     title: KERNEL_COMMAND_NAMES.compact,

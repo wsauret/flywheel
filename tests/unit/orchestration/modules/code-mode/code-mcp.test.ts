@@ -17,6 +17,7 @@ import { mcpRuntimeOver } from "../../../../helpers/mcp.js";
 import { testCapabilityModules, testKernelToolDeps, testRuntimeConfigCapture, plannedRequest } from "../../../../helpers/request-tool-surface.js";
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js";
 import { codeToolFixtures } from "./_code-tool-fixtures.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 const { codeModeService, fixture } = codeToolFixtures();
 const hit: McpToolHit = { server: "work", name: "lookup", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } };
@@ -56,7 +57,7 @@ async function codeRequest(mcp: McpPorts) {
   const surface = await owner.resolve();
   const output: string[] = [];
   const context = dispatchedToolContext({
-    executionCwd: process.cwd(), userDataRoot: "/scratch/test-account", projectRoot: process.cwd(), artifactScopeId: "session", sessionId: "session", toolUseId: "outer",
+    executionCwd: process.cwd(), userDataRoot: "/scratch/test-account", ...projectFolders(process.cwd()), artifactScopeId: "session", sessionId: "session", toolUseId: "outer",
     retrievalSessionId: "session",
     onExecutionOutput: (value) => output.push(value),
   });

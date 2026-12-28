@@ -1,7 +1,7 @@
 import { expect, it, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { withCurrentValues } from "../../../../src/orchestration/config/retired-config-tables.js";
+import { withCurrentValues } from "../../../../src/orchestration/config/conversion/retired-config-tables.js";
 import { createRuntimeConfigOwner } from "../../../../src/orchestration/config/runtime-config-owner.js";
 import { temporaryDirectories } from "../../../helpers/directories.js";
 

@@ -18,6 +18,8 @@ import { publishSkillRevision, SKILL_FILE } from "../../../../../../src/workflow
 import { loadSkillDefinitions, ownedSkillStoreDirs } from "../../../../../../src/workflows/skills/skills.js";
 import { operationIdentity, readOperationManifest } from "../../../../../../src/orchestration/modules/learning/skills/skill-operation-manifest.js";
 import { makeContext } from "../../../agent-runtime/tools/_fixtures.js";
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
 
 const TMP = join(tmpdir(), `flywheel-skill-recommendation-${randomUUID()}`);
 const CWD = join(TMP, "project");
@@ -35,7 +37,7 @@ function reviewOrigin(loaded: readonly string[] = []): SkillWriteOrigin {
 }
 
 function registry() {
-  const dirs = ownedSkillStoreDirs({ projectRoot: CWD, userDataRoot: HOME });
+  const dirs = ownedSkillStoreDirs({ stateDir: projectStateDir(CWD), userDataRoot: HOME });
   const load = loadSkillDefinitions({
     roots: [
       { authority: "external", dir: dirs.project, reach: "project", owned: true },
@@ -46,11 +48,11 @@ function registry() {
 }
 
 function globalRoot(): string {
-  return ownedSkillStoreDirs({ projectRoot: CWD, userDataRoot: HOME }).user;
+  return ownedSkillStoreDirs({ stateDir: projectStateDir(CWD), userDataRoot: HOME }).user;
 }
 
 function projectRoot(): string {
-  return ownedSkillStoreDirs({ projectRoot: CWD, userDataRoot: HOME }).project;
+  return ownedSkillStoreDirs({ stateDir: projectStateDir(CWD), userDataRoot: HOME }).project;
 }
 
 function skillManage(origin: SkillWriteOrigin = AGENT) {
@@ -72,7 +74,7 @@ function skillManage(origin: SkillWriteOrigin = AGENT) {
 }
 
 function context(toolUseId: string): DispatchedToolContext {
-  return makeContext({ executionCwd: CWD, projectRoot: CWD, toolUseId, sessionId: SESSION, conversationId: "conv-1", sessionEventWriter: writer });
+  return makeContext({ executionCwd: CWD, ...projectFolders(CWD), toolUseId, sessionId: SESSION, conversationId: "conv-1", sessionEventWriter: writer });
 }
 
 function identityIn(result: ToolResult, label: string): string {

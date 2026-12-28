@@ -13,6 +13,8 @@ import type { WorkflowView } from "../../../../src/workflows/view/types.js"
 import { publishTestWorkflow } from "./_session-manager-fixtures.js"
 import { workflowSessionActions } from "../../../../src/orchestration/session/control/chat-session-run-evidence.js"
 import { workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 const dirs: string[] = []
 const stores: LocalSqliteEventStore[] = []
@@ -61,9 +63,9 @@ describe("workflow resumable summaries", () => {
 
   it("uses fresh workflow control for run resume affordances, not session catalog rows", async () => {
     const baseDir = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
     stores.push(store)
-    const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+    const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store })
     const completedId = await publishTestWorkflow(manager, { workflowDefinitionId: "completed", name: "Completed" })
     await seedQueue(store, completedId, "completed")
 

@@ -9,6 +9,8 @@ export function createSimpleContext<T, Props extends ContextProps>(input: {
   const ctx = createContext<T>()
 
   return {
+    /** Gives everything under it a value that already exists. */
+    scope: ctx.Provider,
     provider: (props: ParentProps<Props>) => {
       const init = input.init(props)
       return <ctx.Provider value={init}>{props.children}</ctx.Provider>

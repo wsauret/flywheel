@@ -3,7 +3,7 @@ import { POSIX_FILE_MODES } from "../../../../../helpers/posix-modes.js";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { fileTemporaryDirectory } from "../../../../../helpers/directories.js";
+import { fileTemporaryDirectory, projectFolders } from "../../../../../helpers/directories.js";
 
 import { contentEvidence } from "../../../../../../src/infra/substrate/runtime-facts/content-evidence.js";
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js";
@@ -162,7 +162,7 @@ describe("audit outbox reconciliation", () => {
   });
 
   it("recovers actual protocol journals in the workspace that opened them", async () => {
-    const config = { projectRoot: workspace, userDataRoot: join(storeDir, "account"), registry: () => publishSkillRevision(1, new Map()) };
+    const config = { ...projectFolders(workspace), userDataRoot: join(storeDir, "account"), registry: () => publishSkillRevision(1, new Map()) };
     const globalRoot = join(config.userDataRoot, "skills");
     const projectStoreDir = join(workspace, ".flywheel", "skills");
     const planned = planSkillMutation(config, { kind: "agent", sessionId: SESSION }, { kind: "save", name: "journal-test", description: "Use for journal tests.", body: "Body.", reach: "global" });

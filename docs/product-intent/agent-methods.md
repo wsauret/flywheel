@@ -340,7 +340,7 @@ A process that a mutating command starts can end when the command ends. On Windo
 
 ## PI-AGENT-068: Agent shell writes stay inside the project unless the person turns the guard off
 
-By default, every agent's shell refuses recognized writes and deletes outside the project, Flywheel's own state folders, and the project's registered worktrees, except writes to device sinks. The working directory never widens this allowance, and an unknown working directory does not refuse a write whose literal path lies inside the allowance. The person can turn the guard off for writing agents. A read-only agent always writes only in its scratchpad or to device sinks. This is a guard against mistakes, not a sandbox for arbitrary programs.
+By default, every agent's shell refuses recognized writes and deletes outside the project, its registered worktrees, and Flywheel's own state folders, except writes to device sinks. The data of another project is never inside this allowance. The working directory never widens this allowance, and an unknown working directory does not refuse a write whose literal path lies inside the allowance. The person can turn the guard off for writing agents. A read-only agent always writes only in its scratchpad or to device sinks. This is a guard against mistakes, not a sandbox for arbitrary programs.
 
 ## PI-AGENT-119: Headless shell commands write in place
 
@@ -820,3 +820,7 @@ Every image in a tool result reaches the model next to a label with its id. When
 ## PI-AGENT-170: A command that leaves processes running says so
 
 When an agent's shell command exits and Flywheel stops processes that the command left running, the command's result names each one by program name and process ID. When persistent processes are on, the result tells an agent on the project's computer how to keep a server running after Flywheel exits. Otherwise the result does not mention persistent processes.
+
+## PI-AGENT-210: A headless run can name its data folder
+
+A headless run can name the folder for its project's data, by an option or the matching environment setting. The run then keeps the project's sessions, memory, and settings only there.

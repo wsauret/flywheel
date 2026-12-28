@@ -32,6 +32,9 @@ export interface ModuleConfigSection<S extends Schema.Top = Schema.Top> {
   /** The section describes the computer that holds the file, such as its power use, so setup of another machine never
    *  sends it. */
   readonly machineOnly?: true;
+  /** The section has a `projects` table keyed by project root. A project with a settings file of its own states that
+   *  entry there, under the section's key. */
+  readonly projectKeyed?: true;
   /** The keys of a section with secrets that never hold one. Setup of another machine sends these with the settings, and
    *  the module's own setup step sends the rest by its own rules. */
   readonly portableKeys?: readonly string[];

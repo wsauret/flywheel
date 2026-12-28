@@ -13,6 +13,7 @@ import { SAVED_WORK_IN_FLIGHT_KIND, writeSavedWork, type SavedWorkRow } from "..
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext, type SupervisorTestContext } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
 import { fakeContainer, handedOverRow, handoverAuthority, savedScriptRow } from "../../../agent-runtime/_command-handover-fixtures.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 describe("the adoption sweep of a later executor generation", () => {
   let ctx: SupervisorTestContext
@@ -46,7 +47,7 @@ describe("the adoption sweep of a later executor generation", () => {
     }
     const keeper = createCommandKeeper({ reader: asAsyncEventReadSurface(ctx.store), writer: writer(), manager: ctx.manager })
     const handover = composeExecutorCommandHandover({
-      reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), writer: writer(), userDataRoot: ctx.baseDir, projectRoot: ctx.baseDir, keeper,
+      reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), writer: writer(), userDataRoot: ctx.baseDir, stateDir: projectStateDir(ctx.baseDir), keeper,
       launcher: {
         adoptOwned: async (command) => (running(command) ? { kind: "adopted", owned: fakeContainer([]).owned } : { kind: "ended", record: readOutcomeRecord(command.recordPath) }),
         spawnOwned: async () => { throw new Error("nothing is launched") },
@@ -104,7 +105,7 @@ describe("the adoption sweep of a later executor generation", () => {
   describe("the scripts that an earlier build saved", () => {
     const authority = () => handoverAuthority({ reader: ctx.store, writer: writer(), projectRoot: ctx.baseDir })
     const scripts = (sessionId: string) => ctx.store.readInFlight(sessionId, SAVED_WORK_IN_FLIGHT_KIND).map(({ key }) => key)
-    const file = (sessionId: string, processId: string) => resolveSavedWorkFile(ctx.baseDir, sessionId, processId)
+    const file = (sessionId: string, processId: string) => resolveSavedWorkFile(projectStateDir(ctx.baseDir), sessionId, processId)
     async function save(sessionId: string, conversationId: string, processId: string, overrides: Partial<SavedWorkRow> = {}): Promise<void> {
       await writeSavedWork(writer(), savedScriptRow({ sessionId, conversationId }, { processId, toolUseId: `toolu_${processId}`, ...overrides }))
       writeFile(sessionId, processId)

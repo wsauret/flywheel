@@ -5,6 +5,7 @@ import { DebugLog, scanDebugLogFiles } from "../../../../../src/infra/diagnostic
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import { startLogWriter } from "../../../../../src/infra/process/workers/log-writer.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporaryDirectory = temporaryDirectories()
 
@@ -72,7 +73,7 @@ function sinkWarnings(stderr: { readonly mock: { readonly calls: readonly unknow
 describe("the log writer thread", () => {
   it("writes the records in call order under the main thread's file names, with no file call on the calling thread", async () => {
     const baseDir = temporaryDirectory("flywheel-log-writer-")
-    await openWriter({ dir: baseDir, maxFileBytes: 2048 })
+    await openWriter({ stateDir: projectStateDir(baseDir), maxFileBytes: 2048 })
     using open = spyOn(fs, "openSync")
     using write = spyOn(fs, "writeSync")
     for (let order = 0; order < 200; order += 1) DebugLog.record({ type: "startup.finished", payload: { order, text: "\u00e9\u{1D11E}" } })
@@ -99,7 +100,7 @@ describe("the log writer thread", () => {
     const closed = "2026-01-01T000000000Z-4000000-0-run.jsonl"
     fs.writeFileSync(path.join(logDir, closed), "x".repeat(500))
 
-    await openWriter({ dir: baseDir, retentionBytes: 100 })
+    await openWriter({ stateDir: projectStateDir(baseDir), retentionBytes: 100 })
     DebugLog.record({ type: "startup.finished" })
     await DebugLog.close()
 
@@ -109,7 +110,7 @@ describe("the log writer thread", () => {
 
   it("drops the records beyond its bound and reports their count in one record after the queue empties", async () => {
     const baseDir = temporaryDirectory("flywheel-log-writer-")
-    await openWriter({ dir: baseDir })
+    await openWriter({ stateDir: projectStateDir(baseDir) })
     const beyond = "x".repeat(4 * 1024 * 1024)
 
     DebugLog.record({ type: "startup.finished", payload: { order: 1 } })
@@ -127,7 +128,7 @@ describe("the log writer thread", () => {
   it("counts the lines that still wait toward the bound", async () => {
     using _stderr = spyOn(process.stderr, "write").mockImplementation(() => true)
     using _held = holdWorkers()
-    await openWriter({ dir: temporaryDirectory("flywheel-log-writer-") })
+    await openWriter({ stateDir: projectStateDir(temporaryDirectory("flywheel-log-writer-")) })
     const mebibyte = "x".repeat(1024 * 1024)
 
     for (let count = 0; count < 6; count += 1) DebugLog.record({ type: "startup.finished", payload: { mebibyte } })
@@ -138,7 +139,7 @@ describe("the log writer thread", () => {
 
   it.each(["an exit", "a drain"])("%s waits until every queued record is in the file", async (by) => {
     const baseDir = temporaryDirectory("flywheel-log-writer-")
-    const exit = await exitHandlerOf(() => openWriter({ dir: baseDir }))
+    const exit = await exitHandlerOf(() => openWriter({ stateDir: projectStateDir(baseDir) }))
     for (let order = 0; order < 500; order += 1) DebugLog.record({ type: "startup.finished", payload: { order } })
 
     {
@@ -158,7 +159,7 @@ describe("the log writer thread", () => {
   it.each(["an exit", "a drain"])("%s waits at most one second for a writer that does not answer", async (by) => {
     using _stderr = spyOn(process.stderr, "write").mockImplementation(() => true)
     using _held = holdWorkers()
-    const exit = await exitHandlerOf(() => openWriter({ dir: temporaryDirectory("flywheel-log-writer-") }))
+    const exit = await exitHandlerOf(() => openWriter({ stateDir: projectStateDir(temporaryDirectory("flywheel-log-writer-")) }))
     DebugLog.record({ type: "startup.finished" })
     let now = 0
     using _clock = spyOn(performance, "now").mockImplementation(() => now)
@@ -178,7 +179,7 @@ describe("the log writer thread", () => {
     using stderr = spyOn(process.stderr, "write").mockImplementation(() => true)
     using _held = holdWorkers()
     const handlers = process.listenerCount("exit")
-    await openWriter({ dir: temporaryDirectory("flywheel-log-writer-") })
+    await openWriter({ stateDir: projectStateDir(temporaryDirectory("flywheel-log-writer-")) })
     DebugLog.record({ type: "startup.finished" })
     jest.useFakeTimers()
     try {
@@ -202,7 +203,7 @@ describe("the log writer thread", () => {
     using stderr = spyOn(process.stderr, "write").mockImplementation(() => true)
     using _held = holdWorkers()
     const baseDir = temporaryDirectory("flywheel-log-writer-")
-    await Log.init({ dir: baseDir, openSink: startLogWriter })
+    await Log.init({ stateDir: projectStateDir(baseDir), openSink: startLogWriter })
     const directory = spyOn(DebugLog, "openDirectory")
     try {
       Log.create({ service: "dead-writer" }).warn("before the death")
@@ -225,7 +226,7 @@ describe("the log writer thread", () => {
   it("a file that the writer cannot open is named once on stderr", async () => {
     using stderr = spyOn(process.stderr, "write").mockImplementation(() => true)
     const baseDir = temporaryDirectory("flywheel-log-writer-")
-    await openWriter({ dir: baseDir })
+    await openWriter({ stateDir: projectStateDir(baseDir) })
     const logDir = path.join(baseDir, ".flywheel", "log")
     fs.rmSync(logDir, { recursive: true })
 

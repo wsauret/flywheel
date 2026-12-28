@@ -3,6 +3,7 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { durationMs } from "../../../../infra/diagnostics/operation-log.js"
 import { coalesceRepeats, type RepeatCoalescer } from "../../../../infra/diagnostics/repeat-coalescer.js"
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import type { WorkerSelf } from "../../../../infra/process/workers/bun-worker-rpc.js"
 import type { ProjectStateOperation } from "../project-state-operation.js"
 import {
@@ -323,9 +324,9 @@ interface ProjectStatePortService {
  *  reaches the person as a code frame instead of its cause. An owner can ask
  *  for the close while the service still opens. `role` names the Worker in
  *  its request records. */
-export async function runProjectStatePort(worker: WorkerSelf, init: { readonly port: MessagePort; readonly logBase: string; readonly role: "state" | "read" }, open: () => Promise<ProjectStatePortService>): Promise<void> {
+export async function runProjectStatePort(worker: WorkerSelf, init: { readonly port: MessagePort; readonly stateDir: ProjectStateDir; readonly role: "state" | "read" }, open: () => Promise<ProjectStatePortService>): Promise<void> {
   const records = createRequestRecords(init.role)
-  const opening = Log.init({ dir: init.logBase }).then(open)
+  const opening = Log.init({ stateDir: init.stateDir }).then(open)
   worker.addEventListener("message", (event) => {
     if (typeof event.data === "object" && event.data !== null && "flywheel" in event.data && event.data.flywheel === "state.close") {
       void opening.then((service) => service.close()).then(

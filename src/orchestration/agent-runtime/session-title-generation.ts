@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { Effect, Fiber } from "effect"
+import type { ProjectStateDir } from "../../infra/platform/files/project-state-directory.js"
 import type { AuthContext } from "../../infra/providers/auth/auth-context.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { ProviderRequestOptions } from "../../infra/providers/llm/access/provider-options.js"
@@ -60,6 +61,7 @@ interface TitleGeneratorDeps {
   /** Canonical project directory: the realm the title runner plans the
    *  tree's tools in and the directory it runs in. It runs no tool. */
   projectRoot: string
+  stateDir: ProjectStateDir
   /** The root session of the chat tree that the titled session belongs to,
    *  whose agent host serves the title. */
   treeRootSessionId?: string
@@ -284,6 +286,7 @@ async function generateViaLLMWithModel(
         auth: deps.auth,
         executionCwd: deps.projectRoot,
         projectRoot: deps.projectRoot,
+        stateDir: deps.stateDir,
         userDataRoot: deps.userDataRoot,
         accountHome: deps.accountHome,
         // A side call adds no launch value: it runs as an agent of its chat

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { prepareProjectDefaults } from "../../../src/cli/project-preparation.js"
-import { canonicalTestDirectory } from "../../helpers/directories.js"
+import { canonicalTestDirectory, projectFolders } from "../../helpers/directories.js"
 
 test("interactive preparation seeds config, leaves persona overrides intact and defers reference publication", async () => {
   const root = await mkdtemp(join(tmpdir(), "flywheel-deferred-defaults-"))
@@ -16,7 +16,7 @@ test("interactive preparation seeds config, leaves persona overrides intact and 
   await writeFile(join(agents, "mine.md"), "User override")
   try {
     const projectRoot = canonicalTestDirectory(root)
-    await prepareProjectDefaults({ projectRoot, executionCwd: projectRoot, accountHome: root, userDataRoot }, { publishReferences: false })
+    await prepareProjectDefaults({ ...projectFolders(projectRoot), executionCwd: projectRoot, accountHome: root, userDataRoot }, { publishReferences: false })
     expect(await readFile(join(agents, "legacy.md"), "utf8")).toBe("Retired machine persona")
     expect(await readFile(join(agents, "mine.md"), "utf8")).toBe("User override")
     expect(await Bun.file(join(userDataRoot, "flywheel.toml")).exists()).toBe(true)

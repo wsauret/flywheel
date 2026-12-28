@@ -4,7 +4,8 @@ import type { HydratedOutputRange, OutputRangeRequest, TranscriptUnavailable, Ou
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 import { coversResidentSpan } from "../../../protocol/client/chat/transcript/transcript-store-paging.js"
 
-const PREVIEW_DEBOUNCE_MS = 150
+/** Joins the lanes that follow a break into one read. */
+const LANE_DEBOUNCE_MS = 150
 const PREVIEW_MAX_BYTES = 256 * 1024
 interface PreviewStreamingToolText {
   [toolUseId: string]: FrontendToolStreamingText
@@ -18,6 +19,14 @@ export type SessionPreviewAppService = Pick<AttachedRuntimeClient, "onLane"> & {
 }
 export type SessionPreviewReader = Extract<OutputRangeAnchor, { kind: "residentSpan" }>
 
+/** The chat whose messages show. `id` tells it from a chat with the same session id in another project. */
+export interface PreviewSubject {
+  readonly id: string
+  readonly sessionId: string
+  /** Reaches the chat's project. */
+  readonly client: () => SessionPreviewAppService
+}
+
 export interface SessionPreviewState {
   readonly status: SessionPreviewStatus
   readonly sessionId?: string
@@ -26,51 +35,63 @@ export interface SessionPreviewState {
   readonly unavailable?: TranscriptUnavailable
 }
 
+/** Reads the newest messages of a chat, and reads them again after a break.
+ *  A read writes nothing and does not attach the chat (PI-INTERACTION-282).
+ *  The caller names only a chat where the cursor rests. */
 export function useSessionPreview(
-  selectedId: Accessor<string | undefined>,
+  selected: Accessor<PreviewSubject | undefined>,
   paneHeight: Accessor<number>,
-  appService: SessionPreviewAppService,
-  debounceMs = PREVIEW_DEBOUNCE_MS,
+  laneDebounceMs = LANE_DEBOUNCE_MS,
   reader?: Accessor<SessionPreviewReader | undefined>,
 ): Accessor<SessionPreviewState> {
   const [preview, setPreview] = createSignal<SessionPreviewState>({ status: "idle", blocks: [], streamingToolText: EMPTY_STREAMING_TOOL_TEXT })
   let token = 0
-  const subject = createMemo(selectedId)
+  const subject = createMemo(selected, undefined, { equals: (before, after) => before?.id === after?.id })
 
-  createEffect(on(subject, (sessionId) => {
+  createEffect(on(subject, (shown) => {
     let timer: ReturnType<typeof setTimeout> | undefined
-    setPreview({ status: sessionId ? "loading" : "idle", sessionId, blocks: [], streamingToolText: EMPTY_STREAMING_TOOL_TEXT })
+    let stopLanes = (): void => {}
+    setPreview({ status: shown ? "loading" : "idle", sessionId: shown?.sessionId, blocks: [], streamingToolText: EMPTY_STREAMING_TOOL_TEXT })
 
     onCleanup(() => {
       if (timer) clearTimeout(timer)
+      stopLanes()
       token += 1
     })
-    if (!sessionId) return
+    if (!shown) return
+    const { sessionId } = shown
 
-    onCleanup(appService.onLane(() => untrack(() => {
-      const requestToken = ++token
-      if (timer) clearTimeout(timer)
-      setPreview(current => ({ ...current, status: "loading", unavailable: undefined }))
-      timer = setTimeout(() => {
+    function follow(appService: SessionPreviewAppService): () => void {
+      let first = true
+      return appService.onLane(() => untrack(() => {
+        const requestToken = ++token
+        if (timer) clearTimeout(timer)
         timer = undefined
-        const current = untrack(preview)
-        const anchor: OutputRangeAnchor = current.blocks.length === 0 ? { kind: "tail" }
-          : untrack(() => reader?.()) ?? { kind: "residentSpan", blockIds: current.blocks.map(blockIdentity), candidates: [] }
-        const request = { anchor, maxBlocks: previewRows(untrack(paneHeight)), maxBytes: PREVIEW_MAX_BYTES }
-        void appService.query({ type: "outputRange", sessionId, request }).then((range) => {
-          if (token !== requestToken) return
-          const currentAnchor = anchor.kind === "residentSpan" ? untrack(() => reader?.()) ?? anchor : anchor
-          if (range.kind === "unavailable" || (currentAnchor.kind === "residentSpan" && !coversResidentSpan(range, currentAnchor))) {
-            setPreview(held => ({ ...held, status: "unavailable", unavailable: range.kind === "unavailable" ? range.unavailable : undefined }))
-            return
-          }
-          setPreview({ status: "ready", sessionId, blocks: range.blocks, streamingToolText: range.streamingToolText })
-        }).catch(() => {
-          if (token !== requestToken) return
-          setPreview(held => ({ ...held, status: "unavailable" }))
-        })
-      }, debounceMs)
-    })))
+        setPreview(current => ({ ...current, status: "loading", unavailable: undefined }))
+        if (first) read(appService, requestToken)
+        else timer = setTimeout(() => { timer = undefined; read(appService, requestToken) }, laneDebounceMs)
+        first = false
+      }))
+    }
+    function read(appService: SessionPreviewAppService, requestToken: number): void {
+      const current = untrack(preview)
+      const anchor: OutputRangeAnchor = current.blocks.length === 0 ? { kind: "tail" }
+        : untrack(() => reader?.()) ?? { kind: "residentSpan", blockIds: current.blocks.map(blockIdentity), candidates: [] }
+      const request = { anchor, maxBlocks: previewRows(untrack(paneHeight)), maxBytes: PREVIEW_MAX_BYTES }
+      void appService.query({ type: "outputRange", sessionId, request }).then((range) => {
+        if (token !== requestToken) return
+        const currentAnchor = anchor.kind === "residentSpan" ? untrack(() => reader?.()) ?? anchor : anchor
+        if (range.kind === "unavailable" || (currentAnchor.kind === "residentSpan" && !coversResidentSpan(range, currentAnchor))) {
+          setPreview(held => ({ ...held, status: "unavailable", unavailable: range.kind === "unavailable" ? range.unavailable : undefined }))
+          return
+        }
+        setPreview({ status: "ready", sessionId, blocks: range.blocks, streamingToolText: range.streamingToolText })
+      }).catch(() => {
+        if (token !== requestToken) return
+        setPreview(held => ({ ...held, status: "unavailable" }))
+      })
+    }
+    stopLanes = follow(shown.client())
   }))
 
   return preview

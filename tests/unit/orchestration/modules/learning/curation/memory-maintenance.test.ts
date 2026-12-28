@@ -13,6 +13,7 @@ import { memoryHistoryRows, memoryJournal, renderMemoryHistory } from "../../../
 import { auditedMemoryWrite, curationBatchWrite } from "../../../../../../src/orchestration/modules/learning/memory-write.js"
 import type { AgentInstructionSet } from "../../../../../../src/orchestration/agent-runtime/request/prompt/instructions/project-instructions.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const tempDir = temporaryDirectories()
 let store: LocalSqliteEventStore
@@ -40,7 +41,7 @@ beforeEach(() => {
   mkdirSync(join(projectRoot, ".flywheel", "memory"), { recursive: true })
   mkdirSync(join(home, ".flywheel", "memory"), { recursive: true })
   writeFileSync(join(projectRoot, ".flywheel", "memory", "MEMORY.json"), JSON.stringify({ version: 1, entries: ENTRIES }))
-  config = createMemoryStoreConfig(projectRoot, home)
+  config = createMemoryStoreConfig(projectStateDir(projectRoot), home)
 })
 
 afterEach(() => {

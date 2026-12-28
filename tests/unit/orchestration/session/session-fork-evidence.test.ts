@@ -97,7 +97,7 @@ async function recordedChat() {
   const erase = async () => {
     // The newest row of the store always stays, so a row of a living chat goes last.
     await record("tool.result.acknowledged", 1, { toolUseId: "after" }, "provider", await manager.createChat({ name: "Other" }))
-    expect((await eraseDeletedSessions(deps.projectRoot, async (ids) => eraseDeletedSessionsStep(resolveEventStoreDbFile(deps.projectRoot), ids, 1_000))).sessionsErased).toBeGreaterThan(0)
+    expect((await eraseDeletedSessions(deps, async (ids) => eraseDeletedSessionsStep(resolveEventStoreDbFile(deps.stateDir), ids, 1_000))).sessionsErased).toBeGreaterThan(0)
   }
   /** The ids of the calls that any fact of `sessionId` names. */
   const callsNamedIn = (sessionId: string) => new Set(store.read({ aggregateId: `session:${sessionId}` }).flatMap(({ payload }) => typeof payload.toolUseId === "string" ? [payload.toolUseId] : []))
@@ -350,7 +350,7 @@ describe("the subagent cards of a fork", () => {
       await chat.answer(child)
     }
     await chat.save("done", "damaged")
-    using db = new Database(resolveEventStoreDbFile(chat.deps.projectRoot))
+    using db = new Database(resolveEventStoreDbFile(chat.deps.stateDir))
     db.run("update event set payload = '{' where session_id = 'damaged' and type = 'tool.input.completed'")
 
     const cards = await chat.cards(await chat.manager.forkChat(chat.sourceSessionId))

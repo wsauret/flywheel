@@ -12,8 +12,8 @@ describe("automatic setup across projects", () => {
   test("global setup enrolls only unconfigured projects without AWS calls and keeps each project's file consent across reload", async () => {
     const { aws, service, root, config: owner } = await computer()
     const sibling = "/work/other"
-    await service.setUp({ ...DESTINATION, projectRoot: "/work/explicit" })
-    await service.setUp({ ...DESTINATION, projectRoot: PROJECT, automatic: true, environmentFiles: [".env"] })
+    await service.setUp({ ...DESTINATION, addressName: "/work/explicit" })
+    await service.setUp({ ...DESTINATION, addressName: PROJECT, automatic: true, environmentFiles: [".env"] })
     expect(service.automatic()).toEqual({ ...CHOICE, account: ACCOUNT })
     expect(service.project(PROJECT)).toMatchObject({ inherited: true, agents: "cloud-machines", environment_files: [".env"] })
     aws.calls.length = 0
@@ -48,11 +48,11 @@ describe("automatic setup across projects", () => {
 
   test("a new default cannot move projects, consent or credentials to another destination", async () => {
     const { service, config, aws } = await computer()
-    await service.setUp({ ...DESTINATION, projectRoot: PROJECT })
+    await service.setUp({ ...DESTINATION, addressName: PROJECT })
     const other = { ...CHOICE, account: ACCOUNT, region: "eu-west-1" }
     await changeCloudAgentsProject(config, "/other", () => ({ ...other, agents: "this-computer", environment_files: [".env"] }))
     await service.setAutomatic(PROJECT, { ...DESTINATION, enabled: true })
-    await expect(service.setUp({ ...DESTINATION, projectRoot: "/other", automatic: true })).rejects.toThrow()
+    await expect(service.setUp({ ...DESTINATION, addressName: "/other", automatic: true })).rejects.toThrow()
     await expect(service.setAutomatic("/other", { ...DESTINATION, region: other.region, enabled: true })).rejects.toThrow()
     await expect(service.setAutomatic(PROJECT, { ...DESTINATION, region: other.region, enabled: false })).rejects.toThrow()
     await expect(service.placeAgents("/other", "default")).rejects.toThrow()
@@ -70,7 +70,7 @@ describe("automatic setup across projects", () => {
 
   test("a replayed setup cannot restore withdrawn consent or replace later project choices", async () => {
     const { service } = await computer()
-    const setup = { ...DESTINATION, projectRoot: PROJECT, automatic: true as const, environmentFiles: [] }
+    const setup = { ...DESTINATION, addressName: PROJECT, automatic: true as const, environmentFiles: [] }
     await service.setUp(setup)
     await service.setAutomatic(PROJECT, { ...DESTINATION, enabled: false })
     await service.allowEnvironmentFile(PROJECT, ".env", true)
@@ -82,8 +82,8 @@ describe("automatic setup across projects", () => {
 
   test("a different sign-in for the same account and region keeps the destination and file consent", async () => {
     const { service } = await computer()
-    await service.setUp({ ...DESTINATION, projectRoot: PROJECT, automatic: true, environmentFiles: [".env"] })
-    await service.setUp({ ...DESTINATION, projectRoot: PROJECT, profile: "alias" })
+    await service.setUp({ ...DESTINATION, addressName: PROJECT, automatic: true, environmentFiles: [".env"] })
+    await service.setUp({ ...DESTINATION, addressName: PROJECT, profile: "alias" })
     expect(service.project(PROJECT)).toMatchObject({ profile: "alias", inherited: true, agents: "cloud-machines", environment_files: [".env"] })
   })
 })

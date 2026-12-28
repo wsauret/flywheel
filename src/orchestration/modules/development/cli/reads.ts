@@ -1,6 +1,7 @@
 import { Option, Schema } from "effect"
 import { listDebugLogFiles, resolveDebugLogDirectory, RETENTION_AGE_MS, scanDebugLogFiles } from "../../../../infra/diagnostics/debug-log.js"
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import { resolveEventStoreDbFile } from "../../../../infra/platform/files/paths.js"
 import { parseProjectionFact } from "../../../../infra/substrate/projection/event-projection.js"
 import { CorruptEventRowError } from "../../../../infra/substrate/store/event-store-types.js"
@@ -21,10 +22,11 @@ const REPORTED_AGES_MS = READ_AGE_LIMITS_MS.filter((limitMs) => limitMs >= DAY_M
 export const readsVerb: CliVerb = {
   syntax: "reads",
   description: "Report how often stored history is read again by its age, and how often an idle session is opened again.",
+  readsProjectData: true,
   run: (_args, { directories }) => { reportReads(directories) },
 }
 
-export function reportReads(directories: Pick<StartupDirectories, "projectRoot" | "accountHome">): void {
+export function reportReads(directories: Pick<StartupDirectories, "projectRoot" | "stateDir" | "userDataRoot">): void {
   const { roles, kinds, days, unreadable } = readRecords(directories)
   console.log(`Reads of stored history in ${directories.projectRoot}`)
   for (const [role, { records, from, to }] of roles) {
@@ -38,7 +40,7 @@ export function reportReads(directories: Pick<StartupDirectories, "projectRoot" 
     console.log("(sessions) counts a session once per record, by the age of its newest row read.")
     printTable([["day (UTC)", "rows", "MB", ...ages], ...[...days].sort(([a], [b]) => a.localeCompare(b)).map(([day, { rows, bytes }]) => [day, ...cells(rows, total(bytes))])], 1)
   }
-  console.log(`\n${withStoreHeld(directories.projectRoot, () => reopenedChats(directories.projectRoot))}`)
+  console.log(`\n${withStoreHeld(directories.stateDir, () => reopenedChats(directories.stateDir))}`)
 }
 
 interface RolePeriod {
@@ -54,8 +56,8 @@ interface ByAge {
 
 /** The project's state Worker and read Worker write to the project's log. The account's history Worker serves every project and writes
  *  to the account's log. */
-function readRecords({ projectRoot, accountHome }: Pick<StartupDirectories, "projectRoot" | "accountHome">) {
-  const files = [...new Set([projectRoot, accountHome])].flatMap((home) => listDebugLogFiles(resolveDebugLogDirectory(home)))
+function readRecords({ projectRoot, stateDir, userDataRoot }: Pick<StartupDirectories, "projectRoot" | "stateDir" | "userDataRoot">) {
+  const files = [...new Set([resolveDebugLogDirectory({ stateDir }), resolveDebugLogDirectory({ userDataRoot })])].flatMap(listDebugLogFiles)
   const roles = new Map<string, RolePeriod>()
   const kinds = new Map<string, KindTotals>()
   const days = new Map<string, ByAge>()
@@ -129,8 +131,8 @@ function printTable(rows: readonly (readonly string[])[], names: number): void {
 
 /** How often a chat became active again, by the time since its newest earlier fact, since the first chat whose creation
  *  fact reads. */
-function reopenedChats(projectRoot: string): string {
-  const store = openReadonlyEventReader(resolveEventStoreDbFile(projectRoot))
+function reopenedChats(stateDir: ProjectStateDir): string {
+  const store = openReadonlyEventReader(resolveEventStoreDbFile(stateDir))
   try {
     const chats = new Set<string>()
     const counts = REPORTED_AGES_MS.map(() => 0)

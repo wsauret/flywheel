@@ -1,15 +1,16 @@
 import { describe, expect, it, mock } from "bun:test"
 import { createRoot } from "solid-js"
 import { parseKeypress } from "@opentui/core"
-import type { SessionActivationResult } from "../../../../../../../src/tui/hooks/foreground/session-activation.js"
 import type { useSessionModal } from "../../../../../../../src/tui/hooks/overlays/modals/session/use-session-modal.js"
-import { createModal, mockClipboardCopy, pressCtrl, rowLabels, session } from "../../../_session-modal-fixtures.js"
+import { chatRowId } from "../../../../../../../src/tui/modals/session-picker/picker-rows.js"
+import { createModal, LIST_PROJECT, mockClipboardCopy, pressCtrl, rowLabels, rowOf, session } from "../../../_session-modal-fixtures.js"
 
 function firstSessionRow(hook: ReturnType<typeof useSessionModal>) {
   const row = hook.sessionModalResult().rows.find((resultRow) => resultRow.kind === "session")
   if (row?.kind !== "session") throw new Error("session row not rendered")
   return row
 }
+const settle = () => Bun.sleep(1)
 
 describe("useSessionModal", () => {
   it("jumps to list boundaries with Command arrows and wraps with plain arrows", () => {
@@ -47,13 +48,13 @@ describe("useSessionModal", () => {
       mockClipboardCopy.mockClear()
       const showToast = mock(() => {})
       const selected = session({ id: "chat-1" })
-      const { hook, modals, activateSession } = createModal({
+      const { hook, modals, openChat } = createModal({
         sessions: [selected],
         showToast,
       })
 
       hook.openSessionsModal()
-      expect(hook.sessionModalActions().map((action) => action.label)).toEqual(["rename", "mark unread", "copy session ID", "delete"])
+      expect(hook.sessionModalActions().map((action) => action.label)).toEqual(["rename", "mark unread", "copy session ID", "pin", "delete"])
 
       pressCtrl(modals, "y")
       await Promise.resolve()
@@ -61,7 +62,8 @@ describe("useSessionModal", () => {
 
       modals.input({ name: "Enter" })
       await Promise.resolve()
-      expect(activateSession).toHaveBeenCalledWith(selected)
+      expect(openChat).toHaveBeenCalledWith(LIST_PROJECT, "chat-1", "chat-1", undefined)
+      expect(modals.stack).toHaveLength(0)
       expect(showToast).toHaveBeenCalledWith({ message: "Session ID copied to clipboard", variant: "info" })
       dispose()
     })
@@ -70,7 +72,7 @@ describe("useSessionModal", () => {
   it("opens an exact unlisted child id through detail activation without a catalog row or control dispatch", async () => {
     await createRoot(async (dispose) => {
       const showToast = mock(() => {})
-      const { hook, modals, appService, activateSessionById } = createModal({
+      const { hook, modals, appService, openById } = createModal({
         sessions: [session({ id: "parent", childSessionIds: ["0a1b2c3d4e5f"] })],
         showToast,
       })
@@ -81,7 +83,7 @@ describe("useSessionModal", () => {
       modals.input({ name: "return" })
       await Promise.resolve()
 
-      expect(activateSessionById).toHaveBeenCalledWith("0a1b2c3d4e5f")
+      expect(openById).toHaveBeenCalledWith("0a1b2c3d4e5f")
       expect(appService.dispatch).not.toHaveBeenCalled()
       expect(showToast).not.toHaveBeenCalled()
       dispose()
@@ -91,7 +93,7 @@ describe("useSessionModal", () => {
   it("keeps an unmatched query editable without opening a session on Enter", async () => {
     await createRoot(async (dispose) => {
       const showToast = mock(() => {})
-      const { hook, modals, appService, activateSessionById } = createModal({ sessions: [session({ id: "parent" })], showToast })
+      const { hook, modals, appService, openById } = createModal({ sessions: [session({ id: "parent" })], showToast })
 
       hook.openSessionsModal()
       modals.paste("refactor auth")
@@ -99,7 +101,7 @@ describe("useSessionModal", () => {
       modals.input({ name: "return" })
       await Promise.resolve()
 
-      expect(activateSessionById).not.toHaveBeenCalled()
+      expect(openById).not.toHaveBeenCalled()
       expect(appService.dispatch).not.toHaveBeenCalled()
       expect(showToast).not.toHaveBeenCalled()
       expect(modals.stack).toHaveLength(1)
@@ -116,8 +118,7 @@ describe("useSessionModal", () => {
       const { hook, modals, appService } = createModal({ sessions: [session({ id: "chat-running", lifecycleState: "active", activity: "generating", admittedActions: ["chat.interrupt", "session.delete"] })] })
 
       hook.openSessionsModal()
-      // The footer's one line truncates from the end, so Close chat comes after the primary control.
-      expect(hook.sessionModalActions().map((action) => action.key)).toEqual(["ctrl+e", "ctrl+t", "ctrl+y", "ctrl+g", "ctrl+x", "ctrl+d"])
+      expect(hook.sessionModalActions().map((action) => action.key)).toEqual(["ctrl+e", "ctrl+t", "ctrl+y", "ctrl+g", "ctrl+x", "ctrl+p", "ctrl+d"])
 
       pressCtrl(modals, "g")
       await Promise.resolve()
@@ -159,13 +160,13 @@ describe("useSessionModal", () => {
       })
 
       hook.openSessionsModal()
-      expect(hook.sessionModalActions().map((action) => action.key)).toEqual(["ctrl+e", "ctrl+t", "ctrl+y", "ctrl+x", "ctrl+d"])
-      expect(hook.sessionModalActions().at(-2)?.label).toBe("close session")
+      expect(hook.sessionModalActions().map((action) => action.key)).toEqual(["ctrl+e", "ctrl+t", "ctrl+y", "ctrl+x", "ctrl+p", "ctrl+d"])
+      expect(hook.sessionModalActions().find((action) => action.key === "ctrl+x")?.label).toBe("close session")
 
       pressCtrl(modals, "x")
       await Bun.sleep(1)
 
-      expect(closeChat).toHaveBeenCalledWith("chat-active")
+      expect(closeChat).toHaveBeenCalledWith(LIST_PROJECT, "chat-active")
       expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Close failed"), variant: "error" }))
       dispose()
     })
@@ -212,7 +213,7 @@ describe("useSessionModal", () => {
       const query = "chat"
       mockClipboardCopy.mockClear()
       const showToast = mock(() => {})
-      const { hook, modals, appService, activateSession, closeChat } = createModal({
+      const { hook, modals, appService, openChat, closeChat } = createModal({
         showToast,
         dispatch: async command => command.type === "chat.resume" ? { ok: true, nothingToResume: true } : { ok: true },
         sessions: [
@@ -220,16 +221,16 @@ describe("useSessionModal", () => {
           session({ id: "chat-paused", title: "Paused chat", admittedActions: ["chat.resume", "session.delete"], lastUpdated: "2026-05-22T00:01:00.000Z" }),
         ],
       })
-      const select = (id: string) => hook.selectModalItem(hook.sessionModalResult().rows.findIndex((row) => row.kind === "session" && row.session.id === id))
+      const select = (id: string) => hook.selectModalItem(rowOf(hook, id))
       hook.openSessionsModal()
       hook.handleSessionFilter(query)
 
       select("chat-paused")
-      expect(hook.sessionModalActions().map((action) => `${action.key} ${action.label}`)).toEqual(["ctrl+e rename", "ctrl+t mark unread", "ctrl+y copy session ID", "ctrl+r resume", "ctrl+d delete"])
+      expect(hook.sessionModalActions().map((action) => `${action.key} ${action.label}`)).toEqual(["ctrl+e rename", "ctrl+t mark unread", "ctrl+y copy session ID", "ctrl+r resume", "ctrl+p pin", "ctrl+d delete"])
       pressCtrl(modals, "y")
       expect(mockClipboardCopy).toHaveBeenCalledWith("chat-paused")
       pressCtrl(modals, "r")
-      expect(activateSession).toHaveBeenCalledWith(expect.objectContaining({ id: "chat-paused" }))
+      expect(openChat).toHaveBeenCalledWith(LIST_PROJECT, "chat-paused", "Paused chat", undefined)
       expect(appService.dispatch).toHaveBeenCalledWith({ type: "chat.resume", sessionId: "chat-paused" })
       await Bun.sleep(0)
       expect(showToast).toHaveBeenCalledWith({ message: "Nothing to resume.", variant: "info", duration: 8000 })
@@ -238,13 +239,13 @@ describe("useSessionModal", () => {
       hook.handleSessionFilter(query)
       select("chat-running")
       pressCtrl(modals, "x")
-      expect(closeChat).toHaveBeenCalledWith("chat-running")
+      expect(closeChat).toHaveBeenCalledWith(LIST_PROJECT, "chat-running")
       pressCtrl(modals, "e")
       expect(hook.renameState()?.sessionId).toBe("chat-running")
       modals.input({ name: "escape" })
       expect(hook.filterQuery()).toBe(query)
       pressCtrl(modals, "d")
-      expect(hook.modalConfirmDelete()).toBe("chat-running")
+      expect(hook.modalConfirmDelete()).toBe(chatRowId(LIST_PROJECT, "chat-running"))
       expect(appService.dispatch).not.toHaveBeenCalledWith({ type: "session.delete", sessionId: "chat-running" })
       pressCtrl(modals, "d")
       expect(appService.dispatch).toHaveBeenCalledWith({ type: "session.delete", sessionId: "chat-running" })
@@ -353,13 +354,13 @@ describe("useSessionModal", () => {
   it("lists only the chat parent without expanding its workflow and subagent ids", () => {
     createRoot((dispose) => {
       const parent = session({ id: "parent", childSessionIds: ["child-1", "child-2", "workflow"], lastUpdated: "2026-05-22T00:06:00.000Z" })
-      const { hook, modals, activateSession } = createModal({ sessions: [parent] })
+      const { hook, modals, openChat } = createModal({ sessions: [parent] })
 
       hook.openSessionsModal()
       expect(rowLabels(hook)).toEqual(["Recent", "parent"])
       modals.input({ name: "down" })
       modals.input({ name: "enter" })
-      expect(activateSession).toHaveBeenCalledWith(parent)
+      expect(openChat).toHaveBeenCalledWith(LIST_PROJECT, "parent", "parent", undefined)
       dispose()
     })
   })
@@ -368,17 +369,17 @@ describe("useSessionModal", () => {
     await createRoot(async (dispose) => {
       try {
         const selected = session({ id: "beta-id" })
-        const { hook, activateSession } = createModal({ sessions: [session({ id: "alpha-id" }), selected] })
+        const { hook, openChat } = createModal({ sessions: [session({ id: "alpha-id" }), selected] })
 
         hook.openSessionsModal()
         hook.handleSessionFilter("  beta-id  ")
 
         expect(rowLabels(hook)).toEqual(["beta-id"])
         expect(hook.sessionModalResult().effectiveHighlightQuery).toBe("")
-        hook.openSessionRow(firstSessionRow(hook))
+        hook.activateRow(firstSessionRow(hook))
         await Promise.resolve()
 
-        expect(activateSession).toHaveBeenCalledWith(selected)
+        expect(openChat).toHaveBeenCalledWith(LIST_PROJECT, "beta-id", "beta-id", undefined)
       } finally {
         dispose()
       }
@@ -412,7 +413,7 @@ describe("useSessionModal", () => {
 
   it("lists unreadable sessions under a trailing header and refuses to open them", async () => {
     await createRoot(async (dispose) => {
-      const { hook, modals, activateSession } = createModal({
+      const { hook, modals, openChat } = createModal({
         sessions: [session({ id: "good" })],
         errors: [{ sessionId: "broken", scope: "metadata", reason: "bad created fact" }],
       })
@@ -425,7 +426,7 @@ describe("useSessionModal", () => {
       modals.input({ name: "enter" })
       await Promise.resolve()
 
-      expect(activateSession).not.toHaveBeenCalled()
+      expect(openChat).not.toHaveBeenCalled()
       dispose()
     })
   })
@@ -445,7 +446,7 @@ describe("useSessionModal", () => {
       pressCtrl(modals, "d")
       expect(appService.dispatch).not.toHaveBeenCalled()
 
-      expect(hook.modalConfirmDelete()).toBe("broken")
+      expect(hook.modalConfirmDelete()).toBe(chatRowId(LIST_PROJECT, "broken"))
       pressCtrl(modals, "d")
       await Promise.resolve()
 
@@ -454,52 +455,42 @@ describe("useSessionModal", () => {
     })
   })
 
-  it("a late activation cannot close a newer modal or warn into it", async () => {
+  it("keeps the list with its search while a chat opens, leaves a newer modal alone, and says why the open failed", async () => {
     await createRoot(async (dispose) => {
-      const activation = Promise.withResolvers<SessionActivationResult>()
+      const opening = Promise.withResolvers<void>()
       const showToast = mock(() => {})
-      const { hook, modals } = createModal({
-        sessions: [session({ id: "s1" })],
-        errors: [{ sessionId: "s1", scope: "budget", reason: "enrichment failed" }],
-        activateSession: () => activation.promise,
-        showToast,
-      })
+      const { hook, modals } = createModal({ sessions: [session({ id: "s1", title: "Session One" })], openChat: () => opening.promise, showToast })
 
       hook.openSessionsModal()
+      modals.paste("One")
       modals.input({ name: "enter" })
-      modals.input({ name: "escape" })
+      expect([hook.isOpen(), hook.filterQuery()]).toEqual([true, "One"])
       const newer = modals.replace("newer-modals")
-
-      activation.resolve({ ok: true })
-      await Promise.resolve()
-      await Promise.resolve()
+      opening.reject(new Error("activation failed"))
+      await settle()
 
       expect(newer.isOpen()).toBe(true)
-      expect(modals.stack).toHaveLength(1)
-      expect(showToast).not.toHaveBeenCalled()
+      expect(showToast).toHaveBeenCalledWith({ message: "Open failed for Session One: activation failed", variant: "error" })
       dispose()
     })
   })
 
-  it("drops an activation failure after the Sessions modal is replaced", async () => {
+  it("removes the tab of a chat once the runtime deleted it, and keeps it when the runtime refuses", async () => {
     await createRoot(async (dispose) => {
-      const activation = Promise.withResolvers<SessionActivationResult>()
-      const showToast = mock(() => {})
-      const { hook, modals } = createModal({
-        sessions: [session({ id: "s1", title: "Session One" })],
-        activateSession: () => activation.promise,
-        showToast,
-      })
-
+      const answers: ({ ok: true } | { ok: false; error: string })[] = [{ ok: false, error: "refused" }, { ok: true }]
+      const toasts: string[] = []
+      const showToast = ({ message, variant }: { message: string; variant: string }) => { toasts.push(`${variant}: ${message}`) }
+      const { hook, modals, removeTab } = createModal({ sessions: [session({ id: "front", title: "Front" })], foregroundId: "front", dispatch: async () => answers.shift() ?? { ok: true }, showToast })
       hook.openSessionsModal()
-      modals.input({ name: "enter" })
-      modals.replace("newer-modals")
-      activation.resolve({ ok: false, error: "activation failed" })
-      await Promise.resolve()
-      await Promise.resolve()
-
-      expect(modals.stack[0]?.element).toBe("newer-modals")
-      expect(showToast).not.toHaveBeenCalled()
+      for (const removed of [0, 1]) {
+        pressCtrl(modals, "d")
+        pressCtrl(modals, "d")
+        await settle()
+        expect(removeTab).toHaveBeenCalledTimes(removed)
+      }
+      expect(removeTab).toHaveBeenCalledWith(LIST_PROJECT, "front")
+      expect(toasts).toEqual(["error: Delete failed for Front: refused", "info: Session deleted: Front"])
+      expect(modals.stack).toHaveLength(1)
       dispose()
     })
   })

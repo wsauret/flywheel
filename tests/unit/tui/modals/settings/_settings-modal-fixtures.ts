@@ -175,8 +175,8 @@ export function moduleRuntime(options: {
 export function configValues(overrides: Partial<RuntimeConfigValues> = {}): RuntimeConfigValues {
   return {
     theme: "flywheel", header: [], headerTabs: 1, disabledPromptSections: [], moduleSelection: [], allowPersistentProcesses: false, foregroundBashHoldSeconds: 2,
-    showThinking: true, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, writeSyntaxTheme: "nord", requireWorkflowConfirmation: true,
-    diffColors: "theme", compatibleRendering: "auto", webSearchProvider: "chatgpt",
+    showThinking: true, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, projectData: "project-folder", writeSyntaxTheme: "nord", requireWorkflowConfirmation: true,
+    diffColors: "theme", compatibleRendering: "auto", sessionListPreview: 5, sessionListSide: "right", reduceMotion: false, webSearchProvider: "chatgpt",
     fontTipDismissed: false, tabsHintDismissed: false, proactiveCompactionThreshold: 500_000, showBuild: false,
     moduleSections: { remote: { keep_awake: true } }, autoInstall: true,
     profiles: { default: profileConfig() }, keybindings: {}, budget: { max_invocations: 10, max_tokens: 10, max_wall_clock_minutes: 10 },
@@ -204,12 +204,15 @@ export function createModal(options: {
   promptSections?: readonly PromptSectionPreview[]
   /** The Settings rows the modules contribute. */
   moduleRows?: readonly ModuleSettingsRow[]
+  /** The terminal shows a project of another machine, so it has no Projects view. */
+  remote?: true
 } = {}) {
   const modals = createModalStack()
   const showToast = mock(() => {})
   const openThemeModal = mock(() => {})
   const openModelsModal = mock(() => {})
   const openSessionsModal = mock(() => {})
+  const openProjectsModal = mock(() => {})
   const openStatusModal = mock(() => {})
   const openAuthModal = mock(() => {})
   const activateModuleRow = mock((_action: ModuleRowAction) => {})
@@ -327,6 +330,7 @@ export function createModal(options: {
     openThemeModal,
     openSettingsDestination,
     openSessionsModal,
+    openProjectsModal: options.remote ? undefined : openProjectsModal,
     openStatusModal,
     moduleRows: () => options.moduleRows ?? [],
     activateModuleRow,
@@ -339,7 +343,7 @@ export function createModal(options: {
     gitAiAttributionStatus,
   })
   tree.bindRoot({ open: modal.openSettingsModal, isOpen: modal.settingsModalOpen })
-  return { lanes, promptSections, setForegroundSessionId, modal, modals, profileModal, showToast, settings, runtime, activateModuleRow, openThemeModal, openAuthModal, openModelsModal, openSettingsDestination, openSessionsModal, openStatusModal, setUpdateAutoInstall, publishUpdateStatus, publishAuth, dispatch, query, configDispatch, publishConfig }
+  return { lanes, promptSections, setForegroundSessionId, modal, modals, profileModal, showToast, settings, runtime, activateModuleRow, openThemeModal, openAuthModal, openModelsModal, openSettingsDestination, openSessionsModal, openProjectsModal, openStatusModal, setUpdateAutoInstall, publishUpdateStatus, publishAuth, dispatch, query, configDispatch, publishConfig }
 }
 
 function flattenRows(modal: SettingsModalHook): readonly SettingsRow[] {

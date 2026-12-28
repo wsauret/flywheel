@@ -8,7 +8,7 @@ import { createBackgroundExecutionOwner } from "../../../../../../../src/orchest
 import { bridgeExternalPromise } from "../../../../../../../src/orchestration/agent-runtime/external-promise-bridge.js";
 import type { ToolContext } from "../../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { makeMockOps, makeMockOwnedProcess, type OwnedExit } from "../_bash-fixtures.js";
-import { temporaryDirectories } from "../../../../../../helpers/directories.js";
+import { temporaryDirectories, projectFolders } from "../../../../../../helpers/directories.js";
 import { freshProcessorClaims } from "../../../../../../helpers/processor-claims.js";
 
 // The runtime spools command output under its temporary directory.
@@ -18,7 +18,7 @@ const EXITED: OwnedExit = { code: 0, signal: null, statusOf: "payload", ownershi
 function shellOptions(sessionId: string, spawnOwned: NonNullable<ToolContext["spawnOwned"]>) {
   return {
     command: "held command",
-    context: { executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: `child-${sessionId}`, retrievalSessionId: sessionId, sessionId },
+    context: { executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), artifactScopeId: `child-${sessionId}`, retrievalSessionId: sessionId, sessionId },
     spawnOwned,
     env: {},
     operations: makeMockOps(),

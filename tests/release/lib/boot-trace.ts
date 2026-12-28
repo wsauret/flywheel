@@ -36,7 +36,7 @@ export function phaseElapsedMs(phases: readonly BootPhase[], label: string): num
   return phases.find((phase) => phase.label === label)?.elapsedMs
 }
 
-/** Emitted by src/tui/shell/shell.tsx on the first frame the renderer presents after
+/** Emitted by src/tui/shell/terminal/terminal-shell.tsx on the first frame the renderer presents after
  *  the shell mounted, so the frame shows the shell and not an empty tree. */
 const CONTENT_FRAME_PHASE = "content frame"
 export const CHAT_INPUT_READY_PHASE = "chat input mode ready"

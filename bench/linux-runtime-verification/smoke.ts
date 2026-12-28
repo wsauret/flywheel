@@ -16,6 +16,7 @@ import { composeFirstPartyModules } from "../../src/orchestration/module-contrac
 import { definitionAvailabilityOf } from "../../src/orchestration/config/policy/definition-availability.js"
 import { contributedToolIdentities, treeCapabilityCheck } from "../../src/orchestration/agent-runtime/request/prompt/capability-checks.js"
 import { publishSkillRevision } from "../../src/workflows/skills/skill-schema.js"
+import { projectStateDir } from "../../src/infra/platform/files/project-state-directory.js"
 
 const workspace = "/tmp/flywheel-linux-runtime-verification"
 const scratchDir = join(workspace, "scratch")
@@ -73,7 +74,7 @@ const tools = (await planToolExposure({
 const context: DispatchedToolContext = {
   executionCwd: workspace,
   userDataRoot: join(workspace, ".test-account"),
-  projectRoot: workspace,
+  projectRoot: workspace, stateDir: projectStateDir(workspace),
   scratchDir,
   artifactScopeId: "linux-runtime-verification",
   retrievalSessionId: "linux-runtime-verification",

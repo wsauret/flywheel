@@ -9,6 +9,7 @@ import { asModelClient } from "../_model-client.js";
 import { makeCaptureClient, withSessionNotes } from "./_loop-fixtures.js";
 import { handoffDefinition } from "../../../../../src/orchestration/agent-runtime/tools/sessions/handoff.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 // Each trigger uses the same checkpoint authority and tool check.
 for (const [trigger, missing] of [
@@ -35,7 +36,7 @@ for (const [trigger, missing] of [
       }, priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
     });
     const result = await runAgentLoop({
-      client, tools: await assemblyPinned(tools), systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      client, tools: await assemblyPinned(tools), systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "no-notes", promptCacheKey: "no-notes", artifactScopeId: "no-notes", retrievalSessionId: "no-notes",
       seed: { kind: "resume", priorMessages: [{ kind: "user", content: "old task" }, { kind: "assistant", content: "old answer ".repeat(4000) }] },
       ...(missing === "checkpoint" ? {} : { checkpoint: notes.checkpoint }),
@@ -57,7 +58,7 @@ test("idle manual compaction without notes refuses without starting a provider r
   const notices: string[] = [];
   let queued = false;
   const result = await runAgentLoop({
-    client, tools: await assemblyPinned(new RequestToolMap()), systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    client, tools: await assemblyPinned(new RequestToolMap()), systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     providerSessionKey: "idle", promptCacheKey: "idle", artifactScopeId: "idle", retrievalSessionId: "idle",
     seed: { kind: "resume", priorMessages: [{ kind: "user", content: "old task" }, { kind: "assistant", content: "old answer" }] },
     persistence: { history: { append: () => {} } },
@@ -94,7 +95,7 @@ for (const [start, awaitsPerson, requests, parks, turnsEnded] of [
     const parkedInputs = awaitsPerson ? [resumeInput(), compactInput()] : [];
     const notes = withSessionNotes();
     const result = await runAgentLoop({
-      client, tools: await assemblyPinned(notes.tools), checkpoint: notes.checkpoint, systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      client, tools: await assemblyPinned(notes.tools), checkpoint: notes.checkpoint, systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "maintenance", promptCacheKey: "maintenance", artifactScopeId: "maintenance", retrievalSessionId: "maintenance",
       seed: { kind: "resume", priorMessages: [{ kind: "user", content: "old task" }, { kind: "assistant", content: "old answer" }] },
       persistence: { history: { append: () => {} } },
@@ -139,7 +140,7 @@ for (const awaitsPerson of [false, true]) {
     });
     const notes = withSessionNotes();
     const result = await runAgentLoop({
-      client, tools: await assemblyPinned(notes.tools), checkpoint: notes.checkpoint, systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      client, tools: await assemblyPinned(notes.tools), checkpoint: notes.checkpoint, systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "maintenance-overflow", promptCacheKey: "maintenance-overflow", artifactScopeId: "maintenance-overflow", retrievalSessionId: "maintenance-overflow",
       seed: { kind: "resume", priorMessages: [{ kind: "user", content: "old task" }, { kind: "assistant", content: "old answer" }] },
       persistence: { history: { append: () => {} } },
@@ -179,7 +180,7 @@ test.each([
   const result = await runAgentLoop({
     client, ...notes, maxLLMCalls, handoff: { onContent: () => {} },
     tools: notes.tools,
-    systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     providerSessionKey: "save-round", promptCacheKey: "save-round", artifactScopeId: "save-round", retrievalSessionId: "save-round",
     seed: { kind: "resume", priorMessages: [{ kind: "user", content: "retain this task" }, { kind: "assistant", content: "old work ".repeat(4000) }] },
     onEvent: (event) => {
@@ -216,7 +217,7 @@ test("an overflow on the last call of the turn budget resets the context before 
   });
   const result = await runAgentLoop({
     client, ...notes, tools: await assemblyPinned(notes.tools), maxLLMCalls: 1, handoff: { onContent: (content) => { handoffs.push(content); } },
-    systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     providerSessionKey: "cap-overflow", promptCacheKey: "cap-overflow", artifactScopeId: "cap-overflow", retrievalSessionId: "cap-overflow",
     seed: { kind: "resume", priorMessages: [{ kind: "user", content: "old task" }, { kind: "assistant", content: "old answer ".repeat(4000) }] },
     onEvent: () => {}, persistence: { history: { append: () => {} } },

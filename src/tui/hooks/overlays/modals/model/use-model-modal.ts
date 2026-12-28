@@ -17,7 +17,7 @@ import { isProfileModelRole } from "../../../../../protocol/auth/brief-role-id.j
 import { buildModelModalItems, buildWorkflowModelItems, canResetAssignments, isSelectableItem } from "../../../../modals/model/model-modal-helpers.js"
 import type { ModelAssignmentItem, ModelModalState, ModelModalStore } from "../../../../modals/model/model-modal-types.js"
 import { fastSwitchOn, shownPrice } from "../../../../modals/model/model-modal-cost.js"
-import { createModalDisclosureState, modalDisclosureAction } from "../../../../components/modal/modal-disclosure.js"
+import { createModalDisclosureState, modalDisclosureAction } from "../../../../modals/model/modal-disclosure.js"
 import { createListModalKeys } from "../../../../components/modal/select/modal-list-keys.js"
 import type { ModalContext, ModalHandle } from "../../../../components/modal-stack.js"
 import type { ShellServices } from "../../../state/shell-state.js"

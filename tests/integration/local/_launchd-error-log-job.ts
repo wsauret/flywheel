@@ -14,10 +14,11 @@ import { join } from "node:path"
 
 import { keepServiceErrorLogBounded } from "../../../src/cli/account-service/service-error-log.js"
 import { Log } from "../../../src/infra/diagnostics/log.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 const [errorLog, markers] = process.argv.slice(2)
 if (errorLog === undefined || markers === undefined) throw new Error("usage: _launchd-error-log-job.ts <error log> <markers directory>")
-await Log.init({ dir: markers, print: false })
+await Log.init({ stateDir: projectStateDir(markers), print: false })
 keepServiceErrorLogBounded(errorLog, 2)
 const events = join(markers, "events.log")
 appendFileSync(events, "start\n")

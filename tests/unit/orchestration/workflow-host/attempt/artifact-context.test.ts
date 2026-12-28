@@ -24,6 +24,7 @@ import { createContextAccumulator } from "../../../../../src/workflows/context-b
 import { deps } from "../../../workflows/vm/attempt-runner-test-support.js";
 import { createMemoryStore, initialFacts, quietHostDeps, testHost } from "../../../workflows/vm/host-test-support.js";
 import { digest, fixture, row, timestamp } from "../../session/_session-change-fixtures.js";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
 
 function observeFileAcquisition() {
   const acquired = new Map<string, number>();
@@ -61,7 +62,7 @@ describe("buildArtifactContext", () => {
   const callOwners = new Map<string, string>();
   let currentMember = "s";
 
-  const contextDeps = (): ArtifactContextDeps => ({ executionCwd: root, projectRoot: root, reader: store.projectionReader, workflowId: "s" });
+  const contextDeps = (): ArtifactContextDeps => ({ executionCwd: root, stateDir: projectStateDir(root), reader: store.projectionReader, workflowId: "s" });
   const append = (fact: Omit<StoredFact, "position" | "id" | "seq">): void => {
     position += 1;
     store.rows.push({ ...fact, position, id: `fact-${position}`, seq: position });

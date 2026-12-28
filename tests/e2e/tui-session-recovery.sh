@@ -21,8 +21,8 @@ send_keys C-s
 wait_and_capture 1 "BUG1b-modal.log"
 send_keys Escape; sleep 1
 
-# Stale chat sessions should be inactive (○), not active/current (●)
-assert_contains "BUG1b-modal.log" "○" "BUG1b-has-inactive-marker" || true
+# Stale chat sessions should be inactive (no marker), not active/current (●)
+assert_contains "BUG1b-modal.log" "Recent" "BUG1b-has-recent-sessions" || true
 assert_not_contains "BUG1b-modal.log" "●" "BUG1b-no-active-marker" || true
 
 # ── TREE-01: Chat resume reads from SQLite chat tree facts (ARCH-SESSIONS-047, ARCH-CONTEXT-002) ──

@@ -1,6 +1,6 @@
 import { isRecord } from "../../../infra/guards/record.js"
 import type { EventPayload } from "../../../infra/substrate/store/event-store-types.js"
-import { withRoleSpeed } from "../../config/retired-config-names.js"
+import { withRoleSpeed } from "../../config/conversion/retired-config-names.js"
 import { unreadableWhenRefused, type FactUpgrade } from "./engine.js"
 
 /** Each stored role with its speed out of its provider options, or undefined when none of them held one. */

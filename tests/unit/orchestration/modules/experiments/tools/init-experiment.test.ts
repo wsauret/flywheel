@@ -3,6 +3,7 @@ import { createInitExperimentTool } from "../../../../../../src/orchestration/mo
 import type { ExperimentFact } from "../../../../../../src/orchestration/modules/experiments/state/facts.js"
 import { stoppableExperimentOperation, testExperimentOperation } from "../../../agent-runtime/tools/_fixtures.js"
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js"
+import { projectFolders } from "../../../../../helpers/directories.js"
 
 const charter = `# Experiment
 \`\`\`toml
@@ -42,7 +43,7 @@ const args = {
   measure_command: "./.experiment/measure.sh", checks_command: "./.experiment/checks.sh",
   work_dir: ".", protected_paths: ["tests/**", "tests/**"], sealed_paths: [],
 }
-const context = dispatchedToolContext({ executionCwd: "/repo", userDataRoot: "/repo/.test-account", projectRoot: "/repo", artifactScopeId: "a", retrievalSessionId: "r" })
+const context = dispatchedToolContext({ executionCwd: "/repo", userDataRoot: "/repo/.test-account", ...projectFolders("/repo"), artifactScopeId: "a", retrievalSessionId: "r" })
 
 type InitDeps = Parameters<typeof createInitExperimentTool>[0]
 
@@ -113,7 +114,7 @@ describe("an experiment whose worktree an /experiment command created", () => {
   const worktree = { path: "/repo-experiment-speed", branch: "experiment-loop/speed", baseCommit: "base000" }
   const created = (pendingWorktree: typeof worktree | null = worktree) => async () => ({ mode: { active: false, workDir: null }, pendingWorktree, configuration: null, segments: [], runs: [] })
 
-  const moved = dispatchedToolContext({ executionCwd: worktree.path, userDataRoot: "/repo/.test-account", projectRoot: "/repo", artifactScopeId: "a", retrievalSessionId: "r" })
+  const moved = dispatchedToolContext({ executionCwd: worktree.path, userDataRoot: "/repo/.test-account", ...projectFolders("/repo"), artifactScopeId: "a", retrievalSessionId: "r" })
 
   test("a failed baseline leaves mode off until a retry starts the designed worktree with its segment and baseline", async () => {
     const facts: ExperimentFact[] = []

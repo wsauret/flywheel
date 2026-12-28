@@ -8,6 +8,8 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths"
 import { createConversationTreeWriterController } from "../../../../../src/orchestration/chat/tree-writer"
 import { askUserStub, createTestChatSessionDeps, makeMemoryTreeWriter, outputSessionStub } from "../_chat-session-agent-runtime-fixtures"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 export async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 8; i++) await Promise.resolve()
@@ -63,12 +65,12 @@ export function makeLifecycle(selection?: Pick<ChatSessionDeps, "moduleSelection
 /** Gives the lifecycle and its tree writer one real store. `read` wraps the
  *  surface that every reader of the lifecycle reads, such as a request counter. */
 export function useStore(deps: ChatSessionDeps, projectRoot: string, read: (surface: AsyncEventStateReadSurface) => AsyncEventStateReadSurface = (surface) => surface) {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   const surface = read(asAsyncEventReadSurface(store))
   deps.infra.eventStore = surface
   deps.infra.projectionReader = surface
   deps.treeWriter = createConversationTreeWriterController({
-    projectRoot, sessionId: deps.sessionId, conversationId: deps.conversationId, store: surface, projectionReader: surface, writer: asAsyncEventWriter(store),
+    ...projectFolders(projectRoot), sessionId: deps.sessionId, conversationId: deps.conversationId, store: surface, projectionReader: surface, writer: asAsyncEventWriter(store),
   })
   return store
 }

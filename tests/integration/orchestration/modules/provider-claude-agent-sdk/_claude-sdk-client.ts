@@ -26,6 +26,7 @@ import { composeFirstPartyModules } from "../../../../../src/orchestration/modul
 import { inPlaceGate, runInPlaceSelfTest } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/query/in-place-check.js";
 import type { ClaudeAgentSdkSeams } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/cli-launch.js";
 import { FAKE_ACCOUNT, startFakeHost, writeFakeClaudeLogin, type FakeHost, type FakeReply, type RecordedRequest } from "./_fake-host.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 /** What one client runs on. */
 export interface SdkClientTarget {
@@ -115,7 +116,7 @@ function sdkBuild(target: SdkClientTarget, launcher: AccessProviderBuild["launch
     },
     classifySlot: () => "subscription",
     availability: target.build?.availability ?? createProviderAvailability().forCandidates(profileId, [candidate]),
-    projectRoot: target.projectRoot,
+    ...projectFolders(target.projectRoot),
     attribution: { candidate, wireModelId: metadata.id, dataUse: "standard", resolvedModelMetadata: metadata },
     recordModelRefusal: target.build?.recordModelRefusal ?? (() => {}),
     launcher,

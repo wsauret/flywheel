@@ -1,6 +1,6 @@
 import { describe, expect, test, mock } from "bun:test"
 import { createRoot } from "solid-js"
-import { createModalStack, createOverlayLayers } from "../../../../src/tui/components/modal-stack.js"
+import { createModalStack, createOverlayLayers, createProjectLayers } from "../../../../src/tui/components/modal-stack.js"
 
 describe("modals stack", () => {
   test("explicit dismissal removes only the top nested entry", () => {
@@ -207,6 +207,35 @@ describe("overlay layers", () => {
       expect(overlays.route()).toEqual({ kind: "sessions" })
       overlays.dialog.clear()
       expect(overlays.route()).toEqual({ kind: "child", sessionId: "child-1" })
+      dispose()
+    })
+  })
+})
+
+describe("one project's access to the terminal's dialogs", () => {
+  test("a project behind sees no dialog, changes none, and closes a late one at once", () => {
+    createRoot((dispose) => {
+      const terminal = createOverlayLayers()
+      let front = "left"
+      const left = createProjectLayers(terminal, () => front === "left")
+      const right = createProjectLayers(terminal, () => front === "right")
+      const onKey = mock(() => {})
+      const handle = left.dialog.replace("settings", { onKey, route: { kind: "theme" } })
+      expect([left.isOpen(), right.isOpen()]).toEqual([true, false])
+      expect(right.route()).toEqual({ kind: "none" })
+
+      const lateClose = mock(() => {})
+      const late = right.dialog.push("late", { onClose: lateClose })
+      expect(lateClose).toHaveBeenCalledTimes(1)
+      expect(late.isOpen()).toBe(false)
+      right.clear()
+      expect(right.dialog.dismiss()).toBe(false)
+      expect(right.input({ name: "x" })).toBe(false)
+      expect(handle.isOpen()).toBe(true)
+      expect(onKey).not.toHaveBeenCalled()
+
+      front = "right"
+      expect(left.isOpen()).toBe(false)
       dispose()
     })
   })

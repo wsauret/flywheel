@@ -14,6 +14,7 @@ import { workflowParentBinding } from "../../../../helpers/workflow-parent.js"
 import { makeContext, makeDeps, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
 import { publishTestWorkflow, startTestWorkflowMember } from "../../session/_session-manager-fixtures.js"
 import { continuationParentHost, createRoot, createUnstartedChild, heldRunner, subagentChildHarnesses, type SubagentChildHarness } from "./_subagent-child-fixtures.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 // What a launch hands to a child: the approved design intent (PI-AGENT-092)
 // and the person's own words (PI-AGENT-187).
@@ -41,7 +42,7 @@ function open() {
     const result = await createSubagentDispatch(runtime.toolDeps({ model: "claude-opus-4-7", modelFamily: "anthropic" }, makeDeps().definitionAvailability)).execute(
       input,
       makeContext({
-        projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: parent.conversationId, toolUseId,
+        ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: parent.conversationId, toolUseId,
         availableTools: new Set(["read"]), committedTree: async () => ({ leafId: call.id, entriesById: { ...tree?.entriesById, [call.id]: call } }), ...(fork ? { snapshotConversation: fork } : {}),
       }),
     )
@@ -63,7 +64,7 @@ function assignmentText({ conversation }: AgentOptions): string {
 }
 
 function conversationOf(harness: SubagentChildHarness, owner: Dispatcher): ConversationTreeWriterController {
-  const writer = createConversationTreeWriterController({ ...owner, projectRoot: harness.projectRoot, store: harness.reader, projectionReader: harness.reader, writer: harness.writer })
+  const writer = createConversationTreeWriterController({ ...owner, ...projectFolders(harness.projectRoot), store: harness.reader, projectionReader: harness.reader, writer: harness.writer })
   cleanups.push(() => writer.dispose())
   return writer
 }

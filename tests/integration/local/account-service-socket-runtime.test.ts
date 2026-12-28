@@ -5,12 +5,16 @@ import * as path from "node:path"
 
 import { isRuntimeListening } from "../../../src/cli/account-service/runtime-attach.js"
 import { readRuntimeIdentity } from "../../../src/cli/account-service/runtime-identity-record.js"
+import { launchLocalRuntime } from "../../../src/cli/account-service/runtime-launch.js"
+import { openProject, recordedProjects } from "../../../src/infra/projects/project-records.js"
+import type { RuntimeHealth } from "../../../src/protocol/runtime/app-service-types.js"
 import { serveLaneFor } from "../../../src/infra/platform/cli-subprocess.js"
 import { accountServeRecordPath, accountServeSocketPath, projectWebTokenPath, resolveEventStoreDbFile } from "../../../src/infra/platform/files/paths.js"
 import { createAccountProjectRegistry } from "../../../src/orchestration/app-service/account/account-project-registry.js"
 import { attachAccountProject, createIsolatedAccountRuntimeAttach, isolatedHubList, joinIsolatedAccountService } from "./_account-service.js"
 import { removeWhenReleased } from "../../helpers/remove-when-released.js"
-import { socketTemporaryRoot } from "../../helpers/directories.js"
+import { accountAt, socketTemporaryRoot, projectFolders } from "../../helpers/directories.js"
+import { foldersAt } from "../../../src/infra/projects/project-place.js"
 
 // The isolated account service is started through this process's bun, so it serves this process's lane.
 const LANE = serveLaneFor(process.execPath)
@@ -77,7 +81,7 @@ describe("account service socket runtime", () => {
     fs.mkdirSync(path.join(projectB, ".git"), { recursive: true })
 
     // Both projects are known already, so only an attach moves their last use.
-    const registry = createAccountProjectRegistry({ userDataRoot })
+    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
     await registry.record({ projectRoot: projectA, label: "project-a", lastAttachedAt: 1 })
     await registry.record({ projectRoot: projectB, label: "project-b", lastAttachedAt: 1 })
 
@@ -85,7 +89,7 @@ describe("account service socket runtime", () => {
     const attach = createIsolatedAccountRuntimeAttach({
       ...base,
       executionCwd: projectA,
-      projectRoot: projectA,
+      ...projectFolders(projectA),
     })
     const phases: string[] = []
     await attach.ensure((status) => {
@@ -97,8 +101,8 @@ describe("account service socket runtime", () => {
     // reads a Windows named pipe whose every instance is taken as a missing path.
     expect(await isRuntimeListening(accountServeSocketPath(userDataRoot, LANE))).toBe(true)
     expect(readRuntimeIdentity(accountServeRecordPath(userDataRoot, LANE))?.pid).toBeGreaterThan(0)
-    const clientA = await attachAccountProject({ ...base, executionCwd: projectA, projectRoot: projectA })
-    const clientB = await attachAccountProject({ ...base, executionCwd: projectB, projectRoot: projectB })
+    const clientA = await attachAccountProject({ ...base, executionCwd: projectA, ...projectFolders(projectA) })
+    const clientB = await attachAccountProject({ ...base, executionCwd: projectB, ...projectFolders(projectB) })
     try {
       expect((await clientA.client.query({ type: "snapshot" })).rows).toEqual([])
       expect((await clientB.client.query({ type: "snapshot" })).rows).toEqual([])
@@ -133,7 +137,7 @@ describe("account service socket runtime", () => {
     fs.mkdirSync(path.join(projectRoot, ".git"), { recursive: true })
     const tokenPath = projectWebTokenPath(userDataRoot, projectRoot)
     fs.mkdirSync(tokenPath, { recursive: true })
-    const options = { accountHome, userDataRoot, projectRoot, executionCwd: projectRoot, allowPersistentProcesses: false }
+    const options = { accountHome, userDataRoot, ...projectFolders(projectRoot), executionCwd: projectRoot, allowPersistentProcesses: false }
     const attach = createIsolatedAccountRuntimeAttach(options)
     const client = await attachAccountProject(options)
     try {
@@ -149,14 +153,59 @@ describe("account service socket runtime", () => {
     }
   }, 60_000)
 
+  // Windows refuses to rename a folder that holds open files.
+  test.skipIf(process.platform === "win32")("a project that is open while its folder gets another name closes there and opens at the new path with its chats and its address, and the terminal that had it open says so", async () => {
+    const before = path.join(TMP, "project-before")
+    const after = path.join(TMP, "project-after")
+    fs.mkdirSync(before)
+    const base = { accountHome, userDataRoot, allowPersistentProcesses: false }
+    const project = openProject(userDataRoot, before)
+    const attach = createIsolatedAccountRuntimeAttach({ ...base, ...projectFolders(before), executionCwd: before })
+    const terminal = await launchLocalRuntime(userDataRoot, { kind: "local", project, attach, attached: attach.ensure(() => {}) })
+    try {
+      const { appService } = terminal.project
+      const health: RuntimeHealth[] = []
+      appService.subscribe((event) => { if (event.type === "runtime.health") health.push(event.health) })
+      const opened = await appService.dispatch({ type: "chat.open" })
+      expect(opened.ok).toBe(true)
+      const chats = (await appService.query({ type: "snapshot" })).rows.map(({ id }) => id)
+      expect(chats).toHaveLength(1)
+      const origin = await waitForBrowserOrigin(before)
+
+      fs.renameSync(before, after)
+      const second = await attachAccountProject({ ...base, ...projectFolders(after), executionCwd: after })
+      try {
+        const snapshot = await second.client.query({ type: "snapshot" })
+        expect(snapshot.rows.map(({ id }) => id)).toEqual(chats)
+        for (let waited = 0; health.at(-1)?.kind !== "faulted" && waited < 30_000; waited += 50) await Bun.sleep(50)
+        expect(health.at(-1)).toMatchObject({ kind: "faulted", refusal: { kind: "project-moved", projectRoot: after } })
+        expect(await waitForBrowserOrigin(after)).toBe(origin)
+        // Neither the close at the old path nor the terminal there makes the folder again.
+        expect(fs.existsSync(before)).toBe(false)
+        const recorded = recordedProjects(userDataRoot).filter(({ root }) => root === before || root === after)
+        expect(recorded).toEqual([expect.objectContaining({ id: project.id, root: after, address: project.address })])
+        const db = new Database(resolveEventStoreDbFile(foldersAt(userDataRoot, after).stateDir), { readonly: true })
+        try {
+          expect(db.query("select root, data from project_root").all()).toEqual([{ root: after, data: foldersAt(userDataRoot, after).stateDir }])
+          expect(db.query("select json_extract(payload, '$.executionCwd') as folder from event where type = 'session.created'").all()).toEqual([{ folder: after }])
+        } finally {
+          db.close()
+        }
+      } finally {
+        await second.dispose()
+      }
+    } finally {
+      await terminal.dispose()
+    }
+  }, 90_000)
+
   test("a project that reaches readiness runs its startup maintenance, whose every write lands through the project's state Worker", async () => {
     fs.mkdirSync(userDataRoot, { recursive: true })
     const projectRoot = path.join(TMP, "project-maintenance")
     fs.mkdirSync(path.join(projectRoot, ".git"), { recursive: true })
-    const directories = { accountHome, userDataRoot, projectRoot, executionCwd: projectRoot }
-    const dbFile = resolveEventStoreDbFile(projectRoot)
+    const directories = { accountHome, userDataRoot, ...projectFolders(projectRoot), executionCwd: projectRoot }
     const storedTypes = () => {
-      const db = new Database(dbFile, { readonly: true })
+      const db = new Database(resolveEventStoreDbFile(foldersAt(userDataRoot, projectRoot).stateDir), { readonly: true })
       try {
         return db.query<{ type: string }, []>("select type from event order by position").all().map((row) => row.type)
       } finally {

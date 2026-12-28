@@ -52,7 +52,7 @@ const ABORT_REASONS = {
 } as const satisfies { readonly [cause in WorkflowInterruption]: string }
 
 export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): WorkflowRunner {
-  const { sessionId, description, projectRoot, executionCwd, workflowDeps: deps } = opts
+  const { sessionId, description, projectRoot, stateDir, executionCwd, workflowDeps: deps } = opts
   const eventBus = new EventBus()
   const emit = createEmit(eventBus)
   const resourceScope = Scope.makeUnsafe("sequential")
@@ -217,6 +217,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       startMode: opts.startMode,
       ...(opts.explicitResume === undefined ? {} : { explicitResume: opts.explicitResume }),
       projectRoot,
+      stateDir,
       executionCwd,
       eventStore,
       projectionReader: opts.projectionReader,
@@ -254,7 +255,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
         }, async () => ({
           ...(await created.resolveRoles()).get(TITLE_GENERATION_ROLE_ID),
           resolveRoles: created.resolveRoles,
-          createRunner: deps.createAgent, auth: deps.auth, projectRoot, userDataRoot: deps.userDataRoot, accountHome: deps.accountHome,
+          createRunner: deps.createAgent, auth: deps.auth, projectRoot, stateDir, userDataRoot: deps.userDataRoot, accountHome: deps.accountHome,
           // The workflow's agents name their tree root through the session manager, so the title does too.
           treeRootSessionId: await treeRootSessionIdOf(opts.manager, sessionId),
           accounting: { owner: { kind: "workflow", workflowId: sessionId }, writer: sessionEventWriter, reader: opts.projectionReader },

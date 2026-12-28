@@ -1,12 +1,13 @@
 import type { ChatInput, ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
-import { batch, onCleanup } from "solid-js"
+import { batch, onCleanup, type Accessor } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { attachRefusal } from "../../../protocol/client/runtime/connection-failures.js"
 import { startupTrace } from "../../../infra/diagnostics/startup-trace.js"
 import type { FrontendMutation, MutationResult, SessionCatalogRow } from "../../../protocol/runtime/app-service-types.js"
 import type { ShellServices, ShellSignals } from "../state/shell-state.js"
 import { mergeInputIntoDraft, UNBOUND_COMPOSER_DRAFT, type DraftCache } from "../../components/composer/create-draft-cache.js"
-import type { TabState } from "../create-tabs.js"
+import type { TabState, TerminalTab } from "../create-tabs.js"
+import { samePlace, type PlacedTarget, type TerminalFrontMoves } from "../../terminal/terminal-places.js"
 
 const FAILED_CHAT_DRAFT = "chat-open:failed"
 
@@ -17,18 +18,21 @@ export type SessionCreationSettlement =
   | { readonly kind: "failed" }
 
 interface SessionCreatorDeps {
-  signals: Pick<ShellSignals, "foregroundId" | "setForegroundId" | "foregroundTarget" | "setForegroundTarget">
+  signals: Pick<ShellSignals, "setForegroundId" | "foregroundTarget" | "setForegroundTarget">
+  /** The project whose chats this creator opens. */
+  project: string
   appService: { dispatch(request: SessionCreationMutation): Promise<MutationResult<SessionCreationMutation>> }
   openSessionTab: (sessionId: string) => void
   openPendingTab: TabState["openPendingTab"]
   removePendingTab: TabState["removePendingTab"]
   hasPendingTab: TabState["hasPendingTab"]
-  tabs: TabState["tabs"]
+  /** Every tab of the terminal. */
+  tabs: Accessor<readonly TerminalTab[]>
+  front: Pick<TerminalFrontMoves, "current" | "bring" | "retire">
   draftCache: DraftCache
   adoptDraft: DraftCache["adopt"]
   seedSessionCatalogRow: (row: SessionCatalogRow) => void
   startKnownEmptyTranscript: (sessionId: string) => void
-  retireTransientSession: (sessionId: string) => void
   showToast: ShellServices["showToast"]
 }
 
@@ -49,14 +53,20 @@ export function createSessionCreator(deps: SessionCreatorDeps): SessionCreator {
   onCleanup(() => { disposed = true })
 
   function focusSession(sessionId: string): void {
-    const previousSessionId = deps.signals.foregroundId()
+    const previous = deps.front.current()
     deps.openSessionTab(sessionId)
     deps.signals.setForegroundId(sessionId)
-    if (previousSessionId && previousSessionId !== sessionId) deps.retireTransientSession(previousSessionId)
+    retireBehind(previous, sessionId)
+  }
+
+  /** The chat that was in front, in any project, goes when it is an empty new chat. */
+  function retireBehind(previous: PlacedTarget | undefined, sessionId: string): void {
+    if (previous?.target.kind !== "session" || samePlace(previous, { project: deps.project, target: { kind: "session", sessionId } })) return
+    void deps.front.retire(previous)
   }
 
   async function create(command: SessionCreationMutation, missingSessionMessage: string): Promise<SessionCreationSettlement> {
-    const previous = deps.signals.foregroundTarget()
+    const previous = deps.front.current()
     const key = `pending:${crypto.randomUUID()}`
     batch(() => {
       deps.openPendingTab(key)
@@ -84,12 +94,16 @@ export function createSessionCreator(deps: SessionCreatorDeps): SessionCreator {
         deps.adoptDraft(key, UNBOUND_COMPOSER_DRAFT)
       }
       const list = deps.tabs()
-      const index = list.findIndex((tab) => tab.kind === "pending" && tab.id === key)
-      const prior = list.find((tab) => previous?.kind === tab.kind && tab.id === (previous.kind === "session" ? previous.sessionId : previous.key))
+      const opening: PlacedTarget = { project: deps.project, target: { kind: "pending", key } }
+      const index = list.findIndex((tab) => samePlace(tab, opening))
+      const prior = previous && list.find((tab) => samePlace(tab, previous))
       const fallback = command.initialMessage === undefined ? prior ?? list[index + 1] ?? list[index - 1] : undefined
       batch(() => {
         deps.removePendingTab(key)
-        if (ownsFocus) deps.signals.setForegroundTarget(fallback ? fallback.kind === "pending" ? { kind: "pending", key: fallback.id } : { kind: "session", sessionId: fallback.id } : undefined)
+        if (!ownsFocus) return
+        // The notice that says why shows only while the refused project is in front.
+        if (fallback && (!projectRefused || fallback.project === deps.project)) deps.front.bring(fallback)
+        else deps.signals.setForegroundTarget(undefined)
       })
       deps.draftCache.clear(key)
       const message = result.ok ? missingSessionMessage : result.error
@@ -113,7 +127,7 @@ export function createSessionCreator(deps: SessionCreatorDeps): SessionCreator {
     // Composer's focus effect saves the old buffer before loading the adopted
     // draft. Clear its retired key after that synchronous effect has flushed.
     deps.draftCache.clear(key)
-    if (stillOpen && ownsFocus && previous?.kind === "session" && previous.sessionId !== sessionId) deps.retireTransientSession(previous.sessionId)
+    if (stillOpen && ownsFocus) retireBehind(previous, sessionId)
     return { kind: stillOpen && ownsFocus ? "foregrounded" : "stale", sessionId }
   }
 

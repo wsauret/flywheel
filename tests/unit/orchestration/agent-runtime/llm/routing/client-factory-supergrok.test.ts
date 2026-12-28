@@ -13,7 +13,7 @@ import { createModelsClient } from "../../../../../../src/infra/providers/llm/mo
 import { authDir, modelsSnapshotFile } from "../../../../../../src/infra/platform/files/paths.js";
 import { createAdmittedClient } from "../../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
 import { codeToolOver } from "../../../../../helpers/code-mode-worker.js";
-import { testDirectories } from "../../../../../helpers/directories.js";
+import { testDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { testCapabilityModules, testEligibility, testProviderSessionLifetime } from "../../../../../helpers/provider-authority.js";
 import { fakeAvailability, requestEvents } from "../_provider-chain-harness.js";
 
@@ -68,7 +68,7 @@ test("an admitted grok plan requests subscription Responses with the captured be
     plan,
     createModelsClient(modelsSnapshotFile(DIRECTORIES.userDataRoot)),
     connection,
-    { notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), projectRoot: DIRECTORIES.projectRoot, providers, eligibility, allowTrainingRoutes: false, requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }), availability: { forCandidates: () => availability } },
+    { notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(), ...projectFolders(DIRECTORIES.projectRoot), providers, eligibility, allowTrainingRoutes: false, requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }), availability: { forCandidates: () => availability } },
   );
   const code = codeToolOver(new Map());
   if (code.wire === undefined) throw new Error("the code tool declares its grammar form");

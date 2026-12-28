@@ -11,10 +11,10 @@ Read evidence; never change it. A diagnostic record holds ids, sizes, hashes, an
 
 ## Sources
 
-`flywheel events search` (in the source tree, `bun run events:search`) reads two sources as one timestamp-merged timeline:
+`flywheel events search` (in the source tree, `bun run events:search`) reads two sources as one timestamp-merged timeline. Both are in the project's data directory: its entry `~/.flywheel/projects/<name>/`, or the `.flywheel/` folder of the project. The search finds the right one, also for a project folder that you name with `--project-root`. For another data directory, such as one that a headless run named, use `--project-data <dir>`.
 
-- Durable facts in `.flywheel/flywheel.sqlite`. They answer replay and projection questions. Provider request audit facts (`prompt.assembled`, `tool_surface.selected`, `model.requested`, `model.image.requested`, `model.request.dispatched`, `model.response_received`, `model.usage.recorded`, `model.stream.summary.recorded`) are durable. `model.stream.summary.recorded` keeps the aggregate timing and thinking-stall evidence. The search prints prompt and tool text in full. A raw `sqlite3` query of the same rows shows only a hash and a size for text that sessions share.
-- Diagnostic records in the current `.flywheel/log/*.jsonl` files, including `Log.*` calls as `log.<level>` records. They answer "what did the runtime observe" within log retention. Raw stream telemetry is in `model.stream.*` records: provider-wire observations (`source=provider`, including Anthropic `ping` heartbeats), watchdog stalls and timeouts (`source=watchdog`), and normalized milestones (`source=normalized`).
+- Durable facts in `flywheel.sqlite`. They answer replay and projection questions. Provider request audit facts (`prompt.assembled`, `tool_surface.selected`, `model.requested`, `model.image.requested`, `model.request.dispatched`, `model.response_received`, `model.usage.recorded`, `model.stream.summary.recorded`) are durable. `model.stream.summary.recorded` keeps the aggregate timing and thinking-stall evidence. The search prints prompt and tool text in full. A raw `sqlite3` query of the same rows shows only a hash and a size for text that sessions share.
+- Diagnostic records in the current `log/*.jsonl` files, including `Log.*` calls as `log.<level>` records. They answer "what did the runtime observe" within log retention. Raw stream telemetry is in `model.stream.*` records: provider-wire observations (`source=provider`, including Anthropic `ping` heartbeats), watchdog stalls and timeouts (`source=watchdog`), and normalized milestones (`source=normalized`).
 
 The account service writes its own log under `~/.flywheel/log/`, not the project's. Search both directories when a question crosses the account and a project, such as a launch, an executor exit, or a web client report.
 
@@ -36,7 +36,7 @@ bun run events:search --session <sessionId> --around <position> -C 20
 bun run events:search --list-types
 ```
 
-The command also takes `--json`, `--case-sensitive`, repeated `--type`, `--actor`, `--after`, `--context`, and `--project-root`.
+The command also takes `--json`, `--case-sensitive`, repeated `--type`, `--actor`, `--after`, `--context`, `--project-root`, and `--project-data`.
 
 Facts to search by intent:
 

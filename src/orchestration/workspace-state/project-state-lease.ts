@@ -1,13 +1,14 @@
 import type { ContainedDirectory } from "../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
-import { openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js"
-import { FLYWHEEL_DIR_NAME } from "../../infra/platform/files/directory-authorities.js"
 import { errnoCode } from "../../infra/platform/files/system-error.js"
+import type { ProjectFolders } from "../../infra/platform/files/directory-authorities.js"
+import { openExistingStateDirectory, type ProjectStateDir } from "../../infra/platform/files/project-state-directory.js"
 import { Log } from "../../infra/diagnostics/log.js"
-import { releaseLockSyncIn, holdersOnOtherSystemsIn, liveSharedHoldersIn, registerSharedHolderIn, releaseSharedHolderIn, removeHoldersOnOtherSystemsIn, type LockHold, type TryLockOptions, type SharedHold } from "../../infra/process/locks/lock-steps.js"
+import { releaseLockSyncIn, holdersOnOtherSystemsIn, liveSharedHoldersIn, ownsGateIn, registerSharedHolderIn, releaseSharedHolderIn, removeHoldersOnOtherSystemsIn, type LockHold, type TryLockOptions, type SharedHold } from "../../infra/process/locks/lock-steps.js"
 import { acquireLockSyncIn, LockRefusal, tryAcquireLockSyncIn, withLockIn } from "../../infra/process/locks/ownership-file-lock.js"
 import { startRefusalText } from "../../protocol/client/copy/start-failure-copy.js"
-import { ServeStartupFailure, type ServeStartRefusal } from "../../protocol/runtime/serve-handshake.js"
-import { refreshStoreFiles } from "./store-files.js"
+import { ServeStartupFailure, type OpenOnAnotherSystem } from "../../protocol/runtime/serve-handshake.js"
+import { MOVE_NOTE } from "../../infra/projects/project-place.js"
+import { EVENT_STORE_MEMBER, refreshStoreFiles } from "./store-files.js"
 
 const log = Log.create({ service: "project-state-lease" })
 
@@ -27,6 +28,15 @@ const log = Log.create({ service: "project-state-lease" })
  *  replaced after the gate was taken cannot split the lock from the generation
  *  it guards. */
 const GENERATION_GATE = "project-generation.lock"
+
+/** The gate of the readers that own nothing (`readStoreUnowned`). Only the
+ *  check for owners on other systems reads it, so such a reader holds up no
+ *  open, upgrade, or Reclaim storage of this system. */
+const READER_GATE = "project-reading.lock"
+
+/** Whether the entry `name` of a data folder is a lock file, or a record that the lock protocol puts beside one
+ *  (`lock-steps.ts`). Those are of the processes that use that folder. */
+export const isLock = (name: string): boolean => /^project-[a-z.-]+\.lock(?:\.(?:shared|owner|reclaim)\..+)?$/.test(name)
 
 /** The gate that another system holds is never taken over here. */
 const HOLDS_ELSEWHERE: TryLockOptions = { otherSystems: "hold" }
@@ -64,6 +74,10 @@ export interface ProjectStateGeneration extends ProjectStateLease {
  *  lock of the store reaches that system, and two systems that write one store
  *  destroy it (ARCH-RUNTIME-094).
  *
+ *  Throws while a cut move of the project's data left the store without its
+ *  name: only the next open of the project finishes it, and a reader must not
+ *  take the project for an empty one.
+ *
  *  Every caller opens the store next, so on Linux the first owner also waits
  *  until a container's file share shows the store as it is (`refreshStoreFiles`).
  *
@@ -76,6 +90,7 @@ export function acquireProjectStateGeneration(flywheel: ContainedDirectory): Pro
   try {
     acquired = acquireLockSyncIn(flywheel, GENERATION_GATE, undefined, HOLDS_ELSEWHERE)
     refuseOtherSystems(flywheel)
+    if (flywheel.hasEntry(MOVE_NOTE) && !flywheel.hasEntry(EVENT_STORE_MEMBER)) throw new Error("Flywheel did not finish moving the data of this project. Open the project in Flywheel, then try again.")
     otherOwnersLive = liveSharedHoldersIn(flywheel, GENERATION_GATE) > 0
     // Only a container, which is Linux, reads a project through a file share.
     // A live owner did this when it opened the store, and no other system has
@@ -113,13 +128,26 @@ export function acquireProjectStateGeneration(flywheel: ContainedDirectory): Pro
   }
 }
 
+/** Whether this process owns the project's state generation in any of its
+ *  threads. Every owner takes it before it opens the store. A read only: a
+ *  project with no state directory has no owner. */
+export function ownsProjectState(stateDir: ProjectStateDir): boolean {
+  const flywheel = openExistingStateDirectory(stateDir)
+  if (flywheel === undefined) return false
+  try {
+    return ownsGateIn(flywheel, GENERATION_GATE)
+  } finally {
+    flywheel.close()
+  }
+}
+
 /** Refuses, without a write or a record, while an owner on another system may
  *  have the project's store open, with the same failure as
  *  `acquireProjectStateGeneration`. A claim of the project asks this first, so
  *  that a refused one starts nothing and leaves nothing. The lease stays the
  *  one guard, because an owner can arrive after this answer. */
-export function refuseOwnersOnOtherSystems(projectRoot: string): void {
-  const flywheel = openExistingContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME])
+export function refuseOwnersOnOtherSystems(stateDir: ProjectStateDir): void {
+  const flywheel = openExistingStateDirectory(stateDir)
   if (flywheel === undefined) return
   try {
     const owners = ownersOnOtherSystems(flywheel)
@@ -140,10 +168,10 @@ export function refuseOwnersOnOtherSystems(projectRoot: string): void {
  *  and nothing is created. In a state directory that this user cannot write,
  *  such as an archive that is mounted read-only, `read` runs after the check
  *  alone: such a reader cannot change the shared memory either. */
-export function withStoreHeld<T>(projectRoot: string, read: () => Promise<T>): Promise<T>
-export function withStoreHeld<T>(projectRoot: string, read: () => T): T
-export function withStoreHeld<T>(projectRoot: string, read: () => T | Promise<T>): T | Promise<T> {
-  const lease = holdStore(projectRoot)
+export function withStoreHeld<T>(stateDir: ProjectStateDir, read: () => Promise<T>): Promise<T>
+export function withStoreHeld<T>(stateDir: ProjectStateDir, read: () => T): T
+export function withStoreHeld<T>(stateDir: ProjectStateDir, read: () => T | Promise<T>): T | Promise<T> {
+  const lease = holdStore(stateDir)
   let result: T | Promise<T>
   try {
     result = read()
@@ -156,17 +184,57 @@ export function withStoreHeld<T>(projectRoot: string, read: () => T | Promise<T>
   return result
 }
 
+/** Runs `read` over the project's store while another system sees this
+ *  process as a reader and does not open the store, for the reason that
+ *  `withStoreHeld` gives. For this system it is as if no one read: a process
+ *  here can open, close, upgrade, or rebuild the store meanwhile, so `read`
+ *  must stand that (ARCH-RUNTIME-092).
+ *
+ *  It never waits. The record is written before the look at the other systems,
+ *  and an owner there writes its own before it looks at this one, so at least
+ *  one of the two sees the other. Fails as `acquireProjectStateGeneration`
+ *  does. Without a state directory, or in one that this user cannot write, it
+ *  does what `withStoreHeld` does. */
+export async function readStoreUnowned<T>(stateDir: ProjectStateDir, read: () => Promise<T>): Promise<T> {
+  const flywheel = openExistingStateDirectory(stateDir)
+  if (flywheel === undefined) return await read()
+  let hold: SharedHold | undefined
+  try {
+    hold = registerReader(flywheel)
+    const owners = ownersOnOtherSystems(flywheel)
+    if (owners !== undefined) throw owners.failure
+    return await read()
+  } finally {
+    try {
+      if (hold !== undefined) releaseSharedHolderIn(flywheel, hold)
+    } finally {
+      flywheel.close()
+    }
+  }
+}
+
+function registerReader(flywheel: ContainedDirectory): SharedHold | undefined {
+  try {
+    // No owner here asks this gate, so the next reader removes the record of one that was killed.
+    liveSharedHoldersIn(flywheel, READER_GATE)
+    return registerSharedHolderIn(flywheel, READER_GATE)
+  } catch (error) {
+    if (UNWRITABLE.has(errnoCode(error))) return undefined
+    throw error
+  }
+}
+
 /** What the file system answers for an entry in a directory this user cannot write. */
 const UNWRITABLE: ReadonlySet<string | undefined> = new Set(["EACCES", "EPERM", "EROFS"])
 
-function holdStore(projectRoot: string): ProjectStateLease | undefined {
-  const flywheel = openExistingContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME])
+function holdStore(stateDir: ProjectStateDir): ProjectStateLease | undefined {
+  const flywheel = openExistingStateDirectory(stateDir)
   if (flywheel === undefined) return undefined
   try {
     return acquireProjectStateGeneration(flywheel).downgrade()
   } catch (error) {
     if (!UNWRITABLE.has(errnoCode(error))) throw error
-    refuseOwnersOnOtherSystems(projectRoot)
+    refuseOwnersOnOtherSystems(stateDir)
     return undefined
   }
 }
@@ -178,8 +246,8 @@ function holdStore(projectRoot: string): ProjectStateLease | undefined {
  *  that the person was not asked about: its record stays, and the next open is
  *  refused with its time. Rejects when a process of this system keeps the
  *  gate. */
-export async function endOwnersOnOtherSystems(projectRoot: string, since: number): Promise<void> {
-  const flywheel = openExistingContainedDirectory(projectRoot, [FLYWHEEL_DIR_NAME])
+export async function endOwnersOnOtherSystems({ projectRoot, stateDir }: ProjectFolders, since: number): Promise<void> {
+  const flywheel = openExistingStateDirectory(stateDir)
   if (flywheel === undefined) return
   try {
     let removed = 0
@@ -195,17 +263,24 @@ export async function endOwnersOnOtherSystems(projectRoot: string, since: number
   }
 }
 
-function ownersOnOtherSystems(flywheel: ContainedDirectory): { readonly count: number; readonly running: boolean; readonly failure: ServeStartupFailure } | undefined {
-  const owners = holdersOnOtherSystemsIn(flywheel, GENERATION_GATE)
+/** The refusal that an owner or a reader on another system causes, when one may
+ *  have the store of the held `.flywheel` directory open. A read only. */
+export function refusalFromAnotherSystem(flywheel: ContainedDirectory): OpenOnAnotherSystem | undefined {
+  return ownersOnOtherSystems(flywheel)?.refusal
+}
+
+/** Every owner and every reader on another system, as one refusal. */
+function ownersOnOtherSystems(flywheel: ContainedDirectory): { readonly count: number; readonly refusal: OpenOnAnotherSystem; readonly failure: ServeStartupFailure } | undefined {
+  const owners = holdersOnOtherSystemsIn(flywheel, GENERATION_GATE, READER_GATE)
   if (owners === undefined) return undefined
-  const refusal: ServeStartRefusal = { kind: "open-on-another-system", since: owners.since, running: owners.running }
-  return { count: owners.count, running: owners.running, failure: new ServeStartupFailure(startRefusalText(refusal), refusal) }
+  const refusal: OpenOnAnotherSystem = { kind: "open-on-another-system", since: owners.since, running: owners.running }
+  return { count: owners.count, refusal, failure: new ServeStartupFailure(startRefusalText(refusal), refusal) }
 }
 
 function refuseOtherSystems(flywheel: ContainedDirectory): void {
   const owners = ownersOnOtherSystems(flywheel)
   if (owners === undefined) return
-  log.info("the project's store was not opened, because an owner on another system may have it open", { stateDirectory: flywheel.canonicalPath(), holders: owners.count, running: owners.running })
+  log.info("the project's store was not opened, because an owner on another system may have it open", { stateDirectory: flywheel.canonicalPath(), holders: owners.count, running: owners.refusal.running })
   throw owners.failure
 }
 
@@ -217,7 +292,7 @@ function sharedLease(flywheel: ContainedDirectory, hold: SharedHold): SharedProj
       if (!gate) return null
       try {
         // This lease is one of the live holders.
-        return liveSharedHoldersIn(flywheel, GENERATION_GATE) > 1 || holdersOnOtherSystemsIn(flywheel, GENERATION_GATE) !== undefined ? null : work()
+        return liveSharedHoldersIn(flywheel, GENERATION_GATE) > 1 || ownersOnOtherSystems(flywheel) !== undefined ? null : work()
       } finally {
         releaseLockSyncIn(flywheel, gate)
       }

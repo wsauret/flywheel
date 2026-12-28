@@ -8,7 +8,9 @@ import { errnoCode } from "../../../../infra/platform/files/system-error.js"
 import { SCRATCH_WORKFLOWS_DIR, sessionScratchDir } from "../../../../infra/platform/files/paths.js"
 import { WORKFLOW_FILE_EXTENSION, workflowContentFileName, type WorkflowCallSource } from "../../../../infra/substrate/output/tools/workflow-call-source.js"
 import { WORKFLOW_FILE_MAX_BYTES } from "../../../../infra/parsing/yaml/workflow-yaml.js"
-import { resolveToolPath } from "../files/tool-paths.js"
+import { movedDataNotice, movedInputOf, resolveToolPath } from "../files/tool-paths.js"
+import { isRecord } from "../../../../infra/guards/record.js"
+import type { RuntimeTool } from "../types.js"
 
 /** The one directory a session's workflow files launch from. */
 export function sessionWorkflowsDir(sessionDir: string): string {
@@ -79,6 +81,14 @@ export function stageWorkflowSource(source: WorkflowCallSource, sessionDir: stri
     return { error: errnoCode(error) === "ENOENT" ? `No workflow file exists at ${named}.` : `The workflow file ${named} cannot be read: ${errorMessage(error)}` }
   }
   return { path: saveWorkflowContent(sessionDir, content), savedContent: content, copiedFrom: named }
+}
+
+/** Admission of a `workflow` call, and of the question that approves one: a source path in the project's former data folder gets its place now. */
+export const prepareWorkflowSource: NonNullable<RuntimeTool["prepareAdmission"]> = async (input, context) => {
+  const { source } = input
+  if (!isRecord(source) || typeof source.path !== "string") return {}
+  const path = await movedInputOf(context, source.path)
+  return path === undefined ? {} : { repair: { input: { ...input, source: { ...source, path } }, notice: movedDataNotice(context, [path]) } }
 }
 
 /** Whether `candidate` is below `root`. */

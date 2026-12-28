@@ -19,7 +19,7 @@ import { createSubagentDispatch } from "../../../../../src/orchestration/modules
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
 import { createSessionFactWriter, prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { noAccountRequests } from "../../../../helpers/account-requests.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { makeDeps, makeContext } from "../../agent-runtime/subagent/_fixtures.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { createSubagentContinuationService } from "../../../../../src/orchestration/modules/subagents/execution/control/continuation-service.js"
@@ -43,6 +43,7 @@ import { buildDurableSubagentCreated, buildSubagentPrompted } from "../../../../
 import { createProviderRequestAuditWriter } from "../../../../../src/orchestration/agent-runtime/llm/provider-request-audit.js"
 import { planEveryCapability } from "../../../../helpers/attempt-brief.js"
 import { processSettled } from "../../../../helpers/process-settled.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const delegator: AgentDefinition = {
   kind: "persona",
@@ -104,7 +105,7 @@ export function continuationParentHost(harness: SubagentChildHarness, sessionId:
     ...base, dispatchOwner: owner, subagentSessions: harness.authority, sessionId,
     conversation: { aggregateId: conversationId, providerSessionKey: conversationId, artifactScopeId: sessionId },
     modules: NO_MODULE_SERVICES, childSlots: base.childSlots, purpose,
-    projectRoot: harness.projectRoot, executionCwd: harness.projectRoot,
+    ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot,
     definitions: repoDefinitions(), personas: repoDefinitions().personas(), promptKind: "chat",
     servingModel: { model: base.parentModel, modelFamily: base.modelFamily, availableModels: base.availableModels },
     createLLMClient: () => { throw new Error("The parent host makes no model call") },
@@ -157,7 +158,7 @@ export function continuationService(harness: SubagentChildHarness, createAgent: 
   })
   const hosts = new Map<string, ReturnType<typeof continuationParentHost>>()
   const service = createSubagentContinuationService({
-    directories: { projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, userDataRoot: base.userDataRoot, accountHome: base.accountHome },
+    directories: { ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, userDataRoot: base.userDataRoot, accountHome: base.accountHome },
     sessionManager: harness.manager, sessionStore: harness.sessionStore, eventStore: harness.reader,
     projectionReader: harness.reader, enabled: () => true,
     executionEnvironment: () => ({ authAdmission: admission, attachProjection: childSessionProjectionAttachment(harness.sessionStore), deliverNotification: async () => false,
@@ -190,9 +191,9 @@ export function sessionStoreReaches(harness: SubagentChildHarness, reached: () =
 }
 
 function createHarness(projectRoot: string, createRunner: (options: AgentOptions) => Agent, manageSessions: (manager: SessionManager) => SessionManager = (manager) => manager) {
-  const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
   const reader = asAsyncEventReadSurface(store)
-  const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(projectRoot)))
+  const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(projectStateDir(projectRoot))))
   const sessionStore = createSessionStore(runtime, reader)
   const baseWriter = asAsyncEventWriter(store)
   const batches: (readonly EventStoreAppend[])[] = []
@@ -219,7 +220,7 @@ function createHarness(projectRoot: string, createRunner: (options: AgentOptions
       return baseWriter.appendBatchGuarded(events)
     },
   }
-  const manager = manageSessions(createSessionManager({ projectRoot, executionCwd: projectRoot, projectionReader: reader, writer }))
+  const manager = manageSessions(createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, projectionReader: reader, writer }))
   const backgroundTasks = createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: () => {} })
   const metricUpdates: string[] = []
   const authority = createSubagentSessionAuthority({
@@ -227,7 +228,7 @@ function createHarness(projectRoot: string, createRunner: (options: AgentOptions
     reader,
     projectionReader: reader,
     writer,
-    projectRoot,
+    ...projectFolders(projectRoot),
     attachProjection: async (input) => {
       const projection = await childSessionProjectionAttachment(sessionStore)(input)
       return {

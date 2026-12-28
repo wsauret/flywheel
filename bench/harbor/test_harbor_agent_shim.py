@@ -128,6 +128,7 @@ class TakeSnapshotTest(unittest.TestCase):
         self.assertNotIn(shim.PROFILE_SHA256_ENV, environment)
         self.assertEqual(environment["TASK_VAR"], "z")
         self.assertEqual(environment["FLYWHEEL_PROJECT_ROOT"], "/app")
+        self.assertEqual(environment["FLYWHEEL_PROJECT_DATA"], "/app/.flywheel")
         # The task image's PATH stays; only the shim's own virtual environment leaves it.
         self.assertEqual(environment["PATH"], "/runtime:/opt/task/bin:/usr/bin")
 

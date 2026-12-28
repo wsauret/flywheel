@@ -20,6 +20,8 @@ import { createMockWorkflowHosts } from "./_workflow-host-fixtures.js"
 import { createWorkflowRunReader } from "../../../../src/orchestration/modules/workflows/runs/run-record.js"
 import { fullAuthority } from "../../../helpers/launch-authority.js"
 import { modelWorkflowLaunchOrigin } from "../../../../src/orchestration/workflow-host/lifecycle/launch-origin.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 function origin(parentId: string, conversationId: string) {
   return modelWorkflowLaunchOrigin(parentId, { conversationId, toolUseId: "tool-1", confirmation: { kind: "absent" }, authority: fullAuthority() })
@@ -53,15 +55,15 @@ describe("startWorkflow atomic publish", () => {
     trackProjectRoot(projectRoot)
     let store: LocalSqliteEventStore | undefined
     try {
-      store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
-      const parentManager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+      store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot))))
+      const parentManager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
       const parentId = await parentManager.createChat({ name: "Chat", authProfileId: "default" })
       const parent = await parentManager.read(parentId)
       if (parent?.kind !== "chat") throw new Error("expected parent chat")
       await seedModelWorkflowCall({ eventWriter: asAsyncEventWriter(store) }, parentId, "tool-1", "x")
       const batches: string[][] = []
       const writer = observingWriter(store, batches)
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store, writer })
+      const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store, writer })
       await manager.listMetadata()
       const hosts = createMockWorkflowHosts()
       const failure = Promise.withResolvers<{ id: string; message: string }>()
@@ -72,7 +74,7 @@ describe("startWorkflow atomic publish", () => {
         throw new Error("runner boom")
       }
       const result = await createWorkflowController(createDeps({
-        manager, projectRoot, eventWriter: writer, workflowHosts: hosts,
+        manager, ...projectFolders(projectRoot), eventWriter: writer, workflowHosts: hosts,
         onRunnerError: (id, message) => failure.resolve({ id, message }),
       }))
         .startWorkflow({ source: fixtureSource({ projectRoot }, parentId), description: "x", origin: origin(parentId, parent.conversationId) })
@@ -136,8 +138,8 @@ describe("startWorkflow atomic publish", () => {
     trackProjectRoot(projectRoot)
     let store: LocalSqliteEventStore | undefined
     try {
-      store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
-      const parentManager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+      store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot))))
+      const parentManager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
       const parentId = await parentManager.createChat({ name: "Chat", authProfileId: "default" })
       const parent = await parentManager.read(parentId)
       if (parent?.kind !== "chat") throw new Error("expected parent chat")
@@ -150,10 +152,10 @@ describe("startWorkflow atomic publish", () => {
         childId = events.find(({ type }) => type === "queue.created")?.sessionId
         throw new Error("launch batch boom")
       }
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store, writer })
+      const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store, writer })
 
       const hosts = createMockWorkflowHosts()
-      const result = await createWorkflowController(createDeps({ manager, projectRoot, eventWriter: writer, workflowHosts: hosts }))
+      const result = await createWorkflowController(createDeps({ manager, ...projectFolders(projectRoot), eventWriter: writer, workflowHosts: hosts }))
         .startWorkflow({ source: fixtureSource({ projectRoot }, parentId), description: "x", origin: origin(parentId, parent.conversationId) })
 
       expect(result).toEqual({ error: "Workflow publish error: launch batch boom" })

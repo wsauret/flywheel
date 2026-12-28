@@ -1,9 +1,7 @@
-import { describe, expect, it, mock } from "bun:test"
+import { describe, expect, it } from "bun:test"
 import { runtimeDispatch } from "../../../../helpers/runtime-dispatch.js"
 import { discardIfTransientForeground } from "../../../../../src/tui/hooks/foreground/background-foreground.js"
 import { createDraftCache } from "../../../../../src/tui/components/composer/create-draft-cache.js"
-import { createForegroundSwitcher } from "../../../../../src/tui/hooks/foreground/create-foreground-switcher.js"
-import type { ForegroundTarget } from "../../../../../src/tui/hooks/state/shell-state.js"
 import { RuntimeLaneLost } from "../../../../../src/protocol/client/runtime/connection-failures.js"
 import type { FrontendMutation, MutationResult } from "../../../../../src/protocol/runtime/app-service-types.js"
 
@@ -30,21 +28,6 @@ function heldDiscard(transient = true) {
 }
 
 describe("background foreground policy", () => {
-  it("ignores a removed pending key and switches existing local pending rows without durable selection", async () => {
-    const setForegroundId = mock(() => {})
-    const setForegroundTarget = mock((_value: ForegroundTarget | undefined) => {})
-    const switchForeground = createForegroundSwitcher({
-      signals: { setForegroundId, setForegroundTarget },
-      sessions: () => [],
-      tabs: () => [{ kind: "pending", id: "local", title: "Opening", isForeground: false, isBusy: false }],
-    })
-    await switchForeground("removed")
-    expect(setForegroundTarget).not.toHaveBeenCalled()
-    await switchForeground("local")
-    expect(setForegroundTarget).toHaveBeenCalledWith({ kind: "pending", key: "local" })
-    expect(setForegroundId).not.toHaveBeenCalled()
-  })
-
   it("keeps a chat with history available in navigation", async () => {
     const discard = heldDiscard(false)
     const discarding = discardIfTransientForeground(discard.deps, "chat-with-history")

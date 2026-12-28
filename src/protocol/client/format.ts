@@ -64,6 +64,29 @@ export function projectNameOf(root: string): string {
   return root.split(/[\\/]/).filter(Boolean).at(-1) ?? root
 }
 
+/** One project of a list: the name that its row shows, and its root. */
+interface NamedProject {
+  readonly label: string
+  readonly root: string
+}
+
+/** The end of a project's path that tells it apart from every other listed
+ *  project of the same name, or nothing when no other has its name. It takes
+ *  the fewest folders that do so, at least two, and starts with an ellipsis
+ *  when folders above them are left out. */
+export function distinguishingPath(project: NamedProject, projects: readonly NamedProject[]): string | undefined {
+  const peers = projects.filter((candidate) => candidate.label === project.label && candidate.root !== project.root)
+  if (peers.length === 0) return undefined
+  const segments = project.root.split(/[\\/]/).filter(Boolean)
+  for (let count = 2; count <= segments.length; count += 1) {
+    const suffix = segments.slice(-count).join("/")
+    if (peers.every((candidate) => !candidate.root.replaceAll("\\", "/").endsWith(suffix))) {
+      return `${count < segments.length ? "…/" : project.root.startsWith("/") ? "/" : ""}${suffix}`
+    }
+  }
+  return project.root
+}
+
 /** What a setting's scope mark names (PI-INTERACTION-199). Each is undefined until the client knows it. */
 interface SettingScopeNames {
   readonly profile: string | undefined

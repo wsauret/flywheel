@@ -11,6 +11,7 @@ import { makeQueueStores } from "./_persistence-fixtures.js"
 import { initializedWorkflowRoot } from "../../../helpers/workflow-root-fixtures.js"
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { planStoredAttachment } from "../../../../src/infra/substrate/stored-images.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 let root: string
 
@@ -102,7 +103,7 @@ describe("createWorkflowContextStore", () => {
     stores.writer.dispose()
     stores.store.close()
 
-    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(root))
+    const eventStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
     const types = eventStore.read({ aggregateId: `workflow:${sessionId}` }).map((event) => event.type)
     eventStore.close()
     expect(types).toEqual(["workflow.control.initialized", "context.input.seeded", "context.accumulated"])

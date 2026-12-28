@@ -1,5 +1,6 @@
 import type { PositionedEventProjection } from "../../infra/substrate/projection/event-projection.js"
-import type { ProjectDirectories, StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
+import type { ProjectDirectories, ProjectFolders, StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
+import type { ProjectStateDir } from "../../infra/platform/files/project-state-directory.js"
 import type { LauncherScope } from "../../infra/process-supervisor.js"
 import type { AsyncEventReadSurface, AsyncEventStateReadSurface, AsyncEventWriter, EventPayload, EventStoreAppend, GuardedEventStoreAppend, StoredFact } from "../../infra/substrate/store/event-store-types.js"
 import type { ModuleRuntimes } from "../../infra/definitions/modules/module-runtime.js"
@@ -154,6 +155,7 @@ export interface ModuleSessionDeletion {
  *  (`reader`), the reader of its projections, and its writer. */
 export interface SessionStorePorts {
   readonly projectRoot: string
+  readonly stateDir: ProjectStateDir
   readonly reader: AsyncEventStateReadSurface
   readonly projectionReader: AsyncEventStateReadSurface
   readonly writer: AsyncEventWriter
@@ -273,7 +275,7 @@ export interface SkillChildGrantContribution {
 }
 
 export interface MemoryContribution {
-  readonly snapshot: (directories: Pick<ProjectDirectories, "projectRoot" | "accountHome">, scope?: "project") => string | null
+  readonly snapshot: (directories: Pick<ProjectDirectories, "stateDir" | "accountHome">, scope?: "project") => string | null
 }
 
 export interface QuestionDecisionContribution {
@@ -294,9 +296,9 @@ export interface ManagedPackageWrites {
   /** Plans the mutation and writes nothing. It answers the refusal the
    *  publication would give now, so a caller can refuse before it asks the
    *  person and before it spends an approval. */
-  check(input: { readonly projectRoot: string; readonly mutation: ManagedPackageMutation; readonly reach: ManagedPackageReach }): string | undefined
-  applyGlobal(input: { readonly projectRoot: string; readonly mutation: ManagedPackageMutation; readonly toolUseId: string; readonly writer: SessionFactWriter }): Promise<ManagedPackageWriteResult>
-  applyProject(input: { readonly projectRoot: string; readonly mutation: ManagedPackageMutation; readonly writer: SessionFactWriter }): Promise<ManagedPackageWriteResult>
+  check(input: { readonly project: ProjectFolders; readonly mutation: ManagedPackageMutation; readonly reach: ManagedPackageReach }): string | undefined
+  applyGlobal(input: { readonly project: ProjectFolders; readonly mutation: ManagedPackageMutation; readonly toolUseId: string; readonly writer: SessionFactWriter }): Promise<ManagedPackageWriteResult>
+  applyProject(input: { readonly project: ProjectFolders; readonly mutation: ManagedPackageMutation; readonly writer: SessionFactWriter }): Promise<ManagedPackageWriteResult>
 }
 
 export interface WorkspaceMigration {

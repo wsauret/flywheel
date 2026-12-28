@@ -2,7 +2,7 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { selectStartupDirectories } from "../../src/infra/platform/files/directory-authorities.js";
+import { selectStartupDirectories } from "../../src/infra/projects/startup-selection.js";
 import { createBenchmarkRuntime } from "../shared/runtime.js";
 import { ChatRoutingFailure, chatRoutingGuidance, runChatRoutingTask } from "../../src/orchestration/modules/development/benchmark/chat-routing-run.js";
 import { completionIndex, planMatrix, runMatrix } from "../../src/orchestration/modules/development/benchmark/campaign/matrix-runner.js";

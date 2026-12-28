@@ -12,6 +12,7 @@ import { createConversationTree } from "../../../../../src/orchestration/session
 import { createCommandEvidenceSource } from "../../../../../src/orchestration/workflow-host/attempt/command-evidence.js";
 import { buildSessionCreatedFact } from "../../../../../src/orchestration/session/metadata/session-metadata-facts.js";
 import { buildSessionMetadataAppend } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
 
 function immediateWriter(store: LocalSqliteEventStore): AsyncEventWriter {
   return { ...asAsyncEventWriter(store), pruneSupersededEvents: async () => 0 };
@@ -49,7 +50,7 @@ function appendFileChanged(store: LocalSqliteEventStore, sessionId: string, disp
 describe("command evidence source", () => {
   test("joins durable shell command facts, with the directory of each and the files changed after it, only when the tool completed in the cited conversation", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-command-evidence-"));
-    const store = createSqliteEventStore(resolveEventStoreDbFile(root));
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)));
     const sessionId = "session-1";
     const conversationId = "conversation-1";
     const workflowCwd = path.join(root, "worktree");

@@ -15,11 +15,12 @@ import { COMMAND_HANDOVER_IN_FLIGHT_KIND } from "../../../../src/orchestration/s
 import { createConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/queued-background-notifications"
 import { newTestRunner } from "../../../helpers/agent-runner.js"
-import { temporaryDirectories } from "../../../helpers/directories"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories"
 import { SAVED_WORK_IN_FLIGHT_KIND, writeSavedWork } from "../../../../src/orchestration/session/control/saved-work"
 import { fakeContainer, handedOverRow, handoverAuthority, savedScriptRow } from "../agent-runtime/_command-handover-fixtures"
 import { asModelClient } from "../agent-runtime/_model-client"
 import { appendTurnEnd, createStoredChatSession, createTestChatSessionDeps } from "./_chat-session-agent-runtime-fixtures"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
@@ -28,7 +29,7 @@ describe("a chat host built with a command handover", () => {
 
   let database: ReturnType<typeof createSqliteEventStore>
   function openStore(dir: string) {
-    database = createSqliteEventStore(resolveEventStoreDbFile(dir))
+    database = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(dir)))
     return database
   }
 
@@ -212,7 +213,7 @@ describe("a chat host built with a command handover", () => {
       conversationId,
       eventBus,
       infra: { ...base.infra, eventStore: asAsyncEventReadSurface(store) },
-      treeWriter: createConversationTreeWriterController({ conversationId, sessionId, projectRoot: dir, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer }),
+      treeWriter: createConversationTreeWriterController({ conversationId, sessionId, ...projectFolders(dir), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer }),
     })
     const completion = { key: "command:bash-bg-1", text: "<background_command_notification>exited with code 0</background_command_notification>" }
 
@@ -263,7 +264,7 @@ describe("a chat host built with a command handover", () => {
         yield { kind: "done", stopReason: "end_turn" } as const
       },
     })
-    const treeWriter = createConversationTreeWriterController({ conversationId, sessionId, projectRoot: dir, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
+    const treeWriter = createConversationTreeWriterController({ conversationId, sessionId, ...projectFolders(dir), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
     const committing = Promise.withResolvers<void>()
     const commit = Promise.withResolvers<void>()
     const base = createTestChatSessionDeps({ sessionId, createAgent: (options) => newTestRunner(options, createClient) })

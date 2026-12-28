@@ -38,6 +38,8 @@ import { fourLaneControl, wideBindings } from "../../../workflows/vm/_tree-fixtu
 import { makeWorkflowDeps } from "../_workflow-controller-fixtures"
 import { definition } from "../../../workflows/vm/host-test-support"
 import { planStoredAttachment } from "../../../../../src/infra/substrate/stored-images.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 const sessionId = "workflow-recovery-input"
 const step: AttemptRow = { id: "worker", definitionId: "work", briefId: "work", workflowDefinitionId: "wf", name: "Work", status: "running", writes: [], resumeRevertCount: 0 }
@@ -62,7 +64,7 @@ beforeEach(() => {
   inputSessionId = sessionId
   inputConversationId = undefined
   baseDir = mkdtempSync(join(tmpdir(), "flywheel-workflow-recovery-input-"))
-  store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
   writer = asAsyncEventWriter(store)
 })
 afterEach(() => {
@@ -109,7 +111,7 @@ function worker(createAgent: AgentFactory, eventWriter = writer) {
     captureProviderConnection: makeWorkflowDeps().captureProviderConnection,
     auth: testAuthContext(), proactiveCompactionThreshold: () => 270_000,
     resolveRoles: async () => new Map([["workflow-agent", { roleId: "workflow-agent", model: "test-model", effort: "high" }]]),
-    emit: createEmit(new EventBus()), sessionId, projectRoot: baseDir, executionCwd: baseDir,
+    emit: createEmit(new EventBus()), sessionId, ...projectFolders(baseDir), executionCwd: baseDir,
     userDataRoot: baseDir, accountHome: baseDir,
     moduleSelection: composeFirstPartyModules(),
     agentInputs: createWorkflowAgentInputs({ store: asAsyncEventReadSurface(store), sessionId }),
@@ -155,7 +157,7 @@ test("a worker seeds once, drains held input in order, and defers input received
 // a message for the workflow's next agent waits in a cell of the workflow.
 test("an agent in its own session commits the workflow's held input under its key and retires the workflow's cell", async () => {
   const conversationId = "direct-canonical"
-  const controller = createConversationTreeWriterController({ sessionId: "agent-session", workflowId: sessionId, conversationId, projectRoot: baseDir, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
+  const controller = createConversationTreeWriterController({ sessionId: "agent-session", workflowId: sessionId, conversationId, ...projectFolders(baseDir), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
   hold("canonical-cell")
   try {
     expect(await consumeWorkflowRecoveryInputs(asAsyncEventReadSurface(store), sessionId, controller, () => true)).toBe(true)
@@ -256,7 +258,7 @@ test("conversation holds keep their serialization and provenance while generic r
   store.putInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND, "legacy", { conversationId, text: "unknown provenance" })
   hold("workflow-held")
   store.putInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND, "other-conversation", { conversationId: "other", text: "not ours" })
-  const treeWriter = createConversationTreeWriterController({ sessionId, conversationId, projectRoot: baseDir, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
+  const treeWriter = createConversationTreeWriterController({ sessionId, conversationId, ...projectFolders(baseDir), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
   await treeWriter.commitUserTurn("new human input")
   await treeWriter.dispose()
   expect(heldKeys()).toEqual(["workflow-held", "other-conversation"])
@@ -311,11 +313,11 @@ test("a failed input append leaves only uncommitted cells held and reopening doe
 test.each([true, false])("independent SQLite writers commit one held entry with same tree = %s", async (sameTree) => {
   const firstId = "first-target"
   const secondId = sameTree ? firstId : "second-target"
-  const first = createConversationTreeWriterController({ sessionId, conversationId: firstId, projectRoot: baseDir, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
+  const first = createConversationTreeWriterController({ sessionId, conversationId: firstId, ...projectFolders(baseDir), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
   await first.buildContext()
-  const otherStore = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+  const otherStore = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
   const second = createConversationTreeWriterController({
-    sessionId, conversationId: secondId, projectRoot: baseDir, store: asAsyncEventReadSurface(otherStore), projectionReader: asAsyncEventReadSurface(otherStore), writer: asAsyncEventWriter(otherStore),
+    sessionId, conversationId: secondId, ...projectFolders(baseDir), store: asAsyncEventReadSurface(otherStore), projectionReader: asAsyncEventReadSurface(otherStore), writer: asAsyncEventWriter(otherStore),
   })
   try {
     await second.buildContext()
@@ -358,7 +360,7 @@ test("workflow contention stops the snapshot in order and requests refresh even 
       return writer.appendBatchGuarded(events)
     },
   }
-  const controller = createConversationTreeWriterController({ sessionId, conversationId: "ordered-target", projectRoot: baseDir, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: contending })
+  const controller = createConversationTreeWriterController({ sessionId, conversationId: "ordered-target", ...projectFolders(baseDir), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: contending })
   try {
     expect(await consumeWorkflowRecoveryInputs(asAsyncEventReadSurface(store), sessionId, controller, () => true)).toBe(true)
     expect(await branch("ordered-target")).toEqual([])
@@ -394,7 +396,7 @@ test("generic recovery refuses an explicit input behind a contended conversation
       return writer.appendBatchGuarded(events)
     },
   }
-  const controller = createConversationTreeWriterController({ sessionId, conversationId, projectRoot: baseDir, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: contending })
+  const controller = createConversationTreeWriterController({ sessionId, conversationId, ...projectFolders(baseDir), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: contending })
   try {
     await expect(controller.commitUserTurn("explicit")).rejects.toThrow("recovery contended")
     expect(await branch(conversationId)).toEqual([])
@@ -410,7 +412,7 @@ test("generic recovery refuses an explicit input behind a contended conversation
 })
 
 test("held-input commit rejects an active turn without buffering", async () => {
-  const controller = createConversationTreeWriterController({ sessionId, conversationId: "active-target", projectRoot: baseDir, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
+  const controller = createConversationTreeWriterController({ sessionId, conversationId: "active-target", ...projectFolders(baseDir), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
   await controller.buildContext()
   hold("idle-only")
   const cell = (await readWorkflowQueuedUserInputs(asAsyncEventReadSurface(store), sessionId))[0]!
@@ -441,7 +443,7 @@ test("queued-input commit propagates non-swap append failures unchanged", async 
       return writer.appendBatchGuarded(events)
     },
   }
-  const controller = createConversationTreeWriterController({ sessionId, conversationId: "failed-target", projectRoot: baseDir, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: failing })
+  const controller = createConversationTreeWriterController({ sessionId, conversationId: "failed-target", ...projectFolders(baseDir), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: failing })
   try {
     await expect(controller.commitQueuedUserInput(cell)).rejects.toBe(failure)
     failure = new Error("second storage failure")
@@ -455,7 +457,7 @@ test("queued-input commit propagates non-swap append failures unchanged", async 
 
 test("direct held-input commit recovers finalized results and interruption before the original input", async () => {
   const conversationId = "direct-preparation"
-  const controller = createConversationTreeWriterController({ sessionId, conversationId, projectRoot: baseDir, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
+  const controller = createConversationTreeWriterController({ sessionId, conversationId, ...projectFolders(baseDir), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
   const factWriter = createSessionFactWriter({ sessionId, writer })
   try {
     await controller.commitUserTurn("initial task")
@@ -500,8 +502,8 @@ test("direct held-input commit recovers finalized results and interruption befor
 
 test("a message a step did not drain reaches the next step exactly once, and a held one survives a crash to the next process", async () => {
   const reader = asAsyncEventReadSurface(store)
-  const step1 = createConversationTreeWriterController({ sessionId, conversationId: "step-1", projectRoot: baseDir, store: reader, projectionReader: reader, writer })
-  const step2 = createConversationTreeWriterController({ sessionId, conversationId: "step-2", projectRoot: baseDir, store: reader, projectionReader: reader, writer })
+  const step1 = createConversationTreeWriterController({ sessionId, conversationId: "step-1", ...projectFolders(baseDir), store: reader, projectionReader: reader, writer })
+  const step2 = createConversationTreeWriterController({ sessionId, conversationId: "step-2", ...projectFolders(baseDir), store: reader, projectionReader: reader, writer })
   try {
     const inputs = createWorkflowAgentInputs({ store: reader, sessionId })
     const delivered = { status: "delivered", startsTurn: false } as const
@@ -554,7 +556,7 @@ test("a resumed step takes a held message addressed to its lane that its convers
   await holdAddressedWorkflowMessage(writer, sessionId, "msg:parent:send-1", { text: "Keep the old flag names.", producer: parent }, lane(2))
   await holdAddressedWorkflowMessage(writer, sessionId, "for-t3", { text: "Start with the tests." }, lane(3))
   const running = { attemptId: attemptOf(`${group}:item:2:phase:1`), conversationId: "step-t2" }
-  const writerFor = (conversationId: string) => createConversationTreeWriterController({ sessionId, conversationId, projectRoot: baseDir, store: reader, projectionReader: reader, writer })
+  const writerFor = (conversationId: string) => createConversationTreeWriterController({ sessionId, conversationId, ...projectFolders(baseDir), store: reader, projectionReader: reader, writer })
   const resumed = writerFor("step-t2")
   try {
     const input = createWorkflowAgentInputs({ store: reader, sessionId }).open(running)

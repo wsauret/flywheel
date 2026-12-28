@@ -12,6 +12,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { listDebugLogFiles, resolveDebugLogDirectory, scanDebugLogFiles } from "../../../src/infra/diagnostics/debug-log.js"
+import { FLYWHEEL_DIR_NAME } from "../../../src/infra/platform/files/project-state-directory.js"
 
 const ENTRY = join(import.meta.dir, "..", "..", "fixtures", "owned-launch-entry.ts")
 
@@ -39,7 +40,7 @@ test("a script entry that launches an owned process prints only its own output, 
   ])
 
   expect({ stdout, stderr, exitCode }).toEqual({ stdout: "the entry's own line\n", stderr: "", exitCode: 0 })
-  const records = scanDebugLogFiles(listDebugLogFiles(resolveDebugLogDirectory(home)), { types: ["log.info"] })
+  const records = scanDebugLogFiles(listDebugLogFiles(resolveDebugLogDirectory({ userDataRoot: join(home, FLYWHEEL_DIR_NAME) })), { types: ["log.info"] })
   const messages = [...records].map(({ payload }) => payload)
   expect(messages).toContainEqual(expect.objectContaining({ service: "process-supervisor", message: "guardian started" }))
 }, 30_000)
@@ -58,5 +59,5 @@ test("a script entry launched by a test inherits the drop selection from .env.te
   ])
 
   expect({ stdout, stderr, exitCode }).toEqual({ stdout: "the entry's own line\n", stderr: "", exitCode: 0 })
-  expect(existsSync(resolveDebugLogDirectory(home))).toBe(false)
+  expect(existsSync(resolveDebugLogDirectory({ userDataRoot: join(home, FLYWHEEL_DIR_NAME) }))).toBe(false)
 }, 30_000)

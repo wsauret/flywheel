@@ -10,6 +10,7 @@ import type { LauncherContext } from "../../../../src/infra/process-supervisor.j
 import { refusingLauncher } from "../../../helpers/launcher-fake.js";
 import { runUpdate, type UpdateRunResult } from "../../../../src/cli/commands/update.js";
 import * as updateService from "../../../../src/orchestration/update/update-service.js";
+import { projectFolders } from "../../../helpers/directories.js";
 
 const originalLog = console.log;
 const originalError = console.error;
@@ -30,7 +31,7 @@ afterEach(() => {
   process.exitCode = 0;
 });
 
-const directories: StartupDirectories = { userDataRoot: "/nowhere/.flywheel", accountHome: "/nowhere", projectRoot: "/nowhere", executionCwd: "/nowhere" };
+const directories: StartupDirectories = { userDataRoot: "/nowhere/.flywheel", accountHome: "/nowhere", ...projectFolders("/nowhere"), executionCwd: "/nowhere" };
 
 const launcher: LauncherContext = {
   scope: refusingLauncher,

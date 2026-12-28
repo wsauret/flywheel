@@ -13,6 +13,7 @@ import { chatEntriesFacts } from "../../../../src/orchestration/session/conversa
 import { PROJECT_STATE_MAX_BYTES } from "../../../../src/orchestration/app-service/project-state/project-state-protocol"
 import { closeFixtures, fixture } from "../app-service/_project-state-worker-fixture"
 import { branchBlocks } from "../../../helpers/branch-blocks"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
 
 const SOURCE_ID = "source-conversation"
 const DESTINATION_ID = "destination-conversation"
@@ -43,7 +44,7 @@ function destination(): Promise<ConversationTreeStorage | null> {
 
 beforeEach(() => {
   baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-conversation-fork-"))
-  store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(baseDir)))
   timestamp = 0
 })
 

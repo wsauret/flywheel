@@ -20,6 +20,7 @@ import { childRunCreated } from "../../../../helpers/subagent-runs.js"
 import { buildSubagentCompleted } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
 import type { ToolHistorySummary } from "../../../../../src/orchestration/module-contract/module-seams.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 let directory: string
 let store: LocalSqliteEventStore
@@ -27,7 +28,7 @@ const sessionId = "summary-session"
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), "module-tool-summary-"))
-  store = createSqliteEventStore(resolveEventStoreDbFile(directory))
+  store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(directory)))
 })
 afterEach(() => {
   store.close(); rmSync(directory, { recursive: true, force: true })

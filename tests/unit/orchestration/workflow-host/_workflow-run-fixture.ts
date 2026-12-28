@@ -18,6 +18,7 @@ import type { WorkflowDeps } from "../../../../src/orchestration/agent-runtime/r
 import { createSupervisorTestContext, disposeSupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
 import { cleanupProjectRoots, createDeps, makeWorkflowDeps } from "./_workflow-controller-fixtures.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 const contexts: ReturnType<typeof createSupervisorTestContext>[] = []
 const hosts: WorkflowHosts[] = []
@@ -127,7 +128,7 @@ export async function workflowRun(firstReport: "pending" | "fails" | "delayed", 
   let reports = 0
   const workflowHosts = servedHosts(ctx, resumeStartFailure ? projectionReader : reader)
   const lifecycle = createWorkflowLaunchLifecycle(createDeps({
-    ...ctx, workflowHosts, projectRoot: ctx.baseDir, executionCwd: ctx.baseDir,
+    ...ctx, workflowHosts, ...projectFolders(ctx.baseDir), executionCwd: ctx.baseDir,
     eventReader: reader, projectionReader: reader, eventWriter: ctx.store,
     reconcileChildSessionCompletions: async () => {
       reports += 1
@@ -143,7 +144,7 @@ export async function workflowRun(firstReport: "pending" | "fails" | "delayed", 
   const names: { label: string; shortLabel: string }[] = []
   await workflowHosts.start({
     sessionId: "child", description: "No targets", workflow, startMode: resumeStartFailure ? "operator_resume" : "launch",
-    projectRoot: ctx.baseDir, executionCwd: ctx.baseDir, manager: ctx.manager,
+    ...projectFolders(ctx.baseDir), executionCwd: ctx.baseDir, manager: ctx.manager,
     workflowDeps: { ...base, definitionRevision },
     onSessionName: (labels) => { names.push(labels) },
     onCoreCompleted: async (id, result) => {

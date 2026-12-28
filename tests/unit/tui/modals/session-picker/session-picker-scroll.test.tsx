@@ -5,32 +5,22 @@
  *  user-owned wheel-scroll position back to the cursor; only a cursor move,
  *  a filter edit, or a viewport resize may sync the scroll. */
 
+import { ScrollBoxRenderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { batch, createSignal } from "solid-js"
-import type { SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { PickerRow, PickerSessionRow } from "../../../../../src/tui/modals/session-picker/picker-types.js"
+import { feedChat, feedProject } from "../../../../helpers/feed-projects.js"
 
-function catalogRow(id: string, title: string): SessionCatalogRow {
-  return {
-    id,
-    kind: "chat",
-    title,
-    lifecycleState: "inactive",
-    notices: [],
-    inputMode: { kind: "chat" },
-    lastUpdated: "2026-01-01T00:00:00.000Z",
-    executionCwd: "/scratch/project",
-    totalsLoading: true,
-  }
-}
+const project = feedProject("project", [])
 
 function sessionRow(index: number): PickerSessionRow {
   const id = `s${String(index).padStart(2, "0")}`
   return {
     kind: "session",
     id,
-    session: catalogRow(id, `session-${String(index).padStart(2, "0")}`),
+    chat: feedChat(id, { title: `session-${String(index).padStart(2, "0")}` }),
+    project,
     group: "Recent",
     lastActiveAt: 0,
   }
@@ -42,7 +32,7 @@ function resultOf(rows: readonly PickerRow[]) {
 
 const HEIGHT = 14
 
-async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, navigation?: () => number, initialHeight = HEIGHT) {
+async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, navigation?: () => number, initialHeight = HEIGHT, rowWidth = 60) {
   const [{ SessionPickerList }, { ThemeProvider, useTheme }, { TickPoolProvider }] = await Promise.all([
     import("../../../../../src/tui/modals/session-picker/session-picker-list.js"),
     import("../../../../../src/tui/context/theme.js"),
@@ -52,7 +42,7 @@ async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, n
   const [result, setResult] = createSignal(resultOf(initial ?? rows))
   const [cursor, setCursor] = createSignal(initialCursor)
   const [filterQuery] = createSignal("")
-  const [width, setWidth] = createSignal(60)
+  const [width, setWidth] = createSignal(rowWidth)
   const [height, setHeight] = createSignal(initialHeight)
 
   function Picker() {
@@ -65,8 +55,6 @@ async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, n
       theme={theme}
       height={height()}
       rowWidth={width()}
-      statusView={() => undefined}
-      chatMark={() => undefined}
       now={Date.parse("2026-01-01T00:10:00.000Z")}
       filterQuery={filterQuery()}
       inputPresentation={{ value: filterQuery(), cursor: filterQuery().length, selection: null, preferredVisualColumn: null }}
@@ -74,6 +62,8 @@ async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, n
       renaming={false}
       renamePresentation={() => ({ value: "", cursor: 0, selection: null, preferredVisualColumn: null })}
       onRowClick={() => {}}
+      onClose={() => {}}
+      factsBeside
     />
   }
 
@@ -175,10 +165,41 @@ describe("session picker scroll ownership", () => {
     }
   })
 
+  it("holds a wheel-scrolled position across data refreshes, and follows the cursor", async () => {
+    const { rendered, rows, setResult, setCursor } = await renderPicker()
+    try {
+      expect(rendered.captureCharFrame()).toContain("session-00")
+
+      // Wheel down without moving the cursor: the user now owns the position.
+      for (let i = 0; i < 15; i += 1) {
+        await rendered.mockMouse.scroll(10, 8, "down")
+        await rendered.flush()
+      }
+      const scrolled = rendered.captureCharFrame()
+      expect(scrolled).not.toContain("session-00")
+
+      // A data refresh (clock tick / catalog patch) rebuilds every row object.
+      setResult(resultOf(rows.map((row) => ({ ...row, chat: { ...row.chat } }))))
+      await rendered.flush()
+      expect(rendered.captureCharFrame()).toBe(scrolled)
+      setResult(resultOf([sessionRow(99), { kind: "header", id: "new-group", label: "Recent" }, ...rows]))
+      await rendered.flush()
+      expect(rendered.captureCharFrame()).toBe(scrolled)
+
+      // A real cursor move still pulls the viewport back to the cursor.
+      setCursor(0)
+      setCursor(1)
+      await rendered.flush()
+      expect(rendered.captureCharFrame()).toContain("session-01")
+    } finally {
+      rendered.renderer.destroy()
+    }
+  })
+
   it("counts only visible differences under search hits when resizing and revealing the selection", async () => {
     const rows: PickerRow[] = Array.from({ length: 8 }, (_, index) => {
-      const { id, session } = sessionRow(index)
-      return { kind: "found", id, session, found: {
+      const { id, chat, project: rowProject, lastActiveAt } = sessionRow(index)
+      return { kind: "found", id, chat, project: rowProject, lastActiveAt, found: {
         sessionId: id, entryId: "e1", snippet: "[Webhook] configuration was updated in staging",
         excerpt: { source: "final", text: "Webhook configuration was updated in production" },
       } }
@@ -203,37 +224,6 @@ describe("session picker scroll ownership", () => {
     }
   })
 
-  it("holds a wheel-scrolled position across data refreshes, and follows the cursor", async () => {
-    const { rendered, rows, setResult, setCursor } = await renderPicker()
-    try {
-      expect(rendered.captureCharFrame()).toContain("session-00")
-
-      // Wheel down without moving the cursor: the user now owns the position.
-      for (let i = 0; i < 15; i += 1) {
-        await rendered.mockMouse.scroll(10, 8, "down")
-        await rendered.flush()
-      }
-      const scrolled = rendered.captureCharFrame()
-      expect(scrolled).not.toContain("session-00")
-
-      // A data refresh (clock tick / catalog patch) rebuilds every row object.
-      setResult(resultOf(rows.map((row) => ({ ...row, session: { ...row.session } }))))
-      await rendered.flush()
-      expect(rendered.captureCharFrame()).toBe(scrolled)
-      setResult(resultOf([sessionRow(99), { kind: "header", id: "new-group", label: "Recent" }, ...rows]))
-      await rendered.flush()
-      expect(rendered.captureCharFrame()).toBe(scrolled)
-
-      // A real cursor move still pulls the viewport back to the cursor.
-      setCursor(0)
-      setCursor(1)
-      await rendered.flush()
-      expect(rendered.captureCharFrame()).toContain("session-01")
-    } finally {
-      rendered.renderer.destroy()
-    }
-  })
-
   it("updates retained keyed rows in place: changed title renders, reorder keeps content correct", async () => {
     const { rendered, rows, setResult, setCursor } = await renderPicker()
     try {
@@ -242,7 +232,7 @@ describe("session picker scroll ownership", () => {
       // Same ids, one visible content change: <Key by="id"> must update the
       // retained row, not render the stale props it was created with.
       const renamed = rows.map((row, index) => index === 0
-        ? { ...row, session: { ...row.session, title: "renamed-session" } }
+        ? { ...row, chat: { ...row.chat, title: "renamed-session" } }
         : row)
       setResult(resultOf(renamed))
       await rendered.flush()
@@ -262,6 +252,43 @@ describe("session picker scroll ownership", () => {
       setCursor(0)
       await rendered.flush()
       expect(rendered.captureCharFrame()).toContain("session-39")
+    } finally {
+      rendered.renderer.destroy()
+    }
+  })
+
+  // The controller answers each move of the cursor with a new list of the same row objects.
+  it.each([20, 180])("measures no title of %i when the cursor moves, only the changed title when a chat changes, and draws nothing at rest", async (count) => {
+    const rows = Array.from({ length: count }, (_, index): PickerSessionRow => {
+      const row = sessionRow(index)
+      return { ...row, chat: { ...row.chat, title: `A title of row ${index} that goes on in a second line of the list`, working: index === 3 } }
+    })
+    const { rendered, setResult, setCursor } = await renderPicker(rows, 0, undefined, HEIGHT, 50)
+    using segment = spyOn(Intl.Segmenter.prototype, "segment")
+    const measured = async (change: () => void): Promise<number> => {
+      segment.mockClear()
+      batch(change)
+      await rendered.flush()
+      return segment.mock.calls.length
+    }
+    try {
+      const box = rendered.renderer.root.getChildren().find((child) => child instanceof ScrollBoxRenderable)
+      expect(box?.getChildren().length).toBeLessThan(HEIGHT)
+      expect(await measured(() => { setResult(resultOf([...rows])); setCursor(1) })).toBe(0)
+      expect(rendered.captureCharFrame()).toContain(">   A title of row 1 that")
+      // A change of the feed makes every row again, and one title differs.
+      const renamed = "A new title of row 7 that goes on in a second line of the list"
+      const changes = await measured(() => { setResult(resultOf(rows.map((row, index) => ({ ...row, chat: { ...row.chat, ...(index === 7 ? { title: renamed } : {}) } })))) })
+      // One for each of its lines.
+      expect(changes).toBe(2)
+      // Only an idle list has no animated tab spinner.
+      setResult(resultOf(rows.map(row => ({ ...row, chat: { ...row.chat, working: false } }))))
+      await rendered.flush()
+      let frames = 0
+      rendered.renderer.on("frame", () => { frames += 1 })
+      expect(rendered.renderer.isRunning).toBe(false)
+      await Bun.sleep(25)
+      expect(frames).toBe(0)
     } finally {
       rendered.renderer.destroy()
     }
@@ -287,10 +314,40 @@ describe("session picker scroll ownership", () => {
     }
   })
 
+  it("reveals the reason under a project's heading, and the heading, with the first row of the project", async () => {
+    const chats = (from: number) => Array.from({ length: 12 }, (_, index) => sessionRow(from + index))
+    const rows: PickerRow[] = [{ kind: "header", id: "header:front", label: "front" }, ...chats(0), { kind: "header", id: "spacer:broken", label: "" }, { kind: "new", id: "header:broken", project: feedProject("broken", []), state: "could not open" }, { kind: "note", id: "failure:broken", text: "Could not open: no folder", failed: true }, ...chats(20)]
+    const { rendered, setCursor } = await renderPicker(rows, rows.length - 1)
+    try {
+      expect(rendered.captureCharFrame()).not.toContain("broken")
+      setCursor(16)
+      await rendered.flush()
+      const frame = rendered.captureCharFrame()
+      expect(frame).toContain(">   session-20")
+      expect(frame).toContain("Could not open: no folder")
+      expect(frame).toContain("broken  could not open")
+    } finally {
+      rendered.renderer.destroy()
+    }
+  })
+
+  // The list of a 120-column terminal is about 55 columns wide.
+  it("keeps New and the full state beside a short project name or below a long one", async () => {
+    const state = "open in the installed Flywheel"
+    const at = async (label: string, path?: string) => {
+      const { rendered } = await renderPicker([{ kind: "new", id: "header", project: feedProject(label, []), state, ...(path === undefined ? {} : { path }) }, sessionRow(0)], 1, undefined, HEIGHT, 55)
+      try { return rendered.captureCharFrame().split("\n").filter((line) => line.includes(state) || line.includes("+ New")).map((line) => line.trim().replace(/ +/g, " ")) } finally { rendered.renderer.destroy() }
+    }
+    expect(await at("data")).toEqual([`data ${state} + New`])
+    expect(await at("app", "…/client/app")).toEqual([`…/client/app ${state} + New`])
+    expect(await at("flywheel", "…/Documents/Backup/flywheel")).toEqual(["…/Documents/Backup/flywheel + New", state])
+    expect(await at("customer-entity-resolution-pipeline-experiments")).toEqual([expect.stringMatching(/^customer-.*….*experiments \+ New$/), state])
+  })
+
   it("counts only title matches in the capped footer, and says it searches until the messages answer", async () => {
     const { rendered, rows, setResult } = await renderPicker()
     try {
-      const foundRow: PickerRow = { kind: "found", id: "found:s39", session: rows[39]!.session, found: { sessionId: "s39", entryId: "e1", snippet: "[kafka]" } }
+      const foundRow: PickerRow = { kind: "found", id: "found:s39", chat: rows[39]!.chat, project, lastActiveAt: 0, found: { sessionId: "s39", entryId: "e1", snippet: "[kafka]" } }
       setResult({ ...resultOf([rows[0]!, rows[1]!, { kind: "header", id: "header:messages", label: "In messages" }, foundRow]), totalMatches: 5, capped: true })
       await rendered.flush()
       expect(rendered.captureCharFrame()).toContain("5 results (showing first 2)")

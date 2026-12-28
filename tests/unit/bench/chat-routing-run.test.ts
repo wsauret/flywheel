@@ -8,6 +8,7 @@ import { composeModuleRuntimes } from "../../../src/infra/definitions/modules/mo
 import { publishSkillRevision } from "../../../src/workflows/skills/skill-schema.js";
 import { testKernelToolDeps } from "../../helpers/request-tool-surface.js";
 import { dispatchedToolContext } from "../../helpers/dispatched-tool-context.js";
+import { projectFolders } from "../../helpers/directories.js";
 
 const ADVISOR: AgentDefinition = { kind: "persona", name: "advisor", role: "advisor", description: "Advice", systemPrompt: "Advise", tools: ["read"], maxTurns: 4 };
 const EXPLORER: AgentDefinition = { kind: "persona", name: "explorer", role: "explorer", description: "Explore", systemPrompt: "Explore", tools: ["read"], maxTurns: 4 };
@@ -17,7 +18,7 @@ const TOOL_CONTEXT = dispatchedToolContext({
   artifactScopeId: "routing-test",
   retrievalSessionId: "routing-test",
   sessionId: "routing-test",
-  userDataRoot: "/scratch/test-account", projectRoot: "/project",
+  userDataRoot: "/scratch/test-account", ...projectFolders("/project"),
   flushCanonicalMessages: async () => {},
 });
 

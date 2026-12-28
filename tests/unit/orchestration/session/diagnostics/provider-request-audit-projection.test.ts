@@ -9,6 +9,7 @@ import { loadProviderRequestAuditFromEvents } from "../../../../../src/orchestra
 import { hashSystemPrompt, hashToolSurface } from "../../../../../src/orchestration/session/diagnostics/provider-request-audit-hash"
 import { recordProviderStreamSummary } from "../../../../../src/orchestration/session/diagnostics/provider-request-audit-recorder"
 import type { ProviderRequestAuditTool, ProviderStreamSummary, ProviderTransportContext } from "../../../../../src/orchestration/session/runtime-facts/provider-request-audit-types"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
@@ -144,7 +145,7 @@ describe("provider-request-audit projection invariants", () => {
   })
 
   test("writes strict v3 measurements and replays them unchanged", async () => {
-    const dbFile = resolveEventStoreDbFile(temporary("flywheel-provider-audit-projection-"))
+    const dbFile = resolveEventStoreDbFile(projectStateDir(temporary("flywheel-provider-audit-projection-")))
     const sessionId = "audit-generation"
     const generation = { kind: "recorded", basis: "O200kBase", outputTokens: 12, durationMs: 1500, measuredBlocks: 2, excludedBlocks: 1 } as const
     const summary = { ...streamSummary("req-generation"), generation }

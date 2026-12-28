@@ -12,10 +12,11 @@ export interface CloudAgentsAccount extends AccountModuleService {
   readonly control: CloudAgentsControl
 }
 
-export function createCloudAgentsAccount(account: CloudMachinesAccountService, control: CloudAgentsControl): CloudAgentsAccount {
+/** `nameOf`: the `address.name` of the project in a folder. */
+export function createCloudAgentsAccount(account: CloudMachinesAccountService, control: CloudAgentsControl, nameOf: (projectRoot: string) => string): CloudAgentsAccount {
   return {
     account, control,
-    serveRequest: serveCloudAgentsRequests(account, control),
+    serveRequest: serveCloudAgentsRequests(account, control, nameOf),
     async dispose() {
       await Promise.all([control.dispose(), account.dispose()])
     },
@@ -23,13 +24,16 @@ export function createCloudAgentsAccount(account: CloudMachinesAccountService, c
 }
 
 /** Serves `flywheel cloud-agents`. */
-function serveCloudAgentsRequests(account: CloudMachinesAccountService, control: CloudAgentsControl): AccountModuleRequestServer {
+function serveCloudAgentsRequests(account: CloudMachinesAccountService, control: CloudAgentsControl, nameOf: (projectRoot: string) => string): AccountModuleRequestServer {
   return async (raw, send, withdrawn) => {
     const request = decodeCloudAgentsRequest(raw)
-    const { projectRoot } = request
     // Each part of an answer is JSON by its schema.
     const answer = (value: CloudAgentsAccountAnswer): Promise<void> => send(value satisfies Schema.Json)
-    const view = (): CloudAgentsView => ({ ...control.view(projectRoot), machines: control.machines(projectRoot) })
+    if (request.type === "idle") return await answer({ type: "idle", idle: control.idle() })
+    if (request.type === "machine-certificate") return await answer({ type: "machine-certificate", certificate: await account.machineCertificate() })
+
+    const addressName = nameOf(request.projectRoot)
+    const view = (): CloudAgentsView => ({ ...control.view(addressName), machines: control.machines(addressName) })
 
     /** Tells each change of the view until the started work ended or the request left. */
     async function follow(started: CloudAgentsDone, runs: () => boolean): Promise<void> {
@@ -53,39 +57,37 @@ function serveCloudAgentsRequests(account: CloudMachinesAccountService, control:
         }
       }
     }
-    const works = (): boolean => control.view(projectRoot).work !== null
+    const works = (): boolean => control.view(addressName).work !== null
 
     switch (request.type) {
-      case "machine-certificate": return await answer({ type: "machine-certificate", certificate: await account.machineCertificate() })
       case "register-machine": {
         const { account: confirmedAccount, region } = request.registration
-        await account.registerMachine(projectRoot, request.registration)
-        const environmentFiles = account.project(projectRoot)?.environment_files ?? []
-        return await follow(control.startSetup(projectRoot, { confirmedAccount, region, environmentFiles, ensureImage: true }), () => control.builds(projectRoot))
+        await account.registerMachine(addressName, request.registration)
+        const environmentFiles = account.project(addressName)?.environment_files ?? []
+        return await follow(control.startSetup(addressName, { confirmedAccount, region, environmentFiles, ensureImage: true }), () => control.builds(addressName))
       }
-      case "idle": return await answer({ type: "idle", idle: control.idle() })
       case "status":
         // Nothing tells a command about a price that arrives after its answer.
-        await control.readPrice(projectRoot)
+        await control.readPrice(addressName)
         return await answer({ type: "view", view: view() })
-      case "log": return await answer({ type: "log", log: control.buildLog(projectRoot) })
-      case "files": return await answer({ type: "files", files: await control.projectFiles(projectRoot) })
+      case "log": return await answer({ type: "log", log: control.buildLog(addressName) })
+      case "files": return await answer({ type: "files", files: await control.projectFiles(addressName) })
       case "account-plan": {
-        const profiles = request.profile === undefined ? await control.profiles(projectRoot) : undefined
+        const profiles = request.profile === undefined ? await control.profiles(addressName) : undefined
         if (profiles?.kind === "problem") return await answer({ type: "account-plan", profile: "", plan: profiles })
         const profile = request.profile ?? profiles?.chosen ?? ""
         return await answer({ type: "account-plan", profile, plan: await control.accountPlan({ profile, region: request.region }) })
       }
-      case "removal-plan": return await answer({ type: "removal-plan", plan: await control.removalPlan(projectRoot, request) })
+      case "removal-plan": return await answer({ type: "removal-plan", plan: await control.removalPlan(addressName, request) })
       case "set-up": {
-        if (!request.ensureImage) return await follow(control.setUp(projectRoot, request), works)
+        if (!request.ensureImage) return await follow(control.setUp(addressName, request), works)
         const { confirmedAccount, region, profile } = request
-        const { project } = control.view(projectRoot)
+        const { project } = control.view(addressName)
         const environmentFiles = project?.account === confirmedAccount && project.region === region ? project.environmentFiles : []
-        return await follow(control.startSetup(projectRoot, { confirmedAccount, region, profile, environmentFiles }), () => control.builds(projectRoot))
+        return await follow(control.startSetup(addressName, { confirmedAccount, region, profile, environmentFiles }), () => control.builds(addressName))
       }
-      case "build": return await follow(control.build(projectRoot, request.confirmedAccount), () => control.builds(projectRoot))
-      case "remove": return await follow(control.remove(projectRoot, request, request), works)
+      case "build": return await follow(control.build(addressName, request.confirmedAccount), () => control.builds(addressName))
+      case "remove": return await follow(control.remove(addressName, request, request), works)
     }
   }
 }

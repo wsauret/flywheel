@@ -17,6 +17,7 @@ import { DRY_FILES, DRY_LOOP, dryAnswer, dryRound, dryWorkflow, FINDINGS_FILES, 
 import { startNext, wideControl } from "../workflows/vm/_tree-fixtures.js"
 import { verifyRecoveredWorkflow } from "../../../src/workflows/vm/compile/verify.js"
 import { buildWorkflowControlCommittedFact } from "../../../src/workflows/control-facts/family.js"
+import { projectStateDir } from "../../../src/infra/platform/files/project-state-directory.js"
 
 const filesRoot = fileTemporaryDirectory("flywheel-workflow-verify-files-")
 const temporary = temporaryDirectories()
@@ -102,7 +103,7 @@ describe("workflow verification input resolution", () => {
     expect(verified.code).toBe(0)
     expect(fs.readdirSync(projectRoot)).toEqual(["draft.yaml"])
 
-    const dbFile = resolveEventStoreDbFile(projectRoot)
+    const dbFile = resolveEventStoreDbFile(projectStateDir(projectRoot))
     fs.mkdirSync(path.dirname(dbFile))
     const db = new Database(dbFile, { create: true })
     try {
@@ -242,7 +243,7 @@ describe("workflow verification and optional capabilities", () => {
     fs.writeFileSync(path.join(userDataRoot, "flywheel.toml"), 'disabled_modules = ["learning", "workflows"]\n')
     // Reconciliation quarantines this undecodable operation record, so its
     // survival is the observable of a command that reconciled nothing.
-    const staleRecord = manifestPath(ownedSkillStoreDirs({ projectRoot, userDataRoot }).user, "a".repeat(64))
+    const staleRecord = manifestPath(ownedSkillStoreDirs({ stateDir: projectStateDir(projectRoot), userDataRoot }).user, "a".repeat(64))
     fs.mkdirSync(path.dirname(staleRecord), { recursive: true })
     fs.writeFileSync(staleRecord, "{}\n")
     const originalLog = console.log

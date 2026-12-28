@@ -8,7 +8,7 @@ import { ACCOUNT_DRAIN_HARD_EXIT_MS } from "../../../../src/orchestration/app-se
 import { AccountServiceInstallationError } from "../../../../src/orchestration/app-service/account/installation/service-manager-command.js"
 import { ServeStartupFailure } from "../../../../src/protocol/runtime/serve-handshake.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../src/protocol/runtime-liveness.js"
-import { temporaryDirectories } from "../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../helpers/directories.js"
 
 const directory = temporaryDirectories()
 /** The moment the client asks the service manager for the service. */
@@ -38,7 +38,7 @@ function registeredServiceThatNeverListens(onFirstRequest: (userDataRoot: string
     now: () => now,
     launchRuntime: async () => { throw new Error("a client never launches a copy of a registered service") },
   }
-  const attach = createAccountRuntimeAttach({ projectRoot: root, executionCwd: root, accountHome: root, userDataRoot, allowPersistentProcesses: true }, seams)
+  const attach = createAccountRuntimeAttach({ ...projectFolders(root), executionCwd: root, accountHome: root, userDataRoot, allowPersistentProcesses: true }, seams)
   return {
     userDataRoot,
     failure: () => attach.ensure(() => {}).then(() => undefined, (error: unknown) => error),
@@ -147,7 +147,7 @@ describe("a start the service manager did not answer", () => {
     const root = directory("flywheel-attach-unanswered-start-")
     let now = 0
     const requests: number[] = []
-    const attach = createAccountRuntimeAttach({ projectRoot: root, executionCwd: root, accountHome: root, userDataRoot: join(root, ".flywheel"), allowPersistentProcesses: true }, {
+    const attach = createAccountRuntimeAttach({ ...projectFolders(root), executionCwd: root, accountHome: root, userDataRoot: join(root, ".flywheel"), allowPersistentProcesses: true }, {
       isRuntimeListening: async () => requests.length > 0 && now >= 10_000,
       readRuntimeIdentity: () => ({ pid: 1, holder: { kind: "without-identity", pid: 1 }, version: "1.0.0", protocolVersion: RUNTIME_PROTOCOL_VERSION, buildId: "current" }),
       installedBuildId: () => "current",

@@ -1,4 +1,5 @@
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
+import type { ProjectId } from "../../../../infra/projects/project-records.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { StoreUsage } from "../../../session/persistence/storage/event-store-maintenance.js"
@@ -80,54 +81,54 @@ export function createStorageReclaims(options: {
   readonly projects: () => Pick<AccountService<{ dispose(): Promise<void> }>, "closeFor" | "open">
   readonly maintenance: Pick<MaintenanceQueue, "reclaim">
 }) {
-  const records = new Map<string, StoreReclaimRecord>()
-  const unannounced = new Set<string>()
-  // A root stays here from the start of its run until the reopen settles, so
+  const records = new Map<ProjectId, StoreReclaimRecord>()
+  const unannounced = new Set<ProjectId>()
+  // A project stays here from the start of its run until the reopen settles, so
   // a second confirm never chains a second close and rebuild.
-  const running = new Set<string>()
-  // A root stays here from an automatic run's reopen until that open settles,
+  const running = new Set<ProjectId>()
+  // A project stays here from an automatic run's reopen until that open settles,
   // so the open the run made never tries the conversion again.
-  const automaticReopens = new Set<string>()
-  const run = (projectRoot: string, directories: StartupDirectories, trigger: ReclaimTrigger): void => {
+  const automaticReopens = new Set<ProjectId>()
+  const run = (id: ProjectId, directories: StartupDirectories, trigger: ReclaimTrigger): void => {
     const started = performance.now()
     const projects = options.projects()
-    void projects.closeFor(projectRoot, "storage reclaim", { step: "storage-reclaim" }, () => options.maintenance.reclaim(directories))
+    void projects.closeFor(id, "storage reclaim", { step: "storage-reclaim" }, () => options.maintenance.reclaim(directories))
       .catch((error: unknown): StoreReclaimResult => ({ outcome: { kind: "failed", message: errorMessage(error) } }))
       .then(({ outcome, sharedPrompts, rebuild }) => {
-        records.set(projectRoot, { outcome, at: Date.now() })
+        records.set(id, { outcome, at: Date.now() })
         // The person did not ask for an automatic run, and nothing they ran
         // was cut, so only the Storage status row shows it.
-        if (trigger === "command") unannounced.add(projectRoot)
-        else automaticReopens.add(projectRoot)
+        if (trigger === "command") unannounced.add(id)
+        else automaticReopens.add(id)
         log.info("storage reclaim done", {
-          projectRoot, trigger, outcome: outcome.kind, durationMs: Math.round(performance.now() - started),
+          projectId: id, trigger, outcome: outcome.kind, durationMs: Math.round(performance.now() - started),
           ...(outcome.kind === "reclaimed" ? { beforeBytes: outcome.beforeBytes, afterBytes: outcome.afterBytes, rowsDeleted: outcome.rowsDeleted } : {}),
           ...(sharedPrompts ? { promptRowsShared: sharedPrompts.rows, promptBytesShared: sharedPrompts.bytesRemoved } : {}),
           ...rebuild,
           ...(outcome.kind === "refused" ? { reason: outcome.reason } : {}),
         })
-        return projects.open(projectRoot, "storage reclaim")
+        return projects.open(id, "storage reclaim")
       })
-      .catch((error: unknown) => { log.warn("storage reclaim reopen failed", { projectRoot, error: errorMessage(error) }) })
+      .catch((error: unknown) => { log.warn("storage reclaim reopen failed", { projectId: id, error: errorMessage(error) }) })
       .finally(() => {
-        running.delete(projectRoot)
-        automaticReopens.delete(projectRoot)
+        running.delete(id)
+        automaticReopens.delete(id)
       })
   }
   return {
-    host: (projectRoot: string, directories: StartupDirectories): StorageReclaimHost => {
-      let automaticTry = !automaticReopens.has(projectRoot)
+    host: (id: ProjectId, directories: StartupDirectories): StorageReclaimHost => {
+      let automaticTry = !automaticReopens.has(id)
       return {
         start(trigger) {
-          if (running.has(projectRoot)) return "running"
-          running.add(projectRoot)
+          if (running.has(id)) return "running"
+          running.add(id)
           // The close ends the connection the starting call came on. Its
           // answer travels from this call to the socket in the promise jobs of
           // this task, with no I/O between, so a close begun on a later task
           // never cuts it. No call waits on an automatic run, which closes at
           // once, in the task that found the project idle.
-          if (trigger === "automatic") run(projectRoot, directories, trigger)
-          else setImmediate(() => { run(projectRoot, directories, trigger) })
+          if (trigger === "automatic") run(id, directories, trigger)
+          else setImmediate(() => { run(id, directories, trigger) })
           return "started"
         },
         claimAutomaticTry() {
@@ -135,10 +136,10 @@ export function createStorageReclaims(options: {
           automaticTry = false
           return claimed
         },
-        last: () => records.get(projectRoot),
+        last: () => records.get(id),
         takeAnnouncement() {
-          if (!unannounced.delete(projectRoot)) return undefined
-          return records.get(projectRoot)
+          if (!unannounced.delete(id)) return undefined
+          return records.get(id)
         },
       }
     },

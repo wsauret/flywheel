@@ -10,6 +10,7 @@ import { seedConfigDefaults } from "../../../src/orchestration/config/writer.js"
 import { readDefinitionOverrideBaselines } from "../../../src/workflows/definitions/override-baselines.js"
 
 import { withProjectRuntime as withRuntime } from "./_project-runtime.js"
+import { accountOfEarlierRelease, projectFolders } from "../../helpers/directories.js"
 
 describe.skipIf(process.platform !== "win32")("Windows production startup", () => {
   test("starts and reopens the complete composition under a path with spaces", async () => {
@@ -19,9 +20,10 @@ describe.skipIf(process.platform !== "win32")("Windows production startup", () =
     const projectRoot = join(tempRoot, "VS Code Projects", "Mass-Backtester")
     const executionCwd = projectRoot
     const systemPromptPath = join(userDataRoot, "system-prompt.md")
-    const directories: StartupDirectories = { accountHome, userDataRoot, projectRoot, executionCwd }
+    const directories: StartupDirectories = { accountHome, userDataRoot, ...projectFolders(projectRoot), executionCwd }
 
-    mkdirSync(userDataRoot, { recursive: true })
+    // Its projects keep their data in their own folders, where this test reads it.
+    accountOfEarlierRelease(userDataRoot)
     mkdirSync(projectRoot, { recursive: true })
     writeFileSync(globalConfigFile(userDataRoot), 'disabled_modules = ["benchmark", "workflows"]\n')
     writeFileSync(systemPromptPath, "# Windows startup smoke override\n")

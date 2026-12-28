@@ -2,7 +2,7 @@ import { workflowModelPhaseHeading, workflowModelRowLabel, type WorkflowModelSet
 import type { ModelAssignmentRow } from "../../../protocol/auth/model-assignment-protocol-types.js"
 import { DEFAULT_ROLES, parentRoleId, ROLE_GROUP_ORDER } from "../../../orchestration/config/roles.js"
 import type { ModelAssignmentContent, ModelAssignmentItem, ModelModalState } from "./model-modal-types.js"
-import { flattenModalDisclosureTree, type ModalDisclosureNode } from "../../components/modal/modal-disclosure.js"
+import { flattenModalDisclosureTree, type ModalDisclosureNode } from "./modal-disclosure.js"
 
 export function buildModelModalItems(
   assignments: readonly ModelAssignmentRow[],

@@ -11,6 +11,7 @@ import { makeCaptureClient, withSessionNotes } from "./_loop-fixtures.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { PromptPrefixHold } from "../../../../../src/orchestration/agent-runtime/loop/turn/prompt-prefix-hold.js";
 import type { StreamingEditValidationService } from "../../../../../src/orchestration/agent-runtime/tools/edit/streaming-edit-validation.js";
+import { projectFolders } from "../../../../helpers/directories.js";
 
 describe("context usage after proactive compaction", () => {
   /** One compacting run over a large resumed history, then a short answer. */
@@ -36,7 +37,7 @@ describe("context usage after proactive compaction", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "work",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "tool-behavior", promptCacheKey: "tool-behavior", artifactScopeId: "tool-behavior", retrievalSessionId: "tool-behavior",
       persistence: { history: { append: () => {} } },
       seed: {
@@ -120,7 +121,7 @@ describe("stream publication", () => {
       streamingEditValidation,
       instruction: "work",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "publication", promptCacheKey: "publication", artifactScopeId: "publication", retrievalSessionId: "publication",
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
@@ -169,7 +170,7 @@ test("a tool starts its processes at background priority, while the loop's own l
     systemPrompt: stableSystemPrompt("test"),
     instruction: "build",
     executionCwd: "/scratch",
-    userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     providerSessionKey: "tool-priority", promptCacheKey: "tool-priority", artifactScopeId: "tool-priority", retrievalSessionId: "tool-priority",
     persistence: { history: { append: () => {} } },
     seed: { kind: "fresh" },
@@ -220,7 +221,7 @@ describe("terminate flag on tool result", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "try to finish",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "tool-behavior", promptCacheKey: "tool-behavior", artifactScopeId: "tool-behavior", retrievalSessionId: "tool-behavior",
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
@@ -264,7 +265,7 @@ describe("terminate flag on tool result", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "finish but review",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "tool-behavior", promptCacheKey: "tool-behavior", artifactScopeId: "tool-behavior", retrievalSessionId: "tool-behavior",
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
@@ -307,7 +308,7 @@ describe("terminate flag on tool result", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "do both",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "tool-behavior", promptCacheKey: "tool-behavior", artifactScopeId: "tool-behavior", retrievalSessionId: "tool-behavior",
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
@@ -339,7 +340,7 @@ describe("terminate flag on tool result", () => {
       systemPrompt: stableSystemPrompt("test"),
       instruction: "write and finish",
       executionCwd: "/scratch",
-      userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+      userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
       providerSessionKey: "tool-behavior", promptCacheKey: "tool-behavior", artifactScopeId: "tool-behavior", retrievalSessionId: "tool-behavior",
       persistence: { history: { append: () => {} } },
       seed: { kind: "fresh" },
@@ -410,7 +411,7 @@ describe("interrupt during tool execution", () => {
         systemPrompt: stableSystemPrompt("test"),
         instruction: "do work",
         executionCwd: "/scratch",
-        userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+        userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
         providerSessionKey: "tool-behavior", promptCacheKey: "tool-behavior", artifactScopeId: "tool-behavior", retrievalSessionId: "tool-behavior",
         persistence: { history: { append: () => {} } },
         seed: { kind: "fresh" },

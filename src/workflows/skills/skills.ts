@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { sharedAgentsDir } from "../../infra/platform/files/paths.js";
+import { projectSkillsDir, sharedAgentsDir } from "../../infra/platform/files/paths.js";
 import type { ProjectDirectories } from "../../infra/platform/files/directory-authorities.js";
 import { contentEvidence } from "../../infra/substrate/runtime-facts/content-evidence.js";
 import type { LearningScope } from "../../infra/definitions/learning/learning-scope.js";
@@ -39,9 +39,9 @@ interface OwnedSkillStoreDirs {
   readonly user: string;
 }
 /** The two stores Flywheel owns and writes: the project's and the user's. */
-export function ownedSkillStoreDirs(directories: Pick<ProjectDirectories, "projectRoot" | "userDataRoot">): OwnedSkillStoreDirs {
+export function ownedSkillStoreDirs(directories: Pick<ProjectDirectories, "stateDir" | "userDataRoot">): OwnedSkillStoreDirs {
   return {
-    project: join(directories.projectRoot, ".flywheel", "skills"),
+    project: projectSkillsDir(directories.stateDir),
     user: join(directories.userDataRoot, "skills"),
   };
 }

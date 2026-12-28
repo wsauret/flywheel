@@ -2,7 +2,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import { bashCommandNodes, loadBashParser } from "./bash-parser.js";
 import { extractShellCommand, gitSubcommand, gitSubcommandIndex, type ParsedCommand } from "./bash-command-parts.js";
 import { shellStatusSource, type ShellStatusSource } from "./bash-status-source.js";
-import { scopeAdmission, shellWriteViolation, type WriteScope, type WriteViolation } from "./bash-write-targets.js";
+import { scopeAdmission, shellWriteViolation, type WriteRefusal, type WriteScope, type WriteViolation } from "./bash-write-targets.js";
 import { resolveShellWrappers } from "./bash-write-wrappers.js";
 import type { CapabilityCheck } from "../../../../../infra/definitions/capability-text.js";
 import { DebugLog } from "../../../../../infra/diagnostics/debug-log.js";
@@ -338,13 +338,20 @@ function treeSafetyBlock(command: string, commands: readonly ResolvedShellComman
   return null;
 }
 
+/** Where a refused target of a writing agent is, as the end of the sentence that names it. */
+const refusedPlace = (refusal: WriteRefusal, { stateDir }: WriteScope): string => ({
+  "outside": "which is outside the project, its registered worktrees, and Flywheel's own folders",
+  "other-project": "which reaches the Flywheel data of another project",
+  "former-data": `which reaches the former place of this project's Flywheel data; the data is now in \`${stateDir}\``,
+})[refusal];
+
 async function outsideWriteBlock(inspection: BashCommandInspection, options: BashPolicyOptions | undefined): Promise<BashInterception | null> {
   if (!options?.scope) return null;
   try {
     const violation = await shellWriteViolation(inspection.tree.rootNode, scopeAdmission(options.scope));
     if (!violation) return null;
     // A refused target that another working directory could also reach is as unknown as one that cannot be placed.
-    const rule = violation.kind === "refused" && !violation.ambiguousCwd ? "outside" : "unplaceable";
+    const rule = violation.kind === "refused" && !violation.ambiguousCwd ? violation.refusal : "unplaceable";
     DebugLog.record({
       type: "agent.shell.write_refused",
       sessionId: options.ids?.sessionId,
@@ -353,7 +360,7 @@ async function outsideWriteBlock(inspection: BashCommandInspection, options: Bas
     const persona = options.scope.readOnly ? " This agent is read-only." : "";
     return { message: rule === "unplaceable"
       ? `Command blocked because it is not a safe command.${persona} Flywheel cannot tell where this command writes (\`${violation.raw}\`). Write inside ${options.scope.readOnly ? "the scratchpad" : "the project or the scratchpad"}. Name the target as a literal path. Do not rephrase the command to reach the same target.`
-      : `Command blocked because it is not a safe command.${persona} This command writes \`${violation.raw}\`, which is outside ${options.scope.readOnly ? "the scratchpad" : "the project, the .flywheel folders, and the project's registered worktrees"}. Write inside ${options.scope.readOnly ? "the scratchpad" : "the project or the scratchpad"} instead. Do not rephrase the command to reach the same target.` };
+      : `Command blocked because it is not a safe command.${persona} This command writes \`${violation.raw}\`, ${options.scope.readOnly ? "which is outside the scratchpad" : refusedPlace(rule, options.scope)}. Write inside ${options.scope.readOnly ? "the scratchpad" : "the project or the scratchpad"} instead. Do not rephrase the command to reach the same target.` };
   } catch {
     analysisFailures.observe("targets", undefined);
     return null;
@@ -417,7 +424,7 @@ async function judgeShellWrites(command: string, cwd: string, admits: (path: str
   const inspection = await inspectBashCommand(command);
   if (!inspection) return null;
   try {
-    return await shellWriteViolation(inspection.tree.rootNode, { cwd, env: process.env, dialect: process.platform === "win32" ? "powershell" : "bash", admits });
+    return await shellWriteViolation(inspection.tree.rootNode, { cwd, env: process.env, dialect: process.platform === "win32" ? "powershell" : "bash", refusal: (path) => admits(path) ? undefined : "outside" });
   } catch {
     analysisFailures.observe("targets", undefined);
     return null;

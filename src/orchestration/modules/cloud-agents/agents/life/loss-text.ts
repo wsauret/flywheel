@@ -4,8 +4,8 @@ import { memoryGB, type MachineMemory } from "../../../../../protocol/modules/cl
 import type { HeldCapture } from "../files/machine-work.js"
 
 /** Why the agent's files are on another machine than before. `rested`: the machine ended while the agent waited for a
- *  Resume. `kept`: the work of a run or an attempt that ended without landing. */
-export type ChangeCause = "lost" | "limit" | "rested" | "kept"
+ *  Resume. `moved`: the project's folder or its data has another path than on the machine. `kept`: the work of a run or an attempt that ended without landing. */
+export type ChangeCause = "lost" | "limit" | "moved" | "rested" | "kept"
 
 export interface MachineChange {
   readonly cause: ChangeCause
@@ -20,6 +20,7 @@ export interface MachineChange {
 const WHY = {
   lost: "Your cloud machine was lost, and a new one replaces it.",
   limit: "Your cloud machine reached its longest life of eight hours, and a new one replaces it.",
+  moved: "The project moved to another folder, and a new cloud machine with its new paths replaces yours.",
   rested: "Your cloud machine ended while you waited, and a new one replaces it.",
   kept: "Your cloud machine continues the file changes of an earlier run that did not land in the project.",
 } as const satisfies { readonly [Cause in ChangeCause]: string }
@@ -35,7 +36,7 @@ export const memoryText = (kills: number, totalBytes: number): string =>
 
 export function changeText({ cause, held, commands, now, memory }: MachineChange): string {
   const usage = cause === "lost" && memory ? ` It had used up to ${memoryGB(memory.peakBytes)} GB of its ${memoryGB(memory.totalBytes)} GB of memory.` : ""
-  const complete = cause === "limit" || cause === "kept"
+  const complete = cause === "limit" || cause === "moved" || cause === "kept"
   const files = held === undefined
     ? "Your directory has the files that it had when you started, or when your changes last landed in the project."
     : `Your directory has your file changes as they were ${ageText(now - held.atMs)} ago.${complete ? "" : " Later changes are lost."}`

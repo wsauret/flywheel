@@ -30,6 +30,8 @@ import { resumeWithinDeadline } from "../../../../src/orchestration/session/cont
 import { createSessionAuthAdmission, createWorkflowAuthOwner } from "../../../../src/orchestration/auth/session-auth-profile.js"
 import { workflowRunOwner, workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import type { WorkflowHosts } from "../../../../src/orchestration/workflow-host/host-collection.js"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 afterEach(() => {
   cleanupProjectRoots()
@@ -65,9 +67,9 @@ describe("WorkflowController", () => {
     it("prepares a resume from the saved run profile and records generated names on the aggregate", async () => {
       const projectRoot = mkdtempSync(join(tmpdir(), "controller-aggregate-resume-"))
       trackProjectRoot(projectRoot)
-      const store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
+      const store = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot))))
       const reader = asAsyncEventReadSurface(store)
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+      const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
       const preparedProfiles: string[] = []
       const profile = {
         retirements: {}, id: "saved-profile", persistedId: "saved-profile", displayName: "Saved profile",
@@ -93,7 +95,7 @@ describe("WorkflowController", () => {
         abort: async () => false, remove: async () => {}, onChange: () => () => {}, refreshDeps: async () => {}, disposeAll: async () => {},
       }
       const deps = createDeps({
-        projectRoot, manager, workflowHosts, authAdmission,
+        ...projectFolders(projectRoot), manager, workflowHosts, authAdmission,
       })
       const workflow = await fixtureWorkflow(deps)
       const execution = makeWorkflowDeps()
@@ -185,9 +187,9 @@ describe("WorkflowController", () => {
     it.each(["failed item", "budget pause"] as const)("continues a run that a %s ended in a new run while the ended run's runner is still registered", async (ending) => {
       const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-controller-failed-item-"))
       trackProjectRoot(projectRoot)
-      const eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
+      const eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot))))
       const reader = asAsyncEventReadSurface(eventReader)
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store: eventReader })
+      const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store: eventReader })
       const wfDeps = makeWorkflowDeps()
       const workflow = await fixtureWorkflow({ projectRoot }, ITEMS_WORKFLOW)
       const prepared = await prepareWorkflowLaunch({
@@ -219,7 +221,7 @@ describe("WorkflowController", () => {
       // same failed run but is admitted only after the first one started.
       const firstStarted = Promise.withResolvers<void>()
       let preparations = 0
-      const controller = createWorkflowController(createDeps({ workflowHosts, manager, projectRoot, eventReader: reader, prepareWorkflowDeps: async () => {
+      const controller = createWorkflowController(createDeps({ workflowHosts, manager, ...projectFolders(projectRoot), eventReader: reader, prepareWorkflowDeps: async () => {
         preparations += 1
         if (preparations > 1) await firstStarted.promise
         return wfDeps
@@ -242,9 +244,9 @@ describe("WorkflowController", () => {
     it("runs the failed agents in a new run when the live run fails while its Resume reaches them", async () => {
       const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-controller-failed-race-"))
       trackProjectRoot(projectRoot)
-      const eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
+      const eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot))))
       const reader = asAsyncEventReadSurface(eventReader)
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store: eventReader })
+      const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store: eventReader })
       const wfDeps = makeWorkflowDeps()
       const workflow = await fixtureWorkflow({ projectRoot }, ITEMS_WORKFLOW)
       const prepared = await prepareWorkflowLaunch({
@@ -273,7 +275,7 @@ describe("WorkflowController", () => {
       })
       workflowHosts._runners.set(sessionId, { ...workflowRunner(sessionId), handBack })
       const remove = spyOn(workflowHosts, "remove")
-      const controller = createWorkflowController(createDeps({ workflowHosts, manager, projectRoot, eventReader: reader, prepareWorkflowDeps: async () => wfDeps }))
+      const controller = createWorkflowController(createDeps({ workflowHosts, manager, ...projectFolders(projectRoot), eventReader: reader, prepareWorkflowDeps: async () => wfDeps }))
 
       expect(await controller.resumeWorkflow(sessionId)).toEqual({ kind: "resumed", sessionId })
       expect(control.status).toBe("failed")
@@ -339,7 +341,7 @@ describe("WorkflowController", () => {
         aggregateId: "workflow:damaged-workflow", sessionId: "damaged-workflow", type: "workflow.control.committed", version: 1,
         timestamp: 2, actor: "flywheel", payload: {},
       })
-      const db = new Database(resolveEventStoreDbFile(deps.projectRoot))
+      const db = new Database(resolveEventStoreDbFile(projectStateDir(deps.projectRoot)))
       try {
         db.run(sql)
       } finally {
@@ -352,7 +354,7 @@ describe("WorkflowController", () => {
     it("resumes a run that recorded no execution directory in the project directory", async () => {
       const deps = createDeps()
       await seedWorkflowRequest(deps, "converted", "Converted workflow")
-      const db = new Database(resolveEventStoreDbFile(deps.projectRoot))
+      const db = new Database(resolveEventStoreDbFile(projectStateDir(deps.projectRoot)))
       try {
         db.run("update event set payload = json_remove(payload, '$.settings.executionCwd') where aggregate_id = 'workflow:converted' and type = 'workflow.run.registered'")
       } finally {
@@ -371,8 +373,8 @@ describe("WorkflowController", () => {
       mkdirSync(executionCwd, { recursive: true })
       let eventReader: ReturnType<typeof createSqliteEventStore> | undefined
       try {
-        eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
-        const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store: eventReader })
+        eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot))))
+        const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store: eventReader })
         const wfDeps = makeWorkflowDeps()
         const prepared = await prepareWorkflowLaunch({
           authProfileId: wfDeps.activeProfileId ?? "default",
@@ -405,7 +407,7 @@ phases:
         const controller = createWorkflowController(createDeps({
           workflowHosts,
           manager,
-          projectRoot,
+          ...projectFolders(projectRoot),
           eventReader: asAsyncEventReadSurface(eventReader),
           prepareWorkflowDeps: async () => wfDeps,
         }))
@@ -433,8 +435,8 @@ phases:
       mkdirSync(executionCwd, { recursive: true })
       let eventReader: ReturnType<typeof createSqliteEventStore> | undefined
       try {
-        eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
-        const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store: eventReader })
+        eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot))))
+        const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store: eventReader })
         const wfDeps = makeWorkflowDeps()
         const prepared = await prepareWorkflowLaunch({
           authProfileId: wfDeps.activeProfileId ?? "default",
@@ -459,7 +461,7 @@ phases:
         const controller = createWorkflowController(createDeps({
           workflowHosts,
           manager,
-          projectRoot,
+          ...projectFolders(projectRoot),
           eventReader: asAsyncEventReadSurface(eventReader),
           prepareWorkflowDeps: async () => wfDeps,
         }))

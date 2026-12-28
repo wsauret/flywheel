@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, mock } from "bun:test"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import { PasteEvent } from "@opentui/core"
+import { createKeymap } from "../../../../src/tui/terminal/keymap/keymap.js"
 import { createSignal, For } from "solid-js"
 import { useKeyboard } from "@opentui/solid"
 import { testRender } from "../../../helpers/tui-render.js"
@@ -62,6 +63,7 @@ describe("child session viewer input owner", () => {
       viewerLayer: overlay.viewer, showToast: () => {}, openModuleSession: async () => false, chatInFront: () => "chat",
       dispatchCommand: async (text) => { dispatched.push(text); return text !== "/set" },
       composer: viewerComposer({
+        keymap: createKeymap({ help: "ctrl+g" }).keymap,
         history: { entries: () => history, add: (text) => { history.push(text) } },
         projectFiles: async (token) => { query.resolve(token); return [{ path: "src/view.ts", directory: false }] },
       }),
@@ -109,6 +111,7 @@ describe("child session viewer input owner", () => {
     await render.flush()
     expect(render.captureCharFrame()).toContain("> see @src/view.ts ")
     overlay.input({ name: "p", ctrl: true })
+    overlay.input({ name: "g", ctrl: true })
     overlay.input({ name: "r", ctrl: true })
     await render.flush()
     expect(dispatched).toEqual(["/effort", "/settings", "/help"])

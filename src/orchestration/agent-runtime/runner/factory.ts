@@ -133,7 +133,7 @@ export function createAgentRuntime(deps: {
   awaitModelAccessSettled: (signal: AbortSignal) => Promise<void>;
 }) {
   const modelsClient = deps.modelsClient ?? getSharedModelsClient(deps.userDataRoot);
-  const breadcrumbMaintenance = deps.breadcrumbMaintenance ?? createBreadcrumbMaintenance(deps.definitions.projectRoot);
+  const breadcrumbMaintenance = deps.breadcrumbMaintenance ?? createBreadcrumbMaintenance(deps.definitions.stateDir);
   const moduleSelection: FirstPartyModuleSnapshot = typeof deps.moduleSelection === "function"
     ? deps.moduleSelection
     : (() => {
@@ -184,12 +184,13 @@ export function createAgentRuntime(deps: {
     };
   };
   // The definition owner names the project this runtime serves, so every client
-  // it builds writes provider diagnostics under that root and never resolves one.
+  // it builds writes provider diagnostics into its state directory and never resolves one.
   const admittedClientOptions = (providers: AccessProviderRegistry, connection: EffectiveProviderConnection, runtimeConfig: RuntimeConfigRequestCapture, eligibility: AdmittedClientOptions["eligibility"], providerSessionLifetime: AdmittedClientOptions["providerSessionLifetime"]): AdmittedClientOptions => {
     const admission = requestAdmission(connection, runtimeConfig);
     return {
       providers,
       projectRoot: deps.definitions.projectRoot,
+      stateDir: deps.definitions.stateDir,
       requestAdmission: admission,
       allowTrainingRoutes: runtimeConfig.allowTrainingRoutes,
       providerSessionLifetime,

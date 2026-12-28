@@ -18,6 +18,7 @@ import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../src/o
 import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
 import { completedSurveyFacts } from "../../workflows/vm/_tree-fixtures"
 import { loadToolExecutionTimelineFromEvents } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection"
+import { projectFolders } from "../../../helpers/directories.js"
 
 export function parentTools(store: LocalSqliteEventStore) {
   return loadToolExecutionTimelineFromEvents(store.read({ aggregateId: "session:parent" }))
@@ -32,7 +33,7 @@ interface SetupOptions {
 
 export async function setupWorkflowParent(store: LocalSqliteEventStore, projectRoot: string, status: "completed" | "failed" | "paused", suffix: string, options: SetupOptions) {
   const writer = asAsyncEventWriter(store)
-  const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+  const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
   const parentSessionId = await manager.createChat({ id: `parent${suffix}`, conversationId: `conversation${suffix}`, name: "Parent" })
   const description = options.description ?? "Implement the reviewed change"
   const toolUseId = `workflow-tool${suffix}`
@@ -237,7 +238,7 @@ export async function addWorkflowChild(
 ): Promise<void> {
   const input = { source: { kind: "path", path: "workflow.workflow.yaml" }, summary: "Reviewed change", description }
   await recordWorkflowCall(store, parentSessionId, toolUseId, input)
-  const manager = createSessionManager({ projectRoot: executionCwd, executionCwd, store })
+  const manager = createSessionManager({ ...projectFolders(executionCwd), executionCwd, store })
   const decodeWorkflowFact = Schema.decodeUnknownSync(WorkflowSessionFactSchema)
   await manager.publishWorkflow({
     id: childSessionId,
@@ -277,7 +278,7 @@ export async function addSubagentChild(
     payload: { toolUseId, providerCallId: toolUseId, providerToolName: "subagent", toolName: "subagent", input: toolInput, inputBytes: evidence.bytes, inputSha256: evidence.sha256, inputPreview: evidence.preview, executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request", ...(script === undefined ? {} : { parentToolUseId: script }) },
   })
   parentWriter.dispose()
-  const manager = createSessionManager({ projectRoot: executionCwd, executionCwd, projectionReader: asAsyncEventReadSurface(store), writer })
+  const manager = createSessionManager({ ...projectFolders(executionCwd), executionCwd, projectionReader: asAsyncEventReadSurface(store), writer })
   await manager.publishSubagent({
     id: childSessionId, conversationId: `conversation-${index}`, description: "Review", executionCwd,
     launchedFrom: { parentSessionId, conversationId: parentConversationId, toolUseId }, initialRoles: {},

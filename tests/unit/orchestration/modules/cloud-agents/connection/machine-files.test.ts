@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { chmodSync, mkdirSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { projectEntryDir, projectStateDir, stateInEntry } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 import { createMachineCalls } from "../../../../../../src/orchestration/modules/cloud-agents/connection/machine-calls.js"
 import { createMachineFiles, FileNotSent } from "../../../../../../src/orchestration/modules/cloud-agents/connection/machine-files.js"
 import { createMachinePaths } from "../../../../../../src/orchestration/modules/cloud-agents/connection/machine-paths.js"
@@ -9,14 +10,15 @@ import { temporaryDirectories } from "../../../../../helpers/directories.js"
 
 const directory = temporaryDirectories()
 
-function setup(answer: { readonly value: { readonly kept: boolean } | { readonly found: string; readonly size: number }; readonly bytes?: Uint8Array<ArrayBuffer> } = { value: { kept: false } }) {
+function setup(answer: { readonly value: { readonly kept: boolean } | { readonly found: string; readonly size: number }; readonly bytes?: Uint8Array<ArrayBuffer> } = { value: { kept: false } }, { moved = false } = {}) {
   const base = realpathSync(directory("cloud-files-"))
   const projectRoot = join(base, "project")
-  const scratchDir = join(projectRoot, ".flywheel", "sessions", "s1", "scratch")
+  const stateDir = moved ? stateInEntry(projectEntryDir(join(base, ".flywheel"), "project-1a2b3c4d")) : projectStateDir(projectRoot)
+  const scratchDir = join(stateDir, "sessions", "s1", "scratch")
   const skill = join(base, "skills", "review")
   const treeSkill = join(projectRoot, ".agents", "skills", "deploy")
-  const storeSkill = join(projectRoot, ".flywheel", "skills", "audit")
-  for (const folder of [scratchDir, join(projectRoot, "src"), join(projectRoot, ".flywheel", "agent-outputs", "s1"), join(skill, "scripts"), treeSkill, storeSkill]) mkdirSync(folder, { recursive: true })
+  const storeSkill = join(stateDir, "skills", "audit")
+  for (const folder of [scratchDir, join(projectRoot, "src"), join(stateDir, "agent-outputs", "s1"), join(skill, "scripts"), treeSkill, storeSkill]) mkdirSync(folder, { recursive: true })
   const paths = createMachinePaths([projectRoot, skill])
   /** The files that arrived, by their paths on this computer. */
   const sent: { readonly path: string; readonly text: string; readonly executable: boolean }[] = []
@@ -28,8 +30,8 @@ function setup(answer: { readonly value: { readonly kept: boolean } | { readonly
     }
     queueMicrotask(() => { calls.receive({ kind: "answer", id: message.id, value: answer.value }, answer.bytes ?? new Uint8Array(0)) })
   } })
-  const files = createMachineFiles({ ask: calls.ask, paths, projectRoot, workTree: projectRoot, skillPackages: [skill, treeSkill, storeSkill] })
-  return { base, projectRoot, scratchDir, skill, treeSkill, storeSkill, sent, files, context: { executionCwd: projectRoot, scratchDir } }
+  const files = createMachineFiles({ ask: calls.ask, paths, stateDir, workTree: projectRoot, skillPackages: [skill, treeSkill, storeSkill] })
+  return { base, projectRoot, scratchDir, skill, treeSkill, storeSkill, sent, files, context: { executionCwd: projectRoot, projectRoot, scratchDir } }
 }
 
 describe("the files that a call on a cloud machine names", () => {
@@ -180,6 +182,18 @@ describe("the files that a call on a cloud machine names", () => {
     writeFileSync(join(scratchDir, "plan.md"), "")
     expect(await files.locate("scratch/plan.md", context)).toEqual({ path: join(scratchDir, "plan.md"), place: "sent" })
     expect((await files.locate("~/x-not-there", context)).path).toBe(join(homedir(), "x-not-there"))
+  })
+
+  it("are the ones in the data folder of a moved project for a path in its former folder", async () => {
+    const { projectRoot, scratchDir, files, context } = setup(undefined, { moved: true })
+    const notes = join(scratchDir, "notes.md")
+    writeFileSync(notes, "")
+    const old = join(".flywheel", "sessions", "s1", "scratch", "notes.md")
+    for (const path of [old, join(projectRoot, old)]) expect(await files.locate(path, context)).toEqual({ path: notes, place: "sent" })
+    // The machine reads a path that the entry has for itself as this computer does.
+    expect(await files.locate(".flywheel/settings.toml", context)).toEqual({ path: join(scratchDir, "..", "..", "..", "kept-files", "settings.toml"), place: "machine" })
+    mkdirSync(join(projectRoot, ".flywheel", "workflows"), { recursive: true })
+    expect(await files.locate(".flywheel/workflows", context)).toEqual({ path: join(projectRoot, ".flywheel", "workflows"), place: "machine" })
   })
 
   it("are found in the spelling that the tools of this computer find", async () => {

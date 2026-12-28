@@ -20,7 +20,7 @@ import { registerLiveEngine } from "../../../../../src/orchestration/modules/pro
 import { loginGateAddress } from "../../../../../src/orchestration/modules/provider-google-antigravity/engine/login-gate.js"
 import { createGoogleAntigravityModule, googleAntigravityModule } from "../../../../../src/orchestration/modules/provider-google-antigravity/module.js"
 import { MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js"
-import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, testDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { moduleProcessServices } from "../../../../helpers/module-kernel.js"
 import { AGY, fakeAgy, pastePorts } from "./_fake-agy.js"
 
@@ -61,7 +61,7 @@ function antigravityBuild(options: { readonly root: string; readonly authDir: st
       auth: { providers: new Map(), credentialLineages: {}, droppedCredentials: [] },
       subscriptionCredentials: new Map([[PROVIDER, [{ instanceId: account.accountId, identity: account.identity, lineageId: account.accountId, credential: { type: "external", configDir: account.configDir } }]]]),
     },
-    classifySlot: () => "subscription", availability: fakeAvailability({}).availability, projectRoot: root,
+    classifySlot: () => "subscription", availability: fakeAvailability({}).availability, ...projectFolders(root),
     attribution: { candidate, wireModelId: MODEL, dataUse: "standard", resolvedModelMetadata: metadata },
     recordModelRefusal: () => {},
     providerSessionLifetime: { providerSessionKey: "conversation", treeRootSessionId: "tree", scope },

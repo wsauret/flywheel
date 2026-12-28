@@ -100,7 +100,7 @@ export async function runHeadlessBootstrap<T>(
   run: (context: HeadlessBootstrapContext) => Promise<HeadlessBootstrapRun<T>>,
 ): Promise<T> {
   const { directories } = options
-  const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, watch: false })
+  const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, project: directories, watch: false })
   publishCustomProvidersFromConfig(runtimeConfig.snapshot().config)
   // The policy publishes the run's own selection, so the composition below,
   // every capability check, and every grant read that one selection.
@@ -149,6 +149,7 @@ export async function runHeadlessBootstrap<T>(
       eventWriter,
     ) ?? createSessionManager({
       projectRoot: directories.projectRoot,
+      stateDir: directories.stateDir,
       executionCwd: directories.executionCwd,
       projectionReader: eventState,
       writer: eventWriter,

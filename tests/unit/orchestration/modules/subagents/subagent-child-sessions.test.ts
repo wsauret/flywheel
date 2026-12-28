@@ -31,6 +31,8 @@ import { quietOutputCollaborators } from "../../../../helpers/output-projection-
 import { createNestedToolFactPublisher } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js"
 import { readDefinition } from "../../../../../src/orchestration/agent-runtime/tools/read/read.js"
 import { nestedContext } from "../../agent-runtime/tools/dispatch/_nested-tool-dispatch-fixtures.js"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../../helpers/directories.js"
 
 const createHarness = subagentChildHarnesses()
 
@@ -175,7 +177,7 @@ test.each([false, true])("settles child cleanup and joins parent publication (pu
     })
     expect(notifications).toBe(2)
     const conversation = createConversationTreeWriterController({
-      sessionId: root.sessionId, conversationId: root.conversationId, projectRoot: harness.projectRoot,
+      sessionId: root.sessionId, conversationId: root.conversationId, ...projectFolders(harness.projectRoot),
       store: harness.reader, projectionReader: harness.reader, writer: harness.writer,
     })
     try {
@@ -351,7 +353,7 @@ describe("subagent child-session runtime", () => {
       const result = await harness.tool(root.sessionId).execute(
         { persona: "delegator", description: `fanout-${index}`, rationale: TEST_RATIONALE, prompt: `inspect-${index}` },
         makeContext({
-          projectRoot: harness.projectRoot,
+          ...projectFolders(harness.projectRoot),
           executionCwd: harness.projectRoot,
           conversationId: root.conversationId,
           toolUseId: `fanout-tool-${index}`,
@@ -367,7 +369,7 @@ describe("subagent child-session runtime", () => {
     for (const childSessionId of fanout) {
       const child = await harness.manager.read(childSessionId)
       expect(child).toMatchObject({ kind: "subagent", lifecycleState: "inactive", launchedFrom: { parentSessionId: root.sessionId } })
-      expect(existsSync(resolveSessionDir(childSessionId, harness.projectRoot))).toBe(true)
+      expect(existsSync(resolveSessionDir(childSessionId, projectStateDir(harness.projectRoot)))).toBe(true)
       const events = harness.store.read({ aggregateId: `session:${childSessionId}` })
       expect(events.findIndex((event) => event.type === "child_run.created")).toBeLessThan(
         events.findIndex((event) => event.type === "subagent.prompted"),
@@ -382,7 +384,7 @@ describe("subagent child-session runtime", () => {
       const result = await harness.tool(parentSessionId).execute(
         { persona: "delegator", description: `depth-${level}`, rationale: TEST_RATIONALE, prompt: `nested-${level}` },
         makeContext({
-          projectRoot: harness.projectRoot,
+          ...projectFolders(harness.projectRoot),
           executionCwd: harness.projectRoot,
           conversationId: parent.conversationId,
           toolUseId: `nested-tool-${level}`,
@@ -418,7 +420,7 @@ describe("subagent child-session runtime", () => {
     const root = await createRoot(harness.manager)
     const tool = harness.tool(root.sessionId)
     const context = makeContext({
-      projectRoot: harness.projectRoot,
+      ...projectFolders(harness.projectRoot),
       executionCwd: harness.projectRoot,
       conversationId: root.conversationId,
       toolUseId: "initial-tool",
@@ -518,7 +520,7 @@ describe("subagent child-session runtime", () => {
     await harness.tool(root.sessionId).execute(
       { persona: "delegator", description: "child", rationale: TEST_RATIONALE, prompt: "child work" },
       makeContext({
-        projectRoot: harness.projectRoot,
+        ...projectFolders(harness.projectRoot),
         executionCwd: harness.projectRoot,
         conversationId: root.conversationId,
         toolUseId: "child-tool",
@@ -532,7 +534,7 @@ describe("subagent child-session runtime", () => {
     await harness.tool(child).execute(
       { persona: "delegator", description: "grandchild", rationale: TEST_RATIONALE, prompt: "grandchild work" },
       makeContext({
-        projectRoot: harness.projectRoot,
+        ...projectFolders(harness.projectRoot),
         executionCwd: harness.projectRoot,
         conversationId: childSession.conversationId,
         toolUseId: "grandchild-tool",
@@ -571,8 +573,8 @@ describe("subagent child-session runtime", () => {
       await summaries.dispose()
     }
 
-    const childDir = resolveSessionDir(child, harness.projectRoot)
-    const grandchildDir = resolveSessionDir(grandchild, harness.projectRoot)
+    const childDir = resolveSessionDir(child, projectStateDir(harness.projectRoot))
+    const grandchildDir = resolveSessionDir(grandchild, projectStateDir(harness.projectRoot))
     await executeChildSessionDeletionPlan({
       projectRoot: harness.projectRoot,
       reader: harness.reader,

@@ -16,6 +16,8 @@ import { createToolResultDisplayMetaCursorReader } from "../../../../src/orchest
 import { createWorkflowToolCore } from "../../../../src/orchestration/agent-runtime/tools/definitions/workflow-tool"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { startTestWorkflowMember, succeedTestWorkflowMember } from "./_session-manager-fixtures"
+import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js"
+import { projectFolders } from "../../../helpers/directories.js"
 
 let baseDir: string
 let store: LocalSqliteEventStore
@@ -34,7 +36,7 @@ describe("SessionTranscriptProjection", () => {
     const tree = await openExistingTree({ sessionId, conversationId, store })
     await tree.appendMessage({ kind: "assistant", content: "Read-only history" })
     tree.dispose()
-    const reader = openReadonlyEventReader(resolveEventStoreDbFile(baseDir))
+    const reader = openReadonlyEventReader(resolveEventStoreDbFile(projectStateDir(baseDir)))
     const projection = new SessionTranscriptProjection({ sessionId, conversationId, store: asAsyncEventReadSurface(reader), executionCwd: baseDir })
     try {
       const before = store.read().length
@@ -332,7 +334,7 @@ describe("SessionTranscriptProjection", () => {
       totalToolCount: 0,
     })])
     expect(pendingCards[0]).not.toHaveProperty("model")
-    const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+    const manager = createSessionManager({ ...projectFolders(baseDir), executionCwd: baseDir, store })
     const memberId = await startTestWorkflowMember(manager, store, childId)
     appendSessionFact(memberId, {
       type: "tool.input.completed", version: 2, actor: "agent",
@@ -512,7 +514,7 @@ describe("SessionTranscriptProjection", () => {
       { kind: "user", content: "run" },
       { kind: "assistant", content: [{ type: "tool_use", id: "dangling", name: "bash", input: { command: "echo" } }] },
     ])
-    removeOwnerPid(sessionId, baseDir)
+    removeOwnerPid(sessionId, projectStateDir(baseDir))
     const factCount = store.read({ aggregateId: `conversation:${conversationId}` }).length
     const projection = new SessionTranscriptProjection({ conversationId, sessionId, store: asAsyncEventReadSurface(store), executionCwd: baseDir })
 

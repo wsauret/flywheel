@@ -10,22 +10,23 @@ import { readReconciledBranch } from "../../../../../src/orchestration/session/c
 import { holdQueuedBackgroundNotification, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications"
 import { WorkflowInjectionQueue } from "../../../../../src/orchestration/workflow-host/execution/injection-queue"
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work"
-import { temporaryDirectories } from "../../../../helpers/directories"
+import { temporaryDirectories, projectFolders } from "../../../../helpers/directories"
 import { chatEntry } from "../../app-service/_frontend-projection-fixtures"
 import { mockRunner } from "../../../../fixtures/runtime-supervisor-fixtures.js"
 import { createWorkflowMemberInputs } from "../../../../../src/orchestration/workflow-host/execution/member-inputs"
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
 
 describe("workflow background notification delivery", () => {
   test("member adoption leaves a notice the agent's own live input holds to that input, which commits it once, and still recovers a notice nobody holds", async () => {
     const projectRoot = temporary("member-notices-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const read = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
     const sessionId = "member"
     const conversationId = "member-notices"
-    const tree = createConversationTreeWriterController({ sessionId, conversationId, projectRoot, store: read, projectionReader: read, writer })
+    const tree = createConversationTreeWriterController({ sessionId, conversationId, ...projectFolders(projectRoot), store: read, projectionReader: read, writer })
     const queue = new WorkflowInjectionQueue()
     const notifications = createBackgroundNotificationDelivery({ conversation: tree, queue, awaitDurableFacts: async () => {}, abort() { throw new Error("notice delivery failed") } })
     const inputs = createWorkflowMemberInputs({ sessionId, conversationId, reader: read, writer, tree, deactivate: async () => {}, queue, notifications })
@@ -38,7 +39,7 @@ describe("workflow background notification delivery", () => {
       await tree.recordCanonicalMessage({ kind: "user", content: live.text, origin: "system", backgroundNotificationIds: ["notice-live"] })
       await tree.flushSavePoint()
       await tree.endTurn()
-      const branch = await readReconciledBranch({ sessionId, conversationId, store: read, writer, projectRoot })
+      const branch = await readReconciledBranch({ sessionId, conversationId, store: read, writer, stateDir: projectStateDir(projectRoot) })
       expect(branch?.map((entry) => entry.id).sort()).toEqual(["notice-live", "notice-orphan"])
       expect(store.readInFlight(sessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toEqual([])
     } finally {
@@ -49,8 +50,8 @@ describe("workflow background notification delivery", () => {
 
   test("handoff during a notice hold refuses queue admission without aborting or acknowledging its durable delivery", async () => {
     const projectRoot = temporary("background-notification-handoff-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
-    const conversation = createConversationTreeWriterController({ conversationId: "handoff", sessionId: "parent", projectRoot, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
+    const conversation = createConversationTreeWriterController({ conversationId: "handoff", sessionId: "parent", ...projectFolders(projectRoot), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     const held = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
     const queue = new WorkflowInjectionQueue()
@@ -78,9 +79,9 @@ describe("workflow background notification delivery", () => {
 
   test("holds a command completion under its key before it reaches the queue, and a repeat of one its conversation committed reaches the queue no more", async () => {
     const projectRoot = temporary("background-notification-delivery-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const writer = asAsyncEventWriter(store)
-    const conversation = createConversationTreeWriterController({ conversationId: "step-conversation", sessionId: "flow", projectRoot, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
+    const conversation = createConversationTreeWriterController({ conversationId: "step-conversation", sessionId: "flow", ...projectFolders(projectRoot), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
     const queue = new WorkflowInjectionQueue()
     const heldAtEnqueue: string[][] = []
     const enqueue = queue.enqueue.bind(queue)
@@ -132,7 +133,7 @@ describe("workflow background notification delivery", () => {
 
   test.each(["flush", "suspend", "dispose"] as const)("rejects uncommitted delivery on %s failure and retains its durable hold", async (failure) => {
     const projectRoot = temporary("background-notification-failure-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const base = asAsyncEventWriter(store)
     const guarded = base
     let refused = false
@@ -140,7 +141,7 @@ describe("workflow background notification delivery", () => {
       if (refused) throw new Error("injected notification commit failure")
       return guarded.appendBatchGuarded(...args)
     } }
-    const conversation = createConversationTreeWriterController({ conversationId: "conversation", sessionId: "parent", projectRoot, store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
+    const conversation = createConversationTreeWriterController({ conversationId: "conversation", sessionId: "parent", ...projectFolders(projectRoot), store: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer })
     let aborted = false
     const queue = new WorkflowInjectionQueue()
     const delivery = createBackgroundNotificationDelivery({ conversation, queue, awaitDurableFacts: async () => {}, abort: () => { aborted = true } })
@@ -171,7 +172,7 @@ describe("workflow background notification delivery", () => {
 
   test("drains held session notifications in persisted order through its state reader", async () => {
     const projectRoot = temporary("session-background-notification-delivery-")
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
     const writer = asAsyncEventWriter(store)
     const sessionId = "chat"
     const conversationId = "conversation"
@@ -185,7 +186,7 @@ describe("workflow background notification delivery", () => {
       const reader = asAsyncEventReadSurface(store)
       const delivery = createSessionBackgroundNotificationDelivery({
         sessionId,
-        projectRoot,
+        ...projectFolders(projectRoot),
         projectionReader: { ...reader, readInFlight: async (...args) => {
           if (delaysRead) { read.resolve(); await releaseRead.promise }
           return reader.readInFlight(...args)
@@ -202,7 +203,7 @@ describe("workflow background notification delivery", () => {
         sessionId,
         store: asAsyncEventReadSurface(store),
         writer,
-        projectRoot,
+        stateDir: projectStateDir(projectRoot),
       })
       expect((branch ?? []).flatMap((entry) =>
         entry.kind === "message" && entry.message.kind === "user" && typeof entry.message.content === "string"

@@ -18,10 +18,11 @@ const theme = resolveTheme(flywheelTheme, "dark")
  *  rendered card never depends on the developer's own account state. */
 const ACCOUNT_HOME = "/Users/test"
 
-interface RenderOptions { onDismissFontTip?: () => void; onOpenProfile?: () => void; runtimeIdentity?: Accessor<RuntimeIdentity | undefined>; showBuild?: Accessor<boolean>; availableWidth?: number; frameWidth?: number; frameHeight?: number; projectRoot?: string; accountHome?: string; fontTipDismissed?: Accessor<boolean>; moduleRows?: readonly ModuleRow[]; branchName?: Accessor<string | undefined>; modelLabel?: Accessor<string | undefined>; profileName?: Accessor<string | undefined>; noProviderReady?: boolean; setupAction?: Accessor<string>; afterFirstRender?: (result: Awaited<ReturnType<typeof testRender>>) => void | Promise<void>; releaseNotice?: Accessor<UpdateStatusView["releaseNotice"]>; onDismissReleaseNotice?: () => void }
+interface RenderOptions { onDismissFontTip?: () => void; onOpenProfile?: () => void; runtimeIdentity?: Accessor<RuntimeIdentity | undefined>; showBuild?: Accessor<boolean>; availableWidth?: number; frameHeight?: number; projectRoot?: string; accountHome?: string; fontTipDismissed?: Accessor<boolean>; moduleRows?: readonly ModuleRow[]; branchName?: Accessor<string | undefined>; modelLabel?: Accessor<string | undefined>; profileName?: Accessor<string | undefined>; noProviderReady?: boolean; earlierChats?: string; setupAction?: Accessor<string>; afterFirstRender?: (result: Awaited<ReturnType<typeof testRender>>) => void | Promise<void>; releaseNotice?: Accessor<UpdateStatusView["releaseNotice"]>; onDismissReleaseNotice?: () => void }
 
 interface RenderedSpan { readonly text: string; readonly fg: { equals(other: RGBA): boolean }; readonly attributes: number }
 
+/** Renders the block in a terminal that gives its card `availableWidth` columns, and one to its left margin. */
 async function renderSessionIntroSpans(options: RenderOptions = {}): Promise<{ frame: string; spans: readonly RenderedSpan[]; links: readonly string[] }> {
   const [{ SessionIntroBlock }, { ThemeProvider }] = await Promise.all([
     import("../../../../src/tui/transcript/welcome-notice.js"),
@@ -46,6 +47,7 @@ async function renderSessionIntroSpans(options: RenderOptions = {}): Promise<{ f
           availableWidth: () => options.availableWidth ?? 90,
           noProviderReady: () => options.noProviderReady ?? false,
           ...(options.setupAction === undefined ? {} : { setupAction: options.setupAction }),
+          earlierChats: () => options.earlierChats,
           branchName: options.branchName ?? (() => "main"),
           onDismissFontTip: options.onDismissFontTip ?? (() => {}),
           fontTipDismissed: options.fontTipDismissed ?? (() => false),
@@ -53,7 +55,7 @@ async function renderSessionIntroSpans(options: RenderOptions = {}): Promise<{ f
         })
       },
     }),
-    { width: options.frameWidth ?? 100, height: options.frameHeight ?? 16 },
+    { width: 1 + (options.availableWidth ?? 90), height: options.frameHeight ?? 16 },
   )
 
   try {
@@ -79,7 +81,7 @@ describe("SessionIntroBlock", () => {
     const [dismissed, setDismissed] = createSignal(false)
     const frame = await renderSessionIntro({
       fontTipDismissed: dismissed, onDismissFontTip: () => setDismissed(true),
-      availableWidth: 38, frameWidth: 44, frameHeight: 24,
+      availableWidth: 38, frameHeight: 24,
       afterFirstRender: async (result) => {
         const lines = result.captureCharFrame().split("\n")
         const y = lines.findIndex(line => line.includes("Tip:"))
@@ -113,7 +115,7 @@ describe("SessionIntroBlock", () => {
     expect((rendered.spans.find((span) => span.text.includes(notice.url))?.attributes ?? 0) & UNDERLINE).toBe(UNDERLINE)
     expect(rendered.links).toContain(notice.url)
     expect(dismissals).toBe(1)
-    const narrow = await renderSessionIntroSpans({ releaseNotice: () => notice, availableWidth: 28, frameWidth: 40, frameHeight: 32, fontTipDismissed: () => true })
+    const narrow = await renderSessionIntroSpans({ releaseNotice: () => notice, availableWidth: 28, frameHeight: 32, fontTipDismissed: () => true })
     const lines = narrow.frame.split("\n").map((line) => line.trimEnd())
     expect(narrow.links).toContain(notice.url)
     const start = lines.findIndex((line) => line.includes("Updated to"))
@@ -142,6 +144,14 @@ describe("SessionIntroBlock", () => {
       expect(result.captureCharFrame()).toContain("/review")
     } finally { result.renderer.destroy() }
   })
+  it("names the earlier chats that this Flywheel cannot reach in the warning color, whole also in a narrow terminal", async () => {
+    const earlierChats = "The earlier sessions of this project are in /srv/app-1a2b3c4d on studio."
+    const { frame, spans } = await renderSessionIntroSpans({ earlierChats, availableWidth: 36, frameHeight: 24 })
+    expect(frame.replace(/[│\s]+/g, " ")).toContain(earlierChats)
+    expect(spans.find((span) => span.text.includes("The earlier sessions"))?.fg.equals(theme.warning)).toBeTrue()
+    expect(await renderSessionIntro()).not.toContain("The earlier sessions")
+  })
+
   it("replaces even a stale model and the tip with the connect or reconnect command", async () => {
     const pending = await renderSessionIntro({ modelLabel: () => undefined })
     expect(pending).not.toContain("model:")
@@ -185,7 +195,7 @@ describe("SessionIntroBlock", () => {
       },
     })
     expect(unavailable).toContain(">_ Flywheel (v0.0.10 build unavailable)")
-    const narrow = await renderSessionIntro({ runtimeIdentity: () => runtime, showBuild, availableWidth: 28, frameWidth: 40, frameHeight: 24 })
+    const narrow = await renderSessionIntro({ runtimeIdentity: () => runtime, showBuild, availableWidth: 28, frameHeight: 24 })
     expect(narrow).toContain("3029f1ab)")
   })
 
@@ -238,7 +248,7 @@ describe("SessionIntroBlock", () => {
   })
 
   it("truncates a module command row to the welcome card width", async () => {
-    const frame = await renderSessionIntro({ availableWidth: 28, frameWidth: 40, moduleRows: [{ id: "papercuts", label: "papercuts", value: "12345 logged", action: { kind: "command", id: "papercuts" } }] })
+    const frame = await renderSessionIntro({ availableWidth: 28, frameHeight: 24, moduleRows: [{ id: "papercuts", label: "papercuts", value: "12345 logged", action: { kind: "command", id: "papercuts" } }] })
     const row = frame.split("\n").find((line) => line.includes("papercuts:"))
 
     expect(row).toBeDefined()

@@ -5,7 +5,7 @@ import { cpSync, mkdtempSync, readFileSync } from "node:fs";
 import { dirname, basename, join } from "node:path";
 import { decodeWorkflowFile } from "../../src/workflows/vm/admission/workflow-file.js";
 import { withLoadedContent } from "../../src/workflows/definitions/loader.js";
-import { testAccountHome, testDirectories } from "./directories.js";
+import { testAccountHome, testDirectories, projectFolders } from "./directories.js";
 import type { AgentDefinition } from "../../src/infra/definitions/agent-definition.js";
 
 import { DEVELOPMENT_MODULES } from "../../src/orchestration/development-modules.js";
@@ -94,7 +94,7 @@ export function fixedDefinitions(fixed: { readonly skills?: SkillRegistryRevisio
   const personas = fixed.personas ?? new Map<string, AgentDefinition>();
   const revision: ProjectDefinitionRegistryRevision = { skills, personas, resolutions: [], personaRevision: { revision: "fixed", personas, resolutions: [] } };
   return {
-    projectRoot: fixed.projectRoot ?? process.cwd(),
+    ...projectFolders(fixed.projectRoot ?? process.cwd()),
     skills: () => skills,
     personas: () => personas,
     captureRevision: () => revision,

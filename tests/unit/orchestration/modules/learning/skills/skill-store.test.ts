@@ -8,14 +8,14 @@ import type { SkillMutation, SkillStoreConfig, SkillStoreResult, SkillWriteOrigi
 import { publishSkillRevision, SKILL_BODY_BUDGET_CHARS, SKILL_FILE, SKILL_LIMITS, type BundledSkillPackage, type SkillDefinition } from "../../../../../../src/workflows/skills/skill-schema.js";
 
 import { loadSkillDefinitions, ownedSkillStoreDirs } from "../../../../../../src/workflows/skills/skills.js";
-import { fileTemporaryDirectory } from "../../../../../helpers/directories.js";
+import { fileTemporaryDirectory, projectFolders } from "../../../../../helpers/directories.js";
 
 const TMP = fileTemporaryDirectory("flywheel-skill-store-test-");
 const CWD = join(TMP, "project");
 const HOME = join(TMP, "home");
 // The two directory authorities a skill store writes under (ARCH-DIRECTORIES-001): this
 // project's root, and the account data root inside the test's own home.
-const DIRS = { projectRoot: CWD, userDataRoot: join(HOME, ".flywheel") };
+const DIRS = { ...projectFolders(CWD), userDataRoot: join(HOME, ".flywheel") };
 
 // The store resolves live packages through their canonical directories.
 const underTmp = (path: string): string => path.replace(realpathSync(TMP), TMP);
@@ -168,7 +168,7 @@ describe("the owned stores a mutation reads or writes", () => {
 
     expect(result.kind).toBe("refused");
     if (result.kind !== "refused") throw new Error("expected refused");
-    expect(result.error).toContain("The project skill store .flywheel/skills is a symlink");
+    expect(result.error).toContain(`The project skill store ${join(CWD, ".flywheel", "skills")} is a symlink`);
     expect(readdirSync(outside)).toEqual(["marker"]);
   });
 

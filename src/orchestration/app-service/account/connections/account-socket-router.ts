@@ -8,7 +8,9 @@ import {
   createAccountAttachReader,
   encodeAccountAttachResponse,
   type AccountModuleRequest,
+  type ForgetProjectOutcome,
 } from "../../../../protocol/runtime/account-attach.js"
+import type { AccountProjectAnswer, AccountProjectRequest } from "../../../../protocol/runtime/project-acts.js"
 import { RUNTIME_LIVENESS_POLICY } from "../../../../protocol/runtime-liveness.js"
 import type { SettledControlUiAssetState } from "../web-serving/control-ui-assets.js"
 
@@ -25,13 +27,13 @@ export interface AccountSocketRouter<Connection extends object | string | number
 interface ConnectionAdmission {
   readonly reader: ReturnType<typeof createAccountAttachReader>
   closed: boolean
-  intent?: "runtime" | "browser"
+  intent?: "runtime" | "browser" | "look"
   later: Uint8Array[]
   laterBytes: number
   routing: boolean
   binding?: AccountProjectConnection
   opening?: Promise<AccountProjectConnection>
-  /** Aborts when a `module` attach's connection closes before its request ends. */
+  /** Aborts when the connection of an attach that opens no project closes before its request ends. */
   withdrawn?: AbortController
 }
 
@@ -39,6 +41,10 @@ interface ConnectionAdmission {
  * to the canonical project's shared handler. Project opening settles before
  * bytes after AccountAttach are delivered. Each socket owns an independent
  * project binding and releases its own client hold when it closes.
+ *
+ * A `look` attach carries the protocol like a `runtime` attach, to read a
+ * project that is open already. The owner of the projects refuses one that is
+ * not, and gives it no hold.
  *
  * A `client` attach only asks where this runtime's client bundle for one host
  * is and ends with the answer: that host's directory under the client root,
@@ -51,7 +57,12 @@ interface ConnectionAdmission {
  *
  * A `module` attach sends one request to a module's account-lifetime service
  * and opens no project. Its answers stream on the connection until the
- * service ends the request, and a close before then withdraws it. */
+ * service ends the request, and a close before then withdraws it.
+ *
+ * A `feed` attach streams the account feed until the connection closes, and a
+ * `projects` attach the rows of the Projects view. A `forget` attach removes
+ * one known project, and a `project` attach does one act on a project. Both
+ * end with the answer. None of them opens a project for its connection. */
 export function createAccountSocketRouter<Connection extends object | string | number>(options: {
   readonly credential: Redacted.Redacted<string>
   readonly canonicalizeProjectRoot: (projectRoot: string) => string
@@ -74,6 +85,16 @@ export function createAccountSocketRouter<Connection extends object | string | n
    *  settles when the request ends. `withdrawn` aborts when the client
    *  closes first. A rejection is the failure the client reads. */
   readonly moduleRequest: (module: string, request: AccountModuleRequest, answer: (payload: Schema.Json) => Promise<void>, withdrawn: AbortSignal) => Promise<void>
+  /** Serves the account feed on one connection: hands encoded lines to
+   *  `write`, whose promise settles once the socket took them, and settles
+   *  after `closed` aborts. */
+  readonly feed: (write: (lines: Uint8Array) => Promise<void>, closed: AbortSignal) => Promise<void>
+  /** Serves the rows of the Projects view on one connection, as `feed` serves its lines. */
+  readonly projectRows: (write: (lines: Uint8Array) => Promise<void>, closed: AbortSignal) => Promise<void>
+  /** Does one act on a project and answers what became of it. `closed` aborts when the client closes first. */
+  readonly projectAct: (request: AccountProjectRequest, closed: AbortSignal) => Promise<AccountProjectAnswer>
+  /** Removes the known project of id `project`. */
+  readonly forgetProject: (project: string) => ForgetProjectOutcome
   /** The client root and identity this runtime serves, or why it serves none. */
   readonly client: () => Promise<SettledControlUiAssetState>
   /** The link that answers a `browser` attach once its project serves its page. */
@@ -86,7 +107,9 @@ export function createAccountSocketRouter<Connection extends object | string | n
    *  open has reached. A step can run for minutes without another report, and
    *  a client takes a longer quiet for a dead service. */
   readonly heartbeatIntervalMs?: number
-  readonly openProject: (canonicalProjectRoot: string, intent: "runtime" | "browser", connection: Connection, onStartupStep?: (reached: StartupReached) => void) => Promise<AccountProjectConnection>
+  /** Opens the project of the folder, or for a `look` finds it open already.
+   *  `project` is the id of the project that the client expects there. */
+  readonly openProject: (folder: { readonly projectRoot: string; readonly project?: string }, intent: "runtime" | "browser" | "look", connection: Connection, onStartupStep?: (reached: StartupReached) => void) => Promise<AccountProjectConnection>
 }): AccountSocketRouter<Connection> {
   const connections = new Map<Connection, ConnectionAdmission>()
   const encoder = new TextEncoder()
@@ -102,11 +125,11 @@ export function createAccountSocketRouter<Connection extends object | string | n
       const current = connections.get(connection)
       if (current?.closed) return "rejected"
       if (current?.binding && current.routing) {
-        if (current.intent === "runtime") await current.binding.receive(bytes)
+        if (current.intent !== "browser") await current.binding.receive(bytes)
         return "accepted"
       }
       if (current?.intent !== undefined) {
-        if (current.intent === "runtime") {
+        if (current.intent !== "browser") {
           current.laterBytes += bytes.length
           if (current.laterBytes > ACCOUNT_ATTACH_LATER_MAX_BYTES) {
             current.closed = true
@@ -189,9 +212,31 @@ export function createAccountSocketRouter<Connection extends object | string | n
         connections.delete(connection)
         return "accepted"
       }
+      if (result.intent === "feed" || result.intent === "forget" || result.intent === "projects" || result.intent === "project") {
+        if (result.remainder.length > 0) {
+          connections.delete(connection)
+          return "rejected"
+        }
+        const withdrawn = new AbortController()
+        pending.withdrawn = withdrawn
+        try {
+          const write = (lines: Uint8Array): Promise<void> => Promise.resolve(options.send?.(connection, lines))
+          if (result.intent === "feed") await options.feed(write, withdrawn.signal)
+          else if (result.intent === "projects") await options.projectRows(write, withdrawn.signal)
+          else if (result.intent === "forget") await send(connection, { kind: "forgot", outcome: options.forgetProject(result.project) })
+          else {
+            const answer = await options.projectAct(result.request, withdrawn.signal)
+            if (!withdrawn.signal.aborted) await send(connection, { kind: "project", answer })
+          }
+        } catch (cause) {
+          if (!withdrawn.signal.aborted) await send(connection, { kind: "failed", error: errorMessage(cause) })
+        }
+        connections.delete(connection)
+        return "accepted"
+      }
       pending.intent = result.intent
       pending.laterBytes = result.remainder.length
-      if (result.intent === "runtime" && pending.laterBytes > ACCOUNT_ATTACH_LATER_MAX_BYTES) {
+      if (result.intent !== "browser" && pending.laterBytes > ACCOUNT_ATTACH_LATER_MAX_BYTES) {
         pending.closed = true
         connections.delete(connection)
         return "rejected"
@@ -215,7 +260,7 @@ export function createAccountSocketRouter<Connection extends object | string | n
         void phaseWrites.catch(() => {})
       }
       const heartbeat = setInterval(reportStep, options.heartbeatIntervalMs ?? RUNTIME_LIVENESS_POLICY.heartbeatIntervalMs)
-      const opening = options.openProject(result.projectRoot, result.intent, connection, (reached) => {
+      const opening = options.openProject(result, result.intent, connection, (reached) => {
         latest = reached
         reportStep()
       }).finally(() => { clearInterval(heartbeat) })
@@ -236,7 +281,7 @@ export function createAccountSocketRouter<Connection extends object | string | n
           return "rejected"
         }
         pending.routing = true
-        if (result.intent === "runtime") {
+        if (result.intent !== "browser") {
           if (result.remainder.length > 0) await binding.receive(result.remainder)
           for (const later of pending.later) await binding.receive(later)
           pending.later = []

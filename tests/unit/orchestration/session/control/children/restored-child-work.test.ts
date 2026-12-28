@@ -12,18 +12,19 @@ import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId, type TurnIn
 import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { createSessionManager } from "../../../../../../src/orchestration/session/manager.js"
 import { prepareSessionFactAppend } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
-import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js"
 import { publishTestSubagent, publishTestWorkflow } from "../../_session-manager-fixtures.js"
+import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporaryDirectory = temporaryDirectories()
 
 test("a restored parent waits on each child that a person interrupted until it runs again, and on no other interrupted child", async () => {
   const root = temporaryDirectory("restored-child-work-")
-  const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
   try {
     const reader = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
-    const manager = createSessionManager({ projectRoot: root, executionCwd: root, store, writer })
+    const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store, writer })
     await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent", initialState: "active" })
     const interrupt = async (id: string, by: "person" | "agent" | "runtime") => {
       const tree = await tryOpenConversationTree({ conversationId: `${id}-conversation`, sessionId: id, store: reader, writer })
@@ -84,11 +85,11 @@ test("a restored parent waits on each child that a person interrupted until it r
 
 test("an agent's Resume continues only the subagents that its interrupt paused, and says which one could not continue", async () => {
   const root = temporaryDirectory("continued-child-work-")
-  const store = createSqliteEventStore(resolveEventStoreDbFile(root))
+  const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(root)))
   try {
     const reader = asAsyncEventReadSurface(store)
     const writer = asAsyncEventWriter(store)
-    const manager = createSessionManager({ projectRoot: root, executionCwd: root, store, writer })
+    const manager = createSessionManager({ ...projectFolders(root), executionCwd: root, store, writer })
     await manager.createChat({ id: "chat", conversationId: "chat-conversation", name: "Chat" })
     await publishTestSubagent(manager, root, "parent", "chat")
     const child = async (id: string, by: TurnInterruption, conversationId = "parent-conversation") => {

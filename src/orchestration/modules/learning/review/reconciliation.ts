@@ -10,12 +10,14 @@
  *  never fires again, or a process that died before its next one, must not
  *  strand either. */
 
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js";
 import type { AsyncEventReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
 import { createEventProjection, parseProjectionFact } from "../../../../infra/substrate/projection/event-projection.js";
 import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js";
 import { requireContainedDirectory } from "../../../../infra/platform/files/write-file-under.js";
+import { PROJECT_SKILLS_DIR } from "../../../../infra/platform/files/paths.js";
+import { stateDirLocation } from "../../../../infra/platform/files/project-state-directory.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import type { SkillRecommendationRecordedFact } from "../../../../workflows/skills/skill-facts.js";
 import type { MemoryCurationHandling } from "../curation/memory-curation.js";
@@ -74,8 +76,9 @@ export interface LearningReconciliation {
 /** The learning stores one project writes, each with the trusted root used to
  *  admit its repository-controlled path before audit recovery reads it. */
 export function learningAuditStores(directories: ProjectDirectories): readonly LearningJournalStore[] {
-  const memory = createMemoryStoreConfig(directories.projectRoot, directories.accountHome);
+  const memory = createMemoryStoreConfig(directories.stateDir, directories.accountHome);
   const skills = ownedSkillStoreDirs(directories);
+  const projectSkills = stateDirLocation(directories.stateDir, PROJECT_SKILLS_DIR);
   const stores: readonly LearningJournalStore[] = [
     {
       kind: "memory",
@@ -89,8 +92,8 @@ export function learningAuditStores(directories: ProjectDirectories): readonly L
       baseDir: memory.locations.global.baseDir,
       relativeDir: dirname(memory.locations.global.relativePath),
     },
-    { kind: "skills", dir: skills.project, baseDir: directories.projectRoot, relativeDir: ".flywheel/skills" },
-    { kind: "skills", dir: skills.user, baseDir: memory.locations.global.baseDir, relativeDir: ".flywheel/skills" },
+    { kind: "skills", dir: skills.project, baseDir: projectSkills.baseDir, relativeDir: projectSkills.relativePath },
+    { kind: "skills", dir: skills.user, baseDir: dirname(directories.userDataRoot), relativeDir: `${basename(directories.userDataRoot)}/skills` },
   ];
   return [...new Map(stores.map((store) => [store.dir, store])).values()];
 }

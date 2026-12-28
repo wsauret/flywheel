@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from "bun:test"
 import { createRoot } from "solid-js"
-import { createModal, mockClipboardCopy, pressCtrl, rowLabels, session } from "../../../_session-modal-fixtures.js"
+import { chatRowId } from "../../../../../../../src/tui/modals/session-picker/picker-rows.js"
+import { createModal, LIST_PROJECT, mockClipboardCopy, pressCtrl, rowLabels, session } from "../../../_session-modal-fixtures.js"
 
 describe("useSessionModal search by what was said", () => {
   const sessions = [session({ id: "alpha", title: "Kafka pipeline" }), session({ id: "beta", title: "Other work" }), session({ id: "gamma", title: "Third" })]
@@ -15,7 +16,7 @@ describe("useSessionModal search by what was said", () => {
         const chatSearch = mock(async ({ request }: { request: { query: string } }) => ({
           chats: request.query === "kafka" ? [found("beta"), found("alpha"), found("gamma")] : [],
         }))
-        const { hook, modals, activateSession, landOnEntry } = createModal({ sessions, chatSearch })
+        const { hook, modals, openChat } = createModal({ sessions, chatSearch })
         hook.openSessionsModal()
         // Opening catches up the message index with a blank search, which finds nothing.
         expect(chatSearch).toHaveBeenCalledTimes(1)
@@ -33,7 +34,7 @@ describe("useSessionModal search by what was said", () => {
 
         modals.input({ name: "down" })
         expect(hook.sessionModalResult().rows[hook.modalCursor()]?.kind).toBe("found")
-        expect(hook.sessionModalActions().map((action) => action.label)).toEqual(["rename", "mark unread", "copy session ID", "delete"])
+        expect(hook.sessionModalActions().map((action) => action.label)).toEqual(["rename", "mark unread", "copy session ID", "pin", "delete"])
 
         pressCtrl(modals, "y")
         expect(mockClipboardCopy).toHaveBeenCalledWith("beta")
@@ -44,8 +45,7 @@ describe("useSessionModal search by what was said", () => {
         modals.input({ name: "return" })
         await pause()
 
-        expect(activateSession).toHaveBeenCalledWith(sessions[1])
-        expect(landOnEntry).toHaveBeenCalledWith("entry-beta")
+        expect(openChat).toHaveBeenCalledWith(LIST_PROJECT, "beta", "Other work", "entry-beta")
         expect(chatSearch).toHaveBeenCalledTimes(2)
       } finally {
         dispose()
@@ -103,12 +103,12 @@ describe("useSessionModal search by what was said", () => {
 
       modals.input({ name: "backspace" })
       expect(rowLabels(hook)).toEqual(["In messages", "found:beta"])
-      expect(hook.sessionModalResult().rows[hook.modalCursor()]?.id).toBe("found:beta")
+      expect(hook.sessionModalResult().rows[hook.modalCursor()]?.id).toBe(chatRowId(LIST_PROJECT, "beta"))
       await pause()
       answers.get("lag")?.resolve({ chats: [found("gamma"), found("beta")] })
       await pause()
       expect(rowLabels(hook)).toEqual(["In messages", "found:gamma", "found:beta"])
-      expect(hook.sessionModalResult().rows[hook.modalCursor()]?.id).toBe("found:beta")
+      expect(hook.sessionModalResult().rows[hook.modalCursor()]?.id).toBe(chatRowId(LIST_PROJECT, "beta"))
 
       type(modals, "x")
       expect(rowLabels(hook)).toEqual(["In messages", "found:gamma", "found:beta"])

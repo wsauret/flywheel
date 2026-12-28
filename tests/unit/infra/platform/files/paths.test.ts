@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { accountAuthDir, accountHubOrigin, accountHubPort, accountServeDir, authProfileDirectories, accountServeRecordPath, accountServeSocketPath, accountServeStartLockPath, accountServeTokenPath, authDir, availabilityAuthorityDbFile, configurationReferenceFile, globalConfigFile, projectWebPort, projectWebTokenPath, requireAuthProfileDisplayName, resolveOwnerPidPath, toFileUri } from "../../../../../src/infra/platform/files/paths";
+import { accountAuthDir, accountHubOrigin, accountHubPort, accountServeDir, authProfileDirectories, accountServeRecordPath, accountServeSocketPath, accountServeStartLockPath, accountServeTokenPath, authDir, availabilityAuthorityDbFile, claimProjectWebPort, configurationReferenceFile, globalConfigFile, projectWebTokenPath, requireAuthProfileDisplayName, resolveOwnerPidPath, toFileUri } from "../../../../../src/infra/platform/files/paths";
+import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
 
 describe("availabilityAuthorityDbFile", () => {
   // Every account-global path derives from the startup-selected data root, so
@@ -45,7 +46,7 @@ describe("resolveOwnerPidPath", () => {
   it("resolves the pid lock under .flywheel/sessions/<sessionId>/", () => {
     const baseDir = "/work";
     const sessionId = "abc123";
-    const resolved = resolveOwnerPidPath(sessionId, baseDir);
+    const resolved = resolveOwnerPidPath(sessionId, projectStateDir(baseDir));
     expect(resolved).toBe(path.resolve(baseDir, ".flywheel/sessions/abc123/owner.pid"));
   });
 
@@ -100,17 +101,15 @@ describe("account serving paths", () => {
     expect(accountHubPort("dev")).toBe(40_999);
     expect(accountHubOrigin("installed")).toBe("http://127.0.0.1:41000");
     expect(accountHubOrigin("dev")).toBe("http://127.0.0.1:40999");
-    expect(projectWebPort("/work/alpha")).toBeGreaterThan(accountHubPort("installed"));
+    expect(claimProjectWebPort("/work/alpha", new Set())).toBeGreaterThan(accountHubPort("installed"));
   });
 
-  it("gives two known projects that prefer one port two ports, in registration order", () => {
-    // These two roots prefer the same port.
+  it("gives two projects that prefer one port two ports, in the order in which they claim them", () => {
+    // These two names prefer the same port.
     const [alpha, beta] = ["/work/alpha", "/work/beta2336"];
-    const preferred = projectWebPort(alpha);
-    expect(projectWebPort(beta)).toBe(preferred);
-    expect(projectWebPort(alpha, [alpha, beta])).toBe(preferred);
-    expect(projectWebPort(beta, [alpha, beta])).toBe(preferred + 1);
-    expect(projectWebPort(beta, [alpha])).toBe(preferred + 1);
-    expect(projectWebPort(alpha, [beta, alpha])).toBe(preferred + 1);
+    const preferred = claimProjectWebPort(alpha, new Set());
+    expect(claimProjectWebPort(beta, new Set())).toBe(preferred);
+    expect(claimProjectWebPort(beta, new Set([preferred]))).toBe(preferred + 1);
+    expect(claimProjectWebPort(alpha, new Set([preferred, preferred + 1]))).toBe(preferred + 2);
   });
 });

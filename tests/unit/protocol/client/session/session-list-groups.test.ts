@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { selectNeedsYou } from "../../../../../src/protocol/client/session/needs-you.js"
-import { groupSessionList } from "../../../../../src/protocol/client/session/session-list-groups.js"
+import type { FeedProjectChats } from "../../../../../src/protocol/client/session/account-feed-reader.js"
+import { groupAccountSessions, groupSessionList } from "../../../../../src/protocol/client/session/session-list-groups.js"
+import { feedChat, feedProject } from "../../../../helpers/feed-projects.js"
+import type { AccountFeedChat } from "../../../../../src/protocol/rpc/account-feed.js"
 import type { StoppedChat, UnreadChatsView } from "../../../../../src/protocol/session/unread-protocol-types.js"
 
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 27, 12, minute)).toISOString()
@@ -60,5 +63,49 @@ describe("groupSessionList", () => {
     const resting = working.map((row) => ({ ...row, working: false }))
     expect(grouped(resting, { stopped: [stop("chat", 20)], unread: [], turns: { chat: 20, other: 5 } })).toEqual([["chat", "Needs you", 20], ["other", "Recent", 5]])
     expect(grouped(resting, { stopped: [], unread: [], turns: { chat: 20, other: 5 } })).toEqual([["chat", "Recent", 20], ["other", "Recent", 5]])
+  })
+})
+
+describe("groupAccountSessions", () => {
+  const chat = (id: string, lastActiveAt: number, fields: Partial<AccountFeedChat> = {}): AccountFeedChat => feedChat(id, { lastActiveAt, ...fields })
+  const stopped = (stoppedAt: number) => ({ stopped: { ending: { kind: "completed" }, stoppedAt, stopKey: `answer-${stoppedAt}` } }) as const
+  const project = (id: string, lastUsedAt: number, listed: readonly AccountFeedChat[], root = `/work/${id}`): FeedProjectChats =>
+    feedProject(id, listed, { root, lastUsedAt })
+  const keysOf = (list: ReturnType<typeof groupAccountSessions>) => ({
+    needsYou: list.needsYou.map((entry) => [entry.key, entry.lastActiveAt]),
+    projects: list.projects.map((group) => [group.project.id, group.working.map((entry) => entry.row.id), group.recent.map((entry) => entry.row.id)]),
+  })
+  // Both projects hold a chat "same", as a copied project folder does.
+  const alpha = project("alpha", 1, [chat("same", 10, { question: { openedAt: 50 }, ...stopped(9) }), chat("old", 20), chat("busy", 30, { working: true, unread: true }), chat("done", 5, stopped(70))])
+  const beta = project("beta", 2, [chat("same", 60, { question: { openedAt: 40 } }), chat("new", 15), chat("fresh", 25), chat("ended", 6, stopped(80))])
+
+  test("puts Needs you over all projects first, questions before stops, then the groups of each project by latest turn", () => {
+    expect(keysOf(groupAccountSessions({ projects: [alpha, beta] }))).toEqual({
+      needsYou: [["alpha/same", 10], ["beta/same", 60], ["beta/ended", 80], ["alpha/done", 70]],
+      projects: [["beta", [], ["fresh", "new"]], ["alpha", ["busy"], ["old"]]],
+    })
+  })
+
+  test("orders the front project first, then by latest turn, then the projects with no chat by last use", () => {
+    const projects = [project("unused", 3, []), alpha, project("used", 9, []), beta]
+    expect(groupAccountSessions({ projects }).projects.map((group) => group.project.id)).toEqual(["beta", "alpha", "used", "unused"])
+    expect(groupAccountSessions({ projects, frontProjectId: "unused" }).projects.map((group) => group.project.id)).toEqual(["unused", "beta", "alpha", "used"])
+  })
+
+  test("files the chats of one project as the list of that project does", () => {
+    const list = groupAccountSessions({ projects: [alpha] })
+    const alone = groupSessionList({
+      rows: alpha.listed.map(({ id, working }) => ({ id, working, lastUpdated: at(0) })),
+      needsYou: selectNeedsYou({ listed: alpha.listed, waiting: { sessions: [{ sessionId: "same", openedAt: 50 }] }, unread: { stopped: [stop("done", 70), stop("same", 9)], unread: ["busy"], turns: {} } }),
+      working: (row) => row.working,
+      turns: Object.fromEntries(alpha.listed.map((row) => [row.id, row.lastActiveAt])),
+    })
+    const flat = [...list.needsYou, ...(list.projects[0]?.working ?? []), ...(list.projects[0]?.recent ?? [])]
+    expect(flat.map((entry) => [entry.row.id, entry.group, entry.lastActiveAt])).toEqual(alone.map((entry) => [entry.row.id, entry.group, entry.lastActiveAt]))
+  })
+
+  test("tells two projects of one name apart by the end of their paths", () => {
+    const projects = [project("p1", 1, [], "/work/client/app"), project("p2", 1, [], "/work/server/app"), project("p3", 1, [], "/work/tool")]
+    expect(groupAccountSessions({ projects }).projects.map((group) => group.path)).toEqual(["\u2026/client/app", "\u2026/server/app", undefined])
   })
 })

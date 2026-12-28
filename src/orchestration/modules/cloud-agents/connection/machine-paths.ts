@@ -8,6 +8,7 @@ import { physicalPathWithMissingTail } from "../../../../infra/platform/files/ca
 import { openExistingContainedDirectory } from "../../../../infra/platform/files/descriptor-directory.js"
 import { ContainedPathError } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import { isRuntimeScratchEntry, SESSIONS_DIR } from "../../../../infra/platform/files/paths.js"
+import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import { unescapeShellPath } from "../../../agent-runtime/tools/files/tool-paths.js"
 import type { RuntimePlatform } from "../../../agent-runtime/tools/bash/bash-script.js"
 
@@ -128,11 +129,12 @@ export function below(folder: string, path: string, platform: RuntimePlatform = 
   return !isAbsolute(between) && between !== ".." && !between.startsWith(`..${sep}`)
 }
 
-/** The project-relative target of a scratch file. Unlike a change record, this permits a write without a landing.
- *  Check the existing part from the project root without following even a link to another scratch folder.
+/** The target of a scratch file below the folder that holds the project's data folder. Unlike a change record, this
+ *  permits a write without a landing. Check the existing part from there without following even a link to another scratch
+ *  folder.
  *  @throws {Error} For a foreign path, a runtime entry, or a path that cannot be checked. Creates nothing. */
-export function scratchTarget(projectRoot: string, path: string) {
-  const sessions = homePath.join(projectRoot, SESSIONS_DIR)
+export function scratchTarget(stateDir: ProjectStateDir, path: string) {
+  const sessions = homePath.join(stateDir, SESSIONS_DIR)
   const foreign = () => new Error(`The cloud machine sent a file as scratch that is in no scratch folder: ${path}`)
   if (!homePath.isAbsolute(path) || homePath.resolve(path) !== path || !below(sessions, path) || path.includes("\0")) throw foreign()
 
@@ -142,10 +144,11 @@ export function scratchTarget(projectRoot: string, path: string) {
   if (folder !== "scratch" || !entry || !name || isRuntimeScratchEntry(entry.toLowerCase())) throw foreign()
   if (path.split(/[\\/]/).some((part) => part.toLowerCase() === ".git")) throw foreign()
 
-  const dirs = [...SESSIONS_DIR.split("/"), ...parts]
+  const base = homePath.dirname(stateDir)
+  const dirs = [homePath.basename(stateDir), SESSIONS_DIR, ...parts]
   let parent
   try {
-    parent = openExistingContainedDirectory(projectRoot, dirs, { noFollowBase: true })
+    parent = openExistingContainedDirectory(base, dirs, { noFollowBase: true })
     parent?.hasRegularFile(name)
   } catch (error) {
     if (error instanceof ContainedPathError) throw foreign()
@@ -153,7 +156,7 @@ export function scratchTarget(projectRoot: string, path: string) {
   } finally {
     parent?.close()
   }
-  return { dirs, name }
+  return { base, dirs, name }
 }
 
 /** Whether this computer takes a change of the file at `path` from a cloud machine (ARCH-BOUNDARIES-018): an absolute path

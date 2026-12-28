@@ -2,12 +2,13 @@
 
 import { testRender } from "../../../../helpers/tui-render.js"
 import { describe, expect, it } from "bun:test"
-import { createRoot, createSignal } from "solid-js"
+import { createRoot } from "solid-js"
 import type { TextEditorPresentation } from "../../../../../src/tui/terminal/keymap/text-entry.js"
 import type { SessionModalAction } from "../../../../../src/tui/hooks/overlays/modals/session/use-session-modal-types.js"
-import type { SessionPickerResult } from "../../../../../src/tui/modals/session-picker/picker-types.js"
+import { SESSION_ROW_KEYS } from "../../../../../src/tui/terminal/keymap/session-list-keys.js"
+import { feedChat, feedProject } from "../../../../helpers/feed-projects.js"
+import type { DrawnSessionList, PickerRow, SessionPickerResult } from "../../../../../src/tui/modals/session-picker/picker-types.js"
 import { createModal, pressCtrl, session } from "../../hooks/_session-modal-fixtures.js"
-import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 
 const presentation: TextEditorPresentation = {
   value: "alpha",
@@ -38,13 +39,13 @@ async function renderPickerFrame(field: { result: SessionPickerResult; filterQue
       theme={theme}
       height={height}
       rowWidth={rowWidth}
-      statusView={() => undefined}
-      chatMark={() => undefined}
       now={0}
       inputPlaceholder="Search"
       renaming={field.renaming ?? false}
       renamePresentation={() => presentation}
       onRowClick={() => {}}
+      onClose={() => {}}
+      factsBeside
     />
   }
 
@@ -61,12 +62,39 @@ async function renderPickerFrame(field: { result: SessionPickerResult; filterQue
   }
 }
 
+/** The list in its column, and the lines that it takes. */
+async function columnFrame(field: { result: SessionPickerResult; filterQuery: string; inputPresentation: TextEditorPresentation; actions: readonly SessionModalAction[]; cursor?: number }, place: { readonly width: number; readonly height: number; readonly above: boolean }): Promise<{ readonly frame: string; readonly rows: number }> {
+  const { width, height, above } = place
+  const [{ SessionListColumn, rowsAboveChat }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
+    import("../../../../../src/tui/modals/session-picker/session-list-column.js"),
+    import("../../../../../src/tui/context/theme.js"),
+    import("../../../../../src/tui/context/tick-pool-context.js"),
+  ])
+  const list: DrawnSessionList = {
+    newSession: () => undefined, sessionModalResult: () => field.result, modalCursor: () => field.cursor ?? 0, modalNavigationRevision: () => 0, sessionModalActions: () => field.actions,
+    frontRow: () => undefined, pickerNow: () => 0, modalConfirmDelete: () => undefined, deletingRows: () => new Set(), filterQuery: () => field.filterQuery,
+    inputPresentation: () => field.inputPresentation, renameState: () => undefined, renamePresentation: () => presentation, selectModalItem: () => {}, activateRow: () => {}, closeSessionsModal: () => {},
+  }
+  const rows = above ? rowsAboveChat(list, width, height) : height
+  const rendered = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
+    <SessionListColumn list={list} width={width} height={rows} factsBeside={above} />
+  </TickPoolProvider></ThemeProvider>, { width, height: rows })
+  try {
+    await rendered.flush()
+    return { frame: rendered.captureCharFrame(), rows }
+  } finally {
+    rendered.renderer.destroy()
+  }
+}
+
 describe("session picker text entry", () => {
   it("shows both rename fields and wraps whole hints in a narrow list", async () => {
     // A narrow list wraps the rename keys whole (PI-INTERACTION-190).
-    const narrowRename = (await renderPickerFrame({ result: EMPTY_RESULT, filterQuery: "", inputPresentation: presentation, renaming: true, rowWidth: 38, height: 16 })).split("\n").map((line) => line.trim())
-    expect(narrowRename.slice(0, 5)).toEqual(["Title", "alpha", "Terminal tab title (up to 14", "characters)", "alpha"])
-    expect(narrowRename.filter(Boolean).slice(-2)).toEqual(["tab switch field · enter rename", "esc cancel"])
+    const narrowRename = (await renderPickerFrame({ result: EMPTY_RESULT, filterQuery: "", inputPresentation: presentation, renaming: true, rowWidth: 40, height: 16 })).split("\n").map((line) => line.trim())
+    expect(narrowRename[0]).toStartWith("Title")
+    expect(narrowRename.slice(1, 5)).toEqual(["alpha", "Terminal tab title (up to 14", "characters)", "alpha"])
+    expect(narrowRename).toContain("tab switch field · enter rename")
+    expect(narrowRename).toContain("esc cancel")
   })
 
   it("types navigation keys into search and clears the query with ctrl+u without marking the matching chat", async () => {
@@ -101,22 +129,22 @@ describe("session picker text entry", () => {
     })
   }
 
-  const SHORT_HINTS = ["enter open", "ctrl+e rename", "ctrl+t unread", "ctrl+y copy id", "ctrl+r resume", "ctrl+x close session", "ctrl+d delete", "esc close"]
+  const SHORT_HINTS = ["enter open", "ctrl+e rename", "ctrl+t unread", "ctrl+y copy id", "ctrl+r resume", "ctrl+x close session", "ctrl+p pin", "ctrl+d delete", "esc close"]
 
   it("shows the query and only the close key when nothing matches", async () => {
     const frame = await renderPickerFrame({ result: EMPTY_RESULT, filterQuery: "zebra", inputPresentation: { ...presentation, value: "zebra" } })
     expect(frame).toContain('No sessions match "zebra"')
-    expect(frame.trimEnd().split("\n").at(-1)).toBe("esc close")
+    expect(frame.trimEnd().split("\n").at(-1)).toBe("  esc close")
     const query = "界".repeat(20)
     const narrow = await renderPickerFrame({ result: EMPTY_RESULT, filterQuery: query, inputPresentation: { ...presentation, value: query }, rowWidth: 38, height: 16 })
     expect(narrow.split("\n")[2]?.trim()).toBe('No sessions match "界界界界界界界…"')
-    expect(narrow.trimEnd().split("\n").at(-1)).toBe("esc close")
+    expect(narrow.trimEnd().split("\n").at(-1)).toBe("  esc close")
   })
 
   it.each([
-    { width: 142, visible: 10, footer: [SHORT_HINTS.join(" · ")] },
-    { width: 67, visible: 9, footer: ["enter open · ctrl+e rename · ctrl+t unread · ctrl+y copy id", "ctrl+r resume · ctrl+x close session · ctrl+d delete · esc close"] },
-    { width: 40, visible: 7, footer: ["enter open · ctrl+e rename", "ctrl+t unread · ctrl+y copy id", "ctrl+r resume · ctrl+x close session", "ctrl+d delete · esc close"] },
+    { width: 149, visible: 10, footer: [SHORT_HINTS.join(" · ")] },
+    { width: 71, visible: 8, footer: ["enter open · ctrl+e rename · ctrl+t unread · ctrl+y copy id", "ctrl+r resume · ctrl+x close session · ctrl+p pin · ctrl+d delete", "esc close"] },
+    { width: 44, visible: 7, footer: ["enter open · ctrl+e rename", "ctrl+t unread · ctrl+y copy id", "ctrl+r resume · ctrl+x close session", "ctrl+p pin · ctrl+d delete · esc close"] },
   ])("reserves room for all footer actions at $width columns", async ({ width, footer, visible }) => {
     const lines = (await renderPickerFrame({ ...activeChatField(20), rowWidth: width, height: 14 })).trimEnd().split("\n").map((line) => line.trim())
     expect(lines.filter((line) => /Chat \d+/.test(line))).toHaveLength(visible)
@@ -129,92 +157,52 @@ describe("session picker text entry", () => {
     const fewer = activeChatField(20, false)
     expect(fewer.actions.map((action) => action.label)).not.toContain("resume")
     const lines = (await renderPickerFrame({ ...fewer, rowWidth: 40, height: 14 })).split("\n")
-    expect(lines.filter((line) => /Chat \d+/.test(line))).toHaveLength(7)
+    expect(lines.filter((line) => /Chat \d+/.test(line))).toHaveLength(6)
   })
 
-  // Stacked below 120 columns, the list pane takes the lines its footer
-  // needs before the preview takes the rest, so the modal stays inside the
-  // terminal.
-  it.each([[44, 20], [44, 24], [44, 30], [60, 30], [110, 40], [160, 40]])("keeps the whole Sessions modal, its panes, and every footer hint inside a %ix%i terminal", async (width, height) => {
-    const [{ SessionModal }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
-      import("../../../../../src/tui/modals/session-picker/session-modal.js"),
-      import("../../../../../src/tui/context/theme.js"),
-      import("../../../../../src/tui/context/tick-pool-context.js"),
-    ])
-    const field = { ...activeChatField(20), filterQuery: "" }
-    const lanes = fakeLanes()
-    const rendered = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
-      <SessionModal
-        {...field}
-        cursor={0}
-        navigationRevision={0}
-        appService={{ query: () => new Promise<never>(() => {}), onLane: lanes.onLane }}
-        onClose={() => {}}
-        onRowClick={() => {}}
-        onOpenFromPreview={() => {}}
-        inputPlaceholder="Search"
-        renaming={false}
-        renamePresentation={() => presentation}
-        statusView={() => undefined}
-        chatMark={() => undefined}
-        now={0}
-      />
-    </TickPoolProvider></ThemeProvider>, { width, height })
-    try {
-      await rendered.flush()
-      const frame = rendered.captureCharFrame()
-      const lines = frame.trimEnd().split("\n").map((line) => line.trim())
-      for (const hint of SHORT_HINTS) expect(frame).toContain(width === 44 ? hint.replace("close session", "close") : hint)
-      expect(lines.at(-1)).toMatch(/^╰─+╯$/)
-      // The panes stay inside the frame's side padding, and the frame keeps
-      // one blank line above its bottom border, never two.
-      expect(frame).not.toContain("││")
-      if (height === 30 && width === 44) {
-        expect(frame).toContain("Chat 10")
-        expect(frame).not.toContain("Loading Preview")
-      }
-    } finally {
-      rendered.renderer.destroy()
+  // A project's own rows name what Enter does there, each hint whole.
+  it.each([165, 80, 40])("names the keys of a project's rows at %i columns, in the height of any other footer", async (rowWidth) => {
+    const project = feedProject("data", [])
+    const chats = Array.from({ length: 20 }, (_, index): PickerRow => ({ kind: "session", id: `c${index}`, chat: feedChat(`Chat ${index}`), project, group: "Recent", lastActiveAt: 0 }))
+    const footer = async (row: PickerRow, actions: readonly SessionModalAction[] = []) => {
+      const lines = (await renderPickerFrame({ result: { ...EMPTY_RESULT, rows: [row, ...chats] }, filterQuery: "", inputPresentation: presentation, actions, rowWidth, height: 14 })).trimEnd().split("\n")
+      const last = lines.findLastIndex((line) => line.includes("Chat"))
+      return { rows: lines.filter((line) => line.includes("Chat ")).length, hints: lines.slice(last + 1).map((line) => line.trim()).filter(Boolean).join(" · ") }
     }
+    const remove = { ...SESSION_ROW_KEYS.removeProject, onTrigger: () => {} }
+    const [chat, fresh, more, search] = await Promise.all([footer(chats[0]!), footer({ kind: "new", id: "new", project }, [remove]), footer({ kind: "more", id: "more", project, count: 3 }), footer({ kind: "search", id: "search", projects: [project] })])
+    expect(fresh.hints).toBe("enter start a session · ctrl+d remove project · esc close")
+    expect(more.hints).toBe("enter view all · esc close")
+    expect(search.hints).toBe("enter search more projects · esc close")
+    // The row above the chats takes one of the lines.
+    expect([fresh.rows, more.rows, search.rows]).toEqual([chat.rows, chat.rows, chat.rows].map((rows) => rows - 1))
   })
 
-  it.each([[110, 30], [44, 30], [44, 24]])("gives a preview the lines that a short list leaves free in a %ix%i terminal, and a search moves nothing", async (width, height) => {
-    const [{ SessionModal }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
-      import("../../../../../src/tui/modals/session-picker/session-modal.js"),
-      import("../../../../../src/tui/context/theme.js"),
-      import("../../../../../src/tui/context/tick-pool-context.js"),
-    ])
-    const listed = { ...activeChatField(3), filterQuery: "" }
-    const [field, setField] = createSignal(listed)
-    const lanes = fakeLanes()
-    const rendered = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
-      <SessionModal
-        {...field()}
-        cursor={0}
-        navigationRevision={0}
-        appService={{ query: () => new Promise<never>(() => {}), onLane: lanes.onLane }}
-        onClose={() => {}}
-        onRowClick={() => {}}
-        onOpenFromPreview={() => {}}
-        inputPlaceholder="Search"
-        renaming={false}
-        renamePresentation={() => presentation}
-        statusView={() => undefined}
-        chatMark={() => undefined}
-        now={0}
-      />
-    </TickPoolProvider></ThemeProvider>, { width, height })
-    try {
-      const previewLine = async () => {
-        await rendered.flush()
-        return rendered.captureCharFrame().split("\n").findIndex((line) => line.includes("Loading Preview"))
-      }
-      const before = await previewLine()
-      expect(before).toBeGreaterThan(0)
-      setField({ ...listed, filterQuery: "1", result: { ...listed.result, rows: listed.result.rows.slice(0, 1) } })
-      expect(await previewLine()).toBe(before)
-    } finally {
-      rendered.renderer.destroy()
+  // Beside a chat the list takes the whole height. Above one it takes the
+  // lines that its footer needs before the chat takes the rest.
+  it.each([
+    { where: "above a chat at 44x20", width: 44, height: 20, above: true },
+    { where: "above a chat at 80x24", width: 80, height: 24, above: true },
+    { where: "beside a chat at 120x40", width: 50, height: 40, above: false },
+  ])("keeps the whole list and every footer hint inside its column $where", async ({ width, height, above }) => {
+    const { frame, rows } = await columnFrame(activeChatField(20), { width, height, above })
+    for (const hint of SHORT_HINTS) expect(frame).toContain(hint)
+    expect(frame).toMatch(/> . Chat \d/)
+    expect(rows).toBeLessThanOrEqual(above ? height - 6 : height)
+  })
+
+  it.each([[80, 24, true], [50, 32, false]] as const)("keeps the list inside its column at %ix%i when only the row that searches more projects is left, or a search runs", async (width, height, above) => {
+    const project = feedProject("data", [])
+    const note = (text: string): PickerRow => ({ kind: "note", id: text, text, failed: false })
+    const states: readonly { readonly rows: readonly PickerRow[]; readonly shows: readonly string[] }[] = [
+      { rows: [{ kind: "search", id: "search", projects: [project] }], shows: ['No sessions match "kafka"', "> Search messages in data too", "enter search more projects · esc close"] },
+      { rows: [note("Searching messages…")], shows: ["Searching messages…", "esc close"] },
+    ]
+    for (const { rows, shows } of states) {
+      const field = { result: { ...EMPTY_RESULT, rows, searchingMessages: rows[0]?.kind === "note" }, filterQuery: "kafka", inputPresentation: presentation, actions: [], cursor: rows.length - 1 }
+      const { frame } = await columnFrame(field, { width, height, above })
+      const lines = frame.split("\n").map((line) => line.trim())
+      for (const text of shows) expect(lines.filter((line) => line === text)).toEqual([text])
     }
   })
 })

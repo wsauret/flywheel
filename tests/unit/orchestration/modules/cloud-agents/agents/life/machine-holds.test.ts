@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createMachineHolds, type HoldOwner } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/machine-holds.js"
+import { LONGEST_LIFE_MS } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/machine-limits.js"
 import { createAwsClient } from "../../../../../../../src/orchestration/modules/cloud-agents/aws/aws-client.js"
 import { runMachine, sweepMachines, terminateMachine } from "../../../../../../../src/orchestration/modules/cloud-agents/aws/machines.js"
 import { temporaryDirectories } from "../../../../../../helpers/directories.js"
@@ -23,7 +24,7 @@ function account() {
   const image = { imageArn: cloud.arnOf("flywheel-project"), imageVersion: "1.0" }
   return {
     store, cloud, aws, image,
-    holds: (owner = OWNER) => createMachineHolds({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), owner, now: () => 1_000 }),
+    holds: (owner = OWNER, at = 1_000) => createMachineHolds({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), owner, now: () => at }),
     request: (clientToken: string, of = image) => runMachine(aws, { ...of, clientToken, maximumSeconds: 28_800, idle: { suspendAfterSeconds: 300, endAfterSeconds: 3_600 } }),
     live: () => cloud.machines.filter(({ state }) => state !== "TERMINATED").map(({ microvmId }) => microvmId),
   }
@@ -118,4 +119,15 @@ test.each([
   await first.name(await first.write({ sessionId: "agent", ...image }), "microvm-7")
   expect(await holds(owner).all()).toEqual([])
   expect(await holds(owner).claims()).toEqual([])
+})
+
+test("a machine that another Flywheel holds for the project stays known without being held, until no machine can be that old", async () => {
+  const { holds, image } = account()
+  const there: HoldOwner = { ...OWNER, installation: "container", lane: "dev" }
+  const { clientToken } = await holds(there).name(await holds(there).write({ sessionId: "agent", ...image }), "microvm-7")
+  const known = { sessionId: "agent", clientToken, imageArn: image.imageArn, machineId: "microvm-7", requestedAtMs: 1_000, installation: "container", lane: "dev" }
+  expect([await holds().all(), await holds().claims(), await holds().foreign(), await holds().foreign()]).toEqual([[], [], [known], [known]])
+  expect(await holds(there).all()).toMatchObject([{ machineId: "microvm-7" }])
+  expect(await holds(OWNER, 1_000 + LONGEST_LIFE_MS).foreign()).toEqual([])
+  expect(await holds(there).all()).toEqual([])
 })

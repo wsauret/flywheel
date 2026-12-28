@@ -31,7 +31,7 @@ export interface SkillCorpusCleanupProjectHostInput {
 /** Runs the bounded project cleanup in its maintenance process realm without claiming workspace-state generation ownership. */
 export async function runSkillCorpusCleanupForProject(input: SkillCorpusCleanupProjectHostInput): Promise<SkillCorpusCleanupResult | { readonly kind: "refused"; readonly reason: string }> {
   const { directories, launcher, reader } = input
-  const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, watch: false })
+  const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, project: directories, watch: false })
   const modules = await startModulePolicy({ userDataRoot: directories.userDataRoot }, runtimeConfig)
   try {
     const moduleAdmission = await modules.policy.admit({ operation: "skill corpus cleanup", required: moduleRequirementsForContribution("tools", "skill_manage") })
@@ -42,14 +42,14 @@ export async function runSkillCorpusCleanupForProject(input: SkillCorpusCleanupP
     const state = createSkillCorpusCleanupState({ reader, writer: input.writer, ownerId: crypto.randomUUID() })
     try {
       return await runSkillCorpusCleanup({
-        config: { projectRoot: directories.projectRoot, userDataRoot: directories.userDataRoot, registry: definitions.skills },
+        config: { projectRoot: directories.projectRoot, stateDir: directories.stateDir, userDataRoot: directories.userDataRoot, registry: definitions.skills },
         state,
         record: (fact) => writer.record(fact),
         ...(input.force === true ? { force: true } : {}),
         ...(input.signal ? { signal: input.signal } : {}),
         classify: async (revision, corePackageIds, candidates, signal) => {
           const config = runtimeConfig.snapshot().config
-          const authProfile = await resolveHeadlessAuthProfile(new AuthProfileManager({ userDataRoot: directories.userDataRoot, projectRoot: directories.projectRoot, config: () => config }))
+          const authProfile = await resolveHeadlessAuthProfile(new AuthProfileManager({ ...directories, config: () => config }))
           const requestConfig = captureRuntimeConfigRequest(runtimeConfig.snapshot(), authProfile.id)
           const resolveKey = createKeyResolver(createOwnedCredentialCommandRunner(launcher))
           acquireSharedProviderAvailability(directories.userDataRoot, installedAccessProviderIds)
