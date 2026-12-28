@@ -1,0 +1,268 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 289,433,551
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 35
+relay/app/local.html
+  h_4b47e9e4a8b456 22
+scripts/website/live-scene.ts
+  h_4b47e9e4a8b456 67,162,165
+scripts/website/still-scenes.ts
+  h_4b47e9e4a8b456 75,84
+src/orchestration/agent-runtime/llm/errors.ts
+  h_4b47e9e4a8b456 2,149
+src/orchestration/agent-runtime/runner/failure-message.ts
+  h_4b47e9e4a8b456 28,138
+src/orchestration/agent-runtime/session-title-generation.ts
+  h_4b47e9e4a8b456 14,374
+src/orchestration/app-service/account/web-serving/hub.ts
+  h_4b47e9e4a8b456 111-121,151,154,156-157,162-163
+src/orchestration/app-service/auth/auth-runtime.ts
+  h_4b47e9e4a8b456 219,295-298
+src/orchestration/app-service/auth/auth-status-projection.ts
+  h_4b47e9e4a8b456 3,44,97-100,187
+src/orchestration/app-service/auth/models/model-role-projection.ts
+  h_4b47e9e4a8b456 1,55-56
+src/orchestration/config/models/model-assignments.ts
+  h_4b47e9e4a8b456 218,317
+src/orchestration/config/roles.ts
+  h_4b47e9e4a8b456 69-73,78-85,92
+src/orchestration/session/metadata/session-label.ts
+  h_4b47e9e4a8b456 1,6
+src/orchestration/session/metadata/session-title.ts
+  h_4b47e9e4a8b456 1,3,16,34,39
+src/protocol/auth/auth-status-protocol-schemas.ts
+  h_4b47e9e4a8b456 116
+src/protocol/auth/auth-status-protocol-types.ts
+  h_4b47e9e4a8b456 173-174
+src/protocol/auth/model-role-protocol-schemas.ts
+  h_4b47e9e4a8b456 15
+src/protocol/auth/model-role-protocol-types.ts
+  h_4b47e9e4a8b456 18-19
+src/protocol/client/auth/auth-status-state.ts
+  h_4b47e9e4a8b456 2,44-53
+src/protocol/client/host/host-action-names.ts
+  h_4b47e9e4a8b456 10
+src/protocol/client/host/host-contract.ts
+  h_4b47e9e4a8b456 135-136,149,151,153
+src/protocol/client/work/workflow/workflow-progress.ts
+  h_4b47e9e4a8b456 1,10
+src/protocol/modules/project-notifications.ts
+  h_4b47e9e4a8b456 119-120
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 405-410,416-428,430
+src/protocol/transcript/failure-text.ts
+  h_4b47e9e4a8b456 1-11
+src/protocol/transcript/search-snippet.ts
+  h_4b47e9e4a8b456 25-42
+src/tui/components/chrome/tabs-bar.tsx
+  h_4b47e9e4a8b456 6,72-75
+src/tui/components/modal/modal-copy.ts
+  h_4b47e9e4a8b456 42-50,52
+src/tui/components/modal/modal-layout.ts
+  h_4b47e9e4a8b456 28,31
+src/tui/components/modal/scroll/modal-scroll-controller.ts
+  h_4b47e9e4a8b456 152
+src/tui/hooks/overlays/create-modals.tsx
+  h_4b47e9e4a8b456 337
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 5,43,265,268,284,302-304,315,346
+src/tui/hooks/overlays/modals/settings/settings-capability-rows.ts
+  h_4b47e9e4a8b456 7,101,106-107
+src/tui/hooks/overlays/modals/use-background-modal.ts
+  h_4b47e9e4a8b456 55,256-259
+src/tui/modals/background-modal.tsx
+  h_4b47e9e4a8b456 14,27,78-82,195
+src/tui/modals/model/model-modal-helpers.ts
+  h_4b47e9e4a8b456 17
+src/tui/modals/session-picker/picker-helpers.ts
+  h_4b47e9e4a8b456 2-3,64,66-80,82-86,92-93
+src/tui/modals/session-picker/session-modal.tsx
+  h_4b47e9e4a8b456 55-59,69-73,76-77,85-131
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 5-6,8,21,48,51,54,56,62-69,71,73,75-76,85,95,108,110,122,128,133-145,148-149,155,170,186,201,230,256-257,260-261,265-268
+src/tui/modals/session-picker/session-picker-row.tsx
+  h_4b47e9e4a8b456 8,25,75,90,92-93,106-107,109-111,113-115,118,122-132,141-142
+src/tui/modals/session-picker/session-preview-pane.tsx
+  h_4b47e9e4a8b456 6,33,36,38-47,114,117,151-152,156
+src/tui/modals/settings/settings-modal-types.ts
+  h_4b47e9e4a8b456 1,70
+src/tui/modules/project-notifications/modal.tsx
+  h_4b47e9e4a8b456 7,9,18,20-28,42-44,67,76-78,83
+src/tui/modules/project-notifications/presence.ts
+  h_4b47e9e4a8b456 2,42,52
+src/tui/modules/subscription-usage/footer.ts
+  h_4b47e9e4a8b456 3-6,9,11-21
+src/tui/modules/subscription-usage/modal.tsx
+  h_4b47e9e4a8b456 8,17,414-415,419,421-436,438-439,441-443,445,458
+src/tui/shell/question-dock-editor-layout.ts
+  h_4b47e9e4a8b456 51-52,61-68,116,172-173,188-189,195
+src/tui/shell/question-dock.tsx
+  h_4b47e9e4a8b456 25,152-156,162,222-223,230-235,237,243,248,251-252,263,265,330,333,338,340,343-345,347-350,352,404,413,415-419,422,428-429,446-447
+src/tui/transcript/output-blocks/system-block.tsx
+  h_4b47e9e4a8b456 4,57-63,79-80
+src/tui/transcript/output-window/create-find-bar.ts
+  h_4b47e9e4a8b456 114-116
+src/tui/transcript/output-window/find-bar.tsx
+  h_4b47e9e4a8b456 6,16,31,37,41,48-54
+tests/release/scenarios/scroll.ts
+  h_4b47e9e4a8b456 47
+tests/unit/orchestration/agent-runtime/core/chat-session-naming.test.ts
+  h_4b47e9e4a8b456 34-42
+tests/unit/orchestration/agent-runtime/core/session-title-resilience.test.ts
+  h_4b47e9e4a8b456 63
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-failover.test.ts
+  h_4b47e9e4a8b456 486
+tests/unit/orchestration/agent-runtime/subagent/execute-role-resolution.test.ts
+  h_4b47e9e4a8b456 10,96
+tests/unit/orchestration/app-service/account/projects/project-control-client.test.ts
+  h_4b47e9e4a8b456 187
+tests/unit/orchestration/app-service/auth/models/model-role-projection.test.ts
+  h_4b47e9e4a8b456 18-22
+tests/unit/orchestration/app-service/auth/publication/auth-publication.test.ts
+  h_4b47e9e4a8b456 3-8,86-137
+tests/unit/orchestration/app-service/web-hub.test.ts
+  h_4b47e9e4a8b456 159-161,165-167,171
+tests/unit/orchestration/config/config-models-roles.test.ts
+  h_4b47e9e4a8b456 235,244
+tests/unit/orchestration/config/default-pin-normalization.test.ts
+  h_4b47e9e4a8b456 64
+tests/unit/orchestration/session/session-persistence-crud.test.ts
+  h_4b47e9e4a8b456 70
+tests/unit/tui/components/chrome/tabs-bar.test.ts
+  h_4b47e9e4a8b456 120-127
+tests/unit/tui/hooks/create-tabs.test.ts
+  h_4b47e9e4a8b456 129
+tests/unit/tui/hooks/overlays/modals/background-modal.test.ts
+  h_4b47e9e4a8b456 404,414
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-catalog.test.ts
+  h_4b47e9e4a8b456 243
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-content-search.test.ts
+  h_4b47e9e4a8b456 36
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal.test.ts
+  h_4b47e9e4a8b456 56,120,162-163,228,287-288,304,307-309,318-341,347,443
+tests/unit/tui/hooks/slash-suggestions.test.ts
+  h_4b47e9e4a8b456 11
+tests/unit/tui/modals/background-modal.test.tsx
+  h_4b47e9e4a8b456 31,208-209,273,317-320,324,330-340
+tests/unit/tui/modals/model/model-modal-regression-grouping.test.ts
+  h_4b47e9e4a8b456 31-34,36-37,49-50
+tests/unit/tui/modals/model/model-modal-regression-rendering.test.ts
+  h_4b47e9e4a8b456 358,369,373,376
+tests/unit/tui/modals/session-picker/picker-helpers.test.ts
+  h_4b47e9e4a8b456 128,137
+tests/unit/tui/modals/session-picker/session-picker-row.test.ts
+  h_4b47e9e4a8b456 71,86,90-92,102-106,113,131,147,165,168-170,174,183,200,215,220,226-231,251-265,273,281,296
+tests/unit/tui/modals/session-picker/session-picker-scroll.test.tsx
+  h_4b47e9e4a8b456 55,67,85,97,106,122,137,156,167,172-200,301,304
+tests/unit/tui/modals/session-picker/session-picker-text-entry.test.tsx
+  h_4b47e9e4a8b456 67-69,104-114,117-119,138,167,172-175
+tests/unit/tui/modals/session-picker/session-preview-pane.test.tsx
+  h_4b47e9e4a8b456 92,94-97,153-164,168,176,314,331,334,339,348
+tests/unit/tui/modals/settings/settings-modal-capabilities.test.ts
+  h_4b47e9e4a8b456 50-83
+tests/unit/tui/modals/settings/settings-modal-render.test.tsx
+  h_4b47e9e4a8b456 13,237-238,244
+tests/unit/tui/modules/project-notifications/modal.test.tsx
+  h_4b47e9e4a8b456 4-5,20,33,53,56-57,91,94-95,98,101-103,106,110,115,117,127,130,135-137,139
+tests/unit/tui/modules/project-notifications/presence.test.ts
+  h_4b47e9e4a8b456 33,35,54,83
+tests/unit/tui/modules/subscription-usage/modal.test.tsx
+  h_4b47e9e4a8b456 35-72
+tests/unit/tui/shell/question-dock-collapse.test.ts
+  h_4b47e9e4a8b456 268
+tests/unit/tui/shell/question-dock.test.tsx
+  h_4b47e9e4a8b456 152,187-188,216-221,311,333,412-413,429,435-466,529-531
+tests/unit/tui/transcript/output-blocks/system-block.test.ts
+  h_4b47e9e4a8b456 146-158
+tests/unit/tui/transcript/output-window/create-find-bar.test.ts
+  h_4b47e9e4a8b456 56,83-95,109,135
+vscode/package.json
+  h_4b47e9e4a8b456 4,99,275,281,289,294,305,316
+vscode/src/extension.ts
+  h_4b47e9e4a8b456 7-8,244,262,328-329,389,391,393-394
+vscode/src/providers/auth-notification-coordinator.test.ts
+  h_4b47e9e4a8b456 152,180,189
+vscode/src/runtime/bootstrap-install.test.ts
+  h_4b47e9e4a8b456 113,123,160
+vscode/src/runtime/bootstrap-install.ts
+  h_4b47e9e4a8b456 112,114,116
+vscode/src/runtime/runtime-recovery.test.ts
+  h_4b47e9e4a8b456 21,41
+vscode/src/runtime/runtime-recovery.ts
+  h_4b47e9e4a8b456 38
+vscode/src/runtime/supervisor.test.ts
+  h_4b47e9e4a8b456 178,188
+vscode/src/runtime/supervisor.ts
+  h_4b47e9e4a8b456 80-81,94,98,105
+vscode/src/webview/status-page.test.ts
+  h_4b47e9e4a8b456 8,19-21,53-54,78-81,84-90
+vscode/src/webview/status-page.ts
+  h_4b47e9e4a8b456 1,7,40,42,51,54,73,79,82,94,101-105,111,117,120
+vscode/walkthroughs/ask.md
+  h_4b47e9e4a8b456 5-6
+vscode/walkthroughs/connect.md
+  h_4b47e9e4a8b456 1
+vscode/walkthroughs/what.md
+  h_4b47e9e4a8b456 1
+webview/local/gate.tsx
+  h_4b47e9e4a8b456 22-24
+webview/src/app/client-context.ts
+  h_4b47e9e4a8b456 44-45
+webview/src/app/dialogs/dialogs.tsx
+  h_4b47e9e4a8b456 99,110-130
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 39,60-61
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 21-23,109,116,121
+webview/src/app/sessions/session-actions.ts
+  h_4b47e9e4a8b456 6-7,18,20-21,23-28,30,33,36
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 54,60-61,63-65,68,71-74,215-218,220-223,226-229,266,268,270-275,285,294-297,307,331,336,342
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 9,184,192,203,210,225,251-252,269,280,299-305,326,329-332,335-341,343-347,351-374,376-381
+webview/src/app/sheets/models/model-roles.ts
+  h_4b47e9e4a8b456 21,27,60
+webview/src/app/sheets/models/models-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 18,60
+webview/src/app/sheets/models/models-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 133-134,137,146,148-149
+webview/src/app/sheets/models/models-sheet.tsx
+  h_4b47e9e4a8b456 264-265,268-279
+webview/src/app/sheets/settings/setting-rows.tsx
+  h_4b47e9e4a8b456 4,101,193
+webview/src/app/sheets/settings/settings-sheet.test.ts
+  h_4b47e9e4a8b456 9-10,114-116,119-122
+webview/src/app/toolbar/toolbar-update.test.tsx
+  h_4b47e9e4a8b456 113,117,120-124,129-135,143-145,150-151
+webview/src/app/transcript/blocks/blocks-render.test.ts
+  h_4b47e9e4a8b456 10-16
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 9,138,188-192,200,306-310
+webview/src/modules/project-notifications/sheet.css
+  h_4b47e9e4a8b456 7-10,15
+webview/src/modules/project-notifications/sheet.test.ts
+  h_4b47e9e4a8b456 29-30,36-38,46-49,69-70
+webview/src/modules/project-notifications/sheet.tsx
+  h_4b47e9e4a8b456 6,39,43,51,54
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 338
+webview/src/styles/blocks.css
+  h_4b47e9e4a8b456 236
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 54-55,64-68,70,98,113,125-127,134-136,194,205,213,242,294-295,307
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 120
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 213,344
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "125c55f2813a874d3cae072aee1ab72c0148575a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
