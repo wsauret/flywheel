@@ -1,0 +1,24 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 799
+webview/src/app/toolbar/readings/header-readings.tsx
+  h_4b47e9e4a8b456 7,26-27,30,39,42,51-59,70-71,75,176-177,190,203-209
+webview/src/app/toolbar/toolbar-budget.test.tsx
+  h_4b47e9e4a8b456 19-35,37,171-175,194,196,201
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 88-89,158
+webview/src/app/toolbar/toolbar.tsx
+  h_4b47e9e4a8b456 110
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 243-252,345-346,348-349,355-358,360-375,377,385
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e2d62e560bbc2191b0ee832076c74f475ef4f046",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
