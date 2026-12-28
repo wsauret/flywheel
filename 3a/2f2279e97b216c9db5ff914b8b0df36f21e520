@@ -1,0 +1,22 @@
+scripts/website/live-scene.ts
+  h_4b47e9e4a8b456 35-36
+src/tui/modals/session-picker/session-modal.tsx
+  h_4b47e9e4a8b456 8,53-56,58
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 54-69
+tests/unit/tui/modals/session-picker/session-picker-text-entry.test.tsx
+  h_4b47e9e4a8b456 5,144,181-219
+tests/unit/tui/modals/session-picker/session-preview-pane.test.tsx
+  h_4b47e9e4a8b456 92,153
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3a2f2279e97b216c9db5ff914b8b0df36f21e520",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
