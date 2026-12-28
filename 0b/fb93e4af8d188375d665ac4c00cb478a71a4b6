@@ -1,0 +1,16 @@
+src/tui/modules/subscription-usage/modal.tsx
+  h_4b47e9e4a8b456 67-68,289,291-292
+tests/unit/tui/modules/subscription-usage/modal.test.tsx
+  h_4b47e9e4a8b456 35-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0bfb93e4af8d188375d665ac4c00cb478a71a4b6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
