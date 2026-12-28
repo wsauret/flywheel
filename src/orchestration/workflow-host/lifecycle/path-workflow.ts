@@ -33,6 +33,7 @@ import { launchVerificationWarnings, type WorkflowVerificationReport } from "../
 import {
   decodeWorkflowFile,
   loadDecodedWorkflow,
+  phasePath,
   renderWorkflowFileDiagnostic,
   workflowDiagnosticText,
   workflowPhaseLocations,
@@ -142,7 +143,7 @@ function selfContainmentDiagnostics(file: string, definition: AuthoredWorkflow):
     if (typeof keys.output === "string") at(`${keyPath}.output`, `${JSON.stringify(keys.output)} names a contract file; write the output contract inline`, entry)
   }
   walkPhases(definition.phases, (phase, location) => {
-    const keyPath = location.repeat === undefined ? `phases.${location.topIndex}` : `phases.${location.topIndex}.phases.${location.index}`
+    const keyPath = phasePath(phase, location)
     record(keyPath, phaseLabel(phase.phase), phase)
     for (const [index, agent] of namedAgents(phase).entries()) record(`${keyPath}.agents.${index}`, agentLabel(agent.agent), agent)
   })

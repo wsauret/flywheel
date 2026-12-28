@@ -15,12 +15,12 @@ import { REGISTERED_REDUCERS } from "../../../src/workflows/reducers/registry.js
 import { offeredSkillResources, readSkillResource } from "../../../src/workflows/skills/skill-context.js"
 import { decodeWorkflowFile } from "../../../src/workflows/vm/admission/workflow-file.js"
 import {
-  MAX_ATTEMPTS_CEILING, WorkflowDefinitionSchema, agentRecords,
-  type AgentRecordKeys, type PhaseOrRepeatByKind, type PhaseOrRepeatKind, type RepeatLoop,
+  MAX_ATTEMPTS_CEILING, WorkflowFileSchema, agentRecords,
+  type AgentRecordKeys, type RepeatLoop,
 } from "../../../src/workflows/schema/workflow-schema.js"
 import { temporaryDirectories } from "../../helpers/directories.js"
 import { repoDefinitions } from "../../helpers/project-definitions.js"
-import { loadedWorkflow, stagedWorkflowContent } from "../../helpers/workflow-files.js"
+import { loadWorkflowFiles, stagedWorkflowContent } from "../../helpers/workflow-files.js"
 import { bodyFor, bundled } from "./_bundled-skills.js"
 
 const temporary = temporaryDirectories()
@@ -28,7 +28,13 @@ const SKILL_DIR = join(import.meta.dir, "..", "..", "..", "src", "orchestration"
 // The body as an agent that holds every capability reads it.
 const read = (path: string): string => renderCapabilityText(readFileSync(join(SKILL_DIR, path), "utf8"), () => true)
 
-const loadExample = (example: string) => loadedWorkflow(yaml.load(read(`examples/${example}.workflow.yaml`)))
+function loadExample(name: string, content?: string) {
+  const file = `examples/${name}.workflow.yaml`
+  const { results, errors } = loadWorkflowFiles([{ file, location: { dir: SKILL_DIR, path: file }, content: content ?? read(file) }])
+  const workflow = results.get(name)
+  if (!workflow) throw new Error(JSON.stringify(errors))
+  return workflow
+}
 
 /** The tool results of the submitting agent, which its quotes must occur in. */
 const TOOL_RESULTS = [
@@ -37,7 +43,7 @@ const TOOL_RESULTS = [
   { toolUseId: "toolu_bash", toolName: "bash", text: "error: no device attached\n[exit code: 1]" },
 ]
 
-function exampleOutput(workflow: ReturnType<typeof loadedWorkflow>, phase: string) {
+function exampleOutput(workflow: ReturnType<typeof loadExample>, phase: string) {
   const brief = workflow.briefs.get(phase)
   if (!brief) throw new Error(`No ${phase} brief in ${workflow.id}`)
   return (submission: UnknownRecord) => acceptAgentOutput(brief.output, submission, {
@@ -64,10 +70,12 @@ function tableRows(markdown: string, heading: string): string[][] {
 const codeSpans = (cell: string | undefined): string[] => [...(cell ?? "").matchAll(/`([^`]+)`/gu)].map((match) => match[1] ?? "")
 
 /** These tables fail type checking when the grammar gains a key. */
+type FileElement = typeof WorkflowFileSchema.Type["phases"][number]
 const ELEMENT_KEYS = {
+  section: { section: true, phases: true },
   phase: { phase: true, if: true, over: true, label: true, votes: true, join: true, agents: true },
   repeat: { repeat: true, phases: true },
-} as const satisfies { readonly [K in PhaseOrRepeatKind]: { readonly [Key in Exclude<keyof Required<PhaseOrRepeatByKind[K]>, keyof AgentRecordKeys>]: true } }
+} as const satisfies { readonly [K in "phase" | "repeat" | "section"]: { readonly [Key in Exclude<keyof Extract<FileElement, { readonly [Kind in K]: unknown }>, keyof AgentRecordKeys>]: true } }
 const RECORD_KEYS = {
   name: true, runs: true, brief: true, persona: true, output: true, dependencies: true, subagents: true, writes: true, reads: true, retry: true, max_llm_calls: true, needs_this_computer: true, model: true, effort: true,
 } as const satisfies { readonly [Key in keyof Required<AgentRecordKeys>]: true }
@@ -146,7 +154,7 @@ describe("the workflow-authoring reference", () => {
     const path = "examples/swarm.workflow.yaml"
     const local = (term: string) => term !== "web" && term !== "subagent"
     expect(offeredSkillResources(skill, local).map(resource => resource.path)).toContain(path)
-    const swarm = loadedWorkflow(yaml.load(readSkillResource(skill, path, 0, WORKFLOW_FILE_MAX_BYTES, local).content))
+    const swarm = loadExample("swarm", readSkillResource(skill, path, 0, WORKFLOW_FILE_MAX_BYTES, local).content)
     if (!swarm.inputContract) throw new Error("Missing Swarm input contract")
     const input = { angles: [] }
     expect(decodeWorkflowInput(swarm.inputContract, input)).toMatchObject({ success: input })
@@ -182,7 +190,7 @@ describe("the workflow-authoring reference", () => {
     expect(available(local)).toBe(true)
     for (const tool of ["workflow", "bash", "read", "list"]) expect(available([...local, tool])).toBe(false)
     const resource = readSkillResource(skill, path, 0, WORKFLOW_FILE_MAX_BYTES, term => !local.includes(term))
-    expect(loadedWorkflow(yaml.load(resource.content)).id).toBe("compare-experiments")
+    expect(loadExample("compare-experiments", resource.content).id).toBe("compare-experiments")
   })
 
   it("keeps measured zeros distinct from unscored cases in a comparison", async () => {
@@ -244,7 +252,7 @@ describe("the workflow-authoring reference", () => {
   })
 
   it("lists every shipped element kind with exactly its keys, and lists the plan element as gated", () => {
-    const rows = tableRows(grammar, "### Phase and repeat keys")
+    const rows = tableRows(grammar, "### Element keys")
     const shipped = rows.filter(([, status]) => status === "shipped")
     const gated = rows.filter(([, status]) => status !== "shipped")
     expect(Object.fromEntries(shipped.map(([element, , keys]) => [codeSpans(element)[0], codeSpans(keys).sort()])))
@@ -299,14 +307,20 @@ describe("the workflow-authoring reference", () => {
     expect(patterns.length).toBeGreaterThan(0)
     for (const [pattern, skeleton] of patterns) {
       const phases = codeSpans(skeleton).map((entry) => yaml.load(entry.replace(/^- /u, "")))
+      if (pattern?.startsWith("Review:")) {
+        expect(phases).toMatchObject([
+          { section: "review", phases: [{ phase: "review" }, { phase: "triage" }, { phase: "checks" }] },
+          { phase: "report" },
+        ])
+      }
       const document = { id: "pattern", name: "Pattern", phases }
-      expect({ pattern, decodes: Schema.decodeUnknownResult(WorkflowDefinitionSchema, { onExcessProperty: "error" })(document)._tag }).toEqual({ pattern, decodes: "Success" })
+      expect({ pattern, decodes: Schema.decodeUnknownResult(WorkflowFileSchema, { onExcessProperty: "error" })(document)._tag }).toEqual({ pattern, decodes: "Success" })
     }
   })
 
   it("states each limit as the code enforces it", () => {
     const limits = new Map(tableRows(grammar, "## 9. Limits, in numbers").map(([limit, value]) => [limit, value]))
-    const decodes = (document: unknown): boolean => Schema.decodeUnknownResult(WorkflowDefinitionSchema)(document)._tag === "Success"
+    const decodes = (document: unknown): boolean => Schema.decodeUnknownResult(WorkflowFileSchema)(document)._tag === "Success"
     const withEntry = <Entry,>(entry: Entry) => ({ id: "limits", name: "Limits", phases: [entry] })
     const range = <Entry,>(label: string, entry: (iterations: number) => Entry) => {
       const [low, high] = (limits.get(label) ?? "").split(" to ").map(Number)

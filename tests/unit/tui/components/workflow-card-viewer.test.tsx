@@ -53,6 +53,30 @@ async function renderCard(view: LoadedWorkflowView, row: { readonly admittedActi
 }
 
 describe("workflow full-size card", () => {
+  it("skips section headings in both directions and keeps the chosen agent through a refresh", async () => {
+    const run = mapRun()
+    const nodes = run.tree.nodes.map(node => node.kind === "phase" && ["implement", "tail"].includes(node.phaseId) ? { ...node, section: node.phaseId === "implement" ? "work" : "finish" } : node)
+    const view = { ...run, tree: { ...run.tree, nodes } }
+    const { key, selected, frame, setView, render, events } = await renderCard(view)
+    const rows = frame().split("\n")
+    const heading = rows.findIndex(row => /\bwork\b/.test(row))
+    expect(heading).toBeGreaterThan(0)
+    expect(selected()).toContain(">   ● implement")
+    await render.mockMouse.click(rows[heading]!.indexOf("work"), heading)
+    expect(events).toEqual([])
+    await key("up")
+    expect(selected()).toContain("> ✓ plan")
+    await key("down")
+    expect(selected()).toContain(">   ● implement")
+    await key("down")
+    setView({ ...view, tree: { ...view.tree, nodes: [...nodes] } })
+    await render.flush()
+    expect(selected()).toContain(">     ├ ✗ Item a")
+    expect(frame().match(/\b(?:work|finish)\b/g)).toHaveLength(2)
+    await key("left")
+    expect(selected()).toContain(">   ● implement")
+  })
+
   it("names the model that serves each agent, and follows a changed reading", async () => {
     const role = (model: string): RoleAssignmentView => ({
       assignments: { chat: { model: "wrong-chat", effort: "low" } },

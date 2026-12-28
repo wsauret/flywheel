@@ -8,6 +8,7 @@ import { agentRecords } from "../schema/workflow-schema.js"
  *  `activeServingSeat`). */
 export interface DeclaredAgentRecord {
   readonly phaseId: string
+  readonly section?: string
   readonly definitionId: string
   readonly roleId: string
 }
@@ -30,6 +31,13 @@ export function declaredAgentRecords(lineage: Pick<DefinitionLineageView, "defin
   }
   return [...agentRecords(workflow).values()].flatMap((record) => {
     const agent = lineage.definitions[`agent:${record.definitionId}`]
-    return agent?.kind === "agent" ? [{ phaseId: record.phase.phase, definitionId: record.definitionId, roleId: briefAtRoleId(agent.definition.briefId, record.definitionId) }] : []
+    if (agent?.kind !== "agent") return []
+    const { phase: phaseId, section } = record.phase
+    return [{
+      phaseId,
+      ...(section === undefined ? {} : { section }),
+      definitionId: record.definitionId,
+      roleId: briefAtRoleId(agent.definition.briefId, record.definitionId),
+    }]
   })
 }

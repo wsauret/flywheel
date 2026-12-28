@@ -26,6 +26,7 @@ const WorkflowTreeSchema: Schema.Codec<WorkflowTree> = Schema.Struct({
   nodes: Schema.Array(Schema.Union([
     Schema.Struct({
       ...node, kind: Schema.Literal("phase"), form: Schema.Literals(["single", "parallel", "list"]), phaseId: Schema.String,
+      section: Schema.optionalKey(Schema.String),
       round: Schema.optionalKey(Schema.Struct({ number: Count, outcome: Schema.optionalKey(Schema.Literals(["next", "dry", "bound"])) })),
       list: Schema.optionalKey(Schema.Struct({ id: Schema.String, expanded: Schema.Boolean })),
       join: Schema.optionalKey(Schema.Struct({
@@ -142,7 +143,7 @@ const WorkflowLivePatchPayloadSchema = Schema.Union([
  *  the run's workflow scope address. A client groups the records by phase
  *  for the run's model settings (PI-MODEL-042). */
 const WorkflowModelRecordsSchema = Schema.Struct({
-  records: Schema.Array(Schema.Struct({ phaseId: Schema.String, definitionId: Schema.String, roleId: Schema.String })),
+  records: Schema.Array(Schema.Struct({ phaseId: Schema.String, section: Schema.optionalKey(Schema.String), definitionId: Schema.String, roleId: Schema.String })),
 })
 const BasicResult = Schema.Union([Schema.Struct({ ok: Schema.Literal(true) }), Schema.Struct({ ok: Schema.Literal(false), error: Schema.String })])
 const addressed = { workflowId: Id, targets: Schema.optionalKey(Schema.Array(Id)) }

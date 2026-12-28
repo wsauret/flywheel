@@ -38,8 +38,8 @@ test("a workflow card draws its phases with their chits, the agents of a running
         ],
         agentsMore: { count: 12, done: 2, running: 10, parked: 0, failed: 0, waiting: 0, skipped: 0 },
       },
-      { key: "gates", phaseId: "gates", name: "gates", form: "parallel" as const, state: "queued" as const, done: 0, total: 2, failed: 0, agentCount: 2, units: { done: 0, failed: 0, running: 0, parked: 0 }, agentNames: ["lint", "typecheck"] },
-      { key: "report", phaseId: "report", name: "Report", form: "single" as const, state: "queued" as const, done: 0, total: 1, failed: 0 },
+      { key: "gates", phaseId: "gates", section: "verify", name: "gates", form: "parallel" as const, state: "queued" as const, done: 0, total: 2, failed: 0, agentCount: 2, units: { done: 0, failed: 0, running: 0, parked: 0 }, agentNames: ["lint", "typecheck"] },
+      { key: "report", phaseId: "report", section: "verify", name: "Report", form: "single" as const, state: "queued" as const, done: 0, total: 1, failed: 0 },
     ],
   }
   const card = {
@@ -54,6 +54,13 @@ test("a workflow card draws its phases with their chits, the agents of a running
   assert.doesNotMatch(html, /tokens/)
   assert.match(html, /class="workflow-card +opens *"/)
   assert.match(html, /class="workflow-card-id">reviews</)
+  assert.match(html, /<div class="workflow-card-section wide-only">verify</)
+  assert.match(html, /Next: gates, report/)
+  const resumed = renderBlock({ ...card, card: { ...workflowCard, phases: workflowCard.phases.map(phase =>
+    phase.key === "report" ? { ...phase, state: "done" as const, done: 1 } : phase) } })
+  assert.match(resumed, /Next: gates</)
+  assert.match(resumed, /class="workflow-card-id">report</)
+  assert.ok(resumed.includes('class="workflow-card-section">verify<'), "the visible report needs its heading on a phone")
   // One chit for each unit up to the slots, then the slots in proportion:
   // the plan bar holds 21 of 40 on a desktop and 20 on a phone. Only the
   // desktop repeats chits for reviews and gates. The failed reviewer keeps a red chit.
@@ -88,6 +95,7 @@ test("a workflow card draws its phases with their chits, the agents of a running
   } })
   assert.match(settled, /class="workflow-card settled opens *"/)
   assert.match(settled, /The scout gate exists</)
+  assert.doesNotMatch(settled, /workflow-card-section|data-section=/)
   assert.match(settled, /Completed/)
   assert.doesNotMatch(settled, />Cancel</)
   assert.match(renderBlock({ ...card, status: "completed", card: undefined }), /This workflow&#39;s plan is unavailable\.|This workflow's plan is unavailable\./)
@@ -381,12 +389,22 @@ test("a forked chat's copy of a workflow card draws from its block alone, and op
     key: "hunt", phaseId: "hunt", name: "Hunt", form: "list" as const, state: "parked" as const, done: 0, total: 4, failed: 0, agentCount: 4, units: { done: 0, failed: 0, running: 4, parked: 0 },
     agents: [{ agentNodeId: "hunt:a", label: "a", state: "parked" as const }], agentsMore: { count: 3, done: 0, running: 0, parked: 3, failed: 0, waiting: 0, skipped: 0 },
   }
-  const long = { ...block, copied: true as const, card: { ...block.card, phases: [...block.card.phases, hunt] } }
+  const phases = [...block.card.phases, hunt].map(phase => ({ ...phase, section: ["draft", "review"].includes(phase.phaseId) ? "work" : "verify" }))
+  const long = { ...block, copied: true as const, card: { ...block.card, phases } }
   for (const copy of [{ ...failed, ...long }, { ...long, status: "interrupted" as const }]) {
     const mounted = mount(copy)
     try {
       expect(offers(mounted)).toEqual({ resume: 0, lines: 2 })
       expect(mounted.text()).toContain("1/3 done")
+      const headings = () => mounted.elements().filter(node => node.properties.class === "workflow-card-section")
+      const before = headings()
+      expect(before).toHaveLength(2)
+      mounted.setBlock({ ...copy, card: structuredClone(copy.card) })
+      expect(headings()).toHaveLength(2)
+      expect(headings()[0]).toBe(before[0])
+      expect(headings()[1]).toBe(before[1])
+      press(before[0]!)
+      expect(mounted.openedWorkflows()).toEqual([])
       mounted.open()
       expect(mounted.openedWorkflows()).toEqual(["run"])
       // The counted line lists nothing here, so its press reaches the card.

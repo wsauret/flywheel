@@ -138,7 +138,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
       selected: () => selection.key(),
     })
   })
-  const keys = createMemo(() => rows().rows.map(({ key }) => key))
+  const keys = createMemo(() => rows().rows.filter(({ heading }) => !heading).map(({ key }) => key))
   // Lines read selection as they draw, after row membership is available.
   const selection = createKeyedListSelection(() => keys(), () => {
     const running = outline()?.phases.find(({ state }) => state === "running" || state === "parked")
@@ -227,7 +227,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
     viewport: scrollbox,
     revision: selection.revision,
     layout: () => [rows(), width(), height()],
-    fixedKeys: keys,
+    fixedKeys: () => rows().rows.map(({ key }) => key),
     elements: () => [],
     reveal: (scroll) => {
       const key = selectedKey()

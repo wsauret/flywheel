@@ -16,12 +16,23 @@
   line-height: var(--fw-leading-tight);
 }
 .workflow-card.opens { cursor: pointer; }
-.workflow-card.opens:hover { border-color: var(--fw-hover-border); }
+.workflow-card.opens:hover:not(:has(.workflow-card-section:hover)) { border-color: var(--fw-hover-border); }
 @media (hover: hover) {
-  .workflow-card.opens:hover:not(:has(button:not([aria-disabled="true"]):hover)) { background: var(--fw-bg-raised-strong); }
+  .workflow-card.opens:hover:not(:has(button:not([aria-disabled="true"]):hover, .workflow-card-section:hover)) { background: var(--fw-bg-raised-strong); }
 }
 
 .workflow-card > * { grid-column: 1 / -1; }
+.workflow-card-section {
+  cursor: default;
+  padding-top: var(--fw-s1);
+  color: var(--fw-fg-muted);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workflow-card-phase[data-section],
+.workflow-card-phase[data-section] + .workflow-card-tree > .workflow-card-agent { padding-inline-start: var(--fw-s3); }
 .workflow-card-phase, .workflow-card-agent {
   min-height: 28px;
   padding: 0;

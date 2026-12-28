@@ -247,6 +247,14 @@ phases:
     ])
   }, LAUNCH_TIMEOUT_MS)
 
+  const sections = new Map([
+    [BUILD_REVIEW, ["review.review", "review.triage", "review.checks"]],
+    [BY_FILE, ["review.reviews", "review.triage", "review.checks"]],
+    [BY_ANGLE, ["find.finders", "find.triage", "verify.repro", "verify.judge"]],
+    [REPEATED, ["verify.triage", "verify.judge"]],
+    [SWARM, ["verify.checks", "verify.revise"]],
+  ])
+
   // Authors copy the shipped examples, so an example that the launch must
   // repair or warn about teaches the repaired form.
   for (const name of EXAMPLES) {
@@ -258,6 +266,8 @@ phases:
 
       expect(launched.verification.result).not.toBe("invalid")
       expect(launched.warnings).toEqual([])
+      expect(allPhases(workflow).flatMap(({ phase }) => phase.section ? [`${phase.section}.${phase.phase}`] : []))
+        .toEqual(sections.get(name) ?? [])
       expect(workflow.guardrails).toBeUndefined()
       expect(control.guardrails.maxAttempts).toBe(worstCaseAttempts(control))
       expect(control.guardrails.maxAttempts).toBeLessThanOrEqual(MAX_ATTEMPTS_CEILING)

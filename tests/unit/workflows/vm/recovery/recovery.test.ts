@@ -153,7 +153,7 @@ describe("semantic workflow recovery basis", () => {
     const control = { ...captured, aggregateSeq: captured.aggregateSeq + 1 }
     const template = recoveredWorkflowRoot(initialized([phase("work")]).payload.control, control.aggregateSeq)
     const root = buildWorkflowControlRecoveredFact({ ...template.payload, control })
-    expect(root.version).toBe(15)
+    expect(root.version).toBe(16)
     expect(recoverWorkflowControl(storedWorkflowFacts([root], captured.aggregateSeq))).toMatchObject({
       executable: true,
       control,
@@ -171,8 +171,9 @@ describe("semantic workflow recovery basis", () => {
     ]).payload.control
     const template = recoveredWorkflowRoot(control, 2)
     const root = buildWorkflowControlRecoveredFact({ ...template.payload, control })
-    expect(root.version).toBe(15)
+    expect(root.version).toBe(16)
     expect(recoverWorkflowControl(storedWorkflowFacts([root]))).toMatchObject({ executable: true, control })
+    expect(recoverWorkflowControl(storedWorkflowFacts([{ ...root, version: 15 }]))).toMatchObject({ executable: true, control })
     expect(recoverWorkflowControl(storedWorkflowFacts([{ ...root, version: 14 }]))).toMatchObject({ executable: true, control })
     expect(workflowRecoveryBasis(storedWorkflowFacts([root]))).toEqual(control)
   })

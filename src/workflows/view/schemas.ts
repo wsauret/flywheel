@@ -69,6 +69,7 @@ export const WorkflowTreeNodeSchema: Schema.Codec<WorkflowTreeNode> = Schema.Uni
       kind: Schema.Literal("phase"),
       form: Schema.Literals(["single", "parallel", "list"]),
       phaseId: Schema.NonEmptyString,
+      section: Schema.optionalKey(Schema.NonEmptyString),
       round: Schema.optionalKey(TreeRoundSchema),
       list: Schema.optionalKey(Schema.Struct({ id: Schema.NonEmptyString, expanded: Schema.Boolean })),
       join: Schema.optionalKey(TreeJoinSchema),

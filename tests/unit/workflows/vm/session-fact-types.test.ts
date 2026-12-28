@@ -50,7 +50,7 @@ describe("workflow session facts", () => {
   });
 
   it("builds the complete current control vocabulary as strict typed facts", () => {
-    const initialized = buildWorkflowControlInitializedFact(control());
+    const initialized = buildWorkflowControlInitializedFact({ ...control(), phaseSections: { step: "review" } });
     const drafts = [
       buildAttemptStartedFact("attempt"),
       buildAttemptSucceededFact("attempt"),
@@ -69,7 +69,8 @@ describe("workflow session facts", () => {
       ...drafts,
       buildWorkflowControlCommittedFact("proposal", { type: "START" }),
     ];
-    expect(initialized.version).toBe(15);
+    expect(initialized.version).toBe(16);
+    expect(() => parseWorkflowSessionFact({ ...initialized, version: 15 })).toThrow("phaseSections");
     expect(drafts.find(({ type }) => type === "workflow.reassessed")?.version).toBe(3);
     expect(facts.at(-1)?.version).toBe(16);
 
@@ -92,7 +93,7 @@ describe("workflow session facts", () => {
   });
 
   it("round-trips a strict recovery root whatever run it recovered", () => {
-    const paused = { ...control(), status: "paused" as const, frontier: [], attempts: [] };
+    const paused = { ...control(), status: "paused" as const, frontier: [], attempts: [], phaseSections: { step: "review" } };
     const identity = { source: "recovered" as const, value: "workflow" };
     const root = buildWorkflowControlRecoveredFact({
       supersededThroughSeq: 7,
@@ -108,7 +109,8 @@ describe("workflow session facts", () => {
     });
     if (root.type !== "workflow.control.recovered") throw new Error("Expected recovery root");
 
-    expect(root.version).toBe(15);
+    expect(root.version).toBe(16);
+    expect(() => parseWorkflowSessionFact({ ...root, version: 15 })).toThrow("phaseSections");
     expect(parseWorkflowSessionFact(root)).toEqual(root);
     expect(() => parseWorkflowSessionFact({
       ...root,

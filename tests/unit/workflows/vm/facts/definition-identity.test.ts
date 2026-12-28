@@ -2,6 +2,9 @@ import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import type { AgentDefinition } from "../../../../../src/infra/definitions/agent-definition.js"
 import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js"
+import { recordedWorkflow, withLoadedContent } from "../../../../../src/workflows/definitions/loader.js"
+import { canonicalWorkflowRecord } from "../../../../../src/workflows/schema/definition-records.js"
+import { decodeWorkflowFile } from "../../../../../src/workflows/vm/admission/workflow-file.js"
 import {
   buildDefinitionIdentity,
   DEFINITION_IDENTITY_UAT_REVIEW_TRIGGER_MIGRATION_ID,
@@ -64,6 +67,19 @@ describe("workflow definition identity", () => {
 
     const metadata = { ...workflow, name: "Renamed", description: "New description", guardrails: { max_attempts: 12 } }
     expect(identityOf(metadata).graphSha256).toBe(identity.graphSha256)
+    const record = canonicalWorkflowRecord(workflow)
+    const decoded = decodeWorkflowFile({
+      file: "grouped.yaml",
+      content: JSON.stringify({ ...record, phases: [{ section: "alpha", phases: record.phases }] }),
+    })
+    if (!decoded.ok) throw new Error(JSON.stringify(decoded.diagnostics))
+    const grouped = withLoadedContent(decoded.definition, { location: undefined, provenance: workflow.provenance })
+    const saved = canonicalWorkflowRecord(grouped)
+    expect(record.phases.map((phase) => ({ ...phase, section: "alpha" }))).toEqual<typeof saved.phases>(saved.phases)
+    const restored = recordedWorkflow(saved, workflow.provenance)
+    expect(restored.phases).toEqual(saved.phases)
+    expect(identityOf(restored)).toEqual(identity)
+    expect(recordedWorkflow(record, workflow.provenance).phases).toEqual(workflow.phases)
     expect(identityOf({ ...workflow, phases: nonEmpty(workflow.phases.toReversed()) }).graphSha256).not.toBe(identity.graphSha256)
   })
 

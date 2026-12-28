@@ -35,6 +35,7 @@ interface ModalOptions {
   separateProfiles?: boolean
   workflowAgent?: boolean
   workflowPhases?: readonly string[]
+  workflowSection?: string
   /** The foreground chat's title. */
   title?: string
   failSessionSave?: boolean
@@ -73,7 +74,10 @@ async function withModal(foreground: string | undefined, run: (harness: ModalHar
           } }
           return { snapshotPosition: 0, auth }
         },
-        "workflow.modelRecords": () => ({ records: rows.map(({ slot, label }, index) => ({ phaseId: opts.workflowPhases?.[index] ?? label, definitionId: label, roleId: slot.roleId })) }),
+        "workflow.modelRecords": () => ({ records: rows.map(({ slot, label }, index) => ({
+          phaseId: opts.workflowPhases?.[index] ?? label, definitionId: label, roleId: slot.roleId,
+          ...(opts.workflowSection ? { section: opts.workflowSection } : {}),
+        })) }),
         modelAssignments: async (request) => {
           if (request.scope.kind === "workflow") return rows.map(row => ({ ...row, modelSource: "default" as const }))
           loads.push(request.scope.kind)
@@ -304,6 +308,31 @@ describe("model modal scopes", () => {
       expect(modelModal.modelModalState().assignmentItems.map(item => item.kind === "assignment" ? item.row.label : item.kind === "heading" ? item.title : item.kind))
         .toEqual(["review", "Main agent", "Workflow", "spacer", "verify · Explorer"])
     }, { workflowPhases: ["review", "review", "verify"] })
+  })
+
+  test.each(["review", "inspect"])("the %s section names its phases once without adding a model choice", async section => {
+    await withModal("session-1", async ({ modelModal, modals }) => {
+      await modelModal.openWorkflowModels({ workflowId: "run", definitionId: "Explorer", observeCatalog: () => ({ ready: Promise.resolve(), dispose() {} }) })
+      const current = modelModal.modelModalState
+      const nested = section === "inspect"
+      expect(current().assignmentItems.map(item => [item.kind === "assignment" ? item.row.label : item.kind === "heading" ? item.title : item.kind, item.depth]))
+        .toEqual(nested
+          ? [["inspect", 0], ["review", 1], ["Main agent", 2], ["Workflow", 2], ["spacer", 0], ["verify · Explorer", 1]]
+          : [["review", 0], ["Main agent", 1], ["Workflow", 1], ["spacer", 0], ["verify · Explorer", 1]])
+      expect(current().cursor).toBe(nested ? 5 : 4)
+      modals.input({ name: "up" })
+      expect(current().cursor).toBe(nested ? 3 : 2)
+      modelModal.selectModelItem(0)
+      expect(current().cursor).toBe(nested ? 3 : 2)
+    }, { workflowPhases: ["review", "review", "verify"], workflowSection: section })
+  })
+
+  test("a later parallel phase retains its heading when it shares the section name", async () => {
+    await withModal("session-1", async ({ modelModal }) => {
+      await modelModal.openWorkflowModels({ workflowId: "run", definitionId: "Explorer", observeCatalog: () => ({ ready: Promise.resolve(), dispose() {} }) })
+      expect(modelModal.modelModalState().assignmentItems.map(item => item.kind === "assignment" ? item.row.label : item.kind === "heading" ? item.title : item.kind))
+        .toEqual(["review", "scan · Main agent", "spacer", "review", "Workflow", "Explorer"])
+    }, { workflowPhases: ["scan", "review", "review"], workflowSection: "review" })
   })
 
   test("Ctrl+R reset routes through the active session controller", async () => {

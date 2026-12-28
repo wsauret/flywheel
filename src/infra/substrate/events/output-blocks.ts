@@ -277,6 +277,7 @@ const WorkflowCardAgentSchema = Schema.Struct({
 const WorkflowCardPhaseSchema = Schema.Struct({
   key: Schema.String,
   phaseId: Schema.String,
+  section: Schema.optionalKey(Schema.String),
   /** The round of a phase of a repeat. */
   round: Schema.optionalKey(NonNegativeInteger),
   name: Schema.String,
