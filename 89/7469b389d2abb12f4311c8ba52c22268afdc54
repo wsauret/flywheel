@@ -1,0 +1,200 @@
+bench/chat-ab/workflow-authorship/patches/handcrafted-forced.patch
+  h_4b47e9e4a8b456 4,14-15
+bench/chat-ab/workflow-authorship/patches/handcrafted.patch
+  h_4b47e9e4a8b456 4,14-15
+docs/architecture-intent/agency.md
+  h_4b47e9e4a8b456 73
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 257-260
+docs/architecture.md
+  h_4b47e9e4a8b456 267
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 257,259,263
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 711
+docs/terminology.md
+  h_4b47e9e4a8b456 94
+src/infra/definitions/agent-assets/person-words.ts
+  h_4b47e9e4a8b456 11-20,26,28,30-31,39-40
+src/infra/providers/llm/content-substitution.ts
+  h_4b47e9e4a8b456 2,18-85
+src/infra/substrate/events/chat-input.ts
+  h_4b47e9e4a8b456 27,60
+src/orchestration/agent-runtime/agent-loop-types.ts
+  h_4b47e9e4a8b456 275-276
+src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic-adapter-helpers.ts
+  h_4b47e9e4a8b456 185-193,199
+src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-messages.ts
+  h_4b47e9e4a8b456 10,59,64
+src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.ts
+  h_4b47e9e4a8b456 248
+src/orchestration/agent-runtime/llm/adapters/google/google.ts
+  h_4b47e9e4a8b456 123
+src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers.ts
+  h_4b47e9e4a8b456 70,80
+src/orchestration/agent-runtime/llm/adapters/openai/openai-responses.ts
+  h_4b47e9e4a8b456 42
+src/orchestration/agent-runtime/llm/conversions/anthropic-messages.ts
+  h_4b47e9e4a8b456 2,22,154
+src/orchestration/agent-runtime/llm/conversions/google-generative-ai.ts
+  h_4b47e9e4a8b456 13,30,211
+src/orchestration/agent-runtime/llm/conversions/openai-responses.ts
+  h_4b47e9e4a8b456 4,18,280
+src/orchestration/agent-runtime/llm/history/content-substitution.ts
+  h_4b47e9e4a8b456 2
+src/orchestration/agent-runtime/llm/history/provider-history.ts
+  h_4b47e9e4a8b456 1-2,53-54,56,61,99-126,130,135,140-145,147,342-343,345-346,352-360,380-393
+src/orchestration/agent-runtime/llm/provider-request-audit.ts
+  h_4b47e9e4a8b456 62,178
+src/orchestration/agent-runtime/llm/types.ts
+  h_4b47e9e4a8b456 401-402
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 434
+src/orchestration/agent-runtime/loop/budget-exhaust.ts
+  h_4b47e9e4a8b456 137,266
+src/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.ts
+  h_4b47e9e4a8b456 4,20-21,31-32,123-125,130-136
+src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.ts
+  h_4b47e9e4a8b456 79,150,440
+src/orchestration/agent-runtime/loop/turn/preparation/request-preparation.ts
+  h_4b47e9e4a8b456 119,187
+src/orchestration/agent-runtime/request/active-request-context.ts
+  h_4b47e9e4a8b456 19-20,67,72,93,95,115
+src/orchestration/agent-runtime/request/prompt/global-guidelines.ts
+  h_4b47e9e4a8b456 30
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 107,734-735,764
+src/orchestration/agent-runtime/tools/definitions/workflow-launch.ts
+  h_4b47e9e4a8b456 29
+src/orchestration/agent-runtime/tools/definitions/workflow-tool.ts
+  h_4b47e9e4a8b456 16,66,243-245
+src/orchestration/agent-runtime/tools/definitions/workflow.ts
+  h_4b47e9e4a8b456 4,17,62,72,77-78,120
+src/orchestration/agent-runtime/tools/dispatch/tool-registry.ts
+  h_4b47e9e4a8b456 52
+src/orchestration/agent-runtime/tools/sessions/message-session.ts
+  h_4b47e9e4a8b456 6,129,149,161-163,187-190,202
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 103-104
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 503
+src/orchestration/modules/code-mode/script/globals/agent.ts
+  h_4b47e9e4a8b456 4
+src/orchestration/modules/context-view/request-parts.ts
+  h_4b47e9e4a8b456 13,162-163,253
+src/orchestration/modules/provider-google-antigravity/client.ts
+  h_4b47e9e4a8b456 144
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 169-170
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 52,287,293,446
+src/orchestration/modules/subagents/execution/dispatch/control-actions.ts
+  h_4b47e9e4a8b456 56
+src/orchestration/modules/subagents/execution/dispatch/dispatch-deps.ts
+  h_4b47e9e4a8b456 49
+src/orchestration/modules/subagents/execution/prompts.ts
+  h_4b47e9e4a8b456 81
+src/orchestration/modules/subagents/execution/tool.ts
+  h_4b47e9e4a8b456 5,53-59,151
+src/orchestration/modules/subagents/tool.ts
+  h_4b47e9e4a8b456 1,45,61,77,83-84,101,122,141
+src/orchestration/modules/workflows.ts
+  h_4b47e9e4a8b456 57
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/implement-briefs.md
+  h_4b47e9e4a8b456 18
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/review-briefs.md
+  h_4b47e9e4a8b456 10
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/spec-briefs.md
+  h_4b47e9e4a8b456 9
+src/orchestration/session/control/children/child-session-publication.ts
+  h_4b47e9e4a8b456 139
+src/orchestration/session/control/messaging/session-messaging.ts
+  h_4b47e9e4a8b456 32,77-78,84,108,220-222,227,259,264-265,358,373-376,378,385-386,395-396,400,407,418,420
+src/orchestration/session/conversation/conversation-entry-schemas.ts
+  h_4b47e9e4a8b456 146
+src/orchestration/session/diagnostics/provider-request-audit-hash.ts
+  h_4b47e9e4a8b456 48-53
+src/orchestration/session/diagnostics/provider-request-audit-recorder.ts
+  h_4b47e9e4a8b456 3,71
+src/orchestration/session/history/person-words.ts
+  h_4b47e9e4a8b456 2-3,6,24-58,60-67,69-76,80,83-87,90-111,116-156
+src/orchestration/session/runtime-facts/provider-request-audit-types.ts
+  h_4b47e9e4a8b456 288-289
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 253-255,473,612
+src/orchestration/workflow-host/lifecycle/publish.ts
+  h_4b47e9e4a8b456 115
+src/workflows/context-bundle/context-files.ts
+  h_4b47e9e4a8b456 207-214,221
+src/workflows/context-bundle/context.ts
+  h_4b47e9e4a8b456 64-65
+src/workflows/context-bundle/workflow-request.ts
+  h_4b47e9e4a8b456 1-3,7,12-15,36-37,43,45,51,70-71,73,78-98,101-103
+src/workflows/vm/host/attempt-runner.ts
+  h_4b47e9e4a8b456 96
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 840,887,1957
+tests/integration/local/_replacement-provider.ts
+  h_4b47e9e4a8b456 227,391-396
+tests/integration/local/chat-workflow-interrupt-resume.test.ts
+  h_4b47e9e4a8b456 130
+tests/integration/orchestration/modules/provider-claude-agent-sdk/_agent-host.ts
+  h_4b47e9e4a8b456 10
+tests/unit/orchestration/agent-runtime/golden/three-hop-requests.json
+  h_4b47e9e4a8b456 10,156,331,538,676,849
+tests/unit/orchestration/agent-runtime/llm/history/content-substitution.test.ts
+  h_4b47e9e4a8b456 3-4
+tests/unit/orchestration/agent-runtime/llm/history/provider-history.test.ts
+  h_4b47e9e4a8b456 30-50
+tests/unit/orchestration/agent-runtime/llm/llm-converters.test.ts
+  h_4b47e9e4a8b456 37-60
+tests/unit/orchestration/agent-runtime/loop/agent-loop-request-surface.test.ts
+  h_4b47e9e4a8b456 76,94
+tests/unit/orchestration/agent-runtime/loop/agent-loop-turn-hop.test.ts
+  h_4b47e9e4a8b456 319
+tests/unit/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.test.ts
+  h_4b47e9e4a8b456 58,69-73,94-99
+tests/unit/orchestration/agent-runtime/request/prompt/system-prompt-assembler.test.ts
+  h_4b47e9e4a8b456 353,360
+tests/unit/orchestration/agent-runtime/subagent/execute-validation.test.ts
+  h_4b47e9e4a8b456 37,39,42
+tests/unit/orchestration/agent-runtime/tools/definitions/workflow-tool.test.ts
+  h_4b47e9e4a8b456 80,129,131,135,142,145-157,159-165,180,183,201-202,218,229,253,288,307,316,339,348,389,412,440,453,465,547,566
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.test.ts
+  h_4b47e9e4a8b456 47-48,387
+tests/unit/orchestration/modules/context-view/reader.test.ts
+  h_4b47e9e4a8b456 42,46,140-141,181,243,271,283-285,289,291,304
+tests/unit/orchestration/modules/subagents/launch-inheritance.test.ts
+  h_4b47e9e4a8b456 2,9-10,25,35,37-40,42,44-45,60,85,88,93-113,122,127-131,137,148,155,160-161,169,184,191,208,212,228
+tests/unit/orchestration/modules/subagents/script-agent.test.ts
+  h_4b47e9e4a8b456 52,56,60,62-68,74-89,437
+tests/unit/orchestration/modules/subagents/subagent-process-control.test.ts
+  h_4b47e9e4a8b456 240,407,449
+tests/unit/orchestration/modules/subagents/subagent-prompt-inspectability.test.ts
+  h_4b47e9e4a8b456 115,127,136
+tests/unit/orchestration/session/control/messaging/session-messaging.test.ts
+  h_4b47e9e4a8b456 103-104,126,132-133,139-151,153-155,160,164-177,513-520,522
+tests/unit/orchestration/session/history/person-words.test.ts
+  h_4b47e9e4a8b456 1-139
+tests/unit/orchestration/session/transcript-projection.test.ts
+  h_4b47e9e4a8b456 259
+tests/unit/orchestration/workflow-host/_path-launch-fixtures.ts
+  h_4b47e9e4a8b456 117
+tests/unit/orchestration/workflow-host/worker-opening-turn.test.ts
+  h_4b47e9e4a8b456 1-2,111-123,133,135-136
+tests/unit/orchestration/workflow-host/workflow-controller-path-launch.test.ts
+  h_4b47e9e4a8b456 260
+tests/unit/workflows/queue/attempt-artifacts.test.ts
+  h_4b47e9e4a8b456 82,91,97
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "897469b389d2abb12f4311c8ba52c22268afdc54",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
