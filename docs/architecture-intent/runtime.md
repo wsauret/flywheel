@@ -503,7 +503,7 @@ A cloud machine captures its agent's execution directory after each call that ca
 
 ## ARCH-RUNTIME-101: One hold names each cloud machine
 
-A cloud machine is requested once its agent has a session and a slot, so that its start overlaps the first model request. A hold (ARCH-SUBSTRATE-024) that names the request is written first, so a repeated request returns the same machine. The machine ends when its agent settles, after its landing. A planned replacement keeps it.
+A main chat requests a worker only on workspace use and releases it after changes land and active commands settle. A subagent or workflow agent requests a machine once it has a session and a slot, so that its start overlaps the first model request. A hold (ARCH-SUBSTRATE-024) that names the request is written first, so a repeated request returns the same machine. The machine ends when its agent settles, after its landing. A planned replacement keeps it.
 
 ## ARCH-RUNTIME-102: A runtime ends only unclaimed machines of its own
 
@@ -530,3 +530,8 @@ Because: The account placement invokes no provider and no tool (ARCH-RUNTIME-010
 ## ARCH-RUNTIME-107: The account service owns each unattended setup
 
 Interactive clients report project opens. The account service checks global consent and enrolls eligible projects with the existing identity without blocking startup. Background wakes, headless commands and project tasks do not enroll projects. One durable job per project records the destination, failures and build count before each attempt. Repeated starts join it. Restarts keep the limit. Removal cancels the job. Changed instructions or skills start a background assessment using the project executor's agent context sources. Ordinary image refresh asks no model (ARCH-RUNTIME-103).
+
+## ARCH-RUNTIME-108: Managed remote setup supplies a host to ordinary machine setup
+
+The host owns the project and its cloud installation. Only the existing execution environment owns workspace tools and returns changes there.
+Because: A second coordinator would give one project two owners of its files and running commands.

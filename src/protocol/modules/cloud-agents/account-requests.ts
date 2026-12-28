@@ -8,11 +8,12 @@ const choice = { profile: Schema.optionalKey(Schema.NonEmptyString), region: Sch
 const confirmedAccount = Schema.NonEmptyString
 const RequestSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literal("status"), ...at }),
+  Schema.Struct({ type: Schema.Literal("idle"), ...at }),
   Schema.Struct({ type: Schema.Literal("log"), ...at }),
   Schema.Struct({ type: Schema.Literal("files"), ...at }),
   Schema.Struct({ type: Schema.Literal("account-plan"), ...at, ...choice }),
   Schema.Struct({ type: Schema.Literal("removal-plan"), ...at, ...choice }),
-  Schema.Struct({ type: Schema.Literal("set-up"), ...at, profile: Schema.NonEmptyString, region: Schema.NonEmptyString, confirmedAccount }),
+  Schema.Struct({ type: Schema.Literal("set-up"), ...at, profile: Schema.NonEmptyString, region: Schema.NonEmptyString, confirmedAccount, ensureImage: Schema.optionalKey(Schema.Literal(true)) }),
   Schema.Struct({ type: Schema.Literal("build"), ...at, confirmedAccount }),
   Schema.Struct({ type: Schema.Literal("remove"), ...at, ...choice, confirmedAccount, everyone: Schema.optionalKey(Schema.Literal(true)) }),
 ])
@@ -21,6 +22,7 @@ export type CloudAgentsAccountRequest = typeof RequestSchema.Type
 /** Each request gets one answer of its own kind. `set-up`, `build`, and `remove` get `refused`, or a `view` at each
  *  change until their work ended. The work goes on when the request leaves first. */
 const AnswerSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("idle"), idle: Schema.Boolean }),
   Schema.Struct({ type: Schema.Literal("view"), view: ViewSchema }),
   Schema.Struct({ type: Schema.Literal("log"), log: Schema.NullOr(Schema.String) }),
   Schema.Struct({ type: Schema.Literal("files"), files: ProjectFilesSchema }),

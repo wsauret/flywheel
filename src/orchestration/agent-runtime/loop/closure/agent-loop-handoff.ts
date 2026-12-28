@@ -27,7 +27,7 @@ import type { TurnOutcome } from "../turn/assistant-turn-result.js";
 import { HandoffCorrectionExhausted, WorkNotLanded } from "../../handoff-failures.js";
 import { unlandedText, type UnlandedWork } from "../../../../infra/substrate/file-mutations/unlanded-work.js";
 import type { WorkCopy } from "../../tools/environment/execution-environment.js";
-import { landWork } from "./work-landing.js";
+import { landWork } from "../../tools/environment/work-landing.js";
 import type { ToolCall } from "../../llm/types.js";
 import type { LlmToolOutputPart } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import type { HandoffBlock } from "../../../session/control/background-work/background-work-readiness.js";

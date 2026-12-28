@@ -2,6 +2,7 @@ import { tmpdir } from "node:os"
 
 import { describe, expect, it } from "bun:test"
 
+import { LANDED, REFUSED, UNLANDED, workCopyEnvironment } from "../../../../helpers/work-copy.js"
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js"
 import { messageInput, requestContextInput, type AgentLoopInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js"
 import { SILENT_REPLY_NUDGE } from "../../../../../src/orchestration/agent-runtime/loop/reply-nudge.js"
@@ -40,6 +41,7 @@ async function runLoop(input: {
   history: ConversationMessage[]
   requests?: ConversationMessage[][]
   humanFacing?: boolean
+  executionEnvironment?: ReturnType<typeof workCopyEnvironment>["environment"]
   tools?: RequestToolMap
   seed?: { kind: "resume"; priorMessages: ConversationMessage[] }
   pending?: () => AgentLoopInput | null
@@ -49,6 +51,7 @@ async function runLoop(input: {
 }) {
   return runAgentLoop({
     client: scriptedClient(input.responses, input.requests),
+    ...(input.executionEnvironment ? { executionEnvironment: input.executionEnvironment } : {}),
     tools: await fixedRequestToolSurface(input.tools ?? new RequestToolMap([])),
     systemPrompt: () => stableSystemPrompt("test"),
     instruction: input.seed ? null : "work",
@@ -113,6 +116,17 @@ const progressReminderCount = (history: readonly ConversationMessage[]): number 
   ).length
 
 describe("silent-reply nudge", () => {
+  it("lets the chat resolve a conflict before finishing and rejects work it cannot land", async () => {
+    const history: ConversationMessage[] = []
+    const answers = [REFUSED, LANDED]
+    const { environment, log } = workCopyEnvironment({ land: () => answers.shift() ?? LANDED })
+    await runLoop({ history, responses: [terminalTurn, terminalTurn], humanFacing: true, executionEnvironment: environment })
+    expect(log).toEqual(["land handoff", "land handoff"])
+    expect(history.some(message => message.kind === "user" && String(message.content).includes("src/a.ts"))).toBe(true)
+    const failed = workCopyEnvironment({ land: () => UNLANDED })
+    await expect(runLoop({ history: [], responses: [terminalTurn], humanFacing: true, executionEnvironment: failed.environment })).rejects.toThrow("src/a.ts")
+  })
+
   it("does not accept a progress update as the final answer", async () => {
     const history: ConversationMessage[] = [];
     await runLoop({ history, humanFacing: true, responses: [

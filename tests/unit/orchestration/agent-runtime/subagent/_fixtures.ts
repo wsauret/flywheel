@@ -279,6 +279,7 @@ export function makeDeps(overrides?: Partial<SubagentDispatchDeps>): SubagentDis
     modelsClient: fakeModelsClient,
     parentModel: "claude-opus-4-7",
     parentPromptKind: "chat",
+    parentPurpose: "interactive-chat",
     providerSessionKey: "test-parent",
     authProfileId: "default",
     captureRuntimeConfig: testRuntimeConfigCapture,

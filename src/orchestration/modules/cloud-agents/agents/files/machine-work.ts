@@ -71,6 +71,9 @@ export interface MachineWorkCopy {
   readonly newest: HeldCapture | undefined
   /** Captures the files as they are now, before a planned end of the machine. */
   capture(): Promise<void>
+  /** Merge newer project files in place, without replacing a running command or publishing a local edit.
+   *  Supply `onBlocked` to allow repairs when a partial capture would otherwise reject the call. */
+  refresh(changes: WorkLandings["refresh"], onBlocked?: (notice: string) => void): Promise<readonly string[]>
   /** A call that can write ended. */
   wrote(): void
   /** Whether a command of the agent runs now. */
@@ -115,6 +118,8 @@ export function createMachineWork({ machine, landings, turns, directory, agent, 
   const named = new Set<string>()
   let state = input.state
   let newest = input.newest
+  // A repair can be the last tool call. A clean capture alone does not mean the chat saw the waiting edits.
+  let pending: readonly string[] | undefined
   /** Whether `newest` is stored. The machine or runtime that left it can have failed to store it. */
   let isKept = false
   const stopped = new AbortController()
@@ -150,6 +155,11 @@ export function createMachineWork({ machine, landings, turns, directory, agent, 
       newest = { base, work: value.commit, pack: bytes, changed: value.changed, conflicts, omitted, atMs: Date.now() }
       isKept = false
     } else if (newest?.base === base) newest = { ...newest, omitted, atMs: Date.now() }
+    else if (newest) {
+      // The merge left exactly the project's files. The pre-merge capture must not reappear after a loss.
+      await enter(state, true)
+      newest = undefined
+    }
     if (newest && !isKept) await keep(newest).then(() => {
       isKept = true
       failures.end("keep")
@@ -192,6 +202,15 @@ export function createMachineWork({ machine, landings, turns, directory, agent, 
     }
   }
 
+  const merge = async (merging: WorkPosition, pack: Uint8Array) => {
+    const { base } = state
+    await enter({ ...state, merging })
+    const { value } = await untilStop(machine.work.merge({ base, project: merging.base }, pack))
+    await enter({ ...merging, conflicts: value.conflicts })
+    timer.wrote()
+    return value.conflicts
+  }
+
   const landNow = async (purpose: LandingPurpose, signal?: AbortSignal): Promise<Landed> => {
     const agentCanAct = purpose === "handoff" || purpose === "child"
     const { value, held } = await takeNow()
@@ -219,6 +238,8 @@ export function createMachineWork({ machine, landings, turns, directory, agent, 
     if (value.unresolved.length > 0) return block("These files still have conflict markers, or a note beside them whose name ends in .flywheel-conflict", value.unresolved)
     if (value.unread.length > 0) return block("The cloud machine cannot read these files, so they cannot reach the project. Make them readable, or delete them", value.unread)
 
+    if (pending && agentCanAct) return block("Read the newer project changes before handing off or starting another agent", pending)
+
     const attempt = () => land({ final: !agentCanAct || state.conflicted + 1 >= LAST_CONFLICT })
     const published = new Set<string>()
     let landing = await attempt()
@@ -239,11 +260,8 @@ export function createMachineWork({ machine, landings, turns, directory, agent, 
       case "conflict": {
         const paths = landing.conflicts.map(({ path }) => path)
         const merging = { base: landing.base, conflicts: paths, conflicted: state.conflicted + 1, blocked: 0 }
-        await enter({ ...state, merging })
         try {
-          const { value: merged } = await untilStop(machine.work.merge({ base, project: landing.base }, landing.pack))
-          await enter({ ...merging, conflicts: merged.conflicts })
-          timer.wrote()
+          await merge(merging, landing.pack)
         } catch (error) {
           if (error instanceof MachineLost || stopped.signal.aborted) throw error
           const reason = `The newer files of the project could not be merged into the machine's: ${errorMessage(error)}`
@@ -261,6 +279,34 @@ export function createMachineWork({ machine, landings, turns, directory, agent, 
       return value
     },
     get newest() { return newest },
+    refresh: (changes, onBlocked) => lane.run(async () => {
+      if (state.merging) await takeNow()
+      const update = await changes(directory, agent, state.base, stopped.signal)
+      if (!update) {
+        pending = undefined
+        return []
+      }
+      // Keep the pre-merge files for recovery until a capture confirms the new base.
+      const { value } = await takeNow()
+      if (value.unread.length || value.omitted?.length) {
+        // Leave the base unchanged. The next call retries the update after the agent repairs the files.
+        const notice = [
+          "Newer project changes are waiting. Use this workspace only to repair these files, then read the updated files.",
+          ...(value.omitted?.length ? [`Shrink or delete these oversized files: ${value.omitted.join(", ")}`] : []),
+          ...(value.unread.length ? [`Make these files readable or delete them: ${value.unread.join(", ")}`] : []),
+        ].join("\n")
+        pending = update.changed
+        if (!onBlocked) throw new Error(notice)
+        onBlocked(notice)
+        return []
+      }
+      if (value.unresolved.length) return value.unresolved
+      // If the reply is lost, check every changed path for markers until a capture confirms the merge.
+      const conflicts = await merge({ ...state, base: update.project, conflicts: update.changed }, update.pack)
+      await takeNow()
+      pending = undefined
+      return conflicts
+    }),
     wrote: timer.wrote,
     commandRuns: timer.commandRuns,
     capture: async () => { await lane.run(takeNow) },

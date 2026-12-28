@@ -10,6 +10,8 @@ import type { ParentNotificationDelivery } from "./module-seams.js"
 /** The agent that a launch opens an execution environment for, with the facts that decide where it works (PI-CLOUD-005).
  *  Its session exists already. */
 export interface ExecutionEnvironmentLaunch {
+  /** The main chat owns an on-demand workspace. Report failures of a landing after its last command settles. */
+  readonly chat?: { readonly onFailure: (message: string) => void }
   readonly sessionId: string
   readonly projectRoot: string
   readonly executionCwd: string
@@ -41,6 +43,12 @@ export interface ExecutionEnvironmentLaunch {
   readonly signal?: AbortSignal
 }
 
+/** The launch owner, not the tools, controls when a chat releases its workspace. */
+export interface OpenedEnvironment extends ExecutionEnvironment {
+  /** Land at a park or loop exit and release the worker when its commands settle. */
+  park?(): Promise<void>
+}
+
 /** How a module gives an agent another execution environment than the project's computer (ARCH-STRUCTURE-048). At most
  *  one enabled module contributes it. */
 export interface ModuleExecutionEnvironments {
@@ -52,7 +60,7 @@ export interface ModuleExecutionEnvironments {
    *  implementation only for a project that uses it, because every launch calls this. A rejection fails the launch and
    *  never moves the agent. When the launch's signal aborts, a pending call rejects promptly and leaves nothing running
    *  that it started, because the stopped agent settles only after this call does. */
-  open(launch: ExecutionEnvironmentLaunch): Promise<ExecutionEnvironment | undefined>
+  open(launch: ExecutionEnvironmentLaunch): Promise<OpenedEnvironment | undefined>
   /** Takes over the project's environments in the one runtime that serves the project (ARCH-RUNTIME-101): it finds again
    *  what an earlier runtime left, and lands the work of each agent that ended meanwhile. Called once, before any `open`
    *  there, also while the module is off, because an agent keeps its environment. It answers at once and works in the
@@ -69,6 +77,8 @@ export interface ServedProject {
   readonly config: Pick<RuntimeConfigOwner, "snapshot">
   /** The folder of each installed skill package that is a file on the project's computer. */
   skillPackages(): readonly string[]
+  /** Reattach a chat's registry to commands left on its workspace, without resuming its loop. */
+  adoptWorkspace?(sessionId: string): Promise<void>
   /** Gives a notice that waits for a parent to its attached runner. */
   readonly deliverNotification: ParentNotificationDelivery
 }

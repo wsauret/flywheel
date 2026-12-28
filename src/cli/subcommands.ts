@@ -336,10 +336,10 @@ async function projectModuleSelection(directories: StartupDirectories, modules: 
 function moduleNounDispatch(name: string, noun: InstalledCliNoun, catalog: readonly FirstPartyModule[] | undefined): SubcommandDispatch {
   return async (args, directories, launcher, resources) => {
     const modules = await projectModuleSelection(directories, catalog)
-    const runs = (verb: CliVerb) => modules.enabledModuleIds.includes(noun.module) || verb.runsWhileOff === true
-    const selected = selectVerb(name, args, noun.verbs, noun.usage, (verb) => verb.answersHelp === true && runs(verb), noun.leadingOptions)
+    const runs = (verb: CliVerb, words: readonly string[]) => modules.enabledModuleIds.includes(noun.module) || verb.runsWhileOff === true || verb.runsWhileOff?.(words) === true
+    const selected = selectVerb(name, args, noun.verbs, noun.usage, (verb) => verb.answersHelp === true && runs(verb, args.slice(1)), noun.leadingOptions)
     if (!selected) return
-    if (!runs(selected.verb)) {
+    if (!runs(selected.verb, selected.args)) {
       console.error(`The ${noun.module} module is off for this project.`)
       process.exitCode = 2
       return
@@ -359,7 +359,8 @@ function moduleNounDispatch(name: string, noun: InstalledCliNoun, catalog: reado
     const prompt: CliCommandContext["prompt"] = async (question, options) => (readline ??= await import("./readline-prompt.js")).promptFromReadline(question, options)
     const cancelledPromptStatus: CliCommandContext["cancelledPromptStatus"] = (cause) => readline !== undefined && cause instanceof readline.PromptCancelled ? readline.promptCancelledExitCode(cause) : undefined
     const machineSetups = modules.contributions.flatMap(({ domain, value }) => domain === "cli" && value.machineSetup ? [value.machineSetup] : [])
-    await selected.verb.run(selected.args, { directories, launcher, resources, accountRequest, prompt, cancelledPromptStatus, enabledModuleIds: modules.enabledModuleIds, machineSetups })
+    const machineEstimates = modules.installedContributions.flatMap(({ domain, value }) => domain === "cli" && value.machineEstimate ? [value.machineEstimate] : [])
+    await selected.verb.run(selected.args, { directories, launcher, resources, accountRequest, prompt, cancelledPromptStatus, enabledModuleIds: modules.enabledModuleIds, machineSetups, machineEstimates })
   }
 }
 

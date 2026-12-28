@@ -22,15 +22,19 @@ type Files = Machine["directories"] | ExecutionEnvironment["files"]
 /** How often a call that waits for its machine says so, which also keeps the watchdog of the dispatcher from ending it. */
 const WAITING_MS = 15_000
 
-export function createCloudEnvironment({ agent, projectRoot, userDataRoot, release }: {
-  readonly agent: AgentMachine
+export function createCloudEnvironment({ agent, projectRoot, userDataRoot, release, holdOutput, returnOutput, session: initialSession }: {
+  readonly session?: { readonly sessionId: string; readonly registry: BackgroundWorkRegistry }
+  /** Keep a parked chat connected until the command has returned its named files. */
+  readonly holdOutput?: () => () => void
+  readonly returnOutput?: AgentMachine["call"]
+  readonly agent: Pick<AgentMachine, "workTree" | "failure" | "inspect" | "call" | "news" | "leftBehind" | "land" | "kept" | "continues" | "leaves">
   readonly projectRoot: string
   readonly userDataRoot: string
   readonly release: WorkCopy["release"]
 }): ExecutionEnvironment {
   const { workTree } = agent
   /** The session whose tools were planned last. */
-  let planned: { readonly sessionId: string; readonly registry: BackgroundWorkRegistry } | undefined
+  let planned = initialSession
 
   /** The machine has its own files outside the work tree. A file that only the project's computer has counts too, because
    *  the read tool reads it there. */
@@ -73,7 +77,7 @@ export function createCloudEnvironment({ agent, projectRoot, userDataRoot, relea
     }
     if (registrationId !== "bash") return remote
     return projectCommands(tool, remote, workTree, kernel.readOnly === true, (changes, signal, act) =>
-      agent.call(sessionId, registry, { writes: changes, signal }, async session => await act(await session.commandFiles())))
+      (changes && returnOutput ? returnOutput : agent.call)(sessionId, registry, { writes: changes, signal }, async session => await act(await session.commandFiles())), holdOutput)
   }
 
   function land(purpose: "handoff" | "child", signal?: AbortSignal): Promise<Landed>

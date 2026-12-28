@@ -124,11 +124,11 @@ Run `flywheel <subcommand> --help` for the details of one subcommand.
 
 | Command | Description |
 | --- | --- |
-| `flywheel cloud-agents status` | Show where agents run, the machine image, and the running machines. |
-| `flywheel cloud-agents setup [--account <number>]` | Show what a setup makes in your AWS account, or set it up. |
+| `flywheel cloud-agents status [--check-idle]` | Show where agents run, the machine image, and the running machines. |
+| `flywheel cloud-agents setup [--account <number>] [--ensure-image]` | Show what a setup makes in your AWS account, or set it up. |
 | `flywheel cloud-agents build [--account <number>]` | Show what goes to AWS, or build the machine image. |
 | `flywheel cloud-agents log` | Show the end of the log of the last failed build. |
-| `flywheel cloud-agents remove [--account <number>]` | Show what a removal takes, or remove it from AWS. |
+| `flywheel cloud-agents remove [--account <number>]` | Remove Cloud agents resources only. Remote machines and their disks stay. |
 
 ### `flywheel skills`
 
@@ -174,7 +174,8 @@ Run `flywheel <subcommand> --help` for the details of one subcommand.
 | `flywheel remote projects [forget <root>]` | List projects a paired device can open, or forget one. |
 | `flywheel remote status` | Show relay, paired device, and process initiation status. |
 | `flywheel remote machines [add <link>\|forget <machine>]` | List, pair with, or forget the machines this terminal opens projects on. |
-| `flywheel remote machines setup [options] [ssh <ssh arguments>]` | Set up another machine over SSH: clone your local environment (--clone `<project>`) or start fresh (--fresh, --repository `<repo>`). --copy-env sends private files, --profile `<profile>` sends a profile, and --no-open leaves the project closed. |
+| `flywheel remote machines setup [options] [ssh <ssh arguments>]` | Set up another machine over SSH or --aws --region `<region>`: clone your local environment (--clone `<project>`) or start fresh (--fresh, --repository `<repo>`). --copy-env sends private files, --profile `<profile>` sends a profile, and --no-open leaves the project closed. |
+| `flywheel remote machines status\|start\|stop\|remove --aws --region <region>` | Manage the AWS machine. Removal keeps the disk unless you specify --delete-disk. |
 | `flywheel remote profile send <profile> [--to <machine>] [--project <n\|name>]` | Send an auth profile to a paired machine and make it the default profile there. |
 
 ### `flywheel workflow`

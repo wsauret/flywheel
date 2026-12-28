@@ -6,33 +6,16 @@ import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/
 import { mergeAbortSignals } from "../../../infra/timing/abort.js"
 import type { FirstPartyModuleComposition } from "../../module-contract/module-catalog.js"
 import { composeFirstPartyModules } from "../../module-contract/module-composition.js"
-import { executionEnvironmentsFromComposition, repeatsMeasurement, type ExecutionEnvironmentLaunch } from "../../module-contract/module-execution-environments.js"
+import { executionEnvironmentsFromComposition, repeatsMeasurement, type ExecutionEnvironmentLaunch, type OpenedEnvironment } from "../../module-contract/module-execution-environments.js"
 import { WorkNotLanded } from "../handoff-failures.js"
-import { landWork } from "../loop/closure/work-landing.js"
-import type { ExecutionEnvironment, WorkCopy } from "../tools/environment/execution-environment.js"
+import { landAtStop } from "../tools/environment/work-landing.js"
+import type { ExecutionEnvironment } from "../tools/environment/execution-environment.js"
 
 const log = Log.create({ service: "work-landing" })
-
-/** The longest that a pause or an end waits for its landing. A landing takes seconds, also for large changes, so a longer
- *  one has stopped. */
-const STOP_LANDING_MINUTES = 2
 
 /** How long a Cancel or a deletion waits for the environment of an agent that no process runs to open. Its landing then
  *  has the limit of every end. */
 const OPEN_TO_LAND_MS = 120_000
-
-/** Lands the changes of an agent whose turn stopped, and answers what did not land. It waits a bounded time, also for a
- *  landing that hangs, and never rejects. An abort of `leave` ends the wait at once: a later landing brings the changes. */
-async function landAtStop(copy: WorkCopy, purpose: "pause" | "end", sessionId: string, leave?: AbortSignal): Promise<UnlandedWork | undefined> {
-  try {
-    const landing = await landWork(copy, purpose, sessionId, mergeAbortSignals(leave, AbortSignal.timeout(STOP_LANDING_MINUTES * 60_000)))
-    return landing.kind === "unlanded" ? landing.work : undefined
-  } catch {
-    if (leave?.aborted) return undefined
-    log.warn("work landing was cut at its time limit", { sessionId, purpose, minutes: STOP_LANDING_MINUTES })
-    return { reason: `they did not land within ${STOP_LANDING_MINUTES} minutes`, ...copy.kept() }
-  }
-}
 
 /** The notice on an agent's session while the agent waits for its environment, with `text` as the environment states it.
  *  Undefined ends the wait. */
@@ -53,7 +36,7 @@ function labelNotice(sessionId: string, label: string | undefined): SessionNotic
   }
 }
 
-/** What one subagent or workflow agent works in: the environment that it `shares` with its parent, else what its own
+/** What one agent works in: the environment that it `shares` with its parent, else what its own
  *  launch opens (ARCH-SESSIONS-058). Only an agent that opened its environment lands and releases it. */
 export function createAgentEnvironment(input: Omit<ExecutionEnvironmentLaunch, "repeatsMeasurement" | "onWait"> & {
   readonly composition: Pick<FirstPartyModuleComposition, "contributions" | "installedContributions">
@@ -64,8 +47,8 @@ export function createAgentEnvironment(input: Omit<ExecutionEnvironmentLaunch, "
   const { composition, reader, shares, onNotice, ...launch } = input
   const { sessionId, executionCwd, continued, commands, signal } = launch
   const contribution = shares ? undefined : executionEnvironmentsFromComposition(composition, continued)
-  let current = shares
-  let own: WorkCopy | undefined
+  let current: OpenedEnvironment | undefined = shares
+  const ownedCopy = () => shares ? undefined : current?.workCopy
   // The landing of the handoff decided what becomes of the file changes, so the end lands nothing more.
   let concluded = false
   let unlanded: UnlandedWork | undefined
@@ -78,7 +61,7 @@ export function createAgentEnvironment(input: Omit<ExecutionEnvironmentLaunch, "
   return {
     get current() { return current },
     /** The work copy that this agent lands. */
-    get own() { return own },
+    get own() { return ownedCopy() },
     /** The file changes that did not land, for which the attempt fails. */
     get unlanded() { return unlanded },
     /** Opens the agent's own environment, or finds the commands of a continued child in the one that it shares. Absent
@@ -95,7 +78,6 @@ export function createAgentEnvironment(input: Omit<ExecutionEnvironmentLaunch, "
             repeatsMeasurement: () => repeatsMeasurement(composition, reader, { sessionId, executionCwd }),
             onWait: (text) => { onNotice(waitNotice(sessionId, text)) },
           })
-          own = current?.workCopy
           signal?.throwIfAborted()
           showLabel()
           return
@@ -122,6 +104,7 @@ export function createAgentEnvironment(input: Omit<ExecutionEnvironmentLaunch, "
     /** Lands the changes of an agent that parks until a Resume. What does not land stays in the copy, and a later landing
      *  brings it. The launch's abort ends the wait. Does nothing for an agent that is paused already. */
     async pause(): Promise<void> {
+      const own = ownedCopy()
       if (!own || paused) return
       paused = true
       await landAtStop(own, "pause", sessionId, signal)
@@ -130,6 +113,7 @@ export function createAgentEnvironment(input: Omit<ExecutionEnvironmentLaunch, "
     resume(): void {
       if (!paused) return
       paused = false
+      const own = ownedCopy()
       if (own && commands) void own.continues(sessionId, commands()).catch((error: unknown) => { log.warn("the environment of a resumed agent did not continue; its next call tries again", { sessionId, error: errorMessage(error) }) })
     },
     /** Ends the agent's use of its environment, once its commands ended. For its own work copy: lands what no handoff landed, then releases the
@@ -140,6 +124,7 @@ export function createAgentEnvironment(input: Omit<ExecutionEnvironmentLaunch, "
      *  - `handed_over`: this runtime leaves and the next one continues it, so nothing lands. */
     async end(stop: "ended" | "paused" | "parked" | "handed_over"): Promise<void> {
       if (current?.label !== undefined) onNotice(labelNotice(sessionId, undefined))
+      const own = ownedCopy()
       if (!own) {
         if (stop !== "handed_over") shares?.workCopy?.childEnded(sessionId)
         return

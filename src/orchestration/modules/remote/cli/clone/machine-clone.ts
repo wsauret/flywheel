@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, realpathSync, renameSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, relative, sep } from "node:path"
 
 import { Log } from "../../../../../infra/diagnostics/log.js"
@@ -30,6 +30,7 @@ export interface ClonePlan {
   readonly target: { readonly home: string; readonly root: string; readonly project: string }
   /** The machine has something at that place already, which stays as it is. */
   readonly occupied: boolean
+  readonly sourceMarker?: string
   /** In the order they are sent. The last one is the default there. */
   readonly profiles: readonly SentAccountProfile[]
   /** The private files to show, by their path on this computer. A continued
@@ -63,7 +64,7 @@ export function exportDirectory({ userDataRoot }: StartupDirectories, runtimeId:
   return join(uploads, createHash("sha256").update(`${runtimeId}\0${source}`).digest("hex").slice(0, 16))
 }
 
-export async function clonePlan(project: KnownProject, account: Pick<MachineAccount, "home" | "exists">, input: PlanInput): Promise<ClonePlan> {
+export async function clonePlan(project: KnownProject, account: Pick<MachineAccount, "home"> & Partial<Pick<MachineAccount, "exists">>, input: PlanInput): Promise<ClonePlan> {
   const { directories, runCommand } = input
   const { accountHome } = directories
   const root = cloneRoot(project.root)
@@ -71,7 +72,7 @@ export async function clonePlan(project: KnownProject, account: Pick<MachineAcco
   const place = root.startsWith(accountHome + sep) ? machinePath(home, relative(accountHome, root)) : machinePath(accountProjectsDir(home), basename(root))
   const target = { home, root: place, project: machinePath(place, relative(root, project.root)) }
   const { continued } = input
-  const occupied = continued ? !continued.units.some((unit) => unit.project) : (await account.exists([place]))[0] ?? false
+  const occupied = continued ? !continued.units.some((unit) => unit.project) : (await account.exists?.([place]))?.[0] ?? false
   const reads = !occupied && continued === undefined
   // The tree is read again when it is copied, so its warnings come then.
   const entries = !reads ? [] : await cloneTree(root, project.root, runCommand, () => {})
@@ -148,6 +149,12 @@ export async function buildClone(plan: ClonePlan, directory: string, { directori
         if (!plan.privatePaths.includes(file.source)) late.push(file.source)
         else if (plan.sendsPrivate && file.path === undefined) outside.push(file)
         else if (plan.sendsPrivate && file.path !== undefined) stagePrivate(file, file.path, staged)
+      }
+      if (plan.sourceMarker) {
+        const folder = join(staged, state)
+        mkdirSync(folder, { recursive: true, mode: 0o700 })
+        if (realpathSync(folder) !== join(realpathSync(staged), state)) throw new Error("The clone marker would leave the copied project.")
+        writeFileSync(join(folder, plan.sourceMarker), "", { flag: "wx", mode: 0o600 })
       }
       if (existsSync(snapshot)) {
         const stagedProject = join(staged, relative(root, project.root))

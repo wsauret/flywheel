@@ -48,7 +48,7 @@ export interface SetupJobs {
   view(projectRoot: string): SetupView | undefined
   /** The part of a setup that sets up the AWS account: since when it runs, or why it failed. */
   accountWork(projectRoot: string): { readonly startedAt: number; readonly failure?: { readonly at: number; readonly problem: CloudAgentsProblem } } | undefined
-  running(projectRoot: string): boolean
+  running(projectRoot?: string): boolean
   /** Passive checks yield to explicit work. Refreshes can wait for the result. */
   checking(projectRoot: string): Promise<void> | undefined
   interruptCheck(projectRoot: string): void
@@ -342,7 +342,7 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
       const { startedAt, failure } = setup
       return { startedAt, ...(failure === undefined ? {} : { failure: { at: failure.at, problem: failure.problem } }) }
     },
-    running: (projectRoot) => runs.has(projectRoot),
+    running: (projectRoot) => projectRoot === undefined ? runs.size > 0 : runs.has(projectRoot),
     checking(projectRoot) {
       const run = runs.get(projectRoot)
       return run?.checking ? run.ended : undefined

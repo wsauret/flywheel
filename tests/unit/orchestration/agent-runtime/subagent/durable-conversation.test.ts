@@ -205,6 +205,7 @@ describe("subagent durable conversation", () => {
     const executionEnvironment = { ...workCopyEnvironment({ holds: (directory) => directory === machineOnly }).environment, directory: async (from: string, requested: string) => resolve(from, requested) }
     const attempts: AgentOptions[] = []
     const dispatchFrom = (surfaces: { executionEnvironment?: typeof executionEnvironment }) => createSubagentDispatch(makeDeps({
+      parentPurpose: "subagent",
       sessionId: "root", sessionDir: harness.projectRoot, sessionEventStore: reader, subagentSessions: authority,
       backgroundTasks: notificationRegistry().backgroundTasks, inheritableRuntimeSurfaces: { accountRequests: noAccountRequests, ...surfaces },
       createRunner: (options) => {

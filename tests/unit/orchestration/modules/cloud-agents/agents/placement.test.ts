@@ -79,6 +79,16 @@ describe("the place of an agent", () => {
     expect(project.recorded()).toHaveLength(1)
   })
 
+  test("a new chat lease follows the project setting but recovery keeps the previous lease", async () => {
+    const project = launches()
+    const chat = { onFailure: () => {} }
+    const local = { ...PROJECT, agents: "this-computer" as const }
+    expect(await project.place({ launch: { chat } })).toEqual(PLACED)
+    expect(await project.place({ project: local, launch: { chat, continued: true } })).toEqual(PLACED)
+    expect(await project.place({ project: local, launch: { chat } })).toBeUndefined()
+    expect(await project.place({ launch: { chat } })).toEqual(PLACED)
+  })
+
   test("is the project's computer for an agent that ran before the project was set up", async () => {
     const project = launches()
     expect(await project.place({ launch: { continued: true } })).toBeUndefined()

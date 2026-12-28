@@ -23,14 +23,15 @@ export const remoteNoun = {
       forms: [{
         // The root help keeps every row within 80 columns, so the flags are in the description.
         syntax: "machines setup [options] [ssh <ssh arguments>]",
-        description: "Set up another machine over SSH: clone your local environment (--clone <project>) or start fresh (--fresh, --repository <repo>). --copy-env sends private files, --profile <profile> sends a profile, and --no-open leaves the project closed.",
+        description: "Set up another machine over SSH or --aws --region <region>: clone your local environment (--clone <project>) or start fresh (--fresh, --repository <repo>). --copy-env sends private files, --profile <profile> sends a profile, and --no-open leaves the project closed.",
+      }, {
+        syntax: "machines status|start|stop|remove --aws --region <region>",
+        description: "Manage the AWS machine. Removal keeps the disk unless you specify --delete-disk.",
       }],
       runsWhileOff: true,
       // Setup has its own help, and a help flag after its `ssh` word is SSH's.
       answersHelp: true,
-      run: async (args, context) => args[0] === "setup"
-        ? (await import("./machine-setup-command.js")).runMachineSetupCommand(args.slice(1), context)
-        : (await import("./machines.js")).runMachines(args, context.directories),
+      run: async (args, context) => (await import("./machine-setup-command.js")).runMachinesCommand(args, context),
     },
     // Run on the machine that holds the profile, which is the device here.
     profile: {

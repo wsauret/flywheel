@@ -1,36 +1,13 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { DebugLog } from "../../../../../../../src/infra/diagnostics/debug-log.js"
-import { NEVER_HELD } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/processor-claims.js"
 import { MachineChanged } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/agent-machine.js"
 import { runHeld } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/machine-holds.js"
 import { createBackgroundWorkRegistry } from "../../../../../../../src/orchestration/session/control/background-work/background-work.js"
-import { temporaryDirectories } from "../../../../../../helpers/directories.js"
 import { eventually } from "../../_in-memory-machine.js"
-import { AGENT, agentProject, commitOf, hours, PLACE } from "./_agent-project.js"
+import { AGENT, commitOf, hours, machineFixture, PLACE, trackBuild, type Agent, type Runtime } from "./_agent-project.js"
 
-const directory = temporaryDirectories()
-const closers: (() => Promise<void> | void)[] = []
-afterEach(async () => { for (const close of closers.splice(0).toReversed()) await close() })
+const { project, runtimeOf, agentOf, closers } = machineFixture()
 
-type Project = ReturnType<typeof agentProject>
-type Runtime = ReturnType<Project["runtime"]>
-type Agent = Awaited<ReturnType<Runtime["agent"]>>
-
-function project(): Project {
-  const made = agentProject(directory("cloud-agent-"))
-  closers.push(made.close)
-  return made
-}
-function runtimeOf(of: Project, options?: Parameters<Project["runtime"]>[0]): Runtime {
-  const made = of.runtime(options)
-  closers.push(made.crash)
-  return made
-}
-async function agentOf(runtime: Runtime, options?: Parameters<Runtime["agent"]>[1]): Promise<Agent> {
-  const agent = await runtime.agent(AGENT, options)
-  closers.push(async () => { await agent.release("handed_over") })
-  return agent
-}
 const captureOf = async (runtime: Runtime, files: string): Promise<void> => {
   for (let turn = 0; turn < 400; turn += 1) {
     if ((await runtime.states.capture(AGENT))?.work === commitOf(files)) return
@@ -48,15 +25,6 @@ const hangs = (agent: Agent, runtime: Runtime) => {
   const call = agent.call(AGENT, runtime.registry, {}, async () => await agent.inspect(async ({ work }) => await work.leftovers()))
   call.catch(() => {})
   return call
-}
-
-/** A command that runs on the machine. */
-const trackBuild = (runtime: Runtime): void => {
-  const meta = { id: "command-1", type: "background_command", description: "bun run build", summary: "Build the app", toolUseId: "call-1", notificationKey: "command:command-1" } as const
-  runtime.registry.track({
-    done: new Promise(() => {}), startedAtMs: 0, hostClose: "detach", kill: { run: () => {} }, readOutput: async () => "", meta,
-    command: { owner: "machine", meta, logPath: "/log", startedAtMs: 0, heldTime: NEVER_HELD, stoppedBy: () => undefined, lastOutputAt: async () => undefined, callResult: async () => undefined },
-  })
 }
 
 describe("an agent's machine", () => {
@@ -78,6 +46,34 @@ describe("an agent's machine", () => {
     expect(home.cloud.machines).toHaveLength(1)
     expect(runtime.waits).toEqual(["Starting machine", undefined])
     expect(await runtime.holds.of(AGENT)).toMatchObject([{ machineId: home.running()[0] }])
+  })
+
+  test.each([
+    { problem: "oversized", omitted: ["build.bin"], unread: [], file: "build.bin" },
+    { problem: "unreadable", omitted: [], unread: ["report.txt"], file: "report.txt" },
+  ])("a chat can repair an $problem file while newer project changes wait", async ({ omitted, unread, file }) => {
+    const home = project()
+    const runtime = runtimeOf(home, { askMs: 60_000 })
+    const chat = await agentOf(runtime, { chat: true })
+    const machine = await chat.inspect(async placed => placed)
+    trackBuild(runtime)
+    home.directory.files = "child"
+    {
+      using _capture = spyOn(machine.work, "capture").mockResolvedValue({
+        value: { kind: "unchanged", omitted, unread, unresolved: [] },
+        bytes: new Uint8Array(),
+      })
+      expect(await chat.read()).toBe("start")
+      expect(chat.news(AGENT)).toContain(file)
+      expect(await chat.land("child")).toMatchObject({ kind: "refused", text: expect.stringContaining(file) })
+      expect(home.landed).toHaveLength(0)
+      await chat.write("start")
+    }
+    expect(await chat.land("handoff")).toMatchObject({ kind: "refused", text: expect.stringContaining("a.txt") })
+    expect(home.landed).toHaveLength(0)
+    expect(await chat.read()).toBe("child")
+    expect(await chat.land("handoff")).toEqual({ kind: "landed" })
+    expect(home.directory.files).toBe("child")
   })
 
   test("tells each session once per increase in Linux kills without refusing a handoff", async () => {

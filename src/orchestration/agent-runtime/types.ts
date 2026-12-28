@@ -271,7 +271,7 @@ export interface RuntimeToolSurfaces extends RunnerToolSurfaces {
   persistentProcesses?: PersistentProcessClient | BridgedPersistentProcessClient;
   allowPersistentProcesses?: () => boolean | Promise<boolean>;
   /** What the agent works in (ARCH-RUNTIME-097), which its launch opened. A child has it only when it works in the same
-   *  copy of the work tree (`WorkCopy.holds`). Absent means the project's computer, where the person's chat and headless runs always work. A side call uses no part of it. */
+   *  copy of the work tree (`WorkCopy.holds`). Absent means the project's computer, where headless runs always work. A side call uses no part of it. */
   executionEnvironment?: ExecutionEnvironment;
   /** Reads the person's `shell_write_guard` when the shell checks a command (`shellWriteGuardObserver`). */
   enforcedShellWriteGuard?: () => Promise<boolean>;

@@ -42,6 +42,8 @@ export interface CliCommandContext {
   readonly enabledModuleIds: readonly string[]
   /** Settings senders of the enabled CLI nouns. */
   readonly machineSetups?: readonly MachineSetupContribution[]
+  /** Regional charges to show before the person accepts a managed project. */
+  readonly machineEstimates?: readonly ((region: string) => Promise<string>)[]
   /** Sends `request` to the noun's module service in the lane's one account
    *  service, which holds the module's account state live, and calls
    *  `onAnswer` with each answer until the service ends the request. It
@@ -74,10 +76,9 @@ export interface CliVerbSummary {
 }
 
 export interface CliVerb extends CliVerbSummary {
-  /** The verb prepares an account for its module, such as a setup, so it
-   *  runs while the project turns the module off. Every other verb of a
-   *  module that is off is refused. */
-  readonly runsWhileOff?: true
+  /** Allow setup while the module is off, or admit only a declared read-only
+   *  form of this verb. The predicate receives the arguments after the verb. */
+  readonly runsWhileOff?: true | ((args: readonly string[]) => boolean)
   /** The verb prints help of its own for `--help` and `-h`, such as a usage
    *  that names its options, or a help flag that belongs to a command it
    *  passes its arguments to. Dispatch then runs it for a help flag, while
@@ -95,6 +96,7 @@ export interface CliVerb extends CliVerbSummary {
  *  noun. Composition rejects two modules that claim one noun. */
 export interface CliNounContribution {
   readonly machineSetup?: MachineSetupContribution
+  readonly machineEstimate?: (region: string) => Promise<string>
   /** The noun's usage: help prints it to stdout, also the help of a verb that does not answer help itself, and a
    *  missing or unknown verb prints it to stderr. */
   readonly usage: string

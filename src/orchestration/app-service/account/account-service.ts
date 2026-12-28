@@ -1,3 +1,4 @@
+import { statSync } from "node:fs"
 import { runAccountShutdownBarrier } from "../runtime/runtime-shutdown.js"
 import type { ProjectServingClaim } from "../runtime/project-serving-lane.js"
 import type { StartupReached } from "../../../protocol/runtime/startup-steps.js"
@@ -9,6 +10,13 @@ import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
 import { startRefusalOf } from "../../../protocol/runtime/serve-handshake.js"
 
 const log = Log.create({ service: "account-service" })
+
+/** A root-owned reservation on the host's volatile file system. Its modification
+ * time is the deadline in case the caller disappears before the power change. */
+export const POWER_RESERVATION = "/run/flywheel-power"
+export function powerReserved(path = process.platform === "linux" ? POWER_RESERVATION : undefined): boolean {
+  return path !== undefined && (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0) > Date.now()
+}
 
 /** How long the refusals of one project count before their number is recorded,
  *  when nothing ends them sooner. */
@@ -35,6 +43,7 @@ interface AccountProjectRuntime {
 }
 
 export interface AccountServiceOptions<Runtime extends AccountProjectRuntime> {
+  readonly powerReservation?: string
   readonly canonicalizeProjectRoot: (projectRoot: string) => string
   /** Claims the project for this service before it opens. Its release runs
    *  when the project's slot is gone. A claim may wait for a previous owner
@@ -152,6 +161,7 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
   const openCanonical = (root: string, requester?: ProjectOpenRequester, onStartupStep?: (reached: StartupReached) => void): Promise<Runtime> => {
     if (admission === "closed") return Promise.reject(new Error("Account service is closing"))
     if (admission === "starting") return admissionDecided.promise.then(() => openCanonical(root, requester, onStartupStep))
+    if (powerReserved(options.powerReservation)) return Promise.reject(new Error("This machine is stopping. Try again after it starts."))
     const current = projects.get(root)
     if (current?.state === "opening") return awaitOpening(current, onStartupStep)
     if (current?.state === "open") return Promise.resolve(current.runtime)

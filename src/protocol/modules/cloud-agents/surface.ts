@@ -277,7 +277,7 @@ function endedItems({ ended }: CloudAgentsView, reader: CloudAgentsReader): read
   if (ended?.problem !== undefined) return cloudAgentsProblemItems("ended", ended.problem, reader)
   if (ended?.kind !== "removal") return []
   const remaining = ended.remaining ?? []
-  return remaining.length === 0 ? [text("removed", "Flywheel removed everything that it made in your AWS account.", "success")] : [
+  return remaining.length === 0 ? [text("removed", "Flywheel removed the selected Cloud agents resources. Remote machines and their disks stay.", "success")] : [
     text("removed", "Flywheel removed what it could. This is still in your AWS account:", "warning"),
     ...remaining.map(({ object, reason }): CloudAgentsItem => ({ kind: "fact", id: `remaining-${object}`, label: object, value: "", detail: reason })),
   ]
@@ -583,7 +583,7 @@ function removalItems(view: CloudAgentsView, state: CloudAgentsSurfaceState, rea
       text("others", `${plural(others, "other Flywheel installation uses", "other Flywheel installations use")} this account${everyone ? "" : ", so the bucket and the build role stay"}.`, "warning"),
       { kind: "switch" as const, id: "everyone", label: "Also remove what they made", on: everyone, working: false, detail: "Their cloud agents then stop working.", act: { type: "everyone" as const } },
     ]),
-    text("kept", "The role AWSServiceRoleForRolesAnywhere stays. AWS made it, and other tools can use it.", "muted"),
+    text("kept", "Remote machines and their disks stay. The role AWSServiceRoleForRolesAnywhere stays. AWS made it, and other tools can use it.", "muted"),
     ...(view.ended?.kind === "removal" && view.ended.problem !== undefined ? cloudAgentsProblemItems("ended", view.ended.problem, reader) : []),
     action("cancel-removal", "Keep it", { type: "page", page: "overview" }),
     action("confirm-removal", `Remove from account ${account}`, { type: "send", mutation: { type: "cloud_agents.remove", confirmedAccount: account, ...(everyone ? { everyone: true as const } : {}) } }, "danger"),

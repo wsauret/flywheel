@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { mkdirSync, rmdirSync, unlinkSync } from "node:fs"
+import { mkdirSync, rmdirSync, unlinkSync, writeFileSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
@@ -40,6 +40,30 @@ describe("AccountService", () => {
     expect(events).toEqual(["claim /project", "open /project"])
     await service.dispose()
     expect(events).toEqual(["claim /project", "open /project", "stop hub"])
+  })
+
+  test("a power reservation refuses a device wake until cancellation or expiry", async () => {
+    const reservation = join(directory("fw-power-"), "reservation")
+    const service = createAccountService<Runtime>({
+      canonicalizeProjectRoot: root => root,
+      powerReservation: reservation,
+      openProject: async root => ({ root, dispose: async () => {} }),
+      recordTrustedAttach: async () => {},
+    })
+    service.openAdmission()
+    try {
+      writeFileSync(reservation, "")
+      utimesSync(reservation, new Date(), new Date(Date.now() + 60_000))
+      await expect(service.open("/first", "device wake")).rejects.toThrow("stopping")
+      expect(service.slots().size).toBe(0)
+      unlinkSync(reservation)
+      expect((await service.open("/first", "device wake")).root).toBe("/first")
+      writeFileSync(reservation, "")
+      utimesSync(reservation, 0, 0)
+      expect((await service.open("/second", "device wake")).root).toBe("/second")
+    } finally {
+      await service.dispose()
+    }
   })
 
   test("closing admission refuses every open that waits for it, and the disposal settles", async () => {

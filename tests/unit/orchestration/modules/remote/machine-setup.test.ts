@@ -3,16 +3,14 @@ import { Redacted } from "effect"
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, posix } from "node:path"
 
+import { runMachines } from "../../../../../src/orchestration/modules/remote/cli/machines.js"
 import type { SetupClient } from "../../../../../src/orchestration/modules/remote/cli/machine-pairing.js"
 import { runMachineSetup, type MachineSetupDependencies } from "../../../../../src/orchestration/modules/remote/cli/machine-setup.js"
 import type { SshCommand } from "../../../../../src/orchestration/modules/remote/terminal/ssh-run.js"
 import { lingerNotice } from "../../../../../src/protocol/client/copy/process-initiation-copy.js"
-import type { MachinePickerSnapshot, RemoteRuntimeSummary } from "../../../../../src/protocol/modules/remote/machine-picker.js"
-import { machinePlacementId } from "../../../../../src/protocol/modules/remote/project-creation.js"
-import type { RemoteSelection } from "../../../../../src/protocol/modules/remote/relay-device.js"
-import { DEFAULT_RELAY_URL, pairingCodeUrl, pairingRuntimeId, parsePairingCodeUrl, type Placement } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
-import { RUNTIME_PROTOCOL_VERSION } from "../../../../../src/protocol/runtime-liveness.js"
+import type { Placement } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { box, fakeClient, LINK, MACHINE, placement, RELEASE } from "./_machine-client.js"
 import { loopbackHost, machineHome } from "./_machine-loopback.js"
 
 /** `flywheel remote machines setup` on the person's own computer
@@ -20,10 +18,6 @@ import { loopbackHost, machineHome } from "./_machine-loopback.js"
  *  pairs from `LINK` and creates projects as the machine answers, and the
  *  run replays what SSH and the machine would write. */
 
-const RELEASE = { version: "1.2.3", protocolVersion: RUNTIME_PROTOCOL_VERSION }
-const LINK = pairingCodeUrl("https://remote.example.test", { v: 1, relay: DEFAULT_RELAY_URL, publicKey: "A".repeat(43), windowId: "window", secret: "secret", label: "box", expiresAt: 1 })
-/** The runtime id that pairing from `LINK` proves: the digest of its key. */
-const MACHINE = await pairingRuntimeId(parsePairingCodeUrl(LINK))
 /** The SSH run that pairs: the machine's pairing window shows `LINK`. */
 const PAIRING = { output: [LINK], status: 0 }
 const temporary = temporaryDirectories()
@@ -32,65 +26,14 @@ const SIGNED_IN = { output: ["flywheel-github already octocat"], status: 0 }
 /** The machine's reason for a clone that git had no credential for. */
 const REFUSED = "The machine could not read me/private. Check the name, and give the machine git access to it: run `gh auth login` and `gh auth setup-git` on the machine, or set up an SSH key or a git credential helper there. Git said: fatal: could not read Username for 'https://github.com': terminal prompts disabled"
 
-function placement(id: string, projectLabel: string, version = RELEASE.version): Placement {
-  return { id, projectLabel, version, protocolVersion: RUNTIME_PROTOCOL_VERSION, state: "live" }
-}
-
-/** The machine `box` as presence shows it once it is awake. */
-function box(options: { readonly version?: string; readonly projects?: readonly Placement[]; readonly runtimeId?: string } = {}): RemoteRuntimeSummary {
-  const runtimeId = options.runtimeId ?? MACHINE
-  return { runtimeId, label: "box", relay: DEFAULT_RELAY_URL, presence: "online", placements: [placement(machinePlacementId(runtimeId), "box", options.version), ...options.projects ?? []] }
-}
-
-/** A relay client paired with `paired`, which pairs `box` from `LINK` and
- *  clones each repository, failing with the reasons `clones` maps it to,
- *  one reason for each attempt, before it succeeds. Pairing fails with
- *  `pairingFailures` first, in the same way. */
-function fakeClient(options: { readonly pairingFailures?: readonly string[]; readonly paired?: readonly RemoteRuntimeSummary[]; readonly machine?: RemoteRuntimeSummary; readonly clones?: ReadonlyMap<string, readonly string[]> } = {}) {
-  let runtimes = [...options.paired ?? []]
-  const failures = new Map([...options.clones ?? []].map(([repository, reasons]) => [repository, [...reasons]]))
-  const pairingFailures = [...options.pairingFailures ?? []]
-  let selected: RemoteSelection | undefined
-  const listeners = new Set<(snapshot: MachinePickerSnapshot) => void>()
-  const snapshot = (): MachinePickerSnapshot => ({ deviceLabel: "laptop", runtimes, selected, pairing: { status: "idle" } })
-  const client: SetupClient & { closed: boolean } = {
-    deviceId: "laptop-device",
-    closed: false,
-    snapshot,
-    onChange(listener) {
-      listeners.add(listener)
-      return () => { listeners.delete(listener) }
-    },
-    async pair(code) {
-      if (code !== LINK) throw new Error("not a Flywheel pairing code")
-      const failure = pairingFailures.shift()
-      if (failure !== undefined) throw new Error(failure)
-      runtimes = [...runtimes.filter(({ runtimeId }) => runtimeId !== MACHINE), options.machine ?? box()]
-    },
-    async setLabel() {},
-    select(selection) { selected = selection },
-    async forget() {},
-    async createProject(runtimeId, repository) {
-      const failure = failures.get(repository)?.shift()
-      if (failure !== undefined) throw new Error(failure)
-      const created = placement(`placement-${repository.replaceAll("/", "-")}`, repository.split("/").at(-1) ?? repository)
-      runtimes = runtimes.map((runtime) => runtime.runtimeId === runtimeId ? { ...runtime, placements: [...runtime.placements, created] } : runtime)
-      selected = { runtimeId, placementId: created.id }
-      return selected
-    },
-    close() { client.closed = true },
-  }
-  return client
-}
-
 interface Script { readonly say?: readonly string[]; readonly questions?: readonly string[]; readonly output?: readonly string[]; readonly status: number }
 
 /** What a command of setup is for, by text that only it holds. */
-const KINDS = [["pair", "remote pair"], ["github", "gh auth"], ["github", "auth login"], ["inspect", "--inspect-project"], ["tools", "mise"], ["receive", "--receive"], ["identity", "git config"]] as const
+const KINDS = [["signin", "aws sso login"], ["setup", "cloud-agents setup --ensure-image"], ["pair", "remote pair"], ["github", "gh auth"], ["github", "auth login"], ["inspect", "--inspect-project"], ["tools", "mise"], ["receive", "--receive"], ["identity", "git config"]] as const
 
 /** The machine behind SSH, with its account home at `home`. It answers each
  *  command by what the command is for, and the real receiver takes uploads. */
-function fakeSsh(scripts: { readonly pair?: Script; readonly github?: Script; readonly inspect?: Script | ((placement: string) => Script); readonly tools?: Script; readonly home?: string; readonly cutAfterParts?: number } = {}) {
+function fakeSsh(scripts: { readonly signin?: Script; readonly build?: Script; readonly pair?: Script; readonly github?: Script; readonly inspect?: Script | ((placement: string) => Script); readonly tools?: Script; readonly home?: string; readonly cutAfterParts?: number } = {}) {
   const home = scripts.home ?? machineHome(temporary("fw-machine-"))
   const loopback = loopbackHost(home, scripts.cutAfterParts === undefined ? {} : { cutAfterParts: scripts.cutAfterParts })
   const runs: { readonly kind: string; readonly command: readonly string[]; readonly env: SshCommand["env"]; readonly answers: string[]; ended: boolean }[] = []
@@ -104,6 +47,7 @@ function fakeSsh(scripts: { readonly pair?: Script; readonly github?: Script; re
     if (kind === "receive") return await loopback.host.start(last, terminal, stdin)
     const inspect = scripts.inspect ?? TARGET
     const answer = new Map<string, Script>([
+      ["signin", scripts.signin ?? { status: 0 }], ["setup", scripts.build ?? { status: 0 }],
       ["pair", scripts.pair ?? PAIRING], ["github", scripts.github ?? SIGNED_IN], ["tools", scripts.tools ?? { status: 0 }],
       ["inspect", typeof inspect === "function" ? inspect(last) : inspect],
     ])
@@ -221,6 +165,142 @@ function withProjects(run: ReturnType<typeof setup>): typeof run.deps {
   save(join(second, ".env"), "TOKEN=fixture-value\n")
   return { ...run.deps, directories: { ...run.deps.directories, projectRoot: second, executionCwd: second }, projects: () => [{ root: first, label: "first" }, { root: second, label: "second" }] }
 }
+
+const AWS = ["--aws", "--aws-profile", "sandbox", "--region", "us-east-2"]
+const ACCOUNT = "123456789012"
+
+function managed(ssh: ReturnType<typeof fakeSsh>) {
+  const events: string[] = []
+  const aws = ({ profile, region }: { profile: string; region: string }) => ({
+    async plan() {
+      events.push(`plan ${profile} ${region}`)
+      return { account: ACCOUNT, home: ssh.home, summary: `AWS account ${ACCOUNT}, ${region}: EC2 $0.10/hour, disk $8/month` }
+    },
+    async ensure() {
+      events.push("ensure")
+      return { instance: "i-1234", guard: (command: string) => command, ssh: { words: ["ssh", "managed"], env: {} }, async cleanup() { events.push("cleanup") } }
+    },
+    async status() { events.push("status"); return "stopped" },
+    async start() { events.push("start"); return "started" },
+    async stop() { events.push("stop"); return "stopped" },
+    async removalPlan() { events.push("status"); return { account: ACCOUNT, summary: "stopped", target: "target" } },
+    async remove(disk: boolean) { events.push(disk ? "delete disk" : "retain disk"); return "removed" },
+  })
+  return { aws, events }
+}
+
+describe("managed AWS machine", () => {
+  test("before any spend, one decision covers the price and the exact clone, including private files", async () => {
+    const ssh = fakeSsh()
+    const { aws, events } = managed(ssh)
+    const run = setup(fakeClient(), ssh, ["n"])
+    const deps = withProjects(run)
+    expect(await runMachineSetup([...AWS, "--clone", "second"], { ...deps, aws, machineEstimates: [async region => `Workers in ${region}: $0.05/hour`] })).toBe(0)
+    expect(run.printed).toContain("Workers in us-east-2: $0.05/hour")
+    const preview = run.printed.join("\n")
+    expect(preview).toContain("$0.10/hour")
+    expect(preview).toContain("profile sandbox")
+    expect(preview.match(/AWS account \d+/g)).toEqual([`AWS account ${ACCOUNT}`])
+    expect(run.printed).toContain(`    ${join(deps.directories.projectRoot, ".env")}`)
+    expect(run.asked).toHaveLength(1)
+    expect(events).toEqual(["plan sandbox us-east-2"])
+    expect(ssh.runs).toEqual([])
+  })
+
+  test("a confirmed clone uses the managed connection, signs in and enrolls the target project before opening", async () => {
+    const ssh = fakeSsh()
+    const { aws, events } = managed(ssh)
+    const run = setup(fakeClient(), ssh, [ACCOUNT])
+    const deps = withProjects(run)
+    save(join(deps.directories.accountHome, ".aws/config"), "[profile sandbox]\nsso_session = team\naws_secret_access_key = fixture-key\n")
+    expect(await runMachineSetup([...AWS, "--clone", "second", "--profile", "Team"], { ...deps, aws })).toBe(0)
+    expect(events).toEqual(["plan sandbox us-east-2", "ensure", "cleanup"])
+    expect(run.asked).toHaveLength(1)
+    expect(run.sent).toContain("profile team-2 as team-2-there")
+    expect(readFileSync(join(ssh.home, ".aws/config"), "utf8")).toBe("[profile sandbox]\nsso_session = team\n")
+    expect(ssh.kinds()).toEqual(["pair", "identity", "github", "receive", "tools", "signin", "setup"])
+    for (const { command } of ssh.runs) expect(command[1]).toBe("managed")
+    const command = ssh.runs.at(-1)?.command.at(-1)
+    expect(command).toContain(`cd '${ssh.home}/second'`)
+    expect(command).toContain("--profile 'sandbox' --region 'us-east-2'")
+    expect(command).toContain(ACCOUNT)
+    expect(run.opened).toHaveLength(1)
+  })
+
+  test("fresh setup requires the planned account, reports the target sign-in failure and leaves the project reachable", async () => {
+    const ssh = fakeSsh({ signin: { status: 1, say: ["No SSO profile"] } })
+    const { aws, events } = managed(ssh)
+    const run = setup(fakeClient(), ssh, [], { interactive: false })
+    const config = "[profile sandbox]\nsso_session = team\nsso_account_id = 123456789012\nsso_role_name = Builder\n[sso-session team]\nsso_region = us-east-2\nsso_start_url = https://example.test/start\n"
+    save(join(run.deps.directories.accountHome, ".aws/config"), config + "[profile other]\naws_secret_access_key = fixture-key\n")
+    const args = [...AWS, "--repository", "octocat/Spoon-Knife"]
+    expect(await runMachineSetup(args, { ...run.deps, aws })).toBe(0)
+    expect(run.printed.join("\n")).toContain(`--account ${ACCOUNT}`)
+    expect(await runMachineSetup([...args, "--account", "000000000000"], { ...run.deps, aws })).toBe(1)
+    expect(events).not.toContain("ensure")
+    expect(await runMachineSetup([...args, "--account", ACCOUNT], { ...run.deps, aws })).toBe(1)
+    expect(ssh.kinds()).toEqual(["pair", "github", "inspect", "receive", "tools", "signin"])
+    expect(readFileSync(join(ssh.home, ".aws/config"), "utf8")).toBe(config)
+    expect(run.errors.join("\n")).toContain("No SSO profile")
+    expect(run.errors.join("\n")).toContain("aws configure sso")
+    expect(run.errors.join("\n")).toContain("aws ssm start-session --target i-1234 --profile 'sandbox' --region 'us-east-2'")
+    expect(run.errors.join("\n")).toContain("sudo -iu ec2-user")
+    expect(run.printed.join("\n")).toContain("flywheel --remote")
+    expect(events.at(-1)).toBe("cleanup")
+    expect(run.sent).toEqual([])
+  })
+
+  test.each(["registration", "image build"])("retry after interruption at %s prepares the same clone and keeps its edits", async stage => {
+    const ssh = fakeSsh({ build: { status: 1, output: ["No model access"] } })
+    const { aws } = managed(ssh)
+    const run = setup(fakeClient(), ssh, [ACCOUNT])
+    const deps = withProjects(run)
+    const args = [...AWS, "--clone", "second"]
+    const runSsh: typeof deps.runSsh = (command, terminal) => {
+      if (stage === "registration" && command.words.at(-1)?.includes("mise")) throw new Error("Connection lost before preparation")
+      return deps.runSsh(command, terminal)
+    }
+    expect(await runMachineSetup(args, { ...deps, aws, runSsh })).toBe(1)
+    if (stage === "registration") expect(run.errors).toContain("Connection lost before preparation")
+    else expect(run.printed).toContain("No model access")
+    expect(run.opened).toEqual([])
+    const root = join(ssh.home, "second")
+    save(join(root, "b.txt"), "target edit")
+    const again = fakeSsh({ home: ssh.home, inspect: { output: [JSON.stringify({ home: ssh.home, root })], status: 0 } })
+    const next = setup(fakeClient({ machine: box({ projects: [placement("kept", "second")] }) }), again, [ACCOUNT])
+    expect(await runMachineSetup(args, { ...next.deps, directories: deps.directories, projects: deps.projects, aws })).toBe(0)
+    expect(next.opened).toEqual([`${MACHINE}.kept`])
+    expect(again.kinds().slice(-3)).toEqual(["tools", "signin", "setup"])
+    expect(readFileSync(join(root, "b.txt"), "utf8")).toBe("target edit")
+  })
+
+  test.each(["source", "repository"])("a different %s cannot send settings or enroll the occupied clone", async mismatch => {
+    const ssh = fakeSsh()
+    const { aws } = managed(ssh)
+    const run = setup(fakeClient(), ssh, [ACCOUNT])
+    const deps = withProjects(run)
+    const args = [...AWS, "--clone", "second"]
+    expect(await runMachineSetup(args, { ...deps, aws })).toBe(0)
+    const root = join(ssh.home, "second")
+    const repository = mismatch === "repository" ? "github.com/example/other" : undefined
+    const again = fakeSsh({ home: ssh.home, inspect: { output: [JSON.stringify({ home: ssh.home, root, repository })], status: 0 } })
+    const next = setup(fakeClient({ machine: box({ projects: [placement("kept", "second")] }) }), again, [ACCOUNT])
+    const source = mismatch === "source" ? withProjects(next) : { ...next.deps, directories: deps.directories, projects: deps.projects }
+    expect(await runMachineSetup(args, { ...source, aws })).toBe(1)
+    expect(next.sent).toEqual([])
+    expect(again.kinds()).not.toContain("setup")
+  })
+
+  test("lifecycle previews a start and keeps the disk unless deletion is separately requested", async () => {
+    const { aws, events } = managed(fakeSsh())
+    const run = setup(fakeClient(), fakeSsh(), [])
+    const io = { log: run.deps.print, error: run.deps.error, aws }
+    for (const args of [["status"], ["start"], ["start", "--account", ACCOUNT], ["stop"], ["remove", "--account", ACCOUNT, "--target", "target"], ["remove", "--delete-disk", "--account", ACCOUNT, "--target", "target"]]) {
+      await runMachines([...args, ...AWS], run.deps.directories, io)
+    }
+    expect(events.filter((event) => !event.startsWith("plan"))).toEqual(["status", "start", "stop", "status", "retain disk", "status", "delete disk"])
+  })
+})
 
 describe("flywheel remote machines setup", () => {
   test("Enter clones the project of the current folder after one Start question, and signs in before the upload", async () => {

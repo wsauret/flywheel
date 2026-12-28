@@ -10,6 +10,7 @@ import type { ChatSessionDeps } from "../types.js"
 
 interface ChatRequestOptionsInput {
   readonly deps: ChatSessionDeps
+  readonly workspace: () => Promise<import("../../agent-runtime/tools/environment/execution-environment.js").ExecutionEnvironment | undefined>
   readonly surfaces: Required<Pick<RunnerToolSurfaces, "background" | "foregroundBashHold" | "askUser">>
   readonly awaitDurableFacts: () => Promise<void>
   /** The chat's provider session identity, which its sends and its pre-start share. */
@@ -35,7 +36,8 @@ export function createChatRequestOptions(input: ChatRequestOptionsInput) {
     captureCommittedForkMessages: () => deps.treeWriter.captureCommittedForkMessages(),
   }) as const
 
-  function send(selectedModel: ResolvedRole | undefined, provider: ProviderSession) {
+  async function send(selectedModel: ResolvedRole | undefined, provider: ProviderSession) {
+    const executionEnvironment = await input.workspace()
     return {
       agentRegistry: deps.personas,
       model: selectedModel?.model,
@@ -65,6 +67,7 @@ export function createChatRequestOptions(input: ChatRequestOptionsInput) {
       runtimeSurfaces: {
         recall: (recallInput) => deps.treeWriter.recall(recallInput),
         ...surfaces,
+        ...(executionEnvironment ? { executionEnvironment } : {}),
         startWorkflow: deps.startWorkflow,
         workflowMode: deps.workflowMode,
         ...(deps.sessionMessaging ? { sessions: deps.sessionMessaging } : {}),
@@ -112,7 +115,7 @@ export function createChatRequestOptions(input: ChatRequestOptionsInput) {
     async prestart(provider: ProviderSession) {
       const roles = await deps.resolveRoles()
       const options: AgentOptions & { readonly providerSession: ProviderSession } = {
-        ...send(roles.get("chat"), provider),
+        ...await send(roles.get("chat"), provider),
         conversation: { ...tree(input.providerSessionKey()), priorMessages: [], append: () => {}, reserveMessageId: async () => randomUUID() },
         lifecycle: { kind: "one-shot" },
         onEvent: () => {},

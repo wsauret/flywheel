@@ -51,9 +51,10 @@ function fileNames(input: RuntimeToolInput, workTree: string, directory: string)
   return { inputs, outputs }
 }
 
-function commandFolder(cwd: string, { inputs, outputs }: ReturnType<typeof fileNames>, transfer: Transfer): NonNullable<ToolContext["commandFiles"]> {
+function commandFolder(cwd: string, { inputs, outputs }: ReturnType<typeof fileNames>, transfer: Transfer, holdOutput?: () => () => void): NonNullable<ToolContext["commandFiles"]> {
   let created = false
   let source: Files | undefined
+  let release: (() => void) | undefined
   return {
     async stage(signal) {
       await mkdir(cwd, { mode: 0o700 })
@@ -76,6 +77,7 @@ function commandFolder(cwd: string, { inputs, outputs }: ReturnType<typeof fileN
           await mkdir(join(cwd, ...commandEntry(path).parts), { recursive: true })
         }
       })
+      if (outputs.length) release = holdOutput?.()
     },
     async finish(success, signal) {
       const failures: string[] = []
@@ -104,6 +106,7 @@ function commandFolder(cwd: string, { inputs, outputs }: ReturnType<typeof fileN
         try { await rm(cwd, { recursive: true, force: true }) }
         catch (error) { failures.push(`Could not remove the command folder: ${errorMessage(error)}`) }
       }
+      release?.()
       return failures.length ? failures.join("\n") : undefined
     },
   }
@@ -111,7 +114,7 @@ function commandFolder(cwd: string, { inputs, outputs }: ReturnType<typeof fileN
 
 /** Only the dispatched Bash input selects the computer. No message from the machine participates, including a
  *  tool's repairs. Admission chooses the same private working directory that execution will create after approval. */
-export function projectCommands(local: RuntimeTool, remote: RuntimeTool, workTree: string, readOnly: boolean, transfer: Transfer): RuntimeTool {
+export function projectCommands(local: RuntimeTool, remote: RuntimeTool, workTree: string, readOnly: boolean, transfer: Transfer, holdOutput?: () => () => void): RuntimeTool {
   const admitted = new WeakMap<RuntimeToolInput, Pick<ToolContext, "executionCwd" | "commandFiles" | "executionEnvironment">>()
   return {
     ...remote,
@@ -126,7 +129,7 @@ export function projectCommands(local: RuntimeTool, remote: RuntimeTool, workTre
         const files = fileNames(input, workTree, context.executionCwd)
         if (readOnly && files.outputs.length) return "A read-only agent cannot return files to the project."
         const cwd = join(tmpdir(), `flywheel-command-${randomUUID()}`)
-        const here = { executionEnvironment: LOCAL_ENVIRONMENT, executionCwd: cwd, commandFiles: commandFolder(cwd, files, transfer) }
+        const here = { executionEnvironment: LOCAL_ENVIRONMENT, executionCwd: cwd, commandFiles: commandFolder(cwd, files, transfer, holdOutput) }
         const refusal = await local.executionPolicy?.(input, { ...context, ...here })
         if (refusal === undefined) admitted.set(input, here)
         return refusal

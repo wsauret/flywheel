@@ -56,6 +56,7 @@ function serveCloudAgentsRequests(control: CloudAgentsControl): AccountModuleReq
     const works = (): boolean => control.view(projectRoot).work !== null
 
     switch (request.type) {
+      case "idle": return await answer({ type: "idle", idle: control.idle() })
       case "status":
         // Nothing tells a command about a price that arrives after its answer.
         await control.readPrice(projectRoot)
@@ -69,7 +70,13 @@ function serveCloudAgentsRequests(control: CloudAgentsControl): AccountModuleReq
         return await answer({ type: "account-plan", profile, plan: await control.accountPlan({ profile, region: request.region }) })
       }
       case "removal-plan": return await answer({ type: "removal-plan", plan: await control.removalPlan(projectRoot, request) })
-      case "set-up": return await follow(control.setUp(projectRoot, request), works)
+      case "set-up": {
+        if (!request.ensureImage) return await follow(control.setUp(projectRoot, request), works)
+        const { confirmedAccount, region, profile } = request
+        const { project } = control.view(projectRoot)
+        const environmentFiles = project?.account === confirmedAccount && project.region === region ? project.environmentFiles : []
+        return await follow(control.startSetup(projectRoot, { confirmedAccount, region, profile, environmentFiles }), () => control.builds(projectRoot))
+      }
       case "build": return await follow(control.build(projectRoot, request.confirmedAccount), () => control.builds(projectRoot))
       case "remove": return await follow(control.remove(projectRoot, request, request), works)
     }

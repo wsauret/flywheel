@@ -1,5 +1,11 @@
 import { describe, expect, it } from "bun:test"
 
+import { EnvironmentUnavailable } from "../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js"
+import { managedChat } from "../../../../../src/orchestration/modules/cloud-agents/agents/chat-machine.js"
+import { withExecutionEnvironments, workCopyEnvironment } from "../../../../helpers/work-copy.js"
+import { LOCAL_ENVIRONMENT } from "../../../../../src/orchestration/agent-runtime/tools/environment/local-environment"
+import { makeContext } from "../../agent-runtime/tools/_fixtures.js"
+import { testKernelToolDeps } from "../../../../helpers/request-tool-surface.js"
 import { EventBus } from "../../../../../src/infra/substrate/events/event-bus"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types"
 import { tryOpenConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
@@ -26,6 +32,84 @@ interface MutableRoleSelection {
 const makeDirectory = temporaryDirectories()
 
 describe("chat runner lifecycle stranded-input respawn", () => {
+
+  it("opens a chat workspace once for adoption and requests, then settles it before close", async () => {
+    const calls: string[] = []
+    const workspace = { ...LOCAL_ENVIRONMENT, label: "other", park: async () => { calls.push("park") } }
+    const { lifecycle, runnerStarted, runnerOptions, resolvers, state } = makeLifecycle(undefined, deps => {
+      const composition = withExecutionEnvironments(deps.moduleSelection(), async launch => {
+        if (launch.chat) calls.push("chat")
+        return workspace
+      })
+      deps.moduleSelection = () => composition
+    })
+    try {
+      await lifecycle.adoptHandedOver()
+      expect(calls).toEqual(["chat"])
+      lifecycle.requestWithContext("goal", "context")
+      await runnerStarted
+      expect(runnerOptions[0]?.runtimeSurfaces?.executionEnvironment).toBe(workspace)
+      resolvers[0]?.({ servedRequests: 1, durationMs: 1, terminal: { kind: "completed" } })
+      await lifecycle.settle()
+      expect(calls).toEqual(["chat", "park"])
+    } finally {
+      state.end()
+      resolvers[0]?.({ servedRequests: 0, durationMs: 0, terminal: { kind: "aborted" } })
+      await lifecycle.settle()
+      await lifecycle.terminateBackgroundWorks()
+    }
+  })
+
+  it("a planned workspace tool follows later placement changes in one chat and shutdown releases the current copy", async () => {
+    let destination: string | undefined
+    const cloud = workCopyEnvironment({ tool: (_id, tool) => ({ ...tool, execute: async () => ({ content: "worker", outcome: "ok" }) }) })
+    const { lifecycle, runnerStarted, runnerOptions, resolvers, state } = makeLifecycle(undefined, deps => {
+      const composition = withExecutionEnvironments(deps.moduleSelection(), async () => managedChat({
+        continued: false, destination: () => destination, open: async () => destination ? cloud.environment : undefined,
+      }))
+      deps.moduleSelection = () => composition
+    })
+    try {
+      lifecycle.requestWithContext("goal", "context")
+      await runnerStarted
+      const workspace = runnerOptions[0]?.runtimeSurfaces?.executionEnvironment
+      if (!workspace) throw new Error("Missing managed chat")
+      const read = workspace.tool("read", {
+        name: "read", action: "file_read", description: "", inputSchema: {}, isConcurrencySafe: true,
+        execute: async () => ({ content: "host", outcome: "ok" }),
+      }, testKernelToolDeps())
+      const run = async () => (await read.execute({}, makeContext())).content
+      expect(await run()).toBe("host")
+      destination = "first"
+      expect(await run()).toBe("worker")
+      destination = undefined
+      expect(await run()).toBe("host")
+      destination = "second"
+      expect(await run()).toBe("worker")
+    } finally {
+      state.end()
+      resolvers[0]?.({ servedRequests: 0, durationMs: 0, terminal: { kind: "aborted" } })
+      await lifecycle.settle()
+      await lifecycle.terminateBackgroundWorks()
+    }
+    expect(cloud.log).toEqual(["land end", "release settled"])
+  })
+
+  it("reports a failed workspace without running the request on the project computer", async () => {
+    const { lifecycle, runnerOptions, state, failures } = makeLifecycle(undefined, deps => {
+      const composition = withExecutionEnvironments(deps.moduleSelection(), async () => { throw new EnvironmentUnavailable("Workspace identity refused") })
+      deps.moduleSelection = () => composition
+    })
+    try {
+      lifecycle.requestWithContext("goal", "context")
+      await lifecycle.settle()
+      expect(runnerOptions).toHaveLength(0)
+      expect(failures).toEqual([expect.stringContaining("Workspace identity refused")])
+    } finally {
+      state.end()
+      await lifecycle.terminateBackgroundWorks()
+    }
+  })
 
   it("returns control after failed preparation without retrying unchanged queued input", async () => {
     const { lifecycle, deps, state, runnerOptions, resolvers, failures } = makeLifecycle()

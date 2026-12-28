@@ -4,13 +4,14 @@ import { isRecord } from "../../../../infra/guards/record.js";
 import { stageSessionContentBatches } from "../../../../infra/substrate/session-content.js";
 import { planStoredAttachment } from "../../../../infra/substrate/stored-images.js";
 import type { SessionFactWriter } from "../../../session/persistence/session-fact-writer.js";
-import { resolveForwardedImages, shownImageSchema } from "../environment/forwarded-images.js";
+import { shownImageSchema } from "../input/image-source.js";
+import { resolveForwardedImages } from "../environment/forwarded-images.js";
 import { imageDimensions } from "../read/image-resize.js";
 import type { AskUserController, AskUserResult } from "./ask-user-controller.js";
 import type { AgentInputDecision, AgentInputQuestion, QuestionImageReference } from "../../../session/agent-input/agent-input-facts.js";
 import { questionRows } from "../../../session/agent-input/agent-input-projection.js";
 import { answeredAskUserResult } from "../../../session/history/ask-user-answer.js";
-import { type ResolveWorkflowLaunchTarget, workflowLaunchDecision, workflowRefusalText } from "../definitions/workflow-launch.js";
+import { landWorkflowChanges, type ResolveWorkflowLaunchTarget, workflowLaunchDecision, workflowRefusalText } from "../definitions/workflow-launch.js";
 import { workflowSource } from "../../../../infra/substrate/output/tools/workflow-call-source.js";
 import type { RuntimeTool, ToolContext, ToolResult } from "../types.js";
 
@@ -178,7 +179,7 @@ export function createAskUserTool(controller: AskUserController, deps: AskUserTo
       return changed ? { repair: { input: repaired, notice: "Note: string options were read as option labels." } } : {};
     },
     async execute(input: AskUserInput, context: ToolContext): Promise<ToolResult> {
-      const bound = await resolveDecision(input, deps);
+      const bound = await resolveDecision(input, deps, context);
       if (bound && "error" in bound) return { content: bound.error, outcome: "error" };
       // A bound decision drops every question the model wrote, so an image in
       // either input shape would vanish without a word: refuse both.
@@ -324,7 +325,7 @@ interface WorkflowLaunchDecisionInput {
 /** Bind this question to the one typed decision it decides. The model names the
  *  kind and the intent; every word the user reads and every stable choice id
  *  comes from Flywheel's own record of what that intent is. */
-async function resolveDecision(input: AskUserInput, deps: AskUserToolDeps): Promise<BoundDecision | undefined> {
+async function resolveDecision(input: AskUserInput, deps: AskUserToolDeps, context: ToolContext): Promise<BoundDecision | undefined> {
   const raw = input.decision;
   if (raw === undefined) return undefined;
   if (typeof raw !== "object" || raw === null) return { error: "decision must be an object naming one decision kind." };
@@ -334,7 +335,7 @@ async function resolveDecision(input: AskUserInput, deps: AskUserToolDeps): Prom
   }
   if ("workflow_launch" in raw && raw.workflow_launch !== undefined) {
     if (typeof raw.workflow_launch !== "object" || raw.workflow_launch === null) return { error: "workflow_launch must be an object with source." };
-    return await resolveWorkflowLaunchDecision(raw.workflow_launch, deps.workflowLaunch);
+    return await resolveWorkflowLaunchDecision(raw.workflow_launch, deps.workflowLaunch, context);
   }
   return { error: "decision requires one decision kind." };
 }
@@ -357,10 +358,14 @@ function resolveDefinitionOverrideDecision(raw: DefinitionOverrideDecisionInput,
 /** Compose the launch approval of one source. The model names only the
  *  source; Flywheel resolves it and owns the question and choices, so an
  *  approval can only authorize that workflow file as it is now. */
-async function resolveWorkflowLaunchDecision(launch: WorkflowLaunchDecisionInput, workflowLaunch: ResolveWorkflowLaunchTarget | undefined): Promise<BoundDecision> {
+async function resolveWorkflowLaunchDecision(launch: WorkflowLaunchDecisionInput, workflowLaunch: ResolveWorkflowLaunchTarget | undefined, context: ToolContext): Promise<BoundDecision> {
   if (workflowLaunch === undefined) return { error: "This session does not ask before launching a workflow, so a workflow_launch decision is not available. Call workflow directly." };
   const source = workflowSource(launch.source);
   if (source === undefined) return { error: "workflow_launch requires source with kind 'path' and a path, or kind 'content' and content." };
+  if (source.kind === "path") {
+    const refusal = await landWorkflowChanges(context);
+    if (refusal) return refusal;
+  }
   const target = await workflowLaunch(source);
   if ("error" in target) return { error: workflowRefusalText(target) };
   const launchDecision = workflowLaunchDecision(target);

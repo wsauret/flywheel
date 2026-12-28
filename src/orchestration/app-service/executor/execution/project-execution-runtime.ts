@@ -68,9 +68,9 @@ import { createFastSwitch } from "../../definitions/commands/fast-command.js"
 import { createCommandInvokeService } from "../../definitions/commands/command-invoke-service.js"
 import { doctorReport } from "../../module-health.js"
 import { createRuntimeBackgroundLane } from "../../background/runtime-background-lane.js"
-import { runRuntimeShutdownBarrier, shutdownOwner, type RuntimeShutdownOwner, type RuntimeShutdownRequest, type RuntimeShutdownResult } from "../../runtime/runtime-shutdown.js"
+import { runRuntimeShutdownBarrier, shutdownOwner, type RuntimeShutdownRequest, type RuntimeShutdownResult } from "../../runtime/runtime-shutdown.js"
 import { createRuntimeOwnership, type RuntimeOwnership } from "../../runtime/runtime-ownership.js"
-import { completeProjectExecutionOwnership } from "./project-execution-ownership.js"
+import { completeProjectExecutionOwnership, requireShutdownOwner } from "./project-execution-ownership.js"
 import { createProcessBackgroundClient } from "../../background/worker-background-client.js"
 import { createBreadcrumbMaintenance } from "../../../session/persistence/storage/session-artifacts.js"
 import { createCommandCatalogProjection } from "../../definitions/commands/command-catalog-projection.js"
@@ -507,6 +507,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     scope.own("startup-recovery", queueStartupRecovery(served.recoverOrphanedRuns, log), (cancel) => { cancel() })
     scope.own("execution-environments", serveExecutionEnvironments({
       directories, projectionReader, eventWriter, launcher: options.launcher, config: runtimeConfig, deliverNotification: attachedRunnerDelivery(sessionStore),
+      adoptWorkspace: async sessionId => { await (await openChatRunner(sessionId))?.adoptHandedOver() },
     }, runtimeDefinitions), (environments) => environments?.dispose())
   }
   let evidenceService: Promise<MutationEvidenceService> | undefined
@@ -671,13 +672,8 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     stateReleaseResources: kernel.stateReleaseResources,
   })
   endServices()
-  const requireOwner = (owners: readonly RuntimeShutdownOwner[], name: string) => {
-    const owner = owners.find((candidate) => candidate.owner === name)
-    if (owner === undefined) throw new Error(`Runtime shutdown owner '${name}' is missing`)
-    return owner
-  }
-  const durableStateOwner = requireOwner(ownershipOwners["flush-durable-state"] ?? [], "durable-state")
-  const projectStateOwner = requireOwner(ownershipOwners["release-state"] ?? [], "project-state-generation")
+  const durableStateOwner = requireShutdownOwner(ownershipOwners["flush-durable-state"] ?? [], "durable-state")
+  const projectStateOwner = requireShutdownOwner(ownershipOwners["release-state"] ?? [], "project-state-generation")
 
   const dispatch = createSettledRuntimeDispatch({ manager, sessionStore, eventReader, client, supervisor: runtimeSupervisor })
   const continuing = { lanes, dispatch: client.dispatch, workflows, settled: projections.statusProjection.refresh }

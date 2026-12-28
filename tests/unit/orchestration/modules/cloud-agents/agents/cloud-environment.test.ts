@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { EnvironmentUnavailable, fromStreamError } from "../../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js"
 import { createBashDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js"
 import { FileReadLedger } from "../../../../../../src/orchestration/agent-runtime/tools/files/file-read-ledger.js"
+import { createChatEnvironment } from "../../../../../../src/orchestration/modules/cloud-agents/agents/chat-machine.js"
 import { createCloudEnvironment } from "../../../../../../src/orchestration/modules/cloud-agents/agents/cloud-environment.js"
 import { MachineChanged, type AgentMachine } from "../../../../../../src/orchestration/modules/cloud-agents/agents/life/agent-machine.js"
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js"
@@ -57,7 +58,8 @@ function commandFixture(readOnly = false, immediate = false, operations = makeMo
   const host = oneMachine(root)
   const home = host.home()
   const { registry, foregroundBashHold, scratchDir, session } = home
-  const machine = environment({ workTree: root, call: async (_id, _registry, _options, act) => await act(session) })
+  const agent = testAgent({ workTree: root, call: async (_id, _registry, _options, act) => await act(session) })
+  const machine = environment(agent)
   const exits: PromiseWithResolvers<OwnedExit>[] = []
   const probe = ownedSpawnProbe(() => {
     const exit = Promise.withResolvers<OwnedExit>()
@@ -74,7 +76,7 @@ function commandFixture(readOnly = false, immediate = false, operations = makeMo
   const call = (args: RuntimeToolInput, signal?: AbortSignal) => dispatchTool(tool, { summary: "Check account", command: "check-account", needs_this_computer: true, ...args }, here, signal)
   const exit = (index: number, code = 0) => exits[index]?.resolve({ code, signal: null, statusOf: "payload", ownership: "surrendered" })
   return {
-    root, call, registry, probe, exit, foregroundBashHold, stored: home.stored,
+    root, call, registry, probe, exit, foregroundBashHold, stored: home.stored, agent, here,
     async folder(index: number) {
       await eventually("the local launch", () => probe.launches.length > index)
       return probe.launches[index]!.cwd!
@@ -182,6 +184,35 @@ onSharedDisk("interrupting a held command ends the process once and discards its
   expect(existsSync(join(run.root, "reply"))).toBe(false)
 })
 
+onSharedDisk("a parked chat retains the staging machine through a background output transfer", async () => {
+  await using run = commandFixture()
+  const { root, registry, foregroundBashHold } = run
+  const events: string[] = []
+  const chat = await createChatEnvironment({
+    workTree: root, projectRoot: root, userDataRoot: "/account", registry, continued: false, sessionId: "agent", signal: undefined,
+    onFailure: message => { events.push(message) },
+    claim: async () => {
+      events.push("claim")
+      const agent = testAgent({
+        ...run.agent,
+        land: async purpose => { events.push(purpose); return { kind: "landed" } },
+        release: async cause => { events.push(cause) },
+      })
+      return { agent, release: agent.release }
+    },
+  })
+  const tool = chat.tool("bash", createBashDefinition({ ...bashExecution(registry, foregroundBashHold), operations: makeMockOps() }),
+    { ...kernel, backgroundTasks: registry, foregroundBashHold })
+  const result = await dispatchTool(tool, { summary: "Check account", command: "check-account", needs_this_computer: true, background: true, output_files: ["reply"] }, { ...run.here, executionEnvironment: chat })
+  expect(result.outcome).toBe("ok")
+  await chat.park?.()
+  writeFileSync(join(await run.folder(0), "reply"), "done")
+  run.exit(0)
+  await eventually("the output to land", () => events.includes("settled") && registry.liveCommands().size === 0)
+  expect(readFileSync(join(root, "reply"), "utf8")).toBe("done")
+  expect(events).toEqual(["claim", "child", "end", "settled"])
+})
+
 onSharedDisk("a stopped watch discards its partial file", async () => {
   await using run = commandFixture()
   expect((await run.call({ watch: true, output_files: ["reply"] })).outcome).toBe("ok")
@@ -218,14 +249,14 @@ onSharedDisk("linked, missing, oversized or failed outputs never reach the machi
 
 /** An environment whose machine never starts, unless `agent` says something else. */
 function environment(agent: Partial<AgentMachine> = {}) {
+  return createCloudEnvironment({ projectRoot: "/project", userDataRoot: "/account", release: () => {}, agent: testAgent(agent) })
+}
+function testAgent(agent: Partial<AgentMachine>): AgentMachine {
   const never = (): Promise<never> => new Promise(() => {})
-  return createCloudEnvironment({
-    projectRoot: "/project", userDataRoot: "/account", release: () => {},
-    agent: {
-      workTree: "/project", begin: () => {}, failure: undefined, inspect: never, call: never, news: () => undefined, continues: async () => {}, leaves: () => {},
-      leftBehind: async () => undefined, land: never, kept: () => ({ files: [] }), release: async () => {}, ...agent,
-    },
-  })
+  return {
+    workTree: "/project", begin: () => {}, failure: undefined, inspect: never, call: never, news: () => undefined, continues: async () => {}, leaves: () => {},
+    leftBehind: async () => undefined, land: never, kept: () => ({ files: [] }), release: async () => {}, ...agent,
+  }
 }
 const kernel = testKernelToolDeps({ sessionId: "agent", backgroundTasks: createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }) })
 const bash = createBashDefinition(bashExecution())
