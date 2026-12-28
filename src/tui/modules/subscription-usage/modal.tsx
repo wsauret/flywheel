@@ -64,6 +64,8 @@ const MIN_USAGE_BODY_ROWS = 6
 /** Rows one account occupies in the rail: label, summary, and the blank line that separates it from the next. */
 const RAIL_ITEM_ROWS = 3
 const MIN_ACCOUNT_RAIL_WIDTH = 24
+/** The rail without the two columns of the selection mark and the one that its scrollbar covers. */
+const RAIL_TEXT_WIDTH = MIN_ACCOUNT_RAIL_WIDTH - 3
 const ACCOUNT_PANE_GAP = 2
 const MIN_ACCOUNT_DETAIL_WIDTH = 34
 
@@ -284,9 +286,10 @@ function AccountsView(props: Pick<UsageModalProps, "accounts" | "auth" | "select
     onCleanup(() => sourceElements.delete(item.source.sourceId))
     return <box ref={(element: Renderable) => sourceElements.set(item.source.sourceId, element)} onMouseDown={() => props.onSourceChange(item.source.sourceId)} flexDirection="row" width={MIN_ACCOUNT_RAIL_WIDTH}>
       <text fg={theme.primary}>{current() ? "▌ " : "  "}</text>
-      <box flexDirection="column" width={MIN_ACCOUNT_RAIL_WIDTH - 2}>
+      <box flexDirection="column" width={RAIL_TEXT_WIDTH}>
         <text fg={current() ? theme.primary : theme.text} attributes={current() ? BOLD : undefined} overflow="hidden" wrapMode="none" truncate>{item.source.label}</text>
-        <Show when={logins().get(item.source.sourceId)?.identity}>{login => <text fg={theme.textMuted} wrapMode="none" truncate>{login()}</text>}</Show>
+        <Show when={logins().get(item.source.sourceId)?.identity}>{/* An address loses its domain first: the name before the @ tells two accounts apart. */
+          login => <text fg={theme.textMuted} wrapMode="none">{truncateToWidth(login(), RAIL_TEXT_WIDTH)}</text>}</Show>
         <text fg={reading().color} overflow="hidden" wrapMode="none" truncate>{reading().text}</text>
       </box>
     </box>

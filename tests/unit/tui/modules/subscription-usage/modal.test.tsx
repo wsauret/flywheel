@@ -32,6 +32,17 @@ async function clickText(result: Awaited<ReturnType<typeof testRender>>, text: s
   await result.mockMouse.click(x, y)
 }
 describe("Usage account browser", () => {
+  it("cuts the domain of a long address before the name, clear of the scrollbar", async () => {
+    const source = fixtures.usageAccounts.sources[0]
+    if (source?.kind !== "subscription") throw new Error("Expected the first Usage fixture to be a subscription")
+    const logins = ["long.account.name@example.com", "robin@example.com", "sam@example.com", "kim@example.com", "lee@example.com", "max@example.com"]
+    const accounts = { ...fixtures.usageAccounts, sources: logins.map((identity, index) => ({ ...source, sourceId: `chatgpt:${index}`, label: `ChatGPT ${index + 1}`, identity })) }
+    const { result } = await renderUsage({ accounts, selectedSourceId: "chatgpt:1" }, 120, 24)
+    try {
+      // One more column would show the domain's first letter under the scrollbar.
+      expect(result.captureCharFrame()).toContain("long.account.name@...")
+    } finally { result.renderer.destroy() }
+  })
   it("colors only the full window, and keeps a stale rail reading a warning", async () => {
     const source = fixtures.usageAccounts.sources[0]
     if (source?.kind !== "subscription" || source.observation.state !== "supported") throw new Error("Expected a supported subscription")
