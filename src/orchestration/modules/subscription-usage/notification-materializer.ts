@@ -43,10 +43,12 @@ function notificationSourceId(profileId: string, alertId: string): string {
 
 function notificationCopy(alert: SubscriptionUsageAlert, providerName: string, nowMs: number): string {
   const account = alert.accountLabel ? ` (${alert.accountLabel})` : "";
-  const window = alert.distinctWindow === true && alert.metricLabel !== undefined ? ` for ${alert.metricLabel}` : "";
+  const used = `${Math.round(alert.threshold)}%`;
+  // "Weekly limit" reads as a phrase here. A label that starts with a product name, such as "AI Credits", keeps its capitals.
+  const reached = alert.distinctWindow === true && alert.metricLabel !== undefined ? `${used} of its ${alert.metricLabel.replace(/^[A-Z][a-z]+ limit/, (limit) => limit.toLowerCase())}` : `${used} usage`;
   const span = alert.resetAtMs === undefined ? undefined : usageResetSpan(alert.resetAtMs, nowMs);
   const reset = alert.resetAtMs === undefined ? "" : span === undefined ? ", reset due" : `, ${span} until reset`;
-  return `Your ${providerName} subscription${account} hit ${Math.round(alert.threshold)}% usage${window}${reset}.`;
+  return `Your ${providerName} subscription${account} hit ${reached}${reset}.`;
 }
 
 /** Serializes raise-before-complete delivery and owns every admitted operation through shutdown. */

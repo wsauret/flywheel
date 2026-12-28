@@ -4,6 +4,7 @@
  *  `ask_user` asks for a workflow file, and the refusal words the model
  *  reads. The host that resolves and admits a launch reads this contract. */
 
+import { basename } from "node:path"
 import type { WorkflowCallSource, WorkflowLaunchSource } from "../../../../infra/substrate/output/tools/workflow-call-source.js"
 import type { WorkflowLaunchApprovalSource } from "../../../session/agent-input/agent-input-facts.js"
 import type { LaunchingSessionAuthority } from "../../../workflow-host/lifecycle/path-workflow.js"
@@ -90,7 +91,7 @@ export function workflowLaunchDecision(target: WorkflowLaunchTarget) {
       question,
       header: "Workflow",
       choices: [
-        { kind: "option" as const, ...approve, description: target.description ? `${target.description} · ${target.source.path}` : target.source.path },
+        { kind: "option" as const, ...approve, description: target.description || basename(target.source.path) },
         { kind: "option" as const, ...reject },
         { kind: "freeform" as const, label: "Other" },
       ],

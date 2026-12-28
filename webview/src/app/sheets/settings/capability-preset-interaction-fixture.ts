@@ -15,6 +15,7 @@ import { createElement, insert, nodes, textContent } from "../../../test-support
 import { createClientActions } from "../../../client/actions.js"
 import { fakeClient, fakeRuntimeSession, fakeViewState } from "../../client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
+import { withPointer } from "../../../test-support/pointer.js"
 
 export function mountProfileChoices() {
   return createRoot((dispose) => {
@@ -139,7 +140,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
       connection,
     })
     Reflect.set(globalThis, "__flywheelCapabilityPresetTestClient", client)
-    insert(root, createComponent(sheet === "settings" ? SettingsSheet : CapabilitiesSheet, {}))
+    withPointer("fine", () => insert(root, createComponent(sheet === "settings" ? SettingsSheet : CapabilitiesSheet, {})))
     function search(value: string) {
       const change = nodes(root).find(node => node.properties["aria-label"] === "Search settings")?.properties.onInput
       if (typeof change !== "function") throw new TypeError("Missing settings search")

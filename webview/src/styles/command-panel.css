@@ -61,10 +61,10 @@
 .panel-description, .panel-label-suffix { color: var(--fw-fg-muted); }
 .panel-row[data-active="true"] :is(.panel-label-suffix, .panel-description) { color: inherit; opacity: 0.85; }
 
-.panel-control { flex: none; min-width: 0; max-width: 50%; display: inline-flex; align-items: center; justify-content: center; }
+.panel-control { flex: none; min-width: 0; max-width: 50%; display: inline-flex; align-items: center; justify-content: flex-end; }
 .panel-value {
   min-width: 0;
-  text-align: center;
+  text-align: right;
   overflow-wrap: anywhere;
   font-size: var(--fw-text-xs);
   color: var(--fw-fg-muted);

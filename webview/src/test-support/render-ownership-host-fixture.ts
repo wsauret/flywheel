@@ -307,6 +307,7 @@ function createNode(tag: string | undefined, text?: string): Node {
       if (block) return nodes(created).find(node => node.dataset.findBlock === block[1]) ?? null
       const watch = /^\[data-watch-tool="(.*)"\]$/.exec(selector)
       if (watch !== null) return nodes(created).find(node => node.properties["data-watch-tool"] === watch[1]) ?? null
+      if (selector === "[data-autofocus]") return nodes(created).find(node => node.properties["data-autofocus"] !== undefined) ?? null
       if (selector === '[data-active="true"]') return nodes(created).find((node) => node.properties["data-active"] === true) ?? null
       const row = /^\.row\[data-block="(.*)"\]$/.exec(selector)
       if (row !== null) return created.querySelectorAll(".row[data-block]").find((node) => node.properties["data-block"] === row[1]) ?? null

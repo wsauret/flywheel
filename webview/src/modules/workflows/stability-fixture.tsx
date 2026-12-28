@@ -20,6 +20,7 @@ import { workflowCard } from "../../../../src/protocol/client/work/workflow/work
 import { workflowOutline } from "../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { ModuleCounts } from "../../app/sessions/counts/module-counts.js"
 import { SettingsSheet } from "../../app/sheets/settings/settings-sheet.js"
+import { withPointer } from "../../test-support/pointer.js"
 import { StatusSheet } from "../../app/sheets/workspace/status-sheet.js"
 import type { PanelSettings } from "../../client/session-settings.js"
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
@@ -330,7 +331,7 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
       openSheet: (name) => { sheets.push(name) },
       state, actions: fakeClientActions({ applySetting: async (action) => { writes.push(action); return { kind: "applied" } } }),
     }))
-    insert(root, createComponent(sheet === "settings" ? SettingsSheet : StatusSheet, {}))
+    withPointer("fine", () => insert(root, createComponent(sheet === "settings" ? SettingsSheet : StatusSheet, {})))
     const row = (label: string) => nodes(root).find((node) => node.tag === "button" && textContent(node).startsWith(label))
     const input = () => nodes(root).find((node) => node.tag === "input" && node.properties["aria-label"] === "Steps")
     return {

@@ -13,7 +13,7 @@ import { authRowKey, type AuthRow, type AuthView, type DisconnectConfirmation, t
 import type { RuntimeAuthLoginPrompt } from "../../../protocol/auth/auth-login-protocol-types.js"
 import type { RuntimeAuthLoginQuestion } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { providerCatalogRequiresReconnect, REPLACING_FREE_PLAN } from "../../../protocol/client/auth-login.js"
-import { accountReading, API_KEY_VARIABLE_NOTE, BROWSER_LOGIN_COPY, disconnectConsequence, LOGIN_QUESTION_COPY, paidUseEvidence } from "../../../protocol/client/auth/provider-account-copy.js"
+import { accountReading, API_KEY_VARIABLE_NOTE, BROWSER_LOGIN_COPY, disconnectConsequence, LOGIN_QUESTION_COPY, PAID_USE_CONDITION, PAID_USE_MODE_LABELS, paidUseEvidence } from "../../../protocol/client/auth/provider-account-copy.js"
 import type { ProviderCatalogDiscovery } from "../../../protocol/auth/provider-model-preference-protocol-types.js"
 import { authStatusReading, type AuthStatusInput } from "../../../protocol/client/auth/auth-status-state.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
@@ -79,7 +79,7 @@ export function AuthModal(props: AuthModalProps) {
   // other view keeps its natural height, so its fields never shrink.
   return (
     <ModalFrame title={props.serverDialog !== undefined ? `${AUTH} › ${props.serverDialog.kind === "remove" ? "Remove server" : SERVER_COPY.action}` : props.disconnect === undefined ? viewTitle(props.view) : `${AUTH} › Disconnect`} width={modalWidth()} maxHeight={props.view.kind === "paid-use-question" && props.disconnect === undefined && props.serverDialog === undefined ? termHeight() : undefined} onClose={() => props.onClose()} onMouseDown={props.onRenameBlur}>
-      <Show when={"ownerLabel" in props.view && props.view.ownerLabel} fallback={<box height={1} flexShrink={0} />}>
+      <Show when={"ownerLabel" in props.view && props.view.ownerLabel} fallback={<Show when={props.view.kind === "list" && offersFirstProvider(props.rows)} fallback={<box height={1} flexShrink={0} />}><text fg={theme.text} flexShrink={0}>Connect a model provider to start.</text></Show>}>
         {(label) => <text fg={theme.textMuted} wrapMode="word">{label()}</text>}
       </Show>
       <Show when={props.serverDialog} fallback={<Show when={props.disconnect} fallback={<Switch>
@@ -380,22 +380,21 @@ function PaidUseQuestionView(props: { view: Extract<AuthView, { kind: "paid-use-
 function PaidUse(props: { title: string; capability: SettingsCapability; detail: ReturnType<typeof subscriptionSpendConsentDetail>; onToggle: (envelopeId: string) => void }) {
   const { theme } = useTheme()
   const modes = () => props.detail?.consent.accounts[0]?.modes ?? props.capability.modes
-  const label = (mode: SettingsCapability["modes"][number]) => mode.mode === "prepaid" ? "Prepaid" : "Automatic billing"
+  const label = (mode: SettingsCapability["modes"][number]) => PAID_USE_MODE_LABELS[mode.mode]
   const width = () => Math.max(...modes().map((mode) => label(mode).length))
-  const evidence = (mode: SettingsCapability["modes"][number]) => {
-    const reading = paidUseEvidence(mode.evidence)
-    return [reading.status, ...reading.details].join(" · ")
-  }
   return <Section title={props.title}>
+    <text fg={theme.textMuted}>{`  ${PAID_USE_CONDITION}:`}</text>
     <Index each={modes()}>{(mode, index) => {
+      const reading = () => paidUseEvidence(mode().evidence)
       const checked = () => mode().decision === "accepted"
       const focused = () => props.detail?.cursor === index
       const saving = () => props.detail?.savingEnvelopeIds.includes(mode().envelopeId) === true
       const onToggle = () => props.onToggle(mode().envelopeId)
       return <box backgroundColor={focused() ? theme.backgroundElement : undefined} onMouseDown={props.detail === undefined ? undefined : onToggle}>
         <text fg={props.detail === undefined || saving() ? theme.textMuted : checked() ? theme.success : theme.text}>{props.detail === undefined
-          ? `  ${label(mode())}  ${checked() ? "On" : "Off"} · ${evidence(mode())}`
-          : `${focused() ? ">" : " "} [${checked() ? "x" : " "}] ${label(mode()).padEnd(width())}  ${evidence(mode())}${saving() ? " · Saving..." : ""}`}</text>
+          ? `  ${label(mode())}  ${[checked() ? "On" : "Off", reading().status].filter(Boolean).join(" · ")}`
+          : `${focused() ? ">" : " "} [${checked() ? "x" : " "}] ${label(mode()).padEnd(width())}  ${saving() ? "Saving..." : reading().status}`}</text>
+        <Show when={reading().details.length > 0}><text fg={theme.textMuted}>{`${props.detail === undefined ? "  " : "      "}${reading().details.join(" · ")}`}</text></Show>
       </box>
     }}</Index>
     <Show when={subscriptionSpendWarnsPrepaid(props.detail, props.capability)}><text fg={theme.warning}>{SUBSCRIPTION_SPEND_CONSENT_COPY.prepaidWarning}</text></Show>
@@ -581,6 +580,12 @@ function BrowserAuthView(props: { view: Extract<AuthView, { kind: "browser-auth"
 /** The screen heads with the name of the command that opens it, then the
  *  nested view; the project-wide login question stands alone. */
 const AUTH = KERNEL_COMMAND_NAMES.auth
+
+/** The list offers providers to add, and the person connected none that serves models. */
+function offersFirstProvider(rows: readonly AuthRow[]): boolean {
+  const connected = (row: AuthRow) => (row.kind === "account" || row.kind === "provider-group" || (row.kind === "provider" && !row.add)) && row.option.group === "model"
+  return rows.some((row) => row.kind === "provider" && row.add) && !rows.some(connected)
+}
 
 function viewTitle(view: AuthView): string {
   switch (view.kind) {

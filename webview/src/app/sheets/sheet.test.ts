@@ -9,7 +9,7 @@ import { settle } from "../../test-support/session-connection-fixture.js"
 
 const { mountAppReadiness }: typeof import("../app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
 
-for (const sheet of ["sessions", "commands", "theme"] as const) {
+for (const sheet of ["sessions", "commands", "theme", "settings"] as const) {
   test(`${sheet} opens with search outside the scrolling results`, async () => {
     // The phone has a separate Sessions screen, not a sheet.
     const phone = sheet !== "sessions"
@@ -34,6 +34,16 @@ for (const sheet of ["sessions", "commands", "theme"] as const) {
     } finally { mounted.dispose() }
   })
 }
+
+for (const phone of [false, true]) test(`Settings starts in its search field only with a fine pointer (${phone ? "phone" : "desktop"})`, async () => {
+  const mounted = mountAppReadiness({ phone, chat: true })
+  try {
+    await settle()
+    mounted.command({ type: "openSheet", sheet: "settings" })
+    const search = mounted.elements().find(node => node.properties.class === "sheet-search")
+    assert.equal(search?.ownerDocument.activeElement === search, !phone)
+  } finally { mounted.dispose() }
+})
 
 test("a width change leaves the input with the sheet over Settings, and Back returns to the row that opened it", async () => {
   const mounted = mountAppReadiness({ chat: true })

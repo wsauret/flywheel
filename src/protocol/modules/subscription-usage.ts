@@ -536,6 +536,9 @@ export function usageWindowTone(metric: UsageMetric, fraction: number | undefine
   return undefined
 }
 
+/** What an account that pays for each request says when its provider reports no balance. */
+export const PAY_PER_USE = "Pay per use, no plan limit"
+
 /** The prepaid balances an observation reports, in the provider's order: what
  *  is left of each funded balance, else one line saying none is left. Empty
  *  when the provider reported no prepaid balance. An account row shows the

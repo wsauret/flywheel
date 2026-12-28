@@ -9,7 +9,7 @@ import { authStatusReading } from "../../../../../src/protocol/client/auth/auth-
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import { buildProviderViewState, createProviderConsentMutation, firstProviderSetup, providerSheetSource } from "./provider-view-model.js"
-import { API_KEY_VARIABLE_NOTE, LOGIN_QUESTION_COPY, PAID_USE_SETTINGS_LOAD_FAILURE, providerModelChoices } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
+import { API_KEY_VARIABLE_NOTE, LOGIN_QUESTION_COPY, PAID_USE_CONDITION, PAID_USE_SETTINGS_LOAD_FAILURE, providerModelChoices } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
 import { useClient, type WebSheetFocus } from "../../client-context.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
 import { SheetField } from "../controls.js"
@@ -487,7 +487,7 @@ export function ProvidersSheet() {
                                 </Show>
                                 <Show when={account().problem}>{(problem) => <p class="card-problem" role="status">{problem()}</p>}</Show>
                                 <Show when={account().modes.length > 0}>
-                                  <div class="account-note">When included usage runs out</div>
+                                  <div class="account-note">{PAID_USE_CONDITION}</div>
                                   <Key each={account().modes} by={(row) => row.envelopeId}>
                                     {(mode) => (
                                       <label class="mode-row" classList={{ pending: mode().pending }}>

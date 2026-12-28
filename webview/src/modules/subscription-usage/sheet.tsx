@@ -4,7 +4,7 @@ import { Key } from "@solid-primitives/keyed"
 
 import { explainedByConnection } from "../../../../src/protocol/client/runtime/connection-failures.js"
 import { readRetainedQuery, type QueryReading } from "../../../../src/protocol/client/modules/retained-query.js"
-import { INCOMPLETE_USAGE, activityLines, shortDate, spendDetail, spendRows, windowActivity, USAGE_HISTORY_RANGES, accountLogins, spendAmounts, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageMutationResult, type UsageReadFailure, type UsageSpendResult, historySeries, spendSeries, type HistorySeries, USAGE_COMMAND_NAME, usageStatusLine } from "../../../../src/protocol/modules/subscription-usage.js"
+import { INCOMPLETE_USAGE, PAY_PER_USE, activityLines, shortDate, spendDetail, spendRows, windowActivity, USAGE_HISTORY_RANGES, accountLogins, spendAmounts, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageMutationResult, type UsageReadFailure, type UsageSpendResult, historySeries, spendSeries, type HistorySeries, USAGE_COMMAND_NAME, usageStatusLine } from "../../../../src/protocol/modules/subscription-usage.js"
 import { actionKey } from "../../client/action-key.js"
 import { describeFailure } from "../../client/format/failure-message.js"
 
@@ -269,7 +269,7 @@ function AccountDetail(props: { readonly source: UsageAccountSource; readonly no
       <Show when={props.source.kind === "metered" && props.source.observation !== undefined}>
         <div class="sheet-section">Prepaid balance</div>
         <Show when={notice()}>{(line) => <LineRow line={line()} />}</Show>
-        <Index each={prepaidBalanceLines(props.source)} fallback={<Show when={!notice()}><div class="usage-summary">Prepaid balance unavailable</div></Show>}>{(line) => <LineRow line={line()} />}</Index>
+        <Index each={prepaidBalanceLines(props.source)} fallback={<Show when={!notice()}><div class="usage-summary">{PAY_PER_USE}</div></Show>}>{(line) => <LineRow line={line()} />}</Index>
       </Show>
       <Show when={resets()}>
         {(credit) => (

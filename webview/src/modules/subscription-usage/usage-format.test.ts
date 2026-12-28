@@ -67,7 +67,7 @@ describe("accountStatus", () => {
 
   test("a metered account is metered, with its route beneath and never its id", () => {
     const source: UsageAccountSource = { kind: "metered", sourceId: "3a091b88", providerId: "anthropic", label: "Anthropic", active: true, activity: { state: "ledger-unavailable" }, spendMode: "direct_api" }
-    assert.deepEqual(accountStatus(source), { text: "Metered" })
+    assert.deepEqual(accountStatus(source), { text: "Pay per use" })
     assert.equal(accountSubtitle(source, undefined), "Direct API")
   })
 

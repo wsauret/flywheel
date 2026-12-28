@@ -252,7 +252,7 @@ assert_contains "S01-question-normal.log" "Authentication › SuperGrok Subscrip
 # The narrow capture's top rows sit under the notification toast, so the first sentence is asserted at normal width only.
 assert_contains "S01-question-normal.log" "is connected as" "S01-question-explains-account"
 assert_modal_pair "S01-question" "unticked stay off" "S01-question-explains-closing"
-assert_contains "S01-question-normal.log" "Automatic billing  Provider billing: on" "S01-automatic-capability"
+assert_contains "S01-question-normal.log" "Allow automatic billing  Provider billing: on" "S01-automatic-capability"
 assert_contains "S01-question-normal.log" "> [ ] " "S01-focused-unreviewed-capability"
 assert_contains "S01-question-normal.log" "esc continue" "S01-question-footer"
 assert_not_contains "S01-question-normal.log" "exit Flywheel" "S01-no-exit-path"
@@ -294,9 +294,9 @@ send_keys Enter
 sleep 2
 capture_geometries "S03-accepted-unavailable"
 assert_modal_pair "S03-accepted-unavailable" "Authentication › SuperGrok" "S03-auth-detail"
-assert_contains "S03-accepted-unavailable-normal.log" "Prepaid            Empty" "S03-prepaid-unavailable"
-assert_contains "S03-accepted-unavailable-normal.log" "Automatic billing  Provider billing: off" "S03-automatic-unavailable"
-assert_contains "S03-accepted-unavailable-normal.log" "[x] Prepaid" "S03-accepted-revoked"
+assert_contains "S03-accepted-unavailable-normal.log" "Use prepaid credits      Empty" "S03-prepaid-unavailable"
+assert_contains "S03-accepted-unavailable-normal.log" "Allow automatic billing  Provider billing: off" "S03-automatic-unavailable"
+assert_contains "S03-accepted-unavailable-normal.log" "[x] Use prepaid credits" "S03-accepted-revoked"
 send_keys Escape Escape
 send_text "/usage"
 sleep 2

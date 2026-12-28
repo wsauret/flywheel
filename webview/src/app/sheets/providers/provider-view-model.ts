@@ -3,7 +3,7 @@ import type { ClientContextValue } from "../../client-context.js"
 import { authProviderSections, compareAuthProviders } from "../../../../../src/protocol/client/providers/provider-summary.js"
 import { authStatusReading } from "../../../../../src/protocol/client/auth/auth-status-state.js"
 import { serverApiNote } from "../../../../../src/protocol/client/auth/server-copy.js"
-import { accountReading, disconnectConsequence, paidUseEvidence } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
+import { accountReading, disconnectConsequence, PAID_USE_MODE_LABELS, paidUseEvidence } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
 import { paidModeAwaitsAnswer, subscriptionSpendConsentEnvelopeIds, type SubscriptionSpendConsentMutation } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
 
 /** Record the setup explanation on this device and return whether to show it. */
@@ -121,8 +121,8 @@ export function buildProviderViewState(auth: RuntimeAuthView, order?: Map<string
         ...(capability?.billingUrl === undefined ? {} : { billingUrl: capability.billingUrl }),
         modes: capability?.modes.map((mode): ProviderViewMode => ({
           envelopeId: mode.envelopeId,
-          label: mode.mode === "prepaid" ? "Use prepaid credits" : "Allow automatic billing",
-          ...paidUseEvidence(mode.evidence, ""),
+          label: PAID_USE_MODE_LABELS[mode.mode],
+          ...paidUseEvidence(mode.evidence),
           decision: mode.decision,
           checked: mode.decision === "accepted",
           pending: paidModeAwaitsAnswer(mode),

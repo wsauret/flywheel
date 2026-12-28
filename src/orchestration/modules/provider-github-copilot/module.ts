@@ -19,7 +19,7 @@ import { createCopilotUsageReader } from "./quota-meter.js";
 /** Flywheel's own ceiling on the pooled AI Credits a profile spends through
  *  Copilot included usage in one month. 0 is no ceiling. It applies only to pooled seats;
  *  a finite seat's own allowance is the provider's to enforce. */
-const MONTHLY_CREDIT_CAP = { control: "number", key: "monthly_credit_cap", label: "Copilot monthly credit cap", description: "Set monthly credit limits for pooled Copilot seats. 0 means no cap.", min: 0, max: 1_000_000, off: 0, defaultValue: 3_900, topic: "Usage & costs" } as const;
+const MONTHLY_CREDIT_CAP = { control: "number", key: "monthly_credit_cap", label: "Copilot monthly credit cap", description: "Monthly credit limits for a shared Copilot plan. 0 means no cap.", min: 0, max: 1_000_000, off: 0, defaultValue: 3_900, topic: "Usage & costs" } as const;
 
 const definition = {
   id: "github_copilot",

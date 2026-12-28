@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { useTerminalSize } from "@tui/context/terminal-size.js"
-import { StyledText, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core"
+import { bold as stBold, fg as stFg, StyledText, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core"
 import { createMemo, createSignal, For, Show, untrack, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { createKeyedListSelection } from "../../hooks/overlays/modals/create-keyed-list-selection.js"
@@ -251,20 +251,29 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
       cost: detail?.totalsLoading ? "totals loading" : totals ? formatCostSplit(totals.totalCost, totals.totalBilledCost) : "",
     }
     const word = stateWord()
-    const state = [word === undefined ? "" : capitalized(word), stats.time].filter(Boolean)
+    const state = [word === undefined ? "" : capitalized(word), stats.time]
     const shown = controls()
     const room = contentWidth() - (1 + shown.reduce((sum, control) => sum + displayWidth(control.label) + 2, 0) + Math.max(0, shown.length - 1)) - MODAL_FRAME_CLOSE_WIDTH
     const words = (name: string, ...stat: readonly string[]) => [`⚙ ${name}`, ...state, ...stat].filter(Boolean).join(" · ")
+    const color = status() === "error" ? theme.error : status() === "paused" ? theme.warning : theme.primary
+    // Only the word of a state that needs the person has its own color.
+    const colored = (text: string) => {
+      const at = word === undefined || color === theme.primary ? -1 : text.lastIndexOf(` · ${capitalized(word)}`) + 3
+      const end = at + (word?.length ?? 0)
+      const accent = stFg(theme.primary)
+      return new StyledText((at < 3 ? [accent(text)] : [accent(text.slice(0, at)), stFg(color)(text.slice(at, end)), accent(text.slice(end))]).map((chunk) => stBold(chunk)))
+    }
     const back = props.returnsTo() ?? "Session"
     const fitted = [words(label(), stats.cost), words(label())].find((text) => modalFrameBackWidth(back) + displayWidth(text) <= room)
-    if (fitted !== undefined) return { back, title: fitted }
+    if (fitted !== undefined) return { back, title: fitted, colored: colored(fitted) }
     const shared = room - modalFrameBackWidth("") - displayWidth(words(""))
     // Below one column each, the way back gives up its words first: its
     // arrow still leads back, and the name keeps the column that is left.
     const [backWidth = 0, nameWidth = 0] = shared < 2 ? [0, shared] : shareWidth([displayWidth(back), displayWidth(label())], shared)
-    return { back: truncateToWidth(back, backWidth, "…"), title: words(truncateToWidth(label(), nameWidth, "…")) }
+    const title = words(truncateToWidth(label(), nameWidth, "…"))
+    return { back: truncateToWidth(back, backWidth, "…"), title, colored: colored(title) }
   })
-  return <ModalFrame title={header().title} width={width()} onClose={props.onClose} back={{ label: header().back, onPress: props.onClose }}
+  return <ModalFrame title={header().title} titleContent={<text ref={bindStyledTextContent(() => header().colored)} wrapMode="none" overflow="hidden" />} width={width()} onClose={props.onClose} back={{ label: header().back, onPress: props.onClose }}
     titleAccessory={<box flexDirection="row" gap={1} flexShrink={0}><For each={controls()}>{(control) => <Button label={control.label} onPress={control.press} />}</For></box>}>
     <box flexDirection="column" width={contentWidth()} height={height()} gap={0}>
       {/* A notice's later lines start under its first word. */}

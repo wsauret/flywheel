@@ -92,7 +92,7 @@ export async function executeExperimentCommand(argument: string | undefined, ses
     kind: "message",
     message: (await session?.snapshot())?.mode.active
       ? "Experiment mode is on. /experiment dashboard shows progress, /experiment finalize turns the kept changes into branches, /experiment off stops it."
-      : "Start with /experiment design and your goal.",
+      : "Start with /experiment design and your goal. /experiment start runs a stopped loop again.",
   }
   const withSession = (run: (deps: ExperimentCommandDeps) => CommandOutcome | Promise<CommandOutcome>) =>
     session ? run(session) : refused("The experiment command requires an active session.")

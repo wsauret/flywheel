@@ -220,7 +220,7 @@ describe("experiment command", () => {
 
   test("help, unknown syntax, and dashboard are deterministic", async () => {
     const h = harness()
-    expect(await executeExperimentCommand(undefined, h.deps)).toEqual({ kind: "message", message: "Start with /experiment design and your goal." })
+    expect(await executeExperimentCommand(undefined, h.deps)).toEqual({ kind: "message", message: "Start with /experiment design and your goal. /experiment start runs a stopped loop again." })
     const active = harness({ snapshot: async () => ({ mode: { active: true, workDir: LINKED }, worktrees: [] }) })
     expect(await executeExperimentCommand(" ", active.deps)).toEqual({ kind: "message", message: "Experiment mode is on. /experiment dashboard shows progress, /experiment finalize turns the kept changes into branches, /experiment off stops it." })
     expect(await executeExperimentCommand("wat", h.deps)).toEqual({ kind: "warning", message: "Usage: /experiment [design <goal>|start|off|clear [discard]|finalize|override|dashboard]" })

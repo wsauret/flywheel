@@ -17,7 +17,7 @@ import { discardingSessionFactWriter } from "../../../../../helpers/event-writer
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import { REFUSED, workCopyEnvironment } from "../../../../../helpers/work-copy.js";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import sharp from "sharp";
 import { parseAgentInputFact } from "../../../../../../src/orchestration/session/agent-input/agent-input-facts.js";
 import type { SessionContentNodeRow } from "../../../../../../src/infra/substrate/session-content.js";
@@ -322,7 +322,7 @@ describe("ask_user tool", () => {
       expect(asked).toHaveLength(1);
       expect(asked[0]).toMatchObject({ question: 'Start the workflow "Survey"?', multiSelect: false });
       expect(asked[0]?.choices).toEqual([
-        { kind: "option", choiceId: "approve", label: "Start workflow", description: `Survey the routes. · ${FILE}` },
+        { kind: "option", choiceId: "approve", label: "Start workflow", description: "Survey the routes." },
         { kind: "option", choiceId: "inline", label: "Do the work in this session" },
         { kind: "freeform", label: "Other" },
       ]);
@@ -340,13 +340,13 @@ describe("ask_user tool", () => {
       });
     });
 
-    it("shows the bound path when the workflow has no description", async () => {
+    it("shows the file name when the workflow has no description", async () => {
       let asked: QuestionEntry[] = [];
       const tool = createAskUserTool(makeController(undefined, (questions) => { asked = questions; }), {
         workflowLaunch: async () => ({ source: { kind: "path", path: FILE, definitionSha256: FILE_HASH }, name: "Survey" }),
       });
       await tool.execute({ decision: { workflow_launch: { source: { kind: "path", path: FILE } } } }, makeContext());
-      expect(asked[0]?.choices[0]).toMatchObject({ description: FILE });
+      expect(asked[0]?.choices[0]).toMatchObject({ description: basename(FILE) });
     });
 
     it("returns no confirmation id for any non-approval answer", async () => {

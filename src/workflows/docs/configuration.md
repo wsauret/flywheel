@@ -295,7 +295,7 @@ region = "example"
 - Default: `"auto"`
 - Application: `live`. Applies to the running interface immediately.
 
-Connects broken borders in Terminal.app.
+Connect broken borders in Terminal.app. For the terminal only.
 
 ```toml
 compatible_rendering = "auto"

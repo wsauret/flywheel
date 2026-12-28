@@ -34,17 +34,23 @@ export function providerModelChoices(providers: readonly AuthProviderStatus[]): 
   })
 }
 
-/** Provider readings describe capacity, not the person's saved paid-use choice. Only exact values are displayed. */
-export function paidUseEvidence(evidence: SubscriptionUsageSpendSource, unknown = "No reading yet") {
+/** When every paid mode of an account applies. */
+export const PAID_USE_CONDITION = "When included usage runs out"
+
+export const PAID_USE_MODE_LABELS = { prepaid: "Use prepaid credits", automatic: "Allow automatic billing" } as const
+
+/** Provider readings describe capacity, not the person's saved paid-use choice. Only exact values are displayed, and a
+ *  mode without a reading says nothing. */
+export function paidUseEvidence(evidence: SubscriptionUsageSpendSource) {
   const status = evidence.kind === "automatic-billing"
-    ? { enabled: "Provider billing: on", disabled: "Provider billing: off", unknown }[evidence.enablement]
+    ? { enabled: "Provider billing: on", disabled: "Provider billing: off", unknown: "" }[evidence.enablement]
     : {
       funded: "Funded",
       available: "Balance: not reported",
       unlimited: "Balance: unlimited",
       empty: "Balance: empty",
       "balance-unavailable": "Balance: not reported",
-      unknown,
+      unknown: "",
     }[evidence.availability]
   if (evidence.kind === "prepaid" && evidence.availability !== "funded") return { status, details: [] }
   const values = [["Used", evidence.used], ["Limit", evidence.limit], ["Remaining", evidence.remaining]] as const

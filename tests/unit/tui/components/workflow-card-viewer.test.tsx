@@ -300,6 +300,13 @@ describe("workflow full-size card", () => {
     }
   })
 
+  it.each([["failed", "Failed", "error"], ["paused", "Interrupted", "warning"], ["completed", "Completed", "primary"]] as const)("gives the word of a %s run its own colour in the title", async (state, word, color) => {
+    const { render } = await renderCard({ ...mapRun(), state })
+    const title = render.captureSpans().lines[2]!.spans
+    expect(sameColor(title.find(({ text }) => text.includes(word))!.fg, resolvedTheme[color])).toBe(true)
+    for (const part of ["⚙ Probe", "1m 20s"]) expect(sameColor(title.find(({ text }) => text.includes(part))!.fg, resolvedTheme.primary)).toBe(true)
+  })
+
   it("omits tokens, keeps cost when it fits, and preserves the name, state, time, and controls", async () => {
     const paused = { ...mapRun(), state: "paused" as const }
     const { frame, render } = await renderCard(paused, { admittedActions: ["workflow.resume", "session.delete"], totalTokens: 18_000, totalCost: 12.34 })

@@ -8,6 +8,7 @@ import { settle } from "../../../../test-support/session-connection-fixture.js"
 import { ClientContext } from "../../../client-context.js"
 import { fakeClient, fakeClientActions, fakePanelSettings, fakeViewState } from "../../../client-context-fixture.js"
 import { SettingsSheet } from "../settings-sheet.js"
+import { withPointer } from "../../../../test-support/pointer.js"
 
 type FixtureNode = ReturnType<typeof createElement>
 
@@ -33,7 +34,7 @@ export function mountInstructions({ answer, narrow = false, noChat = false }: {
       connection: fakeRuntimeConnection({ queries: { promptSections: ({ sessionId }) => { reads.push(sessionId); return answer() } } }),
       actions: fakeClientActions({ applySetting: async (action) => { writes.push(action); return { kind: "applied" } } }),
     })
-    insert(root, <ClientContext.Provider value={client}><SettingsSheet /><Show when={sheet()} keyed>{Surface => <Surface />}</Show></ClientContext.Provider>)
+    withPointer("fine", () => insert(root, <ClientContext.Provider value={client}><SettingsSheet /><Show when={sheet()} keyed>{Surface => <Surface />}</Show></ClientContext.Provider>))
 
     const classes = (node: FixtureNode) => [...String(node.properties.class ?? "").split(" "), ...Object.entries(node.properties.classList ?? {}).flatMap(([name, held]) => held ? [name] : [])]
     const find = (name: string) => nodes(root).find((node) => classes(node).includes(name))

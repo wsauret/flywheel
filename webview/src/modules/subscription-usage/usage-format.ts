@@ -98,10 +98,10 @@ function observedTone(observation: Extract<Subscription["observation"], { metric
 export function accountStatus(source: UsageAccountSource): AccountStatus {
   if (source.kind === "metered") {
     const observation = source.observation
-    if (observation === undefined) return { text: "Metered" }
+    if (observation === undefined) return { text: "Pay per use" }
     if (!("metrics" in observation)) return stateStatus(observation)
     const tone = observedTone(observation)
-    return { text: prepaidBalances(observation)[0] ?? "No reading", ...(tone === undefined ? {} : { tone }) }
+    return { text: prepaidBalances(observation)[0] ?? "Pay per use", ...(tone === undefined ? {} : { tone }) }
   }
   const observation = source.observation
   const [first] = observedMetrics(source)

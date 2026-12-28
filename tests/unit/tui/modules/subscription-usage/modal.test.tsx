@@ -239,7 +239,7 @@ describe("Usage account browser", () => {
     const empty = { ...funded, observation: { ...funded.observation, providerStatus: "exhausted" as const, spendSources: [{ kind: "prepaid" as const, availability: "empty" as const }] } }
     expect(rail(await frame({ accounts: { ...fixtures.usageAccounts, sources: [empty] }, selectedSourceId: "api:openai" }))).toContain("No balance left")
     const rendered = await frame({ selectedSourceId: "api:openai" })
-    expect(rail(rendered)).toContain("Metered")
+    expect(rail(rendered)).toContain("Pay per use")
     expect(rendered).toMatch(/Money spent +\$4\.60/)
     expect(rendered).not.toContain("Current usage windows")
   })

@@ -188,6 +188,22 @@ describe("AuthModal profile row", () => {
 })
 
 describe("AuthModal provider settings", () => {
+  it.each([["no provider", [], true], ["only a search provider", [{ providerId: "exa", source: "stored_key" }], true], ["a model provider", [{ providerId: "openai_api", source: "stored_key" }], false]] as const)("asks for a model provider with %s connected: %#", async (_name, statuses, asks) => {
+    setAuthStatuses(...statuses)
+    let harness!: ReturnType<typeof createModal>
+    const result = await testRender(() => {
+      harness = createModal()
+      harness.modal.openAuthModal()
+      return createComponent(ThemeProvider, { mode: "dark", get children() {
+        return createComponent(AuthModal, { onAnswerLoginQuestion: noOp, view: { kind: "list" }, get rows() { return harness.modal.authRows() }, cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp })
+      } })
+    }, { width: 80, height: 30 })
+    try {
+      await result.renderOnce()
+      expect(result.captureCharFrame().includes("Connect a model provider to start.")).toBe(asks)
+    } finally { result.renderer.destroy() }
+  })
+
   it("renders invalid auth as Needs attention in the provider list", async () => {
     const option = {
       id: "anthropic_api" as const, label: "Anthropic API Key", kind: "singleton" as const, source: "invalid" as const, expired: false,

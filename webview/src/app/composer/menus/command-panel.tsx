@@ -449,8 +449,7 @@ export function createCommandPanel(deps: PanelDeps) {
                     <Show when={row().command && row().description}>{description => <span class="panel-description"> {description()}</span>}</Show>
                   </span>
                   {/* One virtual column for whatever a row shows on the
-                      right, so values and toggles line up down the panel
-                      instead of each ending at its own width. */}
+                      right, so values and toggles end at the same edge. */}
                   <Show when={row().value !== undefined || row().toggle !== undefined}>
                     <span class="panel-control">
                       <Show when={row().cycle}>{(cycle) => <span class="panel-cycle-chevron" aria-hidden="true" onClick={(event) => { event.stopPropagation(); cycle()(-1) }}>‹</span>}</Show>

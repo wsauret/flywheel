@@ -14,6 +14,8 @@ export function SettingsSheet(props: { readonly suspended?: boolean } = {}) {
   const [query, setQuery] = createSignal(focus?.kind === "setting" ? focus.label : "")
   const [topic, setTopic] = createSignal<SettingTopic>()
   const topics = new Map<SettingTopic, HTMLElement>()
+  // A focused field on a touch screen would raise the keyboard over the topics.
+  const searchFirst = matchMedia("(pointer: fine)").matches
   let backButton: HTMLButtonElement | undefined
   let search: HTMLInputElement | undefined
   const back = () => {
@@ -30,13 +32,14 @@ export function SettingsSheet(props: { readonly suspended?: boolean } = {}) {
   return (
     <Sheet title={KERNEL_COMMAND_NAMES.settings} onClose={client.closeSheet} suspended={props.suspended} fill
       place={query().trim() ? "search" : topic() ?? "index"}
+      search={<input ref={element => { search = element }} class="sheet-search" type="search" placeholder="Search settings" aria-label="Search settings"
+        value={query()} onInput={event => setQuery(event.currentTarget.value)}
+        data-autofocus={searchFirst ? true : undefined} />}
       tools={<Show when={topic() || query().trim()}><button ref={element => { backButton = element }} class="ghost-text" onClick={back}>Back</button></Show>}
     >
       <Show when={settings()} fallback={<SheetLoading />}>
         {(current) => (
           <>
-            <input ref={element => { search = element }} class="sheet-search" type="search" placeholder="Search settings" aria-label="Search settings"
-              value={query()} onInput={event => setQuery(event.currentTarget.value)} />
             <Show when={current().configStatus}>{(status) => <div class="sheet-problem">{status()}</div>}</Show>
             <SettingTopics client={client} current={current} query={query().trim()} topic={topic()} select={setTopic}
               topicRef={(title, element) => topics.set(title, element)} />

@@ -7,7 +7,7 @@ import { displayWidth, shareWidth, truncateToWidth } from "@tui/terminal/text"
 import { BOLD } from "@tui/terminal/text-attributes"
 import { createEffect, createMemo, For, Index, type JSX, on, onCleanup, Show, untrack } from "solid-js"
 import type { SubscriptionUsageMetric } from "../../../infra/providers/llm/usage/subscription-usage.js"
-import { INCOMPLETE_USAGE, capFor, capNote, activityLines, consentStatus, shortDate, spendDetail, spendRows, windowActivity, type SpendRow, USAGE_HISTORY_RANGES, accountLogins, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageSpendResult, type UsageSubscriptionObservation, formatUsageValue, formatUsagePercent, historySeries, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, spendAmounts, usageCountTotal, usageFraction, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageStatusLine, usageResetText, usageWindowTone } from "../../../protocol/modules/subscription-usage.js"
+import { INCOMPLETE_USAGE, capFor, capNote, activityLines, consentStatus, shortDate, spendDetail, spendRows, windowActivity, type SpendRow, USAGE_HISTORY_RANGES, accountLogins, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageSpendResult, type UsageSubscriptionObservation, formatUsageValue, formatUsagePercent, historySeries, PAY_PER_USE, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, spendAmounts, usageCountTotal, usageFraction, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageStatusLine, usageResetText, usageWindowTone } from "../../../protocol/modules/subscription-usage.js"
 
 import { progressBar } from "../../components/charts/progress-bar.js"
 import { sparkline } from "../../components/charts/sparkline.js"
@@ -151,7 +151,7 @@ function Choices<T extends string>(props: { items: readonly T[]; active: T | und
   return <box flexDirection="row" gap={2}><For each={props.items}>{(item) => <box onMouseDown={() => !props.disabled && props.onSelect(item)}><text fg={item === props.active ? theme.primary : theme.textMuted} attributes={item === props.active ? BOLD : undefined}>{item === props.active ? `[${label(item)}]` : label(item)}</text></box>}</For></box>
 }
 /** A metered key has no allowance: its reading is the balance its provider reports, else why there is none. */
-function meteredStatus(observation: UsageSubscriptionObservation | undefined): string { return observation === undefined ? "Metered" : "metrics" in observation ? prepaidBalances(observation)[0] ?? "No reading" : observationStatus(observation) }
+function meteredStatus(observation: UsageSubscriptionObservation | undefined): string { return observation === undefined ? "Pay per use" : "metrics" in observation ? prepaidBalances(observation)[0] ?? "Pay per use" : observationStatus(observation) }
 /** The rail uses the short sign-in status. The detail pane shows the recovery step. */
 function observationStatus(observation: UsageSubscriptionObservation): string { return observation.state === "expired-auth" ? AUTH_READINGS.expired.text : accountStateMessage(observation) }
 /** An observation's colour: a failed or expired reading is an error, a stale one a warning, else the provider's own status. */
@@ -167,7 +167,7 @@ function PrepaidBalance(props: { observation: UsageSubscriptionObservation }) {
   const { theme } = useTheme(); const color = () => observationColor(theme, props.observation)
   return <box flexDirection="column">
     <Show when={props.observation.state !== "supported"}><text fg={color()}>{accountStateMessage(props.observation)}</text></Show>
-    <For each={prepaidBalances(props.observation)} fallback={<Show when={"metrics" in props.observation}><text fg={theme.textMuted}>Prepaid balance unavailable</text></Show>}>{(line) => <text fg={color()}>{line}</text>}</For>
+    <For each={prepaidBalances(props.observation)} fallback={<Show when={"metrics" in props.observation}><text fg={theme.textMuted}>{PAY_PER_USE}</text></Show>}>{(line) => <text fg={color()}>{line}</text>}</For>
   </box>
 }
 function BankedReset(props: { source: Extract<UsageAccountSource, { kind: "subscription" }>; now: number; onApply: () => void; busy: boolean; outcome?: UsageResetOutcome }) {
@@ -201,8 +201,10 @@ function AccountDetail(props: { auth?: RuntimeAuthView; source: () => UsageAccou
         <Show when={props.source().identity}>{identity => <text fg={theme.textMuted}>{identity()}</text>}</Show>
       </box>
       <Show when={plan() || paid()}><text fg={theme.textMuted}>{[plan(), paid()].filter(Boolean).join(" · ")}</text></Show>
-      <Show when={props.source().kind === "metered" && !meteredObservation()}><text fg={theme.textMuted}>Metered account</text></Show>
-      <Show when={meteredObservation()}>{observation => <Section title="Prepaid balance"><PrepaidBalance observation={observation()} /></Section>}</Show>
+      <Show when={props.source().kind === "metered" && !meteredObservation()}><text fg={theme.textMuted}>{PAY_PER_USE}</text></Show>
+      <Show when={meteredObservation()}>{observation => <Show when={prepaidBalances(observation()).length > 0} fallback={<PrepaidBalance observation={observation()} />}>
+        <Section title="Prepaid balance"><PrepaidBalance observation={observation()} /></Section>
+      </Show>}</Show>
       <Show when={subscription()}>{source => <>
         <Show when={source().observation.state !== "supported"}><text fg={observationColor(theme, source().observation)}>{accountStateMessage(source().observation)}</text></Show>
         <Show when={observed()}>

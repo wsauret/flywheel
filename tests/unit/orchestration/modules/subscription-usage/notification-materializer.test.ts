@@ -128,6 +128,7 @@ describe("subscription usage notification materializer", () => {
     const alerts = [
       { ...alert, id: "primary", providerId: "chatgpt", metricName: "primary_window", metricLabel: "5-hour limit", distinctWindow: true, resetAtMs: alert.observedAtMs + 2.5 * hour, threshold: 70, value: 90, accountLabel: undefined },
       { ...alert, id: "secondary", providerId: "chatgpt", metricName: "secondary_window", metricLabel: "Weekly limit", distinctWindow: true, resetAtMs: undefined, threshold: 87, value: 90, accountLabel: undefined },
+      { ...alert, id: "product", providerId: "chatgpt", metricName: "product_window", metricLabel: "GPT Spark · Weekly limit", distinctWindow: true, resetAtMs: undefined, threshold: 90, value: 90, accountLabel: undefined },
       { ...alert, id: "weekly", providerId: "chatgpt", distinctWindow: false, resetAtMs: alert.observedAtMs + 73 * hour, threshold: 80, value: 90, accountLabel: undefined },
       { ...alert, id: "passed", providerId: "chatgpt", distinctWindow: false, resetAtMs: alert.observedAtMs - 1, threshold: 95, value: 96, accountLabel: undefined },
     ];
@@ -147,12 +148,14 @@ describe("subscription usage notification materializer", () => {
 
     await materializer.materialize("primary");
     await materializer.materialize("secondary");
+    await materializer.materialize("product");
     await materializer.materialize("weekly");
     await materializer.materialize("passed");
 
     expect(raised.map(({ message }) => message)).toEqual([
-      "Your ChatGPT subscription hit 70% usage for 5-hour limit, 3 hours until reset.",
-      "Your ChatGPT subscription hit 87% usage for Weekly limit.",
+      "Your ChatGPT subscription hit 70% of its 5-hour limit, 3 hours until reset.",
+      "Your ChatGPT subscription hit 87% of its weekly limit.",
+      "Your ChatGPT subscription hit 90% of its GPT Spark · Weekly limit.",
       "Your ChatGPT subscription hit 80% usage, 4 days until reset.",
       "Your ChatGPT subscription hit 95% usage, reset due.",
     ]);

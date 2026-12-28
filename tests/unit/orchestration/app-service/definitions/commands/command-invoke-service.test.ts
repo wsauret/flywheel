@@ -281,7 +281,7 @@ describe("command invocation", () => {
   test("a blank pane offers experiment guidance but cannot start an experiment", async () => {
     const { invoke } = service()
     const command = invocation({ id: "experiment" })
-    expect(await invoke(command)).toEqual({ kind: "message", message: "Start with /experiment design and your goal." })
+    expect(await invoke(command)).toEqual({ kind: "message", message: "Start with /experiment design and your goal. /experiment start runs a stopped loop again." })
     expect(await invoke({ ...command, argument: "wat" })).toEqual({ kind: "warning", message: "Usage: /experiment [design <goal>|start|off|clear [discard]|finalize|override|dashboard]" })
     expect(await invoke({ ...command, argument: "start" })).toEqual({ kind: "warning", message: "The experiment command requires an active session." })
   })
