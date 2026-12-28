@@ -49,6 +49,7 @@ import type { SubagentDispatchDeps } from "./dispatch/dispatch-deps.js";
 import { resolveChildRole } from "./dispatch/dispatch-configuration.js";
 import { canonicalModelId } from "../../../../infra/providers/model-id.js";
 import { AssistantPrefillSessionContextError } from "../../../session/conversation/tree/conversation-tree-context.js";
+import { launchWords } from "../../../session/history/person-words.js";
 import { launchAssignmentBrief, recordedEntryBrief } from "../../../session/conversation/tree/brief-entry.js";
 import { readRecordedInheritedIntent } from "../../../session/conversation-records/conversation-checkpoint.js";
 import { readAuthorizedRestoredWait, readOwesContinuation } from "../../../session/control/chat-session-run-evidence.js";
@@ -283,13 +284,13 @@ export function createChildExecution(options: {
   // A child has message_session exactly when it inherits session messaging.
   const handoffObserver = createHandoffObserver({ injectionQueue, parentChannel: deps.inheritableRuntimeSurfaces.sessions !== undefined });
   // Read for each run, because the child's environment opens only once the child has its slot.
-  const runnerOptions = (): OmitAgentOptions<RunnableAgentOptions, "conversation" | "model"> => ({
+  const runnerOptions = (briefedPersonWords: string | undefined): OmitAgentOptions<RunnableAgentOptions, "conversation" | "model"> => ({
     effort: typeof effortForRunner === "string" ? effortForRunner : undefined,
     requestSelection: (currentRoles) => resolveChildRole(agent, currentRoles, deps.briefScope) ?? { roleId: agent.kind === "persona" ? agent.role : "chat" },
     // One hold for every attempt of the child, so a recovered run keeps the pair that its first run resolved.
     roleHold: {},
     proactiveCompactionThreshold: deps.proactiveCompactionThreshold,
-    purpose: { kind: "subagent", renderAs: promptKindForRunner, parentToolUseId: toolUseId },
+    purpose: { kind: "subagent", renderAs: promptKindForRunner, parentToolUseId: toolUseId, ...(briefedPersonWords ? { briefedPersonWords } : {}) },
     executionCwd,
     projectRoot: context.projectRoot,
     userDataRoot: deps.userDataRoot,
@@ -442,7 +443,7 @@ export function createChildExecution(options: {
         const intent = await inheritedIntent;
         // A cut during the reads above found no runner to abort.
         if (dispatchAbort.signal.aborted) throw new AgentTurnAborted();
-        const run = runnerOptions();
+        const run = runnerOptions(await launchWords(priorMessages, () => childConversation.getState()));
         return {
           ...run,
           ...(intent === undefined ? {} : { purpose: { ...run.purpose, inheritedIntent: intent } }),

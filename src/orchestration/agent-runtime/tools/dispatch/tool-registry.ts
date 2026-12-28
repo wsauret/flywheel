@@ -49,7 +49,7 @@ function messageSession({ kernel }: ToolDeps): ToolFactoryResult {
   const unattendedTree = kernel.unattendedTree === true;
   const has = kernel.treeCapabilities;
   if (!kernel.sessions) return { unusable: { tool: messageSessionToolDefinition(unattendedTree, has), reason: "no session messaging available" } };
-  const tool = createMessageSessionTool(kernel.sessions, kernel.backgroundTasks, unattendedTree, has);
+  const tool = createMessageSessionTool(kernel.sessions, kernel.backgroundTasks, unattendedTree, has, "briefedPersonWords" in kernel.purpose ? kernel.purpose.briefedPersonWords : undefined);
   // Only the root reaches no session that it did not start; a child keeps the channel to its parent.
   if (kernel.purpose.kind !== "unattended-chat") return { tool };
   const registry = toolRegistryFromComposition(kernel.moduleSnapshot);

@@ -77,7 +77,7 @@ describe("createWorkflowTool", () => {
     } });
     const startWorkflow = mock(makeDeps().startWorkflow);
     const tool = createWorkflowTool(makeDeps({ sessionDir: directory, executionCwd: directory, startWorkflow }));
-    const input = { source: { kind: "path", path }, description: "Survey" };
+    const input = { user_messages: [], source: { kind: "path", path }, description: "Survey" };
     const context = { ...makeContext(), sessionId: "parent" };
     const launched = await tool.execute(input, { ...context, executionEnvironment: copy.environment });
     expect(launched).toMatchObject({ outcome: "ok" });
@@ -126,27 +126,43 @@ describe("createWorkflowTool", () => {
     }));
     const input = { items: [{ id: "a" }] };
 
-    await tool.execute({ source: SOURCE, description: "Fix it", input }, makeContext());
+    await tool.execute({ user_messages: [], source: SOURCE, description: "Fix it", input }, makeContext());
     // A model that sends the object as its JSON text launches the same input.
-    await tool.execute({ source: SOURCE, description: "Fix it", input: JSON.stringify(input) }, makeContext());
+    await tool.execute({ user_messages: [], source: SOURCE, description: "Fix it", input: JSON.stringify(input) }, makeContext());
     expect(calls.map((launch) => launch.input)).toEqual([input, input]);
 
     for (const invalid of [[input], "not json", 7]) {
-      const refused = await tool.execute({ source: SOURCE, description: "Fix it", input: invalid }, makeContext());
+      const refused = await tool.execute({ user_messages: [], source: SOURCE, description: "Fix it", input: invalid }, makeContext());
       expect(refused).toMatchObject({ outcome: "error", content: expect.stringContaining("requires 'input' to be one JSON object") });
     }
     expect(calls).toHaveLength(2);
   });
 
   // Every agent of the run reads what the person said in the launching chat (PI-AGENT-187).
-  it("launches with the person's messages that the chat's held conversation has", async () => {
+  it("forwards only the selected messages and rejects missing or invalid selections before launch", async () => {
     const calls: ModelWorkflowLaunch[] = [];
     const tool = createWorkflowTool(makeDeps({ startWorkflow: async (launch) => { calls.push(launch); return { error: "recorded" }; } }));
-    const entry = createConversationMessageEntry({ kind: "user", content: "Fix login.", origin: "human" }, "person-1", null, "2026-12-24T00:00:00.000Z");
-    const committedTree = async () => ({ leafId: entry.id, entriesById: { [entry.id]: entry } });
-    await tool.execute({ source: SOURCE, description: "Fix it" }, makeToolContext({ toolUseId: "tc_words", conversationId: "conv-1", committedTree }));
-    await tool.execute({ source: SOURCE, description: "Fix it" }, makeContext());
+    const timestamp = "2026-12-24T00:00:00.000Z";
+    const first = createConversationMessageEntry({ kind: "user", content: "Earlier topic.", origin: "human" }, "first", null, timestamp);
+    const second = createConversationMessageEntry({ kind: "user", content: "Fix login.", origin: "human" }, "second", first.id, timestamp);
+    const run = (selection: RuntimeToolInput) => {
+      const input = { source: SOURCE, description: "Fix it", summary: "Login", ...selection };
+      const call = { id: "tc_words", name: tool.name, input };
+      const entry = createConversationMessageEntry({ kind: "assistant", content: [{ type: "tool_use", ...call }] }, "launch", second.id, timestamp);
+      const committedTree = async () => ({ leafId: entry.id, entriesById: { first, second, launch: entry } });
+      return executePreparedTool(prepareToolCall(call, new Map([[tool.name, tool]]), admitEveryTool),
+        makeToolContext({ toolUseId: call.id, conversationId: "conv-1", committedTree, capabilityAccess: capabilityAccessHolding(["workflows"]) }));
+    };
+    await run({ user_messages: [2] });
+    await run({ user_messages: [] });
     expect(calls.map(({ model }) => model.personWords)).toEqual(["Fix login.", undefined]);
+    expect((await run({})).content).toContain("user_messages");
+    for (const user_messages of [[3], ["1"]]) {
+      const result = await run({ user_messages });
+      expect(result.outcome).toBe("error");
+      expect(result.content).toContain("1..2");
+    }
+    expect(calls).toHaveLength(2);
   });
 
   // Launch images reach every agent of the run (PI-INTERACTION-193).
@@ -161,10 +177,10 @@ describe("createWorkflowTool", () => {
     const image = { type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" } as const;
     const context = makeToolContext({ toolUseId: "tc_img", conversationId: "conv-1", servedImages: { resolve: (id) => id === "img-0123456789ab" ? image : undefined } });
 
-    await tool.execute({ source: SOURCE, description: "Fix the layout", images: ["img-0123456789ab"] }, context);
+    await tool.execute({ user_messages: [], source: SOURCE, description: "Fix the layout", images: ["img-0123456789ab"] }, context);
     expect(calls.map((launch) => launch.attachments)).toEqual([[{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }]]);
 
-    const refused = await tool.execute({ source: SOURCE, description: "Fix the layout", images: ["img-ffffffffffff"] }, context);
+    const refused = await tool.execute({ user_messages: [], source: SOURCE, description: "Fix the layout", images: ["img-ffffffffffff"] }, context);
     expect(refused).toMatchObject({ outcome: "error", content: expect.stringContaining("No image with id img-ffffffffffff") });
     expect(calls).toHaveLength(1);
     expect(tool.inputSchema.properties).toMatchObject({ images: { type: "array", items: { type: "string" } } });
@@ -182,8 +198,8 @@ describe("createWorkflowTool", () => {
     }));
     const context = makeToolContext({ toolUseId: "tc_img", conversationId: "conv-1", servedImages: { resolve: () => ({ type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" }) } });
 
-    const withImage = await tool.execute({ source: SOURCE, description: "Fix the layout", images: ["img-0123456789ab"] }, context);
-    const withoutImage = await tool.execute({ source: SOURCE, description: "Fix the layout" }, context);
+    const withImage = await tool.execute({ user_messages: [], source: SOURCE, description: "Fix the layout", images: ["img-0123456789ab"] }, context);
+    const withoutImage = await tool.execute({ user_messages: [], source: SOURCE, description: "Fix the layout" }, context);
 
     expect(withImage.content).toContain("The images of this call do not reach these agents, because Flywheel sends no images to their models: look, scan. If their work needs the images, stop this workflow, set a model that takes images for these agents in the file, and launch it again. Open");
     expect(withoutImage.content).toContain("The agents run on text-model for look, scan. Open");
@@ -199,6 +215,7 @@ describe("createWorkflowTool", () => {
       source: { type: "object", required: ["kind"], properties: { kind: { enum: ["path", "content"] }, content: { type: "string" } } },
     });
     expect(tool.inputSchema.required).not.toContain("input");
+    expect(tool.inputSchema.required).toContain("user_messages");
     expect(JSON.stringify(asRecord(tool.inputSchema.properties)?.input)).toContain("matches the file's `input` contract");
   });
 
@@ -209,7 +226,7 @@ describe("createWorkflowTool", () => {
     const tool = createWorkflowTool({ ...deps, startWorkflow });
     const capabilityAccess = capabilityAccessHolding(["workflows"]);
     const context = makeToolContext({ toolUseId: "tc_xyz", conversationId: "conv-9", capabilityAccess });
-    const request = { source: SOURCE, summary: "Auth bug", description: "Fix the auth bug in login.ts" };
+    const request = { user_messages: [], source: SOURCE, summary: "Auth bug", description: "Fix the auth bug in login.ts" };
 
     const refused = await tool.execute({ ...request, cwd: "" }, context);
     expect(refused).toMatchObject({ outcome: "error", content: expect.stringContaining("requires 'cwd' to be a non-empty string") });
@@ -233,7 +250,7 @@ describe("createWorkflowTool", () => {
   it("refuses a call with no durable session context", async () => {
     const tool = createWorkflowToolCore(makeDeps());
 
-    const result = await tool.execute({ source: SOURCE, description: "x" }, { toolUseId: "tc_1" });
+    const result = await tool.execute({ user_messages: [], source: SOURCE, description: "x" }, { toolUseId: "tc_1" });
 
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("durable session context");
@@ -268,7 +285,7 @@ describe("createWorkflowTool", () => {
         workflowFile: { path: "/session/scratch/workflows/survey.workflow.yaml", definitionSha256: "f".repeat(64), verification: "partially_proved", verificationUncertainties: ["runtime_handoff_values", "runtime_map_width"], worstCaseAttempts: 7, warnings },
       }),
     }));
-    const call = { source: { kind: "path", path: "scratch/workflows/survey.workflow.yaml" }, description: "Survey" }
+    const call = { user_messages: [], source: { kind: "path", path: "scratch/workflows/survey.workflow.yaml" }, description: "Survey" }
 
     const clean = await launched([]).execute(call, makeContext());
     const warned = await launched(["phases.0.output.fields.summary: summary is a key of the handoff envelope, so Flywheel dropped this field", "flow: bounded_graph_exploration: States beyond the bound were not proved."]).execute(call, makeContext());
@@ -287,7 +304,7 @@ describe("createWorkflowTool", () => {
         interruption: NOT_INTERRUPTED,
         stepModels: { pairs: [{ model: "gpt-6.1-sol", effort: "medium", definitionIds: ["implement", "scan"] }, { model: "claude-sonnet-4.6", effort: "low", definitionIds: ["explore"] }, { model: "plain", definitionIds: ["format"] }], personas: [] },
       }),
-    })).execute({ source: SOURCE, description: "Fix it" }, makeContext());
+    })).execute({ user_messages: [], source: SOURCE, description: "Fix it" }, makeContext());
 
     expect(result.content).toContain("The agents run on gpt-6.1-sol at medium effort for implement, scan; claude-sonnet-4.6 at low effort for explore; plain for format. Open");
     expect(result.content).not.toContain("check prompt");
@@ -296,7 +313,7 @@ describe("createWorkflowTool", () => {
   it("defers settlement to the reconciler and directs follow-up to the parent chat", async () => {
     const renderedEvents: RuntimeEvent[] = [];
     const tool = createWorkflowToolCore(makeDeps({ onRenderEvent: (event) => renderedEvents.push(event) }));
-    const result = await tool.execute({ source: SOURCE, description: "Fix the auth bug" }, makeContext());
+    const result = await tool.execute({ user_messages: [], source: SOURCE, description: "Fix the auth bug" }, makeContext());
     await Promise.resolve();
 
     expect(result.outcome).toBe("ok");
@@ -319,7 +336,7 @@ describe("createWorkflowTool", () => {
 
     await expect(
       tool.execute(
-        { source: SOURCE, description: "Fix something" },
+        { user_messages: [], source: SOURCE, description: "Fix something" },
         makeContext(),
       ),
     ).rejects.toThrow("controller exploded");
@@ -328,7 +345,7 @@ describe("createWorkflowTool", () => {
   it("launches workflow files and leaves the file reference to the workflow-authoring skill", () => {
     const toolDescription = createWorkflowTool(makeDeps()).description;
     expect(toolDescription).toContain("Write a workflow file for substantive work");
-    expect(toolDescription).toContain('Launch a workflow file that you write in one call: workflow({ source: { kind: "content", content }, summary, description, input }). Flywheel saves the content as scratch/workflows/<id>.workflow.yaml in this session\'s directory, replacing a file of that name, and launches the saved file. Name a saved file with { kind: "path", path } to launch it again or after you edit it.');
+    expect(toolDescription).toContain('Launch a workflow file that you write in one call: workflow({ source: { kind: "content", content }, summary, description, user_messages, input }). Flywheel saves the content as scratch/workflows/<id>.workflow.yaml in this session\'s directory, replacing a file of that name, and launches the saved file. Name a saved file with { kind: "path", path } to launch it again or after you edit it.');
     expect(toolDescription).toContain("The launch decodes, admits, and verifies the file before any agent starts; a refused launch starts nothing, keeps the saved file, and lists each problem.");
     expect(toolDescription).toContain("Before you write a workflow file, load the `workflow-authoring` skill.");
     // The canonical file, the grammar, the reducers, the limits, and the
@@ -369,7 +386,7 @@ describe("createWorkflowTool", () => {
     expect(properties.confirmation_id).toBeDefined();
     expect(required).toContain("confirmation_id");
 
-    const approved = await tool.execute({ source: SOURCE, summary: "s", description: "d", confirmation_id: "q-7" }, makeContext());
+    const approved = await tool.execute({ user_messages: [], source: SOURCE, summary: "s", description: "d", confirmation_id: "q-7" }, makeContext());
     expect(approved.outcome).toBe("ok");
     expect(calls[0]!.model.confirmation).toEqual({ kind: "supplied", confirmationId: "q-7" });
   });
@@ -392,7 +409,7 @@ describe("createWorkflowTool", () => {
     expect(properties.confirmation_id).toBeUndefined();
     expect(required).not.toContain("confirmation_id");
 
-    const input = { source: SOURCE, summary: "s", description: "d", confirmation_id: "q-7" };
+    const input = { user_messages: [], source: SOURCE, summary: "s", description: "d", confirmation_id: "q-7" };
     const refused = await executePreparedTool(
       prepareToolCall({ id: "tc_wf_1", name: "workflow", input }, new Map([[tool.name, tool]]), admitEveryTool),
       makeToolContext({ toolUseId: "tc_wf_1", modelRequestId: "req-wf-1", conversationId: "conv-1", capabilityAccess: capabilityAccessHolding(["workflows"]) }),
@@ -420,7 +437,7 @@ describe("createWorkflowTool", () => {
     const problems = ["scratch/workflows/x.workflow.yaml: Step 1, flow.1: references unknown step \"publish\"", "scratch/workflows/x.workflow.yaml: Step 2, flow.2: names no step"]
     const tool = createWorkflowTool(makeDeps({ sessionDir: "/session", startWorkflow: async () => ({ error, problems, recovery: "Load the `workflow-authoring` skill if you have not, fix the file, and launch it again." }) }))
 
-    const refused = await tool.execute({ source: { kind: "path", path: "scratch/workflows/x.workflow.yaml" }, summary: "s", description: "d" }, makeToolContext({ toolUseId: "tc_wf_1", modelRequestId: "req-wf-1", conversationId: "conv-1" }))
+    const refused = await tool.execute({ user_messages: [], source: { kind: "path", path: "scratch/workflows/x.workflow.yaml" }, summary: "s", description: "d" }, makeToolContext({ toolUseId: "tc_wf_1", modelRequestId: "req-wf-1", conversationId: "conv-1" }))
 
     expect(refused).toMatchObject({
       outcome: "error",
@@ -433,7 +450,7 @@ describe("createWorkflowTool", () => {
     const error = "The workflow input does not match its contract:\n- files: is required"
     const tool = createWorkflowTool(makeDeps({ sessionDir: "/session", startWorkflow: async () => ({ error, recovery: "Fix the input, and launch it again." }) }))
 
-    const refused = await tool.execute({ source: { kind: "path", path: "scratch/workflows/x.workflow.yaml" }, summary: "s", description: "d" }, makeToolContext({ toolUseId: "tc_wf_2", modelRequestId: "req-wf-2", conversationId: "conv-1" }))
+    const refused = await tool.execute({ user_messages: [], source: { kind: "path", path: "scratch/workflows/x.workflow.yaml" }, summary: "s", description: "d" }, makeToolContext({ toolUseId: "tc_wf_2", modelRequestId: "req-wf-2", conversationId: "conv-1" }))
 
     expect(refused).toMatchObject({ outcome: "error", content: `${error}\nFix the input, and launch it again.`, details: { agentFailure: { message: error } } })
   })
@@ -445,7 +462,7 @@ describe("createWorkflowTool", () => {
       startWorkflow: async () => refusal,
     }));
 
-    const reused = await tool.execute({ source: SOURCE, summary: "s", description: "d", confirmation_id: "q-7" }, makeContext());
+    const reused = await tool.execute({ user_messages: [], source: SOURCE, summary: "s", description: "d", confirmation_id: "q-7" }, makeContext());
     const unknown = await tool.execute({ source: { kind: "registered", definition_id: "missing" }, summary: "s", description: "d", confirmation_id: "q-7" }, makeContext());
 
     expect(reused).toMatchObject({
@@ -527,7 +544,7 @@ describe("createWorkflowTool", () => {
     }));
 
     const result = await tool.execute(
-      { source: SOURCE, description: "Fix the bug" },
+      { user_messages: [], source: SOURCE, description: "Fix the bug" },
       makeContext(),
     );
 
@@ -546,7 +563,7 @@ describe("createWorkflowTool", () => {
       onRenderEvent: (event) => renderedEvents.push(event),
     }));
 
-    await tool.execute({ source: SOURCE, description: "Do the thing" }, makeContext());
+    await tool.execute({ user_messages: [], source: SOURCE, description: "Do the thing" }, makeContext());
     await new Promise((settle) => setTimeout(settle, 0));
 
     expect(renderedEvents.map((event) => event.type)).toEqual(["agent.workflow_link.published", "agent.subagent.dispatched"]);

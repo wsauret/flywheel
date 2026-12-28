@@ -61,8 +61,8 @@ export interface AccumulatorState {
 }
 
 /** The run's request: the verbatim launch request, which the launching chat
- *  wrote, the structured launch input when the launch passed one, everything
- *  the person said that the launching chat held, then each addendum in
+ *  wrote, the structured launch input when the launch passed one, the messages and answers
+ *  the launching chat selected, then each addendum in
  *  recorded order.
  *  An addendum never replaces the original. The input is workflow scope:
  *  every recipient, on every item, reads it. */

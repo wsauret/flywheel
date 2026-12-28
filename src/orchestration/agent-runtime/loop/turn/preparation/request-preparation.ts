@@ -116,6 +116,7 @@ export async function openRequestPreparation(inputs: RequestInputs, sinks: Reque
   });
   const requestContext = createActiveRequestContext({
     messages: () => preparation.messages, attempt: () => preparation.planned, onEvent: sinks.onEvent,
+    standingPersonWords: inputs.standingPersonWords,
   });
   const entryWriter = { append: writers.pushMessage, onUserMessage: sinks.onUserMessage, flush: sinks.flush };
   /** The attempt whose route messages and turn reminders the open cycle appended, until its first attempt input is
@@ -183,6 +184,7 @@ export async function openRequestPreparation(inputs: RequestInputs, sinks: Reque
             ...(readConversationImages ? { readConversationImages } : {}),
             messages: outbound.messages, history: preparation.messages, prepareAttempt: requestContext.prepare,
             toolHistoryProjection: outbound.toolHistoryProjection,
+            labelPersonMessage: outbound.labelPersonMessage,
             imageLimitCut: preparation.imageLimitCut, toolOutputs: preparation.toolOutputs,
             messageCount: outbound.messages.length, estimatedContextTokens: requestContext.anchor.estimate(),
           },

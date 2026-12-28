@@ -10,6 +10,7 @@ import type { Content, Part } from "@google/genai";
 import { imageOmittedPlaceholder, splitToolOutputParts } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import { imageLabel, type ImageLabeler } from "../image-ids.js";
 import type { AccessProviderId } from "../../../../infra/providers/llm/access/access-provider.js";
+import type { PersonMessageLabeler } from "../../../session/history/person-words.js";
 import { pairToolResultsForProvider } from "../../../session/conversation/tree/provider-tool-pairing.js";
 import { lowerProviderHistory, type ProviderHistoryTarget } from "../history/provider-history.js";
 import { isSameProviderReplay } from "../../../../infra/providers/llm/conversation/messages.js"
@@ -26,6 +27,7 @@ interface GoogleGenerativeAiConversionOptions {
   model: string;
   supportsImages?: boolean;
   labelImage?: ImageLabeler;
+  labelPersonMessage?: PersonMessageLabeler;
 }
 
 const base64SignaturePattern = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -206,7 +208,7 @@ export function toGoogleGenerativeAiRequest(
   const supportsImages = options.supportsImages !== false;
   const labelImage = options.labelImage ?? imageLabel;
   const target = googleHistoryTarget(options);
-  const history = lowerProviderHistory(pairToolResultsForProvider(rawHistory), target);
+  const history = lowerProviderHistory(pairToolResultsForProvider(rawHistory), target, options.labelPersonMessage);
   const toolNamesById = collectToolNames(history);
   const contents: Content[] = [];
   let index = 0;

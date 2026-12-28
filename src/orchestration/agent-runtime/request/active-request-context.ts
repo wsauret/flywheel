@@ -16,7 +16,8 @@ import type { FirstPartyModuleComposition } from "../../module-contract/module-c
 import type { ToolExecutionGate } from "../tools/dispatch/tool-dispatch.js";
 import { projectToolHistory, type ToolHistoryProjection } from "../llm/history/tool-history-projection.js";
 import type { ModelSpeed } from "../../../infra/providers/llm/models/model-speed.js";
-import { applyContentSubstitutions } from "../llm/history/content-substitution.js";
+import { applyContentSubstitutions } from "../../../infra/providers/llm/content-substitution.js";
+import { createPersonMessageLabeler, type PersonMessageLabeler } from "../../session/history/person-words.js";
 
 type Surface = ReturnType<RequestToolSurfaceOwner["current"]>;
 
@@ -63,11 +64,12 @@ export function modelRequestRoute(
 /** Owns the prepared request view. Appends refresh the view without changing the snapshot charged by the provider. */
 export function createActiveRequestContext(input: {
   messages(): ConversationMessage[];
+  standingPersonWords?: string | undefined;
   attempt(): ServingAttempt;
   onEvent(event: StreamEvent): void;
 }) {
   let selected: { surface: Surface; attempt: ServingAttempt; prepared: PreparedRequestAttempt } | undefined;
-  let cached: { history: ConversationMessage[]; length: number; toolHistoryProjection: ToolHistoryProjection | undefined; snapshot: OutgoingContextSnapshot; messages: ConversationMessage[] } | undefined;
+  let cached: { history: ConversationMessage[]; labelPersonMessage: PersonMessageLabeler; length: number; toolHistoryProjection: ToolHistoryProjection | undefined; snapshot: OutgoingContextSnapshot; messages: ConversationMessage[] } | undefined;
   const estimationCache = createTokenEstimationCache();
   const loweredMessages = new WeakMap<ConversationMessage, ConversationMessage>();
   // Canonical appends clone content; content substitutions and contract changes replace entries.
@@ -88,8 +90,9 @@ export function createActiveRequestContext(input: {
     if (!selected) throw new Error("Select a request surface before building its history");
     const prepared = preparedOverride ?? selected.prepared;
     // Apply refusals before projection so lowering never sees a removed call.
+    const canonical = applyContentSubstitutions(history);
     const projected = projectToolHistory({
-      messages: applyContentSubstitutions(history),
+      messages: canonical,
       loweredMessages,
       activeRegistrationIds: activeRegistrationIds(prepared),
       historicalRegistrationId: (message, block) => selected?.surface.historicalRegistrationId(block.name, message.model, message.provider),
@@ -109,6 +112,7 @@ export function createActiveRequestContext(input: {
     }), policy, estimationCache);
     return {
       history, length: history.length, toolHistoryProjection: projected.projection, messages,
+      labelPersonMessage: createPersonMessageLabeler(canonical, input.standingPersonWords, projected.projection?.loweredToolUseIds),
       snapshot: {
         messageTokens,
         staticTokens: prepared.attemptStaticTokens,

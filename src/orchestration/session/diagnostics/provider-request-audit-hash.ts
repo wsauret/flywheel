@@ -45,6 +45,12 @@ function canonicalArray(values: ReadonlyArray<unknown>): string {
   return `[${values.map((value) => canonicalJson(value, true)).join(",")}]`
 }
 
+/** Bind the numbering rule to the verified prompt without storing a second history.
+ *  Before numbering, the prompt digest itself was the entire audit identity. */
+export function numberedPromptHash(digest: string, numbering: "standing" | "ordinary"): string {
+  return sha256(`user-messages-v1:${numbering}:${digest}`)
+}
+
 export function hashSystemPrompt(systemPrompt: string): string {
   return sha256(systemPrompt)
 }

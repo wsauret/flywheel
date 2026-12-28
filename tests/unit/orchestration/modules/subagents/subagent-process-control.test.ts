@@ -237,7 +237,7 @@ describe("a parent's process control of its own children", () => {
       expect(await parent.messaging.send({
         target: "workflow",
         sender: { sessionId: parent.root.sessionId, conversationId: parent.root.conversationId, toolUseId: "addressed-hand-back", hop: 0 },
-        to: parent.workflow, targets: ["t4"], text: "Continue this lane.", handBack: true, personWords: () => undefined,
+        to: parent.workflow, targets: ["t4"], text: "Continue this lane.", handBack: true,
       })).toMatchObject({ status: "delivered" })
       expect(deliveredAddresses.at(-1)).toEqual({
         addressedTo: [{ _tag: "item", listNodeId: "input-mapped:node:1", itemNodeId: "input-mapped:node:1:item:4", key: "t4" }], label: "item t4",
@@ -404,7 +404,7 @@ describe("a parent's process control of its own children", () => {
       expect(await parent.messaging.send({
         target: "session",
         sender: { sessionId: parent.root.sessionId, conversationId: parent.root.conversationId, toolUseId: "wait-on-child", hop: 0 },
-        to: parent.subagent, wait: harness.backgroundTasks, personWords: () => undefined,
+        to: parent.subagent, wait: harness.backgroundTasks,
       })).toMatchObject({ waiting: true })
       expect(harness.backgroundTasks.holdsWait("wait-on-child")).toBe(true)
       const interrupted = await parent.process.execute({ action: "interrupt", process_id: parent.subagent }, parent.context("interrupt"))
@@ -446,7 +446,7 @@ describe("a parent's process control of its own children", () => {
     const send = (toolUseId: string, text: string) => parent.messaging.send({
       target: "session",
       sender: { sessionId: parent.root.sessionId, conversationId: parent.root.conversationId, toolUseId, hop: 0 },
-      to: parent.subagent, text, handBack: true, personWords: () => undefined,
+      to: parent.subagent, text, handBack: true,
     })
     try {
       expect(await parent.process.execute({ action: "interrupt", process_id: parent.subagent }, parent.context("interrupt"))).toMatchObject({ outcome: "ok" })

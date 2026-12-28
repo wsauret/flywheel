@@ -1,6 +1,7 @@
 import { imageOmittedPlaceholder, splitToolOutputParts } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import { imageLabel, type ImageLabeler } from "../image-ids.js";
 import type { ReasoningEffort } from "../../../../infra/providers/llm/models/models.js";
+import type { PersonMessageLabeler } from "../../../session/history/person-words.js";
 import { pairToolResultsForProvider } from "../../../session/conversation/tree/provider-tool-pairing.js";
 import { lowerProviderHistory, type ProviderHistoryTarget } from "../history/provider-history.js";
 import { isSameAccessProviderReplay, isSameProviderReplay } from "../../../../infra/providers/llm/conversation/messages.js"
@@ -14,6 +15,7 @@ interface OpenAIResponsesConversionOptions extends ProviderHistoryTarget {
    *  replays as a function call; empty when the form has them but this request offers none. */
   customToolNames?: ReadonlySet<string>;
   labelImage?: ImageLabeler;
+  labelPersonMessage?: PersonMessageLabeler;
 }
 
 /** How a request whose route and model take an appended configuration update sends a change of effort
@@ -275,7 +277,7 @@ export function toOpenAIResponsesRequestInput(
   rawHistory: ConversationMessage[],
   effortUpdates?: ReasoningEffortUpdates,
 ): OpenAIResponsesRequestInput {
-  const history = lowerProviderHistory(pairToolResultsForProvider(rawHistory), options);
+  const history = lowerProviderHistory(pairToolResultsForProvider(rawHistory), options, options.labelPersonMessage);
   const wireCallIds = collectWireCallIds(history, options);
   const plan = effortUpdates ? planReasoningEffortUpdates(history, options.model, effortUpdates) : undefined;
   const input: OpenAIResponseInputItem[] = [];

@@ -1,4 +1,5 @@
-import { assignmentFrame } from "../../../../infra/definitions/agent-assets/person-words.js";
+import type { PersonMessageLabeler } from "../../../session/history/person-words.js";
+import { ADDENDA_FRAMING, assignmentFrame, PERSON_WORDS_HEADING, PERSON_WORDS_INTRO, userMessageLabel } from "../../../../infra/definitions/agent-assets/person-words.js";
 import { isProgressUpdate } from "../../../../infra/providers/llm/anthropic-narration.js";
 import type { AccessProviderId } from "../../../../infra/providers/llm/access/access-provider.js";
 import type { SessionInputProducer, SessionMessageEnvelope } from "../../../../infra/substrate/events/chat-input.js";
@@ -49,15 +50,15 @@ function sessionMessageClosing(envelope: SessionMessageEnvelope, sessionId: stri
 /** The text a recipient reads for one message from another session: the
  *  message inside an element that names its sender, the words of the person
  *  the sender attached, and the closing line. Copied from omp
- *  `irc-incoming.md` and codex `InterAgentCommunication::body`. Every value
- *  comes from the stored entry, so a stored message lowers to the same bytes
- *  in every request. The tags of the element and of the words are quoted in
+ *  `irc-incoming.md` and codex `InterAgentCommunication::body`. Only the selection
+ *  label comes from the current request. The tags of the element and of the words are quoted in
  *  every value, so only what Flywheel attached stands in them. */
-function sessionMessageText(producer: SessionInputProducer, text: string): string {
+function sessionMessageText(producer: SessionInputProducer, text: string, labelId?: number): string {
   const { envelope } = producer;
   return [
     `<session_message from="${attribute(producer.sessionId)}" name="${attribute(envelope.name)}" relation="${envelope.relation}" waits="${envelope.waits}">`,
     quoteAgentText(text),
+    ...(labelId === undefined ? [] : [userMessageLabel(labelId)]),
     ...(envelope.personWords ? ["<person_words>", quoteAgentText(envelope.personWords), "</person_words>"] : []),
     "</session_message>",
     sessionMessageClosing(envelope, producer.sessionId),
@@ -95,23 +96,55 @@ function ownText(message: UserMessage): UserMessage["content"] {
   return withTexts(content, quoteReminderTags);
 }
 
+/** Only an agent with its own standing selection calls this, on the system opening.
+ *  The lead stays inline even when the body lives in a file. Older openings have the same heading. */
+function labelStandingBrief(text: string): string {
+  const section = `${PERSON_WORDS_HEADING}\n\n`;
+  const label = userMessageLabel(1);
+  const additions = text.includes(ADDENDA_FRAMING);
+  // The assignment can quote a complete earlier section. Only the generated body keeps its opening tag.
+  // A workflow that spills the body keeps the lead immediately before the file notice.
+  const inline = text.indexOf("\n\n<person_words>\n");
+  const body = inline !== -1 ? inline : text.search(/\nFile: [^\n]*[/\\]person-words\.md\n/);
+  const start = body === -1 ? -1 : text.lastIndexOf(section, body);
+  if (start !== -1) {
+    const at = start + section.length;
+    if (!text.startsWith(PERSON_WORDS_INTRO, at) && !text.startsWith("The person typed this in the chat that started this work:", at)) return text;
+    const scope = additions ? " includes the person's words in the additions above, after the launch words." : "";
+    return text.slice(0, at) + label + scope + "\n\n" + text.slice(at);
+  }
+  return text.replace(ADDENDA_FRAMING, `${ADDENDA_FRAMING} The person's words in these additions form ${label}.`);
+}
+
+/** Keep block positions intact so the provider can still attribute text and images to their original parts. */
+function labelFirstText<T extends ContentBlock>(blocks: T[], id: number): T[] {
+  const first = blocks.findIndex((block) => block.type === "text");
+  const block = blocks[first];
+  if (block?.type !== "text") return blocks;
+  return blocks.with(first, { ...block, text: `${userMessageLabel(id)}\n${block.text}` });
+}
+
 /** A user message as the provider reads it. A message from another session reads wrapped, the assignment of a launch
  *  that carries the words of the person reads between its heading and those words, and Flywheel's own reminder reads in
  *  one plain tag. Every tag that only Flywheel writes reads quoted wherever another text holds it. */
-export function lowerUserMessage(message: UserMessage): UserMessage {
+export function lowerUserMessage(message: UserMessage, labelId?: number): UserMessage {
   const producer = message.producer;
   if (producer?.kind === "launch") {
     const assignment = withTexts(message.content, quoteAgentText);
     if (producer.personWords === undefined) return { ...message, content: assignment };
-    const { heading, personWords } = assignmentFrame(producer.personWords);
+    const { heading, personWords } = assignmentFrame(producer.personWords, labelId);
     return { ...message, content: typeof assignment === "string"
       ? [heading, assignment, personWords].join("\n\n")
       : [{ type: "text", text: heading }, ...assignment, { type: "text", text: personWords }] };
   }
-  if (producer?.kind !== "session") return { ...message, content: ownText(message) };
-  if (typeof message.content === "string") return { ...message, content: sessionMessageText(producer, message.content) };
+  if (producer?.kind !== "session") {
+    const content = ownText(message);
+    if (labelId === undefined) return { ...message, content };
+    return { ...message, content: typeof content === "string" ? `${userMessageLabel(labelId)}\n${content}` : labelFirstText(content, labelId) };
+  }
+  if (typeof message.content === "string") return { ...message, content: sessionMessageText(producer, message.content, labelId) };
   const text = message.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
-  return { ...message, content: [{ type: "text", text: sessionMessageText(producer, text) }, ...message.content.filter((block) => block.type !== "text")] };
+  return { ...message, content: [{ type: "text", text: sessionMessageText(producer, text, labelId) }, ...message.content.filter((block) => block.type !== "text")] };
 }
 
 /** The text of the labeled runtime notices after the last assistant message, in history order and as the request words
@@ -306,17 +339,25 @@ export function applyHistoryLowering<T extends readonly ConversationMessage[]>(h
  * Derives the provider transport history of a request for `target` without changing canonical history. It applies
  * the request's edits (`planHistoryLowering`), which a recorded request names in its prompt evidence. Incomplete
  * assistant fragments can be followed by their replacement output, so this seam then combines that one
- * otherwise-invalid role adjacency and strips provider-native identity from the combined turn. Every provider
- * conversion lowers through it, so lowering a history that the request's owner lowered already changes nothing more.
+ * otherwise-invalid role adjacency and strips provider-native identity from the combined turn. Each conversion
+ * prints the labels from the canonical history after applying the provider's edits.
  */
-export function lowerProviderHistory(history: readonly ConversationMessage[], target: ProviderHistoryTarget): ConversationMessage[] {
-  return transportHistory(applyHistoryLowering(history, planHistoryLowering(history, target)));
+export function lowerProviderHistory(history: readonly ConversationMessage[], target: ProviderHistoryTarget, labelPersonMessage?: PersonMessageLabeler): ConversationMessage[] {
+  return transportHistory(applyHistoryLowering(history, planHistoryLowering(history, target)), labelPersonMessage);
 }
 
 /** The messages that a provider conversion reads from a history whose edits are applied, such as the messages that a
  *  recorded request rebuilds to: without the notices that no provider gets, with each user message in its provider
  *  wording, and with the instruction that continues a partial answer. */
-export function transportHistory(history: readonly ConversationMessage[]): ConversationMessage[] {
+export function transportHistory(history: readonly ConversationMessage[], labelPersonMessage?: PersonMessageLabeler): ConversationMessage[] {
+  let userOrdinal = 0;
+  let standing = labelPersonMessage?.numbering === "standing";
+  const labelStanding = (text: string) => {
+    if (!standing) return text;
+    const labeled = labelStandingBrief(text);
+    if (labeled !== text) standing = false;
+    return labeled;
+  };
   const lowered: ConversationMessage[] = [];
 
   for (const message of history) {
@@ -336,7 +377,20 @@ export function transportHistory(history: readonly ConversationMessage[]): Conve
       continue;
     }
 
-    lowered.push(message.kind === "user" ? lowerUserMessage(message) : message);
+    if (message.kind === "user") {
+      // Provider-specific edits can remove framed entries, but never an unframed user.
+      const id = message.framing === undefined ? labelPersonMessage?.forUserMessage(userOrdinal++) : undefined;
+      const user = lowerUserMessage(message, id);
+      if (standing && user.framing === undefined && user.origin === "system" && !user.producer) {
+        user.content = withTexts(user.content, labelStanding);
+      }
+      lowered.push(user);
+    } else if (message.kind === "toolResult") {
+      const id = labelPersonMessage?.forToolResult(message.toolUseId);
+      lowered.push(id === undefined ? message : { ...message, content: labelFirstText(message.content, id) });
+    } else {
+      lowered.push(message);
+    }
   }
 
   // A route that takes over after a partial answer states its model after it (`createReminders`), and the request

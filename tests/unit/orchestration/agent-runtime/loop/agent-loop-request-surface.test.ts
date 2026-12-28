@@ -73,6 +73,7 @@ describe("logical tool authorization", () => {
         ...attempt,
         async *streamWithTools(options: StreamOptions) {
           dispatched.push(options.messages)
+          expect(options.labelPersonMessage?.forUserMessage(0)).toBe(1)
           if (!budget && dispatched.length === 1) {
             yield { kind: "text_delta" as const, text: "partial", blockKey: "text" }
             throw normalizeProviderAttemptFailure(new StreamIdleTimeoutError("stalled", "idle"))
@@ -90,7 +91,7 @@ describe("logical tool authorization", () => {
       ...(budget ? { maxLLMCalls: 0 } : {}),
       systemPrompt: () => stableSystemPrompt("literal"), instruction: "work",
       executionCwd: tmpdir(), userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
-      persistence: { history: { append: (message) => { persisted.push(message) } } }, seed: { kind: "fresh" },
+      persistence: { history: { append: (message) => { persisted.push(message) } } }, seed: { kind: "resume", priorMessages: [{ kind: "user", origin: "human", content: "work" }] },
       onUserMessage: (content, origin) => { echoed.push({ content, origin }) },
       flushCanonicalMessages: async () => { saved.push([...persisted]) },
       onEvent: () => {}, providerSessionKey: "provider-session", promptCacheKey: "provider-session", artifactScopeId: "artifact-scope", retrievalSessionId: "retrieval-session",

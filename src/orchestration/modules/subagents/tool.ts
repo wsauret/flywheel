@@ -1,3 +1,4 @@
+import { userMessagesSchema, userMessagesValidationSchema } from "../../session/history/person-words.js";
 import { createSubagentDispatch } from "./execution/tool.js";
 import { publicationInput } from "./execution/publication.js";
 import { MIN_DISPATCH_RATIONALE_LENGTH, subagentDescription } from "./execution/prompts.js";
@@ -41,6 +42,7 @@ function subagentInputSchema(has: CapabilityCheck) {
         minLength: 1,
         description: "The task brief.",
       },
+      user_messages: userMessagesSchema,
       ...has("type:general") ? {
         fork: {
           type: "boolean",
@@ -56,7 +58,7 @@ function subagentInputSchema(has: CapabilityCheck) {
       max_llm_calls: turnBudgetInputSchema("The child's LLM-call budget, or 'none' for no limit. Default: its persona's."),
       needs_this_computer: needsThisComputerSchema,
     },
-    required: ["persona", "rationale", "prompt"],
+    required: ["persona", "rationale", "prompt", "user_messages"],
   }
 }
 
@@ -72,12 +74,14 @@ const subagentPromptGuidelines = (has: CapabilityCheck): string[] => [
 
 /** The dispatch tool as the model sees it under the tree check `has`, the same bytes for every agent of the tree. */
 export function subagentToolDefinition(has: CapabilityCheck, unattendedChat: boolean): AdvertisedTool {
+  const inputSchema = subagentInputSchema(has)
   return {
     name: "subagent",
     action: "task_subagent",
     description: subagentDescription(has, unattendedChat),
     promptGuidelines: subagentPromptGuidelines(has),
-    inputSchema: subagentInputSchema(has),
+    inputSchema,
+    inputValidationSchema: userMessagesValidationSchema(inputSchema),
     execution: { mode: "background", traceKind: "subagent", childHasOwnViewport: true },
     // execute() itself only launches and returns a deferCompletion ack; the
     // actual subagent work runs independently with its own stall watchdog.
@@ -94,7 +98,7 @@ export function createSubagentTool(deps: SubagentDispatchDeps, has: CapabilityCh
 
 // The guide is adapted from the guide text of opencode `packages/core/src/codemode/agents.ts` at
 // 29036a10c1ef18dee729fa3b8f4ff54dedc5908e (MIT, THIRD-PARTY-NOTICES.md).
-const scriptAgentGuide = (has: CapabilityCheck): string => `\`await agent(prompt, { persona?, label?, schema?, cwd?, max_llm_calls? })\` in a script runs one subagent and waits for it. It has tools and its own session, but of this conversation it reads only your approved Design intent and the user's messages and answers, so its prompt covers the five points that the \`subagent\` tool states. It resolves to the subagent's handoff object, whose \`summary\` is its report, or with \`schema\` (a JSON Schema) to the checked value. \`persona\` ${has("type:general") ? "is an agent type, `general` by default" : "names an agent type and is required"}, and \`label\` names the subagent on its card. The call rejects when the subagent did not finish. The result of a subagent that completed reaches only the script, so return what you need. One that did not complete, or that still runs when the script ends, also reports to the conversation in a notice.
+const scriptAgentGuide = (has: CapabilityCheck): string => `\`await agent(prompt, { persona?, label?, schema?, user_messages?, cwd?, max_llm_calls? })\` in a script runs one subagent and waits for it. It has tools and its own session. It receives your approved Design intent. In \`user_messages\`, list the numbers from \`[user message N]\` for messages and answers relevant to this task. Include possible constraints, skip unrelated topics, and omit the list when none apply. Its prompt covers the five points that the \`subagent\` tool states. It resolves to the subagent's handoff object, whose \`summary\` is its report, or with \`schema\` (a JSON Schema) to the checked value. \`persona\` ${has("type:general") ? "is an agent type, `general` by default" : "names an agent type and is required"}, and \`label\` names the subagent on its card. The call rejects when the subagent did not finish. The result of a subagent that completed reaches only the script, so return what you need. One that did not complete, or that still runs when the script ends, also reports to the conversation in a notice.
 
 Calls that start before you await one run together, and the rest wait for a free slot. Use \`Promise.allSettled\`, so that one failure does not lose the other results:
 \`\`\`js
@@ -115,6 +119,7 @@ const SCRIPT_AGENT_DEFINITION: Omit<AdvertisedTool, "description"> = {
       description: { type: "string" },
       prompt: { type: "string", minLength: 1 },
       schema: { type: "object", additionalProperties: true },
+      user_messages: userMessagesSchema,
       cwd: { type: "string" },
       max_llm_calls: turnBudgetInputSchema("The child's LLM-call budget, or 'none' for no limit."),
       needs_this_computer: needsThisComputerSchema,
@@ -133,7 +138,7 @@ const SCRIPT_AGENT_DEFINITION: Omit<AdvertisedTool, "description"> = {
 /** The script form of the dispatch tool under the tree check `has`, with the given handler behind it. Every agent of the
  *  tree reads the same bytes (ARCH-CONTEXT-018). */
 export function scriptAgentWith(execute: RuntimeTool["execute"], has: CapabilityCheck): RuntimeTool {
-  return { ...SCRIPT_AGENT_DEFINITION, description: scriptAgentGuide(has), execute }
+  return { ...SCRIPT_AGENT_DEFINITION, inputValidationSchema: userMessagesValidationSchema(SCRIPT_AGENT_DEFINITION.inputSchema), description: scriptAgentGuide(has), execute }
 }
 
 /** The dispatch tool under the tree check `has` with the given handler behind it. */

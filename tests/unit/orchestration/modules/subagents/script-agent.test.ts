@@ -49,18 +49,41 @@ const leadOf = (request: string): string | undefined => /^\[\{"kind":"user","con
 
 describe("agent() in a script", () => {
   // The lead runs its own script in the real agent loop, which gives its call the held conversation (PI-AGENT-187).
-  it("gives a child of a script, and the child that it starts from its own script, the person's words", async () => {
+  it("gives a child of a script, and the child that it starts from its own script, only the words each selects", async () => {
     const fixture = await open({
       answer: (request) => {
         if (request.includes("LEAF-1")) return handoff({ summary: "leaf done" })
-        return request.includes("call-1") ? handoff({ summary: "lead done" }) : { tool: "code", input: { input: 'return await agent("Do " + ["LEAF", 1].join("-"), { persona: "worker" })' } }
+        return request.includes("call-1") ? handoff({ summary: "lead done" }) : { tool: "code", input: { input: 'return await agent("Do " + ["LEAF", 1].join("-"), { persona: "worker", user_messages: [1] })' } }
       },
     })
     try {
+      await fixture.conversation.commitUserTurn("An unrelated request.")
       await fixture.conversation.commitUserTurn("Fix login. Add no dependency.")
-      expect((await fixture.script('return await agent("LEAD-1")')).outcome).toBe("ok")
+      const input = 'return await agent("LEAD-1", { user_messages: [2] })'
+      await fixture.conversation.recordCanonicalMessage({ kind: "assistant", content: [{ type: "tool_use", id: "outer1", name: "code", input: { input } }] })
+      await fixture.conversation.recordCanonicalMessage({ kind: "toolResult", toolUseId: "outer1", content: [{ type: "text", text: "The script continues in the background." }] })
+      await fixture.conversation.flushSavePoint()
+      await fixture.conversation.recordCompaction({ tokensBefore: 10, after: "continue", additions: [], measureTokensAfter: () => 1 })
+      await fixture.conversation.commitUserTurn("A later request.")
+      expect((await fixture.script(input)).outcome).toBe("ok")
       const openings = ["LEAD-1", "Do LEAF-1"].map((prompt) => fixture.requests.find((request) => request.startsWith(`[{"kind":"user","content":"${prompt}"`)))
       expect(openings.map((request) => request?.includes('"personWords":"Fix login. Add no dependency."'))).toEqual([true, true])
+    } finally { await fixture.close() }
+  })
+
+  it("rejects invalid message numbers before slot acquisition and forwards nothing by default", async () => {
+    const fixture = await open({ answer: () => handoff({ summary: "done" }) })
+    try {
+      await fixture.conversation.commitUserTurn("Do not forward this.")
+      const input = 'return await Promise.all([["1"], [2]].map(user_messages => agent("look", { user_messages }).catch(error => error.message)))'
+      await fixture.conversation.recordCanonicalMessage({ kind: "assistant", content: [{ type: "tool_use", id: "outer1", name: "code", input: { input } }] })
+      await fixture.conversation.flushSavePoint()
+      const result = await fixture.script(input)
+      expect(JSON.parse(String(result.content))).toEqual([expect.stringContaining("1..1"), expect.stringContaining("1..1")])
+      expect(fixture.acquisitions()).toBe(0)
+      expect(await fixture.children()).toEqual([])
+      expect((await fixture.script('return await agent("plain")')).outcome).toBe("ok")
+      expect(fixture.requests[0]).not.toContain("personWords")
     } finally { await fixture.close() }
   })
 
@@ -411,7 +434,7 @@ return [stopped.reason.message, unknown.reason.message]`)
   })
 
   it.each([
-    [`agent("x", { model: "opus" })`, "has no option model. Its options are persona, label, schema, cwd, max_llm_calls, needs_this_computer."],
+    [`agent("x", { model: "opus" })`, "has no option model. Its options are persona, label, schema, user_messages, cwd, max_llm_calls, needs_this_computer."],
     [`agent("  ")`, "needs a prompt string"],
     [`agent("x", { schema: { $ref: "#/$defs/none" } })`, "schema is not a JSON Schema"],
     [`agent("x", { max_llm_calls: 0 })`, "max_llm_calls must be an integer of at least 1"],

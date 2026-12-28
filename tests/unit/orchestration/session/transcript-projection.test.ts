@@ -256,7 +256,7 @@ describe("SessionTranscriptProjection", () => {
       resolveLaunchTarget: async () => ({ error: "unused in this test" }),
       executionCwd: "/project",
       authority: fullAuthority(),
-    }).execute({ source: { kind: "path", path: "scratch/workflows/debug.workflow.yaml" }, description: "Do it", confirmation_id: "q-7" }, { toolUseId: "workflow-1", conversationId })
+    }).execute({ user_messages: [], source: { kind: "path", path: "scratch/workflows/debug.workflow.yaml" }, description: "Do it", confirmation_id: "q-7" }, { toolUseId: "workflow-1", conversationId })
     await writer.appendMessages([
       { kind: "assistant", content: [{ type: "tool_use", id: "workflow-1", name: "workflow", input: { source: { kind: "path", path: "debug.workflow.yaml" }, description: "Do it" } }] },
       { kind: "toolResult", toolUseId: "workflow-1", content: [{ type: "text", text: refused.content }], isError: true },

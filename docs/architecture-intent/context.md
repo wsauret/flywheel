@@ -254,3 +254,7 @@ Because: tools come first in a cached request, and external servers connect afte
 Every request writes each recorded runtime reminder in one plain tag form that every provider route delivers unchanged. The shared lowering of provider history marks the same tag as quoted in any other user-role text, and stored history stays as it was. The shared agent guidelines tell every agent what the tag and the mark mean. Tool results keep their bytes, because their own role already marks them as data.
 Because: A model that is told to trust the tag also obeys a copy of it in pasted text.
 Not: Explaining the tag to the model without marking its copies.
+
+## ARCH-CONTEXT-054: Outbound history labels each selectable message from the person
+
+When Flywheel prepares a model request, it adds a sequential number to each selectable message from the person in the active conversation without changing stored entries. Dispatch boundaries resolve the numbers that a launching agent picks against the active conversation window of the calling tool use and attach the exact stored wording. Invalid or out-of-range numbers are refused before publication.

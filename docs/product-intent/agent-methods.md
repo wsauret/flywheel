@@ -254,13 +254,13 @@ When a workflow agent's context passes 60% of the size at which it resets, Flywh
 
 A subagent, reviewer, or workflow agent that starts while its parent's design intent is approved receives that intent and the user's decisions, with their provenance, and cannot change the parent's checkpoint. The agents of one workflow receive the same snapshot, taken when the workflow starts, and so does every agent that they start. A child never receives a design intent that the user has not approved.
 
-## PI-AGENT-187: Launched agents receive the person's own words
+## PI-AGENT-187: Launched agents receive selected words of the person
 
-A subagent or workflow agent receives every message that the person sent in the session that started it, and each answer to a question, word for word and in order. Flywheel attaches them, also after the session's context was reset, so the launching agent does not retype them. An agent that one of those agents starts receives the same words. The words are labeled as the person's and stand apart from the agent's own assignment, which says which part of the work it does. The transcript shows them with the assignment.
+A subagent or workflow agent receives the messages and question answers from the active conversation that the launching agent selects as relevant to its task, word for word and in order. Flywheel labels each selectable message so the launching agent picks them by number instead of retyping them. When none apply, Flywheel attaches none. After a context reset, earlier messages are no longer selectable; approved design intent carries automatically, and the brief may state any other needed constraint. An agent that a child starts can receive words selected from what its parent holds. The words appear labeled in the transcript.
 
 ## PI-AGENT-189: Every message that starts an agent covers the same points
 
-The message that starts a subagent says which part of the work is its own, what to read first, what the design leaves out or leaves unclear, and which check proves the work. It repeats neither the design nor the user's words. Every model writes it from the same list, and a scoped task needs only a few sentences.
+The message that starts a subagent says which part of the work is its own, what to read first, what the design leaves out or leaves unclear, and which check proves the work. It repeats neither the approved design intent nor the user messages that it selects by number. Every model writes it from the same list, and a scoped task needs only a few sentences.
 
 ## PI-AGENT-011: Memory preserves selective cross-session understanding
 

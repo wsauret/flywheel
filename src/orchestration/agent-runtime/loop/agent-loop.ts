@@ -431,7 +431,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
                 const outgoing = requestContext.variant(prepared);
                 return {
                   messages: outgoing.messages, history: preparation.messages, prepared,
-                  toolHistoryProjection: outgoing.toolHistoryProjection,
+                  toolHistoryProjection: outgoing.toolHistoryProjection, labelPersonMessage: outgoing.labelPersonMessage,
                   messageCount: outgoing.messages.length, estimatedContextTokens: outgoing.snapshot.messageTokens + prepared.attemptStaticTokens,
                   imageLimitCut: preparation.imageLimitCut,
                 };

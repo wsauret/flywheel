@@ -708,7 +708,7 @@ Each session message, sent or received, shows in its transcript as a collapsed r
 
 ## PI-INTERACTION-134: A parent's message stands out in its child's transcript
 
-Only a message from the session's direct parent shows as a fully visible message block with its own bar and the sender's color, and the person's messages keep their own color. A subagent's brief opens its transcript as such a message from its parent and never returns to the person's composer. A reply that the parent sends after the person spoke to it shows what the person said.
+Only a message from the session's direct parent shows as a fully visible message block with its own bar and the sender's color, and the person's messages keep their own color. A subagent's brief opens its transcript as such a message from its parent and never returns to the person's composer. A reply that the parent sends with selected messages from the person shows those words.
 
 ## PI-INTERACTION-193: Agents pass images to other agents as images
 

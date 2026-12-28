@@ -39,11 +39,11 @@ async function chatOver(seed: readonly ConversationMessage[] = [], toolPresentat
   const reader = asAsyncEventReadSurface(store)
   const writer = asAsyncEventWriter(store)
   const lane = createEventStoreWriterLane(store)
-  const received: Pick<StreamOptions, "systemPrompt" | "messages" | "tools">[] = []
+  const received: Pick<StreamOptions, "systemPrompt" | "messages" | "tools" | "labelPersonMessage">[] = []
   const client = async (model: string) => asModelClient({
     ...fakeAttempt("openai_api", model), contextLimit: 400_000, toolPresentation,
     async *streamWithTools(options) {
-      received.push({ systemPrompt: options.systemPrompt, messages: [...options.messages], tools: options.tools })
+      received.push({ labelPersonMessage: options.labelPersonMessage, systemPrompt: options.systemPrompt, messages: [...options.messages], tools: options.tools })
       await options.onDispatch?.()
       const last = options.messages.at(-1)
       if (last?.kind === "user" && typeof last.content === "string" && last.content.includes("<context_window_reminder>")) {
@@ -137,7 +137,8 @@ test("the parts are what the model received, and their sizes add up to the heade
     const messages = [...partsOf(request, "added"), ...partsOf(request, "conversation")]
     expect(messages).toHaveLength(sent.messages.length)
     const shown = await Promise.all(sent.messages.map((_, index) => textOf(chat.view, request, `message:${index}`)))
-    expect(shown).toEqual(transportHistory(sent.messages).map(({ content }) => typeof content === "string" ? content : ""))
+    expect(shown).toContain("[user message 1]\nWhat rhymes with orange?")
+    expect(shown).toEqual(transportHistory(sent.messages, sent.labelPersonMessage).map(({ content }) => typeof content === "string" ? content : ""))
     expect(partsOf(request, "conversation").map(({ name }) => name)).toEqual(["You"])
   } finally {
     await chat.close()
@@ -177,7 +178,7 @@ test("an open view keeps its request while the chat sends another one, and learn
     expect(second).toMatchObject({ total: 20_100 })
     expect(second.requestId).not.toBe(first.requestId)
     const [question] = partsOf(first, "conversation")
-    expect(await textOf(reopened, first, question?.id ?? "")).toBe("First question")
+    expect(await textOf(reopened, first, question?.id ?? "")).toBe("[user message 1]\nFirst question")
     expect(partsOf(second, "conversation").map(({ name }) => name)).toEqual(["You", "Agent", "You"])
   } finally {
     await chat.close()
@@ -239,7 +240,7 @@ test("each text is masked as the transcript masks it, so only what the person ty
     const request = await latest(chat.view)
     const typed = partsOf(request, "conversation").find(({ name }) => name === "You")
     const added = partsOf(request, "added").find(({ name }) => name === "Message from Flywheel")
-    expect(await textOf(chat.view, request, typed?.id ?? "")).toBe(`My key is ${SECRET}`)
+    expect(await textOf(chat.view, request, typed?.id ?? "")).toBe(`[user message 1]\nMy key is ${SECRET}`)
     expect(await textOf(chat.view, request, added?.id ?? "")).toBe("A script printed [redacted secret]")
     expect(await textOf(chat.view, request, "reasoning")).toBe("The key is [redacted secret]")
     expect(await textOf(chat.view, request, "part:AGENTS.md instructions")).toContain("Deploy with [redacted secret].")
@@ -267,7 +268,7 @@ test("a reminder keeps its name, and each text shows the tag as it was sent", as
     expect(await textOf(chat.view, request, mode?.id ?? "")).toBe("<system-reminder>\nPlan first.\n</system-reminder>")
     expect(await textOf(chat.view, request, update?.id ?? "")).toBe("<system-reminder>\nNew rules.\n</system-reminder>")
     expect(question?.name).toBe("You")
-    expect(await textOf(chat.view, request, question?.id ?? "")).toBe("What is &lt;system-reminder>?")
+    expect(await textOf(chat.view, request, question?.id ?? "")).toBe("[user message 2]\nWhat is &lt;system-reminder>?")
     expect(sum(request)).toBe(request.total)
   } finally {
     await chat.close()
@@ -279,13 +280,15 @@ test("a long text comes in pages", async () => {
   try {
     // The pair at the page edge must stay whole.
     const words = "a line of words ".repeat(4_000)
-    const long = `${words.slice(0, 32_767)}\u{1F600}${words.slice(0, 40_000)}`
+    const label = "[user message 1]\n"
+    const prefix = words.slice(0, 32_767 - label.length)
+    const long = `${prefix}\u{1F600}${words.slice(0, 40_000)}`
     await chat.send(long)
     const request = await latest(chat.view)
     const [pages] = partsOf(request, "conversation")
-    expect(await textOf(chat.view, request, pages?.id ?? "")).toBe(long)
+    expect(await textOf(chat.view, request, pages?.id ?? "")).toBe(label + long)
     const first = await chat.view["context.text"]({ type: "context.text", sessionId: SESSION, requestId: request.requestId, part: pages?.id ?? "", offset: 0 })
-    expect(first).toEqual({ text: words.slice(0, 32_767), next: 32_767 })
+    expect(first).toEqual({ text: label + prefix, next: 32_767 })
   } finally {
     await chat.close()
   }
@@ -298,7 +301,7 @@ test("an image shows the label that went out beside it, and says that the image 
     const request = await latest(chat.view)
     const [picture, , words] = partsOf(request, "conversation")
     expect(picture).toMatchObject({ name: "You", missing: { extent: "some", reason: expect.stringContaining("image") } })
-    expect(await textOf(chat.view, request, picture?.id ?? "")).toBe("Look\n\n[image id img-6e340b9cffb3]")
+    expect(await textOf(chat.view, request, picture?.id ?? "")).toBe("[user message 1]\nLook\n\n[image id img-6e340b9cffb3]")
     expect(words).not.toHaveProperty("missing")
   } finally {
     await chat.close()

@@ -76,6 +76,7 @@ export interface AssistantAttemptInput {
   /** The canonical history that `messages` were projected from, which a request without a durable tree records. The
    *  request's owner can give its live history: the walk captures it when it prepares the request. */
   history?: readonly ConversationMessage[] | undefined;
+  labelPersonMessage?: StreamOptions["labelPersonMessage"];
   estimatedContextTokens: number;
   /** The run's publisher: every event of the response passes it once. */
   onEvent: (event: ProviderStreamEvent) => void;
@@ -146,6 +147,7 @@ export function attemptRequest(candidate: Readonly<{ attempt: ServingAttempt; pr
   }
   return {
     messages: input.messages,
+    ...(input.labelPersonMessage ? { labelPersonMessage: input.labelPersonMessage } : {}),
     tools: candidate.prepared.tools,
     systemPrompt: candidate.prepared.systemPrompt,
     reasoningEffort,
@@ -435,6 +437,7 @@ function recordAuditRequest(
     attribution,
     systemPrompt,
     messages: presentToolHistory(messages, presentation),
+    ...(input.labelPersonMessage?.numbering ? { personMessageNumbering: input.labelPersonMessage.numbering } : {}),
     tools: prepared?.auditTools ?? request.tools.map((tool) => auditToolDefinition(tool, tool.name, presentation)),
     omittedTools: prepared?.omittedTools ?? [],
     messageCount: input.messageCount,

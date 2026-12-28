@@ -44,8 +44,8 @@ import { promptOptions } from "../../../../../helpers/prompt-capabilities.js";
 const TEXT = { type: "string" };
 const TEXTS = { type: "array", items: TEXT };
 const SHORT_SCHEMAS = {
-  subagent: { type: "object", properties: { persona: TEXT, description: TEXT, rationale: TEXT, prompt: TEXT, fork: { type: "boolean" }, cwd: TEXT, images: TEXTS, max_llm_calls: { anyOf: [{ type: "integer" }, TEXT] }, needs_this_computer: { type: "boolean" } }, additionalProperties: true },
-  message_session: { type: "object", properties: { target: TEXT, to: TEXT, text: TEXT, images: TEXTS, targets: TEXTS, wait: { type: "boolean" } }, additionalProperties: true },
+  subagent: { type: "object", properties: { persona: TEXT, description: TEXT, rationale: TEXT, prompt: TEXT, user_messages: { type: "array", items: { type: "integer" } }, fork: { type: "boolean" }, cwd: TEXT, images: TEXTS, max_llm_calls: { anyOf: [{ type: "integer" }, TEXT] }, needs_this_computer: { type: "boolean" } }, additionalProperties: true },
+  message_session: { type: "object", properties: { target: TEXT, to: TEXT, text: TEXT, images: TEXTS, user_messages: { type: "array", items: { type: "integer" } }, targets: TEXTS, wait: { type: "boolean" } }, additionalProperties: true },
 };
 const STATIC_TOOL_NAMES = ["bash", "read", "write", "edit", "search", "list"];
 /** A messaging authority the planner only has to see. */
@@ -384,7 +384,7 @@ describe("planToolExposure", () => {
   // tree gets the one line that names the required inputs.
   it("offers subagent and message_session in full form only to the root of an attended tree", async () => {
     const lines = {
-      subagent: "Launch a subagent for a focused subtask in an isolated context. Required inputs: persona, rationale, prompt. Call with {} to read its full contract first.",
+      subagent: "Launch a subagent for a focused subtask in an isolated context. Required inputs: persona, rationale, prompt, user_messages. Call with {} to read its full contract first.",
       message_session: "Send one message to another session, such as your parent or a child that you started. Required inputs: target, to. Call with {} to read its full contract first.",
     };
     const child = { kind: "subagent", renderAs: "subagent", parentToolUseId: "tool-1" } as const;

@@ -316,7 +316,7 @@ test("a child that asks its idle parent six questions in one run and waits for e
       if (input.producer?.kind === "session") hops.push(input.producer.hop)
       if (outcome.status === "delivered" && input.producer) {
         const sender = { sessionId: parent, conversationId: `${parent}-conversation`, toolUseId: `answer-${outcomes.length}`, hop: resumedHop([{ kind: "user", content: input.text, producer: input.producer }]) }
-        answers.push(new Promise((resolve) => { setTimeout(resolve, 0) }).then(() => messaging.send({ sender, target: "session", to: child, text: `answer ${outcomes.length}`, personWords: () => undefined })))
+        answers.push(new Promise((resolve) => { setTimeout(resolve, 0) }).then(() => messaging.send({ sender, target: "session", to: child, text: `answer ${outcomes.length}` })))
       }
       return outcome
     },
@@ -450,7 +450,6 @@ test("two chats that wait on their background work and message each other reach 
     to,
     // Each round asks a new question, so the duplicate drop never applies.
     text: `is your part done? (${toolUseId})`,
-    personWords: () => undefined,
   })
   try {
     const hops: number[] = []

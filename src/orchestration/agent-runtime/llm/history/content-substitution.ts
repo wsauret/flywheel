@@ -1,54 +1,11 @@
 import type { AccessProviderId } from "../../../../infra/providers/llm/access/access-provider.js";
-import type { RefusedPart } from "../../../../infra/providers/llm/content-substitution.js";
+import { isDecision, type DecisionMessage, type RefusedPart } from "../../../../infra/providers/llm/content-substitution.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 
-type AssistantMessage = Extract<ConversationMessage, { kind: "assistant" }>;
-type ToolResultMessage = Extract<ConversationMessage, { kind: "toolResult" }>;
-type DecisionMessage = Extract<ConversationMessage, { kind: "system" }> & { contentRepair: NonNullable<Extract<ConversationMessage, { kind: "system" }>["contentRepair"]> };
-interface Withheld { readonly partIndex: number; readonly partKind: "text" | "image"; readonly note: string }
 interface Refusal { readonly reason: string; readonly part?: RefusedPart; readonly reportBlocker?: string }
 
 const log = Log.create({ service: "content-substitution" });
-
-/** Applies every recorded content-substitution decision in `messages` to a provider-only view. It shapes one
- *  request only and never changes stored history (ARCH-CONTEXT-010). Returns `messages` itself when no decision
- *  applies; otherwise a new array that reuses every message object the decisions do not touch. Pure: linear in
- *  the history.
- *
- *  A withhold replaces the named tool result part, when it still exists with the recorded kind, by the decision's
- *  note; the decision stays a system message, which the converters remove. A remove drops the named tool calls,
- *  an assistant message left with no block, and their results, and puts the decision's note in place of the
- *  decision as a system-origin user message. */
-export function applyContentSubstitutions(messages: readonly ConversationMessage[]): readonly ConversationMessage[] {
-  const withheld = new Map<string, Withheld[]>();
-  const removed = new Set<string>();
-  for (const message of messages) {
-    if (!isDecision(message)) continue;
-    const substitution = message.contentRepair;
-    if (substitution.kind === "withhold") {
-      const parts = withheld.get(substitution.toolUseId) ?? [];
-      parts.push({ partIndex: substitution.partIndex, partKind: substitution.partKind, note: message.content });
-      withheld.set(substitution.toolUseId, parts);
-    } else for (const id of substitution.toolUseIds) removed.add(id);
-  }
-  if (withheld.size === 0 && removed.size === 0) return messages;
-
-  const substituted: ConversationMessage[] = [];
-  for (const message of messages) {
-    if (message.kind === "toolResult") {
-      if (removed.has(message.toolUseId)) continue;
-      const parts = withheld.get(message.toolUseId);
-      substituted.push(parts ? withhold(message, parts) : message);
-    } else if (message.kind === "assistant") {
-      const kept = removed.size === 0 ? message : withoutCalls(message, removed);
-      if (kept) substituted.push(kept);
-    } else if (isDecision(message) && message.contentRepair.kind === "remove") {
-      substituted.push({ kind: "user", origin: "system", content: message.content });
-    } else substituted.push(message);
-  }
-  return substituted;
-}
 
 /** The decision for one provider content refusal against the loop history, or undefined when the run must end
  *  with the provider's error. Writes one INFO record per refusal with the decision's kind and the refusal's
@@ -99,27 +56,4 @@ type ToolUseBlock = Extract<ContentBlock, { type: "tool_use" }>;
 function toolCalls(message: ConversationMessage): ToolUseBlock[] {
   if (message.kind !== "assistant" || typeof message.content === "string") return [];
   return message.content.filter((block): block is ToolUseBlock => block.type === "tool_use");
-}
-
-function isDecision(message: ConversationMessage): message is DecisionMessage {
-  return message.kind === "system" && message.contentRepair !== undefined;
-}
-
-function withhold(message: ToolResultMessage, parts: readonly Withheld[]): ToolResultMessage {
-  let content: ToolResultMessage["content"] | undefined;
-  for (const { partIndex, partKind, note } of parts) {
-    if (message.content[partIndex]?.type !== partKind) continue;
-    content ??= [...message.content];
-    content[partIndex] = { type: "text", text: note };
-  }
-  return content ? { ...message, content } : message;
-}
-
-/** Returns the message unchanged when it names no removed call, and undefined when no block remains. */
-function withoutCalls(message: AssistantMessage, removed: ReadonlySet<string>): AssistantMessage | undefined {
-  if (typeof message.content === "string") return message;
-  const isRemoved = (block: ContentBlock) => block.type === "tool_use" && removed.has(block.id);
-  if (!message.content.some(isRemoved)) return message;
-  const content = message.content.filter((block) => !isRemoved(block));
-  return content.length === 0 ? undefined : { ...message, content };
 }

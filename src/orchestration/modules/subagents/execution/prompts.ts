@@ -78,7 +78,7 @@ Each dispatch returns at once; the result comes to you, not to the user, in a la
 
 Steer a running child with message_session; it replies only to a question. Check, interrupt, or resume it with process by its session_id. A child that you or the runtime interrupted never blocks your handoff: continue it, or do its work yourself and cancel it so that it settles.
 
-Writing the prompt: ${has("type:general") ? "unless you fork, " : ""}the child has not seen your conversation. The runtime gives it your approved checkpoint Design intent and Decisions, read-only, and the user's messages and answers, word for word, so keep the checkpoint current before dispatch. Your prompt should contain: ${ASSIGNMENT_POINTS}.
+Writing the prompt: ${has("type:general") ? "unless you fork, " : ""}the child has not seen your conversation. The runtime gives it your approved checkpoint Design intent and Decisions, read-only, so keep the checkpoint current before dispatch. In user_messages, list the numbers from [user message N] for messages and answers relevant to this task, or [] if none apply. Include possible constraints and skip unrelated topics. The child gets your selections word for word, in order. Your prompt should contain: ${ASSIGNMENT_POINTS}.
 
 A scoped task needs only a few sentences. Set a report length only when your context budget needs one. Only the Design intent is fixed: everything else in an implementation brief is implementation design the subagent may revise and must report.
 

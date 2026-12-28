@@ -500,7 +500,7 @@ interface PublishChildSessionExecution {
   readonly assignment: ChatInputLike
   /** The approved intent that the parent inherited (PI-AGENT-092). */
   readonly inheritedIntent?: string
-  /** Everything the person said that the parent holds (PI-AGENT-187). */
+  /** The words of the person that the parent selected (PI-AGENT-187). */
   readonly personWords?: string
 }
 

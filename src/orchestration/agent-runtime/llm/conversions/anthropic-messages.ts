@@ -1,4 +1,5 @@
 import { imageOmittedPlaceholder } from "../../../../infra/providers/llm/tool-output-part-schema.js";
+import type { PersonMessageLabeler } from "../../../session/history/person-words.js";
 import { pairToolResultsForProvider } from "../../../session/conversation/tree/provider-tool-pairing.js";
 import { originOf, type BlockOrigin } from "../history/block-origin.js";
 import { lowerProviderHistory, type ProviderHistoryTarget } from "../history/provider-history.js";
@@ -18,6 +19,7 @@ interface AnthropicMessagesConversionOptions extends ProviderHistoryTarget {
   supportsImages?: boolean;
   cacheRetention?: "none" | "5m" | "1h";
   labelImage?: ImageLabeler;
+  labelPersonMessage?: PersonMessageLabeler;
 }
 
 /** One origin for each block of a request's messages, aligned by message and block index. */
@@ -149,7 +151,7 @@ function convertAnthropicToolResult(
 }
 
 export function toAnthropicMessagesRequest(options: AnthropicMessagesConversionOptions, rawHistory: ConversationMessage[]): AnthropicMessagesRequest {
-  const history = lowerProviderHistory(pairToolResultsForProvider(rawHistory), options);
+  const history = lowerProviderHistory(pairToolResultsForProvider(rawHistory), options, options.labelPersonMessage);
   const wireIds = collectAnthropicWireIds(history, options);
   const { messages, origins } = projectAnthropicMessages(options, history, wireIds);
   const cachingDisabled = options.cacheRetention === "none";

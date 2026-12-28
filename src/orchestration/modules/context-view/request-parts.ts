@@ -10,6 +10,7 @@ import { conversationTokenWork, type TokenCountingPolicy } from "../../agent-run
 import { transportHistory } from "../../agent-runtime/llm/history/provider-history.js"
 import { imageLabel } from "../../agent-runtime/llm/image-ids.js"
 import { renderSystemPrompt, SYSTEM_PROMPT_SEPARATOR, type SystemPromptTiers } from "../../agent-runtime/llm/system-prompt-tiers.js"
+import type { PersonMessageLabeler } from "../../session/history/person-words.js"
 import type { ProviderRequestPromptReconstruction } from "../../agent-runtime/loop/provider-request-audit-reconstruction.js"
 import { promptUpdateLabel } from "../../agent-runtime/request/prompt/prompt-baseline.js"
 import { INSTRUCTION_FILES_PART, joinSystemPromptParts } from "../../agent-runtime/request/prompt/system-prompt.js"
@@ -158,8 +159,8 @@ function privateReasoning(messages: readonly ConversationMessage[]) {
   return { exists: blocks.length > 0, text: texts.join("\n\n"), unreadable }
 }
 
-async function messageParts(recorded: readonly ConversationMessage[], moved: MovedTiers, policy: TokenCountingPolicy): Promise<readonly CountedPart[]> {
-  const messages = transportHistory(recorded)
+async function messageParts(recorded: readonly ConversationMessage[], moved: MovedTiers, policy: TokenCountingPolicy, labels?: PersonMessageLabeler): Promise<readonly CountedPart[]> {
+  const messages = transportHistory(recorded, labels)
   // The provider wording is already in the text, so the count must not add it again.
   const counts = await runInTaskSlices("context-view", conversationTokenWork(messages.map((message) => {
     if (message.kind !== "user") return message
@@ -249,7 +250,7 @@ export async function requestParts(input: {
     ...systemParts(rebuilt.systemPrompt, input.baseline, moved, new Map(input.sections.map((section) => [section.id, section]))).map((part) => ({ ...part, tokens: policy.countText(part.text) })),
     ...rebuilt.tools.map((tool) => toolPart(tool, policy)),
     ...messages !== undefined
-      ? await messageParts(messages, moved, policy)
+      ? await messageParts(messages, moved, policy, rebuilt.kind === "reconstructed" ? rebuilt.personMessageLabels?.() : undefined)
       : [{ id: "messages", group: "conversation" as const, name: "Messages", tokens: Math.max(0, Math.ceil(estimatedContextTokens - attemptStaticTokens)), text: "", missing: { extent: "all" as const, reason: lost ?? "" } }],
     ...engineParts(entry),
   ]

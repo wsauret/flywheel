@@ -59,6 +59,7 @@ export interface ProviderRequestAuditWriter {
     attribution: ProviderRequestAttribution;
     systemPrompt: string;
     messages: ReadonlyArray<ConversationMessage>;
+    personMessageNumbering?: "standing" | "ordinary";
     tools: ReadonlyArray<ProviderRequestAuditTool>;
     omittedTools: ReadonlyArray<ProviderRequestAuditOmittedTool>;
     messageCount: number;
@@ -174,6 +175,7 @@ export function createProviderRequestAuditWriter(
       ...(input.requestPurpose ? { requestPurpose: input.requestPurpose } : {}),
       systemPrompt: input.systemPrompt,
       messages: input.messages,
+      ...(input.personMessageNumbering ? { personMessageNumbering: input.personMessageNumbering } : {}),
       messageCount: input.messageCount,
       estimatedContextTokens: input.estimatedContextTokens,
       attemptStaticTokens: input.attemptStaticTokens,

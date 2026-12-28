@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import { applyContentSubstitutions, planRefusalSubstitution } from "../../../../../../src/orchestration/agent-runtime/llm/history/content-substitution.js";
+import { applyContentSubstitutions } from "../../../../../../src/infra/providers/llm/content-substitution.js";
+import { planRefusalSubstitution } from "../../../../../../src/orchestration/agent-runtime/llm/history/content-substitution.js";
 import type { ConversationMessage } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 
 const WITHHOLD_NOTE = "The provider refused the image of read call-1, so it is withheld.";

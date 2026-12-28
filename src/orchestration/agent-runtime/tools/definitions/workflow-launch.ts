@@ -26,7 +26,7 @@ export interface ModelWorkflowLaunchContext {
   readonly conversationId: string
   readonly toolUseId: string
   readonly confirmation: WorkflowLaunchConfirmation
-  /** Everything the person said that the launching chat holds, which every
+  /** The words of the person selected for this workflow, which every
    *  agent of the run reads (PI-AGENT-187). */
   readonly personWords?: string
   /** The tools and personas of the calling session, which a workflow file

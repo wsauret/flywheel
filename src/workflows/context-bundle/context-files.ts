@@ -204,13 +204,21 @@ export interface RecordedContextFiles {
   readonly unmatched: number;
 }
 
+const FILE_NOTICE = /^File: (.+)\nSHA-256: ([0-9a-f]{64})$/gm;
+
+/** A copied file notice is a quotation, not a file of this brief. Neither restoration nor
+ *  message numbering may treat it as the generated section that follows the description. */
+export function quoteContextFileNotices(text: string): string {
+  return text.replace(FILE_NOTICE, "> File: $1\n> SHA-256: $2");
+}
+
 /** The files of `rebuilt` that a recorded brief names with the same hash,
  *  which a run writes again, and the count of the files that the brief names
  *  with no such match: another hash, or a section that this run did not
  *  spill. A file of the second kind is never written, because its bytes
  *  would differ from what the brief states. */
 export function recordedContextFiles(rebuilt: readonly ContextFile[], briefText: string): RecordedContextFiles {
-  const named = [...briefText.matchAll(/^File: (.+)\nSHA-256: ([0-9a-f]{64})$/gm)];
+  const named = [...briefText.matchAll(FILE_NOTICE)];
   const restore = rebuilt.filter(({ path, sha256: hash }) => named.some(([, namedPath, namedHash]) => namedPath === path && namedHash === hash));
   return { restore, unmatched: named.length - restore.length };
 }

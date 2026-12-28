@@ -54,6 +54,7 @@ function createWorkflowsRuntime(services: ModuleRuntimeServices): WorkflowsRunti
   return {
     deps: () => ({
       startWorkflow,
+      ...("briefedPersonWords" in services.purpose ? { briefedPersonWords: services.purpose.briefedPersonWords } : {}),
       onRenderEvent: services.onBackgroundEvent ?? services.onEvent,
       // A host that owns no capability policy still asks: approval is the
       // conservative default for a model-originated launch.

@@ -134,6 +134,7 @@ interface PreparedBudgetExhaustionRequest {
   readonly history?: AssistantAttemptInput["history"];
   readonly prepared: PreparedRequestAttempt;
   readonly toolHistoryProjection: PromptToolHistoryProjection | undefined;
+  readonly labelPersonMessage?: AssistantAttemptInput["labelPersonMessage"];
   readonly messageCount: number;
   readonly estimatedContextTokens: number;
   readonly imageLimitCut?: AssistantAttemptInput["imageLimitCut"];
@@ -262,6 +263,7 @@ async function attemptExhaustionTurn(input: ExhaustionStreamInput & BudgetReques
         usageSettlement: input.usageSettlement,
         requestPurpose: input.requestPurpose,
         toolHistoryProjection: outgoing.toolHistoryProjection,
+        labelPersonMessage: outgoing.labelPersonMessage,
         waitForEventCapacity: input.waitForEventCapacity,
         turn: input.turnOrdinal,
         messageCount: outgoing.messageCount,

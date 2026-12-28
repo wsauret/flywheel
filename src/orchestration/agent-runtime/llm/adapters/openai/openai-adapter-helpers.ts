@@ -67,6 +67,7 @@ export function buildOpenAIResponseInput(options: {
   model: string;
   supportsImages: boolean;
   labelImage?: StreamOptions["labelImage"];
+  labelPersonMessage?: StreamOptions["labelPersonMessage"];
   tools: StreamOptions["tools"];
   toolPresentation: ToolPresentation;
   effortUpdates?: ReasoningEffortUpdates;
@@ -76,6 +77,7 @@ export function buildOpenAIResponseInput(options: {
       ...openAIResponsesTarget(options.accessProvider, options.model),
       supportsImages: options.supportsImages,
       ...(options.labelImage === undefined ? {} : { labelImage: options.labelImage }),
+      ...(options.labelPersonMessage === undefined ? {} : { labelPersonMessage: options.labelPersonMessage }),
       ...(options.toolPresentation === OPENAI_RESPONSES_TOOL_PRESENTATION
         ? { customToolNames: new Set(options.tools.filter((tool) => tool.wire?.kind === "custom").map((tool) => tool.name)) }
         : {}),

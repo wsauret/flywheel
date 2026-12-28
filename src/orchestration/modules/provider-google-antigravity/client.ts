@@ -141,7 +141,7 @@ export function createAntigravityClient(build: AccessProviderBuild, deps: Antigr
           try {
             yield* bridge.stream({
               systemPrompt: options.systemPrompt,
-              messages: presentToolHistory(lowerProviderHistory(options.messages, historyTarget), enginePresentation),
+              messages: presentToolHistory(lowerProviderHistory(options.messages, historyTarget, options.labelPersonMessage), enginePresentation),
               tools: projectTools(options.tools),
               model: build.wireModelId,
               ...effort === undefined ? {} : { effort },

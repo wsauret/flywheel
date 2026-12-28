@@ -104,7 +104,7 @@ export type RequestInputsUse =
  *  A send's loop reads them (`AgentLoopOptions`), and so does a pre-start (`prepareRequest`). */
 export type RequestInputs = Pick<AgentLoopOptions,
   | "client" | "initialPlannedAttempt" | "initialInteractionProfile" | "tools" | "systemPrompt" | "turnReminders" | "hostMessages" | "onContextReset"
-  | "initialRequestContext" | "executionCwd" | "currentExecutionCwd" | "executionEnvironment" | "seed" | "persistence" | "reasoningEffort"
+  | "initialRequestContext" | "executionCwd" | "currentExecutionCwd" | "executionEnvironment" | "seed" | "standingPersonWords" | "persistence" | "reasoningEffort"
   | "providerOptions" | "speed" | "cacheRetention" | "providerSessionKey" | "promptCacheKey" | "sessionId" | "conversationId"
   | "sessionEventStore" | "sessionEventReader" | "artifactScopeId">;
 
@@ -731,6 +731,8 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
       const opening = await conversation.seed();
       const seed = notice === undefined ? opening : await commitToolNotice(conversation, opening, notice, narrowingOf(opening.kind === "resume" ? opening.priorMessages : []));
 
+      const standingPersonWords = "briefedPersonWords" in options.purpose ? options.purpose.briefedPersonWords : undefined;
+
       const sessionRequestContext = assembleInitialRequestContextWithSessionNotes(headlessPrompt, options.requestContext, checkpoint, toolSurface, options.purpose);
       const initialRequestContext = notice !== undefined && !persistence.committedTree
         ? [sessionRequestContext, notice].filter((text) => text !== undefined).join("\n\n")
@@ -759,6 +761,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
           ...(options.currentExecutionCwd ? { currentExecutionCwd: options.currentExecutionCwd } : {}),
           ...(runtimeSurfaces.executionEnvironment ? { executionEnvironment: runtimeSurfaces.executionEnvironment } : {}),
           seed,
+          standingPersonWords,
           persistence,
           reasoningEffort: async () => mapEffort(typeof options.effort === "function" ? await options.effort() : options.effort),
           providerOptions: options.providerOptions,

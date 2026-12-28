@@ -112,6 +112,7 @@ describe("dispatched subagent prompt inspectability", () => {
       }
       const originalCheckpoint = await checkpoint.read();
       const spoken = createConversationMessageEntry({ kind: "user", content: "Keep my exact words.", origin: "human" }, "person-1", null, "2026-12-24T00:00:00.000Z");
+      const call = createConversationMessageEntry({ kind: "assistant", content: [{ type: "tool_use", id: "tc-1", name: "subagent", input: { user_messages: [1] } }] }, "call", spoken.id, "2026-12-24T00:00:01.000Z");
       writeFileSync(join(harness.projectRoot, "AGENTS.md"), "PROJECT-INSTRUCTIONS-MARKER");
       await harness.tool(sessionId, {
         agentRegistry: new Map([["explorer", EXPLORER]]),
@@ -123,7 +124,7 @@ describe("dispatched subagent prompt inspectability", () => {
         moduleSelection: testCapabilityModules,
         resolveRoles: async () => new Map([["explorer", { roleId: "explorer", model: "claude-test", effort: "medium" }]]),
       }).execute(
-        { persona: "explorer", rationale: RATIONALE, prompt: "find the config loader", ...(mode === "fork" ? { fork: true } : {}) },
+        { persona: "explorer", rationale: RATIONALE, prompt: "find the config loader", user_messages: [1], ...(mode === "fork" ? { fork: true } : {}) },
         {
           executionCwd: harness.projectRoot,
           projectRoot: harness.projectRoot,
@@ -132,7 +133,7 @@ describe("dispatched subagent prompt inspectability", () => {
           conversationId,
           capabilityAccess: capabilityAccessHolding(["subagents"]),
           snapshotConversation: async () => [{ kind: "user", content: "Earlier context without the latest checkpoint." }],
-          committedTree: async () => ({ leafId: spoken.id, entriesById: { [spoken.id]: spoken } }),
+          committedTree: async () => ({ leafId: call.id, entriesById: { [spoken.id]: spoken, [call.id]: call } }),
         },
       );
       await reconciled.promise;

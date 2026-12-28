@@ -119,7 +119,6 @@ describe("durable child controls", () => {
       sender: { sessionId: parentSessionId, conversationId: parentConversationId, toolUseId: "message-tool", hop: 0 },
       to: childSessionId,
       text: "inspect the parser",
-      personWords: () => undefined,
     })).toEqual({ status: "held", to: childSessionId, name: "child", reason: "no_reader", waiting: false });
 
     const writer = createConversationTreeWriterController({

@@ -1,6 +1,6 @@
 import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import { parseProviderRequestAuditFact, PROVIDER_REQUEST_DIAGNOSTIC_TYPES, type ProviderRequestAuditFact } from "../runtime-facts/provider-request-audit-facts.js"
-import { hashAgentPrompt, hashSystemPrompt, hashToolSurface } from "./provider-request-audit-hash.js"
+import { numberedPromptHash, hashAgentPrompt, hashSystemPrompt, hashToolSurface } from "./provider-request-audit-hash.js"
 import type {
   ImageRequestAuditInput,
   ProviderRequestAuditRequestInput,
@@ -68,7 +68,7 @@ function buildProviderRequestFacts(
       ...(input.requestPurpose ? { requestPurpose: input.requestPurpose } : {}),
       systemPromptHash,
       toolSurfaceHash,
-      promptSha256,
+      promptSha256: input.personMessageNumbering ? numberedPromptHash(promptSha256, input.personMessageNumbering) : promptSha256,
       messageCount: input.messageCount,
       estimatedContextTokens: input.estimatedContextTokens,
       attemptStaticTokens: input.attemptStaticTokens,

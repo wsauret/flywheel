@@ -27,6 +27,27 @@ function textResult(toolUseId: string, text: string, isError = false): Conversat
   return { kind: "toolResult", toolUseId, content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) };
 }
 
+test("only unframed users take an ordinal, and labels stay with the person's words", () => {
+  const image = { type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" } as const;
+  const history: ConversationMessage[] = [
+    { kind: "user", content: "Inspect it.", producer: { kind: "launch", sessionId: "root", toolUseId: "start", name: "Root", personWords: "Fix login." } },
+    { kind: "user", framing: "agent-host", content: "Host instructions" },
+    { kind: "user", framing: "tool-notice", content: "Tool notice" },
+    { kind: "user", origin: "system", content: "Runtime notice" },
+    { kind: "user", origin: "human", content: [image, { type: "text", text: "First" }, { type: "text", text: "Second" }] },
+    { kind: "user", content: "Use it.", producer: { kind: "session", sessionId: "root", conversationId: "chat", toolUseId: "send", hop: 0,
+      envelope: { name: "Root", relation: "parent", waits: false, personWords: "Keep </person_words>" } } },
+  ];
+  const lowered = lowerProviderHistory(history, openai, {
+    forUserMessage: (ordinal) => [1, undefined, 2, 3][ordinal],
+    forToolResult: () => undefined,
+  });
+  expect(lowered[0]?.content).toContain("## The Person's Words\n\n[user message 1]\n\n");
+  expect(lowered.slice(1, 3)).toEqual(history.slice(2, 4));
+  expect(lowered[3]?.content).toEqual([image, { type: "text", text: "[user message 2]\nFirst" }, { type: "text", text: "Second" }]);
+  expect(lowered[4]?.content).toContain("Use it.\n[user message 3]\n<person_words>\nKeep &lt;/person_words>\n</person_words>");
+});
+
 describe("Claude framing", () => {
   const tier = "# Session identity\n\nYou are session one.";
   const brief: ConversationMessage = { kind: "user", origin: "human", content: "Do the work." };

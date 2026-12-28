@@ -2,9 +2,8 @@ import { startsAgents, type CapabilityCheck } from "../../../../infra/definition
 import type { ReplyWaitTasks } from "../../../session/control/messaging/reply-waits.js";
 import { MESSAGE_SESSION_TOOL_NAME } from "../../../session/conversation/reply-wait-cells.js";
 import type { MessageSessionResult, SessionMessaging } from "../../../session/control/messaging/session-messaging.js";
-import type { Session } from "../../../session/metadata/schemas.js";
 import { currentBranchNewestFirst, type CommittedTree } from "../../../session/conversation/conversation-projection.js";
-import { personWordsSince } from "../../../session/history/person-words.js";
+import { resolveUserMessages, userMessagesSchema, userMessagesValidationSchema } from "../../../session/history/person-words.js";
 import type { AdvertisedTool, RuntimeTool, ToolResult } from "../types.js";
 import { parseWorkflowTargets } from "./workflow-targets.js";
 import { forwardImagesGuideline, forwardedImagesSchema } from "../input/image-source.js";
@@ -75,8 +74,6 @@ function messageSessionResultText(result: MessageSessionResult, sentText: boolea
         : `Waiting on ${result.to} for a reply. It is interrupted, so it answers only after it resumes. ${WAITING_TEXT}`;
     case "refused":
       if (result.reason === "workflow_wait") return WORKFLOW_WAIT_REFUSAL;
-      // The address is checked before anything is written, so the sender
-      // chooses again from the valid targets that the refusal lists.
       if (result.reason === "address") return `Not delivered to ${result.to}: ${result.detail}`;
       // A refused wait with no text had no message, so its result never
       // asks for one: a sender told to send a message writes a check-in.
@@ -88,10 +85,6 @@ function messageSessionResultText(result: MessageSessionResult, sentText: boolea
       // how to wait without sending the text again.
       return `Not delivered to ${result.to}: ${reasons[result.reason]}. This refusal is final: do not send this message to ${result.to} again or send a reminder. ${result.reason === "duplicate" && wait ? "To wait for its reply, call message_session with wait true and no text." : "Continue your own work."}`;
   }
-}
-
-function launchToolUseIdOf(recipient: Pick<Session, "launchedFrom">, senderSessionId: string): string | undefined {
-  return recipient.launchedFrom?.parentSessionId === senderSessionId ? recipient.launchedFrom.toolUseId : undefined;
 }
 
 /** The advertised form of the message_session tool. It names no messaging
@@ -133,7 +126,7 @@ export function messageSessionToolDefinition(unattendedChat: boolean, has: Capab
     description: `Send one message to another session${workflowTargets ? " or a workflow" : ""} of this project. Use it only to: ${uses.slice(0, -1).join("; ")}; or ${uses.at(-1)}. ${rules.join(" ")}${workflowRules} With wait true, your turn parks until the reply arrives or a notice ends the wait; with no text, you wait without sending anything. A session that does not reply has not agreed to anything, so do not act as if it had.`,
     promptGuidelines: [forwardImagesGuideline(has)],
     inputSchema,
-    ...(workflowTargets ? {} : { inputValidationSchema: messageInputSchema(unattendedChat, () => true) }),
+    inputValidationSchema: userMessagesValidationSchema(workflowTargets ? inputSchema : messageInputSchema(unattendedChat, () => true)),
     isConcurrencySafe: true,
     // A crash never leaves a delivered message without its call in the
     // sender's history.
@@ -153,6 +146,7 @@ function messageInputSchema(unattendedChat: boolean, has: CapabilityCheck): Runt
       to: { type: "string", description: `The target id. Find your own work with process(action='list')${unattendedChat ? "" : " and other targets with list_sessions"}. To answer an agent, use its session id${workflowTargets ? ", never the workflow id" : ""}.` },
       text: { type: "string", description: "Its first sentence says what the message is about and what you need from the recipient, if anything. Write complete sentences in plain English, with a space between all words and numbers. Do not start with a greeting or a preamble. The recipient does not see your conversation. Required unless wait is true." },
       images: forwardedImagesSchema("the recipient"),
+      ...(startsAgents(has) ? { user_messages: { ...userMessagesSchema, description: "Only for your own child: pass the numbers from [user message N] for messages relevant to this follow-up, including constraints that may apply. Omit or pass [] to attach none." } } : {}),
       ...(workflowTargets ? { targets: { type: "array", items: { type: "string" }, description: "Only for a workflow that you launched: item keys or named-agent ids from process status; later agents that the address covers also read it. Omit for the whole workflow." } } : {}),
       wait: { type: "boolean", description: `Wait for a reply from your parent session${startsAgents(has) ? " or your own child session" : ""}, only when you cannot continue without it.${workflowTargets ? " To wait for a workflow to complete, use process wait." : ""}` },
     },
@@ -164,8 +158,9 @@ function messageInputSchema(unattendedChat: boolean, has: CapabilityCheck): Runt
 /** `tasks` is the background work of the caller's run, which holds each
  *  reply wait; a run without one cannot wait. `unattendedChat` selects the
  *  form and the result text of an unattended chat, which name no list_sessions.
- *  `has` is described at `messageSessionToolDefinition`. */
-export function createMessageSessionTool(sessions: SessionMessaging, tasks?: ReplyWaitTasks, unattendedChat = false, has: CapabilityCheck = () => true): RuntimeTool {
+ *  `has` is described at `messageSessionToolDefinition`. A workflow agent
+ *  can select the words in its brief as the first user message. */
+export function createMessageSessionTool(sessions: SessionMessaging, tasks?: ReplyWaitTasks, unattendedChat = false, has: CapabilityCheck = () => true, briefedPersonWords?: string): RuntimeTool {
   const reasons = reasonText(unattendedChat, has);
   return {
     ...messageSessionToolDefinition(unattendedChat, has),
@@ -189,6 +184,10 @@ export function createMessageSessionTool(sessions: SessionMessaging, tasks?: Rep
       const { sessionId, conversationId, toolUseId } = context;
       if (!sessionId || !conversationId || !toolUseId) return { content: "message_session runs only in a session conversation.", outcome: "error" };
       const tree = await context.committedTree?.();
+      const anchor = context.parentToolUseId ? { parentToolUseId: context.parentToolUseId } : toolUseId;
+      const selection = resolveUserMessages(input.user_messages, tree, anchor, briefedPersonWords);
+      if (!selection.ok) return { content: selection.error, outcome: "error" };
+      if (selection.personWords !== undefined && !text) return { content: "message_session needs text to forward user_messages.", outcome: "error" };
       const exchange = text && tree ? lastMessageFrom(tree, to) : undefined;
       const result = await sessions.send({
         sender: { sessionId, conversationId, toolUseId, hop: context.turnHop?.() ?? 0 },
@@ -200,7 +199,7 @@ export function createMessageSessionTool(sessions: SessionMessaging, tasks?: Rep
         ...(exchange ? { exchange } : {}),
         ...(wait && tasks ? { wait: tasks } : {}),
         handBack: true,
-        personWords: (recipient) => tree && personWordsSince(tree, { sessionId: to, launchToolUseId: launchToolUseIdOf(recipient, sessionId) }, toolUseId),
+        ...(selection.personWords === undefined ? {} : { personWords: selection.personWords }),
       });
       // The call carries only the id; the result names the recipient for its
       // row, and the row of a held message states why it waits.

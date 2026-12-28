@@ -224,6 +224,7 @@ export function startReplacementProvider(options: { readonly markerDir: string }
     description: "Fixture child",
     rationale: "The fixture proves a replacement continues a real child session.",
     prompt,
+    user_messages: [],
   }, "Delegating the fixture task.")
   /** A parent that delegates, waits on its child, and finishes on its result. */
   const parentTurn = (body: unknown, text: string, task: TaskTrace, dispatchId: string, persona: string, prompt: string, finished: () => Response): Response => {
@@ -387,7 +388,12 @@ export function startReplacementProvider(options: { readonly markerDir: string }
       if (launch && key === undefined) {
         const launched = TASK_KEYS.find((candidate) => candidate === launch[1])
         if (!launched || !launch[2]) throw new Error("Invalid fixture workflow launch")
-        return call("workflow-launch", "workflow", { source: { kind: "content", content: Buffer.from(launch[2], "base64").toString("utf8") }, description: TASKS[launched], summary: TASKS[launched] })
+        return call("workflow-launch", "workflow", {
+          source: { kind: "content", content: Buffer.from(launch[2], "base64").toString("utf8") },
+          description: TASKS[launched],
+          summary: TASKS[launched],
+          user_messages: [],
+        })
       }
       const task = key === undefined ? undefined : traces.get(key)
       if (key === undefined || !task) return answer({ content: "Fixture reply." })

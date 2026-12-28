@@ -93,7 +93,7 @@ export interface AttemptExecutorDeps {
     conversationId: string,
     report?: AttemptReport,
     /** The request that the brief renders. Its approved intent goes in the workflow-shared system tier, and the agents
-     *  that this agent launches inherit that intent and the person's words. */
+     *  that this agent launches inherit that intent and any words it selects from the person. */
     request?: WorkflowRequest,
     /** The budget that control recorded for the attempt, in place of its
      *  record's `max_llm_calls` and its persona's default. */

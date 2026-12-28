@@ -127,6 +127,7 @@ function startProvider() {
             source: { kind: "content", content: WORKFLOW_FILE },
             description: WORKFLOW_TASK,
             summary: WORKFLOW_TASK,
+            user_messages: [],
           })
           finishReason = "tool_calls"
         }

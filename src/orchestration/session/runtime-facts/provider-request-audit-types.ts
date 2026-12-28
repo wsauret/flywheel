@@ -285,6 +285,8 @@ export type ProviderTransportAddition = typeof ProviderTransportAdditionSchema.T
 export type ProviderTransportHiddenRequest = typeof ProviderTransportHiddenRequestSchema.Type
 
 export interface ProviderRequestAuditRequestInput {
+  /** Bound by the prompt hash, not a second copy of the labels in stored history. */
+  personMessageNumbering?: "standing" | "ordinary"
   requestId: string
   identity: ProviderRequestIdentity
   turn: number

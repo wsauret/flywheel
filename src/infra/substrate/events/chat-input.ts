@@ -24,8 +24,7 @@ export interface ChatInvocation {
 
 /** What the recipient reads about a message besides its text: the sender as
  *  it was named when it sent, whether the sender waits for a reply, and the
- *  words of the person that the sender read since its last exchange with the
- *  recipient. The runtime sets every field at delivery; no field is markup,
+ *  words of the person that the parent selected for this message. The runtime sets every field at delivery; no field is markup,
  *  so the provider view of a stored message never changes. */
 export interface SessionMessageEnvelope {
   readonly name: string
@@ -58,7 +57,7 @@ export type UserInputProducer =
  *  assignment, named as it was at launch. The publication of the child sets
  *  it, so the assignment is never accepted input: it starts no wake chain,
  *  and the model reads it as plain text, with `personWords` in a section
- *  after it: everything the person said that the parent held (PI-AGENT-187). */
+ *  after it: the messages the parent selected for this assignment (PI-AGENT-187). */
 interface LaunchProducer {
   readonly kind: "launch"
   readonly sessionId: string

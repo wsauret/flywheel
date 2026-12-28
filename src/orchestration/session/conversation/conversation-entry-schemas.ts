@@ -143,7 +143,7 @@ const WordlessLaunchProducerSchema = Schema.Struct({
   name: Schema.String,
 });
 
-/** The launching parent, with the words of the person that it held. */
+/** The launching parent, with the words of the person that it selected. */
 const LaunchProducerSchema = Schema.Struct({
   ...WordlessLaunchProducerSchema.fields,
   personWords: Schema.optionalKey(Schema.NonEmptyString),

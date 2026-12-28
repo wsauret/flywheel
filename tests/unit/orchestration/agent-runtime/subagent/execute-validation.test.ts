@@ -34,11 +34,12 @@ describe("subagent tool — execute validation", () => {
       expect(JSON.stringify(schema.properties)).not.toContain("FIRST decision");
     });
 
-    it("lets the dispatcher's central validator refuse a dispatch without its rationale and prompt", () => {
+    it("lets the dispatcher's central validator refuse a dispatch without its rationale, prompt and user message selection", () => {
       const tool = createSubagentTool(makeDeps(), () => true, false);
-      expect(validateToolInput({ persona: "explorer" }, tool.inputSchema)).toEqual([
+      expect(validateToolInput({ persona: "explorer" }, tool.inputValidationSchema ?? tool.inputSchema)).toEqual([
         "The required parameter `rationale` is missing",
         "The required parameter `prompt` is missing",
+        "The required parameter `user_messages` is missing",
       ]);
     });
 

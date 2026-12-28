@@ -257,7 +257,7 @@ describe("a model launch of the content of a workflow file", () => {
       onRenderEvent: () => {},
     })
     const results = await Promise.all([FILE, revised].map((content, index) => tool.execute(
-      { source: { kind: "content", content }, description: `Survey ${index}` },
+      { user_messages: [], source: { kind: "content", content }, description: `Survey ${index}` },
       { toolUseId: `toolu-concurrent-${index}`, conversationId: setup.conversationId },
     )))
     expect(results.map(({ outcome }) => outcome)).toEqual(["ok", "ok"])

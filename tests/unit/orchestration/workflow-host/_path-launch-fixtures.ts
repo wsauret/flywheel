@@ -114,7 +114,7 @@ export async function pathSetup(mode: "on" | "ask" = "on", suppliedDeps?: Workfl
   const launchContent = async (content: string, confirmationId?: string) => {
     const before = launched.length
     const result = await tool.execute(
-      { source: { kind: "content", content }, summary: "Survey", description: "Survey the routes of the web server.", ...(confirmationId ? { confirmation_id: confirmationId } : {}) },
+      { user_messages: [], source: { kind: "content", content }, summary: "Survey", description: "Survey the routes of the web server.", ...(confirmationId ? { confirmation_id: confirmationId } : {}) },
       { toolUseId: `toolu-content-${before}`, conversationId: parent.conversationId },
     )
     return { result, launch: launched.length > before ? launched.at(-1) : undefined }

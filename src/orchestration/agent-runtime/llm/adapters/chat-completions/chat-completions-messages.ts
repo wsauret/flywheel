@@ -7,6 +7,7 @@ import type {
 import type { AccessProviderId } from "../../../../../infra/providers/llm/access/access-provider.js";
 import { imageOmittedPlaceholder, splitToolOutputParts } from "../../../../../infra/providers/llm/tool-output-part-schema.js";
 import { imageLabel, type ImageLabeler } from "../../image-ids.js";
+import type { PersonMessageLabeler } from "../../../../session/history/person-words.js";
 import { pairToolResultsForProvider } from "../../../../session/conversation/tree/provider-tool-pairing.js";
 import { lowerProviderHistory, type ProviderHistoryTarget } from "../../history/provider-history.js";
 import { sanitizeSurrogates } from "../../history/sanitize-unicode.js";
@@ -55,11 +56,12 @@ export function toChatCompletionsMessages(
   target: ProviderHistoryTarget,
   interleavedReasoningField?: string,
   labelImage: ImageLabeler = imageLabel,
+  labelPersonMessage?: PersonMessageLabeler,
 ): ChatCompletionMessageParam[] {
   const { accessProvider } = target;
   // Pair tool results inside the converter so every caller gets the pre-send
   // pairing, matching the other three provider converters.
-  const history = lowerProviderHistory(pairToolResultsForProvider(rawHistory), target);
+  const history = lowerProviderHistory(pairToolResultsForProvider(rawHistory), target, labelPersonMessage);
   const requiredReasoningField = isReasoningFieldSignature(interleavedReasoningField) ? interleavedReasoningField : undefined;
   const wireIds = collectWireToolCallIds(history, accessProvider);
   const out: ChatCompletionMessageParam[] = [];

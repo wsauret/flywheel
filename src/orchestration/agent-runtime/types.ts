@@ -100,6 +100,8 @@ export type AgentPurpose =
       readonly kind: "subagent";
       readonly renderAs: PromptKind;
       readonly parentToolUseId: string;
+      /** Its own assignment remains selectable after a reset removes the launch entry. */
+      readonly briefedPersonWords?: string;
       /** Approved parent intent that the subagent's publication recorded. */
       readonly inheritedIntent?: string;
     }

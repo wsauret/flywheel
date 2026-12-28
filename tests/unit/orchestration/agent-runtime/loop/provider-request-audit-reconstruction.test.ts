@@ -55,7 +55,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     // The effort that a response recorded is part of the history that a later request reads (ARCH-CONTEXT-041).
     await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "toolu_read", name: "read", input: { path: "a.ts" } }], reasoningEffort: "high" })
     await tree.appendMessage({ kind: "toolResult", toolUseId: "toolu_read", content: [{ type: "text", text: "result" }] })
-    await tree.appendMessage({ kind: "user", content: "q2" })
+    await tree.appendMessage({ kind: "user", origin: "human", content: "q2" })
     const recordedLeaf = await tree.getLeafId()
     const contextAtRequest = buildSessionContext(await tree.getBranch())
     const wireMessages = contextAtRequest.messages.map((message) => message.kind === "assistant"
@@ -64,6 +64,11 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     const secondId = await appendProviderRequestFacts(store, sessionId, {
       ...request, turn: 2, messages: wireMessages, messageCount: wireMessages.length,
       treeLeafEntryId: recordedLeaf,
+    }, dedup)
+
+    const numberedId = await appendProviderRequestFacts(store, sessionId, {
+      ...request, turn: 3, messages: wireMessages, messageCount: wireMessages.length,
+      treeLeafEntryId: recordedLeaf, personMessageNumbering: "standing",
     }, dedup)
 
     // The conversation grows and is compacted AFTER the request was recorded.
@@ -86,6 +91,12 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     expect(entry!.prompt?.promptSha256).toBe(result.computedSha256)
     // The recorded leaf includes q2 but not the answer or compaction.
     expect(result.messages).toEqual(wireMessages)
+    expect(result.personMessageLabels).toBeUndefined()
+    const numbered = loadProviderRequestAuditFromEvents(sessionEvents).find((candidate) => candidate.requestId === numberedId)
+    const current = await reconstructProviderRequestPrompt({ entry: numbered!, store, sessionEvents })
+    if (current.kind !== "reconstructed") throw new Error("missing numbered request")
+    expect(current.verified).toBe(true)
+    expect(current.personMessageLabels?.().forUserMessage(1)).toBe(2)
     store.close()
   })
 

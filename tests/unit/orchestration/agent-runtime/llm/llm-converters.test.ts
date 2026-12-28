@@ -34,6 +34,30 @@ describe("canonical shell replay", () => {
     expect(toGoogleGenerativeAiRequest(google, correlated)).toEqual(toGoogleGenerativeAiRequest(google, plain));
   });
 
+  test("each converter prints the supplied labels before the question and its wire-renamed answer without editing history", () => {
+    const history: ConversationMessage[] = [
+      { kind: "user", origin: "human", content: "Which parser?" },
+      assistant([{ type: "tool_use", id: "ask-1", name: "mcp__runtime__ask_user", input: {} }]),
+      textResult("ask-1", "User answered:\nUse the old one."),
+    ];
+    const original = structuredClone(history);
+    const labelPersonMessage = {
+      forUserMessage: (ordinal: number) => ordinal === 0 ? 2 : undefined,
+      forToolResult: (id: string) => id === "ask-1" ? 3 : undefined,
+    };
+    for (const converted of [
+      toAnthropicMessagesRequest({ ...anthropic, labelPersonMessage }, history),
+      toOpenAIResponsesRequestInput({ ...openai, labelPersonMessage }, history).input,
+      toGoogleGenerativeAiRequest({ ...google, labelPersonMessage }, history),
+      toChatCompletionsMessages(history, true, chatCompletionsTarget("openrouter", "test-model"), undefined, undefined, labelPersonMessage),
+    ]) {
+      const body = JSON.stringify(converted);
+      expect(body).toContain("[user message 2]\\nWhich parser?");
+      expect(body).toContain("[user message 3]\\nUser answered:\\nUse the old one.");
+    }
+    expect(history).toEqual(original);
+  });
+
   test("every provider reads a session message inside its envelope", () => {
     const producer = { kind: "session" as const, sessionId: "child-1", conversationId: "child-1-conversation", toolUseId: "call-9", hop: 0, envelope: { name: "Parent", relation: "parent" as const, waits: false } };
     const enveloped: ConversationMessage[] = [{

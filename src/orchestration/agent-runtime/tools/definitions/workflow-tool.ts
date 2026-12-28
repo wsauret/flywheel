@@ -13,7 +13,7 @@ import { stageWorkflowSource } from "./workflow-staging.js";
 import type { VerificationUncertaintyKind, WorkflowVerificationResult } from "../../../../workflows/vm/compile/verify-types.js";
 
 import type { CapabilityAccess, RuntimeToolInput, ToolContext } from "../types.js";
-import { launchPersonWords } from "../../../session/history/person-words.js";
+import { resolveUserMessages } from "../../../session/history/person-words.js";
 import { resolveForwardedImages } from "../environment/forwarded-images.js";
 /** Result of an atomic workflow aggregate publication. The parent is the
  * invocation-owning chat, not a workflow/session alias. */
@@ -63,6 +63,7 @@ export type StartModelWorkflow = (launch: ModelWorkflowLaunch) => Promise<Publis
 
 export interface WorkflowToolDeps {
   startWorkflow: StartModelWorkflow;
+  readonly briefedPersonWords?: string;
   onRenderEvent: (event: RuntimeEvent) => void;
   /** Workflows mode of the request this tool was planned for. The planner omits
    *  the tool when Workflows is off, so an advertised tool always carries a
@@ -239,7 +240,9 @@ export function createWorkflowToolCore(deps: LaunchableWorkflowToolDeps): Workfl
       if (!images.ok) return refuse({ error: images.error });
 
       const tree = await context.committedTree?.();
-      const personWords = tree && launchPersonWords(tree);
+      const selection = resolveUserMessages(input.user_messages, tree, toolUseId, deps.briefedPersonWords, true);
+      if (!selection.ok) return refuse({ error: selection.error });
+      const { personWords } = selection;
       const launch = await deps.startWorkflow({
         source,
         ...(launched.savedContent === undefined ? {} : { savedContent: launched.savedContent }),

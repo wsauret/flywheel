@@ -112,7 +112,7 @@ interface PrepareWorkflowLaunchInput {
   input?: unknown
   /** Approved parent checkpoint intent, rendered with source identity at launch. */
   inheritedIntent?: string
-  /** Everything the person said that the launching chat holds. */
+  /** The words of the person selected for this workflow. */
   personWords?: string
   /** The images of the launch, which the run keeps as its own copy: their
    *  stored form, whose trees the caller staged in the workflow's session. */

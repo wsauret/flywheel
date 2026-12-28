@@ -100,6 +100,8 @@ describe("message_session prompting", () => {
   test("allows one needed message and forbids acknowledgements, status, and requests to be told later", () => {
     const { messaging } = project()
     const tool = createMessageSessionTool(messaging)
+    expect(tool.inputSchema.properties).toHaveProperty("user_messages")
+    expect(createMessageSessionTool(messaging, undefined, false, () => false).inputSchema.properties).not.toHaveProperty("user_messages")
     expect(tool.description).toContain('Do not send acknowledgements, thanks, confirmations, status or progress reports, promises such as "I will notify you when", requests such as "tell me when it lands", "are you done?" checks, or news that you finished: a completion notice tells your parent.')
     expect(tool.description).toContain("Peers are not your workers: never ask a session that is not your own child to fix, commit, publish, or revert its files for you.")
     // A step that cannot answer its child's question passes it up, because
@@ -121,48 +123,58 @@ describe("message_session prompting", () => {
 })
 
 describe("the words of the person", () => {
-  test("a message after an ask_user answer and after a chat entry carries them; one with no new words carries none", async () => {
+  test("only a parent can forward selected words, and omission or an empty list attaches nothing", async () => {
     const { root, manager, messaging, producers } = project()
     const parent = await manager.createChat({ name: "Root" })
     const child = await publishTestSubagent(manager, root, "child", parent)
     const tool = createMessageSessionTool(messaging)
-    // The launch of the child is the first exchange.
     const history: ConversationMessage[] = [
-      person("start the work"),
-      assistantCall("child-tool", "subagent", { kind: "spawn" }),
+      person("earlier topic"),
+      assistantCall("child-tool", "subagent", { user_messages: [] }),
       toolResult("child-tool", "launched"),
       assistantCall("ask-1", "ask_user", { questions: [] }),
       toolResult("ask-1", "User answered:\n- Which file?: main.ts"),
       person("and keep the tests green"),
-      assistantCall("send-1", "message_session", { to: child, text: "use main.ts" }),
     ]
-    await tool.execute({ target: "session", to: child, text: "use main.ts" }, context(parent, "send-1", history))
-    history.push(toolResult("send-1", "Delivered"), assistantCall("send-2", "message_session", { to: child, text: "again" }))
-    await tool.execute({ target: "session", to: child, text: "again" }, context(parent, "send-2", history))
-
+    const send = (from: string, to: string, id: string, user_messages?: number[]) => {
+      const input = { target: "session", to, text: user_messages?.length ? "Apply this." : id, ...(user_messages ? { user_messages } : {}) }
+      const messages = from === parent ? history : [person("Private instruction.")]
+      return tool.execute(input, context(from, id, [...messages, assistantCall(id, "message_session", input)]))
+    }
+    const refused = await send(child, parent, "wrong-way", [1])
+    expect(refused.outcome).toBe("error")
+    expect(refused.content).toContain("direct parent")
+    expect(producers(parent)).toEqual([])
+    await send(parent, child, "selected", [2])
+    await send(parent, child, "different-selection", [3])
+    await send(parent, child, "omitted")
+    await send(parent, child, "empty", [])
     expect(producers(child).map((producer) => producer.envelope)).toEqual([
-      { name: "Root", relation: "parent", waits: false, personWords: "User answered:\n- Which file?: main.ts\n\nand keep the tests green" },
+      { name: "Root", relation: "parent", waits: false, personWords: "User answered:\n- Which file?: main.ts" },
+      { name: "Root", relation: "parent", waits: false, personWords: "and keep the tests green" },
+      { name: "Root", relation: "parent", waits: false },
       { name: "Root", relation: "parent", waits: false },
     ])
   })
 
-  // The person's messages from before a reset are the ones that the sender can no longer pass on itself.
-  test("a message after a context reset carries the words from before it, and those that the sender's parent relayed", async () => {
+  test("a reset removes earlier selections and a bad number publishes no message", async () => {
     const { root, manager, messaging, producers } = project()
     const parent = await manager.createChat({ name: "Root" })
     const child = await publishTestSubagent(manager, root, "child", parent)
-    const history: (ConversationMessage | "reset")[] = [
-      person("start the work"),
-      assistantCall("child-tool", "subagent", { kind: "spawn" }),
-      toolResult("child-tool", "launched"),
-      person("keep the tests green"),
-      { kind: "user", content: "Agent text.", producer: { kind: "session", sessionId: "above", conversationId: "above-conversation", toolUseId: "send-0", hop: 0, envelope: { name: "Above", relation: "parent", waits: false, personWords: "use main.ts" } } },
-      "reset",
-      { kind: "user", origin: "system", content: "Fresh context." },
-      assistantCall("send-1", "message_session", { to: child, text: "go on" }),
-    ]
-    await createMessageSessionTool(messaging).execute({ target: "session", to: child, text: "go on" }, context(parent, "send-1", history))
-    expect(producers(child).map((producer) => producer.envelope.personWords)).toEqual(["keep the tests green\n\nuse main.ts"])
+    const tool = createMessageSessionTool(messaging)
+    const send = (id: string, user_messages: unknown[]) => {
+      const input = { target: "session", to: child, text: "Continue.", user_messages }
+      const call = prepareToolCall({ id, name: tool.name, input }, new Map([[tool.name, tool]]), admitEveryTool)
+      expect(call.validationResult).toBeUndefined()
+      return tool.execute(call.input, context(parent, id, [
+        person("earlier topic"), "reset", person("use main.ts"), assistantCall(id, tool.name, input),
+      ]))
+    }
+    expect((await send("bad-id", [2])).content).toContain("1..1")
+    expect((await send("bad-type", ["1"])).content).toContain("1..1")
+    expect(producers(child)).toEqual([])
+    await send("valid", [1])
+    expect(producers(child).map((producer) => producer.envelope.personWords)).toEqual(["use main.ts"])
   })
 
   test("a sender with no earlier exchange with the recipient attaches nothing", async () => {
@@ -251,7 +263,6 @@ describe("held messages and waits", () => {
       to,
       ...(text ? { text } : {}),
       wait: tasks,
-      personWords: () => undefined,
     })
     try {
       expect(await send(interrupted, "ask-1", "Which file?")).toMatchObject({ status: "held", reason: "interrupted", to: interrupted, waiting: false })
@@ -499,9 +510,16 @@ describe("addressed messages", () => {
       expect(producers(workflow)).toEqual([])
       expect(delivered).toEqual([])
 
-      const sent = await tool.execute({ target: "workflow", to: workflow, text: "Keep the old flag names.", targets: ["t2", "t4"] }, context(parent, "send-3"))
+      const workflowInput = { target: "workflow", to: workflow, text: "Keep the old flag names.", user_messages: [1] }
+      const peer = await manager.createChat({ name: "Peer" })
+      const peerSend = await tool.execute(workflowInput, context(peer, "peer", [person("Peer text."), assistantCall("peer", tool.name, workflowInput)]))
+      expect(peerSend.content).toContain("direct parent")
+      expect(await held()).toEqual([])
+      expect(delivered).toEqual([])
+      const direction = { ...workflowInput, targets: ["t2", "t4"] }
+      const sent = await tool.execute(direction, context(parent, "send-3", [person("Keep compatibility."), assistantCall("send-3", tool.name, direction)]))
       expect(sent.content).toStartWith(`Delivered to workflow ${workflow} for its addressed readers.`)
-      expect(await held()).toEqual([{ key: `msg:${parent}:send-3`, source: { kind: "parent", name: "Parent" }, text: "Keep the old flag names.", addressedTo: [lane(2, "t2"), lane(4, "t4")] }])
+      expect(await held()).toEqual([{ key: `msg:${parent}:send-3`, source: { kind: "parent", name: "Parent" }, text: "Keep the old flag names.", personWords: "Keep compatibility.", addressedTo: [lane(2, "t2"), lane(4, "t4")] }])
       // No queued input waits for the next step of every lane.
       expect(producers(workflow)).toEqual([])
       // Lane t2 runs, so its step reads the message at once.

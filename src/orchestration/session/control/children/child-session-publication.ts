@@ -136,7 +136,7 @@ export interface SubagentSessionPublication {
   /** The approved intent that the parent inherited, which the child inherits
    *  when the parent's own checkpoint holds none (PI-AGENT-092). */
   inheritedIntent?: string
-  /** Everything the person said that the parent holds, which the assignment
+  /** The words of the person that the parent selected, which the assignment
    *  message carries beside its text (PI-AGENT-187). */
   personWords?: string
 }

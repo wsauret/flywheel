@@ -1,6 +1,7 @@
 import {
   createWorkflowToolCore, type LaunchableWorkflowToolDeps,
 } from "./workflow-tool.js";
+import { userMessagesSchema, userMessagesValidationSchema } from "../../../session/history/person-words.js";
 import type { RuntimeTool, RuntimeToolInput } from "../types.js";
 import { deslugify } from "../../../../infra/providers/canonical-name.js";
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
@@ -13,7 +14,7 @@ const fileDescription = (has: CapabilityCheck, unattendedChat: boolean): string 
 
 Write a workflow file for substantive work that needs its own phases, agent mix, verification, or synthesis. A workflow file runs at least two agents, and a later agent reads the output of an earlier one${has("subagent") ? "; dispatch one agent, or agents that can all run at the same time, as subagents instead" : ""}. Read a result yourself when you must judge it against the design. A result that you would read only to brief the next agent belongs inside the workflow, passed with \`reads\`. When several units each need the same chain, such as build, review, and fix, and you ${has("bash") ? "revise, commit, or unblock" : "revise or unblock"} each unit on its own, write the file once with an \`input\` contract and launch it by path for each unit with that unit as \`input\`. When you read the results of all units together, run one workflow over the list instead.
 
-Launch a workflow file that you write in one call: workflow({ source: { kind: "content", content }, summary, description, input }). Flywheel saves the content as scratch/workflows/<id>.workflow.yaml in this session's directory, replacing a file of that name, and launches the saved file. Name a saved file with { kind: "path", path } to launch it again or after you edit it. A path can name any workflow file, also one in the project, so do not read a file only to pass its content. The launch decodes, admits, and verifies the file before any agent starts; a refused launch starts nothing, keeps the saved file, and lists each problem. Before you write a workflow file, load the \`workflow-authoring\` skill.${unattendedChat ? "" : CARD_NAMES}`;
+Launch a workflow file that you write in one call: workflow({ source: { kind: "content", content }, summary, description, user_messages, input }). Flywheel saves the content as scratch/workflows/<id>.workflow.yaml in this session's directory, replacing a file of that name, and launches the saved file. Name a saved file with { kind: "path", path } to launch it again or after you edit it. A path can name any workflow file, also one in the project, so do not read a file only to pass its content. The launch decodes, admits, and verifies the file before any agent starts; a refused launch starts nothing, keeps the saved file, and lists each problem. Before you write a workflow file, load the \`workflow-authoring\` skill.${unattendedChat ? "" : CARD_NAMES}`;
 
 const ASK_GUIDANCE = "Workflows needs the user's typed approval for every launch you start. Call `ask_user` with `decision: { workflow_launch: { source } }`, naming the same `source` as the `workflow` call, plus a `context` paragraph for the user. The runtime composes that question and its choices from the workflow file, so do not write approval options of your own. When you would ask the user whether to launch, make that ask the decision ask; do not ask a plain question first and a decision question second. An approved answer returns a confirmation id; pass it as `confirmation_id` when you call `workflow`. The approval covers that one source and is consumed by one launch. An approval of a workflow file covers the file as it was when you asked; after an edit, ask again.";
 const ON_GUIDANCE = "Workflows is On for this session. Call `workflow` directly without asking for workflow-launch confirmation.";
@@ -58,7 +59,7 @@ function workflowInputSchema(confirmation: ConfirmationField): RuntimeToolInput 
       source: sourceSchema(),
       description: {
         type: "string",
-        description: "Background that every agent reads beside its brief, not its task: the goal, the files, acceptance criteria, and constraints that the briefs and input do not hold, and any binding documents under PROJECT CONTEXT PATHS. It must be self-contained: from your chat, every agent reads only this text, your approved design intent, and the user's messages and answers word for word. Do not copy the last two into it. Point to earlier results by scratch file path or pass them as `input` instead of pasting them.",
+        description: "Background that every agent reads beside its brief, not its task: the goal, the files, acceptance criteria, and constraints that the briefs and input do not hold, and any binding documents under PROJECT CONTEXT PATHS. It must be self-contained: from your chat, every agent reads only this text, your approved design intent, and the messages and answers you select with `user_messages` word for word. Do not copy the last two into it. Point to earlier results by scratch file path or pass them as `input` instead of pasting them.",
       },
       cwd: {
         type: "string",
@@ -68,12 +69,13 @@ function workflowInputSchema(confirmation: ConfirmationField): RuntimeToolInput 
         type: "object",
         description: "The launch input: one inline JSON object that matches the file's `input` contract. Pass a list that a phase runs `over` inline, never as a file path that an agent reads back. A phase over an empty list runs no agents; declare `min: 1` on a list that must not be empty, and the launch refuses an empty one. To give agents a long prose document, such as a design, write it to a file in your scratch directory and pass its absolute path in a string field that the briefs tell agents to read. Omit it when the file declares no input contract.",
       },
+      user_messages: { ...userMessagesSchema, description: "Numbers from [user message N] relevant to the run, including constraints that may apply. Every agent reads these words. Use [] when none apply." },
       images: forwardedImagesSchema("every agent of the run"),
       ...(confirmation === "omitted" ? {} : { confirmation_id: { type: "string", description: CONFIRMATION_ID_DESCRIPTION } }),
     },
     required: confirmation === "required"
-      ? ["source", "summary", "description", "confirmation_id"]
-      : ["source", "summary", "description"],
+      ? ["source", "summary", "description", "user_messages", "confirmation_id"]
+      : ["source", "summary", "description", "user_messages"],
   };
 }
 
@@ -115,7 +117,7 @@ export function createWorkflowTool(deps: LaunchableWorkflowToolDeps & { readonly
     ...WORKFLOW_BASE,
     description: fileDescription(deps.capabilities, deps.unattendedChat),
     inputSchema: workflowInputSchema(deps.mode === "ask" ? "required" : "omitted"),
-    inputValidationSchema: workflowInputSchema("accepted"),
+    inputValidationSchema: userMessagesValidationSchema(workflowInputSchema("accepted")),
     promptGuidelines,
     execute: core.execute,
   };

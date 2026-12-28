@@ -1,7 +1,7 @@
 import { asAsyncEventReadSurface, type EventStoreReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
 import { parseProviderRequestAuditFact } from "../../session/runtime-facts/provider-request-audit-facts.js"
-import { hashAgentPrompt, hashSystemPrompt, hashToolSurface } from "../../session/diagnostics/provider-request-audit-hash.js"
+import { numberedPromptHash, hashAgentPrompt, hashSystemPrompt, hashToolSurface } from "../../session/diagnostics/provider-request-audit-hash.js"
 import { providerRequestBodyScope } from "../../session/runtime-facts/provider-request-audit-types.js"
 import type {
   PromptMessagePart,
@@ -17,7 +17,8 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
 import type { ConversationEntry } from "../../session/conversation/conversation-entry-types.js"
 import { lowerToolHistoryById, projectToolHistoryAsContext } from "../llm/history/tool-history-projection.js"
-import { applyContentSubstitutions } from "../llm/history/content-substitution.js"
+import { createPersonMessageLabeler, type PersonMessageLabeler } from "../../session/history/person-words.js"
+import { applyContentSubstitutions } from "../../../infra/providers/llm/content-substitution.js"
 import { applyHistoryLowering } from "../llm/history/provider-history.js"
 import { FUNCTION_TOOL_PRESENTATION, presentToolHistory } from "../llm/types.js"
 
@@ -27,6 +28,8 @@ interface ReconstructedProviderRequestPrompt {
   kind: "reconstructed"
   systemPrompt: string
   messages: unknown[]
+  /** Request inspection needs the original tool names, before presentation. Only a verified numbering rule supplies labels. */
+  personMessageLabels?(): PersonMessageLabeler
   tools: readonly ProviderRequestAuditTool[]
   computedSha256: string
   /** True when the reconstructed prompt's sha256 equals the stored
@@ -117,16 +120,20 @@ export async function reconstructProviderRequestPrompt(
   }
   const toolNames = new Map(tools.map((tool) => [tool.executableId, tool.name] as const))
   const verify = (history: ConversationMessage[]): ReconstructedProviderRequestPrompt => {
-    const canonicalMessages = applyHistoryLowering(lowerToolHistoryById(
-      applyContentSubstitutions(history),
-      prompt.toolHistoryProjection?.loweredToolUseIds ?? [],
-    ), prompt.historyLowering?.edits ?? [])
+    const canonical = applyContentSubstitutions(history)
+    const lowered = prompt.toolHistoryProjection?.loweredToolUseIds ?? []
+    const canonicalMessages = applyHistoryLowering(lowerToolHistoryById(canonical, lowered), prompt.historyLowering?.edits ?? [])
     const messages = presentToolHistory(canonicalMessages, {
       ...FUNCTION_TOOL_PRESENTATION,
       wireName: (name) => toolNames.get(name) ?? name,
     })
-    const computedSha256 = hashAgentPrompt({ systemPrompt, messages, tools })
-    return { kind: "reconstructed", systemPrompt, messages, tools, computedSha256, verified: computedSha256 === prompt.promptSha256 }
+    const digest = hashAgentPrompt({ systemPrompt, messages, tools })
+    const numbering = (["ordinary", "standing"] as const).find((mode) => numberedPromptHash(digest, mode) === prompt.promptSha256)
+    const computedSha256 = numbering ? numberedPromptHash(digest, numbering) : digest
+    return {
+      kind: "reconstructed", systemPrompt, messages, tools, computedSha256, verified: computedSha256 === prompt.promptSha256,
+      ...(numbering ? { personMessageLabels: () => createPersonMessageLabeler(canonical, numbering === "standing" ? true : undefined, lowered) } : {}),
+    }
   }
   const mask = prompt.staleMasking
   if (!mask) return verify(assembled)

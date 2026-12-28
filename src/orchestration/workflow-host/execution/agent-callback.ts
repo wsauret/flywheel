@@ -248,10 +248,11 @@ export function createWorkerCallback(
     // of an agent before its brief, so a turn end alone is still fresh.
     const tree = await resources.conversation.getState()
     const fresh = Object.values(tree.entriesById).every((entry) => turnEndOfEntry(entry) !== undefined)
-    const inheritedIntent = request?.inheritedIntent
     // A message that this conversation read live is an addendum of the
     // request too, under the id of its entry, and a launch reads it there.
-    const briefedPersonWords = request && requestPersonWords(request, (key) => tree.entriesById[key] === undefined)
+    const recorded = recordedEntryBrief(tree, briefEntry)
+    // A held input recovered before the brief commits gets only the task, not the launch description.
+    const briefedPersonWords = request && requestPersonWords(request, (key) => tree.entriesById[key] === undefined, fresh ? undefined : recorded?.text ?? null)
     // Count the committed conversation, not model context: compaction can hide
     // earlier calls from context while they still belong to this attempt.
     // The parked count of the live view reads the same rule.
@@ -469,7 +470,7 @@ export function createWorkerCallback(
       const allowedSubagentTypes = persona?.allowedSubagentTypes ?? new Set(workflowAgentSubagents(resolvedAgent, opts.availability().availablePersonas))
       let runnerAssembled = false
       return {
-        purpose: { kind: "workflow-agent", briefScope: { briefId: attempt.briefId }, workflowAttemptId: attempt.id, ...(inheritedIntent === undefined ? {} : { inheritedIntent }), ...(briefedPersonWords === undefined ? {} : { briefedPersonWords }) },
+        purpose: { kind: "workflow-agent", briefScope: { briefId: attempt.briefId }, workflowAttemptId: attempt.id, ...(request?.inheritedIntent === undefined ? {} : { inheritedIntent: request.inheritedIntent }), ...(briefedPersonWords === undefined ? {} : { briefedPersonWords }) },
         model: selectedModel?.model,
         speed: selectedModel?.speed,
         providerOptions: selectedModel?.providerOptions,
@@ -608,7 +609,7 @@ export function createWorkerCallback(
     // rebuilds them from the recorded context and writes only the ones whose
     // bytes still match, so it never puts other bytes where the brief points.
     const rebuilt = brief.contextFiles ?? []
-    const files = fresh ? { restore: rebuilt, unmatched: 0 } : recordedContextFiles(rebuilt, recordedEntryBrief(await treeWriter.getState(), briefEntry)?.text ?? "")
+    const files = fresh ? { restore: rebuilt, unmatched: 0 } : recordedContextFiles(rebuilt, recorded?.text ?? "")
     if (files.unmatched > 0) log.warn("workflow agent context files differ from the recorded brief", { attemptId: attempt.id, sessionId, unmatched: files.unmatched, restored: files.restore.length })
     restoreContextFiles = () => { writeContextFiles(contextFiles, files.restore) }
     restoreContextFiles()

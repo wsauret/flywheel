@@ -1,3 +1,5 @@
+import { renderWorkflowRequestSection } from "../../../../src/workflows/context-bundle/workflow-request.js"
+import { INLINE_SECTIONS } from "../../../../src/workflows/context-bundle/context-files.js"
 import { describe, it, expect } from "bun:test"
 import { Effect, Exit, Scope } from "effect"
 import { asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types"
@@ -106,7 +108,19 @@ describe("what a step holds for the agents that it launches", () => {
     const { store, sessionId } = await publishStep(dir)
     const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) })
     const conversation = createConversationTreeWriterController({ conversationId: CONVERSATION, sessionId, projectRoot: dir, store: authority.reader, projectionReader: authority.projectionReader, writer: authority.writer })
-    await conversation.commitSystemTurn("The brief.", briefEntryId(STEP.id))
+    const addressedTo = [{ _tag: "workflow" }] as const
+    const original = renderWorkflowRequestSection({
+      original: "Earlier",
+      addenda: [{ key: "old", source: { kind: "person" }, text: "Prior", addressedTo }],
+    }, INLINE_SECTIONS)
+    const opening = {
+      original, inheritedIntent: "Keep the intent.", personWords: "Fix login.",
+      addenda: [
+        { key: "relayed", source: { kind: "parent", name: "Chat" }, text: "Agent text.", personWords: "Use the new API.", addressedTo },
+        { key: "typed", source: { kind: "person" }, text: "Mobile only.", addressedTo },
+      ],
+    } as const
+    await conversation.commitSystemTurn(renderWorkflowRequestSection(opening, INLINE_SECTIONS), briefEntryId(STEP.id))
     await conversation.commitUserTurn("Skip the docs.", "live")
     await conversation.dispose()
     const purposes: AgentPurpose[] = []
@@ -115,12 +129,11 @@ describe("what a step holds for the agents that it launches", () => {
         purposes.push(options.purpose)
         return { send() {}, abort() {}, done: Promise.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" } }) }
       }, authority)
-      const addressedTo = [{ _tag: "workflow" }] as const
       await worker(STEP, attemptBrief("work"), undefined, CONVERSATION, undefined, {
-        original: "Chat text.", inheritedIntent: "Keep the intent.", personWords: "Fix login.",
+        ...opening,
         addenda: [
-          { key: "relayed", source: { kind: "parent", name: "Chat" }, text: "Agent text.", personWords: "Use the new API.", addressedTo },
-          { key: "typed", source: { kind: "person" }, text: "Mobile only.", addressedTo },
+          ...opening.addenda,
+          { key: "later", source: { kind: "person" }, text: "Not in this brief.", addressedTo },
           { key: "live", source: { kind: "person" }, text: "Skip the docs.", addressedTo },
           { key: "wordless", source: { kind: "parent", name: "Chat" }, text: "Agent text.", addressedTo },
         ],

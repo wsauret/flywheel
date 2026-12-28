@@ -120,6 +120,7 @@ export async function createGoogleAdapter(
           model: modelId,
           supportsImages: supportsGoogleImages(info),
           ...(options.labelImage === undefined ? {} : { labelImage: options.labelImage }),
+          ...(options.labelPersonMessage === undefined ? {} : { labelPersonMessage: options.labelPersonMessage }),
         }, options.messages);
 
         const googleOpts = options.providerOptions?.google;

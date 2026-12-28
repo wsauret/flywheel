@@ -398,6 +398,8 @@ export interface StreamOptions {
   /** Labels each image that the conversion sends, and so records the images of this request for the calls of its
    *  response (`ServedImages.request`). Without it a conversion labels with `imageLabel` and records nothing. */
   labelImage?: import("./image-ids.js").ImageLabeler;
+  /** Looks up the numbers assigned to the person's messages before provider-specific history conversion. */
+  labelPersonMessage?: import("../../session/history/person-words.js").PersonMessageLabeler;
 }
 
 /** The code that asks for a run's model requests and answers for each one. It receives every failure, so the layers

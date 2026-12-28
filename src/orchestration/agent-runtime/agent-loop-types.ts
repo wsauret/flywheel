@@ -272,6 +272,8 @@ export interface AgentLoopOptions {
   humanFacing?: boolean;
   persistence: AgentLoopPersistence;
   seed: AgentLoopSeed;
+  /** Inherited words that remain selectable when the launch is outside the active window. */
+  standingPersonWords?: string | undefined;
   lifecycle?: AgentLoopLifecycle;
   /** Used for fixed-selection calls without a request role. */
   reasoningEffort?: () => Promise<ReasoningEffort | undefined>;
