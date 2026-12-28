@@ -5,6 +5,7 @@ import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { describe, expect, test } from "bun:test"
 import { asAsyncEventReadSurface, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { InvariantViolation } from "../../../../../src/infra/guards/invariant.js"
+import { makeLifecycle } from "../../chat/lifecycle/_chat-runner-lifecycle-fixtures.js"
 import { parseSubagentRunFact, type SubagentRunFact } from "../../../../../src/orchestration/modules/subagents/facts.js"
 import { buildDurableSubagentCreated, buildSubagentCanceled, buildSubagentCompleted, buildSubagentPaused, buildSubagentResumed } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { loadSubagentRunsFromEvents } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
@@ -51,6 +52,59 @@ function stored(facts: readonly SubagentRunFact[], sessionId = CHILD): StoredFac
 
 describe("child_run.created", () => {
   const temporary = temporaryDirectories()
+
+  test("opening a mixed history updates only former cloud module IDs and preserves the launch binding", () => {
+    const dbFile = join(temporary("child-modules-"), "events.sqlite")
+    const store = createSqliteEventStore(dbFile)
+    try {
+      const start = created()
+      if (start.type !== "child_run.created") throw new Error("expected a child launch")
+      const ids = ["workflows", "cloud-machines", "code-mode"]
+      const identity = JSON.stringify({ moduleIds: ids })
+      const grant = { ...start.payload.capabilityGrant, required: ["cloud-machines"], capabilities: ids, moduleIds: ids, identity }
+      const legacy = { ...start.payload, capabilityGrant: grant, admittedModuleIds: ids }
+      const current = { ...start.payload, childRunId: "run-2", description: "cloud-machines" }
+      const [first, second] = stored([start, start])
+      store.appendBatch([{ ...first!, payload: legacy }, { ...second!, payload: current }])
+      expect(migrateRunRecords(dbFile)).toEqual({ repaired: 1 })
+      const rows = store.read({ sessionId: CHILD })
+      const expected = ["workflows", "cloud-agents", "code-mode"]
+      expect(loadSubagentRunsFromEvents(rows)).toMatchObject([
+        { childRunId: "run-1", capabilityGrant: { ...grant, required: ["cloud-agents"], capabilities: expected, moduleIds: expected }, admittedModuleIds: expected },
+        { childRunId: "run-2", description: "cloud-machines" },
+      ])
+      expect(rows[1]?.payload).toEqual(current)
+      expect(migrateRunRecords(dbFile)).toEqual({ repaired: 0 })
+      expect(store.read({ sessionId: CHILD })).toEqual(rows)
+    } finally { store.close() }
+  })
+
+  test("an unknown module leaves the whole launch intact and stops recovery without a provider failure", async () => {
+    const dbFile = join(temporary("unknown-module-"), "events.sqlite")
+    const store = createSqliteEventStore(dbFile)
+    try {
+      const [run] = stored([created()])
+      store.appendBatch([{ ...run!, payload: { ...run!.payload, admittedModuleIds: ["cloud-machines", "unknown-module"] } }])
+      const before = store.read({ sessionId: CHILD })
+      expect(migrateRunRecords(dbFile)).toEqual({ repaired: 0 })
+      const rows = store.read({ sessionId: CHILD })
+      expect(rows).toEqual(before)
+      const { lifecycle, state, failures } = makeLifecycle(undefined, deps => {
+        deps.createAgent = () => {
+          loadSubagentRunsFromEvents(rows)
+          throw new Error("unexpected child admission")
+        }
+      })
+      try {
+        lifecycle.requestWithContext("resume", "context")
+        await lifecycle.settle()
+        expect(failures).toEqual([expect.stringContaining(`local history at record ${rows[0]!.position}`)])
+      } finally {
+        state.end()
+        await lifecycle.terminateBackgroundWorks()
+      }
+    } finally { store.close() }
+  })
 
   test("a damaged run cannot acquire a Resume budget from a later format", () => {
     const dbFile = join(temporary("invalid-run-"), "events.sqlite")
