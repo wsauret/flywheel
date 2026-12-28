@@ -1,19 +1,21 @@
 ## Research Protocol
 
+**Gate:** Start from the supplied evidence, such as a map, an earlier result or files named in the request. Check a supplied claim only when the work depends on it. This gate alone owns research breadth. Stop if no gap remains. Handle a few targeted reads or searches inline. For a specific external question, check the relevant documentation, issue or version and cite it. Stay within permitted sources and available tools. Report inaccessible evidence as a gap.
 {{if:subagent&type:explorer}}
-**Gate:** start from the supplied evidence: a map, an earlier phase's output, or files named in the request. Treat that ground as known. Check a supplied claim only when the work depends on it. Identify the facets that this evidence leaves open, and send explorers only for those gaps. This gate alone owns research breadth.
+Send one targeted explorer for a specific external question or a single gap that needs deeper investigation. Do not repeat its search.
+{{end}}
 
-If no gap remains, do not dispatch explorers. For known territory that needs only a few targeted reads or searches, investigate inline. Send one explorer when a single gap needs more digging; use the facet dispatch below for broad or unfamiliar gaps. You can read target files while explorers run, but do not repeat an explorer's facet.
+### Discover: which approaches are we missing?
 
-When a remaining gap depends on external sources (library docs, upstream issues, version constraints), dispatch an explorer for that specific question. Fold its citations into consolidation.
+For hard, open-ended questions where the viable approaches are unclear, search independently from different angles before narrowing. Choose as many distinct angles as the uncertainty, stakes and budget justify, not a fixed count. Treat each angle as one facet. The questions may overlap; the search strategies should not.
 
-### Explorer Dispatch: One Explorer per Facet
+Give each search the problem, constraints, observed facts and one angle, not a preferred explanation or another search's findings. Label it `Discover`. For example, look for the same constraint in an adjacent field, follow unfamiliar vocabulary back to original work, trace a working implementation, or find failed attempts and counterexamples. Keep searches read-only. For each mechanism return primary citations, what transfers, limits, contrary evidence and a small test with a predicted result. Keep dead ends and unanswered questions visible.
 
-For this dispatch, the topic includes only the gaps left open by the gate.
+### Enumerate: what exists?
 
-Split the topic into 2-5 disjoint facets - subsystems, layers, or questions that partition the search space. Dispatch one `explorer` per facet in its enumerative mode, all in one turn.
-
-Each brief names the facet, demands enumeration before reading, and carries the flag checklist:
+For broad coverage of known territory, not Discover, split the search by subsystem, layer or question.
+{{if:subagent&type:explorer}}
+Split the topic into 2-5 disjoint facets. Dispatch one `explorer` per facet in its enumerative mode, all in one turn.
 
 ```
 Topic: <topic>
@@ -34,28 +36,32 @@ Flag (only when present; do not invent):
 Documentarian mode - document what exists, do not suggest changes.
 ```
 
-### Dispatch hygiene
-
-{{end}}
-{{if:subagent&type:explorer&type:implementer&type:general}}
-- **Model:** explorers run on their configured explorer model; never set `model` on a dispatch. `general` inherits the parent model; `implementer` runs on its configured role model.
-{{end}}
-{{if:subagent&type:explorer&!type:implementer|subagent&type:explorer&!type:general}}
-- **Model:** explorers run on their configured explorer model; never set `model` on a dispatch.
-{{end}}
-{{if:subagent&type:explorer}}
-- **Input:** pass file paths, not file content - every explorer reads for itself. Send the phase-only excerpt of a plan rather than the whole plan, under 100 lines where possible.
 {{else}}
-**Gate:** start from the supplied evidence: a map, an earlier phase's output, or files named in the request. Treat that ground as known. Check a supplied claim only when the work depends on it. Identify the facets that this evidence leaves open, and investigate only those gaps. This gate alone owns research breadth.
-
-If no gap remains, stop investigating. Otherwise split the open gaps into 2-5 disjoint facets - subsystems, layers, or questions that partition the search space. Research each facet this way: enumerate first, finding every location plausibly relevant to it, biased toward inclusion. Then read what you enumerated, filter the false positives, and record what exists with file:line citations for every claim. When a gap depends on external sources (library docs, upstream issues, version constraints), answer that specific question from them and keep their citations.
+Split the topic into 2-5 disjoint facets. Research each facet this way: enumerate first, finding every location plausibly relevant to it, biased toward inclusion. Then read what you enumerated, filter the false positives, and record what exists with file:line citations for every claim.
 
 Flag only what is present: EXISTING_SOLUTION (code that already covers the topic), PATTERN_CONFLICT (established conventions the topic would deviate from), DRY_VIOLATION (duplicated logic), INTEGRATION_RISK (consumers or tests that changes would impact), OPEN_QUESTION (ambiguities or multiple plausible interpretations), CLAIM_INVALID (an external source contradicts an assumption), and VERSION_ISSUE (a referenced version is deprecated or has breaking changes).
 {{end}}
+
+### Run the chosen searches
+
+{{if:subagent&type:explorer}}
+Pass file paths, not file content. Send only the relevant part of a plan, under 100 lines where possible. Keep the configured explorer model and effort: never set `model` or `effort` on a search.
+{{end}}
+{{if:workflow}}
+When you can launch a workflow file, run two or more facets as one workflow instead of any other dispatch for them. Use the Discover shape of `workflow-authoring`: one parallel search per angle, then a separate `synthesize` brief. Omit `join` so synthesis receives every handoff, including distinct claims from the same source. Use the Research shape with `dedupe` only for a list of unique sources. Give synthesis the original question, constraints and Consolidation instructions below. Neither phase changes files or runs experiments.
+{{end}}
+{{if:workflow&subagent&type:explorer}}
+Set `persona: explorer` only on the search phase. Name the chosen mode in its brief.
+{{end}}
+{{if:workflow}}
+For Discover synthesis only, call `models` first. Default the synthesis brief to `model: powerful` and `effort: xhigh` when supported. Use the highest supported effort up to xhigh, omitting unsupported fields. Saved settings take precedence. Check the actual selection at launch.
+{{end}}
+{{if:subagent&type:explorer&!workflow}}
+For Discover, send one `explorer` per angle in parallel. Wait for the independent results, then synthesize them yourself.
+{{end}}
 {{if:subagent&type:explorer|workflow}}
 {{else}}
-
-Research the facets one at a time.
+Research the facets one at a time. Keep separate notes until synthesis.
 {{end}}
 
 ### Consolidation
@@ -66,10 +72,6 @@ Combine explorer findings into one picture that answers the original question.
 Combine the facet findings into one picture that answers the original question.
 {{end}}
 
-1. **Deduplicate** - the same file cited by multiple facets = 1 entry; keep the richest citation.
-{{if:subagent&type:explorer}}
-2. **Reconcile** - when facet findings disagree, or a flag from one facet contradicts another facet's claim, read the cited lines yourself before carrying the claim forward. Stitched per-facet briefs are the one place cross-facet contradictions arise; consolidation owns catching them.
-{{else}}
-2. **Reconcile** - when facet findings disagree, or a flag from one facet contradicts another facet's claim, read the cited lines again before carrying the claim forward.
-{{end}}
-3. **Carry flags forward** - every flag survives consolidation with its file:line citation so whoever acts on the findings can act on it.
+Merge only identical claims, preserving their citations and flags. Reopen the original sources to resolve contradictions by evidence, applicability and recency. Report missing or failed searches as gaps.
+
+For Discover, group by mechanism, not by terminology or votes. Compare the strongest alternatives against the constraints, including contrary evidence. Pursue a new angle only if it could change the shortlist or the test. Return the smallest practical experiment that separates the contenders: setup, observable, competing predictions and what result would rule each out.

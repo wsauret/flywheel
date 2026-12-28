@@ -66,6 +66,10 @@ For a large set of equivalent changes, agents use one repeatable tool for the co
 
 Flywheel agents do what the request asks and do not expand its scope. Without the person's approval, they keep the names, signatures, parameters, and error handling of public interfaces and contracts that other callers can use. Inputs that the code accepts stay accepted when the request does not name them. Internal changes that the request needs, such as a new helper, are allowed. An agent that sees a better interface implements the request and proposes the improvement as a follow-up in its final report. Spikes and experiments are the exception and can change such interfaces.
 
+## PI-AGENT-194: Hard design questions start with discovery
+
+When a hard problem leaves the choice of approach open, Flywheel searches for alternatives from independent angles before it tests a design. It looks beyond familiar terminology and checks where each approach fails. With workflows available, a separate synthesis phase uses the powerful model tier by default and identifies experiments that distinguish the alternatives. Routine lookups and settled changes skip discovery.
+
 ## PI-AGENT-095: Designs are spiked before the user sees them
 
 Before Flywheel shows a design, it tests its diagnosis and design as hypotheses with throwaway probes of feasibility and mechanism against real code and systems. When inspection cannot tell viable approaches apart, it prototypes and compares them, with each probe's summary stating what it tests. The design backs each claim about code with a line that the agent read itself and every other claim with a spike observation, and labels an unsupported claim as untested theory. A disproving spike changes the approach before the user sees it. A spike showing the request is infeasible returns that finding with evidence.

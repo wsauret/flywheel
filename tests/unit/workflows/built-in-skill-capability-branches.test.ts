@@ -44,7 +44,12 @@ describe("capability branches of bundled skill packages", () => {
     const routes = (off: readonly string[]) => {
       const body = bodyFor(research, off);
       expect(body).not.toMatch(/\{\{(?:if:|else\}|end\})/);
-      if (off.includes("subagent")) {
+      const hasExplorer = !off.includes("subagent") && !off.includes("type:explorer");
+      expect(body).toContain("Discover");
+      expect(body.includes("persona: explorer")).toBe(hasExplorer && !off.includes("workflow"));
+      expect(body.includes("model: powerful")).toBe(!off.includes("workflow"));
+      expect(body.includes("effort: xhigh")).toBe(!off.includes("workflow"));
+      if (!hasExplorer) {
         expect(body).not.toMatch(/explorer|subagent/i);
         expect(body).toContain("Prefer empirical evidence over static reasoning");
         expect(body).toContain("Research each facet this way: enumerate first");
@@ -60,6 +65,8 @@ describe("capability branches of bundled skill packages", () => {
     expect(routes(["workflow"])).toEqual([explorers]);
     expect(routes(["subagent"])).toEqual([workflow]);
     expect(routes(["subagent", "workflow"])).toEqual([sequential]);
+    expect(routes(["type:explorer"])).toEqual([workflow]);
+    expect(routes(["type:explorer", "workflow"])).toEqual([sequential]);
   });
 
   it("tells only an agent that can dispatch how workflow-authoring grants personas", () => {

@@ -37,7 +37,8 @@ Each shape below is the `phases` list of one workflow, without the `brief` and `
 | Understand: each `areas` agent classifies every outcome of its part and names what consumes it; `write-map` checks each cross-file claim in code | `- { phase: areas, over: input.areas }` `- phase: write-map` |
 | Design: drafts from distinct angles, then one judge for each lens; `synthesize` takes `reads: [drafts]` | `- { phase: drafts, over: input.angles }` `- { phase: judges, reads: [drafts], agents: [quality, elegance] }` `- phase: synthesize` |
 | Review: one agent for each lens that the review method selects; `report` merges confirmed findings by cause, with `reads: [review]` | `- { phase: review, agents: [quality, elegance], join: { reducer: dedupe, with: { items: findings, by: site } } }` `- { phase: checks, over: review.kept }` `- phase: report` |
-| Research: one agent for each search method | `- { phase: sweep, over: input.methods, join: { reducer: dedupe, with: { items: sources, by: url } } }` `- phase: synthesize` |
+| Discover: retain every claim | `- { phase: discover, over: input.angles }` `- { phase: synthesize, model: powerful }` |
+| Research: unique URLs only | `- { phase: sweep, over: input.methods, join: { reducer: dedupe, with: { items: sources, by: url } } }` `- phase: synthesize` |
 | Migrate | `- { phase: sites, over: input.sites }` `- { phase: checks, over: sites, join: { reducer: coverage, with: { priority: priority, outcome: outcome } } }` |
 
 Your chat gets each handoff and join output in workflow order; past the limit of section 9, it keeps the latest and names the rest.
