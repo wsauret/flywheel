@@ -1,0 +1,120 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 605-608
+docs/terminology.md
+  h_4b47e9e4a8b456 38-39,44,251-252
+src/infra/substrate/events/output-blocks.ts
+  h_4b47e9e4a8b456 280
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 37,43,61,63,65,78-122,198,200,205
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/build-review-loop.workflow.yaml
+  h_4b47e9e4a8b456 57-126
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/dedupe-before-verify.workflow.yaml
+  h_4b47e9e4a8b456 17-70
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/loop-until-dry.workflow.yaml
+  h_4b47e9e4a8b456 43-72
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/review-changes.workflow.yaml
+  h_4b47e9e4a8b456 11-55
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/swarm.workflow.yaml
+  h_4b47e9e4a8b456 71-97
+src/orchestration/workflow-host/lifecycle/path-workflow.ts
+  h_4b47e9e4a8b456 36,146
+src/protocol/client/work/workflow/workflow-card.ts
+  h_4b47e9e4a8b456 20,420,474,511,514,533,565,587,644,659,661,671,686
+src/protocol/client/work/workflow/workflow-model-settings.ts
+  h_4b47e9e4a8b456 14,21,26-30,53,59-61
+src/protocol/client/work/workflow/workflow-outline.ts
+  h_4b47e9e4a8b456 259,287-297,434
+src/protocol/modules/workflows.ts
+  h_4b47e9e4a8b456 29,146
+src/protocol/session/workflow-view-protocol-types.ts
+  h_4b47e9e4a8b456 185-186
+src/tui/modals/model/model-modal-helpers.ts
+  h_4b47e9e4a8b456 1,31,33,39-53
+src/tui/modals/model/model-modal-types.ts
+  h_4b47e9e4a8b456 17
+src/tui/modals/model/model-modal.tsx
+  h_4b47e9e4a8b456 196
+src/tui/modules/workflows/card-viewer.tsx
+  h_4b47e9e4a8b456 141,230
+src/tui/transcript/output-blocks/agents/workflow-card.tsx
+  h_4b47e9e4a8b456 3,78,159-160,290-323,369,378,385,401,406,409,416-420,447-456,463-464,483-486,488,495
+src/workflows/control-facts/committed-control.ts
+  h_4b47e9e4a8b456 75-76,81-87
+src/workflows/control-facts/family.ts
+  h_4b47e9e4a8b456 8,66-67,92-93,226,231
+src/workflows/definitions/authored-repairs.ts
+  h_4b47e9e4a8b456 144-157,160-161
+src/workflows/run/declared-agent-records.ts
+  h_4b47e9e4a8b456 11,34-41
+src/workflows/schema/workflow-schema.ts
+  h_4b47e9e4a8b456 157-165,201-204,239,254-273
+src/workflows/view/schemas.ts
+  h_4b47e9e4a8b456 72
+src/workflows/vm/admission/workflow-file.ts
+  h_4b47e9e4a8b456 1,24,28,72-73,75,78,135-158,173-177,180,238-242,297-298,300,302,344
+src/workflows/vm/compile/compile.ts
+  h_4b47e9e4a8b456 419-420,424
+src/workflows/vm/view/view-tree.ts
+  h_4b47e9e4a8b456 208-213,215,219,291,305,311,353
+tests/integration/orchestration/workflow-authoring-examples.test.ts
+  h_4b47e9e4a8b456 250-257,269-270
+tests/unit/orchestration/workflow-host/lifecycle/path-workflow.test.ts
+  h_4b47e9e4a8b456 85-140
+tests/unit/protocol/client/work/workflow/workflow-card.test.ts
+  h_4b47e9e4a8b456 2-4,351-376
+tests/unit/protocol/workflow-control-protocol.test.ts
+  h_4b47e9e4a8b456 7-8,11-32
+tests/unit/tui/components/workflow-card-inline.test.tsx
+  h_4b47e9e4a8b456 45-76
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 56-79
+tests/unit/tui/modals/model/model-modal-scopes.test.ts
+  h_4b47e9e4a8b456 38,77-80,313-337
+tests/unit/workflows/definitions/definition-loader.test.ts
+  h_4b47e9e4a8b456 296-298,308-320
+tests/unit/workflows/vm/commit-protocol.test.ts
+  h_4b47e9e4a8b456 7-8,33-34,41-45,55
+tests/unit/workflows/vm/facts/definition-identity.test.ts
+  h_4b47e9e4a8b456 5-7,70-82
+tests/unit/workflows/vm/map-loop.test.ts
+  h_4b47e9e4a8b456 103-104
+tests/unit/workflows/vm/queue-flatten.test.ts
+  h_4b47e9e4a8b456 213,215,228-229
+tests/unit/workflows/vm/recovery-atomicity.test.ts
+  h_4b47e9e4a8b456 402
+tests/unit/workflows/vm/recovery/recovery.test.ts
+  h_4b47e9e4a8b456 156,174,176
+tests/unit/workflows/vm/session-fact-types.test.ts
+  h_4b47e9e4a8b456 53,72-73,96,112-113
+tests/unit/workflows/workflow-authoring-skill.test.ts
+  h_4b47e9e4a8b456 18-19,23,31-37,46,73,75,78,157,193,255,310-315,317,323
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 86-88,92-93,101,109-119,224,322-327,396-397,399-404
+webview/src/modules/workflows/inspection.test.ts
+  h_4b47e9e4a8b456 41-42,57-63,98,392-393,399-407
+webview/src/modules/workflows/screen/card-screen-fixture.tsx
+  h_4b47e9e4a8b456 33
+webview/src/modules/workflows/screen/models-sheet.tsx
+  h_4b47e9e4a8b456 7,137-142,182-191
+webview/src/modules/workflows/screen/workflow-card-screen.test.ts
+  h_4b47e9e4a8b456 5,28,36-38,43,57-59,78,86,267-297
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 237,239,265
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 120-122
+webview/src/styles/workflow-card.css
+  h_4b47e9e4a8b456 19,21,25-35
+webview/src/test-support/stability.test.ts
+  h_4b47e9e4a8b456 19-21,27,43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0ee32512d44aa3098cd21eda2f6721b6e09881e3",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
