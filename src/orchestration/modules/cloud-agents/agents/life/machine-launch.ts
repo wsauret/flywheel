@@ -255,8 +255,10 @@ export function createMachineLauncher({ project, sessionId, place: at, workTree,
               events.refused(error, refusing)
             } })
             try {
-              const { build } = await awaitWithAbortSignal(machine.opened, opening)
+              const { build, state } = await awaitWithAbortSignal(machine.opened, opening)
               step("opened")
+              // A prior runtime can have sent the files before it recorded placement.
+              if (state === "kept") return machine
               const bundle = await project.bundle()
               if (build !== bundle.digest) {
                 await using shared = await project.sharedToolHost(image)

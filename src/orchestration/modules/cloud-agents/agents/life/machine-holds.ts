@@ -64,18 +64,49 @@ export function ownerCell({ installation, lane, projectRoot }: HoldOwner): typeo
 const isOwn = (cell: Partial<typeof OwnerSchema.Type>, owner: HoldOwner): boolean =>
   cell.projectRoot === owner.projectRoot && cell.lane === owner.lane && cell.installation !== undefined && cell.installation === owner.installation
 
-/** A launch can leave a hold before its agent has a state. Verify both before interpreting absence as a fresh start.
- *  A joined store transfers only the agent's files, never the machine of the other installation. */
-export async function verifyAgentOwner(reader: Pick<AsyncEventStateReadSurface, "readInFlight">, sessionId: string, owner: HoldOwner, saved?: Partial<typeof OwnerSchema.Type>): Promise<void> {
-  const unverified = () => new Error("Flywheel cannot verify which installation started this cloud agent. Its saved work stays in place. Reopen the project with the original Flywheel installation and retry.")
-  if (saved) {
-    if (saved.installation === undefined && saved.lane === undefined) return
-    if (!isOwn(saved, owner)) throw unverified()
+export function unverifiedOrigin(cause?: unknown): Error {
+  return new Error("Flywheel cannot verify which installation started this cloud agent. Its saved work stays in place. Reopen the project with the original Flywheel installation and retry.", { cause })
+}
+
+/** A launch can leave a hold before its agent has a state. All the records must agree on one local installation.
+ *  A joined store transfers only files, never authority over its machines. */
+export async function agentOrigin({ reader, writer, sessionId, current, saved, installationOf, placement }: {
+  readonly reader: Pick<AsyncEventStateReadSurface, "readInFlight">
+  readonly writer: Pick<AsyncEventWriter, "dropInFlight">
+  readonly sessionId: string
+  readonly current: HoldOwner
+  readonly saved: Partial<typeof OwnerSchema.Type> | undefined
+  readonly installationOf: (lane: ServeLane) => string | undefined
+  readonly placement: typeof OwnerSchema.Type | undefined
+}) {
+  if (saved && saved.installation === undefined && saved.lane === undefined) return { owner: current, held: [] }
+  const held: MachineHold[] = []
+  let origin: HoldOwner | undefined
+  const check = ({ installation, lane, projectRoot }: Partial<typeof OwnerSchema.Type>) => {
+    if (!installation || (lane !== "dev" && lane !== "installed") || projectRoot !== current.projectRoot) throw unverifiedOrigin()
+    if (!origin) {
+      let local: string | undefined
+      try { local = installationOf(lane) } catch (error) { throw unverifiedOrigin(error) }
+      if (installation !== local) throw unverifiedOrigin()
+      origin = { installation, lane, projectRoot }
+    } else if (origin.installation !== installation || origin.lane !== lane) throw unverifiedOrigin()
   }
-  for (const { payload } of await reader.readInFlight(sessionId, HOLD_IN_FLIGHT_KIND)) {
-    const hold = Option.getOrUndefined(decodeHold(payload))
-    if (!hold || (hold.owner.projectRoot === owner.projectRoot && !isOwn(hold.owner, owner))) throw unverified()
+  if (saved) check(saved)
+  if (placement) check(placement)
+  for (const { key: clientToken, payload } of await reader.readInFlight(sessionId, HOLD_IN_FLIGHT_KIND)) {
+    const cell = Option.getOrUndefined(decodeHold(payload))
+    if (!cell) throw unverifiedOrigin()
+    const { version: _version, owner, ...hold } = cell
+    if (owner.projectRoot !== current.projectRoot) {
+      await writer.dropInFlight(sessionId, HOLD_IN_FLIGHT_KIND, clientToken)
+      log.info("a cloud machine hold from a copied project was dropped", { sessionId, clientToken })
+      continue
+    }
+    check(owner)
+    if (!hold.ending && held.some(other => !other.ending)) throw unverifiedOrigin()
+    held.push({ ...hold, sessionId, clientToken })
   }
+  return { owner: origin ?? current, held }
 }
 
 /** The cell of a store that joins the project `addressName`. It keeps its installation and lane, because only the identity
@@ -100,7 +131,7 @@ export interface MachineHolds {
   all(): Promise<readonly MachineHold[]>
   foreign(): Promise<readonly ForeignMachine[]>
   /** What the sweep must spare. A hold that this release cannot read claims a machine that nobody can name. */
-  claims(): Promise<readonly MachineClaim[]>
+  claims(imageArn?: string): Promise<readonly MachineClaim[]>
 }
 
 export function createMachineHolds({ reader, writer, owner, now = Date.now }: {
@@ -116,7 +147,7 @@ export function createMachineHolds({ reader, writer, owner, now = Date.now }: {
   }
   const drop = (sessionId: string, clientToken: string): Promise<void> => writer.dropInFlight(sessionId, HOLD_IN_FLIGHT_KIND, clientToken)
 
-  const readAll = async (sessionIds: readonly string[]) => {
+  const readAll = async (sessionIds: readonly string[], protectedImage?: string) => {
     const own: MachineHold[] = []
     const foreign: ForeignMachine[] = []
     let dropped = 0
@@ -131,8 +162,9 @@ export function createMachineHolds({ reader, writer, owner, now = Date.now }: {
         const { version: _version, owner: of, ...hold } = cell
         const { installation, lane, projectRoot } = of
         const { imageArn, machineId, requestedAtMs } = hold
+        if (protectedImage !== undefined && imageArn !== protectedImage) continue
         if (isOwn(of, owner)) own.push({ ...hold, sessionId, clientToken })
-        else if (projectRoot === owner.projectRoot && now() - requestedAtMs < LONGEST_LIFE_MS) foreign.push({ sessionId, clientToken, imageArn, requestedAtMs, installation, lane, ...(machineId === undefined ? {} : { machineId }) })
+        else if (projectRoot === owner.projectRoot && (protectedImage !== undefined || now() - requestedAtMs < LONGEST_LIFE_MS)) foreign.push({ sessionId, clientToken, imageArn, requestedAtMs, installation, lane, ...(machineId === undefined ? {} : { machineId }) })
         else {
           dropped += 1
           await drop(sessionId, clientToken)
@@ -143,7 +175,7 @@ export function createMachineHolds({ reader, writer, owner, now = Date.now }: {
     if (unreadable > 0) log.warn("holds of cloud machines have a form that this release cannot read; they are left in place", { holds: unreadable })
     return { own, foreign, unreadable }
   }
-  const everywhere = async () => await readAll(await reader.sessionsWithInFlight(HOLD_IN_FLIGHT_KIND))
+  const everywhere = async (arn?: string) => await readAll(await reader.sessionsWithInFlight(HOLD_IN_FLIGHT_KIND), arn)
 
   return {
     write: (request) => put({ ...request, clientToken: randomUUID(), requestedAtMs: now() }),
@@ -153,9 +185,11 @@ export function createMachineHolds({ reader, writer, owner, now = Date.now }: {
     of: async (sessionId) => (await readAll([sessionId])).own,
     all: async () => (await everywhere()).own,
     foreign: async () => (await everywhere()).foreign,
-    async claims() {
-      const { own, unreadable } = await everywhere()
-      return [...own.map(({ machineId }): MachineClaim => machineId === undefined ? {} : { machineId }), ...unreadable > 0 ? [{}] : []]
+    async claims(imageArn) {
+      // Even an unverified installation can still hold a machine of the image that the sweep lists.
+      const { own, foreign, unreadable } = await everywhere(imageArn)
+      const held = imageArn === undefined ? own : [...own, ...foreign]
+      return [...held.map(({ machineId }): MachineClaim => machineId === undefined ? {} : { machineId }), ...unreadable > 0 ? [{}] : []]
     },
   }
 }

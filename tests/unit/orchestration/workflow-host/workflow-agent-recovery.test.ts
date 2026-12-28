@@ -3,6 +3,7 @@ import { expect, test } from "bun:test"
 import { liveSessionControl } from "../../../../src/orchestration/session/control/live-session-control"
 import { putCapacityWait, readCapacityWait } from "../../../../src/orchestration/session/control/capacity-wait-cell"
 import { putHostedWorkflow } from "../../../../src/orchestration/session/control/hosted-workflow-cell"
+import { workCopyEnvironment } from "../../../helpers/work-copy"
 import { fixture } from "./_workflow-agent-interruption-fixture"
 
 test("an exit leaves a live member's capacity deadline for its successor", async () => {
@@ -48,6 +49,14 @@ test("a successor after exit restores person and parent parks independently and 
     await f.runner.interrupt("person", a)
     await f.runner.interrupt("agent", b)
     await Promise.all([...f.parks.values()].map(({ promise }) => promise))
+    const kept = workCopyEnvironment()
+    const member = await f.member(first)
+    const opens: boolean[] = []
+    f.onOpen(async ({ sessionId, settles }) => {
+      if (sessionId !== member.sessionId) return undefined
+      opens.push(settles === true)
+      return kept.environment
+    })
     await f.restart("exit")
     expect(f.counts.get(first)).toBe(1)
     expect(f.counts.get(second)).toBe(1)
@@ -59,6 +68,11 @@ test("a successor after exit restores person and parent parks independently and 
     expect(f.counts.get(first)).toBe(1)
     expect(await f.runner.cut(a)).toEqual({ kind: "interrupt", by: "person" })
     expect(await f.runner.cut(b)).toBeUndefined()
+    expect(opens).toEqual([])
+    await f.runner.abort("person")
+    await f.running
+    expect(opens).toEqual([true])
+    expect(kept.log).toEqual(["land end", "release settled"])
   } finally { await f.dispose() }
 })
 
@@ -82,9 +96,12 @@ test.each([
       await f.runner.interrupt(park, a)
       await f.parks.get(first)!.promise
     }
+    const opened: string[] = []
+    f.onOpen(async ({ sessionId }) => { opened.push(sessionId); return undefined })
     await f.restart(wake === "exit" ? wake : b, [second], park === "unowned crash" ? () => f.recordEnd(member, { reason: "crash" }) : undefined)
     expect(f.counts.get(first)).toBe(1)
     expect(f.counts.get(second)).toBe(2)
+    expect(opened).toEqual([(await f.member(second)).sessionId])
     expect(await f.runner.cut(a)).toEqual({ kind: "interrupt", by: park === "person" || park === "agent" ? park : "runtime" })
     expect(await f.runner.cut(b)).toBeUndefined()
     expect(f.runner.interruption()).toBeUndefined()
@@ -93,12 +110,17 @@ test.each([
       const due = new Set([member.conversationId])
       expect(f.runner.continueCapacity(due)).toEqual(due)
       await f.resumed.get(first)!.promise
+      expect(opened.at(-1)).toBe(member.sessionId)
       expect(f.counts.get(first)).toBe(2)
       expect(f.counts.get(second)).toBe(2)
     } else if (park === "unowned crash") {
       await f.restart("exit", [second])
       expect(f.counts.get(first)).toBe(1)
       expect(f.counts.get(second)).toBe(3)
+    } else {
+      expect(await f.message(member.sessionId, { text: "Continue only this member." })).toMatchObject({ status: "delivered" })
+      expect(await f.resumed.get(first)!.promise).toContain("Continue only this member.")
+      expect(opened.at(-1)).toBe(member.sessionId)
     }
   } finally { await f.dispose() }
 })

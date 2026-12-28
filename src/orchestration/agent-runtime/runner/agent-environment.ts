@@ -145,9 +145,10 @@ export function createAgentEnvironment(input: Omit<ExecutionEnvironmentLaunch, "
  *  environments, or the agent had none of its own. Never rejects, and waits a bounded time. */
 export async function landKeptWork(agent: Pick<ExecutionEnvironmentLaunch, "sessionId" | "projectRoot" | "executionCwd" | "publishes" | "needsThisComputer" | "replacedSession"> & {
   readonly reader: AsyncEventStateReadSurface
+  readonly composition?: Pick<FirstPartyModuleComposition, "contributions" | "installedContributions">
 }): Promise<{ readonly unlanded?: UnlandedWork } | undefined> {
   const environment = createAgentEnvironment({
-    ...agent, composition: composeFirstPartyModules(), headless: false, continued: true, settles: true, signal: AbortSignal.timeout(OPEN_TO_LAND_MS),
+    ...agent, composition: agent.composition ?? composeFirstPartyModules(), headless: false, continued: true, settles: true, signal: AbortSignal.timeout(OPEN_TO_LAND_MS),
     // No agent row waits: the run is over.
     onNotice: () => {},
   })

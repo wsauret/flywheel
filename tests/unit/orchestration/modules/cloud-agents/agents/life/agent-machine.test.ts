@@ -461,22 +461,6 @@ describe("the next runtime", () => {
     expect([home.cloud.machines.length, home.captured.count, again.news(AGENT)]).toEqual([1, 1, undefined])
   })
 
-  test("asks for the same machine again when the crash came before its files", async () => {
-    const home = project()
-    const before = runtimeOf(home)
-    const hold = await before.holds.write({ sessionId: AGENT, imageArn: home.cloud.arnOf("flywheel-project"), imageVersion: "3.0" })
-    const after = runtimeOf(home)
-    after.project.access = async (_place, install) => {
-      expect(install).toBeFunction()
-      return "First delivery available"
-    }
-    const agent = await agentOf(after)
-    expect(await agent.read()).toBe("start")
-    expect(agent.news(AGENT)).toContain("First delivery available")
-    expect(home.cloud.machines).toHaveLength(1)
-    expect(await after.holds.of(AGENT)).toMatchObject([{ clientToken: hold.clientToken }])
-  })
-
   test("continues on a new machine when the one before ended meanwhile, and the agent learns of the loss and its commands", async () => {
     const home = project()
     const before = runtimeOf(home)

@@ -60,7 +60,7 @@ When a cloud machine is lost, the agent continues on a new one that holds the la
 
 ## PI-CLOUD-015: A dropped connection or a restart loses no work
 
-When the connection to a cloud machine drops, or Flywheel restarts, updates, or crashes, the machine's commands continue. Flywheel finds each machine again. The agent then receives the output of its commands without a gap and the end of each command once. Flywheel ends each of its machines that no agent uses.
+After a disconnection, restart, update or crash, Flywheel reconnects to surviving machines without repeating commands. This also applies when the same project opens in the other build on this computer, installed or dev. Running work, pauses and waits follow the same rules as local agents. Each agent receives uninterrupted output and one completion per command. If ownership cannot be verified, Flywheel keeps the saved work and explains how to retry. Flywheel ends its unused machines.
 
 ## PI-CLOUD-016: A machine that nobody uses suspends and then ends
 
@@ -68,7 +68,7 @@ When the project's computer sleeps, stops, or loses its connection for five minu
 
 ## PI-CLOUD-017: Running cloud machines does not require a personal AWS sign-in
 
-Cloud machines work while nobody is present. At setup, Flywheel creates an AWS identity for this computer that can only run cloud machines and build their images. It renews its access by itself. An expired personal sign-in affects only commands that use it. When AWS refuses the machine management identity, the agents that need it fail with the reason. Their captured work is kept, and one notice says how to repair the setup.
+At setup, Flywheel creates an AWS identity for this computer that can only run cloud machines and build their images. It renews access unattended. An expired personal sign-in affects only commands that use it. An unfinished agent uses its original setup even after a switch between installed and dev builds. If AWS refuses that identity, affected agents keep their captured work and report the reason and which setup needs repair.
 
 ## PI-CLOUD-018: A machine that cannot start fails its agent with the reason
 

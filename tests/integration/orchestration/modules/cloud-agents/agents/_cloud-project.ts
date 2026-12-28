@@ -157,9 +157,17 @@ export function cloudProjects() {
     /** One runtime of Flywheel over the project as it is open now. Its `leave` is a planned exit. */
     const runtime = (managed = false, serving: ServeLane = lane) => {
       const told: string[] = []
+      const calls: { origin: ServeLane; action: string }[] = []
       const { root, directories, reader, writer, addressName, by: { config } } = at
       const environments = createCloudEnvironments(serving, {
-        managedHost: async () => managed, aws: () => aws, bundle: async () => bundle,
+        managedHost: async () => managed, bundle: async () => bundle,
+        aws: (_place, origin) => ({
+          ...aws,
+          lambda(action, method, path, answer, input) {
+            calls.push({ origin, action })
+            return aws.lambda(action, method, path, answer, input)
+          },
+        }),
         sleep: async (ms, signal) => { await abortableSleep(ms > 60_000 ? ms : 5, signal) },
         connection: {
           openSocket: (address, events) => machineAt(new URL(address.url).hostname.split(".")[0] ?? "").sockets.openSocket(address, events),
@@ -184,7 +192,7 @@ export function cloudProjects() {
         if (!environment) throw new Error("the agent works on the project's computer")
         return environment
       }
-      return { told, leave, open, environments }
+      return { told, calls, leave, open, environments }
     }
 
     return {
@@ -225,7 +233,7 @@ export function cloudProjects() {
         }
       },
       /** The agent starts a command that runs on its machine until `endCommands`. */
-      async runsCommand(environment: ExecutionEnvironment, index: number, backgroundTasks: BackgroundWorkRegistry, input: { readonly command: string; readonly summary: string }): Promise<void> {
+      async runsCommand(environment: ExecutionEnvironment, index: number, backgroundTasks: BackgroundWorkRegistry, input: { readonly command: string; readonly summary: string }) {
         const { root, directories: { projectRoot, stateDir, userDataRoot }, writer } = at
         const [sessionId, call, evidence] = [agentOf(index), { ...input, background: true }, contentEvidence(JSON.stringify(input))]
         const identity = { toolUseId: "call-1", modelRequestId: "request-1" }
@@ -240,11 +248,12 @@ export function cloudProjects() {
           capabilityAccess: { available: () => true, admit: async ({ operation, required }) => ({ ok: true, grant: { ...defaultModuleState(), operation, required } }) },
         }))
         if (outcome === "error") throw new Error(String(content))
+        return content
       },
       /** The run of an agent ends while no runtime hears of it. */
-      async completes(index: number): Promise<void> {
+      async completes(index: number, status: "completed" | "partial" | "failed" = "completed"): Promise<void> {
         const child = createSessionFactWriter({ sessionId: agentOf(index), writer: at.writer })
-        await child.record(buildSubagentCompleted({ childRunId: `run-${index}`, status: "completed", isError: false, content: "Done.", durationMs: 1 }))
+        await child.record(buildSubagentCompleted({ childRunId: `run-${index}`, status, isError: status === "failed", content: "Done.", durationMs: 1 }))
         child.dispose()
       },
       left: async (index: number): Promise<readonly unknown[]> => (await at.reader.readInFlight(agentOf(index), "cloud-machine.agent")).map(({ payload }) => payload),

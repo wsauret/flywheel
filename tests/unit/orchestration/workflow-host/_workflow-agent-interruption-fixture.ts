@@ -16,6 +16,8 @@ import type { WorkflowWake } from "../../../../src/orchestration/workflow-host/r
 import { resolveWorkflowDeliveryAddress } from "../../../../src/orchestration/session/control/messaging/workflow-addressing"
 import { fixtureSkills, workflow } from "../../workflows/vm/host-test-support"
 import { createCapabilities, makeWorkflowDeps } from "./_workflow-controller-fixtures"
+import { withExecutionEnvironments } from "../../../helpers/work-copy"
+import type { ModuleExecutionEnvironments } from "../../../../src/orchestration/module-contract/module-execution-environments"
 import { newTestRunner } from "../../../helpers/agent-runner"
 import { refusingLauncher } from "../../../helpers/launcher-fake"
 import { asModelClient } from "../agent-runtime/_model-client"
@@ -94,11 +96,12 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   // Runs while a member opens, before its input reads the attempt's durable turn end.
   let onAttach: ((memberSessionId: string) => Promise<void>) | undefined
   let onRequest: ((attemptId: string) => void) | undefined
+  let open: ModuleExecutionEnvironments["open"] | undefined
   const makeRunner = (wake?: WorkflowWake, startMode: "launch" | "operator_resume" = "launch") => createWorkflowRunner({
     sessionId: "session", workflow: definition, startMode, wake, description: "task", ...projectFolders(root), executionCwd: root,
     runtime, projectionReader: store,
     manager,
-    attachChildProjection: async ({ sessionId }) => {
+    attachChildProjection: async ({ sessionId, conversationId }) => {
       // An Interrupt of an opening agent needs the start of each agent committed: it holds every later start.
       if (opening !== undefined) {
         attached += 1
@@ -112,10 +115,19 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
         await deliverSessionInput({ manager, projectionReader: store, eventWriter: store }, sessionId, { text: "Continue this member during initialization." })
       }
       await onAttach?.(sessionId)
-      return { onEvent({ type }) { if (type === "agent.turn.interrupted") shownInterrupts.push(sessionId) }, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, dispose: async () => {} }
+      const id = (await workflowMembershipReader(store).conversation("session", conversationId))!.membership.attemptId
+      return { onEvent(event) {
+        if (event.type === "agent.turn.interrupted") shownInterrupts.push(sessionId)
+        if (event.type !== "agent.turn.parked" || event.data.park !== "interrupted") return
+        interrupted.push(id)
+        if (!parks.has(id)) parks.set(id, Promise.withResolvers<void>())
+        parks.get(id)?.resolve()
+        if (new Set([...parks.keys(), ...counts.keys()]).size === expected) ready.resolve()
+      }, applyProjectionEvent() {}, queueUserMessage() {}, lifecycle: {}, updateMetrics() {}, updateBackgroundCommands() {}, updateForegroundBash() {}, updateOperations() {}, dispose: async () => {} }
     },
     workflowDeps: {
       ...base,
+      moduleSelection: () => open ? withExecutionEnvironments(base.moduleSelection(), open) : base.moduleSelection(),
       capabilityAccess: {
         available: () => true,
         admit: async (request) => handBackEnabled ? capabilities.admit(request)
@@ -155,14 +167,6 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
         }
         finishes.set(id, Promise.withResolvers<void>())
         return newTestRunner({ ...options, runtimeSurfaces: { ...options.runtimeSurfaces, launcher: refusingLauncher }, agentRegistry: new Map(), agentsMd: "",
-          lifecycle: { ...options.lifecycle, async onTurnParked(ctx) {
-            await options.lifecycle.onTurnParked?.(ctx)
-            if (ctx.park !== "interrupted") return
-            interrupted.push(id)
-            if (!parks.has(id)) parks.set(id, Promise.withResolvers<void>())
-            parks.get(id)?.resolve()
-            if (new Set([...parks.keys(), ...counts.keys()]).size === expected) ready.resolve()
-          } },
         }, async () => asModelClient({
           accessProvider: "openai_api", modelFamily: "openai", model: "gpt-5.4", contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
           priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
@@ -253,6 +257,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
     },
     deactivateMember: (sessionId: string) => manager.updateLifecycleState(sessionId, "inactive"),
     setHandBackEnabled(enabled: boolean) { handBackEnabled = enabled },
+    onOpen(hook: ModuleExecutionEnvironments["open"]) { open = hook },
     onRequest(hook: (attemptId: string) => void) { onRequest = hook },
     onAttach(hook: (memberSessionId: string) => Promise<void>) { onAttach = hook },
     async restart(wake: WorkflowWake, runtimeAttempts: readonly string[] = [], beforeRestart?: () => Promise<void>) {

@@ -3,7 +3,7 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { coalesceRepeats } from "../../../../infra/diagnostics/repeat-coalescer.js"
 import type { RuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
-import { recordCapacityWait, type CapacityWaitLedger } from "../../../session/control/capacity-wait.js"
+import { recordCapacityWait, reserveCapacityWaits, type CapacityWaitLedger } from "../../../session/control/capacity-wait.js"
 import { liveSessionControl } from "../../../session/control/live-session-control.js"
 import { readCapacityWait, readCapacityWaits, type CapacityWait } from "../../../session/control/capacity-wait-cell.js"
 import type { KeyedLanes } from "../../../../infra/async/ordered-lane.js"
@@ -83,6 +83,7 @@ export async function continueCapacityWaits(input: CapacityWaitContinuationInput
   }
   const now = Date.now()
   const owed = unheld.filter(({ continuesAt }) => continuesAt <= now)
+  using reserved = reserveCapacityWaits(input.liveStore, owed)
   const later = unheld.flatMap(({ continuesAt }) => continuesAt > now ? [continuesAt] : [])
   const next = later.length === 0 ? null : Math.min(...later)
   const hosts = new Map<string, Promise<boolean>>()
@@ -177,7 +178,8 @@ export async function continueCapacityWaits(input: CapacityWaitContinuationInput
   }
 
   let pending = 0
-  for (const { sessionId, continuesAt } of owed) {
+  for (const wait of owed) {
+    const { sessionId, continuesAt } = wait
     let outcome: Continued | "withdrawn" = "pending"
     try {
       outcome = await input.lanes.run(sessionId, async () => {
@@ -198,7 +200,7 @@ export async function continueCapacityWaits(input: CapacityWaitContinuationInput
     // nothing, since the account's wake tries it again.
     if (outcome === "continued") {
       recordCapacityWait("fired", { sessionId, continuesAt })
-      input.ledger.hold(sessionId)
+      if (reserved.confirm(wait)) input.ledger.hold(sessionId)
     } else if (outcome === "refused") await input.ledger.retire(sessionId, "refused")
     else if (outcome === "pending") pending += 1
     input.settled(sessionId)

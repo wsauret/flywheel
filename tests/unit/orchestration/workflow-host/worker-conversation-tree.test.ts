@@ -471,14 +471,29 @@ describe("worker conversation tree", () => {
     await tree.dispose()
     const inputs = createWorkflowAgentInputs({ sessionId, store: asAsyncEventReadSurface(store), wake: "exit" })
     const captured: CapturedRun[] = []
-    let cuts = 0
-    const factory: AgentFactory = (options) => ({
-      ...makeCapturingFactory(captured, "answer")(options),
-      interruptGeneration: () => { cuts += 1; return true },
+    const parked = Promise.withResolvers<void>()
+    const attach = childSessionProjectionAttachment({
+      openSessionRuntime: (options) => options.sessionId,
+      updateChatEntry: (_id, patch) => { if (patch.runnerState === "idle") parked.resolve() },
+      remove: async () => {},
     })
-    await makeWorker(factory, sessionId, asAsyncEventWriter(store), inputs)(makeStep(), attemptBrief("do the work"), undefined, conversationId)
-    expect(cuts).toBe(1)
-    expect(captured[0]!.priorMessages.map(({ content }) => content)).not.toContain(CONTINUATION_MESSAGES.resumed)
+    const stop = new AbortController()
+    const worker = makeWorker(makeCapturingFactory(captured, "answer"), sessionId, asAsyncEventWriter(store), inputs, attach)
+    const running = worker(makeStep(), attemptBrief("do the work"), stop.signal, conversationId)
+    try {
+      await Promise.race([parked.promise, running])
+      expect(inputs.stateOf(makeStep().id)).toBe("interrupted")
+    } finally {
+      stop.abort()
+      await expect(running).rejects.toBe(stop.signal.reason)
+    }
+    expect(captured).toEqual([])
+    const saved = await tryOpenConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store) })
+    const branch = await saved!.getBranch()
+    await saved!.dispose()
+    const messages = branch.filter((entry) => entry.kind === "message").map((entry) => entry.message.content)
+    expect(messages).toContain(interruptedTurnMessage(by, true))
+    expect(messages).not.toContain(CONTINUATION_MESSAGES.resumed)
     expect(inputs.evidence(makeStep().id)?.cut).toEqual({ by, timestamp })
   })
 

@@ -13,13 +13,13 @@ import { holdQueuedBackgroundNotification } from "../../../session/conversation/
 import { readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
 import { sessionDisplayName } from "../../../session/metadata/schemas.js"
 import { createSessionFactWriter, type SessionFactWriter } from "../../../session/persistence/session-fact-writer.js"
-import { bucketName } from "../account/account-objects.js"
+import { bucketName, identityName, isImageIn, roleArn } from "../account/account-objects.js"
 import { createAwsCli } from "../aws/aws-cli.js"
 import type { AwsClient } from "../aws/aws-client.js"
 import { createAwsClient } from "../aws/aws-client.js"
 import { createCloudIdentityCredentials } from "../aws/identity/identity-credentials.js"
 import { createCloudIdentityStore, type CloudPlace } from "../aws/identity/identity-store.js"
-import { sweepMachines } from "../aws/machines.js"
+import { getMachine, sweepMachines } from "../aws/machines.js"
 import { shareFile } from "../aws/shared-file.js"
 import { cloudAgentsProject } from "../config.js"
 import { toolHostBundle, type ToolHostBundle } from "../connection/tool-host-bundle.js"
@@ -36,7 +36,7 @@ import { readEndedAgent, type EndedAgent } from "./ended-agents.js"
 import { createAgentMachine } from "./life/agent-machine.js"
 import { createAgentStates, privateGitFolder, resumePoint, type AgentState } from "./life/agent-state.js"
 import { createMachineEnds } from "./life/machine-ends.js"
-import { createMachineHolds, runHeld, type HoldOwner, type MachineHold } from "./life/machine-holds.js"
+import { createMachineHolds, HOLD_IN_FLIGHT_KIND, runHeld, unverifiedOrigin, type HoldOwner } from "./life/machine-holds.js"
 import { machineAddress } from "./life/machine-address.js"
 import type { MachineProject } from "./life/machine-launch.js"
 import { refusesIdentity } from "./life/request-machine.js"
@@ -60,7 +60,7 @@ const LAND_MS = 10 * 60_000
 
 /** What a test gives in place of AWS, the network, and the clock. */
 export interface ProjectAgentsPorts extends Pick<MachineProject, "connection" | "sleep"> {
-  readonly aws?: (place: CloudPlace) => AwsClient
+  readonly aws?: (place: CloudPlace, origin: ServeLane) => AwsClient
   readonly bundle?: () => Promise<ToolHostBundle>
   readonly now?: () => number
 }
@@ -86,88 +86,125 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
   const leaving = new AbortController()
   const { signal } = leaving
   const run = ownedCommandRunner(served.launcher)
-  const access = createAccessStore(userDataRoot, lane)
-  const images = createImageStore(userDataRoot, lane)
-  const identities = createCloudIdentityStore(userDataRoot, lane)
+  const images = { dev: createImageStore(userDataRoot, "dev"), installed: createImageStore(userDataRoot, "installed") }
+  const installationOf = (origin: ServeLane) => images[origin].installation()
+  const current: HoldOwner = { get installation() { return installationOf(lane) }, lane, projectRoot: addressName }
   const recorder = createLiveRecorder({ store: createLiveStore(userDataRoot, lane), addressName, now })
-
-  const clients = new Map<string, AwsClient>()
-  const awsOf = (place: CloudPlace): AwsClient => {
-    const key = `${place.account}/${place.region}`
-    const known = clients.get(key) ?? aws?.(place) ?? createAwsClient({ region: place.region, signal, credentials: createCloudIdentityCredentials({ place, identity: () => identities.read(place), signal }) })
-    clients.set(key, known)
-    return known
-  }
-
-  const owner: HoldOwner = { get installation() { return images.installation() }, lane, projectRoot: addressName }
   const names = createDirectoryNames({ root: projectRoot, data: stateDir }, addressName)
-  const cells = createMachineHolds({ reader, writer: eventWriter, now, owner })
-  /** The holds, whose changes the clients see too. */
-  const holds: typeof cells = {
-    ...cells,
-    async name(hold, id) {
-      recorder.change(hold.clientToken, { id })
-      return await cells.name(hold, id)
-    },
-    async ending(hold) {
-      recorder.change(hold.clientToken, { activity: "ending" })
-      return await cells.ending(hold)
-    },
-    async drop(hold) {
-      await cells.drop(hold)
-      recorder.ended(hold.clientToken)
-    },
+  const stores = (owner: HoldOwner) => createAgentStates({ owner, names, stateDir, reader, writer: eventWriter, installationOf })
+  const states = stores(current)
+  const load = async (sessionId: string, place?: AgentPlace, continued = false) => {
+    const saved = await states.load(sessionId, place?.origin)
+    if (!continued || !place || place.origin || saved.state || saved.held.length) return saved
+    // With only an earlier placement, keep the current lane when possible. Otherwise the only matching image wins.
+    const other = lane === "dev" ? "installed" : "dev"
+    if (images[lane].imageOf(addressName, place)?.image.active || !images[other].imageOf(addressName, place)?.image.active) return saved
+    return { ...saved, owner: { lane: other, installation: installationOf(other), projectRoot: addressName } satisfies HoldOwner }
   }
-  const states = createAgentStates({ owner, names, stateDir, reader, writer: eventWriter })
   const environmentFiles = (): readonly string[] => cloudAgentsProject(served.config, addressName)?.environment_files ?? []
   const landings = createWorkLandings({ stateRoot: privateGitFolder(stateDir), run, nameOf: names.nameOf, allowsEnvironmentFile: (path) => environmentFiles().includes(path) })
-  const ends = createMachineEnds({ awsOf: ({ imageArn }) => awsOf(placeOf(imageArn)), holds, signal, sleep })
-  const share: MachineProject["share"] = async ({ arn }, file) => {
-    const place = placeOf(arn)
-    return await shareFile(awsOf(place), bucketName(place.account, place.region), file)
-  }
+  const conflicts = createConflictTurns()
   const bundleOf = bundle ?? (() => toolHostBundle(run))
   const writers = new Map<string, SessionFactWriter>()
+  const projects = new Map<string, MachineProject>()
 
-  const project: MachineProject = {
-    projectRoot, stateDir, landings, turns: createConflictTurns(), holds, ends, states, reader, awsOf, imageOf: (place) => servingImage(images.images(), addressName, place), share, now, sleep, connection,
-    access: createProjectAccess({
-      projectRoot, userDataRoot, destination: () => cloudAgentsProject(served.config, addressName),
-      read: (_root, place) => access.read(addressName, place),
-      cli: createAwsCli({ run, loginShellPath: processLoginShellPath.current }),
-    }, rootIdentity),
-    groups: createStartGroups({ landings, share, now }),
-    live: { ...recorder, get refusal() { return recorder.refusal }, refused(place, message) {
-      recorder.refused(place, message)
-      void sweep()
-    } },
-    bundle: bundleOf, sharedToolHost: createSharedToolHost({ bundle: bundleOf, share, now }),
-    skillPackages: served.skillPackages,
-    addressOf: machineAddress,
-    async nameOf(sessionId) {
-      const session = await readSessionMetadata(reader, sessionId)
-      return session ? sessionDisplayName({ id: sessionId, session }) : sessionId
-    },
-    conversationOf: async (sessionId) => (await readSessionMetadata(reader, sessionId))?.conversationId,
-    writerOf(sessionId) {
-      const writer = writers.get(sessionId) ?? createSessionFactWriter({ sessionId, writer: eventWriter })
-      writers.set(sessionId, writer)
-      return writer
-    },
-    judge(image, { setup }, workTree) {
-      void bundleOf().then((toolHost) => {
-        // Another work tree can stand on another branch, which says nothing about the image of the project.
-        const own = workTree === projectRoot ? setup : image.inputs
-        const reasons = refreshReasons(image.inputs, { ...own, recipe: recipeOf(toolHost) })
-        if (reasons.length === 0) return
-        log.info("the machine image does not fit the project any more", { reasons })
-        recorder.outdated(reasons)
-      }).catch((error: unknown) => { log.warn("the machine image could not be judged", { error: errorMessage(error) }) })
-    },
-    imageGone() {
-      log.warn("aws does not have the machine image any more")
-      recorder.outdated(["missing"])
-    },
+  /** Machine resources belong to the installation that made the request, even when both lanes use one AWS account. */
+  const projectOf = ({ lane: origin, installation }: HoldOwner): MachineProject => {
+    const key = `${origin}/${installation}`
+    const cached = projects.get(key)
+    if (cached) return cached
+    const owner = { lane: origin, installation, projectRoot: addressName }
+    const adopted = origin !== lane
+    const access = createAccessStore(userDataRoot, origin)
+    const identities = createCloudIdentityStore(userDataRoot, origin)
+    const clients = new Map<string, AwsClient>()
+    const awsOf = (place: CloudPlace): AwsClient => {
+      const destination = `${place.account}/${place.region}`
+      const identity = () => {
+        const own = identities.read(place)
+        if (adopted && (!installation || own?.roleArn !== roleArn(place.account, identityName(installation, place.region)))) throw unverifiedOrigin()
+        return own
+      }
+      if (adopted && !aws) {
+        try { identity() } catch (error) { throw unverifiedOrigin(error) }
+      }
+      const known = clients.get(destination) ?? aws?.(place, origin) ?? createAwsClient({ region: place.region, signal, credentials: createCloudIdentityCredentials({ place, identity, signal }) })
+      clients.set(destination, known)
+      return known
+    }
+    const cells = createMachineHolds({ reader, writer: eventWriter, now, owner })
+    /** The holds, whose changes the clients see too. */
+    const holds: typeof cells = {
+      ...cells,
+      async name(hold, id) {
+        recorder.change(hold.clientToken, { id })
+        return await cells.name(hold, id)
+      },
+      async ending(hold) {
+        recorder.change(hold.clientToken, { activity: "ending" })
+        return await cells.ending(hold)
+      },
+      async drop(hold) {
+        await cells.drop(hold)
+        recorder.ended(hold.clientToken)
+      },
+    }
+    const ends = createMachineEnds({ awsOf: ({ imageArn }) => awsOf(placeOf(imageArn)), holds, signal, sleep })
+    const share: MachineProject["share"] = async ({ arn }, file) => {
+      const place = placeOf(arn)
+      return await shareFile(awsOf(place), bucketName(place.account, place.region), file)
+    }
+    const project: MachineProject = {
+      projectRoot, stateDir, landings, turns: conflicts, holds, ends, states: stores(owner), reader, awsOf, share, now, sleep, connection,
+      imageOf(place) {
+        if (installationOf(origin) !== installation) throw unverifiedOrigin()
+        return servingImage(images[origin].images(), addressName, place)
+      },
+      access: createProjectAccess({
+        projectRoot, userDataRoot, destination: () => cloudAgentsProject(served.config, addressName),
+        read: (_root, place) => access.read(addressName, place),
+        cli: createAwsCli({ run, loginShellPath: processLoginShellPath.current }),
+      }, rootIdentity),
+      groups: createStartGroups({ landings, share, now }),
+      live: { ...recorder, get refusal() { return adopted ? undefined : recorder.refusal },
+        accepted(place) { if (!adopted) recorder.accepted(place) },
+        refused(place, message) {
+          if (adopted) return
+          recorder.refused(place, message)
+          void sweep()
+        },
+      },
+      bundle: bundleOf, sharedToolHost: createSharedToolHost({ bundle: bundleOf, share, now }),
+      skillPackages: served.skillPackages,
+      addressOf: machineAddress,
+      async nameOf(sessionId) {
+        const session = await readSessionMetadata(reader, sessionId)
+        return session ? sessionDisplayName({ id: sessionId, session }) : sessionId
+      },
+      conversationOf: async (sessionId) => (await readSessionMetadata(reader, sessionId))?.conversationId,
+      writerOf(sessionId) {
+        const writer = writers.get(sessionId) ?? createSessionFactWriter({ sessionId, writer: eventWriter })
+        writers.set(sessionId, writer)
+        return writer
+      },
+      judge(image, { setup }, workTree) {
+        if (adopted) return
+        void bundleOf().then((toolHost) => {
+          // Another work tree can stand on another branch, which says nothing about the image of the project.
+          const own = workTree === projectRoot ? setup : image.inputs
+          const reasons = refreshReasons(image.inputs, { ...own, recipe: recipeOf(toolHost) })
+          if (reasons.length === 0) return
+          log.info("the machine image does not fit the project any more", { reasons })
+          recorder.outdated(reasons)
+        }).catch((error: unknown) => { log.warn("the machine image could not be judged", { error: errorMessage(error) }) })
+      },
+      imageGone() {
+        log.warn("aws does not have the machine image any more")
+        if (!adopted) recorder.outdated(["missing"])
+      },
+    }
+    projects.set(key, project)
+    return project
   }
 
   const inUse = new Map<string, AgentUse>()
@@ -184,25 +221,54 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
     return promise
   }
 
+  /** Verify the request against the originating installation and the recorded placement before a machine can be
+   *  connected or ended. A machine id alone does not prove which image it runs. */
+  const verified = async ({ owner, held }: Awaited<ReturnType<typeof load>>, place: AgentPlace | undefined) => {
+    const project = projectOf(owner)
+    if (owner.lane !== lane) {
+      if (!place || !owner.installation) throw unverifiedOrigin()
+      const known = images[owner.lane].images()
+      if (held.some(({ imageArn }) => known.get(imageArn)?.projectRoot !== addressName || !isImageIn(imageArn, place))) throw unverifiedOrigin()
+      if (!held.length && !project.imageOf(place)) throw unverifiedOrigin()
+      const client = project.awsOf(place)
+      try {
+        for (const hold of held) {
+          // Keep the request unnamed until the launcher records the answer. Only that path can deliver access.
+          const machine = hold.machineId === undefined ? await runHeld(client, hold) : await getMachine(client, hold.machineId)
+          if (machine && machine.imageArn !== hold.imageArn) throw unverifiedOrigin()
+        }
+      } catch (error) {
+        if (!refusesIdentity(error)) throw error
+        throw new Error(`${error.message} Your saved work stays in place. Repair Cloud agents in the ${owner.lane} build and retry.`, { cause: error })
+      }
+    }
+    return project
+  }
+
   /** The kept work of the attempt that this agent replaces, as the agent's own (ARCH-SESSIONS-059). */
-  const takeOver = async (sessionId: string, earlier: string, workTree: string): Promise<AgentState | undefined> => {
+  const takeOver = async (sessionId: string, earlier: string, workTree: string, target: MachineProject): Promise<AgentState | undefined> => {
     const kept = await turns.run(earlier, async () => await states.read(earlier))
     const { work, held } = kept?.settled ? resumePoint(kept.work, await states.capture(earlier)) : {}
     if (!kept || !work || !held || kept.start.directory !== workTree) return undefined
     const state: AgentState = { start: kept.start, work, losses: 0, settled: true, continues: earlier }
     await states.keep(sessionId, workTree, held)
-    await states.write(sessionId, state)
+    await target.states.write(sessionId, state)
     log.info("an agent continues the changes of an earlier attempt that did not land", { sessionId, earlier })
     return state
   }
 
   /** Begins the use of an agent. `over`: its run ended, so its work only lands. Undefined when none is left. */
-  const begin = async (sessionId: string, place: AgentPlace, { over, replaced, onWait, chat }: { readonly chat?: boolean; readonly over: boolean; readonly replaced?: () => Promise<string | undefined>; readonly onWait: ExecutionEnvironmentLaunch["onWait"] }): Promise<AgentUse | undefined> => {
-    let state = await states.read(sessionId)
-    if (over && (state === undefined || state.settled)) return undefined
+  const begin = async (sessionId: string, place: AgentPlace, { over, replaced, onWait, chat, continued }: { readonly continued?: boolean; readonly chat?: boolean; readonly over: boolean; readonly replaced?: () => Promise<string | undefined>; readonly onWait: ExecutionEnvironmentLaunch["onWait"] }): Promise<AgentUse | undefined> => {
+    const saved = await load(sessionId, place, continued)
+    const project = await verified(saved, place)
+    let { state } = saved
+    if (over && (state === undefined || state.settled)) {
+      for (const hold of saved.held) await project.ends.end(hold, "abandoned")
+      return undefined
+    }
     if (!state && !project.imageOf(place)) throw new Error("The project has no usable machine image. Open Cloud agents to check setup and retry.")
     const earlier = state === undefined ? await replaced?.() : undefined
-    if (earlier !== undefined) state = await takeOver(sessionId, earlier, place.workTree)
+    if (earlier !== undefined) state = await takeOver(sessionId, earlier, place.workTree, project)
     const agent = createAgentMachine({ project, sessionId, place, workTree: place.workTree, state, over, onWait, ...(chat ? { chat } : {}) })
     const { promise: released, resolve } = Promise.withResolvers<void>()
     let first = true
@@ -223,12 +289,14 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
   }
 
   /** Lands what an agent left that ended while no runtime could land it, and tells its parent of what does not land. */
-  const settleEnded = async (sessionId: string, { name, parent }: EndedAgent, held: readonly MachineHold[]): Promise<void> => {
+  const settleEnded = async (sessionId: string, { name, parent }: EndedAgent): Promise<void> => {
     const use = await claim(sessionId, async () => {
       const place = await recordedPlace(reader, sessionId)
-      const left = place && await begin(sessionId, place, { over: true, onWait: () => {} })
-      if (!left) for (const hold of held) await ends.end(hold, "abandoned")
-      return left
+      if (place) return await begin(sessionId, place, { over: true, onWait: () => {} })
+      const saved = await load(sessionId)
+      const project = await verified(saved, place)
+      for (const hold of saved.held) await project.ends.end(hold, "abandoned")
+      return undefined
     })
     if (!use) return
     try {
@@ -254,17 +322,26 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
   }
   async function sweepAll(): Promise<void> {
     while (!signal.aborted) {
-      const all = await holds.all()
-      const arns = new Set([...[...images.images()].flatMap(([arn, image]) => image.projectRoot === addressName ? [arn] : []), ...all.map(({ imageArn }) => imageArn)])
+      const { holds, awsOf } = projectOf(current)
+      const arns = [...images[lane].images()].flatMap(([arn, image]) => image.projectRoot === addressName ? [arn] : [])
       let wait: number | undefined
       for (const arn of arns) {
         const place = placeOf(arn)
         try {
-          const swept = await sweepMachines(awsOf(place), arn, holds.claims)
+          const swept = await sweepMachines(awsOf(place), arn, () => holds.claims(arn))
           recorder.accepted(place)
           if (swept.kind === "unresolved") {
-            // A request of this runtime gets its answer by itself. One of an earlier runtime does not.
-            for (const hold of all) if (hold.machineId === undefined && hold.imageArn === arn && !inUse.has(hold.sessionId)) await holds.name(hold, (await runHeld(awsOf(place), hold)).microvmId)
+            // Only a sweep that saw a live machine needs an answer before Resume. Other lanes' requests
+            // are resolved by their own launch or end, never by a sweep.
+            for (const sessionId of (await left).unanswered) {
+              if (inUse.has(sessionId)) continue
+              const saved = await load(sessionId, await recordedPlace(reader, sessionId))
+              if (saved.owner.lane !== lane) continue
+              for (const hold of saved.held) {
+                if (hold.imageArn !== arn || hold.ending || hold.machineId !== undefined) continue
+                await holds.name(hold, (await runHeld(awsOf(place), hold)).microvmId)
+              }
+            }
             wait = UNRESOLVED_MS
           } else if (swept.ended.length > 0) log.info("cloud machines that nobody held were ended", { machines: swept.ended })
         } catch (error) {
@@ -279,39 +356,59 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
     }
   }
 
-  /** Reads what an earlier runtime left. */
+  /** Inspect local records first. Network recovery runs in the session's own turn so one inaccessible origin
+   *  cannot delay an unrelated Resume. */
   const readLeft = async () => {
-    const held = Map.groupBy(await holds.all(), ({ sessionId }) => sessionId)
-    for (const { sessionId, machineId: machine, installation, lane: startedBy, requestedAtMs } of await holds.foreign()) {
-      log.info("another Flywheel started a cloud machine of this project, which only that one can reach or end", { sessionId, machine, installation, lane: startedBy, requestedAtMs })
-    }
+    const sessions = await reader.sessionsWithInFlight(HOLD_IN_FLIGHT_KIND)
     const ended: { readonly sessionId: string; readonly agent: EndedAgent }[] = []
+    const pending: string[] = []
+    const unanswered: string[] = []
     const chats: string[] = []
-    for (const sessionId of new Set([...held.keys(), ...await states.sessions()])) {
-      const own = held.get(sessionId) ?? []
-      const agent = await readEndedAgent(reader, sessionId).catch((error: unknown) => {
-        log.warn("the end of an agent could not be read, so its machine is left to a Resume", { sessionId, error: errorMessage(error) })
-        return undefined
-      })
-      for (const { clientToken, machineId, imageArn, requestedAtMs, ending } of own) {
-        recorder.add(clientToken, { agent: agent?.name ?? await project.nameOf(sessionId), region: placeOf(imageArn).region, id: machineId, startedAt: requestedAtMs }, ending ? "ending" : "resting")
+    for (const sessionId of new Set([...sessions, ...await states.sessions()])) {
+      try {
+        const { owner, held } = await load(sessionId)
+        const agent = await readEndedAgent(reader, sessionId)
+        for (const { clientToken, machineId, imageArn, requestedAtMs, ending } of held) {
+          recorder.add(clientToken, { agent: agent?.name ?? await projectOf(owner).nameOf(sessionId), region: placeOf(imageArn).region, id: machineId, startedAt: requestedAtMs }, ending ? "ending" : "resting")
+        }
+        if (agent) ended.push({ sessionId, agent })
+        else {
+          if (held.some(hold => hold.ending)) pending.push(sessionId)
+          if (owner.lane === lane && held.some(hold => !hold.ending && !hold.machineId)) unanswered.push(sessionId)
+          if (served.adoptWorkspace && held.some(hold => !hold.ending) && (await readSessionMetadata(reader, sessionId))?.kind === "chat") chats.push(sessionId)
+        }
+      } catch (error) {
+        log.warn("a cloud agent could not be verified, so its work is left to a Resume", { sessionId, kind: error instanceof Error ? error.name : typeof error })
       }
-      for (const hold of own) if (hold.ending) await ends.end(hold, "abandoned")
-      if (agent) ended.push({ sessionId, agent })
-      else if (served.adoptWorkspace && own.some(hold => !hold.ending) && (await readSessionMetadata(reader, sessionId))?.kind === "chat") chats.push(sessionId)
     }
-    return { held, ended, chats }
+    return { sessions, ended, pending, chats, unanswered }
+  }
+
+  const recoverPending = async (sessionId: string) => {
+    try {
+      await turns.run(sessionId, async () => {
+        const place = await recordedPlace(reader, sessionId)
+        const saved = await load(sessionId, place)
+        const project = await verified(saved, place)
+        for (const hold of saved.held) if (hold.ending) await project.ends.end(hold, "abandoned")
+      })
+    } catch (error) {
+      log.warn("a cloud machine request could not be recovered", { sessionId, error: errorMessage(error) })
+    }
   }
 
   const left = readLeft()
-  const recovered = left.then(async ({ held, ended, chats }) => {
-    if (held.size > 0 || ended.length > 0) log.info("cloud machines of an earlier runtime were found", { agents: held.size, ended: ended.length })
+  const recovered = left.then(async ({ sessions, ended, pending, chats }) => {
+    if (sessions.length > 0 || ended.length > 0) log.info("cloud machines of an earlier runtime were found", { agents: sessions.length, ended: ended.length })
     // Each claims its agent before an open that waits for `left` can, so a Resume begins after the landing.
-    await Promise.all(ended.map(async ({ sessionId, agent }) => {
-      try { await settleEnded(sessionId, agent, (held.get(sessionId) ?? []).filter(({ ending }) => !ending)) } catch (error) {
-        log.warn("the work of an ended agent could not be settled", { sessionId, error: errorMessage(error) })
-      }
-    }))
+    await Promise.all([
+      ...ended.map(async ({ sessionId, agent }) => {
+        try { await settleEnded(sessionId, agent) } catch (error) {
+          log.warn("the work of an ended agent could not be settled", { sessionId, error: errorMessage(error) })
+        }
+      }),
+      ...pending.map(recoverPending),
+    ])
     await Promise.all(chats.map(async sessionId => {
       try { await served.adoptWorkspace?.(sessionId) } catch (error) {
         log.warn("the commands of a chat could not be reattached", { sessionId, kind: error instanceof Error ? error.name : typeof error })
@@ -326,8 +423,8 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
 
   return {
     async hasWorkspace(sessionId) {
-      const state = await states.read(sessionId)
-      return state !== undefined && !state.settled
+      const { state, held } = await load(sessionId)
+      return state ? !state.settled : held.some(hold => !hold.ending)
     },
     async open({ sessionId, continued, settles, commands, onWait, signal: stop, replacedSession, chat }, place) {
       if (!chat) onWait(continued ? "Connecting to machine" : "Starting machine")
@@ -350,7 +447,7 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
       }
       const claimed = claim(sessionId, async () => {
         stop?.throwIfAborted()
-        return await begin(sessionId, place, { over: settles === true, onWait, ...(replacedSession ? { replaced: replacedSession } : {}) })
+        return await begin(sessionId, place, { over: settles === true, continued, onWait, ...(replacedSession ? { replaced: replacedSession } : {}) })
       })
       let use: AgentUse | undefined
       try {
@@ -369,7 +466,7 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
     async dispose() {
       // Settles the releases that run, and leaves the rest to the next runtime.
       await Promise.all([...inUse.values()].map(({ release }) => release("handed_over")))
-      await Promise.race([ends.settled(), sleep(LEAVE_MS, signal)])
+      await Promise.race([Promise.all([...projects.values()].map(({ ends }) => ends.settled())), sleep(LEAVE_MS, signal)])
       leaving.abort()
       await recovered
       await recorder.leave()

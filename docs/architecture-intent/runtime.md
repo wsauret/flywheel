@@ -61,9 +61,9 @@ A project's control composition, state Worker, primary store, executor generatio
 Because: Write acknowledgement is one round trip per item, recovery reads the working tree and the process table, and process exit is observable only on the same computer.
 Not: Running the executor on a different computer from its state Worker and primary store.
 
-## ARCH-RUNTIME-008: Installed and dev lanes never share account state
+## ARCH-RUNTIME-008: Installed and dev lanes own separate account resources
 
-A compiled build serves the installed lane and a checkout run the dev lane. The running executable alone decides the lane, once at startup. Lane-scoped account resources derive from the account data root and the lane. These include discovery, the attach credential, the identity record, the start lock, the hub port, relay identity, remote pairings, cloud machine images, and the service-manager registration. A client dials and starts only its own lane's service. Resources serving one device across both lanes, such as paired-device records and push subscriptions, are machine-wide and independent of lane pairings.
+The executable selects its lane at startup: installed for a compiled build, dev for a checkout. A client starts and contacts only its own service. Each lane owns its discovery, attach credential, identity, start lock, hub port, relay identity, remote pairings, cloud images and service registration under the account root. Only recovery of an unfinished cloud run can use the other lane's cloud resources (ARCH-RUNTIME-102). Device records and push subscriptions remain machine-wide.
 
 ## ARCH-RUNTIME-081: A dev-lane service is resident only under its registered job
 
@@ -511,7 +511,7 @@ A main chat requests a worker only on workspace use and releases it after change
 
 ## ARCH-RUNTIME-102: A runtime ends only unclaimed machines of its own
 
-The identity of a machine image names the Flywheel installation, lane, and project that made it. When a project opens, its runtime ends each machine of its own image that no hold claims. It never judges a machine of another image. A copied project carries no hold.
+Only the exclusive project holder can recover a run from another lane. It verifies the project and installation locally and uses the original lane's identity, access assessment and image for that run. Holds and saved work keep their original owner across writes and replacements. Unverified work stays in place. Cleanup checks unclaimed machines only on the serving lane's own project images. A copied project acquires no machine.
 Because: Several computers and lanes can use one cloud account and one project path.
 
 ## ARCH-RUNTIME-103: One image prepares the machines of a project

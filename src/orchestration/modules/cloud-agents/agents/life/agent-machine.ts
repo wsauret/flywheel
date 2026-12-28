@@ -338,23 +338,33 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
     if (unneeded.aborted) return { kind: "absent" }
     starting = true
     const again = state?.placedOn !== undefined
-    const text = again ? "Replacing machine" : "Starting machine"
-    onWait(text)
+    const waiting = (throttled: boolean) => onWait(throttled ? "Waiting for AWS" : again ? "Replacing machine" : "Starting machine")
+    waiting(false)
     const source = prepareAgentSource({ project, sessionId, workTree, save, resume: state === undefined ? undefined : { own, held } })
     try {
       const placed = await launcher.launch<Placed>({
-        source, events, used: state?.placedOn?.request, signal: over.signal,
-        onThrottled: (throttled) => { onWait(throttled ? "Waiting for AWS" : text) },
+        source, events, used: state?.placedOn?.request, signal: over.signal, onThrottled: waiting,
         async place(machine, hold, files, fresh) {
           await identify()
           const work = workOn(machine)
-          const { setupFailure } = await work.start(files, sessionScratchDir(resolveSessionDir(sessionId, project.stateDir)), unneeded)
-          const access = await project.access(place, fresh ? machine.installAccess : undefined, unneeded)
+          const scratch = sessionScratchDir(resolveSessionDir(sessionId, project.stateDir))
+          const notices: string[] = []
+          if ((await machine.opened).state === "kept") {
+            // The host waits for setup on every capture. Never repeat it on a machine that could have credentials.
+            const { base, conflicts } = own().work
+            const { value } = await machine.work.capture({ base, since: files.files.commit, conflicts }, unneeded)
+            if (value.kind === "other-base") throw new Error("The cloud machine does not have the agent's files.")
+            await machine.scratch.send(scratch, unneeded)
+          } else {
+            const { setupFailure } = await work.start(files, scratch, unneeded)
+            const access = await project.access(place, fresh ? machine.installAccess : undefined, unneeded)
+            if (access) notices.push(access)
+            if (setupFailure !== undefined) notices.push(setupFailureText(setupFailure))
+          }
           const { from } = await source
           running.clear()
           await save(() => ({ ...own(), placedOn: { request: hold.clientToken, from, phase: "works", folders, commands: {} } }))
-          if (access) story.push({ refuses: false, text: () => access })
-          if (setupFailure !== undefined) story.push({ refuses: false, text: () => setupFailureText(setupFailure) })
+          for (const text of notices) story.push({ refuses: false, text: () => text })
           return { machine, hold, work }
         },
       })

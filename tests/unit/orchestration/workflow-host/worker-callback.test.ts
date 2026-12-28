@@ -1,6 +1,6 @@
 import { attemptBrief } from "../../../helpers/attempt-brief"
 import { describe, it, expect, setSystemTime, spyOn } from "bun:test"
-import type { EmitFn } from "../../../../src/infra/substrate/events/event-bus"
+import { createEmit, type EmitFn } from "../../../../src/infra/substrate/events/event-bus"
 import { createRuntimeEvent } from "../../../../src/infra/substrate/runtime-facts/runtime-event-factory"
 import { decodeRuntimeEvent } from "../../../helpers/runtime-events"
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../src/infra/substrate/runtime-facts/runtime-fact-mapper"
@@ -23,7 +23,7 @@ import { fakeContainer, handedOverRow, handoverAuthority } from "../agent-runtim
 import { makeMockOps } from "../agent-runtime/tools/bash/_bash-fixtures"
 import { loginWaitingRequest } from "../agent-runtime/_login-wait-fixture"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
-import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record"
+import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId, type RestoredAgentWait } from "../../../../src/orchestration/session/conversation/turn-end-record"
 import { newTestRunner } from "../../../helpers/agent-runner"
 import { asModelClient } from "../agent-runtime/_model-client"
 import { AllCandidatesExhaustedError } from "../../../../src/orchestration/agent-runtime/llm/errors"
@@ -35,7 +35,6 @@ import { createWorkflowRunCut } from "../../../../src/orchestration/workflow-hos
 import { registerCapacityWaits } from "../../../../src/orchestration/session/control/capacity-wait"
 import { liveSessionControl } from "../../../../src/orchestration/session/control/live-session-control"
 import { messageDisposition } from "../../../../src/orchestration/session/message-disposition"
-import type { RestoredAgentWait } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
 
 const temporary = temporaryDirectories()
@@ -182,55 +181,67 @@ describe("a step's command handover", () => {
 })
 
 describe("a step's loop notices", () => {
-  it.each(["runtime", "person"] as const)("a %s cut supplies the saved wait policy through the workflow worker", async (by) => {
-    const dir = temporary("worker-restored-wait-")
-    const store = await agentStore(dir)
-    const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) })
+  async function saveInterruptedWait(authority: ReturnType<typeof handoverAuthority>, by: "person" | "runtime" | "exit") {
     const at = Date.now() - 30_000
     const tree = await tryOpenConversationTree({ conversationId: CONVERSATION, sessionId, store: authority.projectionReader, writer: authority.writer })
     if (!tree) throw new Error("Missing worker conversation")
     setSystemTime(at)
     try {
-      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "wait-command", name: "process", input: { action: "wait", soft_timeout: 60 } }] })
+      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "wait-command", name: "process", input: { action: "wait", soft_timeout: by === "exit" ? 3600 : 60 } }] })
       await tree.appendMessage({ kind: "toolResult", toolUseId: "wait-command", content: [{ type: "text", text: "Wait acknowledged." }] })
+      if (by === "exit") {
+        await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "read-1", name: "read", input: { path: "notes.md" } }] })
+        await tree.appendMessage({ kind: "toolResult", toolUseId: "read-1", content: [{ type: "text", text: "notes" }] })
+      }
       const end = interruptedTurnEnd(by)
       await tree.appendMessage({ kind: "user", origin: "system", content: interruptedTurnMessage(end.pausedBy, false) }, turnEndEntryId(end, "wait-cut"))
-    } finally { setSystemTime() }
-    tree.dispose()
+      return at
+    } finally { setSystemTime(); tree.dispose() }
+  }
+
+  it.each(["runtime", "person"] as const)("a %s cut supplies the saved wait policy through the workflow worker", async (by) => {
+    const dir = temporary("worker-restored-wait-")
+    const store = await agentStore(dir)
+    const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) })
+    const at = await saveInterruptedWait(authority, by)
     const run = createWorkflowRunCut({ sessionId: WORKFLOW, save: async () => {}, agentsSaved: async () => {}, onChange() {}, unstartedAgents: () => 0 })
     if (by === "person") run.interrupt("person")
     const inputs = workflowAgentInputs(authority.projectionReader, WORKFLOW, run)
     const stop = new AbortController()
-    const parked = Promise.withResolvers<void>()
+    const parked = Promise.withResolvers<string>()
+    const emit = createEmit({ emit(event) {
+      if (event.type === "agent.turn.parked") parked.resolve(event.data.park)
+    } })
     const requested = Promise.withResolvers<void>()
     const task = Promise.withResolvers<BackgroundWorkResult>()
     let requests = 0
-    let restored: RestoredAgentWait | undefined
+    const restored: (RestoredAgentWait | undefined)[] = []
     const worker = handoverWorker(dir, (options) => {
-      restored = options.lifecycle.restoredWait
+      restored.push(options.lifecycle.restoredWait)
       options.runtimeSurfaces?.background?.tasks.track({ done: task.promise, meta: { id: "pending", type: "background_command", description: "pending" }, kill: { run: () => { task.resolve({ status: "completed", content: "" }) } } })
       return newTestRunner({
         ...options, agentsMd: "", memorySnapshot: null, resolveEnvSnapshot: undefined,
-        lifecycle: { ...options.lifecycle, onTurnParked: async (context) => { await options.lifecycle.onTurnParked?.(context); parked.resolve() } },
       }, async () => asModelClient({
         accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model", contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false, 
         priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
         async *streamWithTools() { requests += 1; requested.resolve(); stop.abort(); yield { kind: "done", stopReason: "end_turn" } },
       }))
-    }, authority, undefined, inputs)
+    }, authority, emit, inputs)
     const running = worker(STEP, attemptBrief("work"), stop.signal, CONVERSATION)
     try {
-      await parked.promise
+      expect(await Promise.race([parked.promise, requested.promise, running])).toBe(by === "runtime" ? "waiting_on_work" : "interrupted")
       expect(requests).toBe(0)
       if (by === "runtime") {
-        expect(restored).toEqual({ expiry: { seconds: 60, deadlineMs: at + 60_000 }, replyWaitIds: [] })
+        expect(restored).toEqual([{ expiry: { seconds: 60, deadlineMs: at + 60_000 }, replyWaitIds: [] }])
         task.resolve({ status: "completed", content: "command completed" })
-        await requested.promise
-        expect(requests).toBe(1)
       } else {
-        expect(restored).toBeUndefined()
+        expect(restored).toEqual([])
         expect(inputs.agentInputs.stateOf(STEP.id)).toBe("interrupted")
+        expect(inputs.agentInputs.resume()).toEqual([STEP.id])
       }
+      await requested.promise
+      expect(requests).toBe(1)
+      if (by === "person") expect(restored).toStrictEqual([undefined])
     } finally { stop.abort(); task.resolve({ status: "completed", content: "" }); await running; store.close() }
   })
 
@@ -240,19 +251,7 @@ describe("a step's loop notices", () => {
     const dir = temporary("worker-continued-wait-")
     const store = await agentStore(dir)
     const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) })
-    const at = Date.now() - 30_000
-    const tree = await tryOpenConversationTree({ conversationId: CONVERSATION, sessionId, store: authority.projectionReader, writer: authority.writer })
-    if (!tree) throw new Error("Missing worker conversation")
-    setSystemTime(at)
-    try {
-      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "wait-command", name: "process", input: { action: "wait", soft_timeout: 3600 } }] })
-      await tree.appendMessage({ kind: "toolResult", toolUseId: "wait-command", content: [{ type: "text", text: "Wait acknowledged." }] })
-      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "read-1", name: "read", input: { path: "notes.md" } }] })
-      await tree.appendMessage({ kind: "toolResult", toolUseId: "read-1", content: [{ type: "text", text: "notes" }] })
-      const end = interruptedTurnEnd("exit")
-      await tree.appendMessage({ kind: "user", origin: "system", content: interruptedTurnMessage(end.pausedBy, false) }, turnEndEntryId(end, "exit-cut"))
-    } finally { setSystemTime() }
-    tree.dispose()
+    const at = await saveInterruptedWait(authority, "exit")
     const stop = new AbortController()
     const parked = Promise.withResolvers<string>()
     const task = Promise.withResolvers<BackgroundWorkResult>()

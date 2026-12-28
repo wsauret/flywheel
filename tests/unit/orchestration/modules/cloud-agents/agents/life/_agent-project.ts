@@ -134,12 +134,17 @@ export function agentProject(root: string) {
 
   /** One runtime of Flywheel, which a crash ends without a word. `askMs` is how long a machine can be silent before AWS
    *  is asked whether it lives. The machines here say nothing by themselves, so real time counts as silence. */
-  const runtime = ({ askMs = 60, stateDir = projectFolders(root).stateDir }: { readonly askMs?: number; readonly stateDir?: ProjectStateDir } = {}) => {
+  const runtime = ({ askMs = 60, stateDir = projectFolders(root).stateDir, lane = "installed" }: {
+    readonly askMs?: number
+    readonly stateDir?: ProjectStateDir
+    readonly lane?: "installed" | "dev"
+  } = {}) => {
     const leaving = new AbortController()
     const sleep = async (ms: number, signal: AbortSignal): Promise<void> => { await abortableSleep(ms > 60_000 ? 60_000 : 1, signal) }
-    const owner = { installation: "here", lane: "installed", projectRoot: root } as const
+    const installationOf = (build: typeof lane) => `here-${build}`
+    const owner = { installation: installationOf(lane), lane, projectRoot: root }
     const holds = createMachineHolds({ reader, writer, now, owner })
-    const states = createAgentStates({ owner, names: createDirectoryNames({ root, data: stateDir }, root), stateDir, reader, writer })
+    const states = createAgentStates({ owner, installationOf, names: createDirectoryNames({ root, data: stateDir }, root), stateDir, reader, writer })
     const ends = createMachineEnds({ awsOf: () => guarded, holds, signal: leaving.signal, sleep })
     const share = async () => ({ address: "https://bucket.test/file", sha256: "0".repeat(64), [Symbol.asyncDispose]: async () => {} })
     const recorder = createLiveRecorder({ addressName: root, now, store: { read: () => live, write: async (key, value) => { live.set(key, value) } } })

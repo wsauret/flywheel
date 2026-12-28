@@ -11,6 +11,8 @@ import type { RuntimeTool } from "../../../../src/orchestration/agent-runtime/to
 import { composeFirstPartyModules } from "../../../../src/orchestration/module-contract/module-composition"
 import type { ExecutionEnvironmentLaunch, ModuleExecutionEnvironments } from "../../../../src/orchestration/module-contract/module-execution-environments"
 import { WHOLE_WORKFLOW } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages"
+import { capacityWaitAuthority, registerCapacityWaits } from "../../../../src/orchestration/session/control/capacity-wait"
+import { putCapacityWait, readCapacityWait } from "../../../../src/orchestration/session/control/capacity-wait-cell"
 import { liveSessionControl } from "../../../../src/orchestration/session/control/live-session-control"
 import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution"
 import { attemptBrief } from "../../../helpers/attempt-brief"
@@ -67,10 +69,32 @@ describe("a step's execution environment", () => {
   })
 
   it("fails the attempt before its agent starts when the environment cannot open, and never runs it at home", async () => {
-    using step = await openedStep(async () => { throw new Error("no machine could start") }, [handoffCall()])
+    let beforeFailure: (() => Promise<void>) | undefined
+    using step = await openedStep(async () => {
+      await beforeFailure?.()
+      throw new Error("no machine could start")
+    }, [handoffCall()])
     await expect(step.run()).rejects.toThrow("no machine could start")
     expect(step.requests).toEqual([])
     expect(liveSessionControl(asAsyncEventReadSurface(step.store), step.sessionId)).toBeUndefined()
+
+    const { reader, writer } = step.authority
+    const ledger = registerCapacityWaits(reader, { reader, writer })
+    try {
+      await putCapacityWait(writer, { sessionId: step.sessionId, continuesAt: Date.now() - 1 })
+      ledger.hold(step.sessionId)
+      await expect(step.run()).rejects.toThrow("no machine could start")
+      expect(step.requests).toEqual([])
+      expect(await readCapacityWait(reader, step.sessionId)).toBeUndefined()
+      expect(ledger.held(step.sessionId)).toBe(false)
+
+      const successor = capacityWaitAuthority(reader, step.sessionId)!
+      const later = Date.now() + 60_000
+      beforeFailure = () => successor.arm(later)
+      await expect(step.run()).rejects.toThrow("no machine could start")
+      expect(await readCapacityWait(reader, step.sessionId)).toMatchObject({ continuesAt: later })
+      expect(ledger.held(step.sessionId)).toBe(true)
+    } finally { ledger.dispose() }
   })
 
   it.each([

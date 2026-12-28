@@ -20,6 +20,11 @@ import { cancelChild } from "../../../../../src/orchestration/session/control/mo
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
 import { buildSessionMetadataAppend } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import type { DeliveryOutcome } from "../../../../../src/orchestration/session/message-disposition.js"
+import { createKeyedLanes } from "../../../../../src/infra/async/ordered-lane.js"
+import { continueCapacityWaits } from "../../../../../src/orchestration/app-service/executor/execution/capacity-wait-continuation.js"
+import { resumeDispatch } from "../../../../fixtures/runtime-supervisor-fixtures.js"
+import { registerCapacityWaits } from "../../../../../src/orchestration/session/control/capacity-wait.js"
+import { putCapacityWait, readCapacityWait } from "../../../../../src/orchestration/session/control/capacity-wait-cell.js"
 import { liveChildRun } from "../../../../../src/orchestration/session/control/live-session-control.js"
 import { noAccountRequests } from "../../../../helpers/account-requests.js"
 import { newTestRunner } from "../../../../helpers/agent-runner.js"
@@ -30,7 +35,7 @@ import { LANDED, launchFacts, REFUSED, UNLANDED, withExecutionEnvironments, work
 import { asModelClient } from "../../agent-runtime/_model-client.js"
 import { handoffCall, readCall } from "../../workflow-host/_worker-step-fixtures.js"
 import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
-import { childIds, completedRunner, createRoot, heldRunner, runs, subagentChildHarnesses, waitForSettled } from "./_subagent-child-fixtures.js"
+import { childIds, completedRunner, continuationService, createRoot, createUnstartedChild, heldRunner, runs, subagentChildHarnesses, waitForSettled } from "./_subagent-child-fixtures.js"
 
 const createHarness = subagentChildHarnesses()
 const temporary = temporaryDirectories()
@@ -215,6 +220,39 @@ test("a subagent whose environment cannot open fails without an agent, and its p
     expect(completed?.payload).toMatchObject({ status: "failed", result: expect.stringContaining("no machine could start") })
     expect(runner.options).toEqual([])
   } finally { await chat.harness.close() }
+})
+
+test("a resumed child retires its due capacity wait when its environment fails before generation", async () => {
+  const runner = heldRunner()
+  const harness = createHarness(runner.createAgent)
+  const { reader, writer } = harness
+  const ledger = registerCapacityWaits(reader, { reader, writer })
+  const host = continuationService(harness, runner.createAgent, {
+    moduleSelection: () => withExecutionEnvironments(composeFirstPartyModules(), async () => { throw new Error("cannot reopen") }),
+  })
+  try {
+    const { childSessionId: sessionId, parentSessionId } = await createUnstartedChild(harness.manager, harness.projectRoot)
+    await putCapacityWait(writer, { sessionId, continuesAt: Date.now() - 1 })
+    const wake = await continueCapacityWaits({
+      projectionReader: reader, liveStore: reader, ledger, signal: new AbortController().signal, lanes: createKeyedLanes(),
+      dispatch: resumeDispatch(async (mutation) => {
+        expect((await host.service.resume(mutation.sessionId)).outcome).toBe("ok")
+        await waitForSettled(harness, parentSessionId)
+        return { ok: true }
+      }),
+      workflows: { resumeWorkflow: async () => { throw new Error("unexpected workflow") } },
+      settled() {},
+    })
+    expect(wake).toEqual({ pending: 0, next: null })
+    expect(runs(harness.store, sessionId)).toMatchObject([{ status: "failed", result: expect.stringContaining("cannot reopen") }])
+    expect(runner.options).toEqual([])
+    expect(await readCapacityWait(reader, sessionId)).toBeUndefined()
+    expect(ledger.held(sessionId)).toBe(false)
+  } finally {
+    ledger.dispose()
+    await host.close()
+    await harness.close()
+  }
 })
 
 test("parallel children of a chat open independent environments after landing, and a conflict stops dispatch", async () => {

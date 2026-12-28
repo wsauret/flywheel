@@ -14,7 +14,7 @@ import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightPayload } fr
 import type { HeldCapture, WorkState } from "../files/machine-work.js"
 import { folderMove, foldersWithoutRecord } from "../../../../workspace-state/fact-folders.js"
 import type { DirectoryNames } from "../directory-names.js"
-import { ownerCell, OwnerSchema, verifyAgentOwner, type HoldOwner } from "./machine-holds.js"
+import { agentOrigin, HOLD_IN_FLIGHT_KIND, ownerCell, OwnerSchema, type HoldOwner } from "./machine-holds.js"
 
 const log = Log.create({ service: "cloud-agents" })
 
@@ -155,13 +155,14 @@ export interface AgentStates {
   orphans(): Promise<readonly { readonly sessionId: string; readonly directory: string }[]>
 }
 
-export function createAgentStates({ owner, names, stateDir, reader, writer }: {
+export function createAgentStates({ owner, names, stateDir, reader, writer, installationOf = lane => lane === owner.lane ? owner.installation : undefined }: {
+  readonly installationOf?: (lane: HoldOwner["lane"]) => string | undefined
   readonly owner: HoldOwner
   readonly names: DirectoryNames
   readonly stateDir: ProjectStateDir
   readonly reader: Pick<AsyncEventStateReadSurface, "readInFlight" | "sessionsWithInFlight">
   readonly writer: Pick<AsyncEventWriter, "putInFlight" | "dropInFlight">
-}): AgentStates {
+}) {
   const folder = capturesFolder(stateDir)
   const fileOf = (sessionId: string): string => join(folder, sessionId)
   const sessions = (): Promise<readonly string[]> => reader.sessionsWithInFlight(AGENT_IN_FLIGHT_KIND)
@@ -170,23 +171,25 @@ export function createAgentStates({ owner, names, stateDir, reader, writer }: {
     await writer.dropInFlight(sessionId, AGENT_IN_FLIGHT_KIND, KEY)
     await dropCapture(sessionId)
   }
-  return {
-    async read(sessionId) {
-      const [cell] = await reader.readInFlight(sessionId, AGENT_IN_FLIGHT_KIND)
-      const state = cell && Option.getOrUndefined(decodeAgent(cell.payload))
-      if (cell && !state) throw new Error("This release of Flywheel cannot read what the agent left of its work on a cloud machine. The work stays in place. Retry with a release that can read it.")
-      if (state && state.owner.projectRoot !== owner.projectRoot) {
-        log.info("the state of an agent on a cloud machine that came with a copied project was dropped", { sessionId })
-        await drop(sessionId)
-        return undefined
-      }
-      await verifyAgentOwner(reader, sessionId, owner, state?.owner)
-      if (!state) return undefined
-      const { version: _version, owner: { projectRoot }, ...agent } = state
-      const { start, placedOn } = agent
-      const folders = placedOn?.folders ?? { workTree: start.directory, stateDir: projectStateDir(projectRoot) }
-      return { ...agent, start: { ...start, directory: names.directoryOf(start.directory) }, ...(placedOn === undefined ? {} : { placedOn: { ...placedOn, folders } }) }
-    },
+  const load = async (sessionId: string, placement?: typeof OwnerSchema.Type) => {
+    const [cell, duplicate] = await reader.readInFlight(sessionId, AGENT_IN_FLIGHT_KIND)
+    let state = cell && Option.getOrUndefined(decodeAgent(cell.payload))
+    if (duplicate || (cell && (cell.key !== KEY || !state))) throw new Error("This release of Flywheel cannot read what the agent left of its work on a cloud machine. The work stays in place. Retry with a release that can read it.")
+    if (state && state.owner.projectRoot !== owner.projectRoot) {
+      log.info("the state of an agent on a cloud machine that came with a copied project was dropped", { sessionId })
+      await drop(sessionId)
+      state = undefined
+    }
+    const origin = await agentOrigin({ reader, writer, sessionId, current: owner, saved: state?.owner, installationOf, placement })
+    if (!state) return { ...origin, state: undefined }
+    const { version: _version, owner: { projectRoot }, ...agent } = state
+    const { start, placedOn } = agent
+    const folders = placedOn?.folders ?? { workTree: start.directory, stateDir: projectStateDir(projectRoot) }
+    const directory = names.directoryOf(start.directory)
+    return { ...origin, state: { ...agent, start: { ...start, directory }, ...(placedOn === undefined ? {} : { placedOn: { ...placedOn, folders } }) } }
+  }
+  const states: AgentStates = {
+    read: async (sessionId) => (await load(sessionId)).state,
     async write(sessionId, { start, ...state }) {
       // Without a setup here, only work that joined can be there.
       const by = owner.installation === undefined ? { projectRoot: owner.projectRoot } : ownerCell(owner)
@@ -222,7 +225,7 @@ export function createAgentStates({ owner, names, stateDir, reader, writer }: {
     async orphans() {
       const files = await readdir(folder).catch(() => [])
       if (files.length === 0) return []
-      const known = new Set(await sessions())
+      const known = new Set([...await sessions(), ...await reader.sessionsWithInFlight(HOLD_IN_FLIGHT_KIND)])
       return (await Promise.all(files.filter((name) => !known.has(name)).map(async (name) => {
         const content = !isWholeCapture(name) ? undefined : await contentOf(join(folder, name)).catch(() => undefined)
         const header = content && Option.getOrUndefined(decodeKnownHeader(content.subarray(0, content.indexOf(NEWLINE)).toString("utf8")))
@@ -233,4 +236,5 @@ export function createAgentStates({ owner, names, stateDir, reader, writer }: {
       }))).flat()
     },
   }
+  return { ...states, load }
 }

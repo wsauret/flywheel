@@ -31,7 +31,7 @@ import type { SessionFactWriter } from "../../session/persistence/session-fact-w
 import { personaRoleChain, resolveWorkflowAgentRole } from "../../config/models/role-selection.js"
 import type { RoleResolver } from "../../config/roles.js"
 import { createUnattendedRecovery } from "../../agent-runtime/runner/unattended-recovery.js"
-import { capacityWaitAuthority } from "../../session/control/capacity-wait.js"
+import { capacityWaitAuthority, settleFailedCapacityContinuation } from "../../session/control/capacity-wait.js"
 import type { WorkflowCancel } from "../runner-types.js"
 import { workerOutcome } from "../attempt/worker-outcome.js"
 import { HandoffCorrectionExhausted } from "../../agent-runtime/handoff-failures.js"
@@ -44,8 +44,7 @@ import type { CommandHandoverAuthority } from "../../agent-runtime/background-ex
 import { createBackgroundWorkRegistry, type BackgroundWorkTracking } from "../../session/control/background-work/background-work.js"
 import { createForegroundBashHoldController } from "../../session/control/background-work/foreground-bash-hold.js"
 import type { FirstPartyModuleComposition } from "../../module-contract/module-catalog.js"
-import { createAgentEnvironment } from "../../agent-runtime/runner/agent-environment.js"
-import type { RetryState } from "../../agent-runtime/llm/retry-budget.js"
+import { createAgentEnvironment, landKeptWork } from "../../agent-runtime/runner/agent-environment.js"
 import type { Agent, AgentFactory, CreateChildConversation, RoleHold } from "../../agent-runtime/types.js"
 import type { CaptureProviderConnection, LLMClientFactory } from "../../agent-runtime/request/model-runtime-capture.js"
 import { createRefusedHandoff, handoffToolSchemaFromOutput } from "../../agent-runtime/tools/sessions/handoff-tool-schema.js"
@@ -153,10 +152,6 @@ export interface WorkerCallbackDeps extends ProjectFolders {
   awaitModelAccessSettled: (signal: AbortSignal) => Promise<void>
 }
 
-interface WorkerHandoffContent {
-  [field: string]: unknown
-}
-
 /** One agent that runs. Several run at the same time, each in its
  *  own attempt and conversation. */
 interface WorkerSlot {
@@ -187,9 +182,7 @@ interface WorkerCallbackControls {
   terminateBackgroundWork(toolUseId: string): void
 }
 
-export function createWorkerCallback(
-  opts: WorkerCallbackDeps,
-): WorkerCallbackControls {
+export function createWorkerCallback(opts: WorkerCallbackDeps): WorkerCallbackControls {
   const {
     createAgent, availableModels, auth,
     sessionId: workflowId, projectRoot, stateDir,
@@ -351,39 +344,31 @@ export function createWorkerCallback(
 
     // Captured by the handoff tool's in-memory sink. Null until the worker
     // submits a handoff; the orchestrator records the fact from this content.
-    let capturedHandoff: WorkerHandoffContent | null = null
+    let capturedHandoff: { [field: string]: unknown } | null = null
     // The last handoff that the tool refused, which the attempt delivers when
     // the agent's handoff correction or its turn budget runs out.
     const refused = createRefusedHandoff()
 
-    // The worker's conversation is a durable `conversation:<conversationId>`
-    // tree, the same mechanism and writer as chat. A paused agent resumes by
-    // replaying priorMessages from this tree; there is no separate cache.
-    // The brief of a fresh agent commits before its live view attaches.
-    // Gated to the first attempt: only proven historical
-    // operator-only trees need a missing-context append; other resumes never
-    // re-seed the context.
-    let firstRun = true
-    // The agent's brief, composed for its check before the run starts.
-    let userPrompt: string
-    let task: string
-    let reopenedFailure: string | undefined
     // One environment for every run of this attempt, so a recovery continues with the files of the run before it.
-    const environment = createAgentEnvironment({
+    const launch = {
       composition: opts.moduleSelection, reader: opts.projectionReader,
-      sessionId, projectRoot, executionCwd: opts.executionCwd, signal,
-      publishes: persona?.role === "ship", needsThisComputer: resolvedAgent.needsThisComputer, headless: opts.headless === true,
+      sessionId, projectRoot, executionCwd: opts.executionCwd,
+      publishes: persona?.role === "ship", needsThisComputer: resolvedAgent.needsThisComputer,
       replacedSession: () => replacedAttemptSession(opts.projectionReader, workflowId, attempt.id, sessionId),
-      continued: !fresh, commands: () => background.tasks,
-      onNotice,
+    }
+    const environment = createAgentEnvironment({
+      ...launch, signal, headless: opts.headless === true, continued: !fresh, commands: () => background.tasks, onNotice,
     })
+    let canceledBeforeOpen = false
     const endWork = async (): Promise<void> => {
       const forNow = agentInput.cut?.by === "exit" ? "handed_over" : parkedByInterrupt ? "parked" : "paused"
       await environment.end(!opts.cancel?.requested && (signal?.aborted || forNow === "handed_over") ? forNow : "ended")
-      if (environment.unlanded) report?.unlanded(environment.unlanded)
-      if (!environment.unlanded || !opts.cancel?.requested) return
-      opts.cancel.unlanded.push({ agent: attempt.name, work: environment.unlanded })
-      const notice = unlandedWorkEntry(attempt.id, environment.unlanded)
+      // The Cancel sweep skips live members, even when their work is still on the previous machine.
+      const work = canceledBeforeOpen ? (await landKeptWork(launch))?.unlanded : environment.unlanded
+      if (work) report?.unlanded(work)
+      if (!work || !opts.cancel?.requested) return
+      opts.cancel.unlanded.push({ agent: attempt.name, work })
+      const notice = unlandedWorkEntry(attempt.id, work)
       await treeWriter.commitSystemMessage(notice)
       emitAgent("agent.system_message.recorded", { sessionId, data: { id: notice.id, message: notice.content, level: "error" } })
     }
@@ -405,17 +390,6 @@ export function createWorkerCallback(
         emitAgent("agent.system_message.recorded", { sessionId, data: { message: `worker tree flush failed: ${errorMessage(err)}`, level: "error" } })
         throw err
       }
-    }
-
-    const buildPriorContext = async (restoringWait: boolean): Promise<Awaited<ReturnType<typeof treeWriter.buildContext>>> => {
-      const context = await buildPriorAgentContext({
-        tree: treeWriter, reader: opts.projectionReader, attemptId: attempt.id, conversationId, briefEntry,
-        fresh, firstRun, restoringWait, task, reopenedFailure,
-        interruptPending: () => agentInput.cut !== undefined,
-        adopt: [() => agentInput.adopt(treeWriter), () => privateInputs.adopt()],
-      })
-      firstRun = false
-      return context
     }
 
     const busBridge = createRunnerBusBridge({ emit: emitAgent, sessionId })
@@ -564,18 +538,6 @@ export function createWorkerCallback(
         ...(opts.capabilityAccess ? { capabilityAccess: opts.capabilityAccess } : {}),
       }
     }
-    const createContextOptions = async ({ providerSessionKey }: RetryState): Promise<AgentHostContextOptions> => {
-      const selectedModel = selectModel(await resolveRoles())
-      // Build context per attempt (resilience may rebuild the runner mid-turn):
-      // a retry must see entries flushed by the prior attempt, never stale
-      // history.
-      const waits = agentInput.cut === undefined ? await readAuthorizedRestoredWait(opts.projectionReader, conversationId) : {}
-      const priorContext = await buildPriorContext(waits.restoredWait !== undefined)
-      // beginTurn after buildContext so subsequent canonical messages buffer
-      // until the next save point.
-      treeWriter.beginTurn()
-      return runOptions({ selectedModel, ...(providerSessionKey === undefined ? {} : { providerSessionKey }), priorMessages: priorContext.messages, waits })
-    }
     const finalizeResources = async (): Promise<void> => {
       const failures = await settlementFailures([
         () => background.close(),
@@ -599,9 +561,7 @@ export function createWorkerCallback(
     // reaches it, and the agent view opens with the brief.
     capabilities = await opts.planCapabilities(runOptions({ priorMessages: [] }))
     const brief = await composeBrief(capabilities, contextFiles)
-    userPrompt = brief.userPrompt
-    task = personaTask(persona, brief.task, capabilities)
-    reopenedFailure = brief.reopenedFailure
+    const task = personaTask(persona, brief.task, capabilities)
     // A committed brief names its files with their hashes. A later run
     // rebuilds them from the recorded context and writes only the ones whose
     // bytes still match, so it never puts other bytes where the brief points.
@@ -611,7 +571,7 @@ export function createWorkerCallback(
     restoreContextFiles = () => { writeContextFiles(contextFiles, files.restore) }
     restoreContextFiles()
     const endBeforeBrief = fresh ? await readChatTurnEndEvidence(opts.projectionReader, conversationId) : undefined
-    if (fresh) await treeWriter.commitSystemTurn({ text: [userPrompt, task].filter(Boolean).join("\n\n"), ...(brief.attachments === undefined ? {} : { attachments: brief.attachments }) }, briefEntry)
+    if (fresh) await treeWriter.commitSystemTurn({ text: [brief.userPrompt, task].filter(Boolean).join("\n\n"), ...(brief.attachments === undefined ? {} : { attachments: brief.attachments }) }, briefEntry)
     await resources.attach(opts.attachChildProjection)
     reportToolUses()
     const initialEnd = endBeforeBrief ?? await readChatTurnEndEvidence(opts.projectionReader, conversationId)
@@ -658,21 +618,47 @@ export function createWorkerCallback(
     // From here until it ends, the worker holds the agent's conversation.
     const releaseConversation = slot.interruptions.hold((by) => treeWriter.commitTurnEnd(by))
     try {
-      // The view is attached now, so its row can state what the environment waits for.
-      await environment.open?.(() => parkOnCut(signal))
+      // A held message may authorize this member. A sibling's wake cannot open its environment.
       if (agentInput.cut !== undefined) await privateInputs.continueHeld()
+      if (!fresh && agentInput.cut !== undefined) {
+        await parkOnCut(signal)
+        if (signal?.aborted) {
+          canceledBeforeOpen = opts.cancel?.requested === true
+          settlePrivateInput = canceledBeforeOpen
+          signal.throwIfAborted()
+        }
+      }
+      await environment.open?.(() => parkOnCut(signal)).catch(async (error: unknown) => {
+        if (!signal?.aborted && agentInput.cut?.by !== "exit") await settleFailedCapacityContinuation(eventStore, sessionId)
+        throw error
+      })
       // A re-entered agent adopts the commands a previous build handed to its
       // conversation before its first request, and parks on them as on its own.
       // It owes the report of a lost script before it can hand off.
       await Promise.all([background.adoptHandedOver(), background.reportLostScripts()])
       const runStartedAt = Date.now()
+      let firstRun = true
       const agentResult = await createAgentGeneration({ createRunner: createAgent }).runTurn({
-        createContextOptions,
+        async createContextOptions({ providerSessionKey }) {
+          const selectedModel = selectModel(await resolveRoles())
+          // A retry needs the entries flushed by the prior run, but only the first run adopts held input.
+          const waits = agentInput.cut === undefined ? await readAuthorizedRestoredWait(opts.projectionReader, conversationId) : {}
+          const { messages } = await buildPriorAgentContext({
+            tree: treeWriter, reader: opts.projectionReader, attemptId: attempt.id, conversationId, briefEntry,
+            fresh, firstRun, restoringWait: waits.restoredWait !== undefined, task, reopenedFailure: brief.reopenedFailure,
+            interruptPending: () => agentInput.cut !== undefined,
+            adopt: [() => agentInput.adopt(treeWriter), () => privateInputs.adopt()],
+          })
+          firstRun = false
+          // Buffer subsequent canonical messages until the next save point.
+          treeWriter.beginTurn()
+          return runOptions({ selectedModel, ...(providerSessionKey === undefined ? {} : { providerSessionKey }), priorMessages: messages, waits })
+        },
         onContextCreated: (context) => { slot.runner = context },
         onContextStarted: () => {
           if (agentInput.takeOpeningInterrupt()) slot.runner?.interruptGeneration?.()
         },
-        message: userPrompt,
+        message: brief.userPrompt,
         resilience: {
           setConnectionState,
           pushSystemMessage: showSystemMessage,

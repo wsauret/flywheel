@@ -1,10 +1,13 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { asAsyncEventWriter } from "../../../../../../src/infra/substrate/store/event-store-types.js"
+import { createMachineHolds, runHeld } from "../../../../../../src/orchestration/modules/cloud-agents/agents/life/machine-holds.js"
 import { runMachine, terminateMachine } from "../../../../../../src/orchestration/modules/cloud-agents/aws/machines.js"
 import { changeCloudAgentsProject } from "../../../../../../src/orchestration/modules/cloud-agents/config.js"
 import { capturesFolder } from "../../../../../../src/orchestration/modules/cloud-agents/agents/life/agent-state.js"
 import { createLiveStore } from "../../../../../../src/orchestration/modules/cloud-agents/agents/live/live-store.js"
+import { createAccessStore } from "../../../../../../src/orchestration/modules/cloud-agents/control/access-store.js"
 import { createImageStore } from "../../../../../../src/orchestration/modules/cloud-agents/image/image-store.js"
 import { readConversationBackgroundNotifications } from "../../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js"
@@ -105,20 +108,26 @@ test.skipIf(process.platform === "win32")("a managed chat dispatches two separat
 })
 
 describe.skipIf(process.platform === "win32")("an agent that ended while no runtime ran", () => {
-  test("has its work landed from its machine when the project opens, and then the machine ends", async () => {
+  test.each(["completed", "partial", "failed"] as const)("lands %s work from the original machine and ends it", async (status) => {
     const { home, runtime, started, completes, running, left } = await cloudProject()
     const first = runtime()
     const { write } = await started(first, 1)
     write("lines.txt", withLine(2, "agent"))
     await first.leave()
-    await completes(1)
+    await completes(1, status)
     expect(home.text("lines.txt")).not.toContain("agent")
 
-    const next = runtime()
+    const next = runtime(false, status === "completed" ? "installed" : "dev")
     await until("the machine ends", () => running().length === 0)
     expect(home.text("lines.txt")).toBe(withLine(2, "agent"))
     await until("the state goes", async () => (await left(1)).length === 0)
     expect(next.told).toEqual([])
+    expect(next.calls).toContainEqual({ origin: "installed", action: "TerminateMicrovm" })
+    if (status !== "completed") {
+      const resumed = await started(next, 1, { continued: true })
+      expect(resumed.text("lines.txt")).toBe(withLine(2, "agent"))
+      expect(await left(1)).toMatchObject([{ owner: { lane: "installed" } }])
+    }
   })
 
   test("has its parent told of work that does not land, whose copy stays after the machine ended", async () => {
@@ -164,6 +173,7 @@ describe.skipIf(process.platform === "win32")("the kept changes of an agent", ()
     const there = runtime()
     await until("the state goes", async () => (await left(1)).length === 0)
     await there.leave()
+    expect(await made.reader.readInFlight(agentOf(1), "cloud-machine.hold")).toEqual([])
     expect([readFileSync(join(copy, "lines.txt"), "utf8"), home.text("lines.txt"), there.told]).toEqual([text, text, []])
 
     await reopen(home.root)
@@ -215,10 +225,13 @@ describe.skipIf(process.platform === "win32")("a runtime that opens a project", 
     expect(running()).toEqual([id, foreign])
   })
 
-  test.each([false, true])("keeps an unverified agent for its original lane when this lane has an image: %p", async (both) => {
-    const project = await cloudProject({ data: "entry", lane: "dev" })
+  test.each([
+    ["dev", "installed", false], ["dev", "installed", true],
+    ["installed", "dev", false], ["installed", "dev", true],
+  ] as const)("reattaches commands from %s in %s and back with a destination image: %p", async (origin, destination, both) => {
+    const project = await cloudProject({ data: "entry", lane: origin })
     const { home, own, runtime, started, reopen, running, left } = project
-    if (both) await own.setUp(home.root, "installed")
+    if (both) await own.setUp(home.root, destination)
     const first = runtime()
     const remote = await started(first, 1)
     const edit = withLine(2, "agent")
@@ -230,15 +243,14 @@ describe.skipIf(process.platform === "win32")("a runtime that opens a project", 
     await until("the edit is captured", () => existsSync(file))
     await first.leave()
     await reopen()
-    const capture = readFileSync(file)
-    const saved = await left(1)
-    expect(saved).toMatchObject([{ placedOn: { commands: { [agentOf(1)]: ["Build the app"] } } }])
-
-    const other = runtime(false, "installed")
-    expect(await other.open(1, { continued: true, commands: registry }).catch(String)).toMatch(/original.*retry/i)
+    const owner = { lane: origin, installation: createImageStore(own.userDataRoot, origin).installation() }
+    const other = runtime(false, destination)
+    const adopted = registry()
+    const resumed = await started(other, 1, { continued: true, commands: () => adopted })
+    expect(resumed.id).toBe(remote.id)
+    expect([...adopted.liveCommands().values()].map(({ meta }) => meta.summary)).toEqual(["Build the app"])
     await other.leave()
-    expect(await left(1)).toEqual(saved)
-    expect(readFileSync(file)).toEqual(capture)
+    expect(await left(1)).toMatchObject([{ owner, placedOn: { commands: { [agentOf(1)]: ["Build the app"] } } }])
     expect(running()).toEqual([remote.id])
 
     await reopen()
@@ -253,6 +265,124 @@ describe.skipIf(process.platform === "win32")("a runtime that opens a project", 
     expect(home.text("lines.txt")).toBe(edit)
   })
 
+  test("a paused agent replaces its expired machine through the origin and comes back with the same owner", async () => {
+    const project = await cloudProject({ lane: "dev" })
+    const { home, own, runtime, aws, started, running, left, reader, arn, cloud } = project
+    const expired = await keptOf(project)
+    await terminateMachine(aws, expired)
+    await own.setUp(home.root, "installed")
+    for (const lane of ["dev", "installed"] as const) {
+      await createAccessStore(own.userDataRoot, lane).assess(home.root, { account: ACCOUNT, region: REGION }, { digest: lane, proposals: [], gaps: [`Unavailable in ${lane}.`] })
+    }
+    const orphan = await runMachine(aws, { imageArn: arn, imageVersion: "1.0", clientToken: "orphan", maximumSeconds: 28_800, idle: { suspendAfterSeconds: 300, endAfterSeconds: 3_600 } })
+    const next = runtime(false, "installed")
+    const fresh = await started(next, 2)
+    const before = next.calls.length
+    const resumed = await started(next, 1, { continued: true })
+    expect(next.calls.slice(before)).toContainEqual({ origin: "dev", action: "RunMicrovm" })
+    expect(next.calls.filter(call => call.action === "ListMicrovms")).toEqual([{ origin: "installed", action: "ListMicrovms" }])
+    expect(resumed.text("lines.txt")).toBe(withLine(2, "agent"))
+    expect(cloud.machines.find(m => m.microvmId === fresh.id)?.imageArn).not.toBe(arn)
+    expect(running()).toEqual([orphan.microvmId, fresh.id, resumed.id])
+    const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} })
+    const result = await project.runsCommand(resumed.environment, 1, tasks, { command: "make", summary: "Build the app" })
+    expect(JSON.stringify(result)).toContain("Unavailable in dev.")
+    resumed.endCommands()
+    await until("the build ends", () => tasks.liveCommands().size === 0)
+    resumed.environment.workCopy?.release("paused")
+    await next.leave()
+    const owner = { installation: createImageStore(own.userDataRoot, "dev").installation(), lane: "dev" }
+    expect(await left(1)).toMatchObject([{ owner, placedOn: { phase: "rested" } }])
+    expect(await reader.readInFlight(agentOf(1), "cloud-machine.hold")).toMatchObject([{ payload: { owner, imageArn: arn, machineId: resumed.id } }])
+    const back = await started(runtime(), 1, { continued: true })
+    expect(back.id).toBe(resumed.id)
+    expect(await back.environment.workCopy?.land("end")).toEqual({ kind: "landed" })
+    expect(home.text("lines.txt")).toBe(withLine(2, "agent"))
+  })
+
+  test.each(["original", "legacy"] as const)("uses the %s placement after a crash before either machine record", async (format) => {
+    const { home, runtime, own, started, left, arn, cloud, store } = await cloudProject({ lane: "dev" })
+    if (format === "original") {
+      const first = runtime()
+      expect(await started(first, 1, { signal: AbortSignal.abort() }).catch(String)).toContain("Abort")
+      await first.leave()
+      await own.setUp(home.root, "installed")
+    } else {
+      store.append({
+        aggregateId: `session:${agentOf(1)}`, sessionId: agentOf(1), actor: "flywheel", timestamp: Date.now(), type: "cloud_machine.placed", version: 1,
+        payload: { place: "cloud-machine", account: ACCOUNT, region: REGION, workTree: home.root },
+      })
+    }
+    expect(await left(1)).toEqual([])
+    expect(cloud.machines).toEqual([])
+    const resumed = await started(runtime(false, "installed"), 1, { continued: true })
+    expect(cloud.machines).toMatchObject([{ microvmId: resumed.id, imageArn: arn }])
+  })
+
+  test("an unanswered launch repeats its token through the origin before the agent has a state", async () => {
+    const { runtime, started, running, store, reader, left, own, home, arn, aws } = await cloudProject()
+    const first = runtime()
+    expect(await started(first, 1, { signal: AbortSignal.abort() }).catch(String)).toContain("Abort")
+    await first.leave()
+    const owner = { projectRoot: home.root, installation: createImageStore(own.userDataRoot, "installed").installation(), lane: "installed" } as const
+    const holds = createMachineHolds({ reader, writer: asAsyncEventWriter(store), owner })
+    const hold = await holds.write({ sessionId: agentOf(1), imageArn: arn, imageVersion: "1.0" })
+    // AWS accepted the request but the runtime exited before it could name or connect to the machine.
+    const { microvmId: id } = await runHeld(aws, hold)
+    expect(await left(1)).toEqual([])
+    const next = await started(runtime(false, "dev"), 1, { continued: true })
+    expect([next.id, running()]).toEqual([id, [id]])
+    expect(await left(1)).toMatchObject([{ owner }])
+    expect(await reader.readInFlight(agentOf(1), "cloud-machine.hold")).toMatchObject([{ key: hold.clientToken, payload: { owner, machineId: id } }])
+  })
+
+  test.each(["missing", "malformed", "wrong image", "wrong machine", "mixed owners", "refused"] as const)("preserves a capture when the origin is %s", async (fault) => {
+    const project = await cloudProject({ lane: "dev" })
+    const { home, own, runtime, left, running, store, reader, cloud } = project
+    const id = await keptOf(project)
+    await own.setUp(home.root, "installed")
+    const path = join(own.userDataRoot, "cloud-agents", "dev.json")
+    const capture = join(capturesFolder(project.directories.stateDir), agentOf(1))
+    const saved = [await left(1), readFileSync(capture)]
+    const [hold] = await reader.readInFlight(agentOf(1), "cloud-machine.hold")
+    if (!hold) throw new Error("Missing request")
+    switch (fault) {
+      case "refused": cloud.denied.add("lambda:GetMicrovm"); break
+      case "missing": renameSync(path, path + ".saved"); break
+      case "malformed": writeFileSync(path, "{"); break
+      case "wrong image": store.putInFlight(agentOf(1), "cloud-machine.hold", hold.key, { ...hold.payload, imageArn: cloud.arnOf("flywheel-another") }); break
+      case "wrong machine": cloud.machines[0]!.imageArn = cloud.arnOf("flywheel-another"); break
+      case "mixed owners": store.putInFlight(agentOf(1), "cloud-machine.hold", "ambiguous", { ...hold.payload, owner: { projectRoot: home.root, lane: "installed", installation: createImageStore(own.userDataRoot, "installed").installation()! } }); break
+    }
+    const before = await reader.readInFlight(agentOf(1), "cloud-machine.hold")
+    const other = runtime(false, "installed")
+    expect(await other.open(1, { continued: true }).catch(String)).toMatch(fault === "refused" ? /GetMicrovm.*dev.*retry/i : /original.*retry/i)
+    await other.leave()
+    expect(createLiveStore(own.userDataRoot, "installed").read().get(home.root)?.refused).toBeUndefined()
+    expect([await left(1), readFileSync(capture)]).toEqual(saved)
+    expect(await reader.readInFlight(agentOf(1), "cloud-machine.hold")).toEqual(before)
+    expect(running()).toEqual([id])
+  })
+
+  test("keeps the origin on an unconfirmed end and retries only that end with the same identity", async () => {
+    const { runtime, started, completes, reader, running, own, cloud } = await cloudProject()
+    const first = runtime()
+    const { id } = await started(first, 1)
+    await first.leave()
+    await completes(1)
+    cloud.denied.add("lambda:TerminateMicrovm")
+    const next = runtime(false, "dev")
+    await until("the end was requested", () => next.calls.some(call => call.action === "TerminateMicrovm"))
+    await next.leave()
+    const owner = { installation: createImageStore(own.userDataRoot, "installed").installation(), lane: "installed" }
+    expect(await reader.readInFlight(agentOf(1), "cloud-machine.hold")).toMatchObject([{ payload: { owner, machineId: id, ending: true } }])
+    cloud.denied.clear()
+    const again = runtime(false, "dev")
+    await until("the machine ended", () => running().length === 0)
+    expect(again.calls).toContainEqual({ origin: "installed", action: "TerminateMicrovm" })
+    expect(again.calls.some(call => call.action === "ListMicrovms")).toBeFalse()
+  })
+
   test("an unverified request without agent state blocks only its own launch", async () => {
     const { home, own, runtime, started, store, running, left } = await cloudProject()
     const first = runtime()
@@ -261,6 +391,7 @@ describe.skipIf(process.platform === "win32")("a runtime that opens a project", 
     // A request can be durable before the first directory capture.
     store.dropInFlight(agentOf(1), "cloud-machine.agent", "agent")
     await own.setUp(home.root, "dev")
+    writeFileSync(join(own.userDataRoot, "cloud-agents", "installed.json"), "unreadable")
     const other = runtime(false, "dev")
     expect(await other.open(1, { continued: true }).catch(String)).toMatch(/original.*retry/i)
     const next = await started(other, 2)

@@ -106,6 +106,8 @@ flywheel remote machines setup --clone my-app --copy-env --no-open ssh -i ~/keys
 
 ## Cloud agents
 
+When you switch between the installed and development builds on the same computer, close the project in one before opening it in the other. Unfinished cloud agents continue with their original AWS setup. A deliberate interruption still waits for Resume. If Flywheel cannot verify the original setup, it keeps the saved work. Repair that setup before retrying. New agents use the settings of the build you opened.
+
 Many agents at once can slow your computer. With `/cloud-agents`, subagents and workflow agents run their commands and edit their files on small machines in your own AWS account. Your session, Flywheel sign-ins, and history stay on your computer.
 
 1. Run `/cloud-agents` and choose an AWS profile and a region. Flywheel shows the account, how many AWS resources it creates there, the price, and the files that go there before it changes anything. Press **New AWS resources** to see each one. An untracked environment file stays on your computer unless you turn it on. If the profile lacks a right, it shows the policy that an administrator can grant. Setup needs the AWS CLI.

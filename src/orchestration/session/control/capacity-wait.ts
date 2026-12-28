@@ -31,7 +31,7 @@ import { Log } from "../../../infra/diagnostics/log.js"
 import type { CapacityWaitReason, SessionNotice } from "../../../infra/substrate/events/session-notice.js"
 import { formatMoment } from "../../../protocol/client/format.js"
 import { capacityWaitText } from "../../../protocol/client/copy/capacity-wait-copy.js"
-import { dropCapacityWait, putCapacityWait, readCapacityWaits } from "./capacity-wait-cell.js"
+import { type CapacityWait, dropCapacityWait, putCapacityWait, readCapacityWaits } from "./capacity-wait-cell.js"
 
 const log = Log.create({ service: "capacity-wait" })
 
@@ -179,7 +179,8 @@ interface CapacityLedger {
   readonly recordWake: ((at: number | null) => Promise<void>) | undefined
   /** The continue time of each session's row, read once and then kept. */
   readonly rows: Promise<Map<string, number>>
-  readonly held: Set<string>
+  /** The due row itself while dispatch is pending, then the source of the live hold. */
+  readonly held: Map<string, "armed" | "continued" | CapacityWait>
   /** Row writes of each session, one at a time, in the order they were asked. */
   readonly chains: Map<string, Promise<void>>
   /** Each wait that runs now, with its session and, once a wake asked, the session's serving key. */
@@ -225,12 +226,12 @@ export function registerCapacityWaits(store: AsyncEventStateReadSurface, rows: {
       loaded ??= readCapacityWaits(rows.reader).then((waits) => new Map(waits.map(({ sessionId, continuesAt }) => [sessionId, continuesAt] as const)))
       return loaded
     },
-    held: new Set(), chains: new Map(), waiting: new Map(), wake: undefined, closed: false,
+    held: new Map(), chains: new Map(), waiting: new Map(), wake: undefined, closed: false,
   }
   ledgers.set(store, ledger)
   return {
-    held: (sessionId) => ledger.held.has(sessionId),
-    hold: (sessionId) => { ledger.held.add(sessionId) },
+    held: (sessionId) => typeof ledger.held.get(sessionId) === "string",
+    hold: (sessionId) => { ledger.held.set(sessionId, "continued") },
     retire: (sessionId, reason) => withdraw(ledger, sessionId, reason),
     recheck: (serves) => {
       for (const [waiter, entry] of ledger.waiting) {
@@ -331,6 +332,28 @@ async function endServingWaits(ledger: CapacityLedger, wake: CapacityWake, waite
   if (ended.length > 0) DebugLog.record({ type: "agent.capacity_wait.woken", payload: { checks: groups.size, ended: ended.length, sessionIds: ended } })
 }
 
+/** A child can fail before its Resume answers. One workflow Resume also starts siblings before
+ *  their lanes open. Reserve the due rows together, and confirm only those still owned by this pass. */
+export function reserveCapacityWaits(store: AsyncEventStateReadSurface, due: readonly CapacityWait[]) {
+  const ledger = ledgers.get(store)
+  for (const wait of due) ledger?.held.set(wait.sessionId, wait)
+  return {
+    confirm(wait: CapacityWait): boolean {
+      return !ledger || ledger.held.get(wait.sessionId) === wait
+    },
+    [Symbol.dispose]() {
+      for (const wait of due) if (ledger?.held.get(wait.sessionId) === wait) ledger.held.delete(wait.sessionId)
+    },
+  }
+}
+
+/** A failed environment open ends the continuation before a generation can settle it.
+ *  Leave the row to its owner if the session has since armed another wait. */
+export async function settleFailedCapacityContinuation(store: AsyncEventStateReadSurface, sessionId: string): Promise<void> {
+  const ledger = ledgers.get(store)
+  if (ledger) await withdraw(ledger, sessionId, "continued", "openingFailed")
+}
+
 /** The authority of the session's capacity wait, or undefined when no ledger
  *  is registered for `store`. */
 export function capacityWaitAuthority(store: AsyncEventStateReadSurface, sessionId: string): CapacityWaitAuthority | undefined {
@@ -341,7 +364,7 @@ export function capacityWaitAuthority(store: AsyncEventStateReadSurface, session
       const rows = await ledger.rows
       const before = rows.get(sessionId)
       rows.set(sessionId, atMs)
-      ledger.held.add(sessionId)
+      ledger.held.set(sessionId, "armed")
       try {
         await ledger.recordWake?.(earliest(rows))
         await putCapacityWait(ledger.writer, { sessionId, continuesAt: atMs, ...(unserved === undefined ? {} : { unserved }) })
@@ -353,7 +376,7 @@ export function capacityWaitAuthority(store: AsyncEventStateReadSurface, session
       recordCapacityWait("armed", { sessionId, continuesAt: atMs })
     }),
     withdraw: (reason) => withdraw(ledger, sessionId, reason),
-    settle: (reason) => withdraw(ledger, sessionId, reason, { heldOnly: true }),
+    settle: (reason) => withdraw(ledger, sessionId, reason, "held"),
     whileWaiting(waiter) {
       ledger.waiting.set(waiter, { sessionId })
       // The watch starts before the wait's own check, so a change during that check is a change the watch reports.
@@ -372,12 +395,16 @@ function earliest(rows: ReadonlyMap<string, number>): number | null {
   return rows.size === 0 ? null : Math.min(...rows.values())
 }
 
-function withdraw(ledger: CapacityLedger, sessionId: string, reason: CapacityWaitWithdrawal, options: { readonly heldOnly?: true } = {}): Promise<void> {
+function withdraw(ledger: CapacityLedger, sessionId: string, reason: CapacityWaitWithdrawal, when: "held" | "openingFailed" | "always" = "always"): Promise<void> {
   if (ledger.closed) return Promise.resolve()
   return inChain(ledger, sessionId, async () => {
     // Read in the chain, after the arm before it set the hold.
-    if (!ledger.held.delete(sessionId) && options.heldOnly) return
+    const hold = ledger.held.get(sessionId)
+    if (when === "held" && typeof hold !== "string") return
+    if (when === "openingFailed" && (hold === undefined || hold === "armed")) return
     const rows = await ledger.rows
+    if (when === "openingFailed" && (ledger.closed || (rows.get(sessionId) ?? Infinity) > Date.now())) return
+    ledger.held.delete(sessionId)
     if (!rows.delete(sessionId)) return
     await dropCapacityWait(ledger.writer, sessionId)
     recordCapacityWait("withdrawn", { sessionId, reason })

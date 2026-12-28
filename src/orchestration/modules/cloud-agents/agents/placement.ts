@@ -11,6 +11,7 @@ import { prepareSessionFactAppend } from "../../../session/persistence/session-f
 import type { CloudPlace } from "../aws/identity/identity-store.js"
 import type { CloudAgentsProject } from "../config.js"
 import type { StoredImage } from "../image/image-store.js"
+import { OwnerSchema } from "./life/machine-holds.js"
 import type { ServingImage } from "./life/start-groups.js"
 
 const log = Log.create({ service: "cloud-agents" })
@@ -23,6 +24,9 @@ const PlacementSchema = Schema.Union([
     region: Schema.String,
     /** The top of the work tree that the machine copies. */
     workTree: Schema.String,
+    // Compatibility: last written by v0.1.7.
+    // Earlier placements identify the origin only in the agent and machine records.
+    origin: Schema.optionalKey(OwnerSchema),
   }),
   Schema.Struct({
     place: Schema.Literal("this-computer"),
@@ -64,6 +68,8 @@ export interface PlacementInput {
   readonly launch: Pick<ExecutionEnvironmentLaunch, "sessionId" | "projectRoot" | "executionCwd" | "publishes" | "needsThisComputer" | "headless" | "continued" | "settles" | "chat" | "repeatsMeasurement">
   /** The person's choice for the project, or undefined when it is not set up. */
   readonly project: CloudAgentsProject | undefined
+  /** Captured at placement, before either the request or the agent's files can be saved. */
+  readonly origin?: () => AgentPlace["origin"]
   /** Whether an image serves the project in an account and region. Asked only for a project that is set up. */
   readonly hasImage: (place: CloudPlace) => boolean
   /** Undefined for a directory in no Git work tree. */
@@ -85,7 +91,7 @@ export async function recordedPlace(reader: PlacementReader, sessionId: string):
 
 /** The agent's place on a cloud machine, or undefined for the project's computer. A new agent of a project without a setup
  *  or an image reads and records nothing. A session that ran before without a record worked on the project's computer. */
-export async function placeAgent({ launch, project, hasImage, workTreeOf, reader, writer }: PlacementInput): Promise<AgentPlace | undefined> {
+export async function placeAgent({ launch, project, hasImage, origin, workTreeOf, reader, writer }: PlacementInput): Promise<AgentPlace | undefined> {
   const { sessionId, headless, continued } = launch
   if (headless || (!continued && project === undefined)) return undefined
   // An exit can cut a launch before its agent has a history, so a set-up project always asks for the record.
@@ -94,7 +100,9 @@ export async function placeAgent({ launch, project, hasImage, workTreeOf, reader
   if (recorded && (!launch.chat || continued)) return onMachine(recorded)
   if (continued || launch.settles || project === undefined || !hasImage(project)) return undefined
 
-  const placement = await decide(launch, project, workTreeOf)
+  const decision = await decide(launch, project, workTreeOf)
+  const owner = decision.place === "cloud-machine" && origin?.()
+  const placement = owner ? { ...decision, origin: owner } : decision
   if (isDeepStrictEqual(recorded, placement)) return onMachine(placement)
   await writer.append(prepareSessionFactAppend(sessionId, { type: "cloud_machine.placed", version: 1, actor: "flywheel", payload: placement }))
   log.info("agent placed", { sessionId, place: placement.place, ...(placement.place === "this-computer" ? { because: placement.because } : { region: placement.region }) })

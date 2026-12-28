@@ -57,7 +57,7 @@ import { restoreChildWork } from "../../../session/control/children/restored-chi
 import { notifyLiveWorkChanged } from "../../../session/control/live-session-control.js";
 import { recallQueuedInput } from "../../../session/control/messaging/queued-input-recall.js";
 import { createUnattendedRecovery, endingCapacityWaitOnPersonMessage } from "../../../agent-runtime/runner/unattended-recovery.js";
-import { capacityWaitAuthority } from "../../../session/control/capacity-wait.js";
+import { capacityWaitAuthority, settleFailedCapacityContinuation } from "../../../session/control/capacity-wait.js";
 import { createRunEnd } from "./result/run-end.js";
 
 const log = Log.create({ service: "subagent-tool" });
@@ -600,25 +600,17 @@ export function createChildExecution(options: {
   // admission budget has left, divided across the batch of children
   // completing alongside this one. The cap is held in that budget until the
   // parent's history takes the notification that delivers this run.
-  const resultCap = (): number => {
+  const resultContext = (): SubagentResultContext => {
     const cap = resultCharBudget(context.contextAdmission?.remainingChars(), deps.backgroundTasks.activeSubagentCount());
     context.contextAdmission?.reserve(childRunId, cap);
-    return cap;
+    return {
+      agentType, childRunId, childSessionId, toolUseId, descriptionText, maxTurns,
+      model: modelString,
+      end: runEnd.current, textState, modelRequestId, stats, turnLog,
+      parentToolUseId: context.parentToolUseId,
+      budget: { cap, executionCwd, stateDir: context.stateDir, artifactScopeId: context.artifactScopeId, agentType },
+    };
   };
-  // What the resolver reads when the run settles.
-  const resultContext = (): SubagentResultContext => ({
-    agentType, childRunId, childSessionId, toolUseId, descriptionText, maxTurns,
-    model: modelString,
-    end: runEnd.current, textState, modelRequestId, stats, turnLog,
-    parentToolUseId: context.parentToolUseId,
-    budget: {
-      cap: resultCap(),
-      executionCwd,
-      stateDir: context.stateDir,
-      artifactScopeId: context.artifactScopeId,
-      agentType,
-    },
-  });
   /** `result`, or the failure of a run whose changes did not land. */
   const landedResult = async (result: EndedWorkResult): Promise<EndedWorkResult> => {
     if (!environment.unlanded) return result;
@@ -709,6 +701,8 @@ export function createChildExecution(options: {
         },
         commitHeld: async (person) => commitHeldInput(childConversation, childConversationId, person, await readConversationBackgroundNotifications(published.projectionReader, childSessionId, childConversationId)),
       });
+      // An environment failure publishes a terminal result without a generation to settle its wait.
+      if (!runner && end.kind === "failed") await settleFailedCapacityContinuation(published.eventStore, childSessionId);
       publishLiveParentResult(deps.onRenderEvent, toolUseId, backgroundResult);
     }
     const terminalDrain = await published.eventWriter.drain?.();

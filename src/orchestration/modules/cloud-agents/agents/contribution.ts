@@ -22,6 +22,7 @@ const log = Log.create({ service: "cloud-agents" })
 
 interface Project {
   readonly served: ServedProject
+  readonly installation: () => string | undefined
   readonly rootIdentity: string | null
   readonly workTreeOf: PlacementInput["workTreeOf"]
   /** A managed host keeps the cloud route after setup fails. A workspace claim then reports the missing image. */
@@ -69,6 +70,10 @@ export function createCloudEnvironments(lane: ServeLane, ports: ProjectAgentsPor
         const choice = choiceOf()
         const place = await placeAgent({
           launch: request, project: choice, workTreeOf: project.workTreeOf, reader, writer,
+          origin: () => {
+            const installation = project.installation()
+            return installation === undefined ? undefined : { installation, lane, projectRoot: addressName }
+          },
           hasImage: () => choice !== undefined && project.routesToMachine(choice, managed),
         })
         return place && await (await agentsOf(project)).open(request, place)
@@ -94,6 +99,7 @@ export function createCloudEnvironments(lane: ServeLane, ports: ProjectAgentsPor
         served,
         // The folder may already have changed by the first lazy import of the machine owner.
         rootIdentity: servedFolderIdentity(projectRoot),
+        installation: images.installation,
         routesToMachine(choice, managed) {
           const image = images.imageOf(addressName, choice)?.image
           if (image?.active) return true
