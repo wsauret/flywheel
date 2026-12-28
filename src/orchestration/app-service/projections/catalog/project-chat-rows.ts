@@ -1,4 +1,4 @@
-import { withDetailEvidence } from "../../../../protocol/client/work/session-controls.js"
+import { sessionControls, withDetailEvidence } from "../../../../protocol/client/work/session-controls.js"
 import type { SessionCatalogRow, SessionRow } from "../../../../protocol/runtime/app-service-types.js"
 import { isWorkingStatus, type StatusView } from "../../../../protocol/session/status-protocol-types.js"
 import { withoutStep } from "../../../session/control/session-catalog-row.js"
@@ -147,6 +147,9 @@ function titleOf(row: SessionCatalogRow | undefined): ChatTitleRow | undefined {
     title: row.title,
     ...(row.shortTitle === undefined ? {} : { shortTitle: row.shortTitle }),
     active: row.lifecycleState === "active",
+    ...(sessionControls(row).resume ? { resumable: true } : {}),
+    ...(row.step === undefined ? {} : { step: row.step }),
+    ...(row.notices.some((notice) => notice.severity === "error") ? { error: true } : {}),
     createdAt: Date.parse(row.createdAt ?? row.lastUpdated),
     ...(row.totalsLoading || row.diffStats === undefined ? {} : { diffStats: row.diffStats }),
   }

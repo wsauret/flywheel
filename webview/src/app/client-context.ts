@@ -10,6 +10,7 @@ import type { RuntimeAuthStatusScope } from "../../../src/protocol/auth/auth-sta
 import type { ProviderModelTarget } from "../../../src/protocol/auth/provider-model-preference-protocol-types.js"
 import type { ClientHost } from "../host.js"
 import type { ScreenStack } from "./screens/screen-stack.js"
+import type { AccountSessions } from "../client/session/account/account-sessions.js"
 import type { WebSurface } from "./sheets/commands/surfaces.js"
 import type { HeaderRows } from "./toolbar/readings/header-rows.js"
 import type { SurfaceOpening } from "../../../src/protocol/client/commands/surface-presentation.js"
@@ -68,7 +69,9 @@ export interface ClientContextValue {
   readonly signal: AbortSignal
   /** Save input and detach this client only. A failed save leaves it open. */
   readonly exit: () => void
+  readonly leaveProject?: (commit: () => void) => Promise<void>
   readonly host: ClientHost
+  readonly account?: AccountSessions
   readonly connection: RuntimeConnection
   readonly actions: ClientActions
   readonly state: Accessor<ClientViewState>

@@ -4,7 +4,7 @@ import type { FrontendEvent, SessionCatalogRow } from "../../../../../src/protoc
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import { createRuntimeSession } from "../session.js"
 import { createViewProjection } from "../view-state.js"
-import { layoutSessionRows } from "../../../app/sessions/session-rows.js"
+import { layoutSessionRows } from "../../../app/sessions/rows/session-rows.js"
 import { fakeConnection, settle } from "../../../test-support/session-connection-fixture.js"
 import { statusView } from "../../../../../tests/helpers/runtime-views.js"
 import { recordedQuery, runtimeQuery } from "../../../../../tests/helpers/runtime-dispatch.js"

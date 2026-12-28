@@ -13,7 +13,8 @@ interface View {
 }
 
 interface PageEvent {
-  readonly target?: { readonly closest: () => { readonly value: string } }
+  readonly preventDefault?: () => void
+  readonly target?: { readonly closest: (selector: string) => { readonly value?: string; readonly id?: string } | null }
 }
 
 /** What the service answers a request: a status, and a view or a key. No
@@ -79,6 +80,10 @@ function openPage(hash: string, storage: Map<string, string>, answers: (path: st
       listeners.get("click")?.({ target: { closest: () => ({ value }) } })
       return await settled()
     },
+    async link(id: string) {
+      listeners.get("click")?.({ preventDefault: () => { events.push("prevented") }, target: { closest: (selector) => selector === "li" ? { id } : selector === "a" ? {} : null } })
+      return await settled()
+    },
     async goTo(fragment: string) {
       location.hash = fragment
       listeners.get("hashchange")?.({})
@@ -121,6 +126,7 @@ describe("the hub's page", () => {
     expect(await page.tick()).toEqual([`POST /projects/a ${KEY}`, "replace http://127.0.0.1:43110/#token=a"])
     expect(await page.tick()).toEqual([])
     expect(await page.click("/projects/b/open")).toEqual([`POST /projects/b/open ${KEY}`, "assign http://127.0.0.1:43110/#token=a"])
+    expect(await page.link("a")).toEqual(["prevented", `POST /projects/a ${KEY}`, "assign http://127.0.0.1:43110/#token=a"])
   })
 
   test("a choice wins over an answer that was on its way", async () => {

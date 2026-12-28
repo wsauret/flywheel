@@ -79,7 +79,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   const catalogs = createMemo<ReadonlyMap<string, ConnectedCatalog>>(() => new Map(isOpen() ? [...deps.connected()].map(([id, signals]) =>
     [id, { rows: new Map(signals.listedSessions().map((row) => [row.id, row])), errors: signals.sessionCatalogErrors() }]) : []))
   const titleRows = createMemo<PickerRows>(() => pickerRowsFor({
-    list: list(), catalogOf: (id) => catalogs().get(id), query: filterQuery(), front: frontRow(),
+    list: list(), removalFor, catalogOf: (id) => catalogs().get(id), query: filterQuery(), front: frontRow(),
     scoped: scope() !== undefined, previewSize: deps.previewSize?.(),
   }))
   const titleMatches = createMemo<ReadonlyMap<string, readonly string[]>>(() => {
@@ -452,11 +452,11 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   }
 
   /** Only a project that nothing uses can leave the list. */
-  function projectActions(project: FeedProjectChats): SessionModalAction[] {
+  function removalFor(project: FeedProjectChats): (() => void) | undefined {
     const { forget } = deps.chats
     const { state: { kind }, id } = project
-    if (forget === undefined || (kind !== "asleep" && kind !== "failed") || deps.connected().has(id)) return []
-    return [{ ...SESSION_ROW_KEYS.removeProject, onTrigger: () => { void removeProject(project, forget) } }]
+    if (forget === undefined || (kind !== "asleep" && kind !== "failed") || deps.connected().has(id)) return undefined
+    return () => { void removeProject(project, forget) }
   }
 
   async function removeProject({ id, label }: FeedProjectChats, forget: NonNullable<SessionModalDeps["chats"]["forget"]>): Promise<void> {
@@ -473,7 +473,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
       case "session":
       case "found": return chatActions(row)
       case "corrupt": return corruptActions(row)
-      case "new": return projectActions(row.project)
+      case "new": return row.remove ? [{ ...SESSION_ROW_KEYS.removeProject, onTrigger: row.remove }] : []
       case "more":
       case "waiting":
       case "search": return []

@@ -23,6 +23,7 @@ describe("authenticated loopback web socket server", () => {
       token: "secret",
       lane: "installed",
       port: preferred,
+      accountResponse: async () => new Response(null, { status: 202 }),
       staticResponse: async () => new Response("static"),
       onListening: listening.resolve,
     }))
@@ -59,6 +60,11 @@ describe("authenticated loopback web socket server", () => {
           expect(yield* status({ Origin: endpoint.origin, "Sec-WebSocket-Protocol": "wrong" })).toBe(403)
           expect(yield* status({ Origin: endpoint.origin })).toBe(403)
           expect(yield* status({ Origin: endpoint.origin }, "/socket?token=secret")).toBe(403)
+          const admitted = { Origin: endpoint.origin, Authorization: "Bearer secret" }
+          expect(yield* status(admitted, "/account/dev/feed")).toBe(409)
+          expect(yield* status({ ...admitted, Origin: "http://127.0.0.1:1" }, "/account/installed/feed")).toBe(403)
+          expect(yield* status({ ...admitted, Authorization: "Bearer wrong" }, "/account/installed/feed")).toBe(403)
+          expect(yield* status(admitted, "/account/installed/feed")).toBe(ready ? 202 : 503)
           // Authorization does not depend on readiness. Only an authorized
           // page can receive the transient response before sockets are accepted.
           expect(yield* status({ Origin: endpoint.origin, ...token }, "/socket/dev")).toBe(409)

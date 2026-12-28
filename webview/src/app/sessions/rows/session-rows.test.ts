@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import type { SessionSummary } from "../../client/session/view-state.js"
-import { selectNeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
-import type { StoppedChat, UnreadChatsView } from "../../../../src/protocol/session/unread-protocol-types.js"
+import type { SessionSummary } from "../../../client/session/view-state.js"
+import { selectNeedsYou } from "../../../../../src/protocol/client/session/needs-you.js"
+import type { StoppedChat, UnreadChatsView } from "../../../../../src/protocol/session/unread-protocol-types.js"
 import { layoutSessionRows, type SessionRow } from "./session-rows.js"
-import { loadBudgetRenderFixture } from "../../test-support/budget-render-test-loader.js"
+import { loadBudgetRenderFixture } from "../../../test-support/budget-render-test-loader.js"
 
 const HOUR = 3_600_000
 const NOW = Date.parse("2026-09-18T12:00:00.000Z")

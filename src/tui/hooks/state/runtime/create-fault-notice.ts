@@ -1,7 +1,6 @@
 import { createMemo, from, type Accessor } from "solid-js"
 import { runtimeFaultCopy, type ReleaseInstall, type RuntimeFaultCopy } from "../../../../protocol/client/runtime/copy/runtime-fault-copy.js"
-import { openedElsewhere } from "../../../../protocol/client/runtime/runtime-health.js"
-import type { RuntimeHealth } from "../../../../protocol/runtime/app-service-types.js"
+import { openedElsewhere, type RuntimeHealth } from "../../../../protocol/runtime/app-service-types.js"
 import { useTickPool } from "../../../context/tick-pool-context.js"
 import { faultReach, type TerminalAttach } from "../../../terminal-attach.js"
 import type { TuiFaultAction, TuiFaultNotice } from "../../../tui-module.js"

@@ -1,6 +1,5 @@
 import { type Accessor, batch, createEffect, getOwner, onCleanup, runWithOwner } from "solid-js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
-import { openedElsewhere } from "../../protocol/client/runtime/runtime-health.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import type { LaunchModalRoute, LaunchProjectPlace } from "../../infra/update/distribution/launch-state.js"
 import type { ChildPlaces } from "../child-viewer/create-child-viewer-opener.js"
@@ -11,7 +10,7 @@ import type { ProjectPlace } from "../terminal/terminal-places.js"
 import type { ShellServices, ShellSignals } from "./state/shell-state.js"
 import type { SessionRoute } from "../../protocol/client/session/held-session-details.js"
 import type { ChatSubmissions } from "../../protocol/client/chat/chat-submissions.js"
-import type { AttachedRuntimeClient, SessionCatalogRow } from "../../protocol/runtime/app-service-types.js"
+import { openedElsewhere, type AttachedRuntimeClient, type SessionCatalogRow } from "../../protocol/runtime/app-service-types.js"
 import type { SessionActivationResult } from "./foreground/session-activation.js"
 
 /** A diff file's disclosure key minted from its position in one process's

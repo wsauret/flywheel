@@ -43,7 +43,7 @@ export function mountClient(root: HTMLElement, host: ClientHost): ClientHandle {
       mounted?.dispose()
       // The host's opening address was a one-time request. Resume the
       // session the person left, not the one the original link named.
-      mounted = mountLoadedClient(root, { ...host, initialSessionId: undefined, initialAtNewest: undefined }, scope, storage, checkpoint, exit)
+      mounted = mountLoadedClient(root, { ...host, initialSessionId: undefined, initialAtNewest: undefined, initialAccountTarget: undefined }, scope, storage, checkpoint, exit)
     }
     button.addEventListener("click", reopen)
     stage.append(button)
@@ -104,11 +104,17 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   // A runtime that refuses this build is answered by loading the client again
   // through the host, and the next mount opens on the same place, so the
   // reload shows as nothing but the page drawing again where it was.
-  const readingPlaces = createReadingPlaces({ ...browserReadingStorages(), adopted: checkpoint?.reading, onDiagnostic: diagnostic })
+  const readingPlaces = createReadingPlaces({
+    ...browserReadingStorages(), adopted: checkpoint?.reading, onDiagnostic: diagnostic,
+    scope: host.surface === "phone" ? scope : undefined,
+  })
   // A host that reaches several projects names the chat its page starts on.
   // The chat this tab read last can be one of another project there.
   const reopened = readingPlaces.handedOver ?? (host.capabilities.remote === undefined ? readingPlaces.lastRead : undefined)
-  const initialSessionId = host.initialSessionId ?? (checkpoint?.composer === undefined ? reopened : checkpoint.composer.sessionId)
+  // New, search and a row control arrive over the list. Activating a
+  // previous session here can mark the very chat being marked unread.
+  const overList = host.initialAccountTarget !== undefined && host.initialSessionId === undefined
+  const initialSessionId = overList ? undefined : host.initialSessionId ?? (checkpoint?.composer === undefined ? reopened : checkpoint.composer.sessionId)
   // The first read asks for the place, so a page that opens at the newest
   // output follows it from the start.
   if (host.initialAtNewest && host.initialSessionId !== undefined) readingPlaces.keep(host.initialSessionId, { following: true })
@@ -179,7 +185,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
       const place = readingPlaces.of(sessionId)
       return place?.following === false ? place.top?.index : undefined
     },
-    initialNewChat: host.initialSessionId === undefined && checkpoint?.composer !== undefined && checkpoint.composer.sessionId === undefined,
+    initialNewChat: overList || (host.initialSessionId === undefined && checkpoint?.composer !== undefined && checkpoint.composer.sessionId === undefined),
     recordedWayBack: historyPlaces.recorded,
     reuseHistoryEntry: historyPlaces.reuse,
     connection,
@@ -216,31 +222,39 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   // whole checkpoint, but also a person's reload, a tab closed and opened
   // again, or a page the browser discards. Those run no code the page can
   // rely on, and the store is asynchronous, so the store follows the outbox
-  // while the page lives. Once the page has adopted what the checkpoint
-  // restored, the store holds the messages that still wait and nothing once
-  // none waits. A replacement then owns the store, since its own checkpoint
+  // while the page lives. Browser departure adds the composer's drafts to
+  // that record, including if a send settles before the page finally hides.
+  // A replacement instead owns the store, since its own checkpoint
   // carries the outbox. `stored` names the outbox the store holds, by
   // destination and identity, or is undefined while the store may hold
   // something else, such as the checkpoint this page restored.
   let stored: string | undefined = hadCheckpoint ? undefined : ""
   let focusAdopted = false
+  let departing = false
   const keepOutbox = (): void => {
     if ((hadCheckpoint && (pendingComposer !== undefined || !focusAdopted)) || reload.replacing) return
     const outbox = session.unsent()
     const revision = outbox.map((entry) => `${entry.sessionId}/${entry.id}`).join(" ")
     if (revision === stored) return
-    const restored = stored === undefined && hadCheckpoint
+    const restored = !departing && stored === undefined && hadCheckpoint
     stored = revision
-    void (outbox.length === 0 ? storage.consume() : storage.save({ version: 1, scope: scope(), outbox })).catch((cause: unknown) => {
+    const draft = departing ? composer?.capture() : undefined
+    const write = outbox.length === 0 && !draft ? storage.consume() : storage.save({
+      version: 1, scope: scope(),
+      ...(draft ? { composer: draft } : {}),
+      ...(outbox.length === 0 ? {} : { outbox }),
+    })
+    void write.catch((cause: unknown) => {
       // The next change writes again, whatever this write left.
       if (stored === revision) stored = undefined
       if (restored) reportReplacement("Flywheel restored your input but could not remove its saved checkpoint.")
-      else diagnostic("the waiting messages could not be saved for the next page", cause)
+      else diagnostic("the input could not be saved for the next page", cause)
     })
   }
   const unmount = render(() => App({
     host,
     exit: () => { void reload.replace(exit) },
+    leaveProject: commit => reload.replace(commit),
     modules: WEB_MODULES,
     session,
     connection,
@@ -266,6 +280,19 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   focusAdopted = true
   keepOutbox()
   const stopKeepingOutbox = session.onChange(keepOutbox)
+  // Browser navigation bypasses leaveProject. Start the write before the
+  // document goes away: IndexedDB can drop a transaction begun at pagehide.
+  // Keep pagehide as the last chance for hosts that skip beforeunload.
+  const keepDraft = (event: Event): void => {
+    if (!composer || reload.replacing) return
+    if (!departing || event.type === "beforeunload") stored = undefined
+    departing = true
+    keepOutbox()
+  }
+  if (host.surface !== undefined && host.surface !== "editor") {
+    addEventListener("beforeunload", keepDraft)
+    addEventListener("pagehide", keepDraft, true)
+  }
   // After the app and its host, which write the entry of the session they show.
   const stopKeepingPlace = session.onChange(() => historyPlaces.keep(session))
 
@@ -289,6 +316,8 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     },
     dispose() {
       replacementLifetime.abort()
+      removeEventListener("beforeunload", keepDraft)
+      removeEventListener("pagehide", keepDraft, true)
       admission.dispose()
       focus.dispose()
       stopTouchActivation()

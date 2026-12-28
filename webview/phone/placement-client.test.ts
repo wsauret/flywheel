@@ -3,6 +3,8 @@ import { expect, test } from "bun:test"
 import type { ClientCommand } from "../../src/protocol/client/host/host-contract.js"
 import { createRoot, createSignal } from "solid-js"
 import { mountPerPlacement } from "./placement-client.js"
+import type { AccountTarget } from "../src/host.js"
+import type { SelectTarget } from "./relay-host.js"
 import { inputScopeOf } from "./selection-state.js"
 import { createScreenStack, type HistoryEntryState, type ScreenStack } from "../src/app/screens/screen-stack.js"
 import { sessionOf } from "../src/client/session/navigation/history-place.js"
@@ -20,6 +22,25 @@ test("input checkpoints belong to the selected runtime and placement, not the ph
   expect(decodeInputReloadCheckpoint(saved, JSON.stringify(selected))?.composer?.active.text).toBe("windows draft")
 })
 
+test("a client replacement delivers an unfinished action once, only to the original project", () => {
+  const target = { kind: "session", sessionId: "same", action: "rename" } as const
+  for (const scope of ["studio", "elsewhere"]) {
+    const { navigation } = memoryNavigation()
+    navigation.replaceState({ flywheelScreen: "sessions", flywheelAccountScope: "studio", flywheelAccountTarget: target })
+    const targets: (AccountTarget | undefined)[] = []
+    for (let load = 0; load < 2; load++) {
+      const placement = mountPerPlacement({
+        capability: { select() {} }, onSelectionChange: () => () => {},
+      }, (session, _notification, _select, initial) => {
+        expect(session).toBeUndefined()
+        targets.push(initial)
+        return { command() {}, dispose() {} }
+      }, { navigation, shownChat: () => "other", inputScope: () => scope })
+      placement.handle.dispose()
+    }
+    expect(targets).toEqual([scope === "studio" ? target : undefined, undefined])
+  }
+})
 const OPEN_CHAT = { flywheelScreen: "chat", flywheelSession: "kept" }
 
 /** A relay whose choices the test makes, a page on the history `entry` with
@@ -89,7 +110,7 @@ test("a page opens on its notification's chat, else what its history entry names
 test("another project, or a notification, opens its own chat over the list, whatever entry the page stands on", () => {
   const first = { runtimeId: "studio", placementId: "first" }
   const second = { runtimeId: "studio", placementId: "second" }
-  for (const levels of [0, 2]) for (const opens of ["record", "notification", "list", "page"] as const) {
+  for (const levels of [0, 2]) for (const opens of ["record", "notification", "list", "page", "account"] as const) {
     const history = memoryNavigation({ deferred: true })
     history.navigation.replaceState({ flywheelScreen: "sessions" })
     history.navigation.pushState(OPEN_CHAT)
@@ -100,9 +121,11 @@ test("another project, or a notification, opens its own chat over the list, what
     let choose: (placementChanged: boolean) => void = () => {}
     const stacks: ScreenStack[] = []
     const address = { sessionId: "addressed", selection: opens === "page" ? first : second, attention: false }
+    let chooseTarget: SelectTarget | undefined
     const placement = mountPerPlacement(
       { capability: { select: (selection) => { const changed = selection !== selected; selected = selection; choose(changed) } }, onSelectionChange(listener) { choose = listener; return () => {} } },
-      (addressed) => createRoot((dispose) => {
+      (addressed, _notification, select) => createRoot((dispose) => {
+        chooseTarget = select
         const scope = selected
         const [selectedSessionId, selectSession] = createSignal<string>()
         stacks.push(createScreenStack(() => undefined, {
@@ -114,7 +137,8 @@ test("another project, or a notification, opens its own chat over the list, what
       { navigation: history.navigation, shownChat: () => shown.get(selected) },
       opens === "page" ? address : undefined,
     )
-    if (opens === "notification") placement.openAddress(address)
+    if (opens === "account") chooseTarget!(second, { kind: "session", sessionId: "addressed" })
+    else if (opens === "notification") placement.openAddress(address)
     else if (opens !== "page") { selected = second; choose(true) }
     const expected = opens === "record" ? "recorded" : opens === "list" ? undefined : "addressed"
     const stack = stacks.at(-1)
@@ -134,6 +158,64 @@ test("another project, or a notification, opens its own chat over the list, what
     expect(stack?.screen()).toBe("sessions")
     expect([history.below(), history.left()]).toEqual([0, false])
     placement.handle.dispose()
+  }
+})
+
+test("Forward after switching projects for message search cannot open the previous project's chat", () => {
+  const memory = memoryNavigation({ deferred: true })
+  const first = { runtimeId: "studio", placementId: "one" }
+  const second = { ...first, placementId: "two" }
+  let current = first
+  let changed: (different: boolean) => void
+  let open: SelectTarget
+  let stack: ScreenStack
+  const selected: string[] = []
+  const page = mountPerPlacement({
+    capability: { select(selection) { current = selection; changed(true) } },
+    onSelectionChange(listener) { changed = listener; return () => {} },
+  }, (_, _notification, select) => createRoot(dispose => {
+    open = select
+    stack = createScreenStack(() => undefined, {
+      selectedSessionId: () => undefined, selectSession: id => selected.push(id), parentSessionId: () => undefined,
+    }, memory.navigation)
+    return { command() {}, dispose }
+  }), { navigation: memory.navigation, shownChat: () => undefined, inputScope: () => inputScopeOf(current) })
+  try {
+    stack!.openChat("same")
+    memory.navigation.back()
+    memory.settle()
+    open!(second, { kind: "search", query: "messages" })
+    memory.navigation.forward()
+    memory.settle()
+    expect(selected).toEqual(["same"])
+    expect(stack!.screen()).toBe("sessions")
+    expect(memory.below()).toBe(0)
+    stack!.openChat("second")
+    stack!.back()
+    memory.settle()
+    stack!.forward()
+    memory.settle()
+    expect(selected).toEqual(["same", "second", "second"])
+    // The machine can resolve an earlier placement id without remounting.
+    current = { ...second, placementId: "resolved" }
+    changed!(false)
+    stack!.openChat("resolved")
+    stack!.back()
+    memory.settle()
+    stack!.forward()
+    memory.settle()
+    expect(stack!.screen()).toBe("chat")
+  } finally { page.handle.dispose() }
+})
+
+test("a reload restores only a chat entry of this exact placement", () => {
+  for (const scope of ["here", "away"]) {
+    const { navigation } = memoryNavigation()
+    navigation.replaceState({ ...OPEN_CHAT, flywheelAccountScope: "here", flywheelPlace: { level: 1 } })
+    mountPerPlacement({ capability: { select() {} }, onSelectionChange: () => () => {} }, id => {
+      expect(id).toBe(scope === "here" ? "kept" : undefined)
+      return { command() {}, dispose() {} }
+    }, { navigation, shownChat: () => undefined, inputScope: () => scope })
   }
 })
 

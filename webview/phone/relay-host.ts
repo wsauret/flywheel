@@ -1,7 +1,10 @@
+import { createSignal } from "solid-js"
+import { createAccountFeedReader, type ConnectAccountFeed } from "../../src/protocol/client/session/account-feed-reader.js"
 import { createRelayClient, type RelayClient, type RelayClientOptions } from "../../src/protocol/modules/remote/relay-client.js"
-import type { DeviceStore } from "../../src/protocol/modules/remote/relay-device.js"
-import type { MachinePickerSnapshot } from "../../src/protocol/modules/remote/machine-picker.js"
-import type { RemoteHostCapability, RemoteHostSnapshot } from "../src/host.js"
+import type { DeviceStore, RemoteSelection } from "../../src/protocol/modules/remote/relay-device.js"
+import { projectPlacements, type MachinePickerSnapshot } from "../../src/protocol/modules/remote/machine-picker.js"
+import type { AccountHostCapability, AccountTarget, RemoteHostCapability, RemoteHostSnapshot } from "../src/host.js"
+import { inputScopeOf } from "./selection-state.js"
 import { installGuideFor } from "./install-guide.js"
 
 /** The phone host's half of remote access: the `remote` capability the client
@@ -13,8 +16,15 @@ import { installGuideFor } from "./install-guide.js"
  *  the camera, offered as `scan`, and the guide to installing the page as an
  *  app, with the browser's install prompt where it has one. */
 
+export type SelectTarget = (selection: RemoteSelection, target: AccountTarget) => void
+
 export interface RelayHost extends Pick<RelayClient, "socket" | "onSelectionChange"> {
   readonly capability: RemoteHostCapability
+  /** Bind input and machine access to one mount. Only an explicit choice wakes a project. */
+  placement(select: SelectTarget): {
+    readonly inputScope: () => string
+    readonly account?: AccountHostCapability
+  }
 }
 
 export async function createRelayHost(store: DeviceStore, options: RelayClientOptions & { readonly scan?: () => Promise<string | undefined> } = {}): Promise<RelayHost> {
@@ -54,8 +64,22 @@ export async function createRelayHost(store: DeviceStore, options: RelayClientOp
   })
 
   const client = await createRelayClient(store, options)
+  function machineFeed(runtimeId: string, pairing: AbortSignal) {
+    const release = new AbortController()
+    const access = AbortSignal.any([pairing, release.signal])
+    const revoke = () => release.abort()
+    const connect: ConnectAccountFeed = (receive, signal) => client.connectAccountFeed(runtimeId, receive, signal)
+    const reader = createAccountFeedReader({ connect })
+    access.addEventListener("abort", reader.close, { once: true })
+    return { runtimeId, access, revoke, connect, reader }
+  }
+  let feed: ReturnType<typeof machineFeed> | undefined
   picker = client.snapshot()
   client.onChange((next) => {
+    if (feed && feed.runtimeId !== next.selected?.runtimeId) {
+      feed.revoke()
+      feed = undefined
+    }
     picker = next
     publish()
   })
@@ -88,5 +112,95 @@ export async function createRelayHost(store: DeviceStore, options: RelayClientOp
     },
   }
 
-  return { capability, socket: client.socket, onSelectionChange: client.onSelectionChange }
+  let choice = 0
+  function placementScope(selected: RemoteSelection | undefined) {
+    const [selection, setSelection] = createSignal(selected)
+    const pairing = selected && client.pairingLifetime(selected.runtimeId)
+    return { selection, setSelection, pairing }
+  }
+  let active: ReturnType<typeof placementScope> | undefined
+  return {
+    capability,
+    socket: client.socket,
+    onSelectionChange(listener) {
+      // The shared client parks its first socket until selection and only
+      // announces subsequent choices. The phone needs a scoped mount even
+      // on that first choice, including when cloning chose the project.
+      const first = client.onChange(({ selected }) => {
+        if (!active || !selected) return
+        const previous = active.selection()
+        // Re-pairing restores admission even if the choice did not change.
+        if (!previous || (previous === selected && client.pairingLifetime(selected.runtimeId) !== active.pairing)) listener(true)
+      })
+      const later = client.onSelectionChange(changed => {
+        // An earlier placement id can resolve in place to the same project.
+        choice++
+        if (!changed) active?.setSelection(client.snapshot().selected)
+        listener(changed)
+      })
+      return () => { first(); later() }
+    },
+    placement(select) {
+      const { selected, runtimes } = client.snapshot()
+      const scope = placementScope(selected)
+      active = scope
+      const { selection, pairing } = scope
+      const inputScope = () => inputScopeOf(selection())
+      const machine = runtimes.find(runtime => runtime.runtimeId === selected?.runtimeId)
+      if (!selected || !machine || !pairing || pairing.aborted) return { inputScope }
+      const { runtimeId, placementId: originalId } = selected
+      const originalName = machine.label
+      if (!feed || feed.access.aborted) feed = machineFeed(runtimeId, pairing)
+      const { access, reader, connect } = feed
+      let leaving = false
+      function current() {
+        const snapshot = client.snapshot()
+        const runtime = snapshot.runtimes.find(candidate => candidate.runtimeId === runtimeId)
+        if (access.aborted || active !== scope || !runtime || snapshot.selected !== selection()) throw new Error("The selected project changed.")
+        return runtime
+      }
+      return {
+        inputScope,
+        account: {
+          machineId: runtimeId,
+          reader,
+          get machineName() { return picker?.runtimes.find(runtime => runtime.runtimeId === runtimeId)?.label ?? originalName },
+          get projectId() { return selection()?.placementId ?? originalId },
+          async connect(receive, signal) {
+            current()
+            await connect(receive, signal)
+          },
+          onRevoked(listener) {
+            if (access.aborted) listener()
+            access.addEventListener("abort", listener)
+            return () => access.removeEventListener("abort", listener)
+          },
+          async forget(id) {
+            current()
+            return client.forgetProject(runtimeId, id)
+          },
+          async open(placementId, target, leave = async commit => { commit() }) {
+            const project = projectPlacements(current()).find(candidate => candidate.id === placementId)
+            if (!project) throw new Error("Choose another available project.")
+            if (leaving) throw new Error("A project switch is already in progress.")
+            const destination = { runtimeId, placementId }
+            const request = ++choice
+            if (project.state === "dormant") await client.openProject(destination)
+            if (request !== choice) return
+            // Concurrent saves share the first commit callback.
+            leaving = true
+            try {
+              await leave(() => {
+                current()
+                if (request !== choice) throw new Error("The selected project changed.")
+                select(destination, target)
+              })
+            } finally {
+              leaving = false
+            }
+          },
+        },
+      }
+    },
+  }
 }

@@ -458,8 +458,10 @@
  *  An older service omits it and rejects the mutation that sets it.
  *  Version 133: a paired machine accepts sealed project release and open
  *  requests. Account attaches distinguish explicit opens from reconnects.
+ *  Version 134: a paired machine serves the session feed and accepts project
+ *  removal. Feed rows can carry tool intent, error and resume hints.
  */
-export const RUNTIME_PROTOCOL_VERSION = 133
+export const RUNTIME_PROTOCOL_VERSION = 134
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

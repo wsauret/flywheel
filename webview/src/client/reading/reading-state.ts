@@ -53,6 +53,7 @@ export interface StoredPlace {
 }
 
 const PLACE_KEY = "flywheel.client.reading-place:"
+const placeKey = (sessionId: string, scope?: string) => PLACE_KEY + (scope === undefined ? sessionId : JSON.stringify([scope, sessionId]))
 const VERSION = 1
 
 const decodePlace = Schema.decodeUnknownSync(ReadingStateSchema)
@@ -73,10 +74,10 @@ function readText(text: string): StoredPlace | undefined {
 /** A chat's stored place. A storage that refuses holds none, and `unreadable`
  *  hears of a value that does not read, which stays until the chat's next
  *  place replaces it. */
-export function readStoredPlace(storage: ReadingStorage | undefined, sessionId: string, unreadable: (sessionId: string) => void): ReadingState | undefined {
+export function readStoredPlace(storage: ReadingStorage | undefined, sessionId: string, unreadable: (sessionId: string) => void, scope?: string): ReadingState | undefined {
   let text: string | null = null
   try {
-    text = storage?.getItem(PLACE_KEY + sessionId) ?? null
+    text = storage?.getItem(placeKey(sessionId, scope)) ?? null
   } catch {
     // Blocked storage: the chat opens as one that was never read.
   }
@@ -94,12 +95,13 @@ export function encodePlace(stored: StoredPlace): string {
 /** Stores a chat's place. A storage that refuses it keeps no place of the
  *  chat, because an older one would win over the newer one that the other
  *  storage took. This page still holds the place. */
-export function writeStoredPlace(storage: ReadingStorage | undefined, sessionId: string, text: string): void {
+export function writeStoredPlace(storage: ReadingStorage | undefined, sessionId: string, text: string, scope?: string): void {
+  const key = placeKey(sessionId, scope)
   try {
-    storage?.setItem(PLACE_KEY + sessionId, text)
+    storage?.setItem(key, text)
   } catch {
     try {
-      storage?.removeItem(PLACE_KEY + sessionId)
+      storage?.removeItem(key)
     } catch {
       // Blocked storage answers no read either.
     }
@@ -107,15 +109,15 @@ export function writeStoredPlace(storage: ReadingStorage | undefined, sessionId:
 }
 
 /** Keeps the `limit` most recently read chats of a storage, and answers the
- *  latest of them. A value that does not read counts as the oldest. */
-export function pruneStoredPlaces(storage: ReadingStorage | undefined, limit: number): string | undefined {
+ *  latest in this scope. A value that does not read counts as the oldest. */
+export function pruneStoredPlaces(storage: ReadingStorage | undefined, limit: number, scope?: string): string | undefined {
   try {
     if (storage === undefined) return undefined
     const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index) ?? "").filter((key) => key.startsWith(PLACE_KEY))
     const chats = keys.map((key) => ({ key, stored: readText(storage.getItem(key) ?? "") }))
       .toSorted((left, right) => (right.stored?.readAt ?? 0) - (left.stored?.readAt ?? 0))
     for (const { key } of chats.slice(limit)) storage.removeItem(key)
-    return chats[0]?.stored?.place.sessionId
+    return chats.slice(0, limit).find(({ key, stored }) => stored && key === placeKey(stored.place.sessionId, scope))?.stored?.place.sessionId
   } catch {
     // Blocked storage keeps nothing to bound.
     return undefined

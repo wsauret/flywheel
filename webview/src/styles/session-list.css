@@ -1,6 +1,20 @@
 /* The session list, wherever it appears. */
 
 .session-list { min-width: 0; }
+.session-opening {
+  position: sticky;
+  top: 0;
+  height: 0;
+  z-index: var(--fw-z-popover);
+  pointer-events: none;
+}
+.session-opening > div {
+  padding: var(--fw-s2) var(--fw-s3);
+  background: var(--fw-bg-raised);
+  color: var(--fw-fg);
+  font-size: var(--fw-text-sm);
+  overflow-wrap: anywhere;
+}
 
 .session-group-label {
   /* The label's text sits on the row card's inset, so both share one edge. */
@@ -8,6 +22,7 @@
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-xs);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .session-list-empty {
@@ -15,6 +30,45 @@
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-sm);
 }
+
+/* All headings introduce groups of sessions. */
+.session-project {
+  display: flex; align-items: center; gap: var(--fw-s2); min-width: 0; min-height: 26px;
+  margin-top: var(--fw-s2);
+  padding: 0 var(--fw-s1) 0 var(--fw-s3);
+}
+.session-project-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-list[data-account] .session-group-label, .session-project-name { color: var(--fw-fg); font-size: var(--fw-text-sm); font-weight: 600; }
+.session-project-state { flex: 0 0 auto; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }
+.session-project-note { padding: 0 var(--fw-s3) var(--fw-s1); color: var(--fw-fg-muted); font-size: var(--fw-text-xs); line-height: var(--fw-leading-tight); overflow-wrap: anywhere; }
+
+/* Its text sits on the row titles' edge: row inset, dot, gap. */
+.session-more {
+  display: flex; align-items: center; gap: var(--fw-s1);
+  width: calc(100% - 2 * var(--fw-s1)); min-height: 26px;
+  margin-inline: var(--fw-s1); padding: 0 var(--fw-s2) 0 calc(6px + 2 * var(--fw-s2));
+  border: 0; border-radius: var(--fw-radius-lg);
+  background: transparent; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-weight: 500; text-align: left;
+}
+.session-more:hover { color: var(--fw-fg); background: var(--fw-bg-raised); }
+
+/* A row that names its project keeps two lines on every width: the project,
+   then the step, then the counts. Counts that would leave the step under 6rem
+   wrap out of sight whole, so no number is ever cut. */
+.session-meta:has(> .session-project-tag) { flex-wrap: wrap; height: 1lh; overflow: hidden; font-size: var(--fw-text-xs); }
+.session-project-tag {
+  flex: 0 1 auto; max-width: 40%; min-width: 0; margin-right: auto;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--fw-fg); font-size: var(--fw-text-xs);
+}
+.session-project-tag ~ .session-step { flex: 1 1 min(6rem, 50%); }
+.session-meta:has(> .session-project-tag):has(.session-badge) .session-project-tag { max-width: calc(50% - 4rem); }
+
+.session-pin { flex: none; display: inline-grid; place-items: center; }
+
+/* Muted text needs extra contrast on the raised selection in the rail. */
+.session-row[data-row-key][aria-selected="true"] .session-diff-del { color: color-mix(in srgb, var(--fw-fg) 55%, var(--fw-error)); }
+.session-row[data-row-key][aria-selected="true"] :is(.session-step:not(.step-question), .session-when) { color: color-mix(in srgb, var(--fw-fg) 55%, var(--fw-fg-muted)); }
 
 /* A row is a face over a tray. The face carries everything a person reads and
    slides aside by --session-reveal to show the tray of actions behind it. Only
@@ -103,8 +157,11 @@
 }
 
 .session-when {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
   min-width: 2.6em;
-  text-align: right;
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-xs);
   font-variant-numeric: tabular-nums;
@@ -201,6 +258,8 @@
 /* The swipe measures before detail arrives. Reserve one cell for the run
    action so admission moves neither the tray nor a button under the finger. */
 @media not all and (hover: hover) and (pointer: fine) {
+  /* Pin replaces Copy ID only on the account tray, never in a preview. */
+  .session-row-actions .pin-action ~ .copy-action { display: none; }
   .session-row:has(.preview-action) .session-row-body {
     min-height: 44px;
     /* Reveal the tray over the end of the row, not over its name. */
@@ -210,17 +269,16 @@
   .session-row-actions:has(.preview-action) {
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 48px);
+    grid-template-columns: 60px;
+    grid-auto-columns: minmax(min-content, 48px);
     width: max-content;
   }
   .session-row-actions:has(.preview-action):not(:has(.run-action))::before { content: ""; }
   .session-row-actions:has(.preview-action) .row-action {
     width: auto;
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .session-row-actions:has(.preview-action) .row-action-label {
-    max-width: 100%;
-    overflow-wrap: anywhere;
+    min-width: 34px;
+    border: 0;
+    grid-template-columns: minmax(min-content, 1fr);
   }
   .session-row-actions .row-action.preview-action { background: color-mix(in srgb, var(--fw-info) 22%, transparent); }
   .session-row-actions .row-action.run-action { background: color-mix(in srgb, var(--fw-warning) 20%, transparent); }
@@ -229,6 +287,14 @@
 /* A finger needs more room than a pointer: taller rows, a larger name, and a
    dot that reads at arm's length. */
 @media (pointer: coarse) {
+  .session-project { min-height: 44px; padding: 0 var(--fw-s2) 0 var(--fw-s4); }
+  .session-project .ghost, .ghost.session-new { width: 44px; height: 44px; }
+  /* The taller target must not make the header taller. */
+  .screen-sessions .toolbar > .session-new { margin-block: calc(-1 * var(--fw-s1)); }
+  .session-list[data-account] .session-group-label, .session-project-name { font-size: var(--fw-text); }
+  .session-project-state, .session-project-tag, .session-more, .session-meta:has(> .session-project-tag) { font-size: var(--fw-text-sm); }
+  .session-project-note { padding: 0 var(--fw-s4) var(--fw-s2); font-size: var(--fw-text-sm); }
+  .session-more { min-height: 44px; padding: 0 var(--fw-s3) 0 calc(8px + var(--fw-s2) + var(--fw-s3)); }
   .sheet-footer .peek-open, .sheet-footer .peek-run { min-height: 44px; }
   .session-group-label { padding: var(--fw-s3) var(--fw-s4) var(--fw-s1); }
   .session-list-empty { padding: var(--fw-s4) var(--fw-s3); }
@@ -303,7 +369,7 @@
 .session-found-snippet mark { background: transparent; color: var(--fw-fg); font-weight: 600; }
 
 /* The preview sheet. */
-.peek-head { display: flex; flex-direction: column; gap: var(--fw-s1); padding: 0 var(--fw-s2) var(--fw-s2); }
+.peek-head { overflow-wrap: anywhere; display: flex; flex-direction: column; gap: var(--fw-s1); padding: 0 var(--fw-s2) var(--fw-s2); }
 .peek-stats { min-height: 1lh; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--fw-s2); color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-variant-numeric: tabular-nums; }
 .peek-steps {
   height: min(42cqh, 24rem);

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { Cause, Deferred, Effect, Exit, Scope, Stream } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Scope, Stream } from "effect"
 import { Socket } from "effect/socket"
 
 import { ProjectHeldError, projectHolder } from "../../app-service/runtime/project-serving-lane.js"
@@ -11,7 +11,7 @@ import { powerReserved, type AccountService } from "../../app-service/account/ac
 import type { RelayChannelSocket } from "../../../protocol/modules/remote/relay-channel.js"
 import { decodeJsonFrame, DEFAULT_REMOTE_APP_ORIGIN, fromBase64Url, type OpenFrame, type Placement } from "../../../protocol/modules/remote/relay-protocol.js"
 import { decodeRemoteAccountRequest, type RemoteAccountAnswer, type RemoteAccountRequest } from "../../../protocol/modules/remote/account-requests.js"
-import type { AccountModuleRequestServer } from "../../app-service/account/projects/account-module-services.js"
+import type { AccountModuleRequestServer, AccountModuleServiceOptions } from "../../app-service/account/projects/account-module-services.js"
 import { decodeMachineRequest, machinePlacementId, type MachineAnswer, type MachineRequest } from "../../../protocol/modules/remote/project-creation.js"
 import { sealedSocket } from "../../../protocol/modules/remote/sealed-socket.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../protocol/runtime-liveness.js"
@@ -107,6 +107,7 @@ export function createAccountRelayService(options: {
   /** The account's one clone owner, which a device's request reaches through
    *  the machine placement. */
   readonly projectClone: Pick<AccountProjectClone, "clone">
+  readonly webSessions?: AccountModuleServiceOptions<OpenedProject>["webSessions"]
   readonly keepAwake: KeepAwake
   readonly connectWebSocket?: (url: string) => RelayChannelSocket
   readonly pairingWindowMs?: number
@@ -251,9 +252,13 @@ export function createAccountRelayService(options: {
 
   /** Resolve only ids that this pairing currently offers. A saved id, a
    *  project name, or the other lane's id confers no authority here. */
-  const controlProject = async (device: PairedDevice, runtime: RemoteIdentity, request: Extract<MachineRequest, { type: "project.control" }>): Promise<MachineAnswer> => {
+  const controlProject = async (device: PairedDevice, runtime: RemoteIdentity, request: Extract<MachineRequest, { type: "project.control" | "project.forget" }>): Promise<MachineAnswer> => {
     if (pairedDevice(device.id)?.publicKey !== device.publicKey) return { type: "project.failed", message: "Pair this device with the machine again." }
     const project = options.registry.list().find((entry) => runtime.placementId(entry.address.name) === request.placementId)
+    if (request.type === "project.forget") {
+      if (!options.webSessions) return { type: "project.failed", message: "This machine cannot remove projects." }
+      return { type: "project.forgot", outcome: project ? options.webSessions.forget(project.id) : "unknown" }
+    }
     if (!project) return { type: "project.failed", message: "This machine no longer offers that project. Choose it again in Machines." }
     const { id } = project
     try {
@@ -274,7 +279,7 @@ export function createAccountRelayService(options: {
   }
 
   /** One device's channel to the machine placement: seal it to the device's
-   *  recorded key, read its one request, and answer as the creation moves. */
+   *  recorded key, read its one request, and answer on the sealed socket. */
   const handleMachineOpen = (frame: OpenFrame): Effect.Effect<void> => Effect.scoped(Effect.gen(function*() {
     const runtimeIdentity = yield* bridgeExternalPromise(requireIdentity).owned
     const { ws, streams } = yield* dialRelayDataChannel({ connect, relayUrl, runtimeId: runtimeIdentity.runtimeId, frame, control: machine, stopping: () => disposed })
@@ -287,20 +292,53 @@ export function createAccountRelayService(options: {
     const inner = yield* Socket.fromTransformStream(Effect.succeed(streams))
     const sealed = sealedSocket(inner, { role: "runtime", publicKey: runtimeIdentity.publicKey, sign: runtimeIdentity.sign }, { kind: "paired", publicKey: fromBase64Url(device.publicKey) })
     const request = yield* Deferred.make<MachineRequest, Error>()
-    yield* Effect.forkScoped(Stream.runForEach(Socket.toStream(sealed.socket), (bytes) => Effect.sync(() => {
+    const reader = yield* Effect.forkScoped(Stream.runForEach(Socket.toStream(sealed.socket), (bytes) => Effect.sync(() => {
       try {
         Deferred.doneUnsafe(request, Effect.succeed(decodeJsonFrame(decodeMachineRequest, new TextDecoder().decode(bytes))))
       } catch {
         Deferred.doneUnsafe(request, Effect.fail(new Error("the device sent a request this machine cannot read")))
       }
     })), { startImmediately: true })
-    const { write } = yield* sealed.socket.writer
+    const { write: send } = yield* sealed.socket.writer
+    // A sealed writer waits for the next reader after disconnect. A machine
+    // request has no next reader, including when revocation races disconnect.
+    const ended = Fiber.await(reader).pipe(Effect.andThen(Effect.fail(new Error("The device disconnected."))))
+    const write = (bytes: Uint8Array) => Effect.raceFirst(send(bytes), ended)
     // A device that left meanwhile hears nothing; the creation goes on.
     const answer = (message: MachineAnswer) => write(new TextEncoder().encode(JSON.stringify(message))).pipe(Effect.ignore)
     yield* sealed.established.pipe(Effect.timeoutOrElse({ duration: CREATE_REQUEST_TIMEOUT_MS, orElse: () => Effect.fail(new Error("the device did not complete the handshake in time")) }))
     const asked = yield* Deferred.await(request).pipe(Effect.timeoutOrElse({ duration: CREATE_REQUEST_TIMEOUT_MS, orElse: () => Effect.fail(new Error("the device did not send a request in time")) }))
     machineChannelFailures.end(device.id)
-    if (asked.type === "project.control") {
+    if (asked.type === "account.feed") {
+      const sessions = options.webSessions
+      if (!sessions) return
+      const paired = () => pairedDevice(device.id)?.publicKey === device.publicKey
+      let revoked = false
+      const feed = bridgeExternalPromise(async (closed) => {
+        const check = () => {
+          if (paired()) return
+          revoked = true
+          feed.stop()
+        }
+        check()
+        if (revoked) return
+        const unsubscribe = onRemoteStoresWritten(options.userDataRoot, check)
+        try {
+          // Finish a write already in flight before reporting revocation.
+          await sessions.serve((lines) => Effect.runPromise(write(lines)), closed, (id) => {
+            const project = options.registry.read(id)
+            return project && runtimeIdentity.placementId(project.address.name)
+          })
+        } finally {
+          unsubscribe()
+        }
+      })
+      yield* Effect.raceFirst(feed.owned, Fiber.await(reader))
+      if (!revoked) return
+      // A web feed write contains at least one line. Reserve an empty sealed
+      // frame for a revoked pairing, distinct from a network disconnect.
+      yield* write(new Uint8Array())
+    } else if (asked.type === "project.control" || asked.type === "project.forget") {
       yield* answer(yield* Effect.promise(() => controlProject(device, runtimeIdentity, asked)))
     } else if (asked.type === "placement.resolve") {
       // Releases before 2026-11-25 announced the unkeyed SHA-256 of the root,

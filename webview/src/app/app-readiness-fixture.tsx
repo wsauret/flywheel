@@ -12,7 +12,7 @@ import { fakeClientHost, fakePanelSettings, fakeRuntimeSession, fakeViewState } 
 import type { ClientCommand } from "../../../src/protocol/client/host/host-contract.js"
 import { createClientActions } from "../client/actions.js"
 import { createReadingPlaces } from "../client/reading/reading-place.js"
-import type { PushHostCapability, RemoteHostSnapshot, RemoteHostCapability } from "../host.js"
+import type { AccountHostCapability, AccountTarget, PushHostCapability, RemoteHostSnapshot, RemoteHostCapability } from "../host.js"
 import type { WebModule } from "../web-module.js"
 import type { HistoryEntryState } from "./screens/screen-stack.js"
 import { App, type AppProps } from "./app.js"
@@ -29,11 +29,13 @@ interface HeldProject {
   localSubmissions: readonly LocalChatSubmission[]
 }
 
-export function createAppReadiness(options: { readonly phone?: boolean; readonly push?: PushHostCapability; readonly cold?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection } = {}) {
+export function createAppReadiness(options: { readonly phone?: boolean; readonly watching?: boolean; readonly account?: AccountHostCapability; readonly initialAccountTarget?: AccountTarget; readonly push?: PushHostCapability; readonly cold?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection } = {}) {
   const changes = new Set<() => void>()
   const sent: string[] = []
   const uses: string[] = []
   const themeBackgrounds: (string | undefined)[] = []
+  const needsYou: number[] = []
+  const newChats: string[] = []
   let reconnects = 0
   let appearances = 0
   const remoteChanges = new Set<(snapshot: RemoteHostSnapshot) => void>()
@@ -45,7 +47,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   let remoteSnapshot: RemoteHostSnapshot = {
     deviceLabel: "Phone", selected, pairing: { status: "idle" },
     ...(options.push ? {} : { install: { browser: "Safari", place: "home-screen", steps: [{ glyph: "share", label: "Share" }, { glyph: "add-home", label: "Add to Home Screen" }], canPrompt: false } }),
-    runtimes: [{ runtimeId: "machine", label: "Machine", relay: "wss://example.invalid", placements: [live], presence: "online" }],
+    runtimes: [{ runtimeId: "machine", label: "Machine", relay: "wss://example.invalid", placements: options.watching ? [] : [live], presence: options.watching ? "watching" : "online" }],
   }
   const remote: RemoteHostCapability = {
     deviceId: "phone",
@@ -80,6 +82,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     },
     modules: options.phone ? { ...idle.modules, remote: { relayUrl: "wss://example.invalid", connection: "connected", devices: [], attachedClients: 1, pairing: null, lastError: null, pushPublicKey: "key", projects: [] } } : idle.modules,
     send: async (text) => { sent.push(text) },
+    openNew: async () => { newChats.push("opened") },
     recordCommandUse: async name => { uses.push(name) },
     get settings() { return this.panelSettings },
     get panelSettings() { return fakePanelSettings({
@@ -98,7 +101,12 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     exit: () => {},
     session, connection, actions, readingPlaces: createReadingPlaces({ tab: undefined, shared: undefined }),
     host: fakeClientHost({
-      capabilities: options.phone ? { remote, push: options.push ?? { state: () => "default", current: async () => undefined, subscribe: async () => undefined, unsubscribe: async () => {} } } : {},
+      initialAccountTarget: options.initialAccountTarget,
+      capabilities: {
+        account: options.account,
+        ...(options.phone ? { remote, push: options.push ?? { state: () => "default", current: async () => undefined, subscribe: async () => undefined, unsubscribe: async () => {} } } : {}),
+      },
+      onSummary: summary => { needsYou.push(summary.needsYou ?? 0) },
       onThemeBackground: background => { themeBackgrounds.push(background) },
     }),
     onCommand: listener => { command = listener; return () => {} },
@@ -109,6 +117,8 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     props,
     uses,
     themeBackgrounds,
+    needsYou,
+    newChats,
     theme(name: string) {
       theme = name
       for (const listener of changes) listener()

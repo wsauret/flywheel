@@ -1,4 +1,6 @@
 import { createComponent, createRoot, createSignal, Show, type Component } from "solid-js"
+import { Schema } from "effect"
+import { AccountTargetSchema } from "../../../../../src/protocol/client/projects/account-target.js"
 import { fakeLanes } from "../../../../../tests/helpers/fake-lanes.js"
 import { statusView, tailWindow } from "../../../../../tests/helpers/runtime-views.js"
 import type { FrontendEvent, FrontendMutation, RuntimeQuery, SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
@@ -8,11 +10,16 @@ import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-
 import { createElement, insert, MemoryElement, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
 import { ClientContext } from "../../client-context.js"
 import { fakeClient, fakeClientActions, fakePanelSettings, fakeSessionSummary, fakeViewState } from "../../client-context-fixture.js"
+import type { AccountTarget } from "../../../host.js"
+import type { FeedProjectChats } from "../../../../../src/protocol/client/session/account-feed-reader.js"
+import { createAccountPins } from "../../../client/session/account/account-pins.js"
+import { SessionRail } from "../session-rail.js"
+import { SessionsScreen } from "../sessions-screen.js"
 import { SessionList } from "../session-list.js"
 import { SessionsSheet } from "../sessions-sheet.js"
 import { useSessionActions } from "../session-actions.js"
 
-export function mountPreview(row: SessionRow, fromSheet = false) {
+export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail" | "screen" | "sheet", attached = true) {
   return createRoot((dispose) => {
     const lanes = fakeLanes()
     const reads: RuntimeQuery[] = []
@@ -43,6 +50,7 @@ export function mountPreview(row: SessionRow, fromSheet = false) {
     const [sessions, setSessions] = createSignal(["front", row.id].map((id) => fakeSessionSummary({ id, title: id, shortTitle: `Tab ${id}`, kind: "chat" })))
     const view = fakeViewState({
       sessionId: "front",
+      ...(attached ? { stage: "ready" as const, projectRoot: "/scratch/local" } : {}),
       settings: fakePanelSettings(),
       subscribeStatus(id, listener) {
         if (id !== row.id) throw new Error(id)
@@ -52,7 +60,32 @@ export function mountPreview(row: SessionRow, fromSheet = false) {
       },
     })
     const baselineListeners = lanes.listeners
+    const opened: [string, AccountTarget][] = []
+    const forgotten: string[] = []
+    const reports: string[] = []
+    const [search, setSearch] = createSignal<string>()
+    const [opening, setOpening] = createSignal<string>()
+    let failOpen = false
+    const [projects, setProjects] = createSignal<readonly FeedProjectChats[]>([])
     const client = fakeClient({
+      ...(surface === undefined ? {} : { account: {
+        needsYou: () => 0, search, setSearch, opening, setOpening,
+        projects,
+        ...createAccountPins("machine"),
+        host: {
+          machineName: "Studio", machineId: "machine", projectId: "local",
+          connect: async () => {},
+          async open(project: string, target: AccountTarget) {
+            opened.push([project, Schema.decodeUnknownSync(AccountTargetSchema)(target)])
+            if (failOpen) {
+              failOpen = false
+              throw new Error("unavailable")
+            }
+          },
+          async forget(project: string) { forgotten.push(project); return "removed" as const },
+        },
+      } }),
+      report: (_, message) => { reports.push(message) },
       connection, state: () => ({ ...view, sessions: sessions() }),
       openLocalSheet: component => { setOrigin(false); setSheet(() => component) },
       closeSheet: () => { setSheet(undefined); setOrigin(false) },
@@ -73,23 +106,27 @@ export function mountPreview(row: SessionRow, fromSheet = false) {
     function List() {
       const actions = useSessionActions()
       return <>
-        {fromSheet ? <Show when={origin()}><SessionsSheet /></Show> :
+        {surface === "rail" ? <SessionRail /> : surface === "screen" ? <SessionsScreen /> : fromSheet ? <Show when={origin()}><SessionsSheet /></Show> :
           <SessionList sessions={sessions()} needsYou={view.needsYou} turns={undefined} errors={[]} selected="front" shown={shown()} actions={actions} />}
         <Show when={sheet()} keyed>{Surface => <Surface />}</Show>
       </>
     }
     insert(root, createComponent(ClientContext.Provider, { value: client, get children() { return <List /> } }))
-    const away = nodes(root).find(node => node.dataset.session === row.id)!
-    const tray = away.children.find(node => node.properties.class === "session-row-actions")!
-    // The memory renderer does not lay out the tray that a swipe measures.
-    Object.assign(tray, { offsetWidth: 320 })
-    const query = away.querySelector
-    away.querySelector = selector => selector === ".session-row-actions" ? tray : query(selector)
+    const away = () => nodes(root).find(node => node.dataset.session === row.id)!
+    if (!surface) {
+      const element = away()
+      const tray = element.children.find(node => node.properties.class === "session-row-actions")!
+      // The memory renderer does not lay out the tray that a swipe measures.
+      Object.assign(tray, { offsetWidth: 320 })
+      const query = element.querySelector
+      element.querySelector = selector => selector === ".session-row-actions" ? tray : query(selector)
+    }
     return {
-      dispose, setShown, reads, writes, selected, marked, lanes,
+      failNextOpen() { failOpen = true },
+      dispose, setShown, setProjects, opened, forgotten, reports, reads, writes, selected, marked, lanes,
       elements: () => nodes(root), text: () => textContent(root),
       sheet: () => nodes(root).findLast(node => node.properties.role === "dialog"),
-      row: () => away,
+      row: away,
       gesture(type: string, dx = 0, dy = 0) {
         const list = nodes(root).find(node => node.properties.class === "session-list")!
         const target = nodes(root).find(node => node.properties.class === "session-row-body" && node.parent?.dataset.session === row.id)!

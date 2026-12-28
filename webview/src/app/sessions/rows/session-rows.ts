@@ -1,17 +1,36 @@
-import type { NeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
-import { groupSessionList, type ListedTurns, type SessionListGroup } from "../../../../src/protocol/client/session/session-list-groups.js"
-import type { StoppedChat } from "../../../../src/protocol/session/unread-protocol-types.js"
-import type { SessionSummary } from "../../client/session/view-state.js"
+import type { NeedsYou } from "../../../../../src/protocol/client/session/needs-you.js"
+import { groupSessionList, type ListedTurns, type SessionListGroup } from "../../../../../src/protocol/client/session/session-list-groups.js"
+import type { StoppedChat } from "../../../../../src/protocol/session/unread-protocol-types.js"
+import type { ChatSearchRequest, ChatSearchResult } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import type { SessionSummary } from "../../../client/session/view-state.js"
 
 /** The operations shared by the row's action tray and its preview. */
 export interface SessionRowActions {
   readonly onSelect: (sessionId: string) => void
+  readonly onLivePreview?: (sessionId: string) => void
+  readonly onPin?: (sessionId: string) => void
+  readonly pinned?: (sessionId: string) => boolean
   readonly onCopy?: (sessionId: string) => void
   readonly onClose?: (sessionId: string) => void
   readonly onDelete?: (sessionId: string) => void
   readonly onRename?: (sessionId: string) => void
   readonly onMarkRead?: (sessionId: string) => void
   readonly onMarkUnread?: (sessionId: string) => void
+}
+
+/** The list also dispatches preview, run controls and search. */
+export interface SessionListActions extends SessionRowActions {
+  readonly onRun?: (sessionId: string, action: "interrupt" | "resume") => void
+  readonly onPreview?: (sessionId: string, projectId?: string) => void
+  /** True while an action on the session runs, such as Close or Delete. */
+  readonly working: (sessionId: string) => boolean
+  /** The chats whose messages match a search; without it the list searches titles only. `signal` aborts once a
+   *  later query replaces the search. */
+  readonly searchChats?: (request: ChatSearchRequest, signal: AbortSignal) => Promise<ChatSearchResult>
+  /** Opens a chat that the search found by its messages, landed on the best matching entry. */
+  readonly onOpenAt?: (sessionId: string, entryId: string) => void
+  /** Reports a failed search of the messages. */
+  readonly onSearchFailed?: (cause: unknown) => void
 }
 
 /** One drawn row of the session list. */

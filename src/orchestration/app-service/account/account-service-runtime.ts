@@ -429,8 +429,8 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
           const endpoint = ManagedRuntime.make(projectProtocol(composition).pipe(Layer.provide(webSocketServerLayer({
             lane: options.lane,
             released: () => projects.released(id),
-            token: webToken,
-            port: address.port,
+            token: webToken, port: address.port,
+            accountResponse: (request, origin) => webAddresses.accountResponse(id, request, origin),
             staticResponse: (request) => serveControlUiStatic(request, assets.prepare(), options.lane),
             onListening: (listening) => { webPort = listening.port },
             onConnectionCountChanged: holdWebClients,
@@ -492,8 +492,13 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         throw error
       }
     },
-    startHub: (service) => (webAddresses = startAccountWebAddresses({ lane: options.lane, hubKeyPath: accountHubKeyPath(options.userDataRoot, options.lane), service, registry: options.registry, known, assets, ...(options.startHub ? { startHub: options.startHub } : {}) })),
+    startHub: (service) => (webAddresses = startAccountWebAddresses({
+      lane: options.lane, hubKeyPath: accountHubKeyPath(options.userDataRoot, options.lane), service, registry: options.registry, known, assets,
+      serveWeb: (write, closed): Promise<void> => feed.serveWeb(write, closed), ...(options.startHub ? { startHub: options.startHub } : {}),
+    })),
   })
+  const follow = (project: ProjectComposition, following: ListedChatsOptions): ListedChats => project.composition.client.followListedChats(following)
+  const feed = createAccountFeed({ known, service: projects, follow, closedProjects: untrackedStores(backgroundClient.closedProjects, options.userDataRoot, options.registry, run) })
   // A composition that fails after the hub started must not leave the hub
   // bound, able to request an open, while the failed start exits, nor keep
   // the watch it opened.
@@ -514,12 +519,9 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     // A module whose service cannot start is recorded once for that start, and
     // its fault stays in the report until a start of it succeeds.
     const accountModuleOwner = createAccountModuleServiceOwner({
-      userDataRoot: options.userDataRoot,
-      version: options.version,
-      webClient: assets.settle,
-      registry: options.registry,
-      projects,
-      projectClone,
+      userDataRoot: options.userDataRoot, version: options.version,
+      webClient: assets.settle, webSessions: { serve: feed.serveWeb, forget: known.forget },
+      registry: options.registry, projects, projectClone,
       launcher: options.launcher,
       configOwner: accountConfigOwner,
       onAccountFile: accountFiles.onAccountFile,
@@ -572,7 +574,6 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     // web client build, see the service retire under it.
     const admitted = new Set<BunRawSocketConnection>()
     const publishHolds = (): void => { options.holds?.setConnectionCount(admitted.size) }
-    const follow = (project: ProjectComposition, following: ListedChatsOptions): ListedChats => project.composition.client.followListedChats(following)
     const management = createProjectManagement({
       userDataRoot: options.userDataRoot, accountHome: options.accountHome, registry: options.registry, projects, states: known, follow, maintenance, run, stopping: withdrawn.signal,
       blockers: (project) => project.composition.blockers(),
@@ -587,7 +588,6 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       if (id === undefined || slot?.state !== "open") throw new Error("The project is not open")
       return { id, project: slot.runtime }
     }
-    const feed = createAccountFeed({ known, service: projects, follow, closedProjects: untrackedStores(backgroundClient.closedProjects, options.userDataRoot, options.registry, run) })
     const router = createAccountSocketRouter<BunRawSocketConnection>({
       credential: options.credential,
       canonicalizeProjectRoot: canonicalPathWithMissingTail,

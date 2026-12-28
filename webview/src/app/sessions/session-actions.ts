@@ -1,12 +1,15 @@
+import type { AccountTarget } from "../../host.js"
 import { describeFailure } from "../../client/format/failure-message.js"
 import { sessionNoun, summaryOf } from "../../client/session/view-state.js"
 import { useClient } from "../client-context.js"
 import { copySessionId } from "./copy/session-copy.js"
-import type { SessionListActions } from "./session-list.js"
+import type { SessionListActions } from "./rows/session-rows.js"
 import { HOST_ACTION_NAMES } from "../../../../src/protocol/client/host/host-action-names.js"
-import { effectiveSessionShortTitle, fitSessionTabTitle, sessionTitleProblem, TAB_TITLE_LABEL, type SessionTitlePatch } from "../../../../src/protocol/runtime/app-service-types.js"
+import { refusalStands, effectiveSessionShortTitle, fitSessionTabTitle, sessionTitleProblem, TAB_TITLE_LABEL, type SessionTitlePatch } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { ClientContextValue, ConfirmRequest } from "../client-context.js"
 import { createComponent, createSignal } from "solid-js"
+import { dispatchInterrupt, resumeNotice } from "../../../../src/protocol/client/work/session-controls.js"
+import { controlActionKey } from "../../client/action-key.js"
 import { PreviewSheet } from "./preview/session-preview.js"
 
 /** Edit the stored pair and dispatch only the fields the person changed. */
@@ -50,6 +53,23 @@ export function sessionDeleteRequest(title: string, noun: ReturnType<typeof sess
   }
 }
 
+/** Run an admitted control in the attached project. Resume selects the chat
+ *  first. The client's action owner reports refusals and joins duplicate runs. */
+export function runSessionControl(client: ClientContextValue, id: string, action: "interrupt" | "resume", select: (id: string) => void) {
+  return client.actions.run(controlActionKey(action, id), async () => {
+    if (action === "interrupt") {
+      const refusal = await dispatchInterrupt(client.connection, { id, kind: "chat" })
+      if (refusal) throw new Error(refusal.reason)
+    } else {
+      select(id)
+      const result = await client.connection.dispatch({ type: "chat.resume", sessionId: id })
+      if (!result.ok) throw new Error(result.error)
+      const message = resumeNotice(result)
+      if (message) client.report("info", message)
+    }
+  })
+}
+
 /** The session list's actions, with the confirmations and prompts they need.
  *  Shared by the rail and the sessions sheet. */
 export function useSessionActions(): SessionListActions {
@@ -57,7 +77,10 @@ export function useSessionActions(): SessionListActions {
   const writeClipboardText = client.host.capabilities.writeClipboardText
   const titleOf = (sessionId: string) => summaryOf(client.state(), sessionId)?.title ?? sessionId
   const actions: SessionListActions = {
-    onPreview: (id) => client.openLocalSheet(() => createComponent(PreviewSheet, { id, actions })),
+    onPreview: (id, projectId) => client.openLocalSheet(() => createComponent(PreviewSheet, {
+      id, projectId, actions: client.account ? projectActions(client, actions, projectId) : actions,
+    })),
+    onRun: (id, action) => { void runSessionControl(client, id, action, actions.onSelect) },
     onSelect: (sessionId) => {
       // A listed row's title is already the destination's name, so the pane
       // names it from the catalog without a label.
@@ -85,5 +108,48 @@ export function useSessionActions(): SessionListActions {
     onMarkRead: (sessionId) => client.actions.markRead(sessionId),
     onMarkUnread: (sessionId) => client.actions.markUnread(sessionId),
   }
-  return actions
+  return client.account ? projectActions(client, actions) : actions
+}
+
+/** Account rows use project-qualified operations. Only the attached project's
+ *  rows may reach the current client's detail readers and mutation controls. */
+export function projectActions(client: ClientContextValue, actions: SessionListActions, requested?: string): SessionListActions {
+  const account = client.account!
+  const projectId = requested ?? account.host.projectId
+  const pin = {
+    pinned: (id: string) => account.pinned(projectId, id),
+    onPin: (id: string) => account.togglePin(projectId, id),
+  }
+  if (requested === undefined || (projectId === account.host.projectId && client.state().stage !== "starting" && !refusalStands(client.state().health))) return { ...actions, ...pin }
+  const switchTo = (action?: Extract<AccountTarget, { kind: "session" }>["action"]) => (sessionId: string) => {
+    void openProject(client, projectId, { kind: "session", sessionId, ...(action === undefined ? {} : { action }) })
+  }
+  return {
+    ...pin,
+    working: () => account.opening() === projectId,
+    onRun: (id, action) => switchTo(action)(id),
+    onPreview: id => actions.onPreview?.(id, projectId),
+    onSelect: switchTo(),
+    onLivePreview: switchTo("preview"),
+    onClose: switchTo("close"),
+    onRename: switchTo("rename"),
+    onMarkRead: switchTo("markRead"),
+    onMarkUnread: switchTo("markUnread"),
+    onDelete: switchTo("delete"),
+    ...(actions.onCopy === undefined ? {} : { onCopy: actions.onCopy }),
+  }
+}
+
+/** Only one project switch can own the current client's departure. */
+export async function openProject(client: ClientContextValue, projectId: string, target: AccountTarget) {
+  const account = client.account!
+  if (account.opening() !== undefined) return
+  account.setOpening(projectId)
+  try {
+    await account.host.open(projectId, target, client.leaveProject)
+  } catch {
+    if (!client.signal.aborted) client.report("warning", "Could not open this project. Try again.")
+  } finally {
+    account.setOpening(undefined)
+  }
 }

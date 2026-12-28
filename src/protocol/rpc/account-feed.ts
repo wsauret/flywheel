@@ -33,7 +33,7 @@ export const WaitingChatsSchema = Schema.Struct({ count: Schema.optionalKey(Sche
 
 const AccountFeedProjectSchema = Schema.Struct({
   id: Schema.String,
-  /** The canonical project root. */
+  /** The canonical project root, empty for web readers. */
   root: Schema.String,
   label: Schema.String,
   /** When a client last opened the project, in epoch milliseconds. */
@@ -70,6 +70,12 @@ export const AccountFeedChatSchema = Schema.Struct({
   active: Schema.Boolean,
   /** Whether the service still owes the chat work, by the rule of `isWorkingStatus`. */
   working: Schema.Boolean,
+  /** A hint from the open project's catalog. Only the destination admits the action. */
+  resumable: Schema.optionalKey(Schema.Literal(true)),
+  /** The newest visible step while working, without tool command detail. */
+  step: Schema.optionalKey(Schema.String),
+  /** A live error notice, without its contents. */
+  error: Schema.optionalKey(Schema.Literal(true)),
   /** Whether a chat whose agent works holds messages that the person has not read. */
   unread: Schema.Boolean,
   /** The question that the chat waits on. `openedAt` is its identity. */
@@ -130,12 +136,17 @@ export const ACCOUNT_FEED_LINE_MAX_BYTES = 32 * 1024
  *  A title crosses whole, and every other text is cut to its limit. */
 export function encodeAccountFeedLine(line: AccountFeedLine): string {
   if (line.kind !== "chat") return encodeLine(boundedLine(line))
-  const { title, shortTitle } = line.chat
+  const { title, shortTitle, step } = line.chat
   let parts = ""
   let start = 0
   // A cut inside a character is safe: JSON escapes each half, and the reader joins them again.
   for (; title.length - start > TITLE_PART_LIMIT; start += TITLE_PART_LIMIT) parts += encodeLine({ kind: "chat.title", text: title.slice(start, start + TITLE_PART_LIMIT) })
-  return parts + encodeLine({ ...line, chat: { ...line.chat, title: title.slice(start), ...(shortTitle === undefined ? {} : { shortTitle: boundedText(shortTitle, ROW_TEXT_LIMIT) }) } })
+  return parts + encodeLine({ ...line, chat: {
+    ...line.chat,
+    title: title.slice(start),
+    ...(shortTitle === undefined ? {} : { shortTitle: boundedText(shortTitle, ROW_TEXT_LIMIT) }),
+    ...(step === undefined ? {} : { step: boundedText(step, ROW_TEXT_LIMIT) }),
+  } })
 }
 
 function encodeLine(line: SentLine): string {

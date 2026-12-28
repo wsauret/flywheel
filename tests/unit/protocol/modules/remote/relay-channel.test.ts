@@ -18,6 +18,7 @@ interface Stub {
   readonly pings: string[]
   /** Settles with the server end of the first socket that opens. */
   readonly connected: Promise<Bun.ServerWebSocket<unknown>>
+  readonly closeCode: Promise<number>
   answer: boolean
   stop(): void
 }
@@ -25,6 +26,7 @@ interface Stub {
 function startStub(): Stub {
   const pings: string[] = []
   const connected = Promise.withResolvers<Bun.ServerWebSocket<unknown>>()
+  const closeCode = Promise.withResolvers<number>()
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -34,6 +36,9 @@ function startStub(): Stub {
     websocket: {
       open(ws) {
         connected.resolve(ws)
+      },
+      close(_ws, code) {
+        closeCode.resolve(code)
       },
       message(ws, message) {
         if (typeof message !== "string") return
@@ -51,6 +56,7 @@ function startStub(): Stub {
     url: `ws://127.0.0.1:${server.port}`,
     pings,
     connected: connected.promise,
+    closeCode: closeCode.promise,
     answer: true,
     stop() {
       server.stop(true)
@@ -168,6 +174,18 @@ describe("watchPresence", () => {
   const stubs: Stub[] = []
   afterEach(() => {
     for (const stub of stubs.splice(0)) stub.stop()
+  })
+
+  test("a failed placement update ends the watch with a close code browsers can send", async () => {
+    const stub = startStub()
+    stubs.push(stub)
+    const ended = Promise.withResolvers<string>()
+    const device = { publicKey: new Uint8Array(32), deviceId: "device", sign: async () => new Uint8Array(64) }
+    watchPresence(stub.url, "runtime", device, () => { throw new Error("update failed") }, reason => ended.resolve(reason))
+    const server = await stub.connected
+    server.send(JSON.stringify({ type: "presence", placements: [] }))
+    expect(await ended.promise).toBe("error")
+    expect(await stub.closeCode).toBeWithin(3000, 5000)
   })
 
   test("ends as closed when the relay closes the presence socket, so the caller dials again", async () => {

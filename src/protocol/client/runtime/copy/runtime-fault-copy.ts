@@ -1,9 +1,8 @@
 import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
-import type { RuntimeHealth, RuntimeProtocolRefusal } from "../../../runtime/app-service-types.js"
+import { refusalStands, type RuntimeHealth, type RuntimeProtocolRefusal } from "../../../runtime/app-service-types.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../runtime-liveness.js"
 import type { ServeStartRefusal } from "../../../runtime/serve-handshake.js"
 import { HOST_ACTION_NAMES } from "../../host/host-action-names.js"
-import { refusalStands } from "../runtime-health.js"
 
 type FaultSurface = "web" | "editor" | "phone"
 

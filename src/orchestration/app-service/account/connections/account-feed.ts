@@ -32,6 +32,9 @@ export interface AccountFeed {
    *  once the connection took the lines, and only the newest value of each
    *  row waits for it, so a slow client costs one entry for each row. */
   serve(write: (lines: Uint8Array) => Promise<void>, closed: AbortSignal): Promise<void>
+  /** Like serve, without host paths or failure details. A remote host supplies
+   *  its placement id for each project, or undefined to omit that project. */
+  serveWeb(write: (lines: Uint8Array) => Promise<void>, closed: AbortSignal, projectId?: (id: ProjectId) => string | undefined): Promise<void>
 }
 
 /** What the feed reads of an open project itself. A follower of the feed holds no project. */
@@ -88,6 +91,7 @@ interface FeedProject<Runtime = unknown> {
 }
 
 interface FeedConnection {
+  readonly webId?: (project: FeedProject) => string | undefined
   /** The rows that changed since their last line, in the order they changed. */
   readonly pending: Set<FeedRow>
   readonly sent: Map<FeedRow, string>
@@ -115,15 +119,44 @@ function takeLines(connection: FeedConnection): string {
   return lines
 }
 
+/** Titles can be the person's own words. Only replace the known root there.
+ *  Generated excerpts can also name files outside the project. Match path
+ *  tokens, not URLs, relative names or single slash commands. */
+function webChat(chat: AccountFeedChat, root: string): AccountFeedChat {
+  const relative = (text: string) => root === "/" ? text : text.replaceAll(root, ".")
+  const excerpt = (text: string) => relative(text).replace(
+    /(^|[\s"'`(<[=:])(?:[a-zA-Z]:[\\/]|\\\\|\/[^/\s"'`<>]+\/)[^\s"'`<>)\],;]+/g,
+    "$1[path]",
+  )
+  const title = relative(chat.title)
+  const shortTitle = chat.shortTitle === undefined ? undefined : relative(chat.shortTitle)
+  const step = chat.step === undefined ? undefined : excerpt(chat.step)
+  const line = chat.question?.line === undefined ? undefined : excerpt(chat.question.line)
+  const firstLine = chat.stopped?.firstLine === undefined ? undefined : excerpt(chat.stopped.firstLine)
+  if (title === chat.title && shortTitle === chat.shortTitle && step === chat.step && line === chat.question?.line && firstLine === chat.stopped?.firstLine) return chat
+  return {
+    ...chat, title,
+    ...(shortTitle === undefined ? {} : { shortTitle }),
+    ...(step === undefined ? {} : { step }),
+    ...(chat.question && line !== undefined ? { question: { ...chat.question, line } } : {}),
+    ...(chat.stopped && firstLine !== undefined ? { stopped: { ...chat.stopped, firstLine } } : {}),
+  }
+}
+
 function lineOf(connection: FeedConnection, row: FeedRow): string {
   if (row.kind === "ready") return READY_LINE
-  if (row.kind === "chat") {
-    if (row.line !== undefined) return fresh(connection, row, row.line)
-    return connection.sent.delete(row) ? encodeAccountFeedLine({ kind: "chat.removed", project: row.project.known.id, chat: row.id }) : ""
-  }
   const { project } = row
-  if (project.removed) return connection.sent.delete(project.row) ? encodeAccountFeedLine({ kind: "project.removed", project: project.known.id }) : ""
-  const { id, projectRoot, label, lastUsedAt, state, waiting } = project.known
+  const { known } = project
+  const id = connection.webId ? connection.webId(project) : known.id
+  if (id === undefined) return ""
+  if (row.kind === "chat") {
+    if (row.line === undefined || row.chat === undefined) return connection.sent.delete(row) ? encodeAccountFeedLine({ kind: "chat.removed", project: id, chat: row.id }) : ""
+    const chat = connection.webId ? webChat(row.chat, known.projectRoot) : row.chat
+    return fresh(connection, row, id === known.id && chat === row.chat ? row.line : encodeAccountFeedLine({ kind: "chat", project: id, chat }))
+  }
+  if (project.removed) return connection.sent.delete(project.row) ? encodeAccountFeedLine({ kind: "project.removed", project: id }) : ""
+  const { lastUsedAt, waiting } = known
+  let { projectRoot: root, label, state } = known
   let { chats } = project
   const { attended } = project
   if (row.kind === "listed") {
@@ -135,7 +168,14 @@ function lineOf(connection: FeedConnection, row: FeedRow): string {
     // The chats that the feed holds are not this connection's until it was sent them all.
     chats = { kind: "reading" }
   }
-  return fresh(connection, project.row, encodeAccountFeedLine({ kind: "project", project: { id, root: projectRoot, label, lastUsedAt, state, attended, chats, ...(waiting === undefined ? {} : { waiting }) } }))
+  if (connection.webId) {
+    if (label === root) label = "Project"
+    root = ""
+    if (state.kind === "failed") state = { kind: "failed", error: "Project unavailable" }
+    if (state.kind === "starting") state = { kind: "starting" }
+    if (chats.kind === "unreadable") chats = { kind: "unreadable", reason: "Chats unavailable" }
+  }
+  return fresh(connection, project.row, encodeAccountFeedLine({ kind: "project", project: { id, root, label, lastUsedAt, state, attended, chats, ...(waiting === undefined ? {} : { waiting }) } }))
 }
 
 function fresh(connection: FeedConnection, row: FeedRow, line: string): string {
@@ -453,42 +493,54 @@ export function createAccountFeed<Runtime extends FeedRuntime>(options: AccountF
     }
   }
 
+  async function serve(write: (lines: Uint8Array) => Promise<void>, closed: AbortSignal, webId?: FeedConnection["webId"]): Promise<void> {
+    if (stopping.signal.aborted || closed.aborted) return
+    if (!connections.size) startFollowing(true)
+    let woken = Promise.withResolvers<void>()
+    const wake = (): void => { woken.resolve() }
+    const connection: FeedConnection = { webId, pending: new Set(), sent: new Map(), listed: new Set(), wake }
+    for (const project of projects.values()) connection.pending.add(project.row)
+    connection.pending.add(readyRow)
+    for (const project of projects.values()) {
+      if (!project.complete) continue
+      const { source } = project
+      if (source.kind === "open" && source.loaded) snapshot(connection, project)
+      // A different process may have written between ticks. Validate the
+      // retained version before this reader sees any of the project's chats.
+      if (source.kind === "closed") {
+        source.snapshot = "due"
+        wakeChecks()
+      }
+    }
+    connections.add(connection)
+    closed.addEventListener("abort", wake)
+    try {
+      while (!closed.aborted && !stopping.signal.aborted) {
+        woken = Promise.withResolvers<void>()
+        const lines = takeLines(connection)
+        if (lines.length > 0) await write(encoder.encode(lines))
+        else await woken.promise
+      }
+    } finally {
+      closed.removeEventListener("abort", wake)
+      connections.delete(connection)
+    }
+  }
+
   return {
     start() {
       if (!unwatch && !stopping.signal.aborted) deferred ??= setImmediate(startFollowing).unref()
     },
-    async serve(write, closed) {
-      if (stopping.signal.aborted || closed.aborted) return
-      if (!connections.size) startFollowing(true)
-      let woken = Promise.withResolvers<void>()
-      const wake = (): void => { woken.resolve() }
-      const connection: FeedConnection = { pending: new Set(), sent: new Map(), listed: new Set(), wake }
-      for (const project of projects.values()) connection.pending.add(project.row)
-      connection.pending.add(readyRow)
-      for (const project of projects.values()) {
-        if (!project.complete) continue
-        const { source } = project
-        if (source.kind === "open" && source.loaded) snapshot(connection, project)
-        // A different process may have written between ticks. Validate the
-        // retained version before this reader sees any of the project's chats.
-        if (source.kind === "closed") {
-          source.snapshot = "due"
-          wakeChecks()
-        }
-      }
-      connections.add(connection)
-      closed.addEventListener("abort", wake)
-      try {
-        while (!closed.aborted && !stopping.signal.aborted) {
-          woken = Promise.withResolvers<void>()
-          const lines = takeLines(connection)
-          if (lines.length > 0) await write(encoder.encode(lines))
-          else await woken.promise
-        }
-      } finally {
-        closed.removeEventListener("abort", wake)
-        connections.delete(connection)
-      }
+    serve,
+    serveWeb(write, closed, projectId) {
+      if (!projectId) return serve(write, closed, (project) => project.known.id)
+      // The registry no longer knows a removed project. Keep its placement
+      // for this connection until the last pending row leaves.
+      const placements = new WeakMap<FeedProject, string | undefined>()
+      return serve(write, closed, (project) => {
+        if (!placements.has(project)) placements.set(project, projectId(project.known.id))
+        return placements.get(project)
+      })
     },
     dispose() {
       if (disposal) return disposal

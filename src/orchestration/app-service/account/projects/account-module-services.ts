@@ -18,6 +18,8 @@ import { ProjectExecutionStopping } from "../../executor/project-execution-chann
 import type { RuntimeFaultReporter } from "../../executor/runtime-fault-reporting.js"
 import type { AccountProjectClone } from "../project-management/account-project-clone.js"
 import type { AccountProjectRegistry } from "../account-project-registry.js"
+import type { AccountFeed } from "../connections/account-feed.js"
+import type { ProjectStates } from "../known/project-states.js"
 import { powerReserved, type AccountService } from "../account-service.js"
 import type { SettledControlUiAssetState } from "../web-serving/control-ui-assets.js"
 
@@ -85,6 +87,8 @@ export interface AccountModuleServiceOptions<Runtime extends { dispose(): Promis
   readonly version: string
   readonly registry: AccountProjectRegistry
   readonly projects: AccountService<Runtime>
+  /** Machine-wide access for an admitted device. Neither operation opens a project. */
+  readonly webSessions?: { readonly serve: AccountFeed["serveWeb"]; readonly forget: ProjectStates["forget"] }
   /** The account's one owner of project creation from a repository. */
   readonly projectClone: Pick<AccountProjectClone, "clone">
   readonly launcher: LauncherContext

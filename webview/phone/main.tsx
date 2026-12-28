@@ -202,11 +202,16 @@ async function main(): Promise<void> {
   const pageTitle = document.title
   const initialAddress = takeSessionAddress(window)
   if (initialAddress) relay.capability.select(initialAddress.selection)
-  const client = mountPerPlacement(relay, (sessionId, notification) => {
+  const navigation = browserNavigation()
+  const selectedScope = () => inputScopeOf(relay.capability.snapshot().selected)
+  const client = mountPerPlacement(relay, (sessionId, notification, select, target) => {
+    const { inputScope, account } = relay.placement(select)
     let pendingAddress = notification
+    let pendingTarget = target
     return mountClient(root, {
       surface: "phone",
-      inputScope: () => inputScopeOf(relay.capability.snapshot().selected),
+      inputScope,
+      ...(target === undefined ? {} : { initialAccountTarget: target }),
       socket: relay.socket,
       ...(sessionId === undefined ? {} : { initialSessionId: sessionId }),
       ...(notification === undefined ? {} : { initialAtNewest: true }),
@@ -218,6 +223,7 @@ async function main(): Promise<void> {
           window.open(url, "_blank", "noopener")
         },
         remote: relay.capability,
+        ...(account === undefined ? {} : { account }),
         push,
         replacement: {
           async prepare() {
@@ -238,11 +244,16 @@ async function main(): Promise<void> {
           },
           async commit() {
             if (pendingAddress !== undefined) restoreSessionAddress(window, pendingAddress)
+            if (pendingTarget) {
+              const entry = navigation.state
+              navigation.replaceState({ ...(entry instanceof Object ? entry : {}), flywheelAccountScope: inputScope(), flywheelAccountTarget: pendingTarget })
+            }
             location.reload()
           },
         },
       },
       onThemeBackground,
+      onAccountTargetHandled: () => { pendingTarget = undefined },
       onSummary: (summary) => {
         if (summary.ready) pendingAddress = undefined
         document.title = needsYouTitle(summary.needsYou ?? 0, pageTitle)
@@ -251,8 +262,9 @@ async function main(): Promise<void> {
       onDiagnostic: (message, detail) => console.warn(message, detail),
     })
   }, {
-    navigation: browserNavigation(),
-    shownChat: () => readShownChat(inputScopeOf(relay.capability.snapshot().selected)),
+    navigation,
+    inputScope: selectedScope,
+    shownChat: () => readShownChat(selectedScope()),
   }, initialAddress)
   installKeyboardInset(root)
   // A notification tapped while this page is open can arrive as a hash

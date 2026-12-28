@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto"
+import { createHmac, randomBytes } from "node:crypto"
 import { Redacted } from "effect"
 
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -18,6 +18,8 @@ export interface HubKey {
   readonly mintCode: () => Promise<string>
   /** The key, for a code that works. The code never works again. */
   readonly redeem: (code: string | undefined) => Promise<string | undefined>
+  /** Durable credential scoped to a project listener, never the hub key. */
+  readonly projectGrant: (id: string, origin: string) => Promise<string>
   readonly admits: (key: string | undefined) => Promise<boolean>
 }
 
@@ -48,6 +50,9 @@ export function createHubKey(path: string, now: () => number = Date.now): HubKey
       const key = Redacted.value(await load())
       log.info("a browser exchanged a code of the web command for the hub's key")
       return key
+    },
+    async projectGrant(id, origin) {
+      return createHmac("sha256", Redacted.value(await load())).update(JSON.stringify(["web-sessions", id, origin])).digest("hex")
     },
     async admits(key) {
       return key !== undefined && authorizeToken(key, Redacted.value(await load()))

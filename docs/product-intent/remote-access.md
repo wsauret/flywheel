@@ -32,7 +32,7 @@ On the phone a session sits one screen above the session list, and its header na
 
 ## PI-REMOTE-026: Session rows show each session's state and changes
 
-The session header and rows show the full session title once, shortened only to fit. They show closed, open and idle, or open and running by the terminal tab spinner rule. Outside a search, a row in the web client has at most two lines. The second line holds a working session's intent, never raw shell text, or a question that waits for an answer, and the lines added, changed and removed when there are any. A resting row with neither has one line. Every swipe control fits into the height of its row.
+The session header and rows show the session title once, shortened only to fit. Rows show closed, idle or running as terminal tabs do. Outside search, a web row has at most two lines. The second names the project in mixed lists, shows the working session's intent or waiting question, never raw shell text, and gives nonzero change counts. When space is short, counts give way to the text and remain in the preview. An empty second line disappears on a resting row. Swipe controls fit the row.
 
 ## PI-REMOTE-041: Session row controls include a preview
 

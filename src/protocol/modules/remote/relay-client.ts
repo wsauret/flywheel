@@ -1,11 +1,12 @@
 import { Effect, Layer } from "effect"
 import { Socket } from "effect/socket"
 
+import type { ForgetProjectOutcome } from "../../runtime/account-attach.js"
 import { reconnectBackoffMs } from "../../runtime/reconnect-backoff.js"
 import { attachDeviceChannel, RelayRefusal, watchPresence, type PresenceWatch } from "./relay-channel.js"
 import type { MachinePicker, MachinePickerSnapshot, ProjectControl, RemoteCreation, RemotePairing, RemoteRuntimeSummary, RemoteStart } from "./machine-picker.js"
 import { parseRepository } from "../../git/repository-reference.js"
-import { controlProject, ProjectControlFailure, type ProjectAction, type ProjectState, isMachinePlacement, requestProjectCreation, resolveLegacyPlacement } from "./project-creation.js"
+import { connectAccountFeed, controlProject, forgetProject, ProjectControlFailure, type ProjectAction, type ProjectState, isMachinePlacement, requestProjectCreation, resolveLegacyPlacement } from "./project-creation.js"
 import { deviceIdentity, type DeviceStore, type PairedRuntime, type RemoteSelection } from "./relay-device.js"
 import { pairDevice } from "./relay-pairing.js"
 import { fromBase64Url, RELAY_PROJECT_START_TIMEOUT_MS, type Placement } from "./relay-protocol.js"
@@ -38,6 +39,15 @@ import { sealedSocket } from "./sealed-socket.js"
 const PRESENCE_MAX_ATTEMPT = 8
 
 export interface RelayClient extends MachinePicker {
+  /** Ends on revocation, forgetting or replacement, even between connections.
+   *  An unknown machine has no pairing. */
+  pairingLifetime(runtimeId: string): AbortSignal | undefined
+  /** Streams one paired machine's account list until aborted. Disconnects
+   *  reject; only confirmed pairing loss calls onRevoked. */
+  connectAccountFeed(runtimeId: string, onData: (chunk: Uint8Array) => void, signal: AbortSignal, onRevoked?: () => void): Promise<void>
+  /** Removes an unused placement from the list, without opening it. Rejects
+   *  if the machine cannot confirm the outcome. */
+  forgetProject(runtimeId: string, placementId: string): Promise<ForgetProjectOutcome>
   /** A deliberate picker open, before selection. Rejects with the machine's
    *  reason. Older machines wake on attach instead. Never call on redial. */
   openProject(selection: RemoteSelection): Promise<void>
@@ -78,6 +88,7 @@ interface EarlierIdQuestion {
 }
 
 interface RuntimeState {
+  readonly lifetime: AbortController
   readonly controls: Map<string, ProjectControl & { readonly reason?: ProjectControlFailure["reason"] }>
   readonly checks: Map<string, { timer?: ReturnType<typeof setTimeout> }>
   paired: PairedRuntime
@@ -147,9 +158,13 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     return state.placements.some((placement) => isMachinePlacement(state.paired.runtimeId, placement) && placement.protocolVersion >= 133)
   }
 
-  function ask(state: RuntimeState, placementId: string, action: ProjectAction) {
+  function machineAddress(state: RuntimeState) {
     const { relay, runtimeId, publicKey } = state.paired
-    return controlProject({ relay, runtimeId, runtimePublicKey: publicKey, device: identity }, placementId, action)
+    return { relay, runtimeId, runtimePublicKey: publicKey, device: identity }
+  }
+
+  function ask(state: RuntimeState, placementId: string, action: ProjectAction) {
+    return controlProject(machineAddress(state), placementId, action)
   }
 
   // Pairings share no project id. Expire other machines' lane conflicts,
@@ -174,6 +189,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
   }
 
   function stopWatching(state: RuntimeState): void {
+    state.lifetime.abort()
     state.watch?.close()
     clearTimeout(state.retry)
     for (const check of state.checks.values()) clearTimeout(check.timer)
@@ -316,7 +332,10 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
         state.presence = "offline"
         publish()
       }
-      if (reason === "device_not_paired") return
+      if (reason === "device_not_paired") {
+        state.lifetime.abort(new RelayRefusal(reason))
+        return
+      }
       if (closed || !runtimes.has(state.paired.runtimeId)) return
       state.retry = setTimeout(() => watch(state), reconnectBackoffMs(state.attempt))
       state.attempt = Math.min(state.attempt + 1, PRESENCE_MAX_ATTEMPT)
@@ -402,7 +421,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
   function adopt(paired: PairedRuntime): void {
     const existing = runtimes.get(paired.runtimeId)
     if (existing) stopWatching(existing)
-    const state: RuntimeState = { paired, controls: new Map(), checks: new Map(), placements: [], presence: "watching", watch: undefined, attempt: 0, retry: undefined }
+    const state: RuntimeState = { paired, lifetime: new AbortController(), controls: new Map(), checks: new Map(), placements: [], presence: "watching", watch: undefined, attempt: 0, retry: undefined }
     runtimes.set(paired.runtimeId, state)
     watch(state)
   }
@@ -530,6 +549,29 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     async setLabel(label) {
       await store.setLabel(label)
       publish()
+    },
+    pairingLifetime: runtimeId => runtimes.get(runtimeId)?.lifetime.signal,
+    async connectAccountFeed(runtimeId, onData, signal, onRevoked) {
+      const state = runtimes.get(runtimeId)
+      if (!state) throw new Error("This device is not paired with that machine.")
+      const lifetime = state.lifetime.signal
+      try {
+        lifetime.throwIfAborted()
+        await connectAccountFeed(machineAddress(state), onData, AbortSignal.any([signal, lifetime]))
+      } catch (cause) {
+        if (signal.aborted) return
+        const reason = lifetime.aborted ? lifetime.reason : cause
+        if (reason instanceof RelayRefusal && reason.reason === "device_not_paired") {
+          state.lifetime.abort(reason)
+          onRevoked?.()
+        }
+        throw cause
+      }
+    },
+    async forgetProject(runtimeId, placementId) {
+      const state = runtimes.get(runtimeId)
+      if (!state) throw new Error("This device is not paired with that machine.")
+      return forgetProject(machineAddress(state), placementId, state.lifetime.signal)
     },
     refreshRelease,
     openProject: (selection) => control(selection, "open"),

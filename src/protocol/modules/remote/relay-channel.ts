@@ -148,9 +148,13 @@ export function relayChannelStreams(ws: RelayChannelSocket, timing: HeartbeatTim
 
 /** Installs a device channel's handshake at open. A close, error or timeout
  *  before open rejects the dial. */
-function openWebSocket<A>(url: string, opened: (socket: WebSocket) => Promise<A>): Promise<A> {
+function openWebSocket<A>(url: string, opened: (socket: WebSocket) => Promise<A>, signal?: AbortSignal): Promise<A> {
   return new Promise<A>((resolve, reject) => {
+    signal?.throwIfAborted()
     const ws = new WebSocket(url)
+    const abort = () => ws.close(1000)
+    signal?.addEventListener("abort", abort, { once: true })
+    ws.addEventListener("close", () => signal?.removeEventListener("abort", abort), { once: true })
     const timer = setTimeout(() => {
       ws.close(1000)
       reject(new Error("relay did not accept the connection in time"))
@@ -292,6 +296,8 @@ export interface DeviceChannel {
 }
 
 const DEVICE_OPEN_TIMEOUT_MS = 15_000
+// Browsers cannot send the reserved protocol-error code 1002.
+const DEVICE_PROTOCOL_ERROR = 4002
 
 /** Opens a device socket to the relay and answers its challenge with `answer`.
  *  Resolves once the relay says `attached`, with the binary lane already
@@ -300,8 +306,8 @@ const DEVICE_OPEN_TIMEOUT_MS = 15_000
  *  refusal until that callback settles. Its signal cancels the wait when this
  *  socket attaches. A resolved callback rejects with `runtime_starting` so the
  *  caller can attach to the now-live runtime. */
-function openDeviceChannel(relayUrl: string, runtimeId: string, answer: (nonce: string) => Promise<DeviceFrame>, waitForStarted?: (signal: AbortSignal) => Promise<void>): Promise<DeviceChannel> {
-  return openWebSocket(`${relayUrl}/device/${runtimeId}`, (ws) => attachChannel(ws, answer, waitForStarted))
+function openDeviceChannel(relayUrl: string, runtimeId: string, answer: (nonce: string) => Promise<DeviceFrame>, waitForStarted?: (signal: AbortSignal) => Promise<void>, signal?: AbortSignal): Promise<DeviceChannel> {
+  return openWebSocket(`${relayUrl}/device/${runtimeId}`, (ws) => attachChannel(ws, answer, waitForStarted), signal)
 }
 
 function attachChannel(ws: WebSocket, answer: (nonce: string) => Promise<DeviceFrame>, waitForStarted?: (signal: AbortSignal) => Promise<void>): Promise<DeviceChannel> {
@@ -331,7 +337,7 @@ function attachChannel(ws: WebSocket, answer: (nonce: string) => Promise<DeviceF
         attached.reject(new RelayRefusal(frame.reason))
       }
     })().catch((cause: unknown) => {
-      ws.close(1002, "protocol error")
+      ws.close(DEVICE_PROTOCOL_ERROR, "protocol error")
       attached.reject(cause instanceof Error ? cause : new Error(String(cause)))
     })
   })
@@ -349,7 +355,7 @@ function attachChannel(ws: WebSocket, answer: (nonce: string) => Promise<DeviceF
 /** Attaches a paired device to one placement. `waitForStarted` retains the
  *  wake socket until presence reports live or this socket attaches, so a
  *  startup refusal can arrive. Attachment aborts the callback's signal. */
-export function attachDeviceChannel(relayUrl: string, runtimeId: string, placementId: string, device: DeviceIdentity, waitForStarted?: (signal: AbortSignal) => Promise<void>): Promise<DeviceChannel> {
+export function attachDeviceChannel(relayUrl: string, runtimeId: string, placementId: string, device: DeviceIdentity, waitForStarted?: (signal: AbortSignal) => Promise<void>, signal?: AbortSignal): Promise<DeviceChannel> {
   return openDeviceChannel(relayUrl, runtimeId, async (nonce) => ({
     type: "attach",
     runtimeId,
@@ -357,7 +363,7 @@ export function attachDeviceChannel(relayUrl: string, runtimeId: string, placeme
     publicKey: toBase64Url(device.publicKey),
     placementId,
     signature: toBase64Url(await device.sign(deviceAttachSigningBytes({ nonce, runtimeId, deviceId: device.deviceId }))),
-  }), waitForStarted)
+  }), waitForStarted, signal)
 }
 
 /** Opens the one pairing channel a window admits. */
@@ -395,7 +401,7 @@ export function watchPresence(relayUrl: string, runtimeId: string, device: Devic
         } else if (frame.type === "presence") onPlacements(frame.placements)
         else if (frame.type === "rejected") end(frame.reason)
       })().catch(() => {
-        socket.close(1002, "protocol error")
+        socket.close(DEVICE_PROTOCOL_ERROR, "protocol error")
         end("error")
       })
     })

@@ -6,6 +6,8 @@ import type { ProjectReading, ProjectStates } from "./known/project-states.js"
 import { projectOpenFailure } from "../project-state/project-state-errors.js"
 import type { ControlUiAssets, ControlUiAssetState } from "./web-serving/control-ui-assets.js"
 import { startAccountHub, type AccountHubOptions, type AccountHubProject, type Hub } from "./web-serving/hub.js"
+import type { AccountFeed } from "./connections/account-feed.js"
+import { createBrowserSessions } from "./web-serving/browser-sessions.js"
 import { createHubKey } from "./web-serving/hub-key.js"
 import { keepProjectAddresses, type ProjectAddressReading } from "./web-serving/project-addresses.js"
 
@@ -69,10 +71,13 @@ export interface AccountWebAddressOptions<Runtime extends BrowserProject> {
   readonly registry: Pick<AccountProjectRegistry, "list" | "read" | "watch"> & Partial<AccountReleaseStore>
   readonly known: Pick<ProjectStates, "list" | "read" | "forget">
   readonly assets: Pick<ControlUiAssets, "prepare" | "openable">
+  readonly serveWeb?: AccountFeed["serveWeb"]
   readonly startHub?: (options: AccountHubOptions) => Hub
 }
 
 export interface AccountWebAddresses {
+  /** Answers a project listener after its token, origin and lane checks. */
+  readonly accountResponse: (id: ProjectId, request: Request, origin: string) => Promise<Response>
   /** A link to the hub that lets one browser in once, for the web command to
    *  open (ARCH-PROTOCOL-083). Rejects when the hub's key cannot be kept. */
   readonly hubLink: () => Promise<string>
@@ -91,7 +96,7 @@ export function startAccountWebAddresses<Runtime extends BrowserProject>(options
   const key = createHubKey(options.hubKeyPath)
   // The hub starts first, because a project's address links to the origin
   // the hub bound.
-  const hub = (options.startHub ?? startAccountHub)({
+  const hubOptions: AccountHubOptions = {
     lane: options.lane,
     key,
     listProjects: async () => known.list().map((project) => hubProject(project, service.project(project.id), assets.prepare(), service.released(project.id))),
@@ -109,7 +114,9 @@ export function startAccountWebAddresses<Runtime extends BrowserProject>(options
       }
     },
     forgetProject: async (id) => known.forget(id),
-  })
+  }
+  const sessions = options.serveWeb && createBrowserSessions(options.lane, key, hubOptions.openProject, hubOptions.forgetProject, options.serveWeb)
+  const hub = (options.startHub ?? startAccountHub)({ ...hubOptions, handoff: sessions?.handoff })
   // Only older pages omit their lane. The other service owns its release
   // record, so only a fresh read can tell whether this is a stale redial.
   let otherReleases: ProjectReleaseStore | undefined
@@ -135,6 +142,7 @@ export function startAccountWebAddresses<Runtime extends BrowserProject>(options
     hubOrigin: hub.origin,
   })
   return {
+    accountResponse: sessions?.accountResponse ?? (async () => new Response(null, { status: 403 })),
     hubLink: async () => `${hub.origin}/#code=${await key.mintCode()}`,
     release: addresses.release,
     stop: () => {

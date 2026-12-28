@@ -40,6 +40,7 @@ export interface AccountHubOptions {
   /** Forgets one registered project so no surface offers it again until it is opened here. */
   readonly forgetProject: (id: string) => Promise<ForgetProjectOutcome>
   readonly key: HubKey
+  readonly handoff?: (id: string, link: string) => string
 }
 
 /** Starts the account-owned wake surface on its lane's fixed loopback
@@ -226,7 +227,7 @@ export function createAccountHubHandler(options: AccountHubOptions, origin: stri
     const listed = await projects()
     const project = listed.find((candidate) => candidate.id === id)
     if (!project) return renderList(listed, "gone")
-    if (project.state === "open" && project.link) return { link: project.link }
+    if (project.state === "open" && project.link) return { link: options.handoff?.(id, project.link) ?? project.link }
     if (project.state === "failed" || project.state === "unavailable") return renderList(listed, "failed")
     if (project.state === "asleep" && project.released) return renderList(listed, undefined)
     if (project.state === "asleep") start(id, false)

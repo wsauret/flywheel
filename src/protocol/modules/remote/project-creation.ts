@@ -1,7 +1,8 @@
 import { Deferred, Effect, Schema, Stream } from "effect"
 import { Socket } from "effect/socket"
 
-import { attachDeviceChannel, type DeviceIdentity } from "./relay-channel.js"
+import type { ForgetProjectOutcome } from "../../runtime/account-attach.js"
+import { RelayRefusal, attachDeviceChannel, type DeviceIdentity } from "./relay-channel.js"
 import { decodeJsonFrame, fromBase64Url, RELAY_PROJECT_START_TIMEOUT_MS, type Placement } from "./relay-protocol.js"
 import { sealedSocket } from "./sealed-socket.js"
 
@@ -15,7 +16,8 @@ import { sealedSocket } from "./sealed-socket.js"
  *  opened it, or why it could not. The relay sees one more placement and
  *  ciphertext, so the relay contract does not change. The same channel also
  *  resolves legacy placement ids and carries project release, status,
- *  cancellation and explicit open requests (PI-REMOTE-054).
+ *  cancellation and explicit open requests (PI-REMOTE-054), project removal
+ *  and the web account feed.
  *
  *  The device never names a path on the machine. It names a repository
  *  (`repository-reference.ts`), and the machine derives the folder from the
@@ -48,7 +50,11 @@ const ProjectControlSchema = Schema.Struct({
 })
 export type ProjectAction = typeof ProjectControlSchema.Type["action"]
 /** The device's one request on the machine placement's channel. */
-const MachineRequestSchema = Schema.Union([ProjectCreateRequestSchema, PlacementResolveRequestSchema, ProjectControlSchema])
+const MachineRequestSchema = Schema.Union([
+  ProjectCreateRequestSchema, PlacementResolveRequestSchema, ProjectControlSchema,
+  Schema.Struct({ type: Schema.Literal("project.forget"), placementId: Schema.NonEmptyString }),
+  Schema.Struct({ type: Schema.Literal("account.feed") }),
+])
 export type MachineRequest = typeof MachineRequestSchema.Type
 
 /** The machine's answers, in order: `project.opening` once the clone is
@@ -66,10 +72,12 @@ const ProjectStateSchema = Schema.Struct({ type: Schema.Literal("project.state")
 const ProjectControlFailedSchema = Schema.Struct({ ...ProjectFailedSchema.fields, reason: Schema.optionalKey(Schema.Literal("held")) })
 const ProjectControlAnswerSchema = Schema.Union([ProjectStateSchema, ProjectControlFailedSchema])
 export type ProjectState = typeof ProjectStateSchema.Type["state"]
-export type MachineAnswer = typeof ProjectControlAnswerSchema.Type | typeof ProjectCreationAnswerSchema.Type | typeof PlacementResolvedSchema.Type
+const ProjectForgotSchema = Schema.Struct({ type: Schema.Literal("project.forgot"), outcome: Schema.Literals(["removed", "unknown", "in-use"]) })
+export type MachineAnswer = typeof ProjectForgotSchema.Type | typeof ProjectControlAnswerSchema.Type | typeof ProjectCreationAnswerSchema.Type | typeof PlacementResolvedSchema.Type
 
 const decodeOptions = { onExcessProperty: "error" } as const
 export const decodeMachineRequest = Schema.decodeUnknownSync(MachineRequestSchema, decodeOptions)
+const decodeProjectForgot = Schema.decodeUnknownSync(Schema.Union([ProjectForgotSchema, ProjectFailedSchema]), decodeOptions)
 const decodeProjectState = Schema.decodeUnknownSync(ProjectControlAnswerSchema, decodeOptions)
 const decodeProjectCreationAnswer = Schema.decodeUnknownSync(ProjectCreationAnswerSchema, decodeOptions)
 const decodePlacementResolved = Schema.decodeUnknownSync(PlacementResolvedSchema, decodeOptions)
@@ -99,8 +107,8 @@ export interface ProjectCreationRequest extends MachineChannelAddress {
  *  once the machine has opened it. Rejects with a message a person can act
  *  on: the machine's own reason, or that the channel ended first. */
 export async function requestProjectCreation(request: ProjectCreationRequest): Promise<CreatedProject> {
-  return await machineExchange<CreatedProject>(request, { type: "project.create", repository: request.repository }, "The machine stopped answering. If it finished the clone, the project appears in its list.", (text, settle) => {
-    const answer = decodeJsonFrame(decodeProjectCreationAnswer, text)
+  return await machineExchange<CreatedProject>(request, { type: "project.create", repository: request.repository }, "The machine stopped answering. If it finished the clone, the project appears in its list.", (bytes, settle) => {
+    const answer = decodeJsonFrame(decodeProjectCreationAnswer, new TextDecoder().decode(bytes))
     switch (answer.type) {
       case "project.opening":
         request.onOpening({ placementId: answer.placementId, projectLabel: answer.projectLabel })
@@ -121,8 +129,8 @@ export async function requestProjectCreation(request: ProjectCreationRequest): P
  *  travels sealed, so the relay never sees the earlier id again.
  *  Compatibility: last written by v0.1.4. */
 export async function resolveLegacyPlacement(address: MachineChannelAddress, placementId: string): Promise<string | undefined> {
-  return await machineExchange<string | undefined>(address, { type: "placement.resolve", placementId }, "The machine stopped answering.", (text, settle) => {
-    settle(Effect.succeed(decodeJsonFrame(decodePlacementResolved, text).placementId))
+  return await machineExchange<string | undefined>(address, { type: "placement.resolve", placementId }, "The machine stopped answering.", (bytes, settle) => {
+    settle(Effect.succeed(decodeJsonFrame(decodePlacementResolved, new TextDecoder().decode(bytes)).placementId))
   })
 }
 
@@ -140,17 +148,34 @@ export class ProjectControlFailure extends Error {
  *  open may undo a release. A channel failure leaves the outcome unknown:
  *  query status rather than replaying the action. */
 export async function controlProject(address: MachineChannelAddress, placementId: string, action: ProjectAction): Promise<ProjectState> {
-  return machineExchange<ProjectState>(address, { type: "project.control", placementId, action }, "The machine stopped answering. Check the project status.", (text, settle) => {
-    const answer = decodeJsonFrame(decodeProjectState, text)
+  return machineExchange<ProjectState>(address, { type: "project.control", placementId, action }, "The machine stopped answering. Check the project status.", (bytes, settle) => {
+    const answer = decodeJsonFrame(decodeProjectState, new TextDecoder().decode(bytes))
     settle(answer.type === "project.failed" ? Effect.fail(new ProjectControlFailure(answer.message, answer)) : Effect.succeed(answer.state))
   })
 }
 
+/** Removes only an unused project. A lost answer leaves the outcome unknown. */
+export function forgetProject(address: MachineChannelAddress, placementId: string, signal: AbortSignal): Promise<ForgetProjectOutcome> {
+  return machineExchange<ForgetProjectOutcome>(address, { type: "project.forget", placementId }, "The machine stopped answering.", (bytes, settle) => {
+    const answer = decodeJsonFrame(decodeProjectForgot, new TextDecoder().decode(bytes))
+    settle(answer.type === "project.failed" ? Effect.fail(new Error(answer.message)) : Effect.succeed(answer.outcome))
+  }, signal)
+}
+
+/** Delivers sealed account feed bytes without decoding partial lines or UTF-8.
+ *  An empty sealed frame reports revocation. Other disconnects are retryable. */
+export function connectAccountFeed(address: MachineChannelAddress, onData: (chunk: Uint8Array) => void, signal: AbortSignal): Promise<void> {
+  return machineExchange<void>(address, { type: "account.feed" }, "The machine stopped answering.", (bytes, settle) => {
+    if (!bytes.length) settle(Effect.fail(new RelayRefusal("device_not_paired")))
+    else if (!signal.aborted) onData(bytes)
+  }, signal)
+}
+
 /** One request on the machine placement's sealed channel. `read` takes each
- *  answer's text and settles the outcome; an answer it cannot decode fails
+ *  answer's bytes and settles the outcome; an answer it cannot decode fails
  *  the exchange, and a channel that ends first fails it with `ended`. */
-async function machineExchange<A>(address: MachineChannelAddress, ask: MachineRequest, ended: string, read: (text: string, settle: (outcome: Effect.Effect<A, Error>) => void) => void): Promise<A> {
-  const channel = await attachDeviceChannel(address.relay, address.runtimeId, machinePlacementId(address.runtimeId), address.device)
+async function machineExchange<A>(address: MachineChannelAddress, ask: MachineRequest, ended: string, read: (bytes: Uint8Array, settle: (outcome: Effect.Effect<A, Error>) => void) => void, signal?: AbortSignal): Promise<A> {
+  const channel = await attachDeviceChannel(address.relay, address.runtimeId, machinePlacementId(address.runtimeId), address.device, undefined, signal)
   try {
     const exchange = Effect.scoped(Effect.gen(function*() {
       const inner = yield* Socket.fromTransformStream(Effect.succeed(channel.streams))
@@ -159,7 +184,7 @@ async function machineExchange<A>(address: MachineChannelAddress, ask: MachineRe
       const settle = (result: Effect.Effect<A, Error>) => { Deferred.doneUnsafe(outcome, result) }
       yield* Effect.forkScoped(Stream.runForEach(Socket.toStream(sealed.socket), (bytes) => Effect.sync(() => {
         try {
-          read(new TextDecoder().decode(bytes), settle)
+          read(bytes, settle)
         } catch {
           settle(Effect.fail(new Error("The machine answered in a way this Flywheel cannot read.")))
         }
@@ -169,9 +194,9 @@ async function machineExchange<A>(address: MachineChannelAddress, ask: MachineRe
       yield* write(new TextEncoder().encode(JSON.stringify(ask)))
       return yield* Deferred.await(outcome)
     })).pipe(Effect.mapError((cause) => cause instanceof Error ? cause : new Error(String(cause))))
-    return await Effect.runPromise(ask.type === "project.control"
+    return await Effect.runPromise(ask.type === "project.control" || ask.type === "project.forget"
       ? exchange.pipe(Effect.timeoutOrElse({ duration: RELAY_PROJECT_START_TIMEOUT_MS, orElse: () => Effect.fail(new Error(ended)) }))
-      : exchange)
+      : exchange, { signal })
   } finally {
     channel.ws.close(1000)
   }

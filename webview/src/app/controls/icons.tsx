@@ -31,6 +31,8 @@ export function Icon(props: { readonly path: string; readonly size?: number }) {
 }
 
 export const ICONS = {
+  pin: "M6 2.5h4M6.5 2.5v4L4.5 9h7L9.5 6.5v-4M8 9v4.5",
+  chevronRight: "M6 4l4 4-4 4",
   plus: "M8 3.5v9M3.5 8h9",
   close: "M5 5l6 6M11 5l-6 6",
   /** Cancel: ends a child's run for its parent, never to resume. An outlined

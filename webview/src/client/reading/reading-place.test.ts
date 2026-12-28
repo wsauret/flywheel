@@ -19,6 +19,23 @@ test("a place is stored before the change returns, and every later page opens at
   assert.deepEqual(createReadingPlaces({ tab: memoryStorage(), shared }).open("chat-1"), { sessionId: "chat-1", following: true, open: [] }, "the live end replaces the older place")
 })
 
+test("a first visit to the same id on another project or machine has no reading place", () => {
+  const tab = memoryStorage()
+  const shared = memoryStorage()
+  const visit = (runtime: string, project: string) => createReadingPlaces({ tab, shared, scope: () => JSON.stringify([runtime, project]) })
+  let placement = "earlier"
+  const first = createReadingPlaces({ tab, shared, scope: () => JSON.stringify(["studio", placement]) })
+  placement = "one"
+  first.keep("same", reading(8))
+  first.choose("same", { open: ["tool"], closed: ["fold"] })
+  for (const other of [visit("studio", "two"), visit("laptop", "one")]) {
+    assert.equal(other.open("same"), undefined)
+    assert.equal(other.lastRead, undefined)
+    other.keep("same", reading(20))
+  }
+  assert.deepEqual(visit("studio", "one").open("same"), { sessionId: "same", ...reading(8), open: ["tool"], closed: ["fold"] })
+})
+
 test("two tabs on one chat keep their own places, and a new page takes the newest", () => {
   const shared = memoryStorage()
   const [first, second] = [memoryStorage(), memoryStorage()]

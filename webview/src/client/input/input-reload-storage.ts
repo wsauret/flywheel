@@ -20,15 +20,15 @@ function openCheckpoints(): Promise<IDBDatabase> {
 
 /** The payload is not quota-bound sessionStorage. Only this tab's small id is. */
 export function browserInputReloadStorage(scope: string | (() => string)): InputReloadStorage {
-  let database: Promise<IDBDatabase> | undefined
-  const open = () => {
-    database ??= openCheckpoints()
-    return database
-  }
+  let opening: Promise<IDBDatabase> | undefined
+  let database: IDBDatabase | undefined
   const transaction = async (mode: IDBTransactionMode, operation: (store: IDBObjectStore, key: string) => IDBRequest): Promise<InputReloadCheckpoint | undefined> => {
     const currentScope = typeof scope === "string" ? scope : scope()
     const id = checkpointKey(currentScope)
-    const db = await open()
+    // After load, issue the write before the browser's departure event returns.
+    opening ??= openCheckpoints()
+    database ??= await opening
+    const db = database
     return new Promise((resolve, reject) => {
       const tx = db.transaction("checkpoints", mode)
       const request = operation(tx.objectStore("checkpoints"), id)

@@ -5,7 +5,12 @@ import type { FrontendMutation } from "../../src/protocol/runtime/app-service-ty
 import type { RelayClient } from "../../src/protocol/modules/remote/relay-client.js"
 import type { MachinePicker, MachinePickerSnapshot } from "../../src/protocol/modules/remote/machine-picker.js"
 import type { ClientCommand, ClientSummary } from "../../src/protocol/client/host/host-contract.js"
+import type { AccountFeedReader, ConnectAccountFeed } from "../../src/protocol/client/session/account-feed-reader.js"
+import type { AccountTarget } from "../../src/protocol/client/projects/account-target.js"
+import type { ForgetProjectOutcome } from "../../src/protocol/runtime/account-attach.js"
 import type { InputReloadStorage } from "./client/input/input-reload-checkpoint.js"
+
+export type { AccountTarget } from "../../src/protocol/client/projects/account-target.js"
 
 /** The contract between the web client and whatever hosts it.
  *
@@ -107,6 +112,25 @@ export interface HostAttention {
   onChange(listener: () => void): () => void
 }
 
+/** Admission to one machine, for the lifetime of this project client.
+ *  Project identifiers are opaque and belong to this machine alone. */
+export interface AccountHostCapability {
+  /** A machine host keeps this reader alive across project switches and owns its disposal. */
+  readonly reader?: AccountFeedReader
+  readonly machineId: string
+  readonly machineName: string
+  readonly projectId: string
+  /** Streams the machine list without opening the listed projects. */
+  readonly connect: ConnectAccountFeed
+  /** Called on a definitive refusal, not an interrupted connection. */
+  onRevoked?(listener: () => void): () => void
+  /** Prepares the selected project or rejects without leaving this one.
+   *  The client saves input before it commits the prepared navigation. */
+  open(projectId: string, target: AccountTarget, leave?: (commit: () => void) => Promise<void>): Promise<void>
+  /** Unlists an idle project without deleting it. Rejects on transport failure. */
+  forget(projectId: string): Promise<ForgetProjectOutcome>
+}
+
 /** What this host can do for the client. Every entry is optional, and the
  *  client degrades by absence: a path is a link when the host can open files
  *  and plain text when it cannot. */
@@ -122,6 +146,7 @@ export interface HostCapabilities {
   /** Opens a URL outside the client. */
   readonly openExternal?: (url: string) => Promise<void>
   readonly commands?: HostCommands
+  readonly account?: AccountHostCapability
   readonly remote?: RemoteHostCapability
   readonly push?: PushHostCapability
   /** Loads the client again from the runtime that serves it. A host whose page
@@ -157,6 +182,10 @@ export interface ClientHost {
    *  owner resolves unlisted ids through detail and falls back when the
    *  session is missing. */
   readonly initialSessionId?: string
+  /** A one-time destination from an admitted host, never from a plain link. */
+  readonly initialAccountTarget?: AccountTarget
+  /** The project accepted the pending handoff. Do not repeat it on reload. */
+  readonly onAccountTargetHandled?: () => void
   /** Opens the initial session at its newest output, over the reader's saved
    *  place, and shows a question it asks: the page opened on a notification. */
   readonly initialAtNewest?: true

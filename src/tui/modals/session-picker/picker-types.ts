@@ -77,7 +77,7 @@ export interface PickerCorruptRow {
 
 /** A row that Enter runs instead of opening a chat. */
 export type PickerCommandRow =
-  | { readonly kind: "new"; readonly id: string; readonly project: FeedProjectChats; readonly path?: string; readonly state?: string }
+  | { readonly kind: "new"; readonly id: string; readonly project: FeedProjectChats; readonly path?: string; readonly state?: string; readonly remove?: () => void }
   | { readonly kind: "more"; readonly id: string; readonly project: FeedProjectChats; readonly count: number }
   | { readonly kind: "waiting"; readonly id: string; readonly project: FeedProjectChats }
   | { readonly kind: "search"; readonly id: string; readonly projects: readonly FeedProjectChats[] }

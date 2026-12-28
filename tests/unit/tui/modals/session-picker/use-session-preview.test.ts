@@ -1,4 +1,6 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, jest } from "bun:test"
+import { RuntimeSilent } from "../../../../../src/protocol/client/runtime/connection-failures.js"
+import { RuntimeCallTimeout } from "../../../../../src/protocol/rpc/runtime-client-deadlines.js"
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { HydratedOutputRange, RuntimeTranscriptWindow, OutputRangeRequest } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import type { PreviewSubject, SessionPreviewAppService, SessionPreviewReader } from "../../../../../src/tui/modals/session-picker/use-session-preview.js"
@@ -113,6 +115,35 @@ describe("useSessionPreview", () => {
         dispose()
       }
     })
+  })
+
+  it("recovers a silent preview without a new lane and stops retrying when the cursor moves", async () => {
+    jest.useFakeTimers()
+    try {
+      await createRoot(async (dispose) => {
+        try {
+          const [selected, setSelected] = createSignal("a")
+          const fake = createFakeAppService()
+          const preview = useSessionPreview(() => fake.subject(selected()), () => 4)
+          const silence = new RuntimeSilent(RuntimeCallTimeout.forDeadline(12_000))
+          await flushMicrotasks()
+          fake.calls[0]?.reject(silence)
+          await flushMicrotasks()
+          expect(preview().status).toBe("loading")
+          jest.advanceTimersByTime(1_000)
+          fake.settle(1, rangeOk([textBlock("a", "awake")]))
+          await flushMicrotasks()
+          expect(preview().blocks.map(blockContent)).toEqual(["awake"])
+
+          setSelected("b")
+          fake.calls[2]?.reject(silence)
+          await flushMicrotasks()
+          setSelected("c")
+          jest.advanceTimersByTime(1_000)
+          expect(fake.calls.map(call => call.sessionId)).toEqual(["a", "a", "b", "c"])
+        } finally { dispose() }
+      })
+    } finally { jest.useRealTimers() }
   })
 
   it("discards a slow earlier response after a newer selection is scheduled", async () => {

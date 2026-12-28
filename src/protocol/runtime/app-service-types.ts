@@ -56,7 +56,7 @@ import type { SubscriptionSpendConsentMutation, SubscriptionSpendConsentMutation
 import type { RuntimeGitAiAttributionSnapshotResult } from "../git/git-ai-attribution-protocol-types.js"
 import type { RuntimeGitSnapshotResult } from "../git/git-protocol-types.js"
 import type { CommandUsageRecordMutation, RuntimeCommandUsageSnapshotResult } from "../commands/command-usage-protocol-types.js"
-import type { ServeStartRefusal } from "./serve-handshake.js"
+import type { OpenOnAnotherSystem, ServeStartRefusal } from "./serve-handshake.js"
 import type { RuntimeRelease } from "../rpc/runtime-protocol-schemas.js"
 import type { PromptSectionPreview } from "../settings/prompt-sections.js"
 
@@ -885,6 +885,29 @@ export type RuntimeHealth =
   | RuntimeTransportHealth
   | Exclude<RuntimeServiceState, { readonly kind: "serving" }>
   | Exclude<RuntimeExecutorState, { readonly kind: "serving" }>
+
+/** Whether the fault stands until something outside this client changes: a
+ *  Flywheel on another system ends, or the project's folder comes back. */
+export function refusalStands(health: RuntimeHealth): boolean {
+  return openedElsewhere(health) !== undefined || projectLeft(health)
+}
+
+/** Whether this lane needs the person's permission to reopen the project. */
+export function projectReleased(health: RuntimeHealth | undefined): boolean {
+  return health?.kind === "faulted" && health.refusal?.kind === "project-released"
+}
+
+/** A project that left this path or lane waits for the person to open it again. */
+export function projectLeft(health: RuntimeHealth): boolean {
+  const refusal = health.kind === "faulted" ? health.refusal?.kind : undefined
+  return refusal === "project-released" || refusal === "project-moved" || refusal === "project-replaced" || refusal === "project-ended"
+}
+
+/** The refusal of a project that a Flywheel on another system may have open
+ *  (PI-INTERACTION-259), and undefined for every other health. */
+export function openedElsewhere(health: RuntimeHealth): OpenOnAnotherSystem | undefined {
+  return health.kind === "faulted" && health.refusal?.kind === "open-on-another-system" ? health.refusal : undefined
+}
 
 /** The change events the RPC event lane carries. A subset of `FrontendEvent`:
  *  `runtime.startup` and `runtime.health` never cross the wire because they

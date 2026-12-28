@@ -10,7 +10,7 @@ describe("account feed lines", () => {
     const lines: AccountFeedLine[] = [
       { kind: "project", project },
       { kind: "ready" },
-      { kind: "chat", project: "p1", chat: { ...chat, shortTitle: "Build", question: { openedAt: 3, line: "Which one?" }, stopped: { ending: { kind: "failed", failure: "api_error" }, stoppedAt: 9, stopKey: "stop:4" }, announcedStop: "stop:4",
+      { kind: "chat", project: "p1", chat: { ...chat, shortTitle: "Build", step: "Run tests", error: true, question: { openedAt: 3, line: "Which one?" }, stopped: { ending: { kind: "failed", failure: "api_error" }, stoppedAt: 9, stopKey: "stop:4" }, announcedStop: "stop:4",
         diffStats: { added: 1, modified: 2, removed: 3 }, usage: { totalsUpdating: true, totalCost: 1.25, totalBilledCost: 0.5, priceUnavailable: false, totalTokens: 500, contextPercent: 12, durationMs: 9000 } } },
       { kind: "chat.removed", project: "p1", chat: "c1" },
       { kind: "project", project: { ...project, state: { kind: "failed", error: "could not start" }, chats: { kind: "unreadable", reason: "a newer release" } } },
@@ -36,7 +36,7 @@ describe("account feed lines", () => {
     ["longer than a line, each character escaped", `${"\u0001".repeat(50_000)}FINAL`],
   ])("a title %s crosses whole in lines inside the bound", (_name, title) => {
     const lines: AccountFeedLine[] = [
-      { kind: "chat", project: "p1", chat: { ...chat, title, shortTitle: "\u0001".repeat(300), question: { openedAt: 1, line: "\u0001".repeat(300) }, stopped: { ending: { kind: "completed" }, firstLine: "\u0001".repeat(300), stoppedAt: 1, stopKey: "s" } } },
+      { kind: "chat", project: "p1", chat: { ...chat, title, step: "\u0001".repeat(300), shortTitle: "\u0001".repeat(300), question: { openedAt: 1, line: "\u0001".repeat(300) }, stopped: { ending: { kind: "completed" }, firstLine: "\u0001".repeat(300), stoppedAt: 1, stopKey: "s" } } },
       { kind: "chat", project: "p1", chat: { ...chat, id: "c2" } },
     ]
     const wire = lines.map(encodeAccountFeedLine).join("")
@@ -47,6 +47,13 @@ describe("account feed lines", () => {
     const read: AccountFeedLine[] = []
     for (let at = 0; at < bytes.length; at += 4_099) read.push(...split.push(bytes.subarray(at, at + 4_099)).lines)
     expect(read).toEqual(lines)
+  })
+
+  test("a long step stays inside the line bound without losing the chat", () => {
+    const line = encodeAccountFeedLine({ kind: "chat", project: "p1", chat: { ...chat, working: true, step: "Build ".repeat(10_000) } })
+    const bytes = encoder.encode(line)
+    expect(bytes.length).toBeLessThan(ACCOUNT_FEED_LINE_MAX_BYTES)
+    expect(createAccountFeedLineReader().push(bytes).lines[0]).toMatchObject({ chat: { id: "c1", step: expect.stringContaining("Build") } })
   })
 
   test("the longest project row stays inside the line bound", () => {

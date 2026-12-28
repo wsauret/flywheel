@@ -774,6 +774,10 @@ On a web pane wide enough to keep the transcript column beside it, Background an
 
 The web session list shows Needs you, then Working, then Recent. Needs you holds every session with a question that waits for the person's answer, then every session that stopped and that the person has not read, closed sessions included. An interrupted or crashed turn keeps a session in its place by work and recency. Needs you lists its newest first within each kind, and a row shows its state and only its line counts that are not zero. When the list first shows, the open session's row is in view.
 
+## PI-INTERACTION-289: One web session list covers the machine
+
+On a paired phone or in a local browser with access to the machine, one list shows sessions across its projects. Needs you and Working name the project on each row. Recent groups sessions by project. Each project offers New and, when more sessions exist, View all. The browser remembers pins by machine, project, and session. Opening the list starts no project. Choosing a session or starting one opens only its project. The editor and a browser with access to one project keep that project's list.
+
 ## PI-INTERACTION-184: The terminal session picker leads with sessions that need an answer
 
 The terminal session picker shows Needs you, then one group for each project. Needs you holds every session of every project with a question that waits for the person's answer, then every session that stopped unread, closed sessions included. Its rows name their project. Each project shows Working, a preview of Recent, and a new session action. Each row carries the mark that a tab in that state carries. While a session other than the one in front needs the person, the terminal shows how many do.
@@ -824,7 +828,11 @@ Ctrl+P pins or unpins the session in front, or the selected session when the dra
 
 ## PI-INTERACTION-189: Session lists order sessions by their latest turn
 
-The terminal puts active sessions first in Recent, then pinned inactive sessions, then other inactive sessions. Within each part, in Working and in other clients' Recent, the latest turn to start or stop comes first. Opening, closing, reading and restarting do not change that time. A session with no recorded turn takes the time of its newest message. The terminal lists the project of the session in front first, then the other projects by their latest turn.
+Lists with pins put active sessions first in Recent, then pinned inactive sessions, then other inactive sessions. Within each part, in Working and in other clients' Recent, the latest turn to start or stop comes first. Opening, closing, reading and restarting do not change that time. A session with no recorded turn takes the time of its newest message. Terminal and web lists put the current project first, then other projects by latest turn, then empty projects by last use.
+
+## PI-INTERACTION-290: Remove an unused project from the list
+
+In terminal and web session lists, an unused project's heading offers removal from the machine's list. Removing a project leaves its sessions, settings and files intact. Opening it again brings it back. A project in use stays in the list.
 
 ## PI-INTERACTION-084: The web header names the open session and where it works
 

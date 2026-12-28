@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test"
 import assert from "node:assert/strict"
 import { createInputReload } from "./input-reload.js"
-import { editorInputReloadStorage } from "./input-reload-storage.js"
+import { browserInputReloadStorage, editorInputReloadStorage } from "./input-reload-storage.js"
+import { fakeBrowserStorage, memoryStorage } from "../../test-support/browser-storage-fixture.js"
 import type { InputReloadCheckpoint } from "./input-reload-checkpoint.js"
 import { headlessClient } from "../../session-host-loader-fixture.js"
 import { selectionConnection } from "../session/session-selection-fixture.js"
@@ -234,6 +235,48 @@ test("the draft of a session that the page no longer keeps survives reconnect, r
   } finally { handle.dispose(); restore() }
 })
 
+test("a project switch keeps drafts and resends queued input without overriding New, Search or a row action", async () => {
+  const { restore } = exitDocument()
+  const socket = Socket.layerWebSocket("ws://localhost").pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal))
+  const account = {
+    projectId: "project", machineId: "machine", machineName: "Machine",
+    connect: async () => {}, open: async () => {}, forget: async () => "removed" as const,
+  }
+  const draft = { sessionId: "cold-chat", active: { text: "only here", attachments: [] }, drafts: {}, questions: {} }
+  const waiting = { sessionId: "cold-chat", id: "pending", input: { text: "waiting", submissionIds: ["pending"] }, timestamp: 1 }
+  try {
+    for (const target of [{ kind: "new" }, { kind: "search", query: "term" }, { kind: "session", sessionId: "cold-chat", action: "markUnread" }] as const) {
+      const connection = selectionConnection()
+      headlessClient.setConnection(connection)
+      let saved: InputReloadCheckpoint | undefined
+      const handle = headlessClient.mountForTest({
+        socket, capabilities: { account }, initialAccountTarget: target,
+        inputStorage: {
+          load: async () => ({ version: 1, scope: "headless", composer: draft, outbox: [waiting] }),
+          save: async value => { saved = value }, consume: async () => {},
+        },
+      })
+      try {
+        await Promise.resolve()
+        const session = headlessClient.session
+        await waitUntil(() => !!session.projectRoot)
+        assert.equal(session.sessionId, undefined)
+        assert.deepEqual(connection.detailReads, [])
+        assert.deepEqual(connection.dispatched.filter(command => command.type === "session.send"), [{ type: "session.send", sessionId: "cold-chat", input: waiting.input }])
+        const drafts = createComposerDrafts(session.drafts.inactive, session.sessionId)
+        const checkpoint = headlessClient.inputCheckpoint
+        assert.ok(checkpoint)
+        assert.equal(drafts.adopt(checkpoint), undefined)
+        headlessClient.onComposer({ capture: () => ({ ...drafts.capture(), active: { text: "next", attachments: [] }, questions: {} }), settled: async () => {} })
+        let atLeave: InputReloadCheckpoint | undefined
+        await headlessClient.leaveProject(() => { atLeave = saved })
+        assert.equal(atLeave?.composer?.drafts["cold-chat"]?.text, "only here")
+        assert.equal(atLeave?.composer?.active.text, "next")
+      } finally { handle.dispose() }
+    }
+  } finally { restore() }
+})
+
 test("Exit keeps the live mount on save failure, then detaches once and reopens with the waiting input and reading place", async () => {
   const { elements, restore } = exitDocument()
   const connection = selectionConnection()
@@ -277,6 +320,37 @@ test("Exit keeps the live mount on save failure, then detaches once and reopens 
     handle.dispose()
     restore()
   }
+})
+
+test("browser departure hands the draft to this project only without replacing its queued messages", async () => {
+  const { restore } = exitDocument()
+  using _browser = fakeBrowserStorage()
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: memoryStorage() })
+  const storage = browserInputReloadStorage("project")
+  const waiting = { sessionId: "cold-chat", id: "pending", input: { text: "waiting", submissionIds: ["pending"] }, timestamp: 1 }
+  const draft = { sessionId: "cold-chat", active: { text: "last edit", attachments: [] }, drafts: {}, questions: {} }
+  const connection = selectionConnection()
+  headlessClient.setConnection({ ...connection, dispatch: command => command.type === "session.send" ? new Promise<never>(() => {}) : connection.dispatch(command) })
+  const socket = Socket.layerWebSocket("ws://localhost").pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal))
+  try {
+    await storage.save({ version: 1, scope: "project", outbox: [waiting] })
+    const previous = headlessClient.session
+    const page = headlessClient.mountForTest({ surface: "web", inputScope: "project", inputStorage: storage, socket, capabilities: { releaseOnPageHide: true } })
+    try {
+      await waitUntil(() => headlessClient.session !== previous && headlessClient.session.sessionId === "cold-chat")
+      let captures = 0
+      headlessClient.onComposer({ capture: () => { captures++; return draft }, settled: async () => {} })
+      assert.equal(captures, 0)
+      dispatchEvent(new Event("beforeunload"))
+      assert.equal(captures, 1)
+      dispatchEvent(new Event("pagehide"))
+      assert.equal(captures, 1)
+      assert.equal((await browserInputReloadStorage("other").load())?.composer, undefined)
+      const next = await browserInputReloadStorage("project").load()
+      assert.deepEqual(next?.composer, draft)
+      assert.deepEqual(next?.outbox, [waiting])
+    } finally { page.dispose() }
+  } finally { restore() }
 })
 
 test("a message on its way survives every way the page goes away, not only a reload for a newer client", async () => {

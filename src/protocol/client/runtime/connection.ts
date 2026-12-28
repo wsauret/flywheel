@@ -2,17 +2,20 @@ import { Cause, Effect, Exit, Layer, ManagedRuntime, Schema, Stream } from "effe
 import { RpcClient, RpcClientError, type RpcGroup } from "effect/rpc"
 import { Socket } from "effect/socket"
 
-import type {
-  AttachedRuntimeClient,
-  FrontendEvent,
-  FrontendMutation,
-  MutationResult,
-  ProjectOpenRefusal,
-  RuntimeProtocolRefusal,
-  RuntimeTransportHealth,
-  RuntimeQuery,
-  RuntimeQueryOptions,
-  RuntimeQueryResult,
+import {
+  openedElsewhere,
+  projectLeft,
+  refusalStands,
+  type AttachedRuntimeClient,
+  type FrontendEvent,
+  type FrontendMutation,
+  type MutationResult,
+  type ProjectOpenRefusal,
+  type RuntimeProtocolRefusal,
+  type RuntimeTransportHealth,
+  type RuntimeQuery,
+  type RuntimeQueryOptions,
+  type RuntimeQueryResult,
 } from "../../runtime/app-service-types.js"
 import type { RuntimeInvalidationReason } from "../../runtime/runtime-ui-protocol-types.js"
 import { RuntimeProtocolError, RuntimeProtocolRpc, runtimeQueryResultSchema } from "../../rpc/runtime-protocol-schemas.js"
@@ -30,7 +33,6 @@ import { LaneAttachTiming, laneBurst, laneCallOf, type LaneCall, type LaneWait }
 import type { ServeStartRefusal } from "../../runtime/serve-handshake.js"
 import { attachRefusal, foundNothingListening, isClientMismatch, LaneSilence, laneEndCause, lostToCleanClose, lostWithLane, protocolRefusal, RuntimeLaneLost, RuntimeSilent } from "./connection-failures.js"
 import { createLaneSilenceDeadline } from "./lane-silence.js"
-import { openedElsewhere, projectLeft, refusalStands } from "./runtime-health.js"
 import { makeWake, waitOrWake, type Wake } from "./wake.js"
 
 /** A runtime client over any `Socket` transport.

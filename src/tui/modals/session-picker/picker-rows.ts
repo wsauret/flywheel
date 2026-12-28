@@ -20,6 +20,7 @@ export interface ConnectedCatalog {
 export interface PickerRowsInput {
   readonly list: AccountSessionList
   readonly catalogOf: (project: string) => ConnectedCatalog | undefined
+  readonly removalFor?: (project: FeedProjectChats) => (() => void) | undefined
   readonly query: string
   /** The minimum number of Recent sessions per project, when available. */
   readonly previewSize?: typeof SESSION_LIST_PREVIEWS[number] | undefined
@@ -104,7 +105,7 @@ function waitingRows(project: FeedProjectChats): PickerRow[] {
   return waitingChatsLabel(project) === undefined ? [] : [{ kind: "waiting", id: `waiting:${project.id}`, project }]
 }
 
-function projectRows({ list, front, previewSize = SESSION_LIST_PREVIEWS[0] }: PickerRowsInput, rowOf: RowOf, nameOf: NameOf, corruptOf: CorruptOf): Pick<PickerRows, "rows" | "beyond"> {
+function projectRows({ list, front, removalFor, previewSize = SESSION_LIST_PREVIEWS[0] }: PickerRowsInput, rowOf: RowOf, nameOf: NameOf, corruptOf: CorruptOf): Pick<PickerRows, "rows" | "beyond"> {
   const rows: PickerRow[] = []
   const beyond = new Set<string>()
   if (list.needsYou.length > 0) rows.push({ kind: "header", id: "header:Needs you", label: "Needs you" }, ...list.needsYou.map((entry) => rowOf(entry, nameOf(entry))))
@@ -112,7 +113,8 @@ function projectRows({ list, front, previewSize = SESSION_LIST_PREVIEWS[0] }: Pi
     const { id: projectId, state, chats, listed } = project
     if (rows.length > 0) rows.push(spacer(projectId))
     const words = projectStateWords(state)
-    rows.push({ kind: "new", id: `header:${projectId}`, project, ...(path === undefined ? {} : { path }), ...(words === undefined ? {} : { state: words }) })
+    const remove = removalFor?.(project)
+    rows.push({ kind: "new", id: `header:${projectId}`, project, ...(remove ? { remove } : {}), ...(path === undefined ? {} : { path }), ...(words === undefined ? {} : { state: words }) })
     const failure = projectFailure(project)
     if (failure !== undefined) rows.push({ kind: "note", id: `failure:${projectId}`, text: failure, failed: true })
     else if (chats.kind === "reading" && listed.length === 0) rows.push({ kind: "note", id: `reading:${projectId}`, text: "Reading sessions…", failed: false })

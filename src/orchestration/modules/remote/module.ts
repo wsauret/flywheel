@@ -30,6 +30,7 @@ export const remoteModule = {
             registry: options.registry,
             projects: options.projects,
             projectClone: options.projectClone,
+            webSessions: options.webSessions,
             keepAwake: config.keep_awake
               ? createKeepAwake({ platform: process.platform, spawnOwned: (command) => options.launcher.scope.spawnOwned(command) })
               : NO_KEEP_AWAKE,

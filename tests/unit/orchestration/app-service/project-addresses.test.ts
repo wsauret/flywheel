@@ -101,6 +101,17 @@ describe("a known project's address while the project is not open", () => {
     expect(await (await page(origin)).text()).toContain("Starting renamed.")
   })
 
+  test("account requests never wake a dormant project or disclose its failure", async () => {
+    const project = harness()
+    const origin = await project.origin()
+    const post = () => fetch(`${origin}/account/installed/feed`, { method: "POST", headers: { Origin: origin } })
+    const visit = await page(origin, "/account/installed/open")
+    const unknown = await page(origin, "/account/unknown")
+    project.set({ kind: "failed", error: "Private failure in /scratch/app" })
+    const failed = await post()
+    expect([visit.status, unknown.status, project.wakes, failed.status, await failed.text()]).toEqual([403, 403, [], 403, "Forbidden"])
+  })
+
   test("a request for another host or port starts nothing and learns nothing of the project", async () => {
     const project = harness()
     const origin = await project.origin()

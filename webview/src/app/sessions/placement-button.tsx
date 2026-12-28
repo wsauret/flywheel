@@ -1,3 +1,4 @@
+import { Show } from "solid-js"
 import { useClient } from "../client-context.js"
 import { Icon, ICONS } from "../controls/icons.js"
 
@@ -5,20 +6,23 @@ import { Icon, ICONS } from "../controls/icons.js"
  *  leads to the machines and their projects. The phone's session list and
  *  the wide rail both head with it, so the way to another project is the same
  *  on every width (PI-REMOTE-035). */
-export function PlacementButton() {
+export function PlacementButton(props: { title?: string | undefined; subtitle?: string | undefined }) {
   const client = useClient()
   const placement = () => client.stack?.placement()
+  const Heading = () => <span class="toolbar-heading">
+    <span class="toolbar-title"><span class="toolbar-title-text">{props.title ?? placement()?.project ?? "Flywheel"}</span></span>
+    <span class="toolbar-subtitle">{props.subtitle ?? placement()?.machine ?? "No machine selected"}</span>
+  </span>
   return (
-    <button class="toolbar-sessions" aria-haspopup="dialog" aria-busy={(() => { const action = placement()?.action; return action?.kind === "command" && client.actions.commandWorking(client.state().sessionId, action.id) })() || undefined} onClick={() => {
-      const action = placement()?.action
-      if (action?.kind === "surface") client.openSurface(action.id)
-      else if (action?.kind === "command") client.actions.invokeCommand(action.id)
-    }}>
-      <span class="toolbar-heading">
-        <span class="toolbar-title">{placement()?.project ?? "Flywheel"}</span>
-        <span class="toolbar-subtitle">{placement()?.machine ?? "No machine selected"}</span>
-      </span>
-      <Icon path={ICONS.chevronDown} />
-    </button>
+    <Show when={placement()?.action || !props.title} fallback={<Heading />}>
+      <button class="toolbar-sessions" aria-haspopup="dialog" aria-busy={(() => { const action = placement()?.action; return action?.kind === "command" && client.actions.commandWorking(client.state().sessionId, action.id) })() || undefined} onClick={() => {
+        const action = placement()?.action
+        if (action?.kind === "surface") client.openSurface(action.id)
+        else if (action?.kind === "command") client.actions.invokeCommand(action.id)
+      }}>
+        <Heading />
+        <Icon path={ICONS.chevronDown} />
+      </button>
+    </Show>
   )
 }

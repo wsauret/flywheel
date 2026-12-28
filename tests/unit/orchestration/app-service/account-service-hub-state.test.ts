@@ -5,11 +5,12 @@ import type { AccountService, ProjectSlot } from "../../../../src/orchestration/
 import { startAccountWebAddresses, type ProjectBrowserState } from "../../../../src/orchestration/app-service/account/account-web-addresses.js"
 import { createProjectStates } from "../../../../src/orchestration/app-service/account/known/project-states.js"
 import type { ControlUiAssetState } from "../../../../src/orchestration/app-service/account/web-serving/control-ui-assets.js"
-import type { AccountHubOptions, AccountHubProject } from "../../../../src/orchestration/app-service/account/web-serving/hub.js"
+import { createAccountHubHandler, type AccountHubOptions, type AccountHubProject } from "../../../../src/orchestration/app-service/account/web-serving/hub.js"
 import type { ProjectHolder } from "../../../../src/protocol/runtime/project-holder.js"
 import { ServeStartupFailure } from "../../../../src/protocol/runtime/serve-handshake.js"
-import { projectAt, projectFolders } from "../../../helpers/directories.js"
+import { projectAt, projectFolders, temporaryDirectories } from "../../../helpers/directories.js"
 
+const temporary = temporaryDirectories()
 const record = { id: projectAt("alpha-1"), projectRoot: "/work/alpha", label: "alpha", lastAttachedAt: 1, address: { name: "/work/alpha", port: 0 } }
 const resolved = { kind: "resolved" as const, root: "/build/webview", identity: "a".repeat(64) }
 
@@ -102,6 +103,75 @@ describe("the hub's view of a project", () => {
   test("reports closing separately from opening", async () => {
     expect(await hubReading({ state: "closing", closing: Promise.resolve() }, resolved)).toMatchObject({ state: "closing" })
   })
+})
+
+test("hub admission gives one project a durable grant and carries each switch target once", async () => {
+  const origin = "http://127.0.0.1:43110"
+  const second = { ...record, id: projectAt("beta-2") }
+  const opened: string[] = []
+  const service = {
+    ...serviceHolding({ state: "open", runtime }),
+    open: async (id: ProjectId, reason?: string) => {
+      opened.push(`${reason}:${id}`)
+      return { ...runtime, openBrowser: async () => "http://127.0.0.1:43200/#token=b" }
+    },
+  }
+  const registry = {
+    list: () => [record, second],
+    read: (id: ProjectId) => [record, second].find(project => project.id === id),
+    folders: () => projectFolders(record.projectRoot), forget: () => {}, watch: () => () => {},
+  }
+  let hub!: ReturnType<typeof createAccountHubHandler>
+  const hubOrigin = "http://127.0.0.1:41000"
+  const options = {
+    lane: "installed" as const, hubKeyPath: temporary("hub-") + "/key", service, registry,
+    known: createProjectStates({ service: () => service, registry, forgotten: () => {} }),
+    assets: { prepare: () => resolved, openable: async () => {} },
+    startHub: (config: AccountHubOptions) => {
+      hub = createAccountHubHandler(config, hubOrigin)
+      return { origin: hubOrigin, held: () => true, stop: () => {} }
+    },
+    serveWeb: async (write: (lines: Uint8Array) => Promise<void>) => write(new TextEncoder().encode("catalog\n")),
+  }
+  let addresses = startAccountWebAddresses(options)
+  try {
+    const post = (path: string, credential: string) => hub(new Request(hubOrigin + path, { method: "POST", headers: { Host: new URL(hubOrigin).host, Origin: hubOrigin, Authorization: `Bearer ${credential}` } }))
+    const code = new URLSearchParams(new URL(await addresses.hubLink()).hash.slice(1)).get("code")
+    const key = await (await post("/key", String(code))).text()
+    const { link } = await (await post("/projects/" + record.id, key)).json()
+    const ticket = (url: string) => new URLSearchParams(new URL(url).hash.slice(1)).get("account")
+    expect(ticket(link)).toBeTruthy()
+    expect(link).not.toContain(key)
+    const ask = (operation: string, credential: string | null, body?: unknown, id = record.id, served = origin) =>
+      addresses.accountResponse(id, new Request(served + "/account/installed/" + operation, {
+        method: "POST", headers: { "X-Flywheel-Account": credential ?? "" }, body: JSON.stringify(body),
+      }), served)
+    for (const denied of [null, "a", key]) {
+      expect((await ask("feed", denied)).status).toBe(403)
+      expect((await ask("forget", denied, { projectId: second.id })).status).toBe(403)
+      expect((await ask("open", denied, { projectId: second.id, target: { kind: "new" } })).status).toBe(403)
+    }
+    const { grant, projectId } = await (await ask("enter", ticket(link))).json()
+    expect(projectId).toBe(record.id)
+    expect(grant).not.toBe(key)
+    expect((await ask("enter", ticket(link))).status).toBe(403)
+    expect((await ask("feed", grant, undefined, second.id)).status).toBe(403)
+    expect((await ask("feed", grant, undefined, record.id, "http://127.0.0.1:43200")).status).toBe(403)
+    expect(await (await ask("feed", grant)).text()).toBe("catalog\n")
+    expect(opened).toEqual([])
+    const target = { kind: "session", sessionId: "duplicate", action: "markUnread" }
+    expect((await ask("open", grant, { projectId: second.id, target: { ...target, action: "send" } })).status).toBe(400)
+    const answer = await (await ask("open", grant, { projectId: second.id, target })).json()
+    expect(opened).toEqual(["explicit open:" + second.id])
+    expect(answer.link).not.toContain("duplicate")
+    const enterDestination = () => ask("enter", ticket(answer.link), undefined, second.id, new URL(answer.link).origin)
+    expect(await (await enterDestination()).json()).toMatchObject({ projectId: second.id, target })
+    expect((await enterDestination()).status).toBe(403)
+    expect(await (await ask("forget", grant, { projectId: second.id })).json()).toBe("in-use")
+    addresses.stop()
+    addresses = startAccountWebAddresses(options)
+    expect(await (await ask("enter", grant)).json()).toMatchObject({ projectId: record.id, grant })
+  } finally { addresses.stop() }
 })
 
 describe("a project's own address follows its record", () => {

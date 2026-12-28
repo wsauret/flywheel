@@ -25,6 +25,7 @@ const build = await Bun.build({
           export let connection;
           export let session;
           export let exit;
+          export let leaveProject;
           export let onComposer;
           export let inputCheckpoint;
           export const history = { state: null, replaceState(state) { this.state = state } };
@@ -35,6 +36,7 @@ const build = await Bun.build({
           export function App(props) {
             session = props.session
             exit = props.exit
+            leaveProject = props.leaveProject
             onComposer = props.onComposer
             inputCheckpoint = props.inputCheckpoint
             let opened
@@ -49,7 +51,7 @@ const build = await Bun.build({
         `, loader: "js",
       }))
       builder.onLoad({ filter: /[\\/]index\.ts$/ }, async ({ path }) => ({
-        contents: `import { history } from "test-host";\n${await Bun.file(path).text()}\nexport { history, setConnection, session, mismatch, exit, onComposer, inputCheckpoint } from "test-host";\nexport function mountForTest(host, root = { ownerDocument: document, isConnected: false, addEventListener() {}, removeEventListener() {}, replaceChildren() {}, append() {} }) { return mountClient(root, { inputScope: "headless", inputStorage: { load: async () => undefined, save: async () => {}, consume: async () => {} }, ...host }) }`,
+        contents: `import { history } from "test-host";\n${await Bun.file(path).text()}\nexport { history, setConnection, session, mismatch, exit, leaveProject, onComposer, inputCheckpoint } from "test-host";\nexport function mountForTest(host, root = { ownerDocument: document, isConnected: false, addEventListener() {}, removeEventListener() {}, replaceChildren() {}, append() {} }) { return mountClient(root, { inputScope: "headless", inputStorage: { load: async () => undefined, save: async () => {}, consume: async () => {} }, ...host }) }`,
         loader: "ts",
       }))
       builder.onResolve({ filter: /\/connection\.js$/ }, ({ importer }) =>
@@ -78,6 +80,7 @@ export const headlessClient: {
   setConnection(connection: RuntimeConnection): void
   mismatch(): void
   exit(): void
+  leaveProject(commit: () => void): Promise<void>
   onComposer(handle: ComposerCheckpointSource): void
   readonly inputCheckpoint: ComposerCheckpoint | undefined
   /** The history of the page's tab, whose one entry the page reads and replaces. */

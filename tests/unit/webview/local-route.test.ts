@@ -2,6 +2,8 @@ import { UNTITLED_SESSION_TITLE } from "../../../src/protocol/runtime/untitled-s
 import { describe, expect, test } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 
+import { accountPinsKey, createAccountPins } from "../../../webview/src/client/session/account/account-pins.js"
+import { fakeBrowserStorage } from "../../../webview/src/test-support/browser-storage-fixture.js"
 import { createAddressFollower, pathForSession, sessionFromPath } from "../../../webview/local/route.js"
 import { createWorkflowAgentAdoption, createWorkflowNavigation, type HistoryPort } from "../../../webview/src/modules/workflows/navigation.js"
 import type { WorkflowReading } from "../../../webview/src/modules/workflows/inspection.js"
@@ -41,7 +43,9 @@ const bootstrap = await Bun.build({
       builder.onLoad({ filter: /webview[\\/]local[\\/]main\.tsx$/ }, async ({ path }) => {
         entryReplaced = true
         return {
-          contents: `import { document, window, location, history } from "local-test-host";\n${await Bun.file(path).text()}\nexport { host } from "local-test-host";\nexport function remount() { mountLocalClient(document.querySelector("#root"), "token") }`,
+          contents: `import { document, window, location, history } from "local-test-host";\n${await Bun.file(path).text()}\nexport { host } from "local-test-host";\nexport function remount() { mountLocalClient(document.querySelector("#root"), "token") }
+export function admit(ticket) { return mountLocalClient({ dataset: { lane: "dev" } }, "token", ticket) }
+export { events, rejectGrant, reset, unavailable, transfer } from "local-test-host";`,
           loader: "tsx",
         }
       })
@@ -49,14 +53,45 @@ const bootstrap = await Bun.build({
       builder.onLoad({ filter: /.*/, namespace: "local-test" }, () => ({
         contents: `
           export let host;
-          export const location = { pathname: "/session/old", host: "localhost" };
+          export const events = [];
+          export const location = { pathname: "/session/old", host: "localhost", hash: "", assign(url) { events.push(url) } };
           export const history = {
             state: null,
-            replaceState(state, unused, path) { this.state = state; location.pathname = path },
+            replaceState(state, unused, path) { this.state = state; if (path !== undefined) location.pathname = path },
             pushState(state, unused, path) { this.replaceState(state, unused, path) }
           };
           export const document = { querySelector: () => ({ dataset: {} }) };
-          export const window = { addEventListener() {} };
+          let storage = new Map();
+          let refused = false;
+          export function rejectGrant(value) { refused = value }
+          let failures = 0;
+          let incoming = "[]";
+          export function unavailable(count) { failures = count }
+          export function transfer(pins, destination) { incoming = pins; storage = destination }
+          const tab = new Map();
+          export function reset() { storage = new Map(); tab.clear(); history.state = null; events.length = 0; failures = 0; incoming = "[]" }
+          export const window = {
+            addEventListener() {},
+            setTimeout(fn) { queueMicrotask(fn) },
+            location, history,
+            sessionStorage: { getItem: key => tab.get(key) ?? null, setItem: (key, value) => tab.set(key, value), removeItem: key => tab.delete(key) },
+            localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
+            async fetch(path, init) {
+              const credential = new Headers(init.headers).get("X-Flywheel-Account");
+              events.push([path, credential]);
+              if (failures > 0) { failures--; return new Response(null, { status: 503 }) }
+              if (refused) return new Response(null, { status: 403 });
+              if (path.endsWith("/enter")) return Response.json({
+                projectId: "beta", machineName: "Computer", machineId: "machine", grant: "grant",
+                ...(credential === "ticket" ? { target: { kind: "session", sessionId: "same", action: "markUnread" }, pins: incoming } : {}),
+              });
+              if (path.endsWith("/open")) {
+                events.push(JSON.parse(init.body));
+                return Response.json({ link: "http://127.0.0.1:43111/#token=c&account=next" });
+              }
+              return new Response("catalog");
+            },
+          };
           export function mountClient(root, options) { host = options; return { dispose() {}, command() {} } }
           export function consumeLocalBrowserToken() { return "token" }
           export function localSocketUrl() { return "ws://localhost" }
@@ -76,17 +111,18 @@ if (!bootstrap.success) throw new Error(bootstrap.logs.map(String).join("\n"))
 if (!entryReplaced) throw new Error("local-host-boundary did not replace webview/local/main.tsx")
 const bootstrapArtifact = bootstrap.outputs[0]
 if (!bootstrapArtifact) throw new Error("Local host fixture produced no entrypoint")
-const localHost: { host: import("../../../webview/src/host.js").ClientHost; remount(): void } = await importBuiltModule(bootstrapArtifact)
+const localHost: { host: import("../../../webview/src/host.js").ClientHost; remount(): void; admit(ticket?: string): Promise<void>; events: unknown[]; unavailable(count: number): void; transfer(pins: string, destination: Map<string, string>): void; reset(): void; rejectGrant(value: boolean): void } = await importBuiltModule(bootstrapArtifact)
 
 describe("local browser session address", () => {
+  const summary = {
+    ready: true, sessionId: "old", health: { kind: "healthy" }, rootSessionId: "old",
+    sessionTitle: "Chat", executionCwd: "/project", activity: undefined, busy: false,
+    budget: undefined, hasUsableProvider: true, providers: [], changes: undefined,
+  } as const
+
   test("New Chat clears the previous session address and remains selected on replacement", async () => {
     const original = mountComposerSubmission()
     original.openChat("old")
-    const summary = {
-      ready: true, sessionId: "old", health: { kind: "healthy" }, rootSessionId: "old",
-      sessionTitle: "Chat", executionCwd: "/project", activity: undefined, busy: false,
-      budget: undefined, hasUsableProvider: true, providers: [], changes: undefined,
-    } as const
     localHost.host.onSummary?.(summary)
     original.leaveSession()
     localHost.host.onSummary?.({ ...summary, sessionId: undefined })
@@ -122,6 +158,89 @@ describe("local browser session address", () => {
       else Reflect.deleteProperty(globalThis, "document")
     }
   })
+  test("returning from an older origin neither drops new pins nor restores removed pins", async () => {
+    using storage = fakeBrowserStorage()
+    localHost.reset()
+    const key = accountPinsKey("machine")
+    const pins = createAccountPins("machine")
+    pins.togglePin("beta", "removed")
+    const other = createAccountPins("machine")
+    other.togglePin("alpha", "kept")
+    const incoming = storage.values.get(key)
+    if (!incoming) throw new Error("The source did not persist its pins")
+    storage.values.clear()
+    pins.togglePin("beta", "removed")
+    pins.togglePin("beta", "kept")
+    localHost.transfer(incoming, storage.values)
+    await localHost.admit("ticket")
+    const returned = createAccountPins("machine")
+    expect(returned.pinned("alpha", "kept")).toBe(true)
+    expect(returned.pinned("beta", "kept")).toBe(true)
+    expect(returned.pinned("beta", "removed")).toBe(false)
+  })
+
+  test("a starting project retries the same ticket but sustained unavailability still mounts the project", async () => {
+    localHost.reset()
+    localHost.unavailable(1)
+    await localHost.admit("ticket")
+    expect(localHost.events).toEqual([["/account/dev/enter", "ticket"], ["/account/dev/enter", "ticket"]])
+    expect(localHost.host.initialAccountTarget?.kind).toBe("session")
+    localHost.unavailable(100)
+    await localHost.admit()
+    expect(localHost.host.capabilities.account).toBeUndefined()
+    expect(localHost.events.length).toBeLessThan(100)
+  })
+
+  test("only a hub handoff or its grant adds the account, and its action survives reload until handled", async () => {
+    localHost.reset()
+    await localHost.admit()
+    expect(localHost.host.capabilities.account).toBeUndefined()
+    await localHost.admit("ticket")
+    expect(localHost.host.initialAccountTarget).toEqual({ kind: "session", sessionId: "same", action: "markUnread" })
+    expect(localHost.host.initialSessionId).toBeUndefined()
+    await localHost.admit()
+    expect(localHost.host.initialAccountTarget).toEqual({ kind: "session", sessionId: "same", action: "markUnread" })
+    localHost.host.onAccountTargetHandled?.()
+    await localHost.admit()
+    expect(localHost.host.initialAccountTarget).toBeUndefined()
+    const account = localHost.host.capabilities.account
+    expect(account?.projectId).toBe("beta")
+    const seen: string[] = []
+    await account?.connect(chunk => seen.push(new TextDecoder().decode(chunk)), new AbortController().signal)
+    expect(seen).toEqual(["catalog"])
+    let commit: (() => void) | undefined
+    await account?.open("gamma", { kind: "new" }, async leave => { commit = leave })
+    expect(localHost.events).toHaveLength(6)
+    commit?.()
+    expect(localHost.events).toEqual([
+      ["/account/dev/enter", "ticket"], ["/account/dev/enter", "grant"], ["/account/dev/enter", "grant"],
+      ["/account/dev/feed", "grant"], ["/account/dev/open", "grant"],
+      { projectId: "gamma", target: { kind: "new" }, pins: "[]" },
+      "http://127.0.0.1:43111/#token=c&account=next",
+    ])
+    let revoked = false
+    const stop = account?.onRevoked?.(() => { revoked = true })
+    localHost.rejectGrant(true)
+    try {
+      await account?.connect(() => {}, new AbortController().signal).catch(() => {})
+      expect(revoked).toBe(true)
+    } finally {
+      localHost.rejectGrant(false)
+      stop?.()
+    }
+  })
+
+  test("a lane release revokes the old page's account even when no listener answers another feed request", async () => {
+    localHost.reset()
+    await localHost.admit("ticket")
+    let revoked = false
+    const stop = localHost.host.capabilities.account?.onRevoked?.(() => { revoked = true })
+    try {
+      localHost.host.onSummary?.({ ...summary, health: { kind: "faulted", since: 0, refusal: { kind: "project-released" } } })
+      expect(revoked).toBe(true)
+    } finally { stop?.() }
+  })
+
   test("round-trips session ids as a single encoded path segment and no selection as root", () => {
     const root = pathForSession(undefined)
     expect(root).toBe("/")

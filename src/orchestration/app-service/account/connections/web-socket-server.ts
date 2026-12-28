@@ -46,6 +46,8 @@ export interface WebSocketServerOptions {
    *  failure: the listener binds an ephemeral port instead and reports the
    *  one it got, and the identity record carries that to the browser. */
   readonly port: number
+  /** Account requests pass project admission first, then present a separate grant. */
+  readonly accountResponse?: (request: Request, origin: string) => Promise<Response>
   readonly staticResponse: (request: Request) => Response | Promise<Response>
   readonly onListening?: (endpoint: { readonly origin: string; readonly port: number }) => void
   readonly onConnectionCountChanged?: (open: number) => void
@@ -198,11 +200,19 @@ export function webSocketServerLayer(options: WebSocketServerOptions): Layer.Lay
         fetch(request, activeServer) {
           const served = `http://${HOSTNAME}:${activeServer.port}`
           if (!isServedHost(request.headers, served)) return forbidden()
-          const lane = socketLane(new URL(request.url))
+          const url = new URL(request.url)
+          const account = /^\/account\/([^/]+)\/(enter|feed|open|forget)$/.exec(url.pathname)
+          const lane = account?.[1] ?? socketLane(url)
           if (lane === undefined) return options.staticResponse(request)
           if (!admits(request, served, options.token)) return forbidden()
           if (lane !== null && lane !== options.lane) return new Response("Project released", { status: 409 })
           if (!accept) return new Response("Service Unavailable", { status: 503 })
+          if (account) {
+            if (request.method !== "POST" || !options.accountResponse || options.released?.()) return forbidden()
+            // A quiet feed and a cold project open can both outlast Bun's HTTP idle timeout.
+            activeServer.timeout(request, 0)
+            return options.accountResponse(request, served)
+          }
           if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return admitted()
           const upgraded = activeServer.upgrade(request, { headers: { [TOKEN_PROTOCOL_HEADER]: options.token } })
           return upgraded ? undefined : forbidden()

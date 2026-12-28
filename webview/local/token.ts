@@ -92,6 +92,7 @@ export function consumeLocalBrowserToken(
 
   persistToken(location.origin, token, storage)
   hashParams.delete("token")
+  hashParams.delete("account")
   const nextHash = hashParams.toString()
   history.replaceState(
     history.state,

@@ -8,9 +8,8 @@ import { createProjectStates } from "../../../../../../src/orchestration/app-ser
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
 import { createAccountFeed } from "../../../../../../src/orchestration/app-service/account/connections/account-feed.js"
 import type { ProjectSlot } from "../../../../../../src/orchestration/app-service/account/account-service.js"
-import { createProjectRuntime } from "../../../../../../src/orchestration/app-service/account/projects/project-runtime.js"
+import { OpenProject } from "./open-project.js"
 import type { ProjectReading, ProjectStates } from "../../../../../../src/orchestration/app-service/account/known/project-states.js"
-import type { ListedChats, ListedChatsOptions } from "../../../../../../src/orchestration/app-service/projections/catalog/listed-chats.js"
 import type { ClosedChatsAnswer, ClosedChatsRequest } from "../../../../../../src/protocol/rpc/closed-chats-schemas.js"
 import { createAccountFeedLineReader, type AccountFeedChat, type AccountFeedLine } from "../../../../../../src/protocol/rpc/account-feed.js"
 import type { ProjectHolder } from "../../../../../../src/protocol/runtime/project-holder.js"
@@ -20,51 +19,6 @@ const temporaryDirectory = temporaryDirectories()
 
 const chat = (id: string, fields: Partial<AccountFeedChat> = {}): AccountFeedChat => ({ id, title: id, lastActiveAt: 1, active: false, working: false, unread: false, ...fields })
 const stopped = (stopKey: string) => ({ ending: { kind: "completed" }, stoppedAt: 5, stopKey }) as const
-
-/** An open project whose rows the test moves. */
-class OpenProject {
-  readonly rows = new Map<string, AccountFeedChat>()
-  readonly loaded = Promise.withResolvers<void>()
-  reads = 0
-  followers = 0
-  attendedWatchers = 0
-  readonly runtime = createProjectRuntime({
-    projectRoot: "/work", idleGraceMs: 0, blockers: async () => [], onIdle: async () => {},
-    closeEndpoint: async () => {}, closeTransports: async () => {}, runShutdownBarrier: async () => {},
-  })
-  announceAfter: number | undefined
-  #changed: ListedChatsOptions["changed"] = () => {}
-  constructor(rows: readonly AccountFeedChat[], loaded = true) {
-    for (const row of rows) this.rows.set(row.id, row)
-    if (loaded) this.loaded.resolve()
-  }
-  set(row: AccountFeedChat): void {
-    this.rows.set(row.id, row)
-    this.#changed(new Set([row.id]))
-  }
-  remove(id: string): void {
-    this.rows.delete(id)
-    this.#changed(new Set([id]))
-  }
-  follow({ announceAfter, changed }: ListedChatsOptions): ListedChats {
-    this.followers += 1
-    this.announceAfter = announceAfter
-    this.#changed = changed
-    return {
-      load: () => this.loaded.promise,
-      rows: () => { this.reads += this.rows.size; return [...this.rows.values()] },
-      row: (id) => { this.reads += 1; return this.rows.get(id) },
-      touch: () => {}, position: () => 40, release: () => { this.followers -= 1 },
-    }
-  }
-  attended(): boolean { return this.runtime.attended() }
-  watchAttended(listener: () => void): () => void {
-    this.attendedWatchers += 1
-    const stop = this.runtime.watchAttended(listener)
-    return () => { this.attendedWatchers -= 1; stop() }
-  }
-  async dispose(): Promise<void> {}
-}
 
 function harness(...ids: string[]) {
   const asleep = (id: string): ProjectReading => ({ id: projectAt(id), projectRoot: `/work/${id}`, label: id, lastUsedAt: 1, state: { kind: "asleep" } })
@@ -82,6 +36,7 @@ function harness(...ids: string[]) {
     const slot = slots.get(id)
     if (slot?.state === "open" || slot?.state === "closing") return { kind: slot.state }
     if (slot?.state === "opening") return { kind: "starting" }
+    if (slot?.state === "failed") return { kind: "failed", error: String(slot.error) }
     const by = holderOf(`/work/${id}`)
     return by === undefined ? { kind: "asleep" } : { kind: "held", by }
   }
@@ -147,13 +102,13 @@ function harness(...ids: string[]) {
       return changed(id)
     },
     /** One client. While `paused`, a write waits as it does for a slow one. */
-    client() {
+    client(serve = feed.serve) {
       const lines: AccountFeedLine[] = []
       const reader = createAccountFeedLineReader()
       const closing = new AbortController()
       let gate: PromiseWithResolvers<void> | undefined
       let moved = Promise.withResolvers<void>()
-      const done = feed.serve(async (bytes) => {
+      const done = serve(async (bytes) => {
         await gate?.promise
         lines.push(...reader.push(bytes).lines)
         moved.resolve()
@@ -219,6 +174,85 @@ describe("the account feed", () => {
     await h.feed.dispose()
     await again.done
     expect([a.followers, b.followers, h.watchers.size]).toEqual([0, 0, 0])
+  })
+
+  test("web readers share staged rows without host paths or failure details, and remove by the original placement", async () => {
+    const h = harness("one", "two", "unknown")
+    const open = new OpenProject([chat("same", { working: true, step: "Run tests", error: true })])
+    h.slot("one", { state: "open", runtime: open })
+    h.slot("two", { state: "failed", error: "private failure at /work/two" })
+    h.closed.set("/work/two", () => ({ kind: "unreadable", reason: "private store" }))
+    const local = h.client(h.feed.serveWeb)
+    const initial = await local.take(7)
+    expect(initial.map(said)).toContain("two failed unreadable")
+    expect(JSON.stringify(initial)).not.toContain("/work/")
+    expect(JSON.stringify(initial)).not.toContain("private")
+    const aliases = new Map([["one", "first"], ["two", "second"]])
+    let wire = ""
+    const phone = h.client((write, closed) => h.feed.serveWeb(async (bytes) => {
+      wire += new TextDecoder().decode(bytes)
+      await write(bytes)
+    }, closed, (id) => aliases.get(id)))
+    const snapshot = await phone.take(5)
+    expect(snapshot.map(said)).toEqual(["first open reading", "second failed unreadable", "ready", "first/same same", "first open listed"])
+    expect(snapshot[0]).toMatchObject({ project: { root: "" } })
+    expect(snapshot[3]).toMatchObject({ chat: { step: "Run tests", error: true } })
+    expect(open.followers).toBe(1)
+    aliases.clear()
+    open.set(chat("same", { title: "long".repeat(5000) }))
+    expect((await phone.take(1))[0]).toMatchObject({ project: "first", chat: { title: "long".repeat(5000) } })
+    open.remove("same")
+    expect((await phone.take(1)).map(said)).toEqual(["-first/same"])
+    h.closed.set("/work/renamed", once(whole([chat("same")])))
+    await h.move("two", "/work/renamed")
+    expect((await phone.take(3)).map(said)).toEqual(["second failed reading", "second/same same", "second failed listed"])
+    await h.forget("two")
+    expect((await phone.take(1)).map(said)).toEqual(["-second"])
+    expect(wire).not.toMatch(/\/work\/|private|unknown/)
+    await phone.close()
+    await local.close()
+  })
+
+  test("web rows hide roots across title fragments and paths in generated excerpts without changing terminal rows", async () => {
+    const h = harness("one")
+    const prefix = "a".repeat(4093) + " "
+    const original = chat("chat", {
+      title: prefix + "/work/one: /help and src/app.ts",
+      shortTitle: "Fix /work/one",
+      working: true, step: "Read /work/one/src/a.ts and /tmp/other/file",
+    })
+    const open = new OpenProject([original])
+    h.slot("one", { state: "open", runtime: open })
+    const terminal = h.client()
+    const browser = h.client(h.feed.serveWeb)
+    const phone = h.client((write, closed) => h.feed.serveWeb(write, closed, () => "alias"))
+    expect((await terminal.take(4))[2]).toMatchObject({ chat: original })
+    for (const client of [browser, phone]) {
+      expect((await client.take(4))[2]).toMatchObject({ chat: {
+        title: prefix + ".: /help and src/app.ts", shortTitle: "Fix .",
+        step: "Read ./src/a.ts and [path]",
+      } })
+    }
+    const question = chat("chat", {
+      title: "API routes /users/me and /help",
+      question: { openedAt: 5, line: "Compare /work/one/a.ts with https://example.com/a/b?" },
+    })
+    open.set(question)
+    expect((await terminal.take(1))[0]).toMatchObject({ chat: question })
+    for (const client of [browser, phone]) {
+      expect((await client.take(1))[0]).toMatchObject({ chat: {
+        title: question.title, question: { line: "Compare ./a.ts with https://example.com/a/b?" },
+      } })
+    }
+    const done = chat("chat", {
+      stopped: { ...stopped("s1"), firstLine: "Wrote C:\\Users\\me\\file and /home/me/output" },
+    })
+    open.set(done)
+    expect((await terminal.take(1))[0]).toMatchObject({ chat: done })
+    for (const client of [browser, phone]) {
+      expect((await client.take(1))[0]).toMatchObject({ chat: { stopped: { firstLine: "Wrote [path] and [path]" } } })
+    }
+    await Promise.all([terminal.close(), browser.close(), phone.close()])
   })
 
   test.each([[2, 1], [200, 12]])("one change sends one line and reads one row with %d chats and %d projects, and an equal row sends none", async (chats, projects) => {

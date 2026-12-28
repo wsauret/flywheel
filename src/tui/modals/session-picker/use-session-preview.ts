@@ -3,6 +3,8 @@ import type { AttachedRuntimeClient, FrontendOutputBlock, FrontendToolStreamingT
 import type { HydratedOutputRange, OutputRangeRequest, TranscriptUnavailable, OutputRangeAnchor } from "../../../protocol/transcript/transcript-protocol-types.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 import { coversResidentSpan } from "../../../protocol/client/chat/transcript/transcript-store-paging.js"
+import { createReadRetry } from "../../../protocol/client/runtime/background-reads.js"
+import { RuntimeSilent } from "../../../protocol/client/runtime/connection-failures.js"
 
 /** Joins the lanes that follow a break into one read. */
 const LANE_DEBOUNCE_MS = 150
@@ -50,11 +52,13 @@ export function useSessionPreview(
 
   createEffect(on(subject, (shown) => {
     let timer: ReturnType<typeof setTimeout> | undefined
+    let retry: ReturnType<typeof createReadRetry> | undefined
     let stopLanes = (): void => {}
     setPreview({ status: shown ? "loading" : "idle", sessionId: shown?.sessionId, blocks: [], streamingToolText: EMPTY_STREAMING_TOOL_TEXT })
 
     onCleanup(() => {
       if (timer) clearTimeout(timer)
+      retry?.dispose()
       stopLanes()
       token += 1
     })
@@ -65,6 +69,8 @@ export function useSessionPreview(
       let first = true
       return appService.onLane(() => untrack(() => {
         const requestToken = ++token
+        retry?.dispose()
+        retry = undefined
         if (timer) clearTimeout(timer)
         timer = undefined
         setPreview(current => ({ ...current, status: "loading", unavailable: undefined }))
@@ -86,8 +92,15 @@ export function useSessionPreview(
           return
         }
         setPreview({ status: "ready", sessionId, blocks: range.blocks, streamingToolText: range.streamingToolText })
-      }).catch(() => {
+      }).catch((cause: unknown) => {
         if (token !== requestToken) return
+        // A look into another window's project has no lane change to signal
+        // that its executor finished starting after the read deadline.
+        if (cause instanceof RuntimeSilent) {
+          retry ??= createReadRetry(appService, "session preview", () => read(appService, requestToken))
+          retry.failed(cause)
+          return
+        }
         setPreview(held => ({ ...held, status: "unavailable" }))
       })
     }

@@ -54,7 +54,7 @@ describe("local browser token", () => {
     expect(storedToken("http://127.0.0.1:4312", storage)).toBe("padded")
   })
 
-  test("removes only the fragment token and reloads it without another history replacement", () => {
+  test("removes the project token and account ticket from history and reloads it without another history replacement", () => {
     const storage = new MemoryStorage()
     const replacements: string[] = []
     const history: Pick<History, "state" | "replaceState"> = {
@@ -65,7 +65,7 @@ describe("local browser token", () => {
       origin: "https://localhost:4312",
       pathname: "/sessions",
       search: "?view=active",
-      hash: "#token=secret%20value&panel=detail",
+      hash: "#token=secret%20value&account=one-use&panel=detail",
     }
 
     expect(consumeLocalBrowserToken(location, history, storage)).toBe("secret value")

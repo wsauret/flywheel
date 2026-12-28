@@ -47,9 +47,8 @@ const Unsent = Schema.Struct({
   }),
   timestamp: Schema.Number,
 })
-/** Transfer artifact only. Live input remains in the surface owners until
- *  replacement. Between replacements the store holds only the outbox, which
- *  the mount keeps current, so any end of the page hands it on. */
+/** Live input remains in the surface owners. The mount keeps the outbox
+ *  current, adding drafts at browser departure or client replacement. */
 const InputReloadCheckpointSchema = Schema.Struct({
   version: Schema.Literal(1),
   scope: Schema.String,

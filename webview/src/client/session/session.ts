@@ -598,7 +598,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   // stays down never opens: the messages stay queued in view while the page
   // attaches (PI-INTERACTION-024). The open is the address's open, so a
   // session the runtime no longer has opens the default chat and says so.
-  const restored = initialSessionId ?? options.unsent?.[0]?.sessionId
+  const restored = initialSessionId ?? (restoredNewChat ? undefined : options.unsent?.[0]?.sessionId)
   if (sessionId === undefined && restored !== undefined && options.unsent?.some((entry) => entry.sessionId === restored)) {
     initialSessionId = undefined
     openTranscript(restored, { address: true })

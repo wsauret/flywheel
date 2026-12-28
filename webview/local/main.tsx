@@ -2,7 +2,8 @@ import { Layer } from "effect"
 import { Socket } from "effect/socket"
 
 import { mountClient } from "../src/index.js"
-import type { RuntimeHealth } from "../../src/protocol/runtime/app-service-types.js"
+import { projectLeft, type RuntimeHealth } from "../../src/protocol/runtime/app-service-types.js"
+import { localAccount } from "./account.js"
 import { showGate } from "./gate.js"
 import { localInputStorage } from "./input-scope.js"
 import { createAddressFollower, sessionFromPath } from "./route.js"
@@ -15,12 +16,14 @@ const root = document.querySelector<HTMLElement>("#root")
 if (!root) throw new Error("local browser page has no #root")
 
 reloadOnFreshLink(window, location, () => { location.reload() })
+const fragment = new URLSearchParams(location.hash.slice(1))
+const openingTicket = fragment.has("token") ? fragment.get("account") ?? undefined : undefined
 const storedToken = consumeLocalBrowserToken(location, history)
 if (storedToken) {
-  mountLocalClient(root, storedToken)
+  void mountLocalClient(root, storedToken, openingTicket)
   // The client disposes on pagehide. Reuse the cached page's lane instead
   // of requesting HTML, which can start a different lane on the same port.
-  reloadWhenRestoredFromCache(window, () => { mountLocalClient(root, storedToken) })
+  reloadWhenRestoredFromCache(window, () => { void mountLocalClient(root, storedToken) })
 } else {
   showGate(root, "missing")
 }
@@ -28,16 +31,20 @@ if (storedToken) {
 const PROBE_FIRST_MS = 1_000
 const PROBE_MAX_MS = 10_000
 
-function mountLocalClient(host: HTMLElement, token: string): void {
+async function mountLocalClient(host: HTMLElement, token: string, ticket?: string): Promise<void> {
+  const lifetime = new AbortController()
+  window.addEventListener("pagehide", () => { lifetime.abort() }, { once: true })
+  const admitted = host.dataset.lane ? await localAccount(window, host.dataset.lane, token, ticket, lifetime.signal) : undefined
+  if (lifetime.signal.aborted) return
   let health: RuntimeHealth = { kind: "healthy" }
   let released: (() => void) | undefined
   let probing = false
   // The session owner resolves the opening address through detail. After that,
   // the address follows its selection, with one history entry per change.
-  const initialSessionId = sessionFromPath(location.pathname)
+  const target = admitted?.target
+  const initialSessionId = target === undefined ? sessionFromPath(location.pathname)
+    : target.kind === "session" && !target.action ? target.sessionId : undefined
   const address = createAddressFollower({ history, location })
-  const lifetime = new AbortController()
-  window.addEventListener("pagehide", () => { lifetime.abort() }, { once: true })
   window.addEventListener("popstate", () => {
     const sessionId = address.popped()
     if (sessionId !== undefined) handle.command({ type: "selectSession", sessionId })
@@ -71,6 +78,8 @@ function mountLocalClient(host: HTMLElement, token: string): void {
   const handle = mountClient(host, {
     onProjectRelease: (report) => { released = report },
     surface: "web",
+    initialAccountTarget: target,
+    onAccountTargetHandled: admitted?.handled,
     inputScope: location.origin,
     inputStorage: localInputStorage(location.origin),
     ...(initialSessionId === undefined ? {} : { initialSessionId }),
@@ -85,6 +94,7 @@ function mountLocalClient(host: HTMLElement, token: string): void {
     ...(host.dataset.clientIdentity === undefined ? {} : { clientIdentity: host.dataset.clientIdentity }),
     ...(host.dataset.hostContract === undefined ? {} : { hostContract: Number(host.dataset.hostContract) }),
     capabilities: {
+      account: admitted?.account,
       releaseOnPageHide: true,
       writeClipboardText: (text) => navigator.clipboard.writeText(text),
       openExternal: async (url) => {
@@ -95,6 +105,7 @@ function mountLocalClient(host: HTMLElement, token: string): void {
       applyTabIdentity(document, summary)
       if (summary.ready) address.follow(summary.sessionId)
       health = summary.health
+      if (projectLeft(health)) admitted?.revoke()
       if (health.kind === "faulted" && health.refusal?.kind !== "project-released" && !probing) {
         probing = true
         void probe(PROBE_FIRST_MS)

@@ -2,10 +2,11 @@
 import { describe, expect, it } from "bun:test"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
-import { BETA, chatLine, focusedPrompts, terminals, waitUntil } from "./_terminal-shell-fixtures.js"
+import { accountFeed, ALPHA, BETA, chatLine, click, focusedPrompts, GAMMA, terminals, waitUntil, whole } from "./_terminal-shell-fixtures.js"
 import { drawerTerminals, listAt } from "./_session-drawer-fixtures.js"
 
-const drawerTerminal = drawerTerminals(terminals())
+const terminal = terminals()
+const drawerTerminal = drawerTerminals(terminal)
 const LIST_COLUMNS = 50
 const theme = resolveTheme(flywheelTheme, "dark")
 
@@ -32,6 +33,37 @@ describe("session drawer layout and motion", () => {
     expect(listAt(t)).toBeUndefined()
     expect(t.lines().find((line) => line.startsWith("╭"))?.indexOf("╮")).toBe(119)
     expect(focusedPrompts(t.renderer.root)).toEqual(["alpha draft"])
+  })
+
+  it("orders project headings by front, latest turn, then empty by last use, with removal separate from New", async () => {
+    const fed = accountFeed()
+    const forgotten: string[] = []
+    const t = await terminal(undefined, undefined, { ...fed.feed, forget: async (id) => { forgotten.push(id); return "in-use" } })
+    t.resize(120, 42)
+    fed.send(
+      ...whole(ALPHA, { state: { kind: "open" } }, chatLine(ALPHA, "same", { lastActiveAt: 1 })),
+      ...whole(BETA, { lastUsedAt: 30 }, chatLine(BETA, "same", { lastActiveAt: 2 })),
+      ...whole(GAMMA, {}, chatLine(GAMMA, "g", { lastActiveAt: 3 })),
+      ...whole("older-1a2b3c4d", { lastUsedAt: 4 }),
+      ...whole("recent-1a2b3c4d", { lastUsedAt: 5, state: { kind: "failed", error: "missing" } }),
+      { kind: "ready" },
+    )
+    t.mockInput.pressKey("s", { ctrl: true })
+    await waitUntil(t, "could not open")
+    const headings = t.screen().split("\n").filter((line) => line.includes("+ New")).map((line) => line.slice(70).trim().replace(/ +/g, " "))
+    expect(headings).toEqual([
+      "alpha + New", "gamma asleep Remove from list + New", "beta asleep + New",
+      "recent could not open Remove from list + New", "older asleep Remove from list + New",
+    ])
+    await click(t, "Remove from list")
+    await t.settle()
+    expect(forgotten).toEqual([GAMMA])
+    expect(t.connects()).toBe(1)
+    await click(t, "recent  could not open")
+    await waitUntil(t, "ctrl+d remove project")
+    t.mockInput.pressKey("d", { ctrl: true })
+    await t.settle()
+    expect(forgotten).toEqual([GAMMA, "recent-1a2b3c4d"])
   })
 
   it("wraps the chat once for an opening and once for a closing, and asks for no frame while it rests", async () => {

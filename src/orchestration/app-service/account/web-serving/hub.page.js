@@ -117,6 +117,11 @@ const enter = async () => {
 main.addEventListener("click", (event) => {
   const button = event.target.closest("button")
   if (button !== null) show(button.value, true, "/projects?notice=stale")
+  // A copied link stays project-only. A choice here gets a fresh handoff.
+  else if (event.target.closest("a") && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+    event.preventDefault()
+    show(`/projects/${encodeURIComponent(event.target.closest("li").id)}`, true)
+  }
 })
 // A link opened in a tab that already shows the page changes only the fragment.
 addEventListener("hashchange", enter)

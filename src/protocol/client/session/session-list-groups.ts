@@ -2,7 +2,7 @@ import type { ChatTurnTimes, StoppedChat } from "../../session/unread-protocol-t
 import type { AccountFeedChat } from "../../rpc/account-feed.js"
 import { distinguishingPath } from "../format.js"
 import type { FeedProjectChats } from "./account-feed-reader.js"
-import { compareNeedingPlaces, needingPlace, type NeedingPlace } from "./needing-chats.js"
+import { compareNeedingPlaces, needingPlace } from "./needing-chats.js"
 import { selectNeedsYou, type NeedsYou } from "./needs-you.js"
 
 /** The groups of every session list, in the order a list shows them
@@ -96,65 +96,87 @@ interface AccountProjectGroup {
   readonly recent: readonly AccountListedChat[]
 }
 
-/** The session list of every known project (ARCH-PROTOCOL-073,
- *  PI-INTERACTION-184): the chats that need the person over all projects,
- *  then one group for each project. */
+/** The same rows in mixed lists and per-project groups (ARCH-PROTOCOL-073). */
 export interface AccountSessionList {
   /** Questions newest first, then stopped unread chats newest first. */
   readonly needsYou: readonly AccountListedChat[]
+  readonly working: readonly AccountListedChat[]
+  readonly recent: readonly AccountListedChat[]
   readonly projects: readonly AccountProjectGroup[]
+}
+
+type Pinned = (projectId: string, sessionId: string) => boolean
+
+/** Files one project view. A browser can retain this result until that
+ *  project or its local pins change. */
+export function groupAccountProject(project: FeedProjectChats, pinned?: Pinned) {
+  const { listed } = project
+  const needsYou = selectNeedsYou({
+    listed,
+    waiting: { sessions: listed.flatMap(({ id, question }) => question === undefined ? [] : [{ sessionId: id, openedAt: question.openedAt }]) },
+    unread: {
+      stopped: listed.flatMap(({ id, stopped }) => stopped === undefined ? [] : [{ sessionId: id, ...stopped }]),
+      unread: listed.flatMap(({ id, unread }) => unread ? [id] : []),
+      turns: {},
+    },
+  })
+  const chats = fileChats({ rows: listed, needsYou, working: (chat) => chat.working, activeAt: (chat) => chat.lastActiveAt })
+    .map((chat): AccountListedChat => ({ ...chat, key: `${project.id}/${chat.row.id}`, project, ...(pinned?.(project.id, chat.row.id) ? { pinned: true } : {}) }))
+  const recent = chats.filter((chat) => chat.group === "Recent")
+  if (pinned) recent.sort(byPin)
+  return {
+    project,
+    needing: chats.filter(chat => chat.group === "Needs you").map(entry => ({ place: needingPlace(project.id, entry.row), entry })),
+    working: chats.filter((chat) => chat.group === "Working"),
+    recent,
+    latestTurnAt: listed.reduce((latest, chat) => Math.max(latest, chat.lastActiveAt), Number.NEGATIVE_INFINITY),
+  }
+}
+
+function byPin(left: AccountListedChat, right: AccountListedChat): number {
+  const rank = ({ row, pinned }: AccountListedChat) => row.active ? 0 : pinned ? 1 : 2
+  return rank(left) - rank(right)
+}
+
+/** Mixes filed projects with the same pin policy as their Recent groups. */
+export function combineAccountSessions(groups: readonly ReturnType<typeof groupAccountProject>[], frontProjectId: string | undefined, withPins: boolean): AccountSessionList {
+  const projects = groups.map(group => group.project)
+  const byTurn = (left: AccountListedChat, right: AccountListedChat) => right.lastActiveAt - left.lastActiveAt || left.key.localeCompare(right.key)
+  const front = (id: string): number => id === frontProjectId ? 0 : 1
+  // The terminal never mixes Working, and only a mixed search needs all of Recent.
+  let working: AccountListedChat[] | undefined
+  let recent: AccountListedChat[] | undefined
+  return {
+    needsYou: groups.flatMap(group => group.needing).sort((first, second) => compareNeedingPlaces(first.place, second.place)).map(({ entry }) => entry),
+    get working() {
+      working ??= groups.flatMap(group => group.working).sort(byTurn)
+      return working
+    },
+    get recent() {
+      recent ??= groups.flatMap(group => group.recent).sort((left, right) => (withPins && byPin(left, right)) || byTurn(left, right))
+      return recent
+    },
+    projects: groups
+      .toSorted((first, second) => front(first.project.id) - front(second.project.id)
+        || newestFirst(first.latestTurnAt, second.latestTurnAt)
+        || newestFirst(first.project.lastUsedAt, second.project.lastUsedAt)
+        || first.project.id.localeCompare(second.project.id))
+      .map(group => ({ project: group.project, path: distinguishingPath(group.project, projects), working: group.working, recent: group.recent })),
+  }
 }
 
 /** Files the chats of every project of the account feed with the rules of
  *  `groupSessionList`, and orders the projects: `frontProjectId`, the project
  *  of the chat in front, comes first, then the others by the latest turn of
  *  their chats, then the projects with no chat by their last use
- *  (PI-INTERACTION-189). A terminal supplies its local pins. Within Recent it
- *  shows active chats, then pinned inactive chats, then the rest. */
+ *  (PI-INTERACTION-189). With local pins, Recent shows active chats,
+ *  then pinned inactive chats, then the rest. */
 export function groupAccountSessions(input: {
   readonly projects: readonly FeedProjectChats[]
   readonly frontProjectId?: string
-  readonly pinned?: (projectId: string, sessionId: string) => boolean
+  readonly pinned?: Pinned
 }): AccountSessionList {
-  const needing: { readonly place: NeedingPlace; readonly entry: AccountListedChat }[] = []
-  const groups = input.projects.map((project) => {
-    const needsYou = selectNeedsYou({
-      listed: project.listed,
-      waiting: { sessions: project.listed.flatMap(({ id, question }) => question === undefined ? [] : [{ sessionId: id, openedAt: question.openedAt }]) },
-      unread: {
-        stopped: project.listed.flatMap(({ id, stopped }) => stopped === undefined ? [] : [{ sessionId: id, ...stopped }]),
-        unread: project.listed.flatMap(({ id, unread }) => unread ? [id] : []),
-        turns: {},
-      },
-    })
-    const chats = fileChats({ rows: project.listed, needsYou, working: (chat) => chat.working, activeAt: (chat) => chat.lastActiveAt })
-      .map((chat): AccountListedChat => ({ ...chat, key: `${project.id}/${chat.row.id}`, project, ...(input.pinned?.(project.id, chat.row.id) ? { pinned: true } : {}) }))
-    for (const entry of chats) {
-      if (entry.group === "Needs you") needing.push({ place: needingPlace(project.id, entry.row), entry })
-    }
-    const recent = chats.filter((chat) => chat.group === "Recent")
-    if (input.pinned) {
-      const rank = ({ row, pinned }: AccountListedChat) => row.active ? 0 : pinned ? 1 : 2
-      recent.sort((left, right) => rank(left) - rank(right))
-    }
-    return {
-      project,
-      path: distinguishingPath(project, input.projects),
-      working: chats.filter((chat) => chat.group === "Working"),
-      recent,
-      latestTurnAt: project.listed.reduce((latest, chat) => Math.max(latest, chat.lastActiveAt), Number.NEGATIVE_INFINITY),
-    }
-  })
-  const front = (id: string): number => id === input.frontProjectId ? 0 : 1
-  return {
-    needsYou: needing.toSorted((first, second) => compareNeedingPlaces(first.place, second.place)).map(({ entry }) => entry),
-    projects: groups
-      .toSorted((first, second) => front(first.project.id) - front(second.project.id)
-        || newestFirst(first.latestTurnAt, second.latestTurnAt)
-        || newestFirst(first.project.lastUsedAt, second.project.lastUsedAt)
-        || first.project.id.localeCompare(second.project.id))
-      .map(({ latestTurnAt: _ordered, ...group }) => group),
-  }
+  return combineAccountSessions(input.projects.map(project => groupAccountProject(project, input.pinned)), input.frontProjectId, !!input.pinned)
 }
 
 function newestFirst(first: number, second: number): number {

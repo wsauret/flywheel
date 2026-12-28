@@ -27,8 +27,13 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
   const needsYou = createMemo(() => state().needsYou)
   const viewedSessionId = createMemo(() => state().sessionId)
   const otherCount = createMemo(() => {
-    const { rows, count } = needsYou()
     const viewed = viewedSessionId()
+    const account = client.account
+    if (account) {
+      const front = account.projects().find(project => project.id === account.host.projectId)
+      return account.needsYou() - (viewed && front?.needing.get(viewed)?.question ? 1 : 0)
+    }
+    const { rows, count } = needsYou()
     return rows.some(row => row.kind === "question" && row.sessionId === viewed) ? count - 1 : count
   })
   const location = createMemo(() => sessionLocationOf(state(), client.stack?.placement()?.project))

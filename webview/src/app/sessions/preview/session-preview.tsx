@@ -3,8 +3,9 @@ import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from
 import { markdownPreview } from "../../../../../src/protocol/client/work/markdown-preview.js"
 import { createTranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { formatCostSplit, formatDuration, formatTokens } from "../../../../../src/protocol/client/format.js"
-import { dispatchInterrupt, isInterruptible, offeredSessionControls, resumeNotice } from "../../../../../src/protocol/client/work/session-controls.js"
+import { isInterruptible, offeredSessionControls } from "../../../../../src/protocol/client/work/session-controls.js"
 import { isActiveActivity, type FrontendOutputBlock, type SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
+import type { AccountFeedChat } from "../../../../../src/protocol/rpc/account-feed.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 import { visibleThinking } from "../../../../../src/protocol/transcript/transcript-find.js"
@@ -13,11 +14,12 @@ import type { SessionSummary } from "../../../client/session/view-state.js"
 import { useClient } from "../../client-context.js"
 import { Markdown } from "../../transcript/blocks/text/markdown-view.js"
 import { Sheet } from "../../sheets/sheet.js"
-import type { SessionRowActions } from "../session-rows.js"
+import { feedSummary } from "../rows/account-items.js"
+import type { SessionListActions, SessionRowActions } from "../rows/session-rows.js"
 import { Icon, ICONS } from "../../controls/icons.js"
 
-function previewStats(row: SessionRow | undefined): string {
-  if (!row || row.totalsLoading) return "Loading totals..."
+function previewStats(row: SessionRow | AccountFeedChat["usage"]): string {
+  if (!row || ("totalsLoading" in row && row.totalsLoading)) return "Loading totals..."
   const context = Math.round(row.contextPercent)
   return [Math.round(row.durationMs) > 0 && formatDuration(row.durationMs), formatCostSplit(row.totalCost, row.totalBilledCost), row.priceUnavailable && "price unavailable",
     row.totalTokens > 0 && `${formatTokens(row.totalTokens)} tokens`, context > 0 && `${context}% context`].filter(Boolean).join(" · ")
@@ -56,36 +58,30 @@ function createRunControl(id: string) {
 /** The tray and preview offer the same single run slot. Resume opens the chat. */
 export function RunButton(props: {
   session: SessionSummary
-  select: (id: string) => void
+  run: NonNullable<SessionListActions["onRun"]>
+  foreign?: boolean | undefined
+  resumable?: boolean | undefined
   dismissTray?: () => void
   control?: ReturnType<typeof createRunControl>
 }) {
   const client = useClient()
   const id = props.session.id
-  const { primary } = props.control ?? createRunControl(id)
+  // A foreign hint only chooses the request. Its destination checks admission.
+  const primary: () => "interrupt" | "resume" | null = props.foreign
+    ? () => props.session.working ? "interrupt" : props.resumable ? "resume" : null
+    : (props.control ?? createRunControl(id)).primary
   const run = (event: MouseEvent) => {
     event.stopPropagation()
     const action = primary()
     if (!action) return
     props.dismissTray?.()
-    void client.actions.run(controlActionKey(action, id), async () => {
-      if (action === "interrupt") {
-        const refusal = await dispatchInterrupt(client.connection, { id, kind: "chat" })
-        if (refusal) throw new Error(refusal.reason)
-      } else {
-        props.select(id)
-        const result = await client.connection.dispatch({ type: "chat.resume", sessionId: id })
-        if (!result.ok) throw new Error(result.error)
-        const message = resumeNotice(result)
-        if (message) client.report("info", message)
-      }
-    })
+    props.run(id, action)
   }
   return <Show when={primary()}>{action => (
     <button class={props.control ? "secondary peek-run" : "row-action run-action"}
       title={action() === "resume" ? "Resume and open" : "Interrupt"}
       aria-label={`${action() === "resume" ? "Resume and open" : "Interrupt"} ${props.session.title}`}
-      aria-busy={client.actions.working(controlActionKey(action(), id)) || undefined} onClick={run}>
+      aria-busy={(props.foreign ? client.account?.opening() !== undefined : client.actions.working(controlActionKey(action(), id))) || undefined} onClick={run}>
       <Icon path={action() === "resume" ? ICONS.play : ICONS.pause} size={13} />
       <span class={props.control ? undefined : "row-action-label"}>{action() === "resume" ? "Resume" : "Interrupt"}</span>
     </button>
@@ -107,6 +103,7 @@ export function SessionButtons(props: { session: SessionSummary; unread: boolean
     return session().kind === "chat" && !session().awaitingAnswer && props.actions.onMarkUnread ? "unread" : undefined
   }
   const markLabel = () => mark() === "read" ? "Mark read" : "Mark unread"
+  const pinLabel = () => props.actions.pinned?.(session().id) ? "Unpin" : "Pin"
   return <>
     {/* One button for both marks: a read patch changes its words and
         keeps the node, so a focused button keeps its focus. */}
@@ -121,8 +118,14 @@ export function SessionButtons(props: { session: SessionSummary; unread: boolean
         <span class="row-action-label">{markLabel()}</span>
       </button>
     </Show>
+    <Show when={props.actions.onPin}>
+      <button class="row-action pin-action" title={pinLabel()} aria-label={`${pinLabel()} ${session().title}`} onClick={event => invoke(event, props.actions.onPin)}>
+        <Icon path={ICONS.pin} size={13} />
+        <span class="row-action-label">{pinLabel()}</span>
+      </button>
+    </Show>
     <Show when={props.actions.onCopy}>
-      <button class="row-action" title="Copy session ID" aria-label={`Copy session ID for ${session().title}`} onClick={event => invoke(event, props.actions.onCopy)}>
+      <button class="row-action copy-action" title="Copy session ID" aria-label={`Copy session ID for ${session().title}`} onClick={event => invoke(event, props.actions.onCopy)}>
         <Icon path={ICONS.copy} size={13} />
         <span class="row-action-label">Copy ID</span>
       </button>
@@ -188,10 +191,47 @@ function PreviewStep(props: { block: FrontendOutputBlock }) {
   )
 }
 
-/** Follow the catalog by id even when the originating row leaves its list. */
-export function PreviewSheet(props: { id: string; actions: SessionRowActions; dismiss?: () => void }) {
+/** A foreign preview requests output or a run action only by switching projects. */
+export function PreviewSheet(props: { id: string; projectId?: string | undefined; actions: SessionListActions; dismiss?: () => void }) {
   const client = useClient()
+  const account = client.account
+  const projectId = props.projectId ?? account?.host.projectId
   const dismiss = props.dismiss ?? client.closeSheet
+  const actions = props.actions
+  const project = createMemo(() => account?.projects().find(entry => entry.id === projectId))
+  if (!account || !projectId || !actions.onLivePreview) {
+    return <LocalPreview id={props.id} actions={actions} dismiss={dismiss} project={project()?.label} />
+  }
+  const id = props.id
+  const chat = createMemo(() => project()?.listed.find(row => row.id === id))
+  createEffect(() => { if (!chat()) dismiss() })
+  return <Show when={chat()}>{row => {
+    const session = createMemo(() => feedSummary(row()))
+    const footer = <>
+      <button class="secondary" onClick={() => actions.onLivePreview?.(id)}>Live preview</button>
+      <button class="primary peek-open" aria-label={`Open session ${row().title}`} onClick={() => actions.onSelect(id)}>Open session</button>
+    </>
+    return <Sheet title={row().title} onClose={dismiss} footer={footer}>
+      <div class="peek-head">
+        <span role="status">{account.opening() === projectId ? `Opening ${project()?.label}...` : project()?.label}</span>
+        <div class="peek-stats">
+          <Show when={row().usage}>{usage => <span>{previewStats(usage())}{usage().totalsUpdating ? " · totals updating" : ""}</span>}</Show>
+          <SessionDiff session={session()} />
+        </div>
+        <span class="peek-text">{session().step ?? row().stopped?.firstLine}</span>
+      </div>
+      <div class="peek-actions">
+        <Show when={actions.onRun}>{run => <RunButton session={session()} run={run()} foreign resumable={row().resumable} />}</Show>
+        <SessionButtons session={session()} unread={row().unread || !!row().stopped} actions={actions} dismiss={dismiss} />
+      </div>
+    </Sheet>
+  }}</Show>
+}
+
+/** Follow the catalog by id even when the originating row leaves its list. */
+function LocalPreview(props: { id: string; actions: SessionListActions; dismiss: () => void; project: string | undefined }) {
+  const client = useClient()
+  const dismiss = props.dismiss
   const id = props.id
   const sessions = createMemo(() => client.state().sessions)
   const session = createMemo(() => sessions().find(row => row.id === id))
@@ -229,11 +269,12 @@ export function PreviewSheet(props: { id: string; actions: SessionRowActions; di
   createEffect(() => { if (!session()) dismiss() })
   return <Show when={session()}>{row => {
     const footer = <>
-      <RunButton session={row()} select={props.actions.onSelect} control={control} />
+      <Show when={props.actions.onRun}>{run => <RunButton session={row()} run={run()} control={control} />}</Show>
       <button class="primary peek-open" aria-label={`Open session ${row().title}`} onClick={() => props.actions.onSelect(id)}>Open session</button>
     </>
     return <Sheet title={row().title} onClose={dismiss} footer={footer}>
       <div class="peek-head">
+        <Show when={props.project}>{name => <span>{name()}</span>}</Show>
         <div class="peek-stats"><span>{previewStats(control.detail())}</span><Show when={marked()}><span style={{ visibility: updating() ? "visible" : "hidden" }}>totals updating</span></Show><SessionDiff session={row()} /></div>
       </div>
       <div class="peek-steps" tabIndex={0} ref={element => { output = element }} aria-label="Latest steps">

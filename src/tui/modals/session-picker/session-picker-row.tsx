@@ -14,6 +14,9 @@ import { MARK_GLYPHS, markColor, type ChatMark } from "../../components/notices/
 import type { PickerChatRow, PickerCommandRow, PickerCorruptRow, PickerRow, SelectablePickerRow } from "./picker-types.js"
 
 export const NEW_SESSION_LABEL = "+ New"
+const REMOVE_LABEL = "Remove from list"
+const COMPACT_REMOVE_LABEL = "Remove"
+const ACTION_GAP = "  "
 const DELETE_PROMPT = "Press ctrl+d again to delete "
 const compactCount = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 0 })
 const TITLE_ELLIPSIS = "…"
@@ -41,7 +44,7 @@ export interface MeasuredPickerRow<Row extends PickerRow = PickerRow> {
   readonly row: Row
   readonly layout: PickerRowLayout
   readonly lines: number
-  readonly heading?: { readonly name: string; readonly beside: string; readonly below: readonly string[] }
+  readonly heading?: { readonly name: string; readonly remove: string; readonly beside: string; readonly below: readonly string[] }
   readonly chat?: MeasuredChat
 }
 
@@ -124,13 +127,20 @@ export function measurePickerRow<Row extends PickerRow>(row: Row, layout: Picker
 export function measurePickerRow(row: PickerRow, layout: PickerRowLayout, before?: MeasuredPickerRow): MeasuredPickerRow {
   if (before?.row === row && before.layout === layout) return before
   if (row.kind === "new") {
-    // A long state belongs under the name rather than crowding it off the line.
-    const room = Math.max(1, layout.rowWidth - 2 - NEW_SESSION_LABEL.length - 2)
-    const name = projectNameToWidth(commandRowText(row), room)
+    const available = layout.rowWidth - 2 - NEW_SESSION_LABEL.length - 2
+    const title = commandRowText(row)
+    // Prefer the short action over cutting the name. On the smallest screens keep New and the footer shortcut.
+    const actionRoom = available - ACTION_GAP.length
+    let remove = ""
+    if (row.remove && actionRoom >= COMPACT_REMOVE_LABEL.length + 4) {
+      remove = displayWidth(title) + REMOVE_LABEL.length <= actionRoom ? REMOVE_LABEL : COMPACT_REMOVE_LABEL
+    }
+    const room = Math.max(1, remove ? actionRoom - remove.length : available)
+    const name = projectNameToWidth(title, room)
     const state = row.state ? `  ${row.state}` : ""
     const beside = displayWidth(name + state) <= room
     const below = beside ? [] : wrapToWidth(state.trim(), Math.max(1, layout.rowWidth - 3))
-    return { row, layout, lines: 1 + below.length, heading: { name, beside: beside ? state : "", below } }
+    return { row, layout, lines: 1 + below.length, heading: { name, remove, beside: beside ? state : "", below } }
   }
   if (row.kind !== "session" && row.kind !== "found") return { row, layout, lines: 1 }
   const chat = measureChat(row, layout, before?.chat)
@@ -159,10 +169,11 @@ function rowChunks(input: BuildSessionRowChunksInput): TextChunk[][] {
   const { theme } = input
   if (heading) {
     const name = stBold(stFg(input.selected ? theme.selectedListItemText : theme.text)(heading.name))
-    const gap = layout.rowWidth - displayWidth(heading.name + heading.beside) - 3 - NEW_SESSION_LABEL.length
+    const removal = heading.remove ? [stFg(theme.textMuted)(heading.remove), stFg(theme.textMuted)(ACTION_GAP)] : []
+    const gap = layout.rowWidth - displayWidth(heading.name + heading.beside) - 3 - NEW_SESSION_LABEL.length - chunksWidth(removal)
     const label = stBold(stFg(theme.primary)(NEW_SESSION_LABEL))
     return [
-      [...rowPrefix(input), name, stFg(theme.textMuted)(heading.beside + " ".repeat(Math.max(0, gap))), label],
+      [...rowPrefix(input), name, stFg(theme.textMuted)(heading.beside + " ".repeat(Math.max(0, gap))), ...removal, label],
       ...heading.below.map((line) => [stFg(theme.textMuted)(`  ${line}`)]),
     ]
   }
@@ -248,8 +259,13 @@ export function SessionPickerRow(props: SessionPickerRowProps): JSX.Element {
   return (
     <box selectable={false} width={props.measured.layout.rowWidth} height={height()} flexDirection="column" backgroundColor={backgroundColor()}
       onMouseDown={(event) => {
-        const start = props.measured.row.kind === "new" && hitsLabel(event, firstLine, firstLine?.plainText ?? "", NEW_SESSION_LABEL)
-        props.onRowClick(props.rowIndex, start)
+        const { row, heading } = props.measured
+        const content = heading ? firstLine?.plainText ?? "" : ""
+        if (row.kind === "new" && heading?.remove && hitsLabel(event, firstLine, content, heading.remove)) {
+          row.remove?.()
+          return
+        }
+        props.onRowClick(props.rowIndex, row.kind === "new" && hitsLabel(event, firstLine, content, NEW_SESSION_LABEL))
       }}>
       <For each={Array.from({ length: height() }, (_, line) => line)}>
         {(line) => <text ref={(el: TextRenderable) => {

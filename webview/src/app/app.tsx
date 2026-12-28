@@ -35,6 +35,8 @@ import { clampRailWidth, readRailLayout, writeRailLayout } from "./screens/rail-
 import { agentMoveFor, chordFor } from "./sheets/shortcuts/shortcuts.js"
 import { createModuleHostPresence } from "./screens/module-host-presence.js"
 import { SessionRail } from "./sessions/session-rail.js"
+import { AccountArrival } from "./sessions/account-arrival.js"
+import { createAccountSessions } from "../client/session/account/account-sessions.js"
 import { createWorkspaceNavigation } from "./screens/workspace-navigation.js"
 import { SessionNotices } from "./sessions/session-notices.js"
 import { SessionsScreen } from "./sessions/sessions-screen.js"
@@ -114,6 +116,7 @@ function typingTarget(target: EventTarget | null): boolean {
 
 export interface AppProps {
   readonly exit: () => void
+  readonly leaveProject?: (commit: () => void) => Promise<void>
   readonly inputCheckpoint?: ComposerCheckpoint
   readonly onComposer?: (handle: ComposerHandle) => void
   readonly host: ClientHost
@@ -155,6 +158,8 @@ export function App(props: AppProps) {
   onCleanup(() => lifetime.abort())
   const projectFrame = createViewProjection()
   const [state, setState] = createSignal(projectFrame(props.session))
+  const accountHost = props.host.capabilities.account
+  const account = accountHost && createAccountSessions(accountHost, props.host.initialAccountTarget)
   const themeStyle = createThemeStyle(() => state().settings?.theme)
   const onThemeBackground = props.host.onThemeBackground
   if (onThemeBackground) {
@@ -207,10 +212,11 @@ export function App(props: AppProps) {
       hasUsableProvider: frame.stage !== "needs_provider",
       providers: frame.providers,
       ...(frame.settings?.moduleIds === undefined ? {} : { moduleIds: frame.settings.moduleIds }),
-      needsYou: frame.needsYou.count,
+      needsYou: account?.needsYou() ?? frame.needsYou.count,
     })
   }
   publishSummary()
+  if (account) createEffect(on(account.needsYou, publishSummary, { defer: true }))
 
   // Find is a pane-level surface: one bar, opened by chord or command, and
   // the one block it last landed on for the transcript to light. An opening
@@ -312,7 +318,7 @@ export function App(props: AppProps) {
   const openSheet: ClientContextValue["openSheet"] = (next, focus) => {
     surfaceIntent++
     // On the phone the list is a screen, not a sheet.
-    if (next === "sessions" && stack()) { closeSheet(); stack()?.showSessions(); return }
+    if (next === "sessions" && stack() && !(wide() && rail().collapsed)) { closeSheet(); stack()?.showSessions(); return }
     setModuleSheet(undefined)
     navigation.open(next, focus)
   }
@@ -401,7 +407,9 @@ export function App(props: AppProps) {
   const context: ClientContextValue = {
     signal: lifetime.signal,
     exit: props.exit,
+    leaveProject: props.leaveProject,
     host: props.host,
+    account,
     connection: props.connection,
     actions: props.actions,
     state,
@@ -543,7 +551,8 @@ export function App(props: AppProps) {
     report("warning", `A module could not show its host: ${describeFailure(error)}`)
     return <Show when={viewError()} fallback={<div class="sheet-problem">This view is unavailable.</div>}>{(Fallback) => <Dynamic component={Fallback()} error={error} />}</Show>
   }}><Dynamic component={shownHostStage()} /></ErrorBoundary>
-  const stacked = () => stack() !== undefined && !wide() && hasProject()
+  const hasSessions = () => hasProject() || (account?.projects().length ?? 0) > 0
+  const stacked = () => stack() !== undefined && !wide() && hasSessions()
   // The phone's list in front hides the chat it last showed, and a full
   // workflow card hides the transcript of the chat under it.
   followPresence({
@@ -591,6 +600,7 @@ export function App(props: AppProps) {
 
   return (
     <ClientContext.Provider value={context}>
+      <AccountArrival />
       <ClientExtensionsProvider value={clients}>
       {provide(0, () =>
       <div
@@ -609,7 +619,7 @@ export function App(props: AppProps) {
           }</Show>}
         </For>
         <div class="client-content">
-        <Show when={wide() && hasProject() && !rail().collapsed}>
+        <Show when={wide() && hasSessions() && !rail().collapsed}>
           <SessionRail />
           <div
             class="rail-resizer"

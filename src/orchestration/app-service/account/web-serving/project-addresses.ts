@@ -95,6 +95,7 @@ export function keepProjectAddresses(options: ProjectAddressOptions): ProjectAdd
     // Only this address itself starts the project, never another site or name.
     if (!isServedHost(request.headers, origin) || request.headers.get("Sec-Fetch-Site") === "cross-site") return respondPlainText(403, "Forbidden", headers)
     const url = new URL(request.url)
+    if (url.pathname === "/account" || url.pathname.startsWith("/account/")) return respondPlainText(403, "Forbidden", headers)
     if (url.pathname === "/icon.svg" && isReadHttpMethod(request.method)) {
       headers.set("Content-Type", "image/svg+xml")
       return new Response(icon, { headers })

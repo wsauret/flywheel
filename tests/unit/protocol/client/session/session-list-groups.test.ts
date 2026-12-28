@@ -92,6 +92,16 @@ describe("groupAccountSessions", () => {
     expect(groupAccountSessions({ projects, frontProjectId: "unused" }).projects.map((group) => group.project.id)).toEqual(["unused", "beta", "alpha", "used"])
   })
 
+  test("mixes projects by turn for Working and search without losing duplicate IDs or the active and pinned order", () => {
+    const list = groupAccountSessions({
+      projects: [alpha, project("front", 2, [chat("busy", 24, { working: true }), chat("newest", 80), chat("active", 2, { active: true })]), beta],
+      frontProjectId: "front",
+      pinned: (projectId, id) => projectId === "beta" && id === "new",
+    })
+    expect(list.working.map(entry => entry.key)).toEqual(["alpha/busy", "front/busy"])
+    expect(list.recent.map(entry => entry.key)).toEqual(["front/active", "beta/new", "front/newest", "beta/fresh", "alpha/old"])
+  })
+
   test("files the chats of one project as the list of that project does", () => {
     const list = groupAccountSessions({ projects: [alpha] })
     const alone = groupSessionList({

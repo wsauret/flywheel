@@ -1,12 +1,11 @@
-import { createSignal, Show } from "solid-js"
+import { Show } from "solid-js"
 import { scrollEdges } from "../controls/scroll-edges.js"
 
-import { actionKey } from "../../client/action-key.js"
+import { useSessionBrowser } from "./session-browser.js"
 import { useClient } from "../client-context.js"
 import { Icon, ICONS } from "../controls/icons.js"
-import { PlacementButton } from "./placement-button.js"
 import { ModuleCounts } from "./counts/module-counts.js"
-import { SessionList } from "./session-list.js"
+import { BrowserList } from "./session-list.js"
 import { useSessionActions } from "./session-actions.js"
 
 /** The always-visible session list a wide container earns: the terminal's tab
@@ -17,41 +16,24 @@ import { useSessionActions } from "./session-actions.js"
  *  no machine to choose. */
 export function SessionRail() {
   const client = useClient()
-  const [filter, setFilter] = createSignal("")
+  const browser = useSessionBrowser(() => { client.actions.newSession() })
   const actions = useSessionActions()
   return (
-    <aside class="rail" aria-label="Sessions">
-      <Show when={client.stack?.placement()}>
-        <div class="rail-place"><PlacementButton /></div>
+    <><aside class="rail" aria-label="Sessions">
+      <Show when={client.account || client.stack?.placement()}>
+        <div class="rail-place"><browser.Heading /></div>
       </Show>
       <div class="rail-head">
         <label class="rail-search">
           <Icon path={ICONS.search} size={13} />
-          <input
-            type="search"
-            placeholder="Search sessions"
-            aria-label="Search sessions"
-            value={filter()}
-            onInput={(event) => setFilter(event.currentTarget.value)}
-          />
+          <browser.Search />
         </label>
         <ModuleCounts />
-        <button class="ghost" title="New session" aria-label="New session" aria-busy={client.actions.working(actionKey("new-chat")) || undefined} onClick={() => client.actions.newSession()}>
-          <Icon path={ICONS.plus} />
-        </button>
+        <browser.NewButton />
       </div>
       <div class="rail-list scroll-edges" ref={scrollEdges} role="listbox" aria-label="Session list">
-        <SessionList
-          sessions={client.state().sessions}
-          needsYou={client.state().needsYou}
-          turns={client.state().turns}
-          errors={client.state().sessionErrors}
-          selected={client.state().sessionId}
-          grouped
-          filter={filter()}
-          actions={actions}
-        />
+        <BrowserList browser={browser} actions={actions} />
       </div>
-    </aside>
+    </aside><browser.Picker /></>
   )
 }

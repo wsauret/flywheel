@@ -33,6 +33,8 @@ export interface ReadingPlaces {
 }
 
 export interface ReadingPlacesOptions {
+  /** On a shared phone origin, the machine and project this client serves. */
+  readonly scope?: (() => string) | undefined
   /** This tab's storage. It answers first, so two tabs on one chat keep
    *  their own places across a reload. */
   readonly tab: ReadingStorage | undefined
@@ -64,23 +66,28 @@ function samePosition(place: ReadingState, next: ReadingPosition): boolean {
 const sameKeys = (left: readonly string[], right: readonly string[]): boolean =>
   left.length === right.length && left.every((key, index) => key === right[index])
 
-export function createReadingPlaces({ tab, shared, adopted, onDiagnostic }: ReadingPlacesOptions): ReadingPlaces {
+export function createReadingPlaces({ tab, shared, adopted, onDiagnostic, scope }: ReadingPlacesOptions): ReadingPlaces {
   const held = new Map<string, ReadingState>()
   const write = (place: ReadingState, storages = [tab, shared]): void => {
     held.set(place.sessionId, place)
     const text = encodePlace({ place, readAt: Date.now() })
-    for (const storage of storages) writeStoredPlace(storage, place.sessionId, text)
+    const current = scope?.()
+    for (const storage of storages) writeStoredPlace(storage, place.sessionId, text, current)
   }
   const unreadable = (sessionId: string): void => onDiagnostic?.("a stored reading place does not read, so its chat opens without it", { sessionId })
   const of = (sessionId: string): ReadingState | undefined => {
-    const place = held.get(sessionId) ?? readStoredPlace(tab, sessionId, unreadable) ?? readStoredPlace(shared, sessionId, unreadable)
+    const cached = held.get(sessionId)
+    if (cached) return cached
+    const current = scope?.()
+    const place = readStoredPlace(tab, sessionId, unreadable, current) ?? readStoredPlace(shared, sessionId, unreadable, current)
     if (place !== undefined) held.set(sessionId, place)
     return place
   }
-  const slot = takeReadingSlot(tab)
+  // An earlier phone slot does not identify its project.
+  const slot = scope === undefined ? takeReadingSlot(tab) : undefined
   if (slot !== undefined) write(slot)
   if (adopted !== undefined) write(adopted)
-  const lastRead = pruneStoredPlaces(tab, KEPT_CHATS)
+  const lastRead = pruneStoredPlaces(tab, KEPT_CHATS, scope?.())
   pruneStoredPlaces(shared, KEPT_CHATS)
   return {
     handedOver: (adopted ?? slot)?.sessionId,

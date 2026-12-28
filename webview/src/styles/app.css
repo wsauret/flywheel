@@ -65,6 +65,7 @@
    same threshold for which surface opens the list. A width the person dragged
    arrives as --fw-rail-width on the shell and wins over the rung. */
 .rail {
+  min-width: 0;
   flex: 0 0 var(--fw-rail-width, 16rem);
   display: flex;
   flex-direction: column;
@@ -87,8 +88,14 @@
   touch-action: none;
 }
 .rail-resizer:hover, .rail-resizer:active { background: color-mix(in srgb, var(--fw-focus) 35%, transparent); }
-/* The project and machine above the search, on a relay host only. */
+/* Machine and project headers occupy the same height above the search field. */
+.rail-place > .toolbar-heading { padding: var(--fw-s1) var(--fw-s2); border-block: 1px solid transparent; }
+.rail-place > .toolbar-back { border-color: transparent; background: transparent; }
 .rail-place {
+  --toolbar-control-height: 26px;
+  flex: none;
+  align-items: center;
+  gap: var(--fw-s1);
   display: flex;
   padding: var(--fw-s2) var(--fw-s2) 0 var(--fw-s1);
 }

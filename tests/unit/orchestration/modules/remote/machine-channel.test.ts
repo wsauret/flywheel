@@ -17,21 +17,25 @@ import { accountAt, temporaryDirectories } from "../../../../helpers/directories
 import { fakeOwnedCommandRunner, ownedCommandResult } from "../../../../helpers/owned-command-fake.js"
 import { startRelayStub } from "./relay-stub.js"
 import { machineName } from "../../../../../src/orchestration/modules/remote/pairing/remote-pairing-exchange.js"
-import { deviceIdentity, waitFor } from "./_remote-device-fixtures.js"
+import { createProjectStates } from "../../../../../src/orchestration/app-service/account/known/project-states.js"
+import { openTerminalDeviceStore } from "../../../../../src/orchestration/modules/remote/terminal/terminal-device-store.js"
+import { createRelayClient } from "../../../../../src/protocol/modules/remote/relay-client.js"
+import { deviceIdentity } from "../../../../../src/protocol/modules/remote/relay-device.js"
+import { waitFor } from "./_remote-device-fixtures.js"
 
 const temporary = temporaryDirectories()
 
-test("a paired device creates, releases and reopens a project through its sealed machine channel", async () => {
+test("a paired device creates, releases, lists, reopens and forgets a project over sealed channels", async () => {
   const stub = startRelayStub()
   const home = realpathSync(temporary("flywheel-account-relay-create-"))
   const userDataRoot = join(home, ".flywheel")
   const projectsRoot = join(home, "flywheel-projects")
-  const phone = await deviceIdentity()
-  const device = { ...phone, deviceId: phone.id }
+  const phone = await openTerminalDeviceStore(temporary("relay-device-"), "Laptop")
+  const device = deviceIdentity(phone.device)
   const identity = await ensureRemoteIdentity(userDataRoot, "installed")
   await pairing.mutateRemotePairingStore(userDataRoot, "installed", (store) => {
     store.relayUrl = stub.url
-    store.devices = [{ id: device.deviceId, label: "Laptop", publicKey: toBase64Url(phone.publicKey), pairedAt: 0 }]
+    store.devices = [{ id: device.deviceId, label: "Laptop", publicKey: toBase64Url(device.publicKey), pairedAt: 0 }]
   })
   const registry = createAccountProjectRegistry(accountAt(userDataRoot))
   const git = fakeOwnedCommandRunner(async (command) => {
@@ -54,7 +58,25 @@ test("a paired device creates, releases and reopens a project through its sealed
     },
   })
   projects.openAdmission()
-  const service = createAccountRelayService({ userDataRoot, lane: "installed", version: "test", registry, projects, projectClone, keepAwake: NO_KEEP_AWAKE })
+  const known = createProjectStates({ registry, service: () => projects, forgotten: () => {} })
+  const feeds: AbortSignal[] = []
+  let lateWrite: string | undefined
+  const title = "private session".repeat(20_000)
+  const webSessions: NonNullable<Parameters<typeof createAccountRelayService>[0]["webSessions"]> = {
+    forget: known.forget,
+    async serve(write, closed, placement) {
+      feeds.push(closed)
+      const bytes = new TextEncoder().encode(`${placement?.(registry.list()[0]!.id)}:${title}`)
+      await write(bytes)
+      if (!closed.aborted) await new Promise<void>((resolve) => closed.addEventListener("abort", () => resolve(), { once: true }))
+      // A final write can reach the sealed writer after its only reader left.
+      if (feeds.length === 1) lateWrite = await write(bytes).then(() => "sent", () => "ended")
+    },
+  }
+  const { runtimeId } = identity
+  await phone.putRuntime({ runtimeId, relay: stub.url, publicKey: toBase64Url(identity.publicKey), label: "Machine", pairedAt: 0 })
+  const client = await createRelayClient(phone)
+  const service = createAccountRelayService({ webSessions, userDataRoot, lane: "installed", version: "test", registry, projects, projectClone, keepAwake: NO_KEEP_AWAKE })
   try {
     // A machine with no project yet still offers to create one, under the machine's name.
     await waitFor(() => stub.placements(identity.runtimeId).some((placement) => placement.id === identity.runtimeId))
@@ -81,6 +103,10 @@ test("a paired device creates, releases and reopens a project through its sealed
     expect(await resolveLegacyPlacement(machine, createHash("sha256").update("/elsewhere").digest("base64url"))).toBeUndefined()
     expect(new TextDecoder().decode(Buffer.concat(stub.pumped))).not.toContain(legacy)
 
+    expect(() => decodeMachineRequest({ type: "account.feed", projectRoot })).toThrow()
+    expect(() => decodeMachineRequest({ type: "project.forget", placementId: created.placementId, projectRoot })).toThrow()
+    expect(await client.forgetProject(runtimeId, created.placementId)).toBe("in-use")
+    expect(await client.forgetProject(runtimeId, legacy)).toBe("unknown")
     const release = { type: "project.control", placementId: created.placementId, action: "request" } as const
     expect(decodeMachineRequest(release)).toEqual(release)
     expect(() => decodeMachineRequest({ ...release, projectRoot })).toThrow()
@@ -114,6 +140,20 @@ test("a paired device creates, releases and reopens a project through its sealed
       await expect(held).rejects.toBeInstanceOf(ProjectControlFailure)
       await expect(held).rejects.toMatchObject({ reason: "held", message: expect.stringContaining(machineName("dev")) })
     }
+    // Reading the list, including a row larger than a sealed frame, never opens a project.
+    const stop = new AbortController()
+    const chunks: Uint8Array[] = []
+    const feed = client.connectAccountFeed(runtimeId, (chunk) => chunks.push(chunk), stop.signal)
+    const expected = `${created.placementId}:${title}`
+    await waitFor(() => Buffer.concat(chunks).length >= expected.length)
+    expect(Buffer.concat(chunks).toString()).toBe(expected)
+    expect(new TextDecoder().decode(Buffer.concat(stub.pumped))).not.toContain("private session")
+    stop.abort()
+    await feed
+    await waitFor(() => feeds[0]?.aborted === true)
+    await waitFor(() => lateWrite !== undefined)
+    expect(lateWrite).toBe("ended")
+    expect(opened).toEqual([projectRoot])
     using explicit = spyOn(projects, "open")
     expect(await controlProject(machine, created.placementId, "open")).toBe("open")
     expect(explicit.mock.calls).toEqual([[projectId, "explicit open"]])
@@ -132,6 +172,7 @@ test("a paired device creates, releases and reopens a project through its sealed
     const revoked = spyOn(pairing, "readRemotePairingStore").mockImplementation((root, lane) => ({ ...read(root, lane), devices: [] }))
     try {
       await expect(controlProject(machine, created.placementId, "request")).rejects.toThrow()
+      await expect(client.forgetProject(runtimeId, created.placementId)).rejects.toThrow()
       expect(command).toHaveBeenCalledTimes(calls)
       expect(await requestProjectCreation({
         relay: stub.url, runtimeId: identity.runtimeId, runtimePublicKey: toBase64Url(identity.publicKey), device, repository: "owner/other",
@@ -140,11 +181,19 @@ test("a paired device creates, releases and reopens a project through its sealed
     } finally { revoked.mockRestore() }
     expect(git.calls).toHaveLength(1)
     expect(opened).toEqual([projectRoot, projectRoot])
+    let lostPairing = false
+    const live = client.connectAccountFeed(runtimeId, () => {}, new AbortController().signal, () => { lostPairing = true })
+    await waitFor(() => feeds.length === 2)
     await projects.close(projectId)
-    registry.forget(projectId)
+    expect(await client.forgetProject(runtimeId, created.placementId)).toBe("removed")
     await expect(controlProject(machine, created.placementId, "open")).rejects.toThrow("no longer offers")
     expect(explicit).toHaveBeenCalledTimes(1)
+    await pairing.mutateRemotePairingStore(userDataRoot, "installed", (store) => { store.devices = [] })
+    await expect(live).rejects.toMatchObject({ reason: "device_not_paired" })
+    expect(feeds[1]?.aborted).toBe(true)
+    expect(lostPairing).toBe(true)
   } finally {
+    client.close()
     refuseClose = false
     await service.dispose()
     await projectClone.dispose()

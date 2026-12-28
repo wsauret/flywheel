@@ -83,17 +83,42 @@ export function pushedOver<Entry extends object>(below: unknown, entry: Entry) {
   return { ...entry, [DEPTH_KEY]: depthOf(below) + 1 }
 }
 
-/** Whether a history entry is one that a screen stack wrote. */
-export function isScreenEntry(state: unknown): boolean {
-  return state instanceof Object && STATE_KEY in state
+function scopeOf(state: unknown): string | undefined {
+  return state instanceof Object && "flywheelAccountScope" in state && typeof state.flywheelAccountScope === "string" ? state.flywheelAccountScope : undefined
+}
+
+function screenEntry(screen: Screen, scope: string | undefined) {
+  return { [STATE_KEY]: screen, ...(scope === undefined ? {} : { flywheelAccountScope: scope }) }
+}
+
+/** Whether the stack wrote this entry, optionally for a specific placement. */
+export function isScreenEntry(state: unknown, scope?: string): boolean {
+  return state instanceof Object && STATE_KEY in state && (scope === undefined || scopeOf(state) === scope)
+}
+
+/** Install once for the phone page, before any mount or workflow listener.
+ *  A switch from the list leaves the last project's chat and its levels
+ *  forward of the list. Do not deliver those pops to the new project. */
+export function scopeScreenHistory(navigation: Pick<ScreenStackNavigation, "state" | "replaceState" | "addPopStateListener" | "go">, inputScope: () => string): void {
+  navigation.addPopStateListener(event => {
+    const scope = inputScope()
+    if (!isScreenEntry(event.state)) return
+    const depth = depthOf(event.state)
+    if (scopeOf(event.state) !== scope) releaseScreenEntry(navigation, scope)
+    // A released entry still sits above the list on every later Forward.
+    if (depth > 0 && screenOf(navigation.state) === "sessions") {
+      event.stopImmediatePropagation?.()
+      navigation.go(-depth)
+    }
+  })
 }
 
 /** Takes the chat and the level out of the current entry before a page that
  *  shows something else mounts on it, so that page inherits neither. The
  *  entry keeps how far it sits above the list, and the page's stack returns
  *  to the list from there. */
-export function releaseScreenEntry(navigation: Pick<ScreenStackNavigation, "state" | "replaceState">): void {
-  navigation.replaceState({ [STATE_KEY]: "sessions", [DEPTH_KEY]: depthOf(navigation.state) })
+export function releaseScreenEntry(navigation: Pick<ScreenStackNavigation, "state" | "replaceState">, scope?: string): void {
+  navigation.replaceState({ ...screenEntry("sessions", scope), [DEPTH_KEY]: depthOf(navigation.state) })
 }
 
 export interface ScreenStackSelection {
@@ -118,7 +143,7 @@ export interface ScreenStackNavigation {
   back(): void
   forward(): void
   go(delta: number): void
-  addPopStateListener(listener: (event: { readonly state: unknown }) => void): void
+  addPopStateListener(listener: (event: { readonly state: unknown; stopImmediatePropagation?(): void }) => void): void
   removePopStateListener(listener: (event: { readonly state: unknown }) => void): void
 }
 
@@ -169,7 +194,8 @@ export function createScreenStack(
     | { readonly kind: "back" }
     | { readonly kind: "pop"; readonly state: unknown }
 
-  const chatEntry = (sessionId: string | undefined) => ({ [STATE_KEY]: "chat", ...(sessionId === undefined ? {} : { [SESSION_KEY]: sessionId }) })
+  const writeList = () => navigation.replaceState(screenEntry("sessions", scopeOf(navigation.state)))
+  const chatEntry = (sessionId: string | undefined) => ({ ...screenEntry("chat", scopeOf(navigation.state)), ...(sessionId === undefined ? {} : { [SESSION_KEY]: sessionId }) })
 
   /** One traversal reaches the list from any depth, so the levels of the
    *  chat being left go forward of it, and the push at the arrival drops
@@ -184,7 +210,7 @@ export function createScreenStack(
    *  chat that the page's address names on it, so Back leaves that chat as it
    *  leaves any other. The session owner selects it. */
   function standOnList() {
-    navigation.replaceState({ [STATE_KEY]: "sessions" })
+    writeList()
     if (addressed !== undefined) navigation.pushState(chatEntry(addressed))
   }
 
@@ -258,7 +284,7 @@ export function createScreenStack(
         if (screenOf(event.state) === "chat") return
         const current = selection?.selectedSessionId()
         const parent = current === undefined ? undefined : selection?.parentSessionId(current)
-        navigation.replaceState({ [STATE_KEY]: "sessions" })
+        writeList()
         setScreen("sessions")
         setCanForward(true)
         if (parent !== undefined) idle({ kind: "open", sessionId: parent, link: undefined })
@@ -281,7 +307,7 @@ export function createScreenStack(
         const to = at.to
         returning = undefined
         if (to === "list") {
-          navigation.replaceState({ [STATE_KEY]: "sessions" })
+          writeList()
           setScreen("sessions")
           setCanForward(true)
           return
@@ -296,7 +322,7 @@ export function createScreenStack(
   }
 
   const transition = (event: StackEvent) => { if (returning === undefined) idle(event); else during(returning, event) }
-  const onPop = (event: { readonly state: unknown }) => batch(() => transition({ kind: "pop", state: event.state }))
+  const onPop = () => batch(() => transition({ kind: "pop", state: navigation.state }))
   navigation.addPopStateListener(onPop)
   onCleanup(() => navigation.removePopStateListener(onPop))
   // A reload mid-stack finds the chat entry it pushed earlier and keeps it.
