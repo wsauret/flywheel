@@ -1,0 +1,20 @@
+scripts/uat/tmux-driver.ts
+  h_4b47e9e4a8b456 59,148
+scripts/website/client.ts
+  h_4b47e9e4a8b456 29
+scripts/website/live-scene.ts
+  h_4b47e9e4a8b456 10,21-23,36-37,157-158,173-182,184-189,223-236,238,253
+tests/unit/scripts/uat/harness.test.ts
+  h_4b47e9e4a8b456 210
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c23c72cd9af6a1ff83ec15b81443d420c67abcf3",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
