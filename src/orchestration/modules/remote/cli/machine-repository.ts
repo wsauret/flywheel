@@ -52,6 +52,14 @@ async function repositories(root: string, run: OwnedCommandRunner) {
   return names
 }
 
+/** Identify a project's repository without exposing a Git URL or its credentials. */
+export async function projectRepository(root: string, run: OwnedCommandRunner): Promise<Pick<MachineProject, "repositoryRoot" | "repository">> {
+  const repositoryRoot = containingRepositoryRoot(root)
+  if (!repositoryRoot) return {}
+  const names = await repositories(repositoryRoot, run)
+  return { repositoryRoot, repository: names.get("origin") ?? names.values().next().value ?? "" }
+}
+
 /** On the machine, resolve the relay's opaque placement id against its own
  *  registry. Labels are not unique and a second clone can have a numbered root.
  *  No path or Git URL needs to enter the relay protocol. */
@@ -62,10 +70,7 @@ export async function inspectMachineProject(placement: string, directories: Star
   try {
     const root = (await registry.list()).find(({ projectRoot }) => identity.placementId(projectRoot) === placement)?.projectRoot
     if (root === undefined) throw new Error("The machine no longer offers that project.")
-    const repositoryRoot = containingRepositoryRoot(root)
-    if (!repositoryRoot) return { home, root }
-    const names = await repositories(repositoryRoot, run)
-    return { home, root, repositoryRoot, repository: names.get("origin") ?? names.values().next().value ?? "" }
+    return { home, root, ...await projectRepository(root, run) }
   } finally {
     await registry.dispose()
   }

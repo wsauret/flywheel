@@ -9,7 +9,6 @@ import { ownedCommandRunner } from "../../../../infra/owned-command.js"
 import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
 import { unlandedText } from "../../../../infra/substrate/file-mutations/unlanded-work.js"
 import { abortableSleep, awaitWithAbortSignal } from "../../../../infra/timing/abort.js"
-import type { ExecutionEnvironment, WorkCopy } from "../../../agent-runtime/tools/environment/execution-environment.js"
 import type { ExecutionEnvironmentLaunch, ServedProject } from "../../../module-contract/module-execution-environments.js"
 import { holdQueuedBackgroundNotification } from "../../../session/conversation/queued-background-notifications.js"
 import { readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
@@ -31,9 +30,10 @@ import { createImageStore } from "../image/image-store.js"
 import { refreshReasons } from "../image/refresh-rule.js"
 import { createConflictTurns } from "../landing/conflict-turns.js"
 import { createWorkLandings } from "../landing/work-landings.js"
+import { createChatEnvironment, type ChatWorkspace, type MachineLease } from "./chat-machine.js"
 import { createCloudEnvironment } from "./cloud-environment.js"
 import { readEndedAgent, type EndedAgent } from "./ended-agents.js"
-import { createAgentMachine, type AgentMachine } from "./life/agent-machine.js"
+import { createAgentMachine } from "./life/agent-machine.js"
 import { agentWorkRoot, createAgentStates, resumePoint, type AgentState } from "./life/agent-state.js"
 import { createMachineEnds } from "./life/machine-ends.js"
 import { createMachineHolds, runHeld, type HoldOwner, type MachineHold } from "./life/machine-holds.js"
@@ -66,18 +66,17 @@ export interface ProjectAgentsPorts extends Pick<MachineProject, "connection" | 
 }
 
 export interface ProjectAgents {
+  /** Only a state of this installation can resume a chat's earlier placement. */
+  hasWorkspace(sessionId: string): Promise<boolean>
   /** Opens the environment of an agent whose place is a cloud machine. Undefined when a launch only `settles` work and none
    *  is left. */
-  open(launch: ExecutionEnvironmentLaunch, place: AgentPlace): Promise<ExecutionEnvironment | undefined>
+  open(launch: ExecutionEnvironmentLaunch, place: AgentPlace): Promise<ChatWorkspace | undefined>
   /** Leaves every machine to the next runtime. */
   dispose(): Promise<void>
 }
 
 /** The use of an agent by one run of it, or by the runtime that lands what an ended one left. */
-interface AgentUse {
-  readonly agent: AgentMachine
-  /** Lets go of the agent, by the first cause that is given. Settles once that is durable, and never rejects. */
-  release(cause: Parameters<WorkCopy["release"]>[0]): Promise<void>
+interface AgentUse extends MachineLease {
   /** Settles after the release. */
   readonly released: Promise<void>
 }
@@ -196,12 +195,13 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
   }
 
   /** Begins the use of an agent. `over`: its run ended, so its work only lands. Undefined when none is left. */
-  const begin = async (sessionId: string, place: AgentPlace, { over, replaced, onWait }: { readonly over: boolean; readonly replaced?: () => Promise<string | undefined>; readonly onWait: ExecutionEnvironmentLaunch["onWait"] }): Promise<AgentUse | undefined> => {
+  const begin = async (sessionId: string, place: AgentPlace, { over, replaced, onWait, chat }: { readonly chat?: boolean; readonly over: boolean; readonly replaced?: () => Promise<string | undefined>; readonly onWait: ExecutionEnvironmentLaunch["onWait"] }): Promise<AgentUse | undefined> => {
     let state = await states.read(sessionId)
     if (over && (state === undefined || state.settled)) return undefined
+    if (!state && !project.imageOf(place)) throw new Error("The project has no usable machine image. Open Cloud agents to check setup and retry.")
     const earlier = state === undefined ? await replaced?.() : undefined
     if (earlier !== undefined) state = await takeOver(sessionId, earlier, place.workTree)
-    const agent = createAgentMachine({ project, sessionId, place, workTree: place.workTree, state, over, onWait })
+    const agent = createAgentMachine({ project, sessionId, place, workTree: place.workTree, state, over, onWait, ...(chat ? { chat } : {}) })
     const { promise: released, resolve } = Promise.withResolvers<void>()
     let first = true
     const use: AgentUse = { agent, released, release(cause) {
@@ -281,6 +281,7 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
   const readLeft = async () => {
     const held = Map.groupBy(await holds.all(), ({ sessionId }) => sessionId)
     const ended: { readonly sessionId: string; readonly agent: EndedAgent }[] = []
+    const chats: string[] = []
     for (const sessionId of new Set([...held.keys(), ...await states.sessions()])) {
       const own = held.get(sessionId) ?? []
       const agent = await readEndedAgent(reader, sessionId).catch((error: unknown) => {
@@ -292,17 +293,23 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
       }
       for (const hold of own) if (hold.ending) await ends.end(hold, "abandoned")
       if (agent) ended.push({ sessionId, agent })
+      else if (served.adoptWorkspace && own.some(hold => !hold.ending) && (await readSessionMetadata(reader, sessionId))?.kind === "chat") chats.push(sessionId)
     }
-    return { held, ended }
+    return { held, ended, chats }
   }
 
   const left = readLeft()
-  const recovered = left.then(async ({ held, ended }) => {
+  const recovered = left.then(async ({ held, ended, chats }) => {
     if (held.size > 0 || ended.length > 0) log.info("cloud machines of an earlier runtime were found", { agents: held.size, ended: ended.length })
     // Each claims its agent before an open that waits for `left` can, so a Resume begins after the landing.
     await Promise.all(ended.map(async ({ sessionId, agent }) => {
       try { await settleEnded(sessionId, agent, (held.get(sessionId) ?? []).filter(({ ending }) => !ending)) } catch (error) {
         log.warn("the work of an ended agent could not be settled", { sessionId, error: errorMessage(error) })
+      }
+    }))
+    await Promise.all(chats.map(async sessionId => {
+      try { await served.adoptWorkspace?.(sessionId) } catch (error) {
+        log.warn("the commands of a chat could not be reattached", { sessionId, kind: error instanceof Error ? error.name : typeof error })
       }
     }))
     for (const { sessionId, directory } of await states.orphans()) {
@@ -313,10 +320,29 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
   }).catch((error: unknown) => { if (!signal.aborted) log.warn("the cloud machines of an earlier runtime could not be recovered", { error: errorMessage(error) }) })
 
   return {
-    async open({ sessionId, continued, settles, commands, onWait, signal: stop, replacedSession }, place) {
-      onWait(continued ? "Connecting to machine" : "Starting machine")
+    async hasWorkspace(sessionId) {
+      const state = await states.read(sessionId)
+      return state !== undefined && !state.settled
+    },
+    async open({ sessionId, continued, settles, commands, onWait, signal: stop, replacedSession, chat }, place) {
+      if (!chat) onWait(continued ? "Connecting to machine" : "Starting machine")
       // Which agents ended is judged before one of them starts again.
       await left.catch(() => {})
+      if (chat) {
+        if (!commands) throw new Error("A chat workspace requires a command registry.")
+        return createChatEnvironment({
+          projectRoot, userDataRoot, sessionId, workTree: place.workTree, registry: commands(), onFailure: chat.onFailure,
+          claim: async () => {
+            const use = await claim(sessionId, async () => {
+              stop?.throwIfAborted()
+              return begin(sessionId, place, { over: false, chat: true, onWait })
+            })
+            if (!use) throw new Error("The chat workspace could not be opened.")
+            return use
+          },
+          signal: stop, continued,
+        })
+      }
       const claimed = claim(sessionId, async () => {
         stop?.throwIfAborted()
         return await begin(sessionId, place, { over: settles === true, onWait, ...(replacedSession ? { replaced: replacedSession } : {}) })

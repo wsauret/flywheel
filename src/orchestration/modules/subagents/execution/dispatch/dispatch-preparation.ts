@@ -13,7 +13,7 @@ import type { ProviderRequestOptions } from "../../../../../infra/providers/llm/
 import type { AgentOptions } from "../../../../agent-runtime/types.js"
 import type { ExecutionEnvironment } from "../../../../agent-runtime/tools/environment/execution-environment.js"
 import { executionEnvironmentOf, LOCAL_ENVIRONMENT } from "../../../../agent-runtime/tools/environment/local-environment.js"
-import { landWork } from "../../../../agent-runtime/loop/closure/work-landing.js"
+import { landWork } from "../../../../agent-runtime/tools/environment/work-landing.js"
 import { unlandedText } from "../../../../../infra/substrate/file-mutations/unlanded-work.js"
 import { cloneInheritedToolNames, toolRegistryFromComposition, toolModuleRequirements } from "../../../../agent-runtime/tools/dispatch/tool-registry.js"
 import { dispatchableAgents, grantedSubagentTypes, personaToolNames } from "../../../../../workflows/agents/subagent-reachability.js"
@@ -170,7 +170,8 @@ export async function prepareSubagentDispatch(
     cwd === undefined ? context.executionCwd : environment.directory(context.executionCwd, cwd, "subagent execution directory")
   const parentEnvironment = executionEnvironmentOf(deps.inheritableRuntimeSurfaces)
   const parentCopy = parentEnvironment.workCopy
-  const inParentCopy = (directory: string): boolean => parentCopy !== undefined && !publication && !needsThisComputer && parentCopy.holds(directory)
+  const nested = deps.parentPurpose === "subagent" || deps.parentPurpose === "workflow-agent"
+  const inParentCopy = (directory: string): boolean => nested && parentCopy !== undefined && !publication && !needsThisComputer && parentCopy.holds(directory)
   let executionCwd: string
   try {
     executionCwd = await directoryIn(parentEnvironment)

@@ -67,6 +67,8 @@ export interface CloudAgentsControl {
   /** Whether a build that `build` started still runs under this control. The view then tells how it ended. The image can
    *  stay "building" after that, when AWS builds it and Flywheel cannot follow it. */
   builds(projectRoot: string): boolean
+  /** Account work can outlive every project executor and SSH client. */
+  idle(): boolean
   remove(projectRoot: string, confirmed: { readonly confirmedAccount: string; readonly everyone?: true | undefined }, typed?: Partial<AccountChoice>): CloudAgentsDone
   place(projectRoot: string, agents: CloudAgentsPlacement | "default"): Promise<CloudAgentsDone>
   allowFile(projectRoot: string, path: string, allowed: boolean): Promise<CloudAgentsDone>
@@ -511,6 +513,10 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
       void track(refreshImage(projectRoot, reasons)
         .catch((error: unknown) => { if (!stop.signal.aborted) log.warn("machine image refresh did not start", { error: problemOf(error).message }) })
         .finally(() => { refreshing.delete(projectRoot) }))
+    },
+    idle() {
+      if (working.size || building.size || refreshing.size || jobs.running() || account.hasBuildFollowers()) return false
+      return !machines.today().some(machine => machine.running > 0)
     },
     builds: (projectRoot) => building.has(projectRoot) || jobs.running(projectRoot),
     remove(projectRoot, { confirmedAccount, everyone }, typed) {

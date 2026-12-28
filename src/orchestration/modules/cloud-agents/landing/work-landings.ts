@@ -1,15 +1,20 @@
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir } from "node:fs/promises"
+import { FFIType } from "bun:ffi"
+import { closeSync, constants, readSync } from "node:fs"
+import { mkdir, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createKeyedLanes } from "../../../../infra/async/ordered-lane.js"
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
+import { bindLibc } from "../../../../infra/platform/libc.js"
+import { FLYWHEEL_DIR_NAME } from "../../../../infra/platform/files/directory-authorities.js"
+import { errnoCode } from "../../../../infra/platform/files/system-error.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import { resolveCanonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js"
 import { parentPaths } from "../../../agent-runtime/tools/file-edits/project-changes.js"
 import type { ToolAttributionIdentity } from "../../../agent-runtime/tools/types.js"
-import type { Merge, MergeConflict, TreeChange, TreeEntry } from "./git-directory.js"
+import { cleanEnvironment, GIT_TIMEOUT_MS, type Merge, type MergeConflict, type TreeChange, type TreeEntry } from "./git-directory.js"
 import { FileContents, publishIntoDirectory } from "./home-publication.js"
 import { LandingRecord, type LandingRecordTarget, type RecordOutcome } from "./landing-record.js"
 import { PrivateRepository, releaseAgent, ruledDirectory, UnlandableWork, type AgentRef, type CheckoutFacts, type DirectoryState, type IgnoreRules } from "./private-repository.js"
@@ -107,6 +112,9 @@ export interface WorkLandings {
   /** Reads the directory once and keeps the reading as the base of each agent. Throws `UnlandableWork` for a directory
    *  that is not the top of a Git work tree with a commit. */
   capture(directory: string, agents: readonly string[]): Promise<Capture>
+  /** Files that changed on the project computer since the machine's base, without private files or history.
+   *  Abort the machine lease to release its directory watch. Without a lease each call reads the directory. */
+  refresh(directory: string, agent: string, base: string, lease?: AbortSignal): Promise<{ readonly project: string; readonly pack: Uint8Array; readonly changed: readonly string[] } | undefined>
   /** What brings a machine to a captured commit: the objects that its image lacks, and the setup script and dependencies
    *  of the files. Only commits that this computer holds can reduce the pack. */
   startOf(directory: string, commit: string, image?: { readonly commit: string; readonly head: string }): Promise<{ readonly pack: Uint8Array; readonly setup: SetupDigests }>
@@ -141,9 +149,73 @@ interface WorkLandingsInput {
   readonly allowsEnvironmentFile?: (path: string) => boolean
 }
 
+/** A managed host runs Linux. A queued change must be visible even before the event loop delivers callbacks, so read
+ *  the kernel queue directly. Any event (including overflow) ends this reading. Without full coverage, read Git again. */
+function bindNotifications() {
+  return bindLibc({
+    inotify_init1: { args: [FFIType.i32], returns: FFIType.i32 },
+    inotify_add_watch: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+  })
+}
+let notifications: ReturnType<typeof bindNotifications>
+
+async function watchReading(root: string, lease: AbortSignal, run: OwnedCommandRunner) {
+  if (process.platform !== "linux" || lease.aborted) return
+  notifications ??= bindNotifications()
+  const api = notifications
+  if (!api) return
+  const fd = api.inotify_init1(constants.O_NONBLOCK | 0o2000000 /* O_CLOEXEC */)
+  if (fd < 0) return
+  const close = () => {
+    lease.removeEventListener("abort", close)
+    closeSync(fd)
+    return undefined
+  }
+  // File contents, attributes, entry creation, deletion and moves, and removal or movement of the directory itself.
+  const watch = (path: string) => api.inotify_add_watch(fd, Buffer.from(`${path}\0`), 0xfc6 | 0x03000000 /* ONLYDIR | DONT_FOLLOW */) >= 0
+  try {
+    const pending = [root]
+    for (let path = pending.pop(); path !== undefined; path = pending.pop()) {
+      if (lease.aborted || !watch(path)) return close()
+      for (const entry of await readdir(path, { withFileTypes: true })) {
+        if (entry.isDirectory() && entry.name !== FLYWHEEL_DIR_NAME && !(path === root && entry.name === ".git")) pending.push(join(path, entry.name))
+      }
+    }
+    // The index controls which ignored and private files are tracked. It can live outside a linked checkout.
+    const git = await run(["git", "-C", root, "rev-parse", "--absolute-git-dir"], { env: cleanEnvironment(true), timeoutMs: GIT_TIMEOUT_MS })
+    if (lease.aborted || git.exitCode !== 0 || !watch(git.stdout.trimEnd())) return close()
+  } catch {
+    return close()
+  }
+  lease.addEventListener("abort", close, { once: true })
+  const events = Buffer.alloc(4096)
+  return {
+    close: () => { if (!lease.aborted) close() },
+    clean() {
+      if (lease.aborted) return false
+      try { readSync(fd, events) } catch (error) { return errnoCode(error) === "EAGAIN" }
+      return false
+    },
+  }
+}
+
+interface ChatReading {
+  readonly base: string
+  readonly root: string
+  readonly excludes: string
+  readonly permissions: ReadonlyMap<string, boolean>
+  readonly watch: NonNullable<Awaited<ReturnType<typeof watchReading>>>
+}
+
 export function createWorkLandings({ stateRoot, run, maxFileBytes = MAX_FILE_BYTES, allowsEnvironmentFile = () => false }: WorkLandingsInput): ImageLandings {
   /** The files of a state that never leave this computer. */
-  const withheldOf = ({ entries, tracked }: DirectoryState): string[] => [...entries.keys()].filter(path => isEnvironmentFile(path) && !tracked.has(path) && !allowsEnvironmentFile(path))
+  const withheldOf = ({ entries, tracked }: DirectoryState, permissions?: Map<string, boolean>): string[] => [...entries.keys()].filter(path => {
+    if (!isEnvironmentFile(path) || tracked.has(path)) return false
+    const allowed = allowsEnvironmentFile(path)
+    permissions?.set(path, allowed)
+    return !allowed
+  })
+  const readings = new WeakMap<AbortSignal, ChatReading>()
   const lanes = createKeyedLanes()
   const waiting = new Map<string, Member[]>()
   let arrivals = 0
@@ -182,6 +254,39 @@ export function createWorkLandings({ stateRoot, run, maxFileBytes = MAX_FILE_BYT
         directory: repository.root, commit, ignoreRules, unread: state.unread, withheld, checkout,
         submodules: staged.submodules,
         setup: setupDigests(state.entries),
+      }
+    }),
+    refresh: (directory, agent, base, lease) => inTurn(directory, async repository => {
+      const previous = lease && readings.get(lease)
+      if (previous && lease) {
+        if (previous.root === repository.root && previous.base === base &&
+          previous.excludes === (await repository.ignoreRules()).excludes &&
+          [...previous.permissions].every(([path, allowed]) => allowsEnvironmentFile(path) === allowed) &&
+          previous.watch.clean()) return undefined
+        previous.watch.close()
+        readings.delete(lease)
+      }
+
+      const watch = lease && await watchReading(repository.root, lease, run)
+      try {
+        const state = await repository.read()
+        if (state.unread.length) throw new UnlandableWork("The project cannot read these files", state.unread)
+        const permissions = new Map<string, boolean>()
+        const withheld = withheldOf(state, permissions)
+        const project = withheld.length ? await repository.commitWithoutChanges(state.tree, base, withheld) : state.commit
+        const [before, after] = await repository.treesOf([base, project])
+        if (!before || !after) throw new UnlandableWork("The project no longer holds the base for the chat's files")
+        // The index and work tree do not cover a submodule's separate Git refs.
+        if (watch && lease && ![...state.entries.values()].some(entry => entry.mode === "160000")) {
+          const excludes = await readFile(join(repository.gitDir, "info", "exclude"), "utf8")
+          readings.set(lease, { root: repository.root, base: before === after ? base : project, permissions, excludes, watch })
+        }
+        if (before === after) return undefined
+        const [pack, [changes]] = await Promise.all([repository.pack(project, [base]), repository.changes([[before, after]])])
+        await repository.setRefs([{ agent, name: "state", commit: project }])
+        return { project, pack, changed: (changes ?? []).map(change => change.path) }
+      } finally {
+        if (watch && lease && !readings.has(lease)) watch.close()
       }
     }),
     startOf: (directory, commit, image) => inTurn(directory, async repository => {

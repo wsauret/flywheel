@@ -7,7 +7,7 @@ import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool
 import type { AgentFailureDisplay } from "../../../../infra/substrate/events/output-blocks.js";
 import type { BackgroundKillSource, BackgroundWorkResult, ChildInterruption } from "../../../session/control/background-work/background-work-types.js";
 import type { WorkflowsMode } from "../../../../protocol/runtime/module-protocol-types.js";
-import { NO_WORKFLOW_DIRECTORY, type ModelWorkflowLaunchContext, type ModelWorkflowLaunchIntent, type ResolveWorkflowLaunchTarget, type WorkflowLaunchConfirmation, type WorkflowLaunchRefusal, workflowRefusalText, type WorkflowAgentModels } from "./workflow-launch.js";
+import { landWorkflowChanges, NO_WORKFLOW_DIRECTORY, type ModelWorkflowLaunchContext, type ModelWorkflowLaunchIntent, type ResolveWorkflowLaunchTarget, type WorkflowLaunchConfirmation, type WorkflowLaunchRefusal, workflowRefusalText, type WorkflowAgentModels } from "./workflow-launch.js";
 import type { LaunchingSessionAuthority } from "../../../workflow-host/lifecycle/path-workflow.js";
 import { stageWorkflowSource } from "./workflow-staging.js";
 import type { VerificationUncertaintyKind, WorkflowVerificationResult } from "../../../../workflows/vm/compile/verify-types.js";
@@ -100,7 +100,7 @@ export interface WorkflowToolResult {
  *  reads identity out of the model's own input. The images that the call's
  *  request served and the caller's tools resolve `images`, and the caller's
  *  held conversation gives the words of the person. */
-interface WorkflowToolCallContext extends Pick<ToolContext, "servedImages" | "availableTools" | "committedTree"> {
+interface WorkflowToolCallContext extends Pick<ToolContext, "servedImages" | "availableTools" | "committedTree" | "executionEnvironment" | "sessionId" | "signal"> {
   readonly toolUseId?: string;
   readonly modelRequestId?: string;
   readonly parentToolUseId?: string;
@@ -209,6 +209,8 @@ export function createWorkflowToolCore(deps: LaunchableWorkflowToolDeps): Workfl
     async execute(input: RuntimeToolInput, context: WorkflowToolCallContext): Promise<WorkflowToolResult> {
       const requested = requestedSource(input.source);
       if ("error" in requested) return refusedLaunch(requested);
+      const refusal = await landWorkflowChanges(context);
+      if (refusal) return refusedLaunch(refusal);
       const launched = launchSource(requested, deps.sessionDir, deps.executionCwd);
       if ("error" in launched) return refusedLaunch(launched);
       const { source, refuse } = launched;

@@ -1,7 +1,6 @@
 /** The machine of one agent, from its request to its end (ARCH-RUNTIME-099 to 101): it starts one, replaces it after a
  *  loss, lets it rest while the agent waits for a Resume, and keeps what did not land. */
 
-import { isDeepStrictEqual } from "node:util"
 import { createOrderedLane } from "../../../../../infra/async/ordered-lane.js"
 import { DebugLog } from "../../../../../infra/diagnostics/debug-log.js"
 import type { MachineMemory } from "../../../../../protocol/modules/cloud-agents.js"
@@ -19,7 +18,7 @@ import type { Machine } from "../../connection/machine.js"
 import type { AgentWork } from "../../landing/work-landings.js"
 import { LONGEST_LIFE_MS } from "../machine-limits.js"
 import { createMachineWork, firstWorkState, landHeld, nextAttempt, type HeldCapture, type Landed, type MachineWorkCopy } from "../files/machine-work.js"
-import { resumePoint, type AgentState } from "./agent-state.js"
+import { afterLoss, notePlacement, resumePoint, type AgentState } from "./agent-state.js"
 import { changeText, memoryText, setupFailureText, type ChangeCause } from "./loss-text.js"
 import type { MachineHold } from "./machine-holds.js"
 import { createMachineLauncher, type MachineEvents, type MachineProject } from "./machine-launch.js"
@@ -112,6 +111,8 @@ export interface AgentMachineInput {
   readonly workTree: string
   /** What an earlier run or runtime left of the agent. */
   readonly state: AgentState | undefined
+  /** The main chat incorporates project changes before each workspace call. */
+  readonly chat?: boolean
   /** The agent's run is over, so its work only lands and no machine starts. */
   readonly over?: boolean
   /** Hears what the agent waits for, and undefined when the wait ends. */
@@ -168,13 +169,8 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
   }
   /** Records what a later runtime must know of the machine. A record that the store refuses fails nothing here: without it
    *  that runtime tells the agent less exactly what became of the machine. */
-  const note = async (about: Partial<Pick<NonNullable<AgentState["placedOn"]>, "phase" | "commands">>): Promise<void> => {
-    await save(() => {
-      const agent = own()
-      if (agent.placedOn === undefined) return agent
-      const placedOn = { ...agent.placedOn, ...about }
-      return isDeepStrictEqual(placedOn, agent.placedOn) ? agent : { ...agent, placedOn }
-    }).catch(() => {})
+  const note = async (about: Parameters<typeof notePlacement>[1]): Promise<void> => {
+    await save(() => notePlacement(own(), about)).catch(() => {})
   }
   const placedNow = (): Placed | undefined => stand.kind === "placed" || stand.kind === "resting" ? stand.placed : undefined
   const keepFrom = ({ work }: Placed): void => { held = resumePoint(own().work, work.newest).held }
@@ -423,12 +419,7 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
   /** Counts a machine that is gone while its agent worked, once, also when an exit comes before the next machine.
    *  @throws {Error} After the last loss that the agent can have. */
   const countLoss = async (): Promise<void> => {
-    await save(() => {
-      const agent = own()
-      const { placedOn, work: { base } } = agent
-      if (placedOn === undefined || placedOn.phase === "lost") return agent
-      return { ...agent, losses: placedOn.from.includes(held?.work ?? base) ? agent.losses + 1 : 1, placedOn: { ...placedOn, phase: "lost" } }
-    })
+    await save(() => afterLoss(own(), held))
     const count = own().losses
     if (count >= MOST_LOSSES) throw new Error(`The agent lost ${count} cloud machines without progress between them, so it gets no other one.`)
   }
@@ -527,6 +518,17 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
     }
   }
 
+  const workspace = async (signal?: AbortSignal): Promise<Placed> => {
+    const placed = await use(signal)
+    if (input.chat) {
+      const notify = (text: string): void => { story.push({ refuses: false, text: () => text }) }
+      const conflicts = await placed.work.refresh(landings.refresh, notify)
+      if (conflicts.length) notify(`Resolve conflicts with newer project changes in: ${conflicts.join(", ")}`)
+      signal?.throwIfAborted()
+    }
+    return placed
+  }
+
   /** Keeps the machine awake and in place while `act` needs it. */
   const holding = async <T>(act: () => Promise<T>): Promise<T> => {
     calls += 1
@@ -592,14 +594,14 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
     workTree,
     begin,
     get failure() { return stand.kind === "failed" ? stand.error : undefined },
-    inspect: async (question) => await holding(async () => await question((await use()).machine)),
+    inspect: async (question) => await holding(async () => await question((await workspace()).machine)),
     news,
     call: (id, registry, { writes = false, runs = false, signal, attribution }, act) => holding(async () => {
       if (runs) commandCalls += 1
       if (attribution) credit = attribution
       let placed: Placed | undefined
       try {
-        placed = await use(signal)
+        placed = await workspace(signal)
         const session = await join(placed, id, registry)
         if (runs) settle()
         return await act(session)

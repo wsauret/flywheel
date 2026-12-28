@@ -149,6 +149,8 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
     replacement: "module (docs/terminology.md)",
     slice: 1,
     active: true,
+    // The AWS CLI looks for this executable by its published name.
+    allowLines: [/^\s*const \w+ = "session-manager-plugin";?$/],
     allowPaths: [
       "src/vendor.d.ts",
       "src/tui/shell/launcher.ts",

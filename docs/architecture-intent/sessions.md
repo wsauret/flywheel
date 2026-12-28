@@ -253,7 +253,7 @@ Because: The committed branch does not show results that a live turn still holds
 
 ## ARCH-SESSIONS-058: A child in its parent's directory shares its parent's machine
 
-A child whose execution directory lies inside its parent's work tree works on its parent's cloud machine, and only the parent's landing brings that work back. The parent's changes land before a child starts anywhere else, and a conflict refuses that launch.
+The main chat's workspace is never inherited. Its edits land before dispatch, and it incorporates returned edits before its next workspace operation. A nested child whose execution directory lies inside its parent's work tree works on its parent's cloud machine, and only the parent's landing brings that work back. The parent's changes land before a child starts anywhere else, and a conflict refuses that launch.
 Because: A child on another computer otherwise works, or publishes, without the files that its parent just wrote.
 
 ## ARCH-SESSIONS-059: Work that did not land fails its attempt

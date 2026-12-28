@@ -1,5 +1,5 @@
 import type { RuntimeOwnership } from "../../runtime/runtime-ownership.js"
-import type { RuntimeShutdownOwners } from "../../runtime/runtime-shutdown.js"
+import type { RuntimeShutdownOwner, RuntimeShutdownOwners } from "../../runtime/runtime-shutdown.js"
 
 /** Assigns the project's acquired resources to their shutdown phases.
  * Throws when a required resource is absent or an acquisition has no owner. */
@@ -77,4 +77,11 @@ export function completeProjectExecutionOwnership(scope: RuntimeOwnership, input
     ...input.stateReleaseResources,
   ])
   return scope.complete()
+}
+
+/** Return the phase owner or fail composition if the project has no such owner. */
+export function requireShutdownOwner(owners: readonly RuntimeShutdownOwner[], name: string): RuntimeShutdownOwner {
+  const owner = owners.find((candidate) => candidate.owner === name)
+  if (owner === undefined) throw new Error(`Runtime shutdown owner '${name}' is missing`)
+  return owner
 }

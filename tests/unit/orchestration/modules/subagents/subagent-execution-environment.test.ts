@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test"
-import { mkdirSync, realpathSync } from "node:fs"
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { join, resolve, sep } from "node:path"
 import { composeModuleHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
 import { NO_MODULE_SERVICES } from "../../../../../src/infra/definitions/modules/module-service.js"
@@ -217,7 +217,44 @@ test("a subagent whose environment cannot open fails without an agent, and its p
   } finally { await chat.harness.close() }
 })
 
-test("a child in its parent's work tree shares the environment, and one elsewhere starts after the parent's work landed", async () => {
+test("parallel children of a chat open independent environments after landing, and a conflict stops dispatch", async () => {
+  const landed = Promise.withResolvers<typeof LANDED>()
+  const landingStarted = Promise.withResolvers<void>()
+  let conflict = true
+  const parent = workCopyEnvironment({ holds: () => true, land: () => {
+    if (conflict) return REFUSED
+    landingStarted.resolve()
+    return landed.promise
+  } })
+  const calls: AgentOptions[] = []
+  const copies: ExecutionEnvironment[] = []
+  const snapshots: string[] = []
+  const chat = await rootChat(completedRunner(calls), async ({ executionCwd }) => {
+    snapshots.push(readFileSync(join(executionCwd, "root.txt"), "utf8"))
+    const copy = workCopyEnvironment().environment
+    copies.push(copy)
+    return copy
+  }, {
+    inheritableRuntimeSurfaces: { accountRequests: noAccountRequests, executionEnvironment: parent.environment },
+  })
+  try {
+    expect(await chat.launch({}, "conflict")).toMatchObject({ outcome: "error", content: expect.stringContaining("Both versions wait in src/a.ts.") })
+    expect(await childIds(chat.harness.manager, chat.root.sessionId)).toEqual([])
+    conflict = false
+    const launches = Promise.all(["first", "second"].map((id) => chat.launch({}, id)))
+    await landingStarted.promise
+    expect(await childIds(chat.harness.manager, chat.root.sessionId)).toEqual([])
+    writeFileSync(join(chat.context.executionCwd, "root.txt"), "root edit")
+    landed.resolve(LANDED)
+    expect((await launches).map(({ outcome }) => outcome)).toEqual(["ok", "ok"])
+    await waitForSettled(chat.harness, chat.root.sessionId)
+    expect(snapshots).toEqual(["root edit", "root edit"])
+    const used = new Set(calls.map((call) => call.runtimeSurfaces?.executionEnvironment))
+    for (const copy of copies) expect(used.has(copy)).toBe(true)
+  } finally { await chat.harness.close() }
+})
+
+test("a nested child in its parent's work tree shares the environment, and one elsewhere starts after the parent's work landed", async () => {
   const answers = [LANDED, REFUSED, UNLANDED]
   const parent = workCopyEnvironment({ holds: (directory) => directory === chat.context.executionCwd, land: () => answers.shift()! })
   const own = workCopyEnvironment()
@@ -225,6 +262,7 @@ test("a child in its parent's work tree shares the environment, and one elsewher
   const opened: ExecutionEnvironmentLaunch[] = []
   const events: RuntimeEvent[] = []
   const chat: Awaited<ReturnType<typeof rootChat>> = await rootChat(completedRunner(calls), async (launch) => { opened.push(launch); return own.environment }, {
+    parentPurpose: "subagent",
     inheritableRuntimeSurfaces: { accountRequests: noAccountRequests, executionEnvironment: parent.environment }, onRenderEvent: (event) => { events.push(event) },
   })
   try {
@@ -289,7 +327,7 @@ test("a directory of the parent's work tree that its copy lacks refuses a child 
   const workTree = realpathSync(temporary("work-tree-"))
   mkdirSync(join(workTree, "only-home"))
   const parent = copyOf(workTree)
-  const chat = await rootChat(heldRunner().createAgent, async () => undefined, { inheritableRuntimeSurfaces: { accountRequests: noAccountRequests, executionEnvironment: parent.environment } })
+  const chat = await rootChat(heldRunner().createAgent, async () => undefined, { parentPurpose: "subagent", inheritableRuntimeSurfaces: { accountRequests: noAccountRequests, executionEnvironment: parent.environment } })
   try {
     const refused = await chat.tool.execute({ persona: "general", prompt: "Do the work.", rationale: TEST_RATIONALE, cwd: "only-home" }, { ...chat.context, executionCwd: workTree })
     expect(refused).toMatchObject({ outcome: "error", content: expect.stringContaining("does not exist on the machine") })

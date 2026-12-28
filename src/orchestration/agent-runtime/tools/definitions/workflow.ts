@@ -5,7 +5,7 @@ import type { RuntimeTool, RuntimeToolInput } from "../types.js";
 import { deslugify } from "../../../../infra/providers/canonical-name.js";
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 import type { ModuleRuntimeInvocationTool } from "../../../module-contract/module-seams.js";
-import { forwardImagesGuideline, forwardedImagesSchema } from "../environment/forwarded-images.js";
+import { forwardImagesGuideline, forwardedImagesSchema } from "../input/image-source.js";
 
 const LAUNCH_DESCRIPTION = "Launch a workflow as a background child of this chat. It keeps running when this chat is interrupted, and its completion or Cancel delivers one hidden runtime notification. When a launch of an edited file replaces a workflow that you started, cancel the replaced workflow with process action stop, because nothing resumes it.";
 
@@ -117,15 +117,6 @@ export function createWorkflowTool(deps: LaunchableWorkflowToolDeps & { readonly
     inputSchema: workflowInputSchema(deps.mode === "ask" ? "required" : "omitted"),
     inputValidationSchema: workflowInputSchema("accepted"),
     promptGuidelines,
-    execute: (input, context) => core.execute(input, {
-      toolUseId: context.toolUseId,
-      modelRequestId: context.modelRequestId,
-      parentToolUseId: context.parentToolUseId,
-      conversationId: context.conversationId,
-      ...(context.capabilityAccess ? { capabilityAccess: context.capabilityAccess } : {}),
-      ...(context.servedImages ? { servedImages: context.servedImages } : {}),
-      ...(context.availableTools ? { availableTools: context.availableTools } : {}),
-      ...(context.committedTree ? { committedTree: context.committedTree } : {}),
-    }),
+    execute: core.execute,
   };
 }

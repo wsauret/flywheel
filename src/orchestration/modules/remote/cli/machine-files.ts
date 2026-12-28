@@ -31,6 +31,8 @@ export interface PrivateFile extends SetupItem {
 /** What `environmentFiles` can send of a project. Paths are relative to the
  *  project's root, with `/`. */
 export interface ProjectFiles {
+  /** A fresh checkout sends only private files, not the local tree. */
+  readonly privateOnly?: true
   /** The environment files. */
   readonly environments: readonly string[]
   /** Whether a file that one of them names is there to send. A file that Git
@@ -58,14 +60,91 @@ function realPath(path: string): string {
 
 /** What no `.env` file can make setup send: Flywheel's sign-ins and the AWS
  *  credentials, by either of their paths. */
-function neverSent({ accountHome, userDataRoot }: StartupDirectories): (path: string) => boolean {
-  const kept = [accountAuthDir(userDataRoot), join(accountHome, ".aws", "credentials")].flatMap((path) => [path, realPath(path)])
-  return (path) => kept.some((folder) => isWithin(path, folder))
+function neverSent({ accountHome, userDataRoot, executionCwd }: StartupDirectories, root: string, environments: readonly NodeJS.Dict<string>[], privateOnly = false): (path: string) => boolean {
+  const kept = [accountAuthDir(userDataRoot), join(accountHome, ".aws")].flatMap((path) => [path, realPath(path)])
+  const credentials = new Set<string>()
+  const project = privateOnly ? undefined : realPath(root)
+  for (const env of [process.env, ...environments]) {
+    for (const value of [env.AWS_SHARED_CREDENTIALS_FILE, env.AWS_CONFIG_FILE, env.AWS_WEB_IDENTITY_TOKEN_FILE, env.AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE]) {
+      if (!value) continue
+      const source = value.startsWith("~/") ? resolve(accountHome, value.slice(2)) : resolve(env === process.env ? executionCwd : root, value)
+      credentials.add(source)
+      let real: string
+      try {
+        real = realpathSync(source)
+      } catch (cause) {
+        if (isAbsentPath(cause)) continue
+        throw new Error("Setup could not check the location of an AWS credential file.", { cause })
+      }
+      credentials.add(real)
+      // A clone sends the rest of the project tree, even without --copy-env.
+      if (project && isWithin(real, project) && regularFile(real)) throw new Error("Move the AWS credential file outside the project before setup.")
+    }
+  }
+  return (path) => credentials.has(path) || kept.some((folder) => isWithin(path, folder))
+}
+
+const SSO_SETTING = /^sso_(session|region|account_id|role_name|start_url|registration_scopes)$/
+const PROFILE_SETTING = /^(region|output|source_profile|role_arn|role_session_name|duration_seconds|mfa_serial|retry_mode|max_attempts|sts_regional_endpoints)$/
+
+/** In AWS INI files a more deeply indented line belongs to the previous
+ *  option, even when it looks like another setting or section. */
+function portableAwsConfig(bytes: Buffer, profile?: string): Buffer {
+  const sections = new Map<string, Map<string, string>>()
+  let settings: Map<string, string> | undefined
+  let indent = Infinity
+  for (const raw of bytes.toString("utf8").split(/\r\n?|\n/)) {
+    const line = raw.trim()
+    if (!line || line.startsWith("#") || line.startsWith(";")) continue
+    const depth = raw.search(/\S/)
+    if (depth > indent) continue
+    if (line.startsWith("[")) {
+      indent = Infinity
+      const name = /^\[(default|(?:profile|sso-session)\s+[^\]]+)\]$/.exec(line)?.[1]
+      settings = undefined
+      if (name) {
+        settings = new Map()
+        sections.set(name, settings)
+      }
+      continue
+    }
+    indent = depth
+    const match = /^(\w+)\s*[:=]\s*(.+)$/.exec(line)
+    const key = match?.[1]?.toLowerCase()
+    const value = match?.[2]?.trim()
+    if (key && value && (SSO_SETTING.test(key) || (profile === undefined && PROFILE_SETTING.test(key)))) settings?.set(key, value)
+  }
+  const lines: string[] = []
+  const append = (name: string) => {
+    const entries = sections.get(name)
+    if (!entries || (profile !== undefined && !entries.size)) return
+    lines.push(`[${name}]`)
+    for (const [key, value] of entries) lines.push(`${key} = ${value}`)
+  }
+  if (profile === undefined) {
+    for (const name of sections.keys()) append(name)
+  } else {
+    const name = profile === "default" ? profile : `profile ${profile}`
+    append(name)
+    const session = sections.get(name)?.get("sso_session")
+    if (session) append(`sso-session ${session}`)
+  }
+  return Buffer.from(lines.length ? `${lines.join("\n")}\n` : "")
+}
+
+/** With an explicit AWS profile but no Flywheel profile, a fresh machine
+ *  takes only the named profile's SSO settings and the session they use. */
+export function awsSignInFile({ accountHome }: StartupDirectories, home: string, profile: string): SetupItem | undefined {
+  const bytes = readFileUnder(accountHome, ".aws/config", { maxBytes: Number.MAX_SAFE_INTEGER })
+  if (!bytes) return
+  const portable = portableAwsConfig(bytes, profile)
+  if (!portable.length) return
+  return { to: machinePath(home, ".aws/config"), stage: (at) => writePrivate(at, portable) }
 }
 
 /** The account's own files outside Flywheel's skills and memory: the
  *  instructions and personas that every project reads, and the AWS profiles.
- *  `~/.aws/config` holds no secret. `~/.aws/credentials` does, so it stays. */
+ *  Keep credentials out even when someone put them in the config file. */
 export function accountFiles({ accountHome, userDataRoot }: StartupDirectories, home: string): SetupItem[] {
   const personas = join(userDataRoot, "agents")
   const files = [globalAgentsFile(accountHome), join(accountHome, ".aws", "config"),
@@ -73,9 +152,17 @@ export function accountFiles({ accountHome, userDataRoot }: StartupDirectories, 
   return files.flatMap((file) => {
     const path = relative(accountHome, file).split(sep).join("/")
     const bytes = lstatSync(file, { throwIfNoEntry: false })?.isFile() ? readFileUnder(accountHome, path, { maxBytes: Number.MAX_SAFE_INTEGER }) : undefined
-    return bytes === undefined ? [] : [{ to: machinePath(home, path), stage: (at: string) => { writePrivate(at, bytes) } }]
+    if (!bytes) return []
+    const portable = path !== ".aws/config" ? bytes : portableAwsConfig(bytes)
+    return [{ to: machinePath(home, path), stage: (at: string) => { writePrivate(at, portable) } }]
   })
 }
+
+// Strip whole assignments before path discovery, including repeated keys and
+// quoted multiline values. Even an empty copy must claim its path in a clone.
+// Bun accepts ASCII whitespace before the separator. A colon consumes one
+// whitespace character (even a newline), then only horizontal space is skipped.
+const INLINE_AWS_CREDENTIAL = /^[\uFEFF \t\v\f]*(?:export[ \t-\r]+)?AWS_(?:ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|SECURITY_TOKEN|CONTAINER_AUTHORIZATION_TOKEN|BEARER_TOKEN_BEDROCK)[ \t-\r]*(?:=|:[ \t-\r])[ \t\v\f]*(?:(["'`])(?:\\[\s\S]|[^\\])*?\1)?[^\r\n]*(?:\r\n?|\n|$)/gm
 
 /** The environment files of the project at `root` and the files that they
  *  name. A value is read as data, never as shell code. A named file counts by
@@ -84,7 +171,6 @@ export function accountFiles({ accountHome, userDataRoot }: StartupDirectories, 
  *  into this home point to `machine`. A named file stays unopened until its
  *  item is staged, after the person saw its path. */
 export async function environmentFiles(directories: StartupDirectories, root: string, machine: { readonly home: string; readonly root: string }, project: ProjectFiles): Promise<readonly PrivateFile[]> {
-  const never = neverSent(directories)
   const projectFolders = [root, realPath(root)]
   const homeFolders = [directories.accountHome, realPath(directories.accountHome)]
   const pathIn = (folders: readonly string[], path: string): string | undefined => {
@@ -98,12 +184,15 @@ export async function environmentFiles(directories: StartupDirectories, root: st
   const environments = new Set(project.environments)
   const named = new Map<string, PrivateFile>()
   const files: PrivateFile[] = []
-  for (const path of environments) {
-    const read = readFileUnder(root, path, { maxBytes: Number.MAX_SAFE_INTEGER })
-    if (read === undefined) continue
-    const text = read.toString("utf8")
+  const inputs = [...environments].flatMap(path => {
+    const text = readFileUnder(root, path, { maxBytes: Number.MAX_SAFE_INTEGER })?.toString("utf8").replace(INLINE_AWS_CREDENTIAL, "")
+    return text === undefined ? [] : [{ path, text, env: parseEnv(text) }]
+  })
+  const never = neverSent(directories, root, inputs.map(input => input.env), project.privateOnly)
+  for (const { path, text, env } of inputs) {
+    if (never(join(root, path)) || never(realPath(join(root, path)))) continue
     const replacements = new Map<string, string>()
-    for (const value of Object.values(parseEnv(text))) {
+    for (const value of Object.values(env)) {
       if (!value || !(value.startsWith("~/") || isAbsolute(value)) || value.includes("\n")) continue
       const source = value.startsWith("~/") ? resolve(directories.accountHome, value.slice(2)) : resolve(value)
       const real = regularFile(source)
@@ -153,6 +242,7 @@ export async function repositoryPrivateFiles(root: string, run: OwnedCommandRunn
     ":(glob)**/.env", ":(glob)**/.env.*", ...PRUNED_DIR_NAMES.map((dir) => `:(exclude,glob)**/${dir}/**`)])
   if (listed.exitCode !== 0 || listed.stdoutTruncated) throw new Error("Git could not list the untracked .env files of this project.")
   return {
+    privateOnly: true,
     environments: listed.stdout.split("\0").filter((path) => path !== "" && lstatSync(join(root, path)).isFile()),
     isPrivate: async (path) => !dirname(path).split("/").some((dir) => PRUNED_DIR_NAMES.includes(dir))
       && (await run(["git", "-C", root, "ls-files", "--error-unmatch", "--", join(root, path)])).exitCode !== 0,

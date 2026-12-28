@@ -5,7 +5,7 @@ import { Socket } from "effect/socket"
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import type { AccountProjectClone, ClonedProject } from "../../app-service/account/account-project-clone.js"
 import type { AccountProjectRegistry } from "../../app-service/account/account-project-registry.js"
-import type { AccountService } from "../../app-service/account/account-service.js"
+import { powerReserved, type AccountService } from "../../app-service/account/account-service.js"
 import type { RelayChannelSocket } from "../../../protocol/modules/remote/relay-channel.js"
 import { decodeJsonFrame, DEFAULT_REMOTE_APP_ORIGIN, fromBase64Url, type OpenFrame, type Placement } from "../../../protocol/modules/remote/relay-protocol.js"
 import { decodeRemoteAccountRequest, type RemoteAccountAnswer, type RemoteAccountRequest } from "../../../protocol/modules/remote/account-requests.js"
@@ -68,6 +68,7 @@ interface MachinePairing {
 }
 
 export interface AccountRelayService {
+  busy(): boolean
   /** Called after the account publishes opening, before live project services start. */
   prepareProject(projectRoot: string): Promise<void>
   /** The account's Keep awake for phone references by project. `held`
@@ -236,8 +237,8 @@ export function createAccountRelayService(options: {
    *  belongs to the account's clone owner, which stops it when the account
    *  service stops. */
   const createProject = (repository: string): ProjectCreation => {
-    const cloned = options.projectClone.clone(repository)
-    const opened = cloned.then((project) => trackOpening(openCreated(project)))
+    const cloned = powerReserved() ? Promise.reject(new Error("This machine is stopping.")) : options.projectClone.clone(repository)
+    const opened = trackOpening(cloned.then(openCreated))
     // A device that left before the answer awaits neither; the outcome is
     // logged where it happened.
     opened.catch(() => {})
@@ -503,6 +504,7 @@ export function createAccountRelayService(options: {
   })
   schedule()
   return {
+    busy: () => openings.size > 0 || windows.size > 0,
     async prepareProject(root) {
       await reconciliation.settled()
       const current = announcements.get(root)

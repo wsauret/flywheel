@@ -1,5 +1,8 @@
 import { describe, expect, it, mock } from "bun:test";
 import { resolve } from "node:path";
+import { writeFileSync } from "node:fs";
+import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { LANDED, REFUSED, workCopyEnvironment } from "../../../../../helpers/work-copy.js";
 import { asRecord } from "../../../../../../src/infra/guards/record.js";
 import { fullAuthority } from "../../../../../helpers/launch-authority.js";
 import {
@@ -63,6 +66,28 @@ function makeDeps(overrides?: Partial<WorkflowToolTestDeps>): WorkflowToolTestDe
 }
 
 describe("createWorkflowTool", () => {
+  const temporary = temporaryDirectories();
+  it("lands the chat before reading a workflow file and refuses a launch on conflict", async () => {
+    const directory = temporary("workflow-launch-");
+    const path = resolve(directory, "survey.workflow.yaml");
+    const content = "id: survey\n";
+    const copy = workCopyEnvironment({ land: () => {
+      writeFileSync(path, content);
+      return LANDED;
+    } });
+    const startWorkflow = mock(makeDeps().startWorkflow);
+    const tool = createWorkflowTool(makeDeps({ sessionDir: directory, executionCwd: directory, startWorkflow }));
+    const input = { source: { kind: "path", path }, description: "Survey" };
+    const context = { ...makeContext(), sessionId: "parent" };
+    const launched = await tool.execute(input, { ...context, executionEnvironment: copy.environment });
+    expect(launched).toMatchObject({ outcome: "ok" });
+    expect(startWorkflow.mock.calls[0]?.[0].savedContent).toBe(content);
+    const conflict = workCopyEnvironment({ land: () => REFUSED });
+    const refused = await tool.execute(input, { ...context, executionEnvironment: conflict.environment });
+    expect(refused).toMatchObject({ outcome: "error", content: expect.stringContaining("Both versions wait in src/a.ts.") });
+    expect(startWorkflow).toHaveBeenCalledTimes(1);
+  });
+
   it("decorates render metadata with canonical workflow name and short summary", () => {
     const rendered = decorateWorkflowToolCall<{ id: string; name: string; input: RuntimeToolInput }>(
       {

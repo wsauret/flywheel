@@ -15,6 +15,7 @@ import { createRuntimeEventStore } from "../../../src/infra/substrate/store/sqli
 import { createPersistentProcessManager } from "../../../src/infra/supervision/persistent/persistent-process-manager.js"
 import type { LauncherContext } from "../../../src/infra/process-supervisor.js"
 import { isSubcommand, subcommandDispatch, SUBCOMMANDS, type SubcommandDispatch } from "../../../src/cli/subcommands.js"
+import * as runtimeAttach from "../../../src/cli/account-service/runtime-attach.js"
 import { createAccountProjectRegistry } from "../../../src/orchestration/app-service/account/account-project-registry.js"
 import type { FirstPartyModule } from "../../../src/orchestration/module-contract/module-catalog.js"
 import type { CliCommandContext, CommandProcessResources } from "../../../src/orchestration/module-contract/cli-contribution.js"
@@ -104,7 +105,7 @@ describe("a synthetic module noun", () => {
     expect(process.exitCode).toBe(originalExitCode)
     expect(invocations).toHaveLength(1)
     expect(invocations[0]?.args).toEqual(["--local", "--json", "x"])
-    expect(invocations[0]?.context).toEqual({ directories, launcher, resources, accountRequest: expect.any(Function), prompt: expect.any(Function), cancelledPromptStatus: expect.any(Function), enabledModuleIds: expect.any(Array), machineSetups: expect.any(Array) })
+    expect(invocations[0]?.context).toEqual({ directories, launcher, resources, accountRequest: expect.any(Function), prompt: expect.any(Function), cancelledPromptStatus: expect.any(Function), enabledModuleIds: expect.any(Array), machineSetups: expect.any(Array), machineEstimates: expect.any(Array) })
   })
 
   it("answers a missing or unknown verb with the reason and the noun's usage on stderr and exit code 2", async () => {
@@ -214,6 +215,29 @@ describe("a shipped module noun", () => {
 
     expect(errors).toEqual(['flywheel.toml disabled_modules contains unknown id "telepathy". Flywheel uses the default modules until you fix it.'])
     expect(invocations).toHaveLength(1)
+  })
+
+  it("only the idle check reaches the account while Cloud agents are off", async () => {
+    const dispatch = await subcommandDispatch("cloud-agents") ?? expect.unreachable("the catalog declares cloud-agents")
+    const directories = projectDisabling("cloud-agents")
+    using attach = spyOn(runtimeAttach, "createAccountRuntimeAttach").mockImplementation(() => { throw new Error("account contacted") })
+    await dispatch(["status"], directories, launcher, resources)
+    expect(process.exitCode).toBe(2)
+    expect(attach).not.toHaveBeenCalled()
+    await expect(dispatch(["status", "--check-idle"], directories, launcher, resources)).rejects.toThrow("account contacted")
+  })
+
+  it("uses the selected AWS profile for both remote setup and machine management", async () => {
+    const dispatch = await subcommandDispatch("remote") ?? expect.unreachable("the remote module declares the remote noun")
+    const directories = projectWith("")
+    using spawn = spyOn(launcher.scope, "spawnOwned")
+    using _stderr = spyOn(process.stderr, "write").mockImplementation(() => true)
+    for (const args of [["setup", "--fresh", "--repository", "org/app"], ["status"]]) {
+      await dispatch(["machines", ...args, "--aws", "--aws-profile", "mine", "--region", "us-east-2"], directories, launcher, resources)
+      expect(spawn.mock.calls.at(-1)?.[0]).toEqual(["aws", "sts", "get-caller-identity", "--no-cli-pager", "--output", "json", "--profile", "mine", "--region", "us-east-2"])
+      expect(process.exitCode).toBe(1)
+      spawn.mockClear()
+    }
   })
 
   // An older release can serve this computer from the same files while setup

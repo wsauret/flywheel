@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto"
 import { mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { Option, Schema } from "effect"
 import { Log } from "../../../../../infra/diagnostics/log.js"
 import { CLOUD_WORK_DIR } from "../../../../../infra/platform/files/paths.js"
@@ -57,6 +58,23 @@ const AgentSchema = Schema.Struct({
 })
 const decodeAgent = Schema.decodeUnknownOption(AgentSchema, { onExcessProperty: "error" })
 export type AgentState = Omit<typeof AgentSchema.Type, "version" | "owner">
+
+type PlacementNote = Partial<Pick<NonNullable<AgentState["placedOn"]>, "phase" | "commands">>
+
+/** Preserve identity when a command or phase report needs no durable write. */
+export function notePlacement(agent: AgentState, about: PlacementNote): AgentState {
+  if (agent.placedOn === undefined) return agent
+  const placedOn = { ...agent.placedOn, ...about }
+  return isDeepStrictEqual(placedOn, agent.placedOn) ? agent : { ...agent, placedOn }
+}
+
+/** Count a loss only once across restarts. A change since placement resets the streak. */
+export function afterLoss(agent: AgentState, held: HeldCapture | undefined): AgentState {
+  const { placedOn, work: { base } } = agent
+  if (placedOn === undefined || placedOn.phase === "lost") return agent
+  const losses = placedOn.from.includes(held?.work ?? base) ? agent.losses + 1 : 1
+  return { ...agent, losses, placedOn: { ...placedOn, phase: "lost" } }
+}
 
 interface ResumePoint { readonly work: WorkState; readonly held: HeldCapture | undefined }
 

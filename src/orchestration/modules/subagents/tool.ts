@@ -5,7 +5,7 @@ import type { CapabilityCheck } from "../../../infra/definitions/capability-text
 import { turnBudgetInputSchema } from "../../../infra/definitions/turn-budget.js";
 import type { SubagentDispatchDeps } from "./execution/dispatch/dispatch-deps.js";
 import type { AdvertisedTool, RuntimeTool } from "../../agent-runtime/tools/types.js";
-import { forwardImagesGuideline, forwardedImagesSchema } from "../../agent-runtime/tools/environment/forwarded-images.js";
+import { forwardImagesGuideline, forwardedImagesSchema } from "../../agent-runtime/tools/input/image-source.js";
 
 /** Accepted in every project, so that turning cloud machines on or off changes no tool bytes (ARCH-CONTEXT-018,
  *  ARCH-CONTEXT-044). It has no description, because it matters only while the project's agents run on cloud machines:

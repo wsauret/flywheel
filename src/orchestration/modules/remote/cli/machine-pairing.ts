@@ -59,17 +59,22 @@ interface PairedMachine {
   readonly ssh?: SshCommand
 }
 
+/** A source run can pair with a prepared machine but cannot install a new one. */
+export function machineInstaller({ release, repository }: Pick<PairingSteps, "release" | "repository">): Installer | undefined {
+  return release.version === undefined || repository === undefined ? undefined : { version: release.version, repository }
+}
+
 /** Pairs with the machine, over SSH when the person uses it and otherwise
  *  from the link the machine shows. With no terminal, an SSH command that
  *  did not pair stops setup, because Enter at the link question would take
  *  another machine than the one SSH names. */
-export async function pairMachine(client: SetupClient, given: SshCommand | undefined, deps: PairingSteps): Promise<PairedMachine> {
-  const installer = deps.release.version === undefined || deps.repository === undefined ? undefined : { version: deps.release.version, repository: deps.repository }
+export async function pairMachine(client: SetupClient, given: SshCommand | undefined, deps: PairingSteps, requiredSsh = false): Promise<PairedMachine> {
+  const installer = machineInstaller(deps)
   const ssh = given ?? (deps.interactive ? await askSshCommand(deps) : undefined)
   if (ssh !== undefined) {
     const runtimeId = await pairOverSsh(client, ssh, installer, deps)
     if (runtimeId !== undefined) return { runtimeId, ssh }
-    if (!deps.interactive) throw new Error("Setup could not pair with the machine over SSH.")
+    if (!deps.interactive || requiredSsh) throw new Error("Setup could not pair with the machine over SSH.")
   }
   return { runtimeId: await pairFromLink(client, installer, deps) }
 }

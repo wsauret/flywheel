@@ -1,18 +1,20 @@
 /** The module's execution environments, as the kernel opens them (ARCH-STRUCTURE-048). What a project without cloud agents
  *  needs is here, and everything else loads at the first agent on a machine. */
 
-import { realpath } from "node:fs/promises"
+import { lstat, realpath } from "node:fs/promises"
 import { resolve } from "node:path"
+import { errnoCode } from "../../../../infra/platform/files/system-error.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { ownedCommandRunner } from "../../../../infra/owned-command.js"
 import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
 import type { ModuleExecutionEnvironments, ServedProject } from "../../../module-contract/module-execution-environments.js"
-import { cloudAgentsProject } from "../config.js"
+import { cloudAgentsProject, sameDestination, type CloudAgentsProject } from "../config.js"
+import { createSetupStore } from "../control/setup-store.js"
 import { createImageStore } from "../image/image-store.js"
 import { AGENT_IN_FLIGHT_KIND } from "./life/agent-state.js"
 import { HOLD_IN_FLIGHT_KIND } from "./life/machine-holds.js"
-import { placeAgent, servingImage, type PlacementInput } from "./placement.js"
+import { placeAgent, type PlacementInput } from "./placement.js"
 import type { ProjectAgents, ProjectAgentsPorts } from "./project-agents.js"
 
 const log = Log.create({ service: "cloud-agents" })
@@ -20,7 +22,8 @@ const log = Log.create({ service: "cloud-agents" })
 interface Project {
   readonly served: ServedProject
   readonly workTreeOf: PlacementInput["workTreeOf"]
-  readonly hasImage: PlacementInput["hasImage"]
+  /** A managed host keeps the cloud route after setup fails. A workspace claim then reports the missing image. */
+  routesToMachine(choice: CloudAgentsProject, managed: boolean): boolean
   /** The owner of the project's machines, once something needs it. */
   agents?: Promise<ProjectAgents>
 }
@@ -31,7 +34,18 @@ interface CloudEnvironments extends ModuleExecutionEnvironments {
   placesOnMachines(projectRoot: string): boolean
 }
 
-export function createCloudEnvironments(lane: ServeLane, ports: ProjectAgentsPorts = {}): CloudEnvironments {
+async function managedHost(): Promise<boolean> {
+  if (process.platform !== "linux") return false
+  try {
+    const marker = await lstat("/etc/flywheel/managed-host")
+    return marker.isFile() && marker.uid === 0 && (marker.mode & 0o022) === 0
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return false
+    throw error
+  }
+}
+
+export function createCloudEnvironments(lane: ServeLane, ports: ProjectAgentsPorts & { managedHost?: () => Promise<boolean> } = {}): CloudEnvironments {
   const projects = new Map<string, Project>()
 
   const agentsOf = (project: Project): Promise<ProjectAgents> => {
@@ -45,7 +59,7 @@ export function createCloudEnvironments(lane: ServeLane, ports: ProjectAgentsPor
       if (!project) return false
       const choice = cloudAgentsProject(project.served.config, projectRoot)
       try {
-        return choice?.agents === "cloud-machines" && project.hasImage(choice)
+        return choice?.agents === "cloud-machines" && project.routesToMachine(choice, false)
       } catch (error) {
         // An image file that a newer release wrote fails each launch with its reason. It must not fail a request of the chat.
         log.debug("the machine image of the project could not be read", { kind: error instanceof Error ? error.name : typeof error })
@@ -56,16 +70,46 @@ export function createCloudEnvironments(lane: ServeLane, ports: ProjectAgentsPor
       const project = projects.get(launch.projectRoot)
       if (!project) return undefined
       const { config, projectionReader: reader, eventWriter: writer } = project.served
-      const place = await placeAgent({ launch, project: cloudAgentsProject(config, launch.projectRoot), hasImage: project.hasImage, workTreeOf: project.workTreeOf, reader, writer })
-      return place && await (await agentsOf(project)).open(launch, place)
+      const choiceOf = () => cloudAgentsProject(config, launch.projectRoot)
+      const managed = !launch.headless && (launch.chat !== undefined || choiceOf()?.agents === "cloud-machines")
+        && await (ports.managedHost ?? managedHost)()
+      const open = async (continued: boolean) => {
+        const request = { ...launch, continued }
+        const choice = choiceOf()
+        const place = await placeAgent({
+          launch: request, project: choice, workTreeOf: project.workTreeOf, reader, writer,
+          hasImage: () => choice !== undefined && project.routesToMachine(choice, managed),
+        })
+        return place && await (await agentsOf(project)).open(request, place)
+      }
+      if (!launch.chat) return open(launch.continued)
+      if (!managed) return undefined
+      const { managedChat } = await import("./chat-machine.js")
+      return managedChat({
+        destination: () => {
+          const choice = choiceOf()
+          return choice?.agents === "cloud-machines" && project.routesToMachine(choice, managed) ? `${choice.account}/${choice.region}` : undefined
+        },
+        continued: await (await agentsOf(project)).hasWorkspace(launch.sessionId),
+        open,
+      })
     },
     serve(served) {
       const { directories: { projectRoot, userDataRoot }, config, projectionReader } = served
       const images = createImageStore(userDataRoot, lane)
+      const setups = createSetupStore(userDataRoot, lane)
       const run = ownedCommandRunner(served.launcher)
       const project: Project = {
         served,
-        hasImage: (place) => servingImage(images.images(), projectRoot, place) !== undefined,
+        routesToMachine(choice, managed) {
+          const image = images.imageOf(projectRoot, choice)?.image
+          if (image?.active) return true
+          if (!managed || choice.agents !== "cloud-machines") return false
+          // Setup may fail before the first upload, or still be repairing an unsuccessful build.
+          const setup = setups.read().get(projectRoot)
+          const failure = setup && sameDestination(choice, setup) ? setup.failure : image?.failure
+          return failure !== undefined
+        },
         async workTreeOf(directory) {
           const { exitCode, stdout } = await run(["git", "-C", directory, "rev-parse", "--show-toplevel", "--git-common-dir"], {})
           const [top, common] = stdout.trimEnd().split("\n")

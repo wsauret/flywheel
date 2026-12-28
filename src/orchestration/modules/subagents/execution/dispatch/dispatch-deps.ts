@@ -39,6 +39,8 @@ export interface SubagentDispatchDeps {
   parentSpeed?: AgentOptions["speed"]
   parentProviderOptions?: ProviderRequestOptions
   parentPromptKind: PromptKind
+  /** A general subagent can render the chat prompt without being the chat. */
+  parentPurpose: ModuleRuntimeServices["purpose"]["kind"]
   resolveRoles: RoleResolver
   briefScope?: BriefScope
   /** The approved intent that the dispatcher inherited, which its child inherits when the dispatcher's own checkpoint

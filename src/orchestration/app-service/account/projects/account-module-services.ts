@@ -17,7 +17,7 @@ import { ProjectExecutionStopping } from "../../executor/project-execution-chann
 import type { RuntimeFaultReporter } from "../../executor/runtime-fault-reporting.js"
 import type { AccountProjectClone } from "../account-project-clone.js"
 import type { AccountProjectRegistry } from "../account-project-registry.js"
-import type { AccountService } from "../account-service.js"
+import { powerReserved, type AccountService } from "../account-service.js"
 import type { SettledControlUiAssetState } from "../web-serving/control-ui-assets.js"
 
 /** Account-side project ports. Notifications cross to their owning authority;
@@ -51,6 +51,8 @@ export type AccountProjectModuleServices = Pick<ModuleProcessServices,
   }
 
 export interface AccountModuleService {
+  /** Work not yet represented by a project slot that must block a host stop. */
+  busy?(): boolean
   /** An enabled module may report a runtime fault, without delaying fault publication. */
   readonly reportFault?: RuntimeFaultReporter
   /** Settles this module's dormant project resources before a live owner starts. */
@@ -204,8 +206,10 @@ export function createAccountModuleServiceOwner<Runtime extends { dispose(): Pro
     | { readonly kind: "failed"; readonly error: unknown }
   )
   const entries = new Map<string, Entry>()
+  let disabled = new Set<string>()
   return {
     async reconcile(composition: FirstPartyModuleComposition, config: AccountModuleServiceOptions<Runtime>["config"]): Promise<AccountModuleServicesStart> {
+      disabled = new Set(composition.installedContributions.filter(({ domain, module }) => domain === "accountServices" && !composition.enabledModuleIds.includes(module)).map(({ module }) => module))
       const desired = composition.contributions.filter((contribution) => contribution.domain === "accountServices").map((contribution) => ({
         contribution,
         key: `${contribution.module}:${contribution.id}`,
@@ -238,6 +242,13 @@ export function createAccountModuleServiceOwner<Runtime extends { dispose(): Pro
     async serveRequest(module: string, request: AccountModuleRequest, answer: (payload: Schema.Json) => Promise<void>, withdrawn: AbortSignal): Promise<void> {
       const entry = [...entries.values()].find((candidate) => candidate.module === module && (candidate.kind === "failed" || candidate.service.serveRequest !== undefined))
       if (entry?.kind === "failed") throw new Error(`The ${module} module's account service could not start: ${errorMessage(entry.error)}`)
+      if (request.type === "idle") {
+        // Disabled services are idle only after disposal. An admitted service
+        // still owns its own answer, even while the selection changes.
+        const busy = [...options.projects.slots().values()].some(slot => slot.state !== "failed" || slot.runtime !== undefined)
+          || [...entries.values()].some(item => item.kind === "ready" && item.service.busy?.())
+        if (busy || (!entry && disabled.has(module))) return answer({ type: "idle", idle: !busy })
+      } else if (powerReserved()) throw new Error("This machine is stopping. Try again after it starts.")
       if (entry?.service.serveRequest === undefined) throw new Error(`The ${module} module is off for this account.`)
       await entry.service.serveRequest(request, answer, withdrawn)
     },

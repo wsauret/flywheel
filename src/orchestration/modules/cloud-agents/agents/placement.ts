@@ -1,5 +1,6 @@
 /** Where an agent works, decided once at its launch and recorded with its session (PI-CLOUD-005, ARCH-RUNTIME-104). */
 
+import { isDeepStrictEqual } from "node:util"
 import { Schema } from "effect"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { defineFact } from "../../../../infra/substrate/facts/event-registry.js"
@@ -60,7 +61,7 @@ interface WorkTree {
 type PlacementReader = Pick<AsyncEventStateReadSurface, "readLatestByAggregateAndTypes">
 
 export interface PlacementInput {
-  readonly launch: Pick<ExecutionEnvironmentLaunch, "sessionId" | "projectRoot" | "executionCwd" | "publishes" | "needsThisComputer" | "headless" | "continued" | "settles" | "repeatsMeasurement">
+  readonly launch: Pick<ExecutionEnvironmentLaunch, "sessionId" | "projectRoot" | "executionCwd" | "publishes" | "needsThisComputer" | "headless" | "continued" | "settles" | "chat" | "repeatsMeasurement">
   /** The person's choice for the project, or undefined when it is not set up. */
   readonly project: CloudAgentsProject | undefined
   /** Whether an image serves the project in an account and region. Asked only for a project that is set up. */
@@ -89,10 +90,12 @@ export async function placeAgent({ launch, project, hasImage, workTreeOf, reader
   if (headless || (!continued && project === undefined)) return undefined
   // An exit can cut a launch before its agent has a history, so a set-up project always asks for the record.
   const recorded = await readPlacement(reader, sessionId)
-  if (recorded) return onMachine(recorded)
+  // An attached chat can outlive many placements. Only a lease that is still in flight owns the earlier one.
+  if (recorded && (!launch.chat || continued)) return onMachine(recorded)
   if (continued || launch.settles || project === undefined || !hasImage(project)) return undefined
 
   const placement = await decide(launch, project, workTreeOf)
+  if (isDeepStrictEqual(recorded, placement)) return onMachine(placement)
   await writer.append(prepareSessionFactAppend(sessionId, { type: "cloud_machine.placed", version: 1, actor: "flywheel", payload: placement }))
   log.info("agent placed", { sessionId, place: placement.place, ...(placement.place === "this-computer" ? { because: placement.because } : { region: placement.region }) })
   return onMachine(placement)

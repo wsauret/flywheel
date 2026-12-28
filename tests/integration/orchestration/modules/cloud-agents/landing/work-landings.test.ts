@@ -22,6 +22,54 @@ async function expectGitEnded(home: Awaited<ReturnType<typeof project>>): Promis
 }
 
 describe("one landing", () => {
+  test.each([8, 512])("chat refresh skips repeat scans across %i files and sees child and external edits", async size => {
+    let checks = 0
+    const home = await project({
+      setup(files) {
+        for (let i = 0; i < size; i++) files.write(`src/${i}.txt`, String(i))
+      },
+      beforeLaunch(command, stdin) {
+        if (command.includes("--batch-check=")) checks += stdin?.trim().split("\n").length ?? 0
+      },
+    })
+    const start = await home.capture("chat", "first", "second")
+    const first = await home.machine("first", start)
+    const second = await home.machine("second", start)
+    const lease = new AbortController()
+    let base = start.commit
+    const refresh = () => home.landings.refresh(home.root, "chat", base, lease.signal)
+    const unchanged = async () => {
+      checks = 0
+      home.commands()
+      for (let i = 0; i < 3; i++) expect(await refresh()).toBeUndefined()
+      if (process.platform === "linux") {
+        expect(checks).toBe(0)
+        expect(readings(home.commands())).toBe(0)
+      }
+    }
+    try {
+      expect(await refresh()).toBeUndefined()
+      await unchanged()
+      first.write("a.txt", "a")
+      second.write("b.txt", "b")
+      await Promise.all([first.land(), second.land()])
+      const update = await refresh()
+      expect(update?.changed).toEqual(["a.txt", "b.txt"])
+      if (!update) throw new Error("The child changes did not arrive")
+      base = update.project
+      await unchanged()
+      home.write(".git/info/exclude", "a.txt\n")
+      const ignored = await refresh()
+      expect(ignored?.changed).toEqual(["a.txt"])
+      if (!ignored) throw new Error("The changed Git exclude did not take effect")
+      base = ignored.project
+      home.write("src/0.txt", "external")
+      expect((await refresh())?.changed).toEqual(["src/0.txt"])
+    } finally {
+      lease.abort()
+    }
+  })
+
   test("merges the agent's change beside an uncommitted edit of the person, and leaves the repository alone", async () => {
     const home = await project()
     home.write("staged.txt", "staged\n")

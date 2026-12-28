@@ -1,9 +1,11 @@
+import { afterEach } from "bun:test"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { Redacted } from "effect"
 import { abortableSleep } from "../../../../../../../src/infra/timing/abort.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { NEVER_HELD } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/processor-claims.js"
 import { createAgentMachine } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/agent-machine.js"
 import { createAgentStates } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/agent-state.js"
 import { createMachineEnds } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/machine-ends.js"
@@ -20,6 +22,7 @@ import type { AgentWork, Capture, Landing } from "../../../../../../../src/orche
 import type { ToolHost } from "../../../../../../../src/orchestration/modules/cloud-agents/tool-host/tool-host.js"
 import { createBackgroundWorkRegistry } from "../../../../../../../src/orchestration/session/control/background-work/background-work.js"
 import { createSessionFactWriter } from "../../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { temporaryDirectories } from "../../../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../../../helpers/state-requests.js"
 import { ACCOUNT, fakeAws, REGION, signIn } from "../../_fake-aws.js"
 import { inMemorySockets, toolHost } from "../../_in-memory-machine.js"
@@ -65,7 +68,7 @@ export function agentProject(root: string) {
   const machineAt = (id: string): FakeMachine => {
     const known = machines.get(id)
     if (known) return known
-    const made: FakeMachine = { files: "image", sockets: inMemorySockets(() => made.host), host: toolHost({ readProc, work: {
+    const made: FakeMachine = { files: "image", sockets: inMemorySockets(() => made.host), host: toolHost({ readProc, directories: { canonicalPath: async ({ path }) => ({ path }), directory: async () => { throw new Error("unused") } }, work: {
       ready: async () => {},
       start: async ({ commit }) => {
         await answers.start()
@@ -78,7 +81,11 @@ export function agentProject(root: string) {
         return commit === since || made.files === filesOf(base) ? { answer: { kind: "unchanged", ...blocked } }
           : { answer: { kind: "captured", commit, changed: ["a.txt"], ...blocked }, bytes: new TextEncoder().encode(made.files) }
       },
-      merge: async ({ project }) => {
+      merge: async ({ project, base }) => {
+        if (made.files === filesOf(base)) {
+          made.files = filesOf(project)
+          return { conflicts: [] }
+        }
         made.files = `<<<${made.files}|${filesOf(project)}>>>`
         return { conflicts: ["a.txt"] }
       },
@@ -100,6 +107,10 @@ export function agentProject(root: string) {
   } }
 
   const work: MachineProject["landings"] = {
+    async refresh(_directory, _agent, base) {
+      const project = commitOf(directory.files)
+      return project === base ? undefined : { project, pack: new Uint8Array(), changed: ["a.txt"] }
+    },
     async capture() {
       captured.count += 1
       return { directory: root, commit: commitOf(directory.files), ignoreRules: { excludes: "", pathspecs: [] }, unread: [], withheld: [], submodules: [], setup: { setupScript: "", dependencyFiles: "" },
@@ -147,7 +158,7 @@ export function agentProject(root: string) {
     const waits: (string | undefined)[] = []
     return {
       project, holds, ends, states, registry, waits,
-      async agent(sessionId = AGENT, options: { readonly over?: boolean } = {}) {
+      async agent(sessionId = AGENT, options: { readonly over?: boolean; readonly chat?: boolean } = {}) {
         const agent = createAgentMachine({ project, sessionId, place: PLACE, workTree: root, state: await states.read(sessionId), onWait: (text) => { waits.push(text) }, ...options })
         return {
           ...agent,
@@ -180,4 +191,41 @@ export function agentProject(root: string) {
       store.close()
     },
   }
+}
+
+type Project = ReturnType<typeof agentProject>
+export type Runtime = ReturnType<Project["runtime"]>
+export type Agent = Awaited<ReturnType<Runtime["agent"]>>
+
+/** Each suite owns its cleanup stack, even when another suite imports this fixture first. */
+export function machineFixture() {
+  const directory = temporaryDirectories()
+  const closers: (() => Promise<void> | void)[] = []
+  afterEach(async () => { for (const close of closers.splice(0).toReversed()) await close() })
+
+  function project(): Project {
+    const made = agentProject(directory("cloud-agent-"))
+    closers.push(made.close)
+    return made
+  }
+  function runtimeOf(of: Project, options?: Parameters<Project["runtime"]>[0]): Runtime {
+    const made = of.runtime(options)
+    closers.push(made.crash)
+    return made
+  }
+  async function agentOf(runtime: Runtime, options?: Parameters<Runtime["agent"]>[1]): Promise<Agent> {
+    const agent = await runtime.agent(AGENT, options)
+    closers.push(async () => { await agent.release("handed_over") })
+    return agent
+  }
+  return { project, runtimeOf, agentOf, closers }
+}
+
+/** A command that runs on the machine. */
+export const trackBuild = (runtime: Runtime, done = new Promise<{ status: "completed"; content: string }>(() => {})): void => {
+  const meta = { id: "command-1", type: "background_command", description: "bun run build", summary: "Build the app", toolUseId: "call-1", notificationKey: "command:command-1" } as const
+  runtime.registry.track({
+    done, startedAtMs: 0, hostClose: "detach", kill: { run: () => {} }, readOutput: async () => "", meta,
+    command: { owner: "machine", meta, logPath: "/log", startedAtMs: 0, heldTime: NEVER_HELD, stoppedBy: () => undefined, lastOutputAt: async () => undefined, callResult: async () => undefined },
+  })
 }

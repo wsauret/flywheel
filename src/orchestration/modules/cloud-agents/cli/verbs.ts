@@ -8,9 +8,9 @@ import type { CliCommandContext } from "../../../module-contract/cli-contributio
 import { CLOUD_AGENTS_USAGE } from "./usage.js"
 
 type Verb = "status" | "setup" | "build" | "log" | "remove"
-const OPTIONS = { account: { type: "string" }, profile: { type: "string" }, region: { type: "string" }, everyone: { type: "boolean" } } as const
+const OPTIONS = { "check-idle": { type: "boolean" }, "ensure-image": { type: "boolean" }, account: { type: "string" }, profile: { type: "string" }, region: { type: "string" }, everyone: { type: "boolean" } } as const
 const TAKES = {
-  status: [], log: [], build: ["account"], setup: ["account", "profile", "region"], remove: ["account", "profile", "region", "everyone"],
+  status: ["check-idle"], log: [], build: ["account"], setup: ["account", "profile", "region", "ensure-image"], remove: ["account", "profile", "region", "everyone"],
 } satisfies { [V in Verb]: readonly string[] }
 
 function readOptions(verb: Verb, args: readonly string[]) {
@@ -72,8 +72,42 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
   const screen = (view: CloudAgentsView, state: CloudAgentsSurfaceState): void => printItems(print, cloudAgentsScreen(view, state, { now: Date.now(), formatClock, formatDateTime, opensBrowser: false }).items, state.page === "files")
   const status = async (): Promise<CloudAgentsView> => (await ask({ type: "status", projectRoot }, "view")).view
 
+  async function setupAccount(): Promise<void> {
+    const { plan, profile: chosen } = await ask({ type: "account-plan", projectRoot, ...place }, "account-plan")
+    if (plan.kind === "problem") return problem(plan.problem)
+    if (account === undefined) {
+      printItems(print, [
+        { kind: "fact", id: "profile", label: "AWS profile", value: chosen }, { kind: "fact", id: "region", label: "Region", value: plan.region },
+        ...cloudAgentsPlanItems(await status(), plan), cloudAgentsAccessDisclosure,
+      ])
+      print(`\nNothing was changed. To set up this account, run the command again with --account ${plan.account}.`)
+      return
+    }
+    if (options["ensure-image"]) {
+      const view = await follow({ type: "set-up", projectRoot, profile: chosen, region: plan.region, confirmedAccount: account, ensureImage: true })
+      if (!view) return
+      const issue = view.ended?.problem ?? view.identityProblem ?? view.setup?.problem ?? view.image?.failure
+      if (issue) return problem(issue)
+      if (view.project?.account !== account || view.project.region !== plan.region || view.image?.state !== "ready") {
+        return problem({ message: "The selected account and region have no ready image for this project. Check /cloud-agents and repeat setup." })
+      }
+      print("The machine image is ready.")
+      if (view.project.agents !== "cloud-machines") print("This project still uses this computer. Choose cloud machines in /cloud-agents to change it.")
+      return
+    }
+    const view = await follow({ type: "set-up", projectRoot, profile: chosen, region: plan.region, confirmedAccount: account })
+    if (view?.ended?.problem !== undefined) return problem(view.ended.problem)
+    if (view !== undefined) print(`AWS account ${account} is set up. The next step is the machine image: run the build verb.`)
+  }
+
   switch (verb) {
     case "status": {
+      if (options["check-idle"]) {
+        const { idle } = await ask({ type: "idle", projectRoot }, "idle")
+        print(idle ? "idle" : "busy")
+        if (!idle) fail()
+        return
+      }
       const view = await status()
       const reads = cloudAgentsRead(view, { page: "overview" })?.type === "cloud_agents.project_files"
       screen(view, { page: "overview", ...(reads ? { files: (await ask({ type: "files", projectRoot }, "files")).files } : {}) })
@@ -84,22 +118,7 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
       print(log ?? "No build of this project's machine image failed, or AWS kept no log.")
       return
     }
-    case "setup": {
-      const { plan, profile: chosen } = await ask({ type: "account-plan", projectRoot, ...place }, "account-plan")
-      if (plan.kind === "problem") return problem(plan.problem)
-      if (account === undefined) {
-        printItems(print, [
-          { kind: "fact", id: "profile", label: "AWS profile", value: chosen }, { kind: "fact", id: "region", label: "Region", value: plan.region },
-          ...cloudAgentsPlanItems(await status(), plan), cloudAgentsAccessDisclosure,
-        ])
-        print(`\nNothing was changed. To set up this account, run the command again with --account ${plan.account}.`)
-        return
-      }
-      const view = await follow({ type: "set-up", projectRoot, profile: chosen, region: plan.region, confirmedAccount: account })
-      if (view?.ended?.problem !== undefined) return problem(view.ended.problem)
-      if (view !== undefined) print(`AWS account ${account} is set up. The next step is the machine image: run the build verb.`)
-      return
-    }
+    case "setup": return await setupAccount()
     case "build": {
       const before = await status()
       if (before.project === null) return problem({ message: "Cloud agents are not set up for this project.", advice: "Run the setup verb first." })
@@ -134,7 +153,7 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
       if (view?.ended?.problem !== undefined) return problem(view.ended.problem)
       if (view === undefined) return
       const remaining = view.ended?.remaining ?? []
-      print(remaining.length === 0 ? `Flywheel removed everything that it made in AWS account ${account}.` : `Flywheel removed what it could. This is still in AWS account ${account}:`)
+      print(remaining.length === 0 ? `Flywheel removed the selected Cloud agents resources from AWS account ${account}.` : `Flywheel removed what it could. This is still in AWS account ${account}:`)
       for (const { object, reason } of remaining) print(`  ${object}: ${reason}`)
       if (remaining.length > 0) fail()
     }

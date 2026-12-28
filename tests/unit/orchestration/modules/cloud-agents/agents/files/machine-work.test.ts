@@ -50,6 +50,27 @@ test("a capture whose write failed is written by the next capture, also when no 
   expect(writes).toHaveLength(2)
 })
 
+test("a chat cannot publish markers after a refresh merged but its reply was lost", async () => {
+  let merged = false
+  const work = workOn({
+    merge: async () => { merged = true; throw new Error("reply lost") },
+    capture: async ({ base, conflicts }) => merged && base !== "project" ? { value: { kind: "other-base" }, bytes: none } : {
+      value: { kind: "captured", commit: merged ? "marked" : "mine", changed: ["a.txt"], unresolved: merged ? conflicts.filter(path => path === "a.txt") : [], unread: [] },
+      bytes: none,
+    },
+  })
+  let lease: AbortSignal | undefined
+  try {
+    await expect(work.refresh(async (_directory, _agent, _base, signal) => {
+      lease = signal
+      return { project: "project", pack: none, changed: ["a.txt"] }
+    })).rejects.toThrow("reply lost")
+    expect(lease?.aborted).toBe(false)
+    expect(await work.land("child")).toMatchObject({ kind: "refused", text: expect.stringContaining("a.txt") })
+  } finally { await work.stop() }
+  expect(lease?.aborted).toBe(true)
+})
+
 test("agents that conflict in one file resolve one after the other, and each merges once with all finished work", async () => {
   const turns = createConflictTurns()
   let project = "person"

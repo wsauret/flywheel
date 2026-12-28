@@ -16,7 +16,7 @@ import { createAgentLoopToolContext } from "./tool-calls/agent-loop-tool-context
 import { hasAssistantOutput } from "./turn/assistant-output.js";
 import { createSettledBatchObservation, createWaitToolPolicy, restoreAgentLoopWait, restoredWaitContinuation } from "./agent-loop-wait.js";
 import { endsOpenWait, type OpenWaitInput } from "../../session/conversation/turn-end-record.js";
-import { createTurnEndResolution, hasLiveBackgroundWork, inputClosedTerminal, remindUnfinishedTasks, resolveAgentLoopClosureMode } from "./closure/agent-loop-closure.js";
+import { createTurnEndResolution, hasLiveBackgroundWork, inputClosedTerminal, landChatWork, remindUnfinishedTasks, resolveAgentLoopClosureMode } from "./closure/agent-loop-closure.js";
 import { streamAssistantTurn, type AssistantTurnRequest } from "./turn/assistant-turn-stream.js";
 import { openRequestPreparation } from "./turn/preparation/request-preparation.js";
 import { createSavedWorkDispatch, createTurnDispatcher, stampToolRegistration } from "./tool-calls/agent-loop-tools.js";
@@ -300,6 +300,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const cleanup = turnSignal.aborted || state.wait ? undefined : await cleanupReminders.atTurnEnd();
     if (cleanup) { await pushUser(cleanup); return "continue"; }
     if (!turnSignal.aborted && !state.wait && !state.personWait && await remindUnfinishedTasks(options, preparation)) return "continue";
+    const copy = options.executionEnvironment?.workCopy;
+    if (copy && !handoff && !turnSignal.aborted && !state.wait && !state.personWait && await landChatWork(copy, options.sessionId ?? options.providerSessionKey, turnSignal, pushUser)) return "continue";
     if (!state.wait || closureMode !== "handoff") await endCompletedTurn();
     return resolveTurnEnd(turnSignal);
   };

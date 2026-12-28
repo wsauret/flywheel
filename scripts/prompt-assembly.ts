@@ -144,6 +144,7 @@ export async function planPromptRequest(assembly: PromptAssembly, input: PlanInp
     modelFamily: assembly.servingModel.modelFamily,
     parentModel: assembly.servingModel.model,
     parentPromptKind: "chat",
+    parentPurpose: input.purpose.kind,
     resolveRoles: notDispatched,
     onRenderEvent: noop,
     onChildRenderEvent: noop,

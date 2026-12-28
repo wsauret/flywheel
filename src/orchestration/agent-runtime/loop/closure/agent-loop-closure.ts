@@ -1,3 +1,6 @@
+import type { WorkCopy } from "../../tools/environment/execution-environment.js";
+import { WorkNotLanded } from "../../handoff-failures.js";
+import { landWork } from "../../tools/environment/work-landing.js";
 import type { AgentLoopOptions, AgentLoopTerminal } from "../../agent-loop-types.js";
 import { agentTasksFromComposition } from "../../../module-contract/module-agent-tasks.js";
 import type { openRequestPreparation } from "../turn/preparation/request-preparation.js";
@@ -92,6 +95,18 @@ function finalReplyText(messages: readonly ConversationMessage[]): string {
 /** Awaited work owes a result notification; reply waits retain reply ownership. */
 export function hasLiveBackgroundWork(tasks: BackgroundWorkRegistry | undefined): boolean {
   return (tasks?.awaitedTaskCount() ?? 0) > 0;
+}
+
+/** Land the chat's changes before its turn ends. Return true if a reminder requires another request.
+ * Throws WorkNotLanded if the changes must be kept for a later attempt. */
+export async function landChatWork(copy: WorkCopy, sessionId: string, signal: AbortSignal, pushUser: (text: string) => void | Promise<void>): Promise<boolean> {
+  const left = await copy.leftBehind(signal);
+  if (left) { await pushUser(left); return true; }
+  const result = await landWork(copy, "handoff", sessionId, signal);
+  if (result.kind === "unlanded") throw new WorkNotLanded(result.work);
+  if (result.kind === "landed") return false;
+  await pushUser(result.text);
+  return true;
 }
 
 /** After managed work settles, a task can still owe an outcome. Keep its reminder in this turn and report true. Only the

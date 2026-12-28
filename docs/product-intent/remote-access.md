@@ -209,3 +209,7 @@ An upload shows the part, the percent, the sizes, the speed, and the time left, 
 ## PI-REMOTE-051: A fresh start sends nothing from this computer
 
 A fresh start installs Flywheel, signs the machine in to GitHub, and asks for a repository to clone there. Enter skips the repository. It then installs the repository's tools. It sends nothing from this computer unless a flag names it.
+
+## PI-REMOTE-053: Remote setup can create or reuse a host in AWS
+
+A person can create or reuse a machine in their AWS account through remote setup. They see the cost and transfer scope first. They can stop and restart it without losing projects. Removing its data requires separate confirmation.

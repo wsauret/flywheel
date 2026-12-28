@@ -7,21 +7,8 @@ import type { StreamingEditValidationService } from "../edit/streaming-edit-vali
 import type { KernelToolDeps } from "../kernel-tool-deps.js";
 import type { RuntimeTool, ToolContext, ToolResult } from "../types.js";
 
-/**
- * What one agent works in (ARCH-RUNTIME-097): it answers for the files, the directories, and the platform that the
- * agent's workspace tools meet. The project's computer is the local one (`local-environment.ts`), and one module can
- * contribute another (ARCH-STRUCTURE-048). An agent keeps its environment for its whole run. A child that works in its
- * parent's copy of the work tree shares its parent's, and every other child gets its own. A caller asks the environment and never which one it is.
- *
- * Every path in and out is an absolute path as the project's computer spells it, so callers compare paths with this
- * process's own path rules. An environment with another platform translates. A read that the environment cannot answer
- * rejects; only `pathExists` and `fileExists` answer false for a path that is not there.
- *
- * Instruction files are no part of it: they always come from the project's computer.
- */
-export interface ExecutionEnvironment {
-  /** One small word for where the tools run, which the agent's row shows. Undefined on the project's computer. */
-  readonly label?: string;
+/** What the model request reads from the environment before the agent makes a tool call. */
+interface RequestEnvironment {
   /** The facts that the environment reminder states of `cwd`, current at the call. The loop reads them before each
    *  model request, with no file call on the calling thread. An environment that the agent cannot use any more rejects
    *  with `EnvironmentUnavailable` (`runtime-errors.ts`), which ends the attempt with that reason at once. Any other
@@ -29,6 +16,23 @@ export interface ExecutionEnvironment {
   facts(cwd: string): Promise<HostEnvironment>;
   /** The `<env>` block of a directory. `home` reads it on the project's computer. */
   snapshot(scope: Parameters<EnvCaptureResolver>[0], home: EnvCaptureResolver): ReturnType<EnvCaptureResolver>;
+}
+
+/**
+ * What one agent works in (ARCH-RUNTIME-097): it answers for the files, the directories, and the platform that the
+ * agent's workspace tools meet. The project's computer is the local one (`local-environment.ts`), and one module can
+ * contribute another (ARCH-STRUCTURE-048). An agent keeps its environment for its whole run. A nested child that works in its
+ * parent's copy of the work tree shares its parent's. A chat's direct children get their own. A caller asks the environment and never which one it is.
+ *
+ * Every path in and out is an absolute path as the project's computer spells it, so callers compare paths with this
+ * process's own path rules. An environment with another platform translates. A read that the environment cannot answer
+ * rejects; only `pathExists` and `fileExists` answer false for a path that is not there.
+ *
+ * Instruction files are no part of it: they always come from the project's computer.
+ */
+export interface ExecutionEnvironment extends RequestEnvironment {
+  /** One small word for where the tools run, which the agent's row shows. Undefined on the project's computer. */
+  readonly label?: string;
   /** The canonical path of the existing directory that `requested` names from the directory `from`
    *  (ARCH-DIRECTORIES-008). Rejects with a reason that names the directory by `label`. */
   directory(from: string, requested: string, label: string): Promise<string>;
@@ -47,8 +51,8 @@ export interface ExecutionEnvironment {
   /** The service that checks the agent's edits against its files while they stream, or undefined for none. `home` checks
    *  them against the files of the project's computer. */
   streamingEditValidation(home: StreamingEditValidationService): StreamingEditValidationService | undefined;
-  /** The agent's own copy of its work tree, which stays the same object as long as this environment is in use, or undefined where its tools change the directory on the project's computer
-   *  itself, so that nothing has to come back. */
+  /** The agent's own copy, or undefined when tools edit the project directly. A chat keeps the same copy
+   *  throughout a lease, but can change placement between leases. */
   readonly workCopy: WorkCopy | undefined;
 }
 

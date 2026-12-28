@@ -7,7 +7,9 @@
 import type { WorkflowCallSource, WorkflowLaunchSource } from "../../../../infra/substrate/output/tools/workflow-call-source.js"
 import type { WorkflowLaunchApprovalSource } from "../../../session/agent-input/agent-input-facts.js"
 import type { LaunchingSessionAuthority } from "../../../workflow-host/lifecycle/path-workflow.js"
-import type { CapabilityAccess } from "../types.js"
+import type { CapabilityAccess, ToolContext } from "../types.js"
+import { landWork } from "../environment/work-landing.js"
+import { unlandedText } from "../../../../infra/substrate/file-mutations/unlanded-work.js"
 import type { ChatAttachment } from "../../../../infra/substrate/events/chat-input.js"
 
 /** Why a session without a scratch directory launches no workflow file. */
@@ -64,6 +66,16 @@ export interface WorkflowLaunchTarget {
  *  those bytes as the launch does, retaining the file's path, so a launch of
  *  the same content, or of the saved file, matches the approval. */
 export type ResolveWorkflowLaunchTarget = (source: WorkflowCallSource) => Promise<WorkflowLaunchTarget | WorkflowLaunchRefusal>
+
+/** Both approval and launch read the file on the project computer. Neither may use a stale copy. */
+export async function landWorkflowChanges(context: Pick<ToolContext, "executionEnvironment" | "sessionId" | "signal">): Promise<WorkflowLaunchRefusal | undefined> {
+  const copy = context.executionEnvironment?.workCopy
+  if (!copy) return
+  if (!context.sessionId) return { error: "The workflow requires durable session context." }
+  const landing = await landWork(copy, "child", context.sessionId, context.signal)
+  if (landing.kind === "landed") return
+  return { error: landing.kind === "refused" ? `Resolve conflicting changes before starting the workflow.\n${landing.text}` : unlandedText(landing.work) }
+}
 
 /** Compose the one question a model-originated launch is decided by. The user
  *  reads the workflow name and answers with Flywheel's own choices; the launch

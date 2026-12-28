@@ -16,7 +16,7 @@ Flywheel rebuilds the image automatically only when the setup script, dependency
 
 ## PI-CLOUD-004: One project setting says where agents run
 
-Agents start on this computer without waiting for the first image. Once it is ready, eligible new agents run in the cloud. A project can follow the global setting or use an explicit choice of cloud machines or this computer. Turning off Global leaves explicit choices in place and returns projects that follow it to this computer. It does not delete their images. A change applies to agents that start later. The person's own session, and every agent of a headless run, always runs on the project's computer.
+Agents start here until the first image is ready. Eligible new agents then use cloud machines. Projects follow Global or choose cloud machines or this computer. Turning off Global returns followers here without changing explicit choices or deleting images. Changes apply to later launches. Headless agents stay on the project computer. On a managed AWS host, the main chat also uses cloud machines for eligible workspace tools when cloud agents are on. Elsewhere its tools stay on the project computer.
 
 ## PI-CLOUD-005: Some agents always run on the project's computer
 
@@ -84,11 +84,11 @@ When the project's computer runs Windows, a cloud machine holds the agent's dire
 
 ## PI-CLOUD-021: One command shows, controls, and removes cloud machines
 
-One command on every client shows the AWS account, each project's image and its build, and each running machine with its agent and estimated cost. It offers setup, rebuild, the project setting, and removal. A setup argument to the command opens the same place. Removal ends the machines and deletes every object that Flywheel created in the AWS account, and names what it could not delete. Model costs of a session do not include machine costs.
+One command on every client shows the AWS account, each project's image and its build, and each running machine with its agent and estimated cost. It offers setup, rebuild, the project setting, and removal. A setup argument to the command opens the same place. Removal ends workers and deletes only Cloud agents resources in scope, reports anything left, and preserves remote hosts and their disks. Model costs of a session do not include machine costs.
 
 ## PI-CLOUD-022: A subagent in its parent's directory shares its machine
 
-A subagent that works in the directory of a parent on a cloud machine uses that machine, so each sees the other's file changes at once. Their changes land together, with the parent's. Before any other child starts, the parent's changes land, so that the child sees them.
+Direct children of the main chat get independent placement. They see its saved edits, and the chat sees their returned changes. A nested subagent that works in the directory of a parent on a cloud machine uses that machine, so each sees the other's file changes at once. Their changes land together, with the parent's. Before any other child starts, the parent's changes land, so that the child sees them.
 
 ## PI-CLOUD-023: A cloud machine receives the project credentials its tools need
 

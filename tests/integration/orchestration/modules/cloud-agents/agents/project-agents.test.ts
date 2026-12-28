@@ -29,6 +29,12 @@ import { temporaryDirectories } from "../../../../../helpers/directories.js"
 import { ACCOUNT, fakeAws, REGION, signIn } from "../../../../../unit/orchestration/modules/cloud-agents/_fake-aws.js"
 import { inMemorySockets, toolHost } from "../../../../../unit/orchestration/modules/cloud-agents/_in-memory-machine.js"
 import { addSubagentChild } from "../../../../../unit/orchestration/session/_child-session-reconciliation-fixtures.js"
+import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js"
+import { noAccountRequests } from "../../../../../helpers/account-requests.js"
+import { repoDefinitions } from "../../../../../helpers/project-definitions.js"
+import { withExecutionEnvironments } from "../../../../../helpers/work-copy.js"
+import { makeContext, TEST_RATIONALE } from "../../../../../unit/orchestration/agent-runtime/subagent/_fixtures.js"
+import { createRoot, heldRunner, subagentChildHarnesses, waitForSettled } from "../../../../../unit/orchestration/modules/subagents/_subagent-child-fixtures.js"
 import { landingHarness, withLine } from "../landing/_landing-harness.js"
 
 /** The machines of a project across its runtimes, with real Git, real landings, the real store, and a real tool host for
@@ -110,10 +116,10 @@ async function cloudProject() {
   }
 
   /** One runtime of Flywheel. Its `leave` is a planned exit. */
-  const runtime = () => {
+  const runtime = (managed = false) => {
     const told: string[] = []
     const environments = createCloudEnvironments("installed", {
-      aws: () => aws, bundle: async () => bundle,
+      managedHost: async () => managed, aws: () => aws, bundle: async () => bundle,
       sleep: async (ms, signal) => { await abortableSleep(ms > 60_000 ? ms : 5, signal) },
       connection: {
         openSocket: (address, events) => machineAt(new URL(address.url).hostname.split(".")[0] ?? "").sockets.openSocket(address, events),
@@ -138,11 +144,11 @@ async function cloudProject() {
       if (!environment) throw new Error("the agent works on the project's computer")
       return environment
     }
-    return { told, leave, open }
+    return { told, leave, open, environments }
   }
 
   return {
-    home, userDataRoot, store, reader, cloud, aws, arn, runtime, machineOf,
+    home, userDataRoot, store, reader, cloud, aws, arn, runtime, machineOf, machineAt, config,
     running: (): string[] => cloud.machines.filter(({ state }) => state === "RUNNING").map(({ microvmId }) => microvmId),
     /** Starts an agent whose machine has its files, and answers the environment and the folder of its files there. */
     async started(from: ReturnType<typeof runtime>, index: number, options: Partial<ExecutionEnvironmentLaunch> = {}) {
@@ -174,6 +180,70 @@ async function until(what: string, holds: () => Promise<boolean> | boolean): Pro
   }
   throw new Error(`never: ${what}`)
 }
+
+const dispatchHarness = subagentChildHarnesses()
+
+test.skipIf(process.platform === "win32")("a managed chat dispatches two separate machines from its edit and reads both returns on its original machine", async () => {
+  const { home, runtime, running, machineOf, machineAt, config } = await cloudProject()
+  const place = (agents: "this-computer" | "cloud-machines") => changeCloudAgentsProject(config, home.root, () => ({ profile: "work", region: REGION, account: ACCOUNT, agents, environment_files: [] }))
+  await place("this-computer")
+  const { environments } = runtime(true)
+  const runner = heldRunner()
+  const harness = dispatchHarness(runner.createAgent)
+  try {
+    const { sessionId, conversationId } = await createRoot(harness.manager)
+    const failures: string[] = []
+    const chat = await environments.open({
+      sessionId, projectRoot: home.root, executionCwd: home.root, publishes: false, needsThisComputer: false, headless: false, continued: false,
+      chat: { onFailure: message => { failures.push(message) } }, commands: () => harness.backgroundTasks, repeatsMeasurement: async () => false, onWait: () => {},
+    })
+    if (!chat) throw new Error("The chat did not get a workspace")
+    await chat.mutationPath(home.at("local.txt"))
+    expect(running()).toEqual([])
+    await chat.park?.()
+    await place("cloud-machines")
+    await chat.mutationPath(home.at("root.txt"))
+    const id = await machineOf(sessionId)
+    if (!id) throw new Error("No machine for the first edit")
+    const root = machineAt(id).root
+    writeFileSync(join(root, "root.txt"), "chat edit")
+    const composition = withExecutionEnvironments(composeFirstPartyModules(), environments.open)
+    const tool = harness.tool(sessionId, {
+      agentRegistry: repoDefinitions().personas(), moduleSelection: () => composition,
+      inheritableRuntimeSurfaces: { accountRequests: noAccountRequests, executionEnvironment: chat },
+    })
+    const launches = await Promise.all(["first", "second"].map(toolUseId => tool.execute(
+      { persona: "general", prompt: "Make an edit.", rationale: TEST_RATIONALE },
+      makeContext({ projectRoot: home.root, executionCwd: home.root, conversationId, toolUseId, availableTools: new Set(["read"]) }),
+    )))
+    expect(launches.map(item => item.outcome)).toEqual(["ok", "ok"])
+    await until("both children run", () => runner.options.length === 2)
+    const children = await Promise.all(runner.options.map(async ({ conversation, runtimeSurfaces }, index) => {
+      if (conversation.kind !== "durable-tree") throw new Error("Missing child identity")
+      await runtimeSurfaces?.executionEnvironment?.mutationPath(home.at("root.txt"))
+      const child = await machineOf(conversation.sessionId)
+      if (!child) throw new Error("Missing child machine")
+      const childRoot = machineAt(child).root
+      expect(readFileSync(join(childRoot, "root.txt"), "utf8")).toBe("chat edit")
+      writeFileSync(join(childRoot, index + ".txt"), "child " + index)
+      return child
+    }))
+    expect(new Set([id, ...children]).size).toBe(3)
+    for (const result of runner.results) result.resolve({ servedRequests: 1, durationMs: 1, terminal: { kind: "completed" } })
+    await waitForSettled(harness, sessionId)
+    await place("this-computer")
+    await chat.mutationPath(home.at("root.txt"))
+    expect(await machineOf(sessionId)).toBe(id)
+    for (const index of [0, 1]) expect(readFileSync(join(root, index + ".txt"), "utf8")).toBe("child " + index)
+    await chat.park?.()
+    await until("all machines released", () => running().length === 0)
+    await chat.mutationPath(home.at("local.txt"))
+    expect(running()).toEqual([])
+    expect(failures).toEqual([])
+  } finally {
+    await harness.close()
+  }
+})
 
 describe.skipIf(process.platform === "win32")("an agent that ended while no runtime ran", () => {
   test("has its work landed from its machine when the project opens, and then the machine ends", async () => {

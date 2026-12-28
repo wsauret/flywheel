@@ -164,6 +164,7 @@ function createSubagentsRuntime(services: ModuleRuntimeServices): SubagentsRunti
       parentSpeed: serving.speed,
       parentProviderOptions: serving.providerOptions,
       parentPromptKind: services.promptKind,
+      parentPurpose: purpose.kind,
       resolveRoles: services.resolveRoles ?? EMPTY_ROLE_RESOLVER,
       ...(purpose.kind === "workflow-agent" ? { briefScope: purpose.briefScope, briefedPersonWords: purpose.briefedPersonWords } : {}),
       ...(purpose.kind === "workflow-agent" || purpose.kind === "subagent" ? { inheritedIntent: purpose.inheritedIntent } : {}),

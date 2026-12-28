@@ -16,17 +16,34 @@ import type { CliCommandContext } from "../../../module-contract/cli-contributio
 import { REMOTE_HANDOFF_ENV } from "../../../module-contract/terminal-remote.js"
 import { sendProfile } from "../terminal/profile-send.js"
 import { runSsh, type SshCommand, type SshRun, type SshTerminal } from "../terminal/ssh-run.js"
-import { openTerminalRelayClient } from "../terminal/terminal-device-store.js"
+import { openTerminalDeviceStore, openTerminalRelayClient } from "../terminal/terminal-device-store.js"
 import { openMachineAccount } from "./account/machine-account.js"
 import { serveMachineAccount } from "./account/machine-account-service.js"
 import { portableSettings } from "./account/settings-adoption.js"
 import { inspectMachineProject } from "./machine-repository.js"
 import { runMachineSetup } from "./machine-setup.js"
+import type { ManagedMachineFactory } from "./aws/managed-machine.js"
+import { runMachines } from "./machines.js"
 import { receiveExport } from "./clone/machine-transfer.js"
 import { effectiveProfile, profileSendDependencies, readProfile, sendNamedProfile } from "./profile-send.js"
 
+/** Pairing and management use the same installation identity, independent of the current project. */
+export async function runMachinesCommand(args: readonly string[], context: CliCommandContext): Promise<void> {
+  if (args[0] === "setup") return runMachineSetupCommand(args.slice(1), context)
+  const { interactive, prompt, print, error } = profileSendDependencies(context)
+  return runMachines(args, context.directories, { aws: hostFactory(context), log: print, error, ...(interactive ? { prompt } : {}) })
+}
+
+function hostFactory({ directories, launcher }: Pick<CliCommandContext, "directories" | "launcher">): ManagedMachineFactory {
+  return async destination => {
+    const { managedHost } = await import("./aws/managed-host.js")
+    const { device } = await openTerminalDeviceStore(directories.userDataRoot)
+    return managedHost({ ...destination, installationId: device.deviceId, run: ownedCommandRunner(launcher.scope) })
+  }
+}
+
 /** The verb on this process's terminal, browser, launcher, and exit status. */
-export async function runMachineSetupCommand(args: readonly string[], context: Pick<CliCommandContext, "directories" | "launcher" | "prompt" | "cancelledPromptStatus" | "machineSetups">): Promise<void> {
+async function runMachineSetupCommand(args: readonly string[], context: Pick<CliCommandContext, "directories" | "launcher" | "prompt" | "cancelledPromptStatus" | "machineSetups" | "machineEstimates">): Promise<void> {
   const { directories } = context
   const profileSend = { ...profileSendDependencies(context), keepsFreePlan: true }
   const runCommand = ownedCommandRunner(context.launcher.scope)
@@ -57,12 +74,14 @@ export async function runMachineSetupCommand(args: readonly string[], context: P
   }
   const exitStatus = await runMachineSetup(args, {
     ...profileSend,
+    aws: hostFactory(context),
     print: apart(profileSend.print),
     error: apart(profileSend.error),
     ...(process.stdout.isTTY ? { status } : {}),
     directories,
     runCommand,
     machineSetups: context.machineSetups ?? [],
+    machineEstimates: context.machineEstimates ?? [],
     cancelledPromptStatus: context.cancelledPromptStatus,
     repository: updateRepository(),
     openClient: () => openTerminalRelayClient(directories.userDataRoot),

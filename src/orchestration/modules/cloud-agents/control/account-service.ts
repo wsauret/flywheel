@@ -124,6 +124,9 @@ export interface CloudMachinesAccountService extends AccountModuleService {
    *  archive after the upload. When the upload did not end, the caller does. The result in `image` keeps `attempt`.
    *  `signal` keeps a build that waits for other work in the account from starting. */
   build(projectRoot: string, archive: ImageArchive, confirmed: ConfirmedBuild, options?: { readonly attempt?: string | undefined; readonly signal?: AbortSignal | undefined }): Promise<ImageStatus>
+  /** Includes builds still followed at a project's previous destination. */
+  hasBuildFollowers(): boolean
+
   /** Follows a build that `image` shows as building to its end. It joins a follower that runs. `signal` keeps one that
    *  waits for other work in the account from starting. */
   followBuild(projectRoot: string, signal?: AbortSignal): Promise<ImageStatus>
@@ -427,6 +430,7 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
       await ended
       return requireImage(projectRoot)
     },
+    hasBuildFollowers: () => followed.size > 0,
     followBuild: continueBuild,
     async planRemoval({ profile, region }) {
       const signIn = openSignIn(profile)

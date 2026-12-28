@@ -8,6 +8,7 @@ import { PersistenceWriteRefused } from "../../../infra/substrate/store/event-st
 import { wakeInput, type AgentLoopWakeInput, type TurnEndedContext } from "../../../infra/substrate/events/agent-loop-events.js"
 import { randomUUID } from "node:crypto"
 
+import { endsRunLocally } from "../../agent-runtime/llm/routing/runtime-errors.js"
 import { createAgentGeneration } from "../../agent-runtime/runner/turn-host/host.js"
 import type { AgentHostContextOptions } from "../../agent-runtime/runner/turn-host/types.js"
 import { reportPersistenceWriteRefusal, resolveProviderNotices } from "../../agent-runtime/runner/agent-resilience.js"
@@ -23,6 +24,7 @@ import { createChatTurnSlot, type ChatTurnLease } from "../turn-slot.js"
 import { createChatQueuedInputRecall } from "./chat-queued-input-recall.js"
 import { createChatQuestionHold } from "./chat-question-hold.js"
 import { createChatMessageDelivery } from "./runner-message-delivery.js"
+import { createChatWorkspace } from "./chat-workspace.js"
 import { createChatIdleLanding } from "./chat-idle-landing.js"
 import type { OutputSession } from "../../session-store/output-session.js"
 import { createRunnerBusBridge } from "../../agent-runtime/runner/bus-bridge.js"
@@ -134,8 +136,10 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
   let mintedProviderSessionKey: string | undefined
   const chatProviderSessionKey = (): string => state.providerConversationId ?? (mintedProviderSessionKey ??= `agent-${randomUUID()}`)
 
+  function workspaceFailure(message: string): void { session.pushSystemMessage(message, Date.now(), { level: "error" }); session.flush() }
+  const workspace = createChatWorkspace({ deps, emit, background, onFailure: workspaceFailure })
   const requestOptions = createChatRequestOptions({
-    deps, surfaces: { background, foregroundBashHold, askUser }, awaitDurableFacts, providerSessionKey: chatProviderSessionKey,
+    deps, workspace: workspace.open, surfaces: { background, foregroundBashHold, askUser }, awaitDurableFacts, providerSessionKey: chatProviderSessionKey,
   })
   // The session's engines live while a client shows it, which the session's owner reports (`ChatRunner.setShown`).
   const engines = createSessionEngines({
@@ -145,12 +149,8 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
   })
   const unsubscribeRoleChanges = deps.subscribeRoleChanges(() => { engines.rolesChanged() })
 
-  function ownsRunningTurn(turn: RunningChatTurn): boolean {
-    return turns.ownsTurn(turn.lease)
-  }
-
   function isLiveTurn(turn: RunningChatTurn): boolean {
-    return ownsRunningTurn(turn) && !turn.lease.signal.aborted
+    return turns.ownsTurn(turn.lease) && !turn.lease.signal.aborted
   }
 
   function hasActiveTurn(): boolean {
@@ -240,7 +240,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     const busBridge = createRunnerBusBridge({ emit, sessionId, isLive: () => isLiveTurn(turn) })
 
     return {
-      ...requestOptions.send(selectedModel, engines.chat),
+      ...await requestOptions.send(selectedModel, engines.chat),
       conversation: requestOptions.conversation({
         providerSessionKey: providerConversationId, priorMessages: treeContext.messages, isLive: () => isLiveTurn(turn),
         recordInterruption: durability.recordPersonInterrupt,
@@ -279,6 +279,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
           busBridge.lifecycle.onLogicalTurnStarted(ctx)
         },
         onTurnParked: async (ctx) => {
+          await workspace.park()
           wait.parked(ctx.park)
           await capacity.parked(ctx.park)
           busBridge.lifecycle.onTurnParked(ctx)
@@ -378,7 +379,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
       // Per-attempt bookkeeping only: the runner's typed terminal already says
       // why it exited, so nothing here infers liveness from side-channel flags.
       const classifyResult = (result: AgentRunResult): AgentRunResult => {
-        if (!ownsRunningTurn(turn)) return result
+        if (!turns.ownsTurn(turn.lease)) return result
         if (result.providerSessionKey && state.captureProviderConversationId(result.providerSessionKey)) {
           // A newly observed provider continuation token lands in the live
           // entry and in durable chat metadata at the same moment.
@@ -440,7 +441,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
             }
           },
         })
-        if (!ownsRunningTurn(turn)) return
+        if (!turns.ownsTurn(turn.lease)) return
         // The runner is done: pending assistant/tool_result entries become
         // durable as one batch before any next provider request observes
         // them via `buildContext`, and the writer is idle for the next one.
@@ -450,19 +451,21 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
         const completed = state.ended || result.terminal.kind === "completed" || result.terminal.kind === "budget_exhausted"
         state.detachRunner(session, completed ? "completed" : "paused")
       } catch (err) {
-        if (!ownsRunningTurn(turn)) return
+        if (!turns.ownsTurn(turn.lease)) return
         if (err instanceof PersistenceWriteRefused && result?.terminal.kind !== "local_persistence_error") {
           reportPersistenceWriteRefusal(err, { pushSystemMessage: (notice, level) => { session.pushSystemMessage(notice, Date.now(), { level }); session.flush() } })
         }
         if (!runnerStarted) userInputAfterStartupStop ??= mailbox.observeUserInput()
-        if (!state.ended && !(err instanceof PersistenceWriteRefused)) log.warn("agent turn exited unexpectedly", { error: errorMessage(err) })
+        if (!state.ended && endsRunLocally(err)) workspaceFailure(err.message)
+        else if (!state.ended && !(err instanceof PersistenceWriteRefused)) log.warn("agent turn exited unexpectedly", { error: errorMessage(err) })
         // Even on failure, completed messages already buffered must land:
         // committed pending writes are preserved across abort.
         await durability.end().catch(() => undefined)
         state.detachRunner(session, "paused")
       } finally {
+        if (turns.ownsTurn(turn.lease) && !deps.commandHandover?.handsOver()) await workspace.park()
         lease.signal.removeEventListener("abort", observeStartupInterrupt)
-        const owned = ownsRunningTurn(turn)
+        const owned = turns.ownsTurn(turn.lease)
         if (owned) durability.finish()
         // The turn settled on every exit here, and its run no longer uses the chat's client. A turn that a newer turn
         // replaced leaves the newer turn's end to it.
@@ -478,7 +481,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
         const canResume = !wait.stalled || mailbox.hasPendingUserMessage
         // Input queued behind a question that still waits, as a person's
         // interrupt of the parked ask leaves it, waits for the answer's turn.
-        if (ownsRunningTurn(turn) && authorized && !state.ended && !turn.completion.sealed && mailbox.hasPending && canResume && !deps.treeWriter.holdsForQuestion()) {
+        if (turns.ownsTurn(turn.lease) && authorized && !state.ended && !turn.completion.sealed && mailbox.hasPending && canResume && !deps.treeWriter.holdsForQuestion()) {
           turns.continueAfterTurn(turn.lease, startQueuedInputTurn)
         } else if (runEnding && isLiveTurn(turn) && !state.ended && background.tasks.awaitedTaskCount() === 0) {
           // A failed run stopped the chat, under the rule of the loop's idle
@@ -764,7 +767,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     terminateBackgroundWorks: async () => {
       cancelIdleCompaction()
       await unsubscribeIdleCompaction?.()
-      await background.close()
+      await workspace.close()
       runtimeListeners.clear()
       await foregroundBashHold.awaitSettlement()
       foregroundBashHold.dispose()
@@ -774,7 +777,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     terminateBackgroundWork: (toolUseId) => background.tasks.terminate(toolUseId),
     releaseForegroundBash: (toolUseId) => foregroundBashHold.release(toolUseId),
     transferForegroundForReplacement: () => foregroundBashHold.transferForReplacement(),
-    adoptHandedOver: () => background.adoptHandedOver(),
+    adoptHandedOver: workspace.adoptHandedOver,
     continueSavedWork: () => continueChatSavedWork({ background, turns, ended: () => state.ended, holdsForQuestion: deps.treeWriter.holdsForQuestion, startMaintenanceTurn }),
   }
 }

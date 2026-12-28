@@ -15,6 +15,7 @@ import { asRecord, isRecord } from "../../../../../../src/infra/guards/record.js
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js";
 import { discardingSessionFactWriter } from "../../../../../helpers/event-writer-doubles.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { REFUSED, workCopyEnvironment } from "../../../../../helpers/work-copy.js";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -289,6 +290,13 @@ describe("ask_user tool", () => {
         suspendAll: () => false,
       };
     }
+
+    it("does not ask for approval of a stale workflow file when the chat cannot land", async () => {
+      const copy = workCopyEnvironment({ land: () => REFUSED });
+      const tool = createAskUserTool(makeController(), { workflowLaunch: resolveTarget });
+      const result = await tool.execute({ decision: { workflow_launch: { source: { kind: "path", path: FILE } } } }, { ...makeContext(), executionEnvironment: copy.environment });
+      expect(result).toMatchObject({ outcome: "error", content: expect.stringContaining("Both versions wait in src/a.ts.") });
+    });
 
     it("shows and records the resolved workflow and returns its confirmation with context alone", async () => {
       let asked: QuestionEntry[] = [];

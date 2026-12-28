@@ -1,7 +1,9 @@
-import { join, relative, resolve, sep } from "node:path"
+import { createHash } from "node:crypto"
+import { join, posix, relative, resolve, sep } from "node:path"
 
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
+import { parseRepository } from "../../../../protocol/git/repository-reference.js"
 import { canCreateProject, machineStatus, projectPlacements, type RemoteRuntimeSummary } from "../../../../protocol/modules/remote/machine-picker.js"
 import { isMachinePlacement } from "../../../../protocol/modules/remote/project-creation.js"
 import type { RemoteSelection } from "../../../../protocol/modules/remote/relay-device.js"
@@ -17,16 +19,18 @@ import type { MachineAccount, SentAccountProfile } from "./account/machine-accou
 import type { AdoptedProfile } from "./account/settings-adoption.js"
 import { buildClone, buildItems, clonePlan, exportDirectory, planLines, type ClonePlan, type ProjectProfiles } from "./clone/machine-clone.js"
 import { readExport, removeExport, type SealedExport } from "./clone/machine-export.js"
-import { accountFiles, environmentFiles, flywheelFiles, repositoryPrivateFiles, type SetupItem } from "./machine-files.js"
+import { accountFiles, awsSignInFile, environmentFiles, flywheelFiles, repositoryPrivateFiles, type SetupItem } from "./machine-files.js"
 import { signInToGitHub } from "./machine-github-sign-in.js"
-import { askForSsh, pairMachine, SSH_EXAMPLE, type PairingSteps, type SetupClient } from "./machine-pairing.js"
-import { localClone, machineProject, requestedRepositoryName } from "./machine-repository.js"
+import { askForSsh, machineInstaller, pairMachine, SSH_EXAMPLE, type PairingSteps, type SetupClient } from "./machine-pairing.js"
+import { localClone, machineProject, projectRepository, requestedRepositoryName } from "./machine-repository.js"
 import { installRepositoryTools, repositoryToolsCommand } from "./machine-repository-tools.js"
 import { sendExport, type TransferResult } from "./clone/machine-transfer.js"
 import { projectToSendThrough } from "./profile-send.js"
+import { confirmAccount, enrollMachineProject, machineOptions, type AwsDestination, type ManagedMachine, type ManagedMachineFactory } from "./aws/managed-machine.js"
 import { MACHINE_SETUP_USAGE } from "./usage.js"
 
-export interface MachineSetupDependencies<Client extends SetupClient> extends PairingSteps, Pick<CliCommandContext, "directories" | "machineSetups"> {
+export interface MachineSetupDependencies<Client extends SetupClient> extends PairingSteps, Pick<CliCommandContext, "directories" | "machineSetups" | "machineEstimates"> {
+  readonly aws?: ManagedMachineFactory
   /** Runs Git on this computer. */
   readonly runCommand: OwnedCommandRunner
   /** Redraws the upload's one line in place. Absent without a terminal. */
@@ -61,6 +65,7 @@ export interface MachineSetupDependencies<Client extends SetupClient> extends Pa
 }
 
 const REPOSITORY_EXAMPLE = "octocat/Spoon-Knife"
+const REPOSITORY_PROMPT = `GitHub repository to clone on the machine, for example ${REPOSITORY_EXAMPLE} (Enter: skip) `
 const OPEN_LATER = "To open it later, run `flywheel --remote`."
 
 /** What every step but the relay's own profile send reads. */
@@ -68,6 +73,8 @@ type SetupSteps = Omit<MachineSetupDependencies<SetupClient>, "openClient" | "se
 
 /** What the command line answers before setup asks. */
 interface SetupRequest {
+  readonly aws?: AwsDestination
+  readonly sendAwsProfile: boolean
   /** The person's SSH command: every word from `ssh` on. */
   readonly ssh?: SshCommand
   /** The local project to clone, by folder or name. */
@@ -87,6 +94,7 @@ interface Machine {
 
 /** What a clone or a fresh start left on the machine. */
 interface Prepared {
+  readonly root?: string
   readonly project?: { readonly name: string; readonly selection: RemoteSelection }
   /** Whether each requested part arrived. */
   readonly complete: boolean
@@ -111,7 +119,8 @@ interface Prepared {
  *  terminal; 1 when a step stopped setup or a part did not arrive; 2 for a
  *  usage error; and the prompt's status when the person ended a question,
  *  130 for Ctrl+C. */
-export async function runMachineSetup<Client extends SetupClient>(args: readonly string[], deps: MachineSetupDependencies<Client>): Promise<number> {
+export async function runMachineSetup<Client extends SetupClient>(args: readonly string[], dependencies: MachineSetupDependencies<Client>): Promise<number> {
+  let deps = dependencies
   const request = parseSetupArguments(args)
   if (request === "help") {
     deps.print(MACHINE_SETUP_USAGE)
@@ -121,27 +130,39 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
     deps.error(`Setup takes --clone <project> or --fresh, --repository <owner/repo or git address>, --copy-env, --profile <profile name or id>, and --no-open, and then the SSH command you use to connect to the machine, for example ${SSH_EXAMPLE}.\n\n${MACHINE_SETUP_USAGE}`)
     return 2
   }
+  let managed: ManagedSetup | undefined
   let client: Client | undefined
   try {
     const named = request.profile === undefined ? undefined : requestedProfile(request.profile, deps.profiles(deps.directories.projectRoot).availableProfiles)
     const wanted = request.clone === undefined ? undefined : requestedProject(request.clone, deps.projects())
+    if (request.aws) {
+      managed = await prepareManaged(request, request.aws, wanted, named, deps)
+      if (!managed) return 0
+      // A power change can begin between two SSH sessions of one setup.
+      const { guard } = managed.connection
+      const { runSsh } = deps
+      deps = { ...deps, runSsh: (command, terminal) => {
+        const words = [...command.words.slice(0, -1), guard(command.words.at(-1) ?? "")]
+        return runSsh({ ...command, words }, terminal)
+      } }
+    }
     client = await deps.openClient()
-    const paired = await pairMachine(client, request.ssh, deps)
+    const paired = await pairMachine(client, managed?.connection.ssh ?? request.ssh, deps, !!managed)
     const runtime = await awakeMachine(client, paired.runtimeId)
     const refusal = releaseRefusal(runtime, deps.release)
     if (refusal !== undefined) throw new Error(refusal)
     const host = paired.ssh && setupHost(paired.ssh, deps)
-    const source = await chooseStart(request, wanted, host, deps)
+    const source = managed ? managed.clone?.plan.project : await chooseStart(request, wanted, !!host, deps)
     let prepared: Prepared | undefined
     if (source !== undefined && host && paired.ssh) {
       // An upload can outlast the relay connection, and nothing uses it.
       client.close()
       client = undefined
-      prepared = await cloneEnvironment(source, runtime, host, paired.ssh, request, named, deps)
+      prepared = await cloneEnvironment(source, runtime, host, paired.ssh, request, named, deps, managed?.clone)
       if (prepared === undefined) return 0
       if (prepared.project) client = await deps.openClient()
     } else {
-      prepared = await startFresh(client, runtime, host, paired.ssh, request, named, deps)
+      prepared = await startFresh(client, runtime, host, paired.ssh, request, named, deps, managed)
       if (named && !host) {
         // The person did not choose this project, so it does not open.
         const through = prepared.project?.selection.placementId ?? projectToSendThrough(runtime, client.snapshot().selected)?.id
@@ -162,10 +183,18 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
     }
     client?.close()
     client = undefined
+    if (managed && host) {
+      if (project) deps.print(OPEN_LATER)
+      if (!complete) return 1
+      if (prepared.root) await enrollMachineProject(host, prepared.root, managed.destination, managed.account, managed.connection.instance)
+      const { connection } = managed
+      managed = undefined
+      await connection.cleanup()
+    }
     const status = complete ? 0 : 1
     if (project === undefined) return status
     if (!request.open || !deps.interactive) {
-      deps.print(OPEN_LATER)
+      if (!request.aws) deps.print(OPEN_LATER)
       return status
     }
     return await deps.open(`${project.selection.runtimeId}.${project.selection.placementId}`)
@@ -175,7 +204,71 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
     return cancelled ?? 1
   } finally {
     client?.close()
+    if (managed) {
+      deps.error("The AWS machine is still available. Repeat the same setup command to retry or use `flywheel remote machines stop --aws` with the same profile and region.")
+      await managed.connection.cleanup()
+    }
   }
+}
+
+interface ManagedSetup {
+  readonly account: string
+  readonly destination: AwsDestination
+  readonly connection: Awaited<ReturnType<ManagedMachine["ensure"]>>
+  readonly clone?: { readonly plan: ClonePlan & { readonly sourceMarker: string }; readonly directory: string; readonly sealed: SealedExport | undefined }
+  readonly repository: string
+  readonly privatePaths: readonly string[]
+  readonly signInFile?: SetupItem
+}
+
+/** Plan locally: the machine may not exist, so its folder is checked after
+ *  consent. A stopped upload is keyed by destination before pairing. */
+async function prepareManaged(request: SetupRequest, destination: AwsDestination, wanted: KnownProject | undefined, named: AuthProfileDescriptor | undefined, deps: SetupSteps): Promise<ManagedSetup | undefined> {
+  if (!deps.aws) throw new Error("Managed AWS setup is not available.")
+  const source = await chooseStart(request, wanted, true, deps)
+  const repository = source ? "" : request.repository ?? (deps.interactive ? await deps.prompt(REPOSITORY_PROMPT) : "")
+  if (repository) parseRepository(repository)
+  const machine = await deps.aws(destination)
+  const { account, home, summary } = await machine.plan()
+  deps.print(`AWS profile ${destination.profile}: ${summary}`)
+  let clone: ManagedSetup["clone"]
+  let privatePaths: readonly string[] = []
+  let signInFile: SetupItem | undefined
+  if (source) {
+    const directory = exportDirectory(deps.directories, `aws:${account}:${destination.region}`, source.root)
+    const privateFiles = deps.interactive || request.copyEnv
+    const previous = readExport(directory)
+    const sealed = previous?.privateFiles.sent === privateFiles ? previous : undefined
+    const plan = await clonePlan(source, { home }, { ...deps, continued: sealed, privateFiles, extraProfile: named?.id })
+    for (const line of planLines(plan, "the AWS machine", sealed?.createdAt)) deps.print(line)
+    deps.print("An existing project stays unchanged. Setup reuses its registered folder. Running sessions in a new copy wait for you to resume them.")
+    // Distinguish projects that map to the same folder, including non-Git projects.
+    const sourceMarker = "clone-" + createHash("sha256").update(source.root).digest("hex")
+    clone = { plan: { ...plan, sourceMarker }, directory, sealed }
+  } else {
+    deps.print(repository ? `Clone or reuse ${repository} on the machine and install its tools.` : "Set up the machine without a repository.")
+    deps.print(named ? `Send Flywheel profile ${named.displayName}, settings, tool servers, instructions, memory, skills and AWS configuration.` : "No local account or project is copied.")
+    if (repository && !named && request.sendAwsProfile) {
+      signInFile = awsSignInFile(deps.directories, home, destination.profile)
+      if (signInFile) deps.print(`Send the SSO configuration of AWS profile ${destination.profile} unless the machine has an AWS config already.`)
+    }
+    if (request.copyEnv) {
+      const name = requestedRepositoryName(repository)
+      const root = name && await localClone(deps.directories, { home, root: home, repository: name }, deps.runCommand)
+      if (!root) throw new Error("For --copy-env, specify --repository and run setup from the matching clone.")
+      const files = await environmentFiles(deps.directories, root, { home, root: home }, await repositoryPrivateFiles(root, deps.runCommand))
+      privatePaths = files.map((file) => file.source)
+      for (const path of privatePaths) deps.print(`  Private file: ${path}`)
+    }
+  }
+  deps.print("The machine signs in separately. AWS credentials stay here. Stop the machine to end compute charges. Disk charges continue.")
+  if (source || repository) {
+    deps.print("Cloud agents for this project: create a machine identity and build resources, upload project files and Git history to AWS and build a private image. A model can edit the setup script using your plan or API key. Workers receive identified project credentials. Builds and workers cost extra.")
+    for (const estimate of deps.machineEstimates ?? []) deps.print(await estimate(destination.region))
+  }
+  if (!await confirmAccount(account, destination, deps.print, deps.interactive ? deps.prompt : undefined)) return
+  deps.print("Preparing the AWS host and waiting for Systems Manager. This can take several minutes.")
+  return { account, destination, connection: await machine.ensure(machineInstaller(deps) !== undefined), ...(clone ? { clone } : {}), ...(signInFile ? { signInFile } : {}), repository, privatePaths }
 }
 
 function requestedProfile(name: string, profiles: readonly AuthProfileDescriptor[]): AuthProfileDescriptor {
@@ -195,7 +288,7 @@ function requestedProject(name: string, projects: readonly KnownProject[]): Know
 
 /** The local project to clone, or nothing for a fresh start. A flag answers,
  *  and with no terminal setup starts fresh, which sends nothing by itself. */
-async function chooseStart(request: SetupRequest, wanted: KnownProject | undefined, host: MachineSetupHost | undefined, deps: SetupSteps): Promise<KnownProject | undefined> {
+async function chooseStart(request: SetupRequest, wanted: KnownProject | undefined, host: boolean, deps: SetupSteps): Promise<KnownProject | undefined> {
   if (wanted) {
     if (!host) throw new Error(`A clone needs the SSH command you use to connect to the machine, for example ${SSH_EXAMPLE}.`)
     return wanted
@@ -239,25 +332,44 @@ async function chooseLocalProject(projects: readonly KnownProject[], deps: Setup
 
 /** Clones `source` and the account around it to the machine. Answers nothing
  *  when the person did not start it. */
-async function cloneEnvironment(source: KnownProject, machine: Machine, host: MachineSetupHost, ssh: SshCommand, request: SetupRequest, named: AuthProfileDescriptor | undefined, deps: SetupSteps): Promise<Prepared | undefined> {
-  const directory = exportDirectory(deps.directories, machine.runtimeId, source.root)
+async function cloneEnvironment(source: KnownProject, machine: RemoteRuntimeSummary, host: MachineSetupHost, ssh: SshCommand, request: SetupRequest, named: AuthProfileDescriptor | undefined, deps: SetupSteps, approved?: ManagedSetup["clone"]): Promise<Prepared | undefined> {
+  const directory = approved?.directory ?? exportDirectory(deps.directories, machine.runtimeId, source.root)
   let plan: ClonePlan
-  let sealed: SealedExport | undefined
+  let existing: string | undefined
+  let sealed = approved?.sealed
   let complete = true
   const account = await deps.openAccount(host)
   try {
-    const privateFiles = deps.interactive || request.copyEnv
-    sealed = readExport(directory)
-    if (sealed && sealed.privateFiles.sent !== privateFiles) {
-      // That copy was allowed under the other answer about private files.
-      removeExport(directory)
-      sealed = undefined
-    }
-    plan = await clonePlan(source, account, { ...deps, continued: sealed, privateFiles, extraProfile: named?.id })
-    for (const line of planLines(plan, machine.label, sealed?.createdAt)) deps.print(line)
-    if (deps.interactive && !await confirm(deps.prompt, "Start?")) {
-      deps.print("Nothing was sent.")
-      return undefined
+    if (approved) {
+      plan = approved.plan
+      if (account.home !== plan.target.home) throw new Error("The machine's home differs from the transfer plan. Nothing was sent.")
+      const [occupied, matches] = await account.exists([plan.target.root, posix.join(plan.target.project, ".flywheel", approved.plan.sourceMarker)])
+      if (occupied) {
+        if (!matches) throw new Error(`Cannot verify that ${plan.target.project} came from this project. No account settings were sent.`)
+        for (const placement of projectPlacements(machine)) {
+          const { root, repository } = await machineProject(host, placement.id)
+          if (root !== plan.target.project) continue
+          if ((await projectRepository(source.root, deps.runCommand)).repository !== repository) throw new Error(`The repository at ${root} differs from this project's repository. No account settings were sent.`)
+          if (existing) throw new Error(`Several projects match ${root}. Check the machine's projects.`)
+          existing = placement.id
+        }
+        if (!existing && !sealed?.units.some(unit => unit.project)) throw new Error(`No registered project matches ${plan.target.project}. Check the folder on the machine before trying again.`)
+        plan = { ...plan, occupied: true }
+        deps.print(`${plan.target.root} exists on the machine and stays as it is.`)
+      }
+    } else {
+      const privateFiles = deps.interactive || request.copyEnv
+      sealed = readExport(directory)
+      if (sealed && sealed.privateFiles.sent !== privateFiles) {
+        removeExport(directory)
+        sealed = undefined
+      }
+      plan = await clonePlan(source, account, { ...deps, continued: sealed, privateFiles, extraProfile: named?.id })
+      for (const line of planLines(plan, machine.label, sealed?.createdAt)) deps.print(line)
+      if (deps.interactive && !await confirm(deps.prompt, "Start?")) {
+        deps.print("Nothing was sent.")
+        return undefined
+      }
     }
     await signIn(machine, host, ssh, deps)
     complete = await sendAccount(account, plan.profiles, machine, host, deps)
@@ -273,10 +385,15 @@ async function cloneEnvironment(source: KnownProject, machine: Machine, host: Ma
   for (const path of sealed.privateFiles.late) deps.error(`${path}: this private file was not in the list that you started with, so it was not sent.`)
   reportFailed(sent, deps)
   complete &&= sent.failed.length === 0
-  if (sent.placement === undefined) return { complete }
+  const placement = sent.placement ?? existing
+  if (!placement) {
+    if (approved && complete) throw new Error(`Setup could not verify a matching project at ${plan.target.project}.`)
+    return { complete }
+  }
+  if (!complete && !sent.placement) return { complete }
   await installRepositoryTools(host, plan.target.root)
   deps.print(`${source.label} is on ${machine.label}. Sessions that were working here wait there until you resume them.`)
-  return { complete, project: { name: source.label, selection: { runtimeId: machine.runtimeId, placementId: sent.placement } } }
+  return { complete, root: plan.target.project, project: { name: source.label, selection: { runtimeId: machine.runtimeId, placementId: placement } } }
 }
 
 function reportFailed({ failed }: TransferResult, deps: SetupSteps): void {
@@ -329,9 +446,9 @@ async function sendAccount(account: MachineAccount, profiles: readonly SentAccou
 
 /** Prepares a machine that takes nothing from this computer but what a flag
  *  names: the GitHub sign-in, a repository, and its tools. */
-async function startFresh(client: SetupClient, machine: RemoteRuntimeSummary, host: MachineSetupHost | undefined, ssh: SshCommand | undefined, request: SetupRequest, named: AuthProfileDescriptor | undefined, deps: SetupSteps): Promise<Prepared> {
+async function startFresh(client: SetupClient, machine: RemoteRuntimeSummary, host: MachineSetupHost | undefined, ssh: SshCommand | undefined, request: SetupRequest, named: AuthProfileDescriptor | undefined, deps: SetupSteps, managed?: ManagedSetup): Promise<Prepared> {
   if (host && ssh) await signIn(machine, host, ssh, deps, false)
-  const project = await chooseProject(client, machine, host, request.repository, deps)
+  const project = await chooseProject(client, machine, host, managed?.repository ?? request.repository, deps, !!managed)
     ?? (host && request.copyEnv ? await projectOfThisClone(machine, host, deps) : undefined)
   if (!host) {
     if (project) {
@@ -343,11 +460,16 @@ async function startFresh(client: SetupClient, machine: RemoteRuntimeSummary, ho
   }
   let complete = true
   const target = project && await machineProject(host, project.selection.placementId)
-  const items: SetupItem[] = []
+  const items: SetupItem[] = managed?.signInFile ? [managed.signInFile] : []
   const clone = target?.repositoryRoot === undefined ? undefined : await localClone(deps.directories, target, deps.runCommand)
   if (request.copyEnv) {
-    if (clone && target?.repositoryRoot) items.push(...await environmentFiles(deps.directories, clone, { home: target.home, root: target.repositoryRoot }, await repositoryPrivateFiles(clone, deps.runCommand)))
-    else deps.error("No matching local clone. Run setup from your clone of the same repository to copy .env files.")
+    if (clone && target?.repositoryRoot) {
+      const files = await environmentFiles(deps.directories, clone, { home: target.home, root: target.repositoryRoot }, await repositoryPrivateFiles(clone, deps.runCommand))
+      for (const file of files) {
+        if (!managed || managed.privatePaths.includes(file.source)) items.push(file)
+        else deps.error(`${file.source}: not in the transfer plan, so it was not sent.`)
+      }
+    } else deps.error("No matching local clone. Run setup from your clone of the same repository to copy .env files.")
   }
   if (named) {
     const account = await deps.openAccount(host)
@@ -370,7 +492,7 @@ async function startFresh(client: SetupClient, machine: RemoteRuntimeSummary, ho
   }
   // A repository can need the files above when its environment first loads.
   const restarted = target?.repositoryRoot !== undefined && await installRepositoryTools(host, target.repositoryRoot)
-  return { complete, restarted, ...(project ? { project } : {}) }
+  return { complete, restarted, ...(target ? { root: target.root } : {}), ...(project ? { project } : {}) }
 }
 
 /** The machine's project of the repository that setup runs in, which is where
@@ -385,11 +507,11 @@ async function projectOfThisClone(machine: RemoteRuntimeSummary, host: MachineSe
 /** The project for the named repository: over SSH the one the machine has,
  *  else a new clone, asking again with the machine's reason when it could
  *  not. With no terminal, a clone that failed stops setup. */
-async function chooseProject(client: SetupClient, runtime: RemoteRuntimeSummary, host: MachineSetupHost | undefined, repository: string | undefined, deps: SetupSteps): Promise<Prepared["project"]> {
+async function chooseProject(client: SetupClient, runtime: RemoteRuntimeSummary, host: MachineSetupHost | undefined, repository: string | undefined, deps: SetupSteps, fixed = false): Promise<Prepared["project"]> {
   const projects = projectPlacements(runtime)
   let next = repository
   for (;;) {
-    const named = next ?? (deps.interactive ? await deps.prompt(`GitHub repository to clone on the machine, for example ${REPOSITORY_EXAMPLE} (Enter: skip) `) : "")
+    const named = next ?? (deps.interactive ? await deps.prompt(REPOSITORY_PROMPT) : "")
     next = undefined
     if (named === "") return undefined
     const wanted = host && requestedRepositoryName(named)
@@ -403,7 +525,7 @@ async function chooseProject(client: SetupClient, runtime: RemoteRuntimeSummary,
       const created = client.snapshot().runtimes.find(({ runtimeId }) => runtimeId === runtime.runtimeId)?.placements.find(({ id }) => id === selection.placementId)
       return { name: created?.projectLabel ?? named, selection }
     } catch (cause) {
-      if (!deps.interactive) throw cause
+      if (fixed || !deps.interactive) throw cause
       deps.print(errorMessage(cause))
     }
   }
@@ -442,31 +564,14 @@ function releaseRefusal(runtime: RemoteRuntimeSummary, release: ReleaseSide): st
  *  `-h` is SSH's. Answers "help" for a help flag before it, and undefined
  *  for a usage error. */
 function parseSetupArguments(args: readonly string[]): SetupRequest | "help" | undefined {
-  const switches = new Set<string>()
-  const values = new Map<string, string>()
-  let ssh: SshCommand | undefined
-  for (let index = 0; index < args.length; index += 1) {
-    const word = args[index] ?? ""
-    if (word === "ssh") {
-      ssh = { words: args.slice(index), env: {} }
-      if (ssh.words.length < 2) return undefined
-      break
-    }
-    if (word === "--help" || word === "-h") return "help"
-    if (["--copy-env", "--no-open", "--fresh"].includes(word) && !switches.has(word)) {
-      switches.add(word)
-      continue
-    }
-    const value = args[index + 1]
-    if (value === undefined || value.startsWith("--") || values.has(word) || !["--clone", "--repository", "--profile"].includes(word)) return undefined
-    values.set(word, value)
-    index += 1
-  }
+  const options = machineOptions(args, "setup")
+  if (!options || options === "help") return options
+  const { switches, values, ssh, aws } = options
   const [clone, repository, profile] = [values.get("--clone"), values.get("--repository"), values.get("--profile")]
   const fresh = switches.has("--fresh")
   if (clone !== undefined && (fresh || repository !== undefined)) return undefined
   return {
-    fresh, copyEnv: switches.has("--copy-env"), open: !switches.has("--no-open"),
+    ...(aws ? { aws } : {}), sendAwsProfile: values.has("--aws-profile"), fresh, copyEnv: switches.has("--copy-env"), open: !switches.has("--no-open"),
     ...(ssh === undefined ? {} : { ssh }), ...(clone === undefined ? {} : { clone }), ...(repository === undefined ? {} : { repository }), ...(profile === undefined ? {} : { profile }),
   }
 }

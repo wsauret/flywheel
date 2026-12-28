@@ -35,6 +35,23 @@ function noun(account: CloudAgentsAccount, projectRoot = PROJECT) {
 }
 
 describe("flywheel cloud-agents", () => {
+  test("remote setup joins one durable image build and the host stays busy across projects until it ends", async () => {
+    const { aws, account, packed } = await computer()
+    const run = noun(account)
+    const idle = () => noun(account, "/another")("status", "--check-idle")
+    expect((await idle()).exitCode).toBe(0)
+    const enroll = () => run("setup", "--ensure-image", "--profile", "work", "--region", REGION, "--account", ACCOUNT)
+    const first = enroll()
+    const arn = await buildRuns(aws)
+    expect((await idle()).exitCode).toBe(1)
+    const second = enroll()
+    aws.endBuild(arn, "SUCCESSFUL")
+    for (const result of await Promise.all([first, second])) expect(result.text).toContain("The machine image is ready.")
+    expect((await idle()).exitCode).toBe(0)
+    expect((await enroll()).exitCode).toBe(0)
+    expect(packed).toEqual([[]])
+  })
+
   test("sets up, builds, and removes only with the account number that its plan showed", async () => {
     const checks: unknown[] = []
     const { aws, account, service } = await computer({ writeScript: async (_root, request) => {
@@ -86,10 +103,11 @@ describe("flywheel cloud-agents", () => {
     }
 
     const removal = await run("remove")
+    expect(removal.text).toContain("Remote machines and their disks stay")
     expect(removal.text).toContain("Machine images: 1")
     expect(removal.text).toContain(`run the command again with --account ${ACCOUNT}.`)
     expect(aws.images.size).toBe(1)
-    expect(await run("remove", "--account", ACCOUNT)).toMatchObject({ exitCode: 0, text: expect.stringContaining(`Flywheel removed everything that it made in AWS account ${ACCOUNT}.`) })
+    expect(await run("remove", "--account", ACCOUNT)).toMatchObject({ exitCode: 0, text: expect.stringContaining(`Flywheel removed the selected Cloud agents resources from AWS account ${ACCOUNT}.`) })
     expect([aws.images.size, aws.buckets.size, aws.anchors.length, aws.profiles.length]).toEqual([0, 0, 0, 0])
     expect(service.project(PROJECT)).toBeUndefined()
   })
@@ -98,7 +116,7 @@ describe("flywheel cloud-agents", () => {
     ["AWS withdraws a right", (aws: ReturnType<typeof fakeAws>) => { aws.denied.add("lambda:GetMicrovmImageVersion") }, "AWS did not permit lambda:GetMicrovmImageVersion."],
     ["AWS refuses the identity", (aws: ReturnType<typeof fakeAws>) => { aws.sessions.expired = true; aws.sessions.refusals = Number.POSITIVE_INFINITY }, "refuses this computer's identity"],
   ])("the build verb ends with the reason when %s, and a repaired setup goes on with the build", async (_case, refuse, reason) => {
-    const { aws, account, control } = await computer()
+    const { aws, account, control, service } = await computer()
     await setUp(control)
     const building = noun(account)("build", "--account", ACCOUNT)
     await buildRuns(aws)
@@ -113,8 +131,14 @@ describe("flywheel cloud-agents", () => {
     await setUp(control)
     while (control.view(PROJECT).image?.failure !== undefined) await Bun.sleep(0)
     expect(control.view(PROJECT)).toMatchObject({ identityProblem: null, image: { state: "building" } })
+    expect(control.idle()).toBe(false)
+    await setUp(control, { ...CHOICE, region: "eu-west-1" })
+    expect(service.image(PROJECT)?.state).toBe("none")
+    expect(control.idle()).toBe(false)
     await endBuild(aws, "SUCCESSFUL")
-    while (control.view(PROJECT).image?.state !== "ready") await Bun.sleep(0)
+    while (!control.idle()) await Bun.sleep(0)
+    await setUp(control)
+    expect(control.view(PROJECT).image?.state).toBe("ready")
   })
 
   test("a refused retry shows its own reason without the earlier log, and only until a newer build or another image", async () => {
@@ -172,7 +196,7 @@ describe("flywheel cloud-agents", () => {
     expect((await elsewhere("remove", "--profile", "work")).text).toContain(`What goes from account ${ACCOUNT}`)
     expect(await control.removalPlan(PROJECT, { profile: "other" })).toMatchObject({ kind: "removal" })
     expect(aws.hosts.has("lambda.eu-west-1.amazonaws.com")).toBe(true)
-    expect(await elsewhere("remove", "--profile", "work", "--account", ACCOUNT)).toMatchObject({ exitCode: 0, text: expect.stringContaining("Flywheel removed everything") })
+    expect(await elsewhere("remove", "--profile", "work", "--account", ACCOUNT)).toMatchObject({ exitCode: 0, text: expect.stringContaining("Flywheel removed the selected Cloud agents resources") })
     expect([aws.buckets.size, aws.anchors.length]).toEqual([0, 0])
   })
 
