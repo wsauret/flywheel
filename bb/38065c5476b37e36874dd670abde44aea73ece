@@ -1,0 +1,24 @@
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 89,91
+src/tui/modals/model/model-modal-text.ts
+  h_4b47e9e4a8b456 8,15-16,19-20,24,28-30,33,35,37,43,47
+src/tui/modals/model/model-modal.tsx
+  h_4b47e9e4a8b456 64,78,146,200,209,280-281,299,308
+tests/unit/tui/modals/model/model-modal-regression-rendering.test.ts
+  h_4b47e9e4a8b456 488-489,494-495,500-505,514,518-527,530-531,536-539
+website/public/recordings/model-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/model.json
+  h_4b47e9e4a8b456 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bb38065c5476b37e36874dd670abde44aea73ece",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
