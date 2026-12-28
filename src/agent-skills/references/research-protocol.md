@@ -7,13 +7,15 @@
 Use Discover for open-ended requests for outside ideas, overlooked approaches or alternative designs. Skip it for routine lookups and local code, however complex.
 {{if:web}}
 If you already have one assigned angle or the synthesis, do only that part. The following routing instructions are for the caller.
-Before searching, choose independent angles that could uncover different mechanisms, not rewordings of one query. Scale their number to uncertainty, stakes and budget. Without permission or a safe public query, report the gap and stop.
+Choose independent angles that could uncover different mechanisms, not rewordings of one query. For a hard problem, start with 6-10 when distinct directions, stakes and budget justify them. Use fewer for simpler questions. Include adjacent fields and ways the obvious approach fails. Expand when evidence reveals a new direction that could change the decision, not to meet a quota. Without permission or a safe public query, report the gap and stop.
 {{else}}
 Web access is unavailable. For Discover, report the gap and stop. Do not substitute local code.
 {{end}}
 {{if:web&workflow}}
 
 First load `workflow-authoring` and launch the Discover workflow before any web search of your own. Parallel queries in chat are not independent searches. Use its Discover shape: one parallel search per angle, then a separate `synthesize` brief. Omit `join` to retain every claim. Neither phase edits files or runs experiments.
+
+**Launch is not completion.** Wait for the workflow to finish and read the full synthesis. Even when encouraged to work in parallel, do not choose, prepare or run experiments while Discover runs. Experiment selection depends on the synthesis.
 {{end}}
 {{if:web&workflow&subagent&type:explorer}}
 Set `persona: explorer` only on the search phase.
@@ -21,7 +23,7 @@ Set `persona: explorer` only on the search phase.
 {{if:web&workflow}}
 Leave search model and effort unset. For synthesis, call `models` before setting defaults: `model: powerful` and `effort: xhigh` when supported. Use the highest supported effort up to xhigh, omitting unsupported fields. Saved settings take precedence. Check the actual selection at launch.
 
-Start each discovery brief with `Discover mode` and include the search assignment below. Require `findings`, `search_trail` and `gaps` in its output. Each finding has a claim, URL, location, limits, a test and `evidence: { type: quote }` for a short exact passage from the opened source. A string skips the evidence check. Allow an empty list for a failed search. Give synthesis the original question, constraints and Consolidation instructions below.
+Start each discovery brief with `Discover mode` and include the search assignment below. Require `findings`, `search_trail` and `gaps` in its output. Each finding has a claim, URL, location, limits, a test and `evidence: { type: quote }` for a short exact passage from the opened source. A string skips the evidence check. Allow an empty list for a failed search. Give synthesis the original question, constraints and Consolidation instructions below. Specify the synthesis output and tell that agent: call `handoff` alone, only at the end, with the complete result. Never call it empty to learn the syntax.
 {{end}}
 {{if:web&subagent&type:explorer&!workflow}}
 Before searching yourself, send one `explorer` per angle in parallel with the Discover mode assignment below. Keep the configured model and effort. Wait for independent results, then synthesize them yourself.
@@ -111,5 +113,5 @@ Merge only identical claims, preserving their citations and flags. Reopen the or
 
 Before comparing a shortlist, audit each trail for independent strategies, actual follow-ups and searches for contrary evidence. Reopen the few decisive originals, including support for the leading option even when nobody disputes it. A verified quote proves only that the agent saw the text. Check that the source supports the claim and preserve its URL and location. Fill decision-changing gaps when permitted or report incomplete coverage. Never count a blocked search as success.
 
-Group by mechanism, not terminology or votes. Compare the strongest alternatives against the constraints and contrary evidence. Return the smallest experiment that separates them: setup, observable, competing predictions and what would rule each out. Leave local validation to the caller after synthesis.
+Group by mechanism, not terminology or votes. Compare the strongest alternatives against the constraints and contrary evidence. Separate what each source demonstrates under its conditions from what might transfer. Propose the smallest test that distinguishes the alternatives: setup, observable, competing predictions, what would rule each out and failure cases that could reverse the choice. Label predictions untested. Leave local validation to the caller after synthesis.
 {{end}}

@@ -14,7 +14,24 @@ This skill owns the research explorer dispatch: whether to dispatch explorers at
 
 ## Test the synthesis
 
-Prefer empirical evidence over static reasoning: analyze available data, run actual code paths, and use focused experiments in scratch when they can answer the question more reliably than code reading alone. Test the deciding prediction against the real system and report what the result ruled out. If your assignment ends at synthesis or your tools cannot run the test, hand the caller the test and predictions, clearly marked untested.
+These steps are for the caller, not the search or synthesis agents.
+
+{{if:web}}
+For Discover, read the complete synthesis before choosing a test. Check coverage, gaps and evidence, not just completion status. Retrieve omitted results. Resume or redo missing, partial or invalid work where permitted and repeat affected synthesis. If recovery fails, report incomplete research and stop short of the affected decision. Never treat an incomplete synthesis as evidence.
+{{end}}
+
+If the request or assignment ends at research or synthesis, or testing is unavailable, return the proposed test and predictions marked untested.
+
+Prefer empirical evidence over static reasoning: analyze available data, run actual code paths, and use focused experiments in scratch. Before paid experiments, state the spend and prove the setup with the smallest paid run. Respect consent and budget limits.
+
+Run a simple test inline. Test the deciding predictions against the real system, including every failure case from synthesis that could change the choice. Compare alternatives on identical workloads, conditions and criteria fixed before testing.
+{{if:web&workflow&bash}}
+For substantial competing prototypes after Discover, launch a separate workflow. Adapt `examples/compare-experiments.workflow.yaml` from `workflow-authoring` to the synthesis you read. Use the synthesis model selection rule for independent evaluation. Require it to challenge assumptions, check comparability and inspect measured results, not vote on proposals. Wait for and check its evidence before deciding. Recover incomplete comparisons as for synthesis or report the gap.
+{{end}}
+
+Before recommending, check the proposed winner against every measured case. Report any case that reverses the choice, even in a short answer. State the condition, the observed difference and which alternative works there. If a required case fails, reject the proposal or revise and retest it. Never carry a recommendation from synthesis past contrary measurements.
+
+If a gap could change the decision or a failure remains unexplained, reopen only that question. Use Targeted for a specific unknown or fresh Discover angles for missing outside ideas when web access is permitted. Read the revised synthesis and retest the affected cases. If blocked, state what remains undecided. Report what was measured, under which conditions and what it rules out. Do not generalize beyond those conditions.
 
 ## High-risk domains
 

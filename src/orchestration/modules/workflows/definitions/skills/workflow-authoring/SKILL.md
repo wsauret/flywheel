@@ -6,7 +6,7 @@ description: Reference for writing a workflow file (phases, briefs, joins, limit
 
 The `workflow` prompt decides whether a workflow fits.
 
-This body lists every file key. `references/reducers.md` gives join parameters and outputs. Examples under `examples/` that this body names launch as written: read one with the skill tool's resource action.
+For join parameters and outputs see `references/reducers.md`. Read a launchable example with the skill tool's resource action.
 
 {{if:subagent&skill:code-review}}
 Before you write a brief that changes files, reviews a plan or a change, or writes a specification, read `references/implement-briefs.md`, `references/review-briefs.md`, or `references/spec-briefs.md`.
@@ -20,9 +20,7 @@ Compose each brief's method in `dependencies`: `implementation` to change files,
 
 ## 1. Why a workflow
 
-A workflow covers a task, checks results independently and adversarially, or handles work larger than one context (migrations, audits, broad sweeps).
-
-Each agent of a phase runs a brief: its instructions and output contract.
+Use workflows for independent checks or work beyond one context (migrations, audits, broad sweeps). Each agent runs a brief: instructions and an output contract.
 
 ## 2. Scout first
 
@@ -43,7 +41,7 @@ Each shape below is the `phases` list of one workflow, without the `brief` and `
 
 Your chat gets each handoff and join output in workflow order; past the limit of section 9, it keeps the latest and names the rest.
 
-For larger work, run several workflows. Run a workflow after another only when it reads that workflow's result or changes the same files, and read that result before you write it. Launch the other workflows at the same time.
+Run independent workflows together. If one needs another's result or edits the same files, inspect the first result before writing the next workflow.
 
 ## 4. The file
 
@@ -291,6 +289,9 @@ Attempts that wait on no other run at the same time. Declare `guardrails.max_par
   Copy `examples/build-review-loop.workflow.yaml`. A unit that the review method calls small needs no workflow: give it to one implementer subagent, which its gates validate.
 {{end}}
 - Judge panel: independent attempts from different angles, scored by judges, and a synthesis. It wins when the options are many (`examples/judge-panel.workflow.yaml`).
+{{if:bash}}
+- After you check a complete synthesis, compare substantial scratch prototypes against a baseline on one workload (`examples/compare-experiments.workflow.yaml`).
+{{end}}
 - Curated variants: one workflow runs an agent for each variant (`examples/curated-variants.workflow.yaml`), you ask the person which one to keep, and a second workflow takes it as `input`.
 - Multi-modal sweep: each agent searches a different way. One search angle rarely finds everything.
 - Survey with coverage: a scout lists the targets, a phase audits each, and `coverage` counts what it reached (`examples/scout-and-survey.workflow.yaml`).

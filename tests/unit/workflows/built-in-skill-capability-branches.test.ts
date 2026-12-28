@@ -41,6 +41,7 @@ describe("capability branches of bundled skill packages", () => {
     const explorers = "Dispatch one `explorer` per facet in its enumerative mode, all in one turn.";
     const workflow = "run two or more facets as one workflow instead of any other dispatch for them";
     const sequential = "Research the facets one at a time.";
+    const comparison = "examples/compare-experiments.workflow.yaml";
     const routes = (off: readonly string[]) => {
       const body = bodyFor(research, off);
       expect(body).not.toMatch(/\{\{(?:if:|else\}|end\})/);
@@ -56,6 +57,7 @@ describe("capability branches of bundled skill packages", () => {
       expect(body).toContain("web({search_query:");
       expect(body.includes("Start each discovery brief with `Discover mode`")).toBe(!off.includes("workflow"));
       expect(body.includes("persona: explorer")).toBe(hasExplorer && !off.includes("workflow"));
+      expect(body.includes(comparison)).toBe(!off.includes("workflow") && !off.includes("bash"));
       expect(body.includes("model: powerful")).toBe(!off.includes("workflow"));
       expect(body.includes("effort: xhigh")).toBe(!off.includes("workflow"));
       if (!hasExplorer) {
@@ -70,11 +72,13 @@ describe("capability branches of bundled skill packages", () => {
       return [explorers, workflow, sequential].filter((route) => body.includes(route));
     };
     const offline = bodyFor(research, ["web"]);
+    expect(offline).not.toContain(comparison);
     expect(offline).not.toContain("web({search_query:");
     expect(offline).not.toContain("launch the Discover workflow");
     expect(offline).toContain("report the gap");
     // With both routes, the workflow paragraph takes precedence over the per-facet dispatch.
     expect(routes([])).toEqual([explorers, workflow]);
+    expect(routes(["bash"])).toEqual([explorers, workflow]);
     expect(routes(["workflow"])).toEqual([explorers]);
     expect(routes(["subagent"])).toEqual([workflow]);
     expect(routes(["subagent", "workflow"])).toEqual([sequential]);

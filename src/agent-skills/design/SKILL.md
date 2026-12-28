@@ -20,7 +20,7 @@ Pure information questions do not require implementation. Honor explicit advice-
 Existing scope approval takes precedence over per-design approval. A request such as "fix all broken lint and tests" authorizes repairs in that scope before each cause or design is known. Independent fixes, newly discovered causes, and in-scope design revisions do not reset approval. An ordinary bug investigation still requires fix-design approval when no prior authorization covers the repair. Broad approval does not authorize weaker checks or changed product requirements. Tool consent requirements remain binding.
 
 {{if:skill:research}}
-For hard designs needing outside ideas, load `research` and start with Discover. Test after synthesis. Use Targeted or Enumerative for local code.
+For hard designs needing outside ideas, load `research` and start with Discover. Wait for and read the complete synthesis before step 1, never in parallel. Follow its test and retest loop. Use Targeted or Enumerative for local code.
 {{end}}
 
 1. Spike before you design. Privately test feasibility and mechanism where predictions differ.
