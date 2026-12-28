@@ -110,8 +110,7 @@ describe("installing Flywheel through the bootstrap installer", () => {
     assert.equal(result.failure.kind, "installer_failed")
     assert.deepEqual(probed, [])
     const message = describeInstallFailure(result.failure)
-    assert.match(message, /install\.sh/)
-    assert.ok(message.includes(UNIX_URL))
+    assert.equal(message.split("\n")[0], `The installer from ${UNIX_URL} exited with code 1.`)
     assert.ok(message.includes("checksum mismatch for flywheel-linux-x64.tar.gz"))
   })
 
@@ -121,7 +120,7 @@ describe("installing Flywheel through the bootstrap installer", () => {
 
     assert.ok(!result.ok)
     assert.equal(result.failure.kind, "installer_failed")
-    assert.ok(describeInstallFailure(result.failure).includes("spawn sh ENOENT"))
+    assert.equal(describeInstallFailure(result.failure), `The installer from ${UNIX_URL} did not run.\nError: spawn sh ENOENT`)
   })
 
   test("gives up on a download whose bytes stop arriving", async () => {
@@ -158,7 +157,7 @@ describe("installing Flywheel through the bootstrap installer", () => {
     assert.ok(!result.ok)
     assert.equal(result.failure.kind, "launcher_silent")
     const message = describeInstallFailure(result.failure)
-    assert.ok(message.includes(LAUNCHER))
+    assert.equal(message.split("\n")[0], `Flywheel was installed from ${UNIX_URL}, but ${LAUNCHER} does not answer.`)
     assert.ok(message.includes("Installed flywheel 0.0.12"))
   })
 

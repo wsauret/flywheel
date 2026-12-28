@@ -355,7 +355,7 @@ describe("model modal rendering structure", () => {
     const row: ModelOptionRow = {
       slot: roleSlot("reviewer-design"),
       model: null,
-      label: "Inherit Reviewer",
+      label: "Reviewer default",
       inheritModel: "gpt-6.1-sol",
       efforts: ["low", "medium"],
       effort: "low",
@@ -366,14 +366,14 @@ describe("model modal rendering structure", () => {
     };
     const content = styledTextContent(modelText(row, false, theme, 80));
 
-    expect(content).toContain("Inherit Reviewer");
+    expect(content).toContain("Reviewer default");
     expect(content).toContain("gpt-6.1-sol");
     expect(content).toMatch(/■□\s+Low/);
     const compact = modelText(row, true, theme, 26);
-    expect(styledTextContent(compact)).toContain("Inherit Reviewer");
+    expect(styledTextContent(compact)).toContain("Reviewer default");
     expect(styledTextContent(compact)).toContain("Low");
     expect(displayWidth(styledTextContent(compact))).toBeLessThanOrEqual(26);
-    expect(compact.chunks.find((chunk) => chunk.text.includes("Inherit"))?.fg).toEqual(theme.primary);
+    expect(compact.chunks.find((chunk) => chunk.text.includes("Reviewer default"))?.fg).toEqual(theme.primary);
     expect(compact.chunks.find((chunk) => chunk.text.includes("Low"))?.fg).toEqual(theme.textMuted);
   });
 

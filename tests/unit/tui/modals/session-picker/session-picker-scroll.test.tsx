@@ -52,6 +52,7 @@ async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, n
   const [result, setResult] = createSignal(resultOf(initial ?? rows))
   const [cursor, setCursor] = createSignal(initialCursor)
   const [filterQuery] = createSignal("")
+  const [width, setWidth] = createSignal(60)
   const [height, setHeight] = createSignal(initialHeight)
 
   function Picker() {
@@ -63,7 +64,7 @@ async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, n
       actions={[]}
       theme={theme}
       height={height()}
-      rowWidth={60}
+      rowWidth={width()}
       statusView={() => undefined}
       chatMark={() => undefined}
       now={Date.parse("2026-01-01T00:10:00.000Z")}
@@ -81,7 +82,7 @@ async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, n
     { width: 70, height: HEIGHT },
   )
   await rendered.flush()
-  return { rendered, rows, setResult, setCursor, setHeight }
+  return { rendered, rows, setResult, setCursor, setHeight, setWidth }
 }
 
 describe("session picker scroll ownership", () => {
@@ -93,7 +94,7 @@ describe("session picker scroll ownership", () => {
     const before: PickerRow[] = [{ kind: "header", id: "needs-you", label: "Needs you" }, stopped, { kind: "header", id: "recent", label: "Recent" }, ...dated]
     const { rendered, setResult, setCursor } = await renderPicker(before, 1, () => 0)
     try {
-      expect(rendered.captureCharFrame()).toContain("> ○ session-77")
+      expect(rendered.captureCharFrame()).toContain(">   session-77")
       const after: PickerRow[] = [{ kind: "header", id: "recent", label: "Recent" }, ...dated.slice(0, 30), { ...stopped, group: "Recent" }, ...dated.slice(30)]
       // The selection follows its chat in the same update, as the keyed
       // selection of the hook does.
@@ -102,7 +103,7 @@ describe("session picker scroll ownership", () => {
         setCursor(31)
       })
       await rendered.flush()
-      expect(rendered.captureCharFrame()).toContain("> ○ session-77")
+      expect(rendered.captureCharFrame()).toContain(">   session-77")
     } finally {
       rendered.renderer.destroy()
     }
@@ -118,7 +119,7 @@ describe("session picker scroll ownership", () => {
     const before: PickerRow[] = [{ kind: "header", id: "header:Working", label: "Working" }, ...working, ...recentRows]
     const { rendered, setResult, setCursor } = await renderPicker(before, 2, () => 0)
     try {
-      expect(rendered.captureCharFrame()).toContain("> ○ session-01")
+      expect(rendered.captureCharFrame()).toContain(">   session-01")
       const asking: PickerSessionRow = { ...working[2]!, group: "Needs you" }
       const after: PickerRow[] = [
         { kind: "header", id: "header:Needs you", label: "Needs you" }, asking,
@@ -133,7 +134,7 @@ describe("session picker scroll ownership", () => {
       const frame = rendered.captureCharFrame()
       expect(frame).toContain("Needs you")
       expect(frame).toContain("session-02")
-      expect(frame).toContain("> ○ session-01")
+      expect(frame).toContain(">   session-01")
     } finally {
       rendered.renderer.destroy()
     }
@@ -152,7 +153,7 @@ describe("session picker scroll ownership", () => {
       await rendered.flush()
       const frame = rendered.captureCharFrame()
       expect(frame).toContain("Recent")
-      expect(frame).toContain("> ○ session-00")
+      expect(frame).toContain(">   session-00")
     } finally {
       rendered.renderer.destroy()
     }
@@ -163,12 +164,40 @@ describe("session picker scroll ownership", () => {
   it("keeps the selected row in view when the viewport shrinks under it", async () => {
     const { rendered, setHeight } = await renderPicker(undefined, 7, () => 0)
     try {
-      expect(rendered.captureCharFrame()).toContain("> ○ session-07")
+      expect(rendered.captureCharFrame()).toContain(">   session-07")
       expect(rendered.captureCharFrame()).toContain("session-00")
       setHeight(11)
       await rendered.flush()
       await rendered.flush()
-      expect(rendered.captureCharFrame()).toContain("> ○ session-07")
+      expect(rendered.captureCharFrame()).toContain(">   session-07")
+    } finally {
+      rendered.renderer.destroy()
+    }
+  })
+
+  it("counts only visible differences under search hits when resizing and revealing the selection", async () => {
+    const rows: PickerRow[] = Array.from({ length: 8 }, (_, index) => {
+      const { id, session } = sessionRow(index)
+      return { kind: "found", id, session, found: {
+        sessionId: id, entryId: "e1", snippet: "[Webhook] configuration was updated in staging",
+        excerpt: { source: "final", text: "Webhook configuration was updated in production" },
+      } }
+    })
+    const { rendered, setWidth, setCursor } = await renderPicker(rows)
+    try {
+      expect(rendered.captureCharFrame()).toContain("in production")
+      setWidth(38)
+      await rendered.flush()
+      const narrow = rendered.captureCharFrame().split("\n").map(line => line.trim())
+      expect(narrow[3]).toBe("Webhook configuration was updated…")
+      expect(narrow[4]).toContain("session-01")
+      setCursor(7)
+      await rendered.flush()
+      expect(rendered.captureCharFrame()).toContain(">   session-07")
+      setWidth(60)
+      await rendered.flush()
+      expect(rendered.captureCharFrame()).toContain(">   session-07")
+      expect(rendered.captureCharFrame()).toContain("in production")
     } finally {
       rendered.renderer.destroy()
     }
@@ -269,10 +298,10 @@ describe("session picker scroll ownership", () => {
       setResult({ ...resultOf([]), searchingMessages: true })
       await rendered.flush()
       expect(rendered.captureCharFrame()).toContain("Searching messages...")
-      expect(rendered.captureCharFrame()).not.toContain("No results found")
+      expect(rendered.captureCharFrame()).not.toContain("No sessions yet")
       setResult(resultOf([]))
       await rendered.flush()
-      expect(rendered.captureCharFrame()).toContain("No results found")
+      expect(rendered.captureCharFrame()).toContain("No sessions yet")
     } finally {
       rendered.renderer.destroy()
     }

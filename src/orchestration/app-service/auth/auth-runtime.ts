@@ -216,6 +216,7 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
     initialProfile,
     moduleSelection: options.moduleSelection,
     eligibilityState: (profileId) => providerModels.state(profileId),
+    subscriptionUsage: (profile) => residentLease(profile.id, profile.directory)?.service.snapshot(),
     subscriptionSpendConsent: (profileId) => consentViews.get(profileId) ?? emptyConsentView(profileId),
     conditions: authConditions,
     resolveProfile: resolveScopedProfile,
@@ -291,7 +292,10 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
   }), (preparation) => preparation.dispose())
   // A usage reading carries each account's plan, and a plan that turns free or paid changes which accounts may serve.
   options.own("auth-free-plan-reconciliation", subscriptionUsagePool.onPublished((profile, service) => { void prepareEligibility.reconcileFreePlans(profile, service.snapshot()).catch((error: unknown) => { if (!disposed) log.warn("free-plan accounts were not reconciled", { profileId: profile.id, error: errorMessage(error) }) }) }), (unsubscribe) => { unsubscribe() })
-  const residentLease = (profileId: string, profileDirectory: string) => [...residentLeases.values()].find(({ lease }) => lease.profile.id === profileId && lease.profile.directory === profileDirectory)?.lease
+  function residentLease(profileId: string, profileDirectory: string) {
+    for (const { lease } of residentLeases.values()) if (lease.profile.id === profileId && lease.profile.directory === profileDirectory) return lease
+    return undefined
+  }
   const subscriptionSpendProviderPresentation = (providerId: string) => {
     const selection = accessProviderRegistry(options.moduleSelection()).selection
     const billingUrl = selection.billingUrl(providerId)

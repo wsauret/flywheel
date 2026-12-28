@@ -125,7 +125,7 @@ describe("picker helpers", () => {
     expect(timeAgoColumnWidth(["1m", "12mo", "5mo"])).toBe(4)
   })
 
-  it("mutes all counts for missing and all-zero diffs", () => {
+  it("omits counts for missing and all-zero diffs", () => {
     const colors = {
       success: RGBA.fromHex("#00ff00"),
       warning: RGBA.fromHex("#ffff00"),
@@ -134,8 +134,7 @@ describe("picker helpers", () => {
     }
 
     const zeroed = buildDiffStatChunks(undefined, colors)
-    expect(zeroed.map((chunk) => chunk.text)).toEqual(["+0", " ", "~0", " ", "-0"])
-    expect(zeroed.every((chunk) => chunk.fg === colors.muted)).toBe(true)
+    expect(zeroed).toEqual([])
     expect(buildDiffStatChunks({ added: 0, modified: 0, removed: 0 }, colors)).toEqual(zeroed)
   })
 })

@@ -233,6 +233,7 @@
 .block.assistant > :last-child { margin-bottom: 0; }
 
 .block.system.error { color: var(--fw-error); }
+.block.system .provider-words { color: var(--fw-fg-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .divider {
   display: flex;

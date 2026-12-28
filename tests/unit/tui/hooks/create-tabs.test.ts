@@ -126,7 +126,7 @@ describe("createTabState", () => {
       })
 
       expect(tabs().map((t) => [t.id, t.title, t.isForeground])).toEqual([
-        ["old", "Original descr", false],
+        ["old", "Original", false],
         ["chat", "Chat", false],
         ["wf", "Foreground Flow", true],
       ])

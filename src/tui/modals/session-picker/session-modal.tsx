@@ -52,7 +52,11 @@ export function SessionModal(props: SessionModalProps) {
   const { modalWidth, listMaxHeight, termWidth } = useModalDimensions(MODAL_FRAME_WIDTHS.session, { reservedRows: SESSION_MODAL_RESERVED_ROWS, maxHeight: SESSION_MODAL_MAX_HEIGHT })
   const layout = createMemo(() => {
     const contentWidth = Math.max(0, modalWidth() - MODAL_FRAME_HORIZONTAL_INSET)
-    return computeResponsivePaneLayout(termWidth(), contentWidth, listMaxHeight(), sessionListMinHeight(contentWidth, props.renaming, props.result.capped))
+    const panes = computeResponsivePaneLayout(termWidth(), contentWidth, listMaxHeight(), sessionListMinHeight(contentWidth, props.renaming, props.result.capped), 2)
+    // Keep at least five lines of transcript below a reading, or give the list the whole pane.
+    return panes.mode === "stacked" && (panes.previewHeight < 6 || !props.result.rows.length)
+      ? { ...panes, listHeight: listMaxHeight(), previewHeight: 0 }
+      : panes
   })
   const selectedSession = createMemo(() => {
     const row = props.result.rows[props.cursor]
@@ -62,11 +66,15 @@ export function SessionModal(props: SessionModalProps) {
     const row = props.result.rows[props.cursor]
     return row?.kind === "corrupt" ? row : undefined
   })
-  const selectedSessionId = createMemo(() => selectedSession()?.id)
+  // Wait for room before the first read. Keep an existing reader when a resize hides it.
+  const previewId = createMemo<string | undefined>((previous) => {
+    const id = selectedSession()?.id
+    return layout().previewHeight > 0 || id === previous ? id : undefined
+  })
   let reader: SessionPreviewReader | undefined
   const preview = useSessionPreview(
-    () => selectedSessionId(),
-    () => Math.max(1, layout().previewHeight - 4),
+    previewId,
+    () => layout().previewHeight,
     untrack(() => props.appService),
     undefined,
     () => reader,
@@ -74,48 +82,53 @@ export function SessionModal(props: SessionModalProps) {
 
   return (
     <ModalFrame title={KERNEL_COMMAND_NAMES.sessions} width={modalWidth()} onClose={() => props.onClose()}>
-      <box paddingTop={1} flexDirection={layout().mode === "split" ? "row" : "column"} gap={layout().gap}>
-      <box width={layout().listWidth} flexDirection="column">
-        <SessionPickerList
-          result={props.result}
-          cursor={props.cursor}
-          navigationRevision={props.navigationRevision}
-          actions={props.actions}
-          theme={theme}
-          height={layout().listHeight}
-          rowWidth={Math.max(0, layout().listWidth)}
-          foregroundId={props.foregroundId}
-          statusView={props.statusView}
-          chatMark={props.chatMark}
-          now={props.now}
-          confirmDeleteSessionId={props.confirmDeleteSessionId}
-          onRowClick={props.onRowClick}
-          filterQuery={props.filterQuery}
-          inputPresentation={props.inputPresentation}
-          inputPlaceholder={props.inputPlaceholder}
-          renaming={props.renaming}
-          renameField={props.renameField}
-          renamePresentation={props.renamePresentation}
-        />
-      </box>
-      <Show
-        when={selectedCorrupt()}
-        fallback={
-          <TranscriptPlaceProvider value={(open) => { const session = selectedSession(); if (session) props.onOpenFromPreview(session, open) }}>
-            <SessionPreviewPane
-              session={selectedSession()}
-              preview={preview()}
-              width={layout().previewWidth}
-              height={layout().previewHeight}
-              onReader={(value) => { reader = value }}
-              showThinking={props.showThinking}
-              diffColors={props.diffColors}
-            />
-          </TranscriptPlaceProvider>
-        }
-      >
-        {(row) => <CorruptSessionPane row={row()} width={layout().previewWidth} height={layout().previewHeight} />}
-      </Show>
+      <box paddingTop={1} flexDirection={layout().mode === "split" ? "row" : "column"} gap={layout().mode === "split" ? layout().gap : 0}>
+        <box width={layout().listWidth} flexDirection="column">
+          <SessionPickerList
+            result={props.result}
+            cursor={props.cursor}
+            navigationRevision={props.navigationRevision}
+            actions={props.actions}
+            theme={theme}
+            height={layout().listHeight}
+            rowWidth={Math.max(0, layout().listWidth)}
+            foregroundId={props.foregroundId}
+            statusView={props.statusView}
+            chatMark={props.chatMark}
+            now={props.now}
+            confirmDeleteSessionId={props.confirmDeleteSessionId}
+            onRowClick={props.onRowClick}
+            filterQuery={props.filterQuery}
+            inputPresentation={props.inputPresentation}
+            inputPlaceholder={props.inputPlaceholder}
+            renaming={props.renaming}
+            renameField={props.renameField}
+            renamePresentation={props.renamePresentation}
+          />
+        </box>
+        <box visible={layout().previewHeight > 0} flexDirection="column" width={layout().previewWidth}>
+          <Show when={layout().mode === "stacked"}>
+            <text fg={theme.borderSubtle} wrapMode="none">{"─".repeat(layout().previewWidth)}</text>
+          </Show>
+          <Show
+            when={selectedCorrupt()}
+            fallback={
+              <TranscriptPlaceProvider value={(open) => { const session = selectedSession(); if (session) props.onOpenFromPreview(session, open) }}>
+                <SessionPreviewPane
+                  session={previewId() ? selectedSession() : undefined}
+                  preview={preview()}
+                  width={layout().previewWidth}
+                  height={layout().previewHeight}
+                  onReader={(value) => { reader = value }}
+                  showThinking={props.showThinking}
+                  diffColors={props.diffColors}
+                />
+              </TranscriptPlaceProvider>
+            }
+          >
+            {(row) => <CorruptSessionPane row={row()} width={layout().previewWidth} height={layout().previewHeight} />}
+          </Show>
+        </box>
       </box>
     </ModalFrame>
   )
@@ -129,11 +142,6 @@ function CorruptSessionPane(props: { row: PickerCorruptRow; width: number; heigh
       width={props.width}
       height={props.height}
       flexDirection="column"
-      border={["top", "bottom", "left", "right"]}
-      borderStyle="rounded"
-      borderColor={theme.borderSubtle}
-      paddingLeft={1}
-      paddingRight={1}
     >
       <text fg={theme.error} overflow="hidden" wrapMode="none">Unreadable Session</text>
       <text fg={theme.textMuted} overflow="hidden" wrapMode="none">{props.row.sessionId}</text>

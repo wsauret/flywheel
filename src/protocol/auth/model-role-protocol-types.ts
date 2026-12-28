@@ -15,6 +15,8 @@ export interface RuntimeModelRole {
   /** Which section this belongs under. Agents includes the Workflow role,
    *  workflow brief seats, and named personas. */
   readonly group: "core" | "agents" | "background"
+  /** Heading above the first member of a family within this group. */
+  readonly family?: string
   /** Position within its group, so every client orders them the same way. */
   readonly order: number
   /** One user-facing line explaining what this role does. */

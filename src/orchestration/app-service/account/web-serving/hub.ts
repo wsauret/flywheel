@@ -108,7 +108,17 @@ function isHubNotice(value: string): value is HubNotice {
   return Object.hasOwn(NOTICES, value)
 }
 
-const PAGE_STYLE = `main{width:min(42rem,100%)}h1{font-size:1rem}.notice{margin:0 0 .75rem;color:var(--fw-fg-muted)}.notice:empty{margin:0}ul{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}li{display:grid;grid-template-columns:minmax(0,1fr) auto 5.5rem 5.5rem;align-items:center;gap:.75rem;padding:.75rem;border:1px solid var(--fw-hairline);border-radius:.5rem;background:var(--fw-raised)}.identity{min-width:0;display:grid}.path,.state,.empty{color:var(--fw-fg-muted)}.path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.action,button{display:block;width:100%;padding:.45rem .75rem;border:1px solid var(--fw-hairline);border-radius:.35rem;background:var(--fw-secondary);color:inherit;font:inherit;text-align:center;text-decoration:none;cursor:pointer}.action:hover,button:enabled:hover{background:var(--fw-secondary-hover)}button:disabled{opacity:.6;cursor:default}button.remove{border-color:transparent;background:transparent;color:var(--fw-fg-muted)}button.remove:enabled:hover{background:transparent;color:var(--fw-error)}@media(max-width:30rem){li{grid-template-columns:minmax(0,1fr) 5.5rem 5.5rem}.state{grid-row:2;grid-column:1}.action{grid-row:1/span 2;grid-column:2}.remove{grid-row:1/span 2;grid-column:3}.path{white-space:normal;overflow-wrap:anywhere}}`
+// The link or button covers the row. Remove sits above that hit area as a separate control.
+const PAGE_STYLE = `main{width:min(42rem,100%);min-width:0}h1{font-size:1rem}.notice{margin:0 0 .75rem;color:var(--fw-fg-muted)}.notice:empty{margin:0}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}
+li{position:relative;display:flex;align-items:center;gap:.5rem;padding:.5rem .75rem;border:1px solid var(--fw-hairline);border-radius:.5rem;background:var(--fw-raised)}
+.identity{flex:1;min-width:0;display:grid;overflow-wrap:anywhere}.path,.state,.empty,.remove{color:var(--fw-fg-muted)}
+.action,button{display:grid;place-items:center;min-height:44px;min-width:44px;border:none;background:transparent;font:inherit;cursor:pointer}
+.action{color:var(--fw-link);text-decoration:none;order:1}.action span{font-size:1.25rem}
+.action::after{content:"";position:absolute;inset:0;border-radius:.5rem}
+li:has(.action:is(a,:enabled):hover){background:var(--fw-secondary-hover)}
+.action:focus-visible{outline:none}.action:focus-visible::after{outline:2px solid var(--fw-focus);outline-offset:2px}
+.action:disabled{cursor:default;color:var(--fw-fg-muted)}.remove{position:relative}.remove:hover{color:var(--fw-error)}`
 
 /** What the page shows, or the open project's link that it goes to instead. */
 type HubView =
@@ -138,20 +148,19 @@ function renderList(projects: readonly AccountHubProject[], notice: HubNotice | 
     const name = escapeHtml(duplicate ? `${project.label} (${project.projectRoot})` : project.label)
     const failed = project.state === "failed" || project.state === "unavailable"
     const failure = failed ? `<span role="alert">${escapeHtml(project.error ?? "Project failed to open")}</span>` : ""
-    // The state cell is the one state cue. A control that is not available
-    // yet keeps its own name and is disabled.
+    const state = project.state === "asleep" || isChanging(project) ? `<span class="state">${project.state}</span>` : ""
     const disabled = isChanging(project) ? " disabled aria-disabled=\"true\"" : ""
     const verb = failed ? "Retry" : "Open"
+    const arrow = '<span aria-hidden="true">→</span>'
     const action = project.state === "open" && project.link
-      ? `<a class="action" href="${escapeHtml(project.link)}" aria-label="Open ${name}">Open</a>`
-      : `<button type="button" class="action" value="${projectPath(project.id)}/open" aria-label="${verb} ${name}"${disabled}>${verb}</button>`
+      ? `<a class="action" href="${escapeHtml(project.link)}" aria-label="Open ${name}">${arrow}</a>`
+      : `<button type="button" class="action" value="${projectPath(project.id)}/open" aria-label="${verb} ${name}"${disabled}>${failed ? verb : arrow}</button>`
     // Only a project no surface is using leaves the list from here; an open
     // or starting one is somebody's, and closing it is not this page's call.
-    // A row without Remove keeps the cell, so every Open sits in one column.
     const remove = removable(project)
       ? `<button type="button" class="remove" value="${projectPath(project.id)}/forget" aria-label="Remove ${name} from this list">Remove</button>`
-      : `<span class="remove"></span>`
-    return `<li id="${escapeHtml(project.id)}"><div class="identity"><strong>${escapeHtml(project.label)}</strong>${detail}${failure}</div><span class="state">${escapeHtml(project.state)}</span>${action}${remove}</li>`
+      : ""
+    return `<li id="${escapeHtml(project.id)}"><div class="identity"><strong>${escapeHtml(project.label)}</strong>${detail}${state}${failure}</div>${action}${remove}</li>`
   }).join("")
   // The notice keeps its place when it is empty, so a screen reader hears the
   // text that a request puts in it.

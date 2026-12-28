@@ -1,5 +1,6 @@
 import { credentialProviderDisplayName, getAuthStatusWithDiagnostics, rejectedCustomProviderStatusId } from "../../auth/auth-actions.js"
 import type { AuthProfileResolution } from "../../auth/auth-profile-manager.js"
+import type { SubscriptionUsagePublishedSnapshot } from "../../auth/provider-observations/subscription-usage-service.js"
 import { customProviderRejections } from "../../../infra/providers/llm/custom-provider-registry.js"
 import type { AccessProviderCandidate } from "../../../infra/providers/llm/access/access-provider.js"
 import type { ProviderModelEligibilityState, ProviderModelInventoryCandidate } from "./models/provider-model-preference-service.js"
@@ -40,6 +41,7 @@ export interface AuthStatusProjectionDeps {
   /** Matches a provider-owned login directory to an existing account profile without acquiring it. */
   readonly resolveLoginProfile?: (authDir: string) => AuthProfileResolution | undefined
   readonly eligibilityState?: (profileId: string) => ProviderModelEligibilityState | undefined
+  readonly subscriptionUsage?: (profile: AuthProfileResolution) => SubscriptionUsagePublishedSnapshot | undefined
   readonly subscriptionSpendConsent: (profileId: string) => SubscriptionSpendConsentView
   readonly conditions?: AuthConditionOwner
 }
@@ -92,6 +94,10 @@ export function createAuthStatusProjection(deps: AuthStatusProjectionDeps): Auth
     conditions.observeLoad(profile.directory, load)
     const currentConditions = conditions.snapshot(profile.directory)
     const eligibility = deps.eligibilityState?.(profile.id)
+    const exhaustedAccountIds = deps.subscriptionUsage?.(profile)?.accounts.flatMap(state =>
+      state.kind === "supported" && state.snapshot.providerStatus === "exhausted"
+        ? [subscriptionSpendAccountCorrelationId(profile.id, state.account.providerId, state.account.instanceId)]
+        : [])
     const providers: readonly AuthProviderStatus[] = status.providers.flatMap((provider) => {
       const providerMetadata = metadata.get(provider.providerId)
       if (providerMetadata === undefined) return []
@@ -178,6 +184,7 @@ export function createAuthStatusProjection(deps: AuthStatusProjectionDeps): Auth
         }]
       })),
       eligibilityRevision: eligibility?.revision ?? 0,
+      ...(exhaustedAccountIds?.length ? { exhaustedAccountIds } : {}),
       warnings: status.diagnostics.filter((diagnostic) => diagnostic.kind === "unknown_provider").map((diagnostic) => diagnostic.message),
       providers,
       authFilePath: lockedJsonStorePath(accountSecretFile(profile.directory, "auth.json")),

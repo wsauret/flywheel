@@ -61,7 +61,7 @@ describe("default-pin normalization", () => {
       }),
     );
 
-    expect(options.find((option) => option.inherit)?.label).toBe("Inherit Reviewer: medium");
+    expect(options.find((option) => option.inherit)?.label).toBe("Reviewer default: medium");
   });
 
   it("compares changed effort, explicit defaults and unassigned roles with their inherited pairs", async () => {

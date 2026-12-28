@@ -15,7 +15,7 @@ const tick = async (): Promise<void> => {
 }
 
 /** Mounts the real Models sheet against a replaceable app frame. */
-export function mountModelsSheet(kind: "models" | "model" = "models", held: { auth?: boolean; save?: boolean; roleId?: string; savedModel?: string; sessionKind?: "chat" | "subagent" | "workflow-agent"; efforts?: boolean; differentProfiles?: boolean; fromSettings?: boolean; seat?: Pick<ModelAssignmentRow, "speed" | "runsFast"> } = {}) {
+export function mountModelsSheet(kind: "models" | "model" = "models", held: { auth?: boolean; save?: boolean; roleId?: string; family?: string; savedModel?: string; sessionKind?: "chat" | "subagent" | "workflow-agent"; efforts?: boolean; differentProfiles?: boolean; fromSettings?: boolean; seat?: Pick<ModelAssignmentRow, "speed" | "runsFast"> } = {}) {
   return createRoot((disposeRoot) => {
     const root = createElement("root")
     const roleId = held.roleId ?? "chat"
@@ -57,7 +57,7 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
       onQuery: (request) => { queries.push(request) },
       queries: {
         authStatusSnapshot: () => ({ snapshotPosition: 2, auth: auth(2, true) }),
-        modelRoles: () => ({ roles: [{ id: roleId, label: roleId === "chat" ? "Main agent" : roleId, description: "Role description", group: "core", order: 0 }] }),
+        modelRoles: () => ({ roles: [{ id: roleId, label: roleId === "chat" ? "Main agent" : roleId, description: "Role description", group: "core", order: 0, ...(held.family ? { family: held.family } : {}) }] }),
         modelAssignments: () => [{
           slot: { kind: "role", roleId },
           label: roleId === "chat" ? "Main agent" : roleId,

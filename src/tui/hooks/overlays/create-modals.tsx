@@ -334,6 +334,7 @@ export function createModalModals(deps: ModalsDeps) {
           filter={backgroundModal.backgroundModalFilter()}
           empty={backgroundModal.backgroundModalEmpty()}
           tail={backgroundModal.backgroundModalTail}
+          hasOutput={backgroundModal.backgroundModalHasOutput()}
           onClose={() => modal.clear()}
           onRowClick={backgroundModal.landBackgroundRow}
           onStopClick={backgroundModal.stopBackgroundRow}

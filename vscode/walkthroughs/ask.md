@@ -1,13 +1,6 @@
-## Ask for a change
-
-Flywheel is not a window that prints suggestions for you to copy. Ask it
-for a change and it edits the files.
-
     Add tests for the file I have open
     Find and fix the failing test
     Rename this function everywhere it is used
 
-Two shortcuts worth knowing:
-
-- Select code and press **⌘⇧L** to send it along with your question.
-- Press **⌘⇧U** to attach whole files.
+- Select code and press **Cmd+Shift+L** or **Ctrl+Shift+L** to add it to your message.
+- Press **Cmd+Shift+U** or **Ctrl+Shift+U** to attach files.

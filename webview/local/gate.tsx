@@ -19,11 +19,9 @@ function Gate(props: { readonly reason: GateReason }) {
           <div class="stage-title">Flywheel</div>
           <p class="stage-body">
             {props.reason === "missing"
-              ? "This tab has no key to the project."
-              : "The link this tab used no longer opens this project."}
-          </p>
-          <p class="stage-body">
-            In the project's terminal, run <code>flywheel web</code> and the browser opens with a fresh link.
+              ? "This browser does not have access to this project."
+              : "This link no longer opens the project."}
+            {" "}Run <code>flywheel web</code> in the project's folder to open it.
           </p>
         </div>
       </div>

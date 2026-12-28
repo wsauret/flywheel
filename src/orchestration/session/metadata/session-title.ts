@@ -1,9 +1,6 @@
-import { SHORT_TITLE_MAX_CHARS } from "../../../protocol/runtime/app-service-types.js"
+import { effectiveSessionShortTitle, fitSessionTabTitle, SHORT_TITLE_MAX_CHARS } from "../../../protocol/runtime/app-service-types.js"
 
-// Session-picker title budget: at full modal width (terminal ≥144 cols) a
-// root row in split mode has 67 columns; icons/padding on the left (2) and
-// diff + time columns on the right (~19) leave 46 for the title, so a
-// 46-char title renders unellipsized in the steady-state picker row.
+// Keep generated session titles short. The picker fits them around the current mark, counts and time.
 export const TITLE_MAX_CHARS = 46
 const FORK_SHORT_PREFIX = "Fork: "
 
@@ -15,16 +12,8 @@ export interface SessionTitles {
 /** Derives fork labels without model work or collision-dependent state. */
 export function forkSessionTitles(source: { label: string; shortLabel?: string }): SessionTitles {
   const sourceShort = source.shortLabel ?? source.label
-  // The short title keeps whole words of the source's, so a tab never shows
-  // a word cut in half; only a first word longer than the room is cut.
   const room = SHORT_TITLE_MAX_CHARS - FORK_SHORT_PREFIX.length
-  let words = ""
-  for (const word of sourceShort.trim().split(/\s+/)) {
-    const longer = words ? `${words} ${word}` : word
-    if (longer.length > room) break
-    words = longer
-  }
-  const candidate = `${FORK_SHORT_PREFIX}${words || sourceShort.slice(0, room)}`.trimEnd()
+  const candidate = `${FORK_SHORT_PREFIX}${fitSessionTabTitle(sourceShort.trim().replace(/\s+/g, " "), room)}`.trimEnd()
   return {
     full: `Fork of ${source.label}`,
     short: candidate === sourceShort ? "Fork: branch" : candidate,
@@ -42,12 +31,11 @@ export function titleCaseWords(value: string): string {
 }
 
 /** Synchronous, deterministic title derived from the message: first 10 words
- *  for the full label, first 2 for the short label, hard-truncated (no
- *  ellipsis) so the compact titles don't waste tab space. */
+ *  for the full label, up to 2 whole words for the short label. */
 export function quickTitleFromMessage(message: string): SessionTitles {
   const words = message.trim().split(/\s+/)
   return {
     full: quickTitle(words, 10, TITLE_MAX_CHARS),
-    short: titleCaseWords(words.slice(0, 2).join(" ")).slice(0, SHORT_TITLE_MAX_CHARS),
+    short: effectiveSessionShortTitle(titleCaseWords(words.slice(0, 2).join(" "))),
   }
 }

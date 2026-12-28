@@ -265,7 +265,7 @@ describe("QuestionDock collapse", () => {
       second.input.input({ name: "return" })
       for (let frame = 0; frame < 3; frame++) await second.result.renderOnce()
       expect(second.result.captureCharFrame()).toContain("1. Red")
-      expect(cursorAt(second.result)).toEndWith("Other: ")
+      expect(cursorAt(second.result)).toEndWith("Other ")
     } finally {
       second.result.renderer.destroy()
     }

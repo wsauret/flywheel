@@ -143,6 +143,19 @@ describe("system block", () => {
     }
   })
 
+  it("separates literal provider words from a recorded request error", async () => {
+    const message = "Model request failed. Try again. Provider detail: Invalid `name`\nUse letters"
+    const result = await renderSystemBlock({ kind: "system", id: "failed", level: "error", message, timestamp: 0 })
+    try {
+      expect(await restingFrameLines(result, 4)).toEqual(["• Model request failed. Try again.", "  Invalid `name`", "  Use letters"])
+      const spans = result.captureSpans().lines.flatMap(line => line.spans)
+      expect(spans.find(span => span.text.includes("Try again"))?.fg.equals(theme.error)).toBe(true)
+      expect(spans.find(span => span.text.includes("Invalid"))?.fg.equals(theme.textMuted)).toBe(true)
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
   it("renders returned input verbatim with a muted header and readable words", async () => {
     const header = "Explorer finished before reading your message:"
     const words = "rename `foo` to `bar`"

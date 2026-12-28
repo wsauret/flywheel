@@ -8,7 +8,7 @@ import { buildCommandCatalog, publishedCommands } from "../../../helpers/command
 const CATALOG: ModalSelectOption[] = [
   { id: "help", title: "Help", value: "/help", description: "Show help", footer: "/help" },
   { id: "sessions", title: "Sessions", value: "/sessions", description: "Open sessions", footer: "/sessions" },
-  { id: "debug-log", title: "Runtime log", value: "/debug-log", description: "Open the runtime's own output", footer: "/debug-log" },
+  { id: "debug-log", title: "Show the log", value: "/debug-log", description: "Open the runtime's own output", footer: "/debug-log" },
   { id: "diff", title: "Review changes", value: "/diff", description: "The files this chat changed", footer: "/diff" },
   { id: "papercuts", title: "Papercuts", value: "/papercuts", description: "Log a papercut", footer: "/papercuts /paper" },
 ]

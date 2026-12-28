@@ -77,6 +77,8 @@ const accountServeSocketPath = (userDataRoot: string, lane: "installed" | "dev")
   ? String.raw`\\.\pipe\flywheel-${serveDirName(lane)}-${createHash("sha256").update(userDataRoot).digest("hex").slice(0, 16)}`
   : join(userDataRoot, serveDirName(lane), "serve.sock")
 
+export const EXTENSION_TOO_OLD = "This extension is older than the running Flywheel."
+
 /** What a person reads when the account service did not start. */
 export function describeStartFailure(failure: StartFailure): string {
   switch (failure.kind) {
@@ -89,18 +91,18 @@ export function describeStartFailure(failure: StartFailure): string {
     case "protocol_unsupported":
       return failure.version === undefined || failure.version < failure.required
         ? "The running Flywheel is older than this extension. Run `flywheel update` in a terminal."
-        : "This extension is older than the running Flywheel. Update the Flywheel extension."
+        : `${EXTENSION_TOO_OLD} Update the Flywheel extension.`
     case "no_endpoint":
       return `Flywheel did not report where its background service listens (${failure.detail}).`
     case "startup_failed": {
-      if (failure.refusal === undefined) return `The Flywheel runtime could not start: ${failure.error}`
+      if (failure.refusal === undefined) return `Flywheel could not start: ${failure.error}`
       const copy = startRefusalCopy(failure.refusal)
       return `${copy.title} ${copy.remedy}`
     }
     case "exited":
       // The last lines keep their own breaks: joined into one sentence, two
       // lines of a stack or a shell error read as one run-on line.
-      return [failure.code === null && failure.signal !== undefined ? `The Flywheel runtime was stopped by signal ${failure.signal}.` : `The Flywheel runtime exited with code ${failure.code ?? "unknown"}.`, ...failure.stderr.split("\n").filter((line) => line.trim().length > 0).slice(-3)].join("\n")
+      return [failure.code === null && failure.signal !== undefined ? `Flywheel was stopped by signal ${failure.signal}.` : `Flywheel exited with code ${failure.code ?? "unknown"}.`, ...failure.stderr.split("\n").filter((line) => line.trim().length > 0).slice(-3)].join("\n")
   }
 }
 

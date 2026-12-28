@@ -215,7 +215,7 @@ export async function listModelOptionsForSlot(
       slot,
       model: null,
       // A record seat inherits from whichever seat serves it, which can be its persona.
-      label: `Inherit ${slotLabel(roleSlot(selector?.definitionId !== undefined ? inheritedSelection.roleId : parentId ?? inheritedSelection.roleId))}`,
+      label: `${slotLabel(roleSlot(selector?.definitionId !== undefined ? inheritedSelection.roleId : parentId ?? inheritedSelection.roleId))} default`,
       ...(matching?.family === undefined ? {} : { family: matching.family }),
       tier: "default",
       selectable: true,
@@ -314,7 +314,7 @@ export async function listEffortOptionsForSlot(
       slot,
       effort: null,
       // A record seat inherits from whichever seat serves it, which can be its persona.
-      label: `Inherit ${slotLabel(roleSlot(selector?.definitionId !== undefined ? inherited.roleId : parentId ?? inheritedRoleId))}${inherited.effort === undefined ? "" : `: ${inherited.effort}`}`,
+      label: `${slotLabel(roleSlot(selector?.definitionId !== undefined ? inherited.roleId : parentId ?? inheritedRoleId))} default${inherited.effort === undefined ? "" : `: ${inherited.effort}`}`,
       selectable: true,
       current: !raw.effort,
       inherit: true,

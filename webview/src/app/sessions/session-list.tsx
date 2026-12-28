@@ -6,7 +6,7 @@ import type { NeedsYou } from "../../../../src/protocol/client/session/needs-you
 import type { StoppedChat } from "../../../../src/protocol/session/unread-protocol-types.js"
 import type { ListedTurns } from "../../../../src/protocol/client/session/session-list-groups.js"
 import { contentResults, createContentSearch, type ContentAnswer } from "../../../../src/protocol/client/session/chat-content-search.js"
-import { snippetParts } from "../../../../src/protocol/transcript/search-snippet.js"
+import { excerptRepeatsSnippet, snippetParts } from "../../../../src/protocol/transcript/search-snippet.js"
 import { sessionTitleMatcher } from "../../../../src/protocol/client/session/session-title-match.js"
 import type { ChatSearchRequest, ChatSearchResult, FoundChat } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { formatTimeAgo } from "../../client/format/format-time.js"
@@ -48,12 +48,6 @@ interface Tray {
   readonly reveal: number
   readonly dragging: boolean
 }
-
-const NEED_TITLES = {
-  question: "A question waits for your answer",
-  stopped: "This session stopped and waits for you",
-  error: "This session reports an error",
-} as const
 
 /** What a stop on an error says in the row's description line. */
 const ENDING_WORDS = {
@@ -187,6 +181,7 @@ export function SessionList(props: {
           <>
             <Show when={row().heading}>{(label) => <div class="session-group-label">{label()}</div>}</Show>
             <RowFrame
+              now={now} lastActiveAt={row().lastActiveAt}
               session={row().session} selected={row().session.id === props.selected}
               shown={props.shown !== false} revealSelected={revealSelected}
               active={props.active === index()} onActive={() => props.onActive?.(index())}
@@ -194,7 +189,7 @@ export function SessionList(props: {
               actions={props.actions} dismissTray={dismissTray} unread={row().unread || row().need === "stopped"}
               onOpen={() => props.actions.onSelect(row().session.id)}
             >
-              <SessionBody row={row()} now={now} />
+              <SessionBody row={row()} />
             </RowFrame>
           </>
         )}
@@ -205,13 +200,14 @@ export function SessionList(props: {
       <Key each={found()} by={(entry) => entry.chat.sessionId}>
         {(entry) => (
           <RowFrame
+            now={now} lastActiveAt={entry().chat.lastActivityAt}
             session={entry().session} selected={entry().session.id === props.selected}
             shown={props.shown !== false} found
             reveal={revealOf(entry().session.id)} dragging={draggingOf(entry().session.id)}
             actions={props.actions} dismissTray={dismissTray} unread={unread().has(entry().session.id)}
             onOpen={() => props.actions.onOpenAt?.(entry().chat.sessionId, entry().chat.entryId)}
           >
-            <FoundBody chat={entry().chat} session={entry().session} now={now} />
+            <FoundBody chat={entry().chat} />
           </RowFrame>
         )}
       </Key>
@@ -226,7 +222,7 @@ export function SessionList(props: {
               style={{ "--session-reveal": `${revealOf(error().sessionId)}px` }}
             >
               <div class="session-row-body">
-                <span class="session-lead"><span class="session-dot" /></span>
+                <span class="session-dot" />
                 <span class="session-title">{error().sessionId}</span>
               </div>
               <span class="session-row-actions">
@@ -252,6 +248,8 @@ export function SessionList(props: {
 }
 
 function RowFrame(props: {
+  readonly now: () => number
+  readonly lastActiveAt: number | undefined
   readonly session: SessionSummary
   readonly selected: boolean
   readonly shown: boolean
@@ -268,6 +266,7 @@ function RowFrame(props: {
   readonly children: JSX.Element
 }) {
   const session = () => props.session
+  const when = () => props.lastActiveAt === undefined ? session().lastUpdated : new Date(props.lastActiveAt).toISOString()
   const [hovered, setHovered] = createSignal(false)
   const [focused, setFocused] = createSignal(false)
   const open = () => props.reveal > 0 ? props.dismissTray() : props.onOpen()
@@ -278,7 +277,7 @@ function RowFrame(props: {
   })
   return (
     <div
-      class={props.found ? "session-row session-row-found" : "session-row"}
+      class="session-row"
       ref={(el) => { element = el }}
       role="option"
       aria-selected={props.selected}
@@ -297,7 +296,13 @@ function RowFrame(props: {
       onClick={open}
       onKeyDown={event => { if (event.target === event.currentTarget && event.key === "Enter") { event.preventDefault(); open() } }}
     >
-      {props.children}
+      <div class="session-row-body">
+        <span class="session-dot" classList={{ open: session().active, live: session().working, waiting: session().awaitingAnswer === true }} />
+        <span class="session-title">{session().title}</span>
+        <span class="session-unread" role="img" aria-label="Unread" aria-hidden={!props.unread || undefined} title={props.unread ? "New messages you have not read" : undefined} />
+        <span class="session-when">{formatTimeAgo(when(), props.now())}</span>
+        {props.children}
+      </div>
       <span class="session-row-actions">
         <Show when={props.actions.onPreview}>
           <Show when={props.shown && (props.reveal > 0 || hovered() || focused())}>
@@ -318,67 +323,62 @@ function RowFrame(props: {
   )
 }
 
-function SessionStep(props: { session: SessionSummary }) {
+function SessionBody(props: { row: Row }) {
+  const session = () => props.row.session
+  const stopped = () => props.row.stopped
+  const line = () => {
+    const stop = stopped()
+    return stop ? stopLine(stop) : session().step
+  }
+  const errored = () => { const stop = stopped(); return props.row.need === "error" || (stop !== undefined && stoppedOnError(stop)) }
   return (
-    <span
-      class="session-step"
-      hidden={!props.session.working && !props.session.awaitingAnswer}
-      classList={{ "step-question": props.session.awaitingAnswer === true }}
-    >
-      {props.session.step}
+    <span class="session-meta" aria-busy={session().totalsLoading || session().totalsUpdating || undefined}>
+      <span
+        class="session-step"
+        hidden={!session().working && !session().awaitingAnswer && !line()}
+        classList={{ "step-question": session().awaitingAnswer === true }}
+      >
+        {line()}
+      </span>
+      <Show when={errored()}>
+        <span class="session-badge error" title={stopped() ? "This session stopped on an error" : "This session reports an error"}>error</span>
+      </Show>
+      <SessionDiff session={session()} />
     </span>
   )
 }
 
-function SessionBody(props: { row: Row; now: () => number }) {
-  const session = () => props.row.session
-  const stopped = () => props.row.stopped
-  const description = () => { const stop = stopped(); return stop === undefined ? undefined : stopLine(stop) }
-  const when = () => new Date(props.row.lastActiveAt).toISOString()
-  const errored = () => { const stop = stopped(); return props.row.need === "error" || (stop !== undefined && stoppedOnError(stop)) }
+function FoundBody(props: { chat: FoundChat }) {
+  let passage!: HTMLSpanElement
+  const [excerpt, setExcerpt] = createSignal<string>()
+  createEffect(on(() => props.chat, ({ snippet, excerpt: line }) => {
+    if (!line) {
+      setExcerpt(undefined)
+      return
+    }
+    // Both lines span the same columns. Observe the match, which stays
+    // mounted even when the standing line no longer adds anything.
+    const host = passage.ownerDocument.defaultView!
+    let context: CanvasRenderingContext2D | null | undefined
+    const observer = new host.ResizeObserver(() => {
+      const fits = (text: string) => {
+        context ??= passage.ownerDocument.createElement("canvas").getContext("2d")
+        if (!context) return true
+        context.font = host.getComputedStyle(passage).font
+        return context.measureText(text).width <= passage.clientWidth
+      }
+      setExcerpt(excerptRepeatsSnippet(snippet, line.text, fits) ? undefined : line.text)
+    })
+    observer.observe(passage)
+    onCleanup(() => observer.disconnect())
+  }))
   return (
-    <div class="session-row-body">
-      <span class="session-lead">
-        <span class="session-dot" classList={{ open: session().active, live: session().working, waiting: session().awaitingAnswer === true }} />
+    <>
+      <span ref={(el) => { passage = el }} class="session-found-snippet">
+        <For each={snippetParts(props.chat.snippet)}>{(part) => part.match ? <mark>{part.text}</mark> : <>{part.text}</>}</For>
       </span>
-      <span class="session-title">
-        {session().title}
-      </span>
-      <span class="session-when">{formatTimeAgo(when(), props.now())}</span>
-      <Show when={description()}>{(line) => <span class="session-subtitle">{line()}</span>}</Show>
-      <SessionStep session={session()} />
-      <span class="session-meta" aria-busy={session().totalsLoading || undefined}>
-        <Show when={session().totalsLoading || session().totalsUpdating}><span class="session-totals-loading">{session().totalsLoading ? "totals loading" : "totals updating"}</span></Show>
-        <Show when={props.row.need}>
-          {(need) => <span class="session-badge" classList={{ waiting: need() === "question", stopped: need() === "stopped" && !errored(), error: errored() }} title={errored() && need() === "stopped" ? "This session stopped on an error" : NEED_TITLES[need()]}>{errored() ? "error" : need()}</span>}
-        </Show>
-        {/* A working row always holds the slot of its unread mark, so the
-            mark coming and going never changes the row's height. */}
-        <Show when={session().working || props.row.unread}>
-          <span class="session-badge unread" classList={{ hidden: !props.row.unread }} aria-hidden={!props.row.unread || undefined} title={props.row.unread ? "New messages you have not read" : undefined}>unread</span>
-        </Show>
-        <SessionDiff session={session()} />
-      </span>
-    </div>
-  )
-}
-
-/** A chat that the search found by what was said in it: its title and age,
- *  the matching words with the matches marked, and where the chat stands. */
-function FoundBody(props: { chat: FoundChat; session: SessionSummary; now: () => number }) {
-  return (
-      <div class="session-row-body">
-        <span class="session-lead">
-          <span class="session-dot" classList={{ open: props.session.active, live: props.session.working, waiting: props.session.awaitingAnswer === true }} />
-        </span>
-        <span class="session-title">{props.session.title}</span>
-        <span class="session-when">{formatTimeAgo(props.chat.lastActivityAt === undefined ? props.session.lastUpdated : new Date(props.chat.lastActivityAt).toISOString(), props.now())}</span>
-        <span class="session-found-snippet">
-          <For each={snippetParts(props.chat.snippet)}>{(part) => part.match ? <mark>{part.text}</mark> : <>{part.text}</>}</For>
-        </span>
-        <Show when={props.chat.excerpt}>{(excerpt) => <span class="session-found-excerpt">{excerpt().text}</span>}</Show>
-        <SessionStep session={props.session} />
-      </div>
+      <Show when={excerpt()}>{(line) => <span class="session-found-excerpt">{line()}</span>}</Show>
+    </>
   )
 }
 

@@ -483,7 +483,7 @@ describe("spend-mode admission", () => {
     };
 
     const unreviewed = await refusal();
-    expect(unreviewed.detail).toBe("Subscription paid capacity requires review. Open Auth and select the account.");
+    expect(unreviewed.detail).toBe("Subscription paid capacity requires review. Open Authentication and select the account.");
     // Waiting does not change what the person allowed, so no bound is stated.
     expect(unreviewed.recovery).toEqual({ kind: "none" });
     const skippedCopy = describeAgentFailure(toFailureReason(unreviewed));

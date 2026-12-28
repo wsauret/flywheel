@@ -1,4 +1,4 @@
-import type { providerStatusReading } from "../../../protocol/client/auth/auth-status-state.js"
+import type { accountStateReading } from "../../../protocol/client/auth/auth-status-state.js"
 import type { Accessor } from "solid-js"
 import type { FilteredResult } from "../../components/modal/select/modal-select-types.js"
 import type { PersistedSettingDefinition } from "../../../orchestration/config/schema/setting-definitions.js"
@@ -67,7 +67,7 @@ interface InteractiveRow {
   /** Task terms from the catalog that the name and description do not cover. */
   keywords?: string
   valueTone?: Accessor<"primary" | "textMuted" | undefined>
-  account?: Accessor<ReturnType<typeof providerStatusReading>>
+  account?: Accessor<ReturnType<typeof accountStateReading>>
   /** What overrides the stored switch for this run, shown in the footer. */
   override?: Accessor<string | undefined>
   tokens?: readonly string[]

@@ -210,7 +210,7 @@ export async function mountLiveSessionList(connection: RuntimeConnection) {
 export function mountSessionListBudget() {
   return createRoot((dispose) => {
     const metadata = { awaitingAnswer: true, diffStats: { added: 1, modified: 2, removed: 3 } }
-    const [sessions, setSessions] = createSignal<readonly SessionSummary[]>([summary(metadata)])
+    const [sessions, setSessions] = createSignal<readonly SessionSummary[]>([summary({ awaitingAnswer: true })])
     const [shown, setShown] = createSignal(false)
     const [errors, setErrors] = createSignal<readonly { sessionId: string; scope: "metadata"; reason: string }[]>([])
     const deleted: string[] = []
@@ -341,6 +341,7 @@ export function mountSessionListUnread(sessions: readonly SessionSummary[]) {
       rowOrder: () => nodes(root).flatMap((node) => typeof node.properties["data-session"] === "string" ? [node.properties["data-session"]] : []),
       headings: () => nodes(root).filter((node) => node.properties.class === "session-group-label").map(textContent),
       rowText: (id: string) => { const found = row(id); return found === undefined ? "" : textContent(found) },
+      unreadMark: (id: string) => { const found = row(id); return found && withClass(found, "session-unread") },
       badges: (id: string) => { const found = row(id); return found === undefined ? [] : nodes(found).filter((node) => String(node.properties.class).startsWith("session-badge")) },
       action: (id: string, label: string) => { const found = row(id); return found === undefined ? undefined : nodes(found).find((node) => node.tag === "button" && node.properties.title === label) },
     }

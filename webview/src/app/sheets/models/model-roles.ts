@@ -18,11 +18,13 @@ export interface RoleDescriptor {
   readonly label: string
   readonly description: string
   readonly group: string
+  readonly family?: string
 }
 
 /** One seat the browser can change. */
 export interface SeatRow {
   readonly roleId: string
+  readonly family?: string | undefined
   readonly label: string
   readonly detail?: string
   /** The model, effort, and speed in force, or "not assigned". */
@@ -55,7 +57,7 @@ export function roleGroups(roles: readonly RoleDescriptor[], assignments: readon
     const title = groupLabel(role.group)
     const assigned = assignments.find((row) => row.slot.kind === "role" && row.slot.roleId === role.id)
     const row: SeatRow = {
-      roleId: role.id, label: role.label,
+      roleId: role.id, label: role.label, family: role.family,
       detail: [role.description, assigned?.savedModel ? `Saved: ${assigned.savedModel}` : undefined].filter(Boolean).join(" · "),
       value: assigned ? [assigned.model, modelSeatPace(assigned)].filter(Boolean).join(" · ") : "not assigned",
       mark: assigned && modelAssignmentMark(assigned),

@@ -1,6 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 
 import { describe, expect, it } from "bun:test"
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
+import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { createSignal } from "solid-js"
 import { moduleDomainReader } from "../../../../../src/protocol/client/modules/module-domain.js"
 import type { ProjectNotificationEpisode } from "../../../../../src/protocol/modules/project-notifications.js"
@@ -15,6 +17,7 @@ const [{ testRender }, { createComponent }, { ThemeProvider }, { NotificationsMo
   import("../../../../../src/tui/modules/project-notifications/modal.js"),
 ])
 
+const theme = resolveTheme(flywheelTheme, "dark")
 const [surface] = projectNotificationsTui.surfaces
 const row: ProjectNotificationEpisode = {
   id: "episode-1",
@@ -27,7 +30,7 @@ const row: ProjectNotificationEpisode = {
   expiresAt: Number.MAX_SAFE_INTEGER,
 }
 
-async function frame(notifications: readonly ProjectNotificationEpisode[] | undefined, cursor = 0): Promise<string> {
+async function frame(notifications: readonly ProjectNotificationEpisode[] | undefined, cursor = 0, width = 100) {
   const read = moduleDomainReader((domain) => (domain.domain === "project_notifications" ? notifications : undefined))
   resetNotificationCursor()
   notificationCursor(read)
@@ -47,10 +50,11 @@ async function frame(notifications: readonly ProjectNotificationEpisode[] | unde
         onClose: () => {},
       })
     },
-  }), { width: 100, height: 30 })
+  }), { width, height: 30 })
   try {
     await result.renderOnce()
-    return result.captureCharFrame()
+    const spans = result.captureSpans().lines.flatMap(line => line.spans)
+    return { text: result.captureCharFrame(), color: (title: string) => spans.find(span => span.text.includes(title))?.fg }
   } finally {
     result.renderer.destroy()
   }
@@ -84,52 +88,55 @@ describe("NotificationsModal", () => {
   })
   it("renders curated content and separate primary and dismiss actions", async () => {
     const createdAt = new Date(new Date().getFullYear(), 8, 6, 17, 21).getTime()
-    const rendered = await frame([{ ...row, createdAt }])
+    const { text: rendered, color } = await frame([{ ...row, createdAt }])
     expect(rendered).toContain("Sep 6, 17:21")
     expect(rendered).toContain("Notifications")
-    expect(rendered).toContain("ALERT")
+    expect(rendered).not.toContain("ALERT")
+    expect(color(row.title)?.equals(theme.error)).toBe(true)
     expect(rendered).toContain("Authentication required")
     expect(rendered).toContain("Reconnect Anthropic to continue.")
-    expect(rendered).toContain("Open Auth")
+    expect(rendered).toContain("Open Authentication")
     expect(rendered).toContain("Dismiss")
     const { action: _action, ...actionless } = row
-    const notice = await frame([actionless])
+    const { text: notice, color: warningColor } = await frame([{ ...actionless, severity: "warning" }])
+    expect(notice).not.toContain("WARNING")
+    expect(warningColor(row.title)?.equals(theme.warning)).toBe(true)
     expect(notice).toContain("Reconnect Anthropic to continue.")
     expect(notice).toContain("Dismiss")
-    expect(notice).not.toContain("Open Auth")
+    expect(notice).not.toContain("Open Authentication")
   })
 
   it("keeps wrapped cards and following actions inside the list", async () => {
-    const rendered = await frame([
+    const { text: rendered } = await frame([
       { ...row, message: "This warning has enough curated detail to wrap across several terminal lines without hiding the action that follows it. The full message remains readable even when another notification follows and the lower card is selected." },
       { ...row, id: "episode-2", sourceId: "provider:chatgpt", title: "Second notification", message: "Reconnect ChatGPT to continue.", action: { kind: "open-auth-provider", providerId: "chatgpt" } },
     ], 1)
     const lines = rendered.split("\n")
-    const firstAction = lines.findIndex((line) => line.includes("Open Auth"))
+    const firstAction = lines.findIndex((line) => line.includes("Open Authentication"))
     const secondTitle = lines.findIndex((line) => line.includes("Second notification"))
-    const secondAction = lines.findIndex((line, index) => index > firstAction && line.includes("Open Auth"))
+    const secondAction = lines.findIndex((line, index) => index > firstAction && line.includes("Open Authentication"))
     const footer = lines.findIndex((line) => line.includes("enter open"))
     expect(firstAction).toBeGreaterThanOrEqual(0)
     expect(secondTitle).toBeGreaterThan(firstAction)
     expect(secondAction).toBeGreaterThan(secondTitle)
-    expect(rendered).not.toContain("Open Authentication")
     expect(footer).toBeGreaterThan(secondAction)
     expect(footer - secondAction).toBeLessThanOrEqual(3)
   })
 
   it("hides dismissed and expired episodes", async () => {
-    const loading = await frame(undefined)
+    const { text: loading } = await frame(undefined)
     expect(loading).toContain("Loading notifications...")
     expect(loading).not.toContain("No notifications")
-    const rendered = await frame([{ ...row, dismissedAt: 20 }, { ...row, id: "episode-2", expiresAt: 1 }])
+    const { text: rendered } = await frame([{ ...row, dismissedAt: 20 }, { ...row, id: "episode-2", expiresAt: 1 }])
     expect(rendered).toContain("No notifications")
   })
 
   it("labels retained recovered notifications as resolved", async () => {
-    const rendered = await frame([{ ...row, resolvedAt: 20 }])
-    expect(rendered).toContain("RESOLVED")
+    const { text: rendered, color } = await frame([{ ...row, resolvedAt: 20 }], 0, 44)
+    expect(rendered).toMatch(/Authentication required[\s\S]*Resolved/)
+    expect(color(row.title)?.equals(theme.textMuted)).toBe(true)
     expect(rendered).not.toContain("ALERT")
-    expect(rendered).toContain("Authentication required")
+    expect(rendered).toContain("Open Authentication")
     expect(rendered).toContain("Dismiss")
   })
 })

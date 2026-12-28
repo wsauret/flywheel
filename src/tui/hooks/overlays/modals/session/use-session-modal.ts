@@ -2,7 +2,7 @@ import { commandNotice } from "../../../../context/toast.js"
 import { batch, createMemo, createSignal, onCleanup, untrack } from "solid-js"
 import { errorMessage as extractErrorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { isSessionId } from "../../../../../infra/substrate/session-id.js"
-import { effectiveSessionShortTitle, isActiveActivity, SHORT_TITLE_MAX_CHARS, type SessionCatalogError, type SessionCatalogRow } from "../../../../../protocol/runtime/app-service-types.js"
+import { effectiveSessionShortTitle, isActiveActivity, fitSessionTabTitle, type SessionCatalogError, type SessionCatalogRow } from "../../../../../protocol/runtime/app-service-types.js"
 import { dispatchInterrupt, isInterruptible, offeredSessionControls, resumeMutationType, resumeNotice } from "../../../../../protocol/client/work/session-controls.js"
 import { sessionTitleMatcher } from "../../../../../protocol/client/session/session-title-match.js"
 import { contentResults, createContentSearch, type ContentAnswer } from "../../../../../protocol/client/session/chat-content-search.js"
@@ -40,7 +40,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   const [renameState, setRenameState] = createSignal<SessionRenameState | undefined>()
   const filterEditor = createControlledTextEditor({ value: filterQuery, setValue: handleSessionFilter, policy: SINGLE_LINE_TEXT_ENTRY_POLICY })
   const titleEditor = createControlledTextEditor({ value: () => renameState()?.title ?? "", setValue: (title) => setRenameState((state) => state ? { ...state, title } : state), policy: SINGLE_LINE_TEXT_ENTRY_POLICY })
-  const shortTitleEditor = createControlledTextEditor({ value: () => renameState()?.shortTitle ?? "", setValue: (shortTitle) => setRenameState((state) => state ? { ...state, shortTitle: shortTitle.slice(0, SHORT_TITLE_MAX_CHARS) } : state), policy: SINGLE_LINE_TEXT_ENTRY_POLICY })
+  const shortTitleEditor = createControlledTextEditor({ value: () => renameState()?.shortTitle ?? "", setValue: (shortTitle) => setRenameState((state) => state ? { ...state, shortTitle } : state), policy: SINGLE_LINE_TEXT_ENTRY_POLICY })
   const renameEditor = () => renameState()?.field === "title" ? titleEditor : shortTitleEditor
   // The modal entry of the currently open Sessions modal. Every asynchronous
   // action captures it, so a late completion can only touch its own modal.
@@ -262,10 +262,10 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     setRenameState(undefined)
     if (!state) return
     const title = state.title.trim()
-    const shortTitle = state.shortTitle.trim()
+    const shortTitle = state.shortTitle === state.originalShortTitle ? state.originalShortTitle : fitSessionTabTitle(state.shortTitle.trim())
     const patch = {
       ...(state.title !== state.originalTitle ? { title } : {}),
-      ...(state.shortTitle !== state.originalShortTitle ? { shortTitle } : {}),
+      ...(shortTitle !== state.originalShortTitle ? { shortTitle } : {}),
     }
     if ((patch.title === undefined && patch.shortTitle === undefined) || patch.title === "" || patch.shortTitle === "") return
     void deps.appService.dispatch({ type: "session.rename", sessionId: state.sessionId, ...patch })
@@ -281,7 +281,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     setModalConfirmDelete(undefined)
     const title = session.title
     const shortTitle = effectiveSessionShortTitle(title, session.shortTitle)
-    setRenameState({ sessionId: session.id, title, shortTitle, originalTitle: title, originalShortTitle: shortTitle, field: "shortTitle" })
+    setRenameState({ sessionId: session.id, title, shortTitle, originalTitle: title, originalShortTitle: shortTitle, field: "title" })
     titleEditor.resetEphemeralState({ cursor: title.length })
     shortTitleEditor.resetEphemeralState({ cursor: shortTitle.length })
   }
@@ -297,10 +297,11 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
 
   function actionsForSession(session: SessionCatalogRow): SessionModalAction[] {
     const actions: SessionModalAction[] = [
-      { ...SESSION_ROW_KEYS.delete, onTrigger: () => triggerDelete(session) },
       { ...SESSION_ROW_KEYS.rename, onTrigger: () => beginRename(session) },
-      { ...SESSION_ROW_KEYS.copyId, onTrigger: () => copySessionId(session.id) },
     ]
+    const markAction = markActionFor(session)
+    if (markAction) actions.push(markAction)
+    actions.push({ ...SESSION_ROW_KEYS.copyId, onTrigger: () => copySessionId(session.id) })
     // The row's admitted actions and its live activity decide the controls
     // by the same rule as the prompt hint and the phase line; Resume also opens
     // the session so the person watches it continue. A held status also
@@ -310,9 +311,8 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     const offered = offeredSessionControls(session, status ? isInterruptible(status) : isActiveActivity(session.activity))
     if (offered.primary === "resume") actions.push({ ...SESSION_ROW_KEYS.resume, onTrigger: () => resumeSession(session) })
     if (offered.primary === "interrupt") actions.push({ ...SESSION_ROW_KEYS.interrupt, onTrigger: () => interruptSession(session) })
-    const markAction = markActionFor(session)
-    if (markAction) actions.push(markAction)
     if (session.lifecycleState === "active") actions.push({ ...SESSION_ROW_KEYS.closeChat, onTrigger: () => closeChat(session) })
+    actions.push({ ...SESSION_ROW_KEYS.delete, onTrigger: () => triggerDelete(session) })
     return actions
   }
 
@@ -342,8 +342,8 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
 
   function actionsForCorrupt(row: PickerCorruptRow): SessionModalAction[] {
     return [
-      { ...SESSION_ROW_KEYS.delete, onTrigger: () => triggerCorruptDelete(row) },
       { ...SESSION_ROW_KEYS.copyId, onTrigger: () => copySessionId(row.sessionId) },
+      { ...SESSION_ROW_KEYS.delete, onTrigger: () => triggerCorruptDelete(row) },
     ]
   }
 

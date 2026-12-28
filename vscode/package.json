@@ -1,7 +1,7 @@
 {
   "name": "flywheel",
   "displayName": "Flywheel",
-  "description": "The coding agent that keeps working, inside VS Code. Durable workflows run phases of agents that build, review, repair, and verify, and a run survives a window reload, a crash, an update, or an empty quota. Sign in with the subscriptions you already pay for (Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, OMP Pass), add several accounts of the same paid subscription, and fall back to API keys only when no subscription can serve. Flywheel installs itself the first time the extension starts.",
+  "description": "Run a team of coding agents on your subscriptions, without leaving the editor. Ask for a change and Flywheel edits the files, runs the commands, and checks the result.",
   "version": "0.0.3",
   "publisher": "flywheel-core-team",
   "author": "Wesley Sauret",
@@ -96,7 +96,7 @@
       },
       {
         "command": "flywheel.showRuntimeLog",
-        "title": "Flywheel: Runtime log"
+        "title": "Flywheel: Show the log"
       },
       {
         "command": "flywheel.explainSelection",
@@ -272,13 +272,13 @@
         "flywheel.executablePath": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Absolute path to the `flywheel` executable. When empty, the extension uses the Flywheel its installer placed, then `flywheel` on PATH, and installs the current release when there is neither. Machine-scoped on purpose: this names a program the extension runs, and a workspace that could set it would choose what a cloned repository executes.",
+          "markdownDescription": "Path to the `flywheel` program. Leave empty to use the installed Flywheel.",
           "scope": "machine"
         },
         "flywheel.projectRoot": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Overrides the project root Flywheel opens. When empty, Flywheel applies its own project selection."
+          "markdownDescription": "Folder that Flywheel opens as the project. Leave empty to use the open folder."
         }
       }
     },
@@ -286,12 +286,12 @@
       {
         "id": "flywheel.setup",
         "title": "Get started with Flywheel",
-        "description": "Connect a provider, ask for a change, and see exactly what it did.",
+        "description": "Choose a provider and ask for a change in plain words.",
         "steps": [
           {
             "id": "flywheel.what",
             "title": "What Flywheel is",
-            "description": "The coding agent that keeps working, and records every call and tool run as evidence you can replay.\n[Read how Flywheel works](command:flywheel.showWelcome)",
+            "description": "Ask for a change and Flywheel edits the files, runs the commands, and checks the result. For a bigger job, it can put a team of agents on it. Work continues when you close the window.\n[Read how Flywheel works](command:flywheel.showWelcome)",
             "media": {
               "markdown": "walkthroughs/what.md"
             },
@@ -302,7 +302,7 @@
           {
             "id": "flywheel.connect",
             "title": "Connect a provider",
-            "description": "Flywheel runs the model you already pay for. Pick one and it will ask for just what that provider needs.\n[Connect a provider](command:flywheel.signIn)",
+            "description": "Choose a provider that you already use.\n[Connect a provider](command:flywheel.signIn)",
             "media": {
               "markdown": "walkthroughs/connect.md"
             },
@@ -313,7 +313,7 @@
           {
             "id": "flywheel.ask",
             "title": "Ask for a change",
-            "description": "Ask in plain language and Flywheel edits the files. It is not a window that prints suggestions to copy.\n[Open the Flywheel panel](command:flywheel.focusChat)",
+            "description": "Say what you want in plain words, and Flywheel edits the files.\n[Open the Flywheel panel](command:flywheel.focusChat)",
             "media": {
               "markdown": "walkthroughs/ask.md"
             },

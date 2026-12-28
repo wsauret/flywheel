@@ -47,6 +47,40 @@ describe("Settings capability rows", () => {
     })
   })
 
+  it("warns only when all connected subscription accounts have used up their allowance", () => {
+    createRoot((dispose) => {
+      try {
+        const id = "provider-claude-agent-sdk"
+        const { modal, publishAuth } = createModal({ runtime: moduleRuntime({ capabilities: [id] }) })
+        modal.openSettingsModal()
+        const providerId = "claude_agent_sdk"
+        const login = { source: "oauth", expired: false } as const
+        const spent = { ...login, instanceId: "one", accountCorrelationId: "one", identity: "one", displayLabel: "One" }
+        const other = { ...spent, instanceId: "two", accountCorrelationId: "two" }
+        const provider = { ...login, providerId, displayName: "Anthropic Subscription", kind: "subscription", modelCapable: true, loginMethod: "browser-auth", statusRank: 0, group: "model" } as const
+        const consent = { kind: "available", profileId: "default", usageGeneration: 1, authorityIncarnation: "test", authorityRevision: 1, accounts: [] } as const
+        const auth = {
+          warnings: [], subscriptionSpendConsent: consent, exhaustedAccountIds: [spent.accountCorrelationId],
+          profile: { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] },
+        } as const
+        const reading = rowOf(modal, id).account
+        publishAuth({ ...auth, providers: [{ ...provider, accounts: [spent] }] })
+        expect(reading?.()).toEqual({ text: "Usage exhausted", tone: "warning" })
+        publishAuth({ ...auth, providers: [{ ...provider, accounts: [spent, { ...other, expired: true }] }] })
+        expect(reading?.()).toEqual({ text: "Usage exhausted", tone: "warning" })
+        const providers = [{ ...provider, accounts: [spent, other] }]
+        publishAuth({ ...auth, providers })
+        expect(reading?.()).toEqual({ text: "Connected", tone: "healthy" })
+        publishAuth({ ...auth, providers, exhaustedAccountIds: [spent.accountCorrelationId, other.accountCorrelationId] })
+        expect(reading?.()).toEqual({ text: "Usage exhausted", tone: "warning" })
+        publishAuth({ ...auth, providers: [{ ...provider, expired: true, accounts: [{ ...spent, expired: true }] }] })
+        expect(reading?.()).toEqual({ text: "Expired", tone: "warning" })
+      } finally {
+        dispose()
+      }
+    })
+  })
+
   it("toggles a section boolean and removes its control when the module turns off", async () => {
     await createRoot(async (dispose) => {
       const runtime = moduleRuntime({ capabilities: ["remote"] })

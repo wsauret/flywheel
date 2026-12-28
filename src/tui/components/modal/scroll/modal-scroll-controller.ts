@@ -149,7 +149,7 @@ export function createModalScrollController(): ModalScrollController {
           restoreAnchor()
           if (anchor && --anchor.frames <= 0) anchor = undefined
         },
-        onResize: restoreAnchor,
+        onResize: () => { if (anchor) restoreAnchor(); else sync() },
       })
       if (resetPending) {
         scroll.scrollTo(0)

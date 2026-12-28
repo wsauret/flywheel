@@ -286,7 +286,7 @@ Terminal spinners stay vertically centered beside the text throughout each rotat
 
 A session appears active in tab and session indicators while Flywheel owes work for it, including while its parent agent waits for running background commands, subagents, or workflows. It appears idle only after Flywheel yields the turn to the user.
 
-The terminal session picker shows a muted ○ for inactive but openable sessions, a steady green ● for active sessions waiting for work, and a blinking ● for sessions doing work. Inactivity does not use an error or unavailable symbol.
+The terminal session picker marks a working session with the spinner of its tab and an open session that waits for work with a muted dot. A closed session has no mark. Nothing in a closed session's row suggests an error or that it cannot open.
 
 ## PI-INTERACTION-105: A session's prompt shows its activity in every view
 
@@ -430,7 +430,7 @@ On every client, Find can match every occurrence of text or a regular expression
 
 ## PI-INTERACTION-178: The session list search finds a session by what was said in it
 
-On every client, the session list search finds a session whose title, short title, or id has a word that starts with each typed word, as the person types. Below those, sessions with a person or agent message that holds every typed word show best first, each with the matching words, when the session was last active, and where it stands. Opening such a row lands its transcript on the best match and briefly marks it. In a list of several projects, messages match in projects with an open tab, and one row searches the others.
+On every client, typing finds sessions whose title, short title, or id has a word starting with each typed word. Below those, sessions with a person or agent message containing every typed word appear best first, each with the matching words and when the session was last active. Where the session stands shows below, unless that line already holds the matching words. Opening a row lands on the best match and briefly marks it. Across projects, messages match in projects with an open tab, and one row searches the others.
 
 ## PI-INTERACTION-180: Typing in the Sessions modal always searches
 
@@ -548,7 +548,7 @@ Session navigation lists sessions only. The terminal session picker, the web ses
 
 Automatically generated tab titles capitalize the first letter of every word. Their longer session titles keep natural sentence casing.
 
-People can edit a session's tab title and longer description independently. Tab titles have a 14-character limit.
+People can edit a session's title and its shorter terminal tab title independently. A tab title has at most 14 characters. A generated one ends at a whole word, unless its first word alone is too long.
 
 ## PI-INTERACTION-042: An open session is always served
 

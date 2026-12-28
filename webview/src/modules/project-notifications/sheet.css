@@ -4,18 +4,12 @@
   margin: 0 0 var(--fw-s2);
 }
 .notification-head { display: flex; align-items: baseline; gap: var(--fw-s2); }
-.notification-severity {
-  font-size: var(--fw-text-2xs);
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--fw-warning);
-}
-.notification-alert .notification-severity { color: var(--fw-error); }
-.notification-resolved .notification-severity { color: var(--fw-fg-muted); }
-.notification-title { font-weight: 600; font-size: var(--fw-text-sm); }
+.notification-title { font-weight: 600; font-size: var(--fw-text-sm); overflow-wrap: anywhere; color: var(--fw-warning); }
+.notification-alert .notification-title { color: var(--fw-error); }
+.notification-resolved .notification-title, .notification-status { color: var(--fw-fg-muted); }
+.notification-status { margin-left: auto; font-size: var(--fw-text-xs); }
 /* When it was raised, at the row's far edge: a reader opening the sheet later
    needs to know whether this is fresh or from this morning. */
 .notification-time { margin-left: auto; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .notification-message { margin: var(--fw-s1) 0 var(--fw-s2); color: var(--fw-fg-muted); font-size: var(--fw-text-sm); word-break: break-word; }
-.notification-actions { display: flex; gap: var(--fw-s2); }
+.notification-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--fw-s2); }

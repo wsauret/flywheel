@@ -32,6 +32,44 @@ async function clickText(result: Awaited<ReturnType<typeof testRender>>, text: s
   await result.mockMouse.click(x, y)
 }
 describe("Usage account browser", () => {
+  it.each([44, 120])("shows only available account actions across views at %s columns", async width => {
+    const source = fixtures.usageAccounts.sources[0]!
+    if (source.kind !== "subscription" || source.observation.state !== "supported") throw new Error("Expected a supported subscription")
+    const detail = { ...fixtures.usageMetric("extra", "Extra", 0.2), detail: true as const }
+    const accounts = { ...fixtures.usageAccounts, sources: [{ ...source, observation: { ...source.observation, metrics: [detail] } }, fixtures.usageAccounts.sources[2]!] }
+    const currentScroll = createModalScrollController()
+    const onRefresh = mock(() => {})
+    const { result, setProps } = await renderUsage({ accounts, history: fixtures.usageHistory, spend: structuredClone(fixtures.usageSpend), currentScroll, spendScroll: createModalScrollController(), onRefresh }, width, 24)
+    try {
+      const initial = result.captureCharFrame().split("\n")
+      const bottom = initial.findIndex(line => line.includes("╰"))
+      const start = initial.findIndex(line => line.includes("↑↓ account"))
+      expect(start).toBeGreaterThan(0)
+      const footer = async () => {
+        await result.renderOnce()
+        const lines = result.captureCharFrame().split("\n")
+        expect(lines[bottom]).toContain("╰")
+        return lines.slice(start, bottom).map(line => line.split("│")[1]?.trim()).filter(Boolean).join(" · ")
+      }
+      expect(await footer()).toBe("↑↓ account · pgup/pgdn scroll · c details · tab view · r refresh · esc close")
+      setProps("selectedSourceId", "api:openai")
+      expect(await footer()).toBe("↑↓ account · tab view · r refresh · esc close")
+      await clickText(result, "r refresh")
+      expect(onRefresh).toHaveBeenCalledTimes(1)
+      setProps("selectedSourceId", "chatgpt:work")
+      expect(await footer()).toBe("↑↓ account · pgup/pgdn scroll · c details · tab view · r refresh · esc close")
+      setProps("view", "spend")
+      expect(await footer()).toBe("↑↓ select · ←→ range · enter open account · tab view · r refresh · esc close")
+      setProps("selectedSourceId", "legacy:inactive")
+      setProps("spend", { ...fixtures.usageSpend, sources: fixtures.usageSpend.sources.filter(({ active }) => !active) })
+      expect(await footer()).toBe("↑↓ select · ←→ range · tab view · r refresh · esc close")
+      setProps("spend", { ...fixtures.usageSpend, sources: [] })
+      expect(await footer()).toBe("←→ range · tab view · r refresh · esc close")
+      setProps("view", "history")
+      expect(await footer()).toBe("←→ range · tab view · r refresh · esc close")
+    } finally { result.renderer.destroy() }
+  })
+
   it("cuts the domain of a long address before the name, clear of the scrollbar", async () => {
     const source = fixtures.usageAccounts.sources[0]
     if (source?.kind !== "subscription") throw new Error("Expected the first Usage fixture to be a subscription")

@@ -175,7 +175,7 @@ describe("starting the account service from the editor", () => {
     const failed = encodeServeStatusRecord({ flywheel: "serve.startup.failed", error: "the registered account service did not start listening within 65 seconds" })
     const { log, lines } = recordingLog()
     const { result, spawned } = await startWith([(child) => child.finish(1, [failed])], { log })
-    assert.deepEqual(lines.at(-1), { level: "error", line: "serve ensure failed: The Flywheel runtime could not start: the registered account service did not start listening within 65 seconds" })
+    assert.deepEqual(lines.at(-1), { level: "error", line: "serve ensure failed: Flywheel could not start: the registered account service did not start listening within 65 seconds" })
     assert.deepEqual(result, { ok: false, failure: { kind: "startup_failed", error: "the registered account service did not start listening within 65 seconds" } })
     assert.deepEqual(spawned, [["serve", "ensure"]])
   })
@@ -185,7 +185,7 @@ describe("the editor's log of the account service start", () => {
   test("names an older release's refusal of serve ensure in its own words, not its record", async () => {
     const { log, lines } = recordingLog()
     const { result } = await startWith([(child) => child.finish(1, [], [JSON.stringify({ ts: 1, type: "log.error", payload: { service: "default", message: "Unknown serve option: ensure" } })])], { log })
-    assert.equal(!result.ok && describeStartFailure(result.failure), "The Flywheel runtime exited with code 1.\nUnknown serve option: ensure")
+    assert.equal(!result.ok && describeStartFailure(result.failure), "Flywheel exited with code 1.\nUnknown serve option: ensure")
     assert.ok(lines.every((entry) => !entry.line.includes("{")), JSON.stringify(lines))
   })
 })

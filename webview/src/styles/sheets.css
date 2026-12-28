@@ -117,6 +117,7 @@
   border-top: 1px solid var(--fw-hairline);
 }
 
+.model-family { padding-inline-start: var(--fw-s3); }
 .workflow-model-phase:has(.sheet-section) + .workflow-model-phase:not(:has(.sheet-section)) { margin-top: var(--fw-s3); }
 .sheet-section {
   overflow-wrap: anywhere;

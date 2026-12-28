@@ -18,8 +18,9 @@ import { Icon, ICONS } from "../../controls/icons.js"
 
 function previewStats(row: SessionRow | undefined): string {
   if (!row || row.totalsLoading) return "Loading totals..."
-  return [formatDuration(row.durationMs), formatCostSplit(row.totalCost, row.totalBilledCost), row.priceUnavailable && "price unavailable",
-    `${formatTokens(row.totalTokens)} tokens`, `${Math.round(row.contextPercent)}% context`].filter(Boolean).join(" · ")
+  const context = Math.round(row.contextPercent)
+  return [Math.round(row.durationMs) > 0 && formatDuration(row.durationMs), formatCostSplit(row.totalCost, row.totalBilledCost), row.priceUnavailable && "price unavailable",
+    row.totalTokens > 0 && `${formatTokens(row.totalTokens)} tokens`, context > 0 && `${context}% context`].filter(Boolean).join(" · ")
 }
 
 function previewText(block: FrontendOutputBlock): string {
@@ -105,18 +106,19 @@ export function SessionButtons(props: { session: SessionSummary; unread: boolean
     if (props.unread) return props.actions.onMarkRead ? "read" : undefined
     return session().kind === "chat" && !session().awaitingAnswer && props.actions.onMarkUnread ? "unread" : undefined
   }
+  const markLabel = () => mark() === "read" ? "Mark read" : "Mark unread"
   return <>
     {/* One button for both marks: a read patch changes its words and
         keeps the node, so a focused button keeps its focus. */}
     <Show when={mark() !== undefined}>
       <button
         class="row-action"
-        title={mark() === "read" ? "Mark read" : "Mark unread"}
+        title={markLabel()}
         aria-label={`Mark ${session().title} ${mark() ?? ""}`}
         onClick={event => invoke(event, mark() === "read" ? props.actions.onMarkRead : props.actions.onMarkUnread)}
       >
         <Icon path={mark() === "read" ? ICONS.check : ICONS.unread} size={13} />
-        <span class="row-action-label">{mark() === "read" ? "Read" : "Unread"}</span>
+        <span class="row-action-label">{markLabel()}</span>
       </button>
     </Show>
     <Show when={props.actions.onCopy}>

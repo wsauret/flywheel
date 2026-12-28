@@ -14,7 +14,7 @@ export function buildModelModalItems(
   const titles = { agents: "Agents", background: "Background" }
   const assignmentItems: ModelAssignmentItem[] = []
   for (const group of ROLE_GROUP_ORDER) {
-    const items = hierarchyItems(partitioned[group], expandedGroups)
+    const items = flattenModalDisclosureTree(hierarchyNodes(partitioned[group]), expandedGroups)
     if (group === "core") assignmentItems.push(...items)
     else appendHeadedItems(assignmentItems, titles[group], items)
   }
@@ -74,10 +74,6 @@ function partitionAssignments(assignments: readonly ModelAssignmentRow[]): Parti
     result[group].push(row)
   }
   return result
-}
-
-function hierarchyItems(rows: readonly ModelAssignmentRow[], expandedGroups: ReadonlySet<string>): ModelAssignmentItem[] {
-  return flattenModalDisclosureTree(hierarchyNodes(rows), expandedGroups)
 }
 
 function hierarchyNodes(rows: readonly ModelAssignmentRow[]): ModalDisclosureNode<ModelAssignmentContent>[] {

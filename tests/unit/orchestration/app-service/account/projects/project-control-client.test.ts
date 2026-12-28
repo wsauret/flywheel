@@ -184,6 +184,7 @@ describe("account project control client", () => {
     }
     expect(await client.dispatch({ type: "session.rename", sessionId: "local-1", title: "Chosen session name" })).toMatchObject({ ok: true, sessionCatalogRow: { title: "Chosen session name", shortTitle: "Original tab" } })
     expect(writes).toEqual([{ label: "Chosen session name" }])
+    expect(await client.dispatch({ type: "session.rename", sessionId: "local-1", shortTitle: "How Orders Work" })).toMatchObject({ ok: true, sessionCatalogRow: { shortTitle: "How Orders" } })
     const shortRename = Schema.decodeUnknownSync(FrontendMutationSchema)({ type: "session.rename", sessionId: "local-1", shortTitle: "12345678901234567890" })
     expect(await client.dispatch(shortRename)).toMatchObject({ ok: true, sessionCatalogRow: { title: "Chosen session name", shortTitle: "12345678901234" } })
     expect(await client.dispatch({ type: "session.rename", sessionId: "local-1", title: "Long description ".repeat(10) })).toMatchObject({ ok: true, sessionCatalogRow: { title: "Long description ".repeat(10).trim(), shortTitle: "12345678901234" } })

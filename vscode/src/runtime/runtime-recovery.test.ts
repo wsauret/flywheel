@@ -18,7 +18,7 @@ describe("finding or starting the account service again after a connection found
       log: { info: () => {} },
     })
 
-    await assert.rejects(recovery.ensureRuntime(), { message: "The Flywheel runtime could not start: no disk" })
+    await assert.rejects(recovery.ensureRuntime(), { message: "Flywheel could not start: no disk" })
   })
 
   test("shares one start per loss, logs one reconnect and ignores late requests", async () => {
@@ -38,7 +38,7 @@ describe("finding or starting the account service again after a connection found
     recovery.observeState("connected")
 
     assert.deepEqual(lines, [
-      "a runtime connection found nothing listening; finding or starting the account service",
+      "Flywheel did not answer; finding or starting the account service",
       "reconnected to the account service after a connection found nothing listening",
     ])
 

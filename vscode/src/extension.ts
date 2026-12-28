@@ -4,6 +4,8 @@ import { Redacted } from "effect"
 
 import { createRuntimeConnection, type RuntimeConnection } from "../../src/protocol/client/runtime/connection.js"
 import { CATALOG_PALETTE_COMMANDS, type CatalogPaletteCommand } from "./catalog-commands.js"
+import { HOST_ACTION_NAMES } from "../../src/protocol/client/host/host-action-names.js"
+import { sessionTitleProblem } from "../../src/protocol/runtime/app-service-types.js"
 import { openSheetCommand, type ClientCommand } from "../../src/protocol/client/host/host-contract.js"
 import { summarizeProviders } from "../../src/protocol/client/providers/provider-summary.js"
 import { installedLauncherPath, updateRepository } from "../../src/protocol/installation.js"
@@ -239,6 +241,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       await previous?.dispose()
       const settled = await establishRuntime({
         projectRoot: resolveProjectRoot,
+        // Keep executablePath machine-scoped: an opened repository must not choose the program we run.
         resolve: () => resolveRuntime({ configured: vscode.workspace.getConfiguration("flywheel").get<string>("executablePath"), launcher, minimumVersion: MINIMUM_RUNTIME_VERSION }),
         install: async () => {
           // The extension build always compiles in a release repository
@@ -256,7 +259,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           return installed.ok ? { ok: true, runtime: { executable: launcher, version: installed.version, source: "launcher" } } : installed
         },
         start: (runtime, projectRoot, onStep) => {
-          output.appendLine(`runtime ${runtime.version} (${runtime.source}) at ${runtime.executable}`)
+          output.appendLine(`Flywheel ${runtime.version} (${runtime.source}) at ${runtime.executable}`)
           return prepareAccountRuntime({ ...supervision(runtime.executable, projectRoot), onPhase: onStep })
         },
         now: Date.now,
@@ -322,12 +325,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(
     vscode.commands.registerCommand("flywheel.showRuntimeLog", () => output.show()),
     vscode.commands.registerCommand("flywheel.showWelcome", async () => {
-      // A rendered document rather than the walkthrough. VS Code puts a
-      // walkthrough's real content in a media pane beside its step list, and
-      // with the panel open beside it there is no room for one, so a reader
-      // gets the one-line step titles and nothing else, which is how the most
-      // interesting product in the window came across as a thin mystery.
-      const doc = vscode.Uri.joinPath(context.extensionUri, "docs", "about-flywheel.md")
+      // vsce lowercases the README filename in the packaged extension.
+      const doc = vscode.Uri.joinPath(context.extensionUri, context.extensionMode === vscode.ExtensionMode.Production ? "readme.md" : "README.md")
       try {
         await vscode.commands.executeCommand("markdown.showPreview", doc)
       } catch (cause) {
@@ -387,12 +386,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("flywheel.switchSession", withRuntime((runtime) => pickSession(runtime, "Switch to session", async (row) => {
       panel.revealCommand({ type: "selectSession", sessionId: row.id })
     }))),
-    vscode.commands.registerCommand("flywheel.renameSession", withRuntime((runtime) => pickSession(runtime, "Edit session description", async (row) => {
+    vscode.commands.registerCommand("flywheel.renameSession", withRuntime((runtime) => pickSession(runtime, HOST_ACTION_NAMES["flywheel.renameSession"], async (row) => {
       const title = await vscode.window.showInputBox({
-        title: "Edit session description",
+        title: HOST_ACTION_NAMES["flywheel.renameSession"],
         value: row.title,
-        prompt: "Change the longer description. The tab title stays the same.",
-        validateInput: (value) => (value.trim().length === 0 ? "A description cannot be empty." : undefined),
+        prompt: "Title of the session",
+        validateInput: sessionTitleProblem,
       })
       if (title === undefined) return
       await runtime.connection.dispatch({ type: "session.rename", sessionId: row.id, title: title.trim() })
@@ -442,18 +441,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   paintStatus()
   void start()
 
-  // Shown once, ever. An extension that explains itself on every window is an
-  // extension the user learns to dismiss without reading.
   if (context.globalState.get("flywheel.welcomed") !== true) {
     void context.globalState.update("flywheel.welcomed", true)
     // On a new profile the sidebar can open with no view container chosen,
     // so the panel is opened by name: the first thing a new user sees of
     // Flywheel is the panel saying what it is doing, never an empty box.
     void panel.reveal()
-    void vscode.commands.executeCommand("flywheel.showWelcome")
-    // The checklist alongside it, for someone who would rather be walked
-    // through than read. Second, because it is the thinner of the two.
-    void vscode.commands.executeCommand("flywheel.showSetupChecklist")
   }
 
   void offerSshAutoInstall(context, output).catch((cause) => {

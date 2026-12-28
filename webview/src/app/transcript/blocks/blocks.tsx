@@ -6,6 +6,7 @@ import { ClientContext } from "../../client-context.js"
 import { markdownPreview } from "../../../../../src/protocol/client/markdown-preview.js"
 import { toolActivity, toolProcess, type ProcessStatus } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { reviewNoticeEntry, watchDeliveryWindow, watchRowView } from "../../../../../src/protocol/transcript/notice-rows.js"
+import { splitFailureText } from "../../../../../src/protocol/transcript/failure-text.js"
 import { isRefusedLaunchEntry } from "../../../../../src/protocol/transcript/refused-launch.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import type { RoleAssignmentView } from "../../../../../src/protocol/auth/role-protocol-types.js"
@@ -134,11 +135,7 @@ function OrdinaryBlock(props: BlockProps) {
       </Match>
 
       <Match when={props.block.kind === "text" ? props.block : undefined}>
-        {(block) => (
-          <div class="message">
-            <Markdown class="block assistant" source={block().content} />
-          </div>
-        )}
+        {(block) => <div class="message"><Markdown class="block assistant" source={block().content} /></div>}
       </Match>
 
       {/* A thought reaches here only while Show thinking is on; the transcript
@@ -188,7 +185,11 @@ function OrdinaryBlock(props: BlockProps) {
       <Match when={props.block.kind === "system" ? props.block : undefined}>
         {(block) => (
           <div class="block system" classList={{ error: block().level === "error", "returned-input": isReturnedInputNotice(block().id), watch: block().watch !== undefined }}>
-            <Show when={block().watch} fallback={block().message}>
+            <Show when={block().watch} fallback={
+              <Show when={block().level === "error"} fallback={block().message}>
+                <FailureText text={block().message} />
+              </Show>
+            }>
               {(watch) => <WatchRowBody watch={watch()} message={block().message} sessionId={props.sessionId} disclosure={props.disclosure} disclosureId={`watch:${block().id}`} />}
             </Show>
           </div>
@@ -196,11 +197,7 @@ function OrdinaryBlock(props: BlockProps) {
       </Match>
 
       <Match when={props.block.kind === "divider" ? props.block : undefined}>
-        {(block) => (
-          <div class="divider">
-            <span>{block().label}</span>
-          </div>
-        )}
+        {(block) => <div class="divider"><span>{block().label}</span></div>}
       </Match>
 
       <Match when={props.block.kind === "agentGroup" ? props.block : undefined}>
@@ -304,6 +301,11 @@ function Thought(props: { content: string; streaming: boolean; disclosure: Block
       </Show>
     </div>
   )
+}
+
+function FailureText(props: { text: string }) {
+  const failure = createMemo(() => splitFailureText(props.text))
+  return <>{failure().message}<Show when={failure().providerWords}>{words => <div class="provider-words">{words()}</div>}</Show></>
 }
 
 /** A runtime-injected message: the prompt of an agent of a workflow, a system nudge. It is

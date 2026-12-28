@@ -109,11 +109,11 @@ export function describeInstallFailure(failure: InstallFailure): string {
   const tail = (lines: readonly string[]): string => lines.length === 0 ? "" : `\n${lines.join("\n")}`
   switch (failure.kind) {
     case "fetch_failed":
-      return `Flywheel could not be installed: the installer could not be downloaded from ${failure.url} (${failure.detail}). Choose Try again to run it again.`
+      return `The installer could not be downloaded from ${failure.url} (${failure.detail}).`
     case "installer_failed":
-      return `Flywheel could not be installed: the installer from ${failure.url} ${failure.exitCode === null ? "did not run" : `exited with code ${failure.exitCode}`}. Choose Try again to run it again.${tail(failure.lastLines)}`
+      return `The installer from ${failure.url} ${failure.exitCode === null ? "did not run" : `exited with code ${failure.exitCode}`}.${tail(failure.lastLines)}`
     case "launcher_silent":
-      return `Flywheel was installed from ${failure.url}, but ${failure.launcher} does not answer. Choose Try again to run it again.${tail(failure.lastLines)}`
+      return `Flywheel was installed from ${failure.url}, but ${failure.launcher} does not answer.${tail(failure.lastLines)}`
     case "launcher_too_old":
       return `The installer from ${failure.url} installed Flywheel ${failure.version}, and this extension needs ${failure.minimum} or newer.`
   }

@@ -25,6 +25,7 @@ import {
   providerErrorProse,
   type ProviderErrorCopy,
 } from "../../../infra/providers/llm/errors/provider-error-copy.js";
+import { PROVIDER_DETAIL_MARKER } from "../../../protocol/transcript/failure-text.js";
 import type { AgentFailureReason } from "../types.js";
 
 export type AgentFailureCopy = ProviderErrorCopy;
@@ -134,7 +135,7 @@ export function blockedFailureMessage(copy: AgentFailureCopy): string {
   const action = copy.action && copy.guidance?.includes(copy.action.command) !== true
     ? `${copy.action.label} with ${copy.action.command}.`
     : undefined
-  return [copy.message, copy.guidance, action, copy.detail ? `Provider detail: ${boundProviderDetail(copy.detail)}` : undefined]
+  return [copy.message, copy.guidance, action, copy.detail ? `${PROVIDER_DETAIL_MARKER}${boundProviderDetail(copy.detail)}` : undefined]
     .filter((part): part is string => part !== undefined)
     .join(" ")
 }

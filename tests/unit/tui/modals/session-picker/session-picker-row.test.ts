@@ -68,7 +68,7 @@ async function plain(row: PickerSessionRow, overrides: Partial<RowInput> = {}): 
     rowWidth: 80,
     selected: false,
     isWorking: false,
-    blinkOn: true,
+    spinner: "⠖",
     now,
     timeAgoWidth: 3,
     ...overrides,
@@ -83,12 +83,13 @@ describe("SessionPickerRow", () => {
       rowWidth: 100,
       selected,
       isWorking: false,
-      blinkOn: false,
+      spinner: "⠲",
       now,
       timeAgoWidth: 3,
     })
-    const counts = selected ? ["+38", "~0", "-0"] : ["+1", "~2", "-3"]
-    expect(chunks.filter((chunk) => counts.includes(chunk.text)).map((chunk) => chunk.fg)).toEqual([theme.success, theme.warning, theme.error])
+    const counts = selected ? ["+38"] : ["+1", "~2", "-3"]
+    expect(chunks.filter((chunk) => counts.includes(chunk.text)).map((chunk) => chunk.fg)).toEqual(selected ? [theme.success] : [theme.success, theme.warning, theme.error])
+    expect(chunks.some(chunk => /^[+~-]0$/.test(chunk.text))).toBe(false)
     expect(chunks[0]?.text).toBe(selected ? "> " : "  ")
     expect(chunks[0]?.fg).toEqual(selected ? theme.primary : theme.textMuted)
     expect((chunks[0]?.attributes ?? 0) & createTextAttributes({ dim: true })).toBe(0)
@@ -98,19 +99,18 @@ describe("SessionPickerRow", () => {
   })
 
   it.each([
-    { lifecycleState: "inactive", isWorking: false, blinkOn: false, glyph: "○ ", color: theme.textMuted },
-    { lifecycleState: "active", isWorking: false, blinkOn: false, glyph: "● ", color: theme.success },
-    { lifecycleState: "active", isWorking: true, blinkOn: true, glyph: "● ", color: theme.success },
-    { lifecycleState: "active", isWorking: true, blinkOn: false, glyph: "● ", color: theme.textMuted },
-    { lifecycleState: "inactive", isWorking: true, blinkOn: true, glyph: "● ", color: theme.success },
-  ] as const)("styles the $glyph indicator for $lifecycleState, working=$isWorking, blink=$blinkOn", async ({ lifecycleState, isWorking, blinkOn, glyph, color }) => {
+    { lifecycleState: "inactive", isWorking: false, spinner: "⠲", glyph: "  ", color: theme.textMuted },
+    { lifecycleState: "active", isWorking: false, spinner: "⠲", glyph: "● ", color: theme.textMuted },
+    { lifecycleState: "active", isWorking: true, spinner: "⠖", glyph: "⠖ ", color: theme.success },
+    { lifecycleState: "active", isWorking: true, spinner: "⠲", glyph: "⠲ ", color: theme.success },
+  ] as const)("styles the $glyph indicator for $lifecycleState, working=$isWorking", async ({ lifecycleState, isWorking, spinner, glyph, color }) => {
     const chunks = await rowChunks({
       row: pickerRow(session({ lifecycleState })),
       theme,
       rowWidth: 80,
       selected: false,
       isWorking,
-      blinkOn,
+      spinner,
       now,
       timeAgoWidth: 3,
     })
@@ -128,7 +128,7 @@ describe("SessionPickerRow", () => {
     { lifecycleState: "inactive", isWorking: false },
     { lifecycleState: "active", isWorking: true },
   ] as const)("marks a waiting $lifecycleState chat, working=$isWorking, with the question mark in the warning colour", async ({ lifecycleState, isWorking }) => {
-    const chunks = await rowChunks({ row: pickerRow(session({ lifecycleState })), theme, rowWidth: 80, selected: false, isWorking, mark: "question", blinkOn: false, now, timeAgoWidth: 3 })
+    const chunks = await rowChunks({ row: pickerRow(session({ lifecycleState })), theme, rowWidth: 80, selected: false, isWorking, mark: "question", spinner: "⠲", now, timeAgoWidth: 3 })
     const mark = chunks[1]
     expect(mark?.text).toBe("? ")
     expect(mark?.fg).toEqual(theme.warning)
@@ -144,7 +144,7 @@ describe("SessionPickerRow", () => {
   ] as const)("renders a $mark stop with its mark, its detail line, and the age of the stop", async ({ mark, ending, glyph, markTone, detail, detailTone }) => {
     const stopped = { sessionId: "session-1", ending, firstLine: "All tests pass.", stoppedAt: now - 2 * 3_600_000, stopKey: "entry-1" }
     const row = pickerRow(session({ lastUpdated: new Date(now - 60_000).toISOString() }), { group: "Needs you", lastActiveAt: stopped.stoppedAt, stopped })
-    const result = await testRender(() => createComponent(SessionPickerRow, { row, theme, rowWidth: 60, selected: false, isWorking: false, mark, blinkOn: true, now, timeAgoWidth: 3, rowIndex: 0, onRowClick: () => {} }), { width: 60, height: 2 })
+    const result = await testRender(() => createComponent(SessionPickerRow, { row, theme, rowWidth: 60, selected: false, isWorking: false, mark, spinner: "⠖", now, timeAgoWidth: 3, rowIndex: 0, onRowClick: () => {} }), { width: 60, height: 2 })
     try {
       await result.renderOnce()
       const lines = result.renderer.root.getChildren()[0]?.getChildren().map((text) => {
@@ -162,16 +162,16 @@ describe("SessionPickerRow", () => {
     }
   })
 
-  // Unread messages mark a working chat beside its working dot, so the row
+  // Unread messages mark a working chat beside its spinner, so the row
   // still says that its agent works (PI-INTERACTION-188). The mark keeps one
   // column on every row, whatever the diff stats after the title take.
-  it("marks unread messages of a working chat in the accent in one column beside its working dot", async () => {
-    const unread = await rowChunks({ row: pickerRow(session({ lifecycleState: "active", diffStats: { added: 12, modified: 345, removed: 6 } })), theme, rowWidth: 80, selected: false, isWorking: true, mark: "unread", blinkOn: true, now, timeAgoWidth: 3 })
-    const selected = await rowChunks({ row: pickerRow(session({ lifecycleState: "active" })), theme, rowWidth: 80, selected: true, isWorking: true, mark: "unread", blinkOn: true, now, timeAgoWidth: 3 })
+  it("marks unread messages of a working chat in the accent in one column beside its spinner", async () => {
+    const unread = await rowChunks({ row: pickerRow(session({ lifecycleState: "active", diffStats: { added: 12, modified: 345, removed: 6 } })), theme, rowWidth: 80, selected: false, isWorking: true, mark: "unread", spinner: "⠖", now, timeAgoWidth: 3 })
+    const selected = await rowChunks({ row: pickerRow(session({ lifecycleState: "active" })), theme, rowWidth: 80, selected: true, isWorking: true, mark: "unread", spinner: "⠖", now, timeAgoWidth: 3 })
     for (const chunks of [unread, selected]) {
       const text = chunks.map((chunk) => chunk.text).join("")
       expect(text.indexOf("•")).toBe(1)
-      expect(text.slice(2).startsWith("● Session")).toBe(true)
+      expect(text.slice(2).startsWith("⠖ Session")).toBe(true)
       expect(chunks.find((chunk) => chunk.text === "•")?.fg).toEqual(theme.accent)
       expect(text.indexOf("•", 2)).toBe(-1)
     }
@@ -180,7 +180,7 @@ describe("SessionPickerRow", () => {
   it("keeps the age of a stop in its column after a title of wide characters", async () => {
     const stopped = { sessionId: "session-1", ending: { kind: "completed" }, firstLine: "完了しました。", stoppedAt: now - 2 * 3_600_000, stopKey: "entry-1" } as const
     const row = pickerRow(session({ title: "日本語のとても長いタイトルがここにあります。日本語のとても長いタイトル" }), { group: "Needs you", lastActiveAt: stopped.stoppedAt, stopped })
-    const result = await testRender(() => createComponent(SessionPickerRow, { row, theme, rowWidth: 40, selected: false, isWorking: false, mark: "stopped", blinkOn: true, now, timeAgoWidth: 3, rowIndex: 0, onRowClick: () => {} }), { width: 40, height: 2 })
+    const result = await testRender(() => createComponent(SessionPickerRow, { row, theme, rowWidth: 40, selected: false, isWorking: false, mark: "stopped", spinner: "⠖", now, timeAgoWidth: 3, rowIndex: 0, onRowClick: () => {} }), { width: 40, height: 2 })
     try {
       await result.renderOnce()
       const frame = result.captureSpans()
@@ -197,7 +197,7 @@ describe("SessionPickerRow", () => {
   it("keeps every line of a stopped row legible while its delete waits on the confirmation", async () => {
     const stopped = { sessionId: "session-1", ending: { kind: "failed", failure: "api_overloaded" }, firstLine: "", stoppedAt: now - 60_000, stopKey: "entry-1" } as const
     const row = pickerRow(session(), { group: "Needs you", lastActiveAt: stopped.stoppedAt, stopped })
-    const result = await testRender(() => createComponent(SessionPickerRow, { row, theme, rowWidth: 60, selected: true, isWorking: false, mark: "failed", blinkOn: true, now, timeAgoWidth: 3, confirmDeleteSessionId: "session-1", rowIndex: 0, onRowClick: () => {} }), { width: 60, height: 2 })
+    const result = await testRender(() => createComponent(SessionPickerRow, { row, theme, rowWidth: 60, selected: true, isWorking: false, mark: "failed", spinner: "⠖", now, timeAgoWidth: 3, confirmDeleteSessionId: "session-1", rowIndex: 0, onRowClick: () => {} }), { width: 60, height: 2 })
     try {
       await result.renderOnce()
       const lines = result.renderer.root.getChildren()[0]?.getChildren().map((text) => {
@@ -212,15 +212,21 @@ describe("SessionPickerRow", () => {
     }
   })
 
-  it("fits the current prefix, ellipsized title and right-aligned time in the foreground row", async () => {
+  it("fits the current suffix, ellipsized title and right-aligned time in the foreground row", async () => {
     const width = 42
     const row = pickerRow(session({ title: "A very long session title that cannot possibly fit" }))
     const text = await plain(row, { rowWidth: width, foregroundId: row.id })
 
-    expect(text).toStartWith("  (current) ")
+    expect(text).toContain("…  current")
     expect(text.length).toBe(width)
     expect(text).toContain("…")
     expect(text.slice(-3)).toBe(" 5m")
+  })
+
+  it("keeps the current title and time with large line counts at 44 columns", async () => {
+    const row = pickerRow(session({ title: "Generated fixtures", diffStats: { added: 123456, modified: 24567, removed: 18000 } }))
+    const text = await plain(row, { rowWidth: 38, foregroundId: row.id })
+    expect(text).toMatch(/^    G.*  current +\+\S+ ~\S+ -\S+ +5m$/)
   })
 
   it("leaves unknown diff chips blank until totals arrive", async () => {
@@ -242,6 +248,21 @@ describe("SessionPickerRow", () => {
     expect(text).toEndWith(" 5m")
   })
 
+  it("does not allocate a third line for the same passage with different cuts", async () => {
+    const row: PickerFoundRow = {
+      kind: "found", id: "found:session-1", session: session(),
+      found: { sessionId: "session-1", entryId: "e1", snippet: "...the [kafka]\nconsumer...", excerpt: { source: "final", text: "Fix the kafka consumer lag…" } },
+    }
+    const result = await testRender(() => createComponent(SessionPickerRow, { row, theme, rowWidth: 60, selected: false, isWorking: false, spinner: "⠖", now, timeAgoWidth: 3, rowIndex: 0, onRowClick: () => {} }), { width: 60, height: 3 })
+    try {
+      await result.renderOnce()
+      expect(result.renderer.root.getChildren()[0]?.height).toBe(2)
+      expect(result.captureCharFrame()).toContain("the kafka consumer")
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
   it("renders a chat found by its messages with its title line, its last activity, the marked matching words, and where it stands", async () => {
     const found: PickerFoundRow = {
       kind: "found",
@@ -249,7 +270,7 @@ describe("SessionPickerRow", () => {
       session: session({ title: "Graph matcher" }),
       found: { sessionId: "session-1", lastActivityAt: now - 2 * 3_600_000, entryId: "e1", snippet: "fix the [kafka]\nconsumer lag", excerpt: { source: "checkpoint", text: "PR 5132 waits on review" } },
     }
-    const result = await testRender(() => createComponent(SessionPickerRow, { row: found, theme, rowWidth: 60, selected: false, isWorking: false, blinkOn: true, now, timeAgoWidth: 3, rowIndex: 0, onRowClick: () => {} }), { width: 60, height: 3 })
+    const result = await testRender(() => createComponent(SessionPickerRow, { row: found, theme, rowWidth: 60, selected: false, isWorking: false, spinner: "⠖", now, timeAgoWidth: 3, rowIndex: 0, onRowClick: () => {} }), { width: 60, height: 3 })
     try {
       await result.renderOnce()
       const lines = result.renderer.root.getChildren()[0]?.getChildren().map((text) => {
@@ -257,7 +278,7 @@ describe("SessionPickerRow", () => {
         return [...text.content.chunks]
       }) ?? []
       const plainLines = lines.map((chunks) => chunks.map((chunk) => chunk.text).join("").trimEnd())
-      expect(plainLines[0]?.startsWith("  ○ Graph matcher")).toBe(true)
+      expect(plainLines[0]?.startsWith("    Graph matcher")).toBe(true)
       expect(plainLines[0]?.endsWith(" 2h")).toBe(true)
       expect(plainLines.slice(1)).toEqual(["    fix the kafka consumer lag", "    PR 5132 waits on review"])
       const match = lines[1]?.find((chunk) => chunk.text === "kafka")
@@ -272,7 +293,7 @@ describe("SessionPickerRow", () => {
 
   it("renders corrupt rows with the session id, an error marker, and confirm-delete text", async () => {
     const corrupt: PickerCorruptRow = { kind: "corrupt", id: "corrupt:broken", sessionId: "broken", reason: "bad fact" }
-    const base = { theme, rowWidth: 60, selected: false, isWorking: false, blinkOn: true, now, timeAgoWidth: 3 }
+    const base = { theme, rowWidth: 60, selected: false, isWorking: false, spinner: "⠖", now, timeAgoWidth: 3 }
 
     const chunks = await rowChunks({ ...base, row: corrupt })
     const text = chunks.map((chunk) => chunk.text).join("")

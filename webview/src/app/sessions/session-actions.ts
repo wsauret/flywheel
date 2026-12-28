@@ -3,7 +3,8 @@ import { sessionNoun, summaryOf } from "../../client/session/view-state.js"
 import { useClient } from "../client-context.js"
 import { copySessionId } from "./copy/session-copy.js"
 import type { SessionListActions } from "./session-list.js"
-import { effectiveSessionShortTitle, SHORT_TITLE_MAX_CHARS, type SessionTitlePatch } from "../../../../src/protocol/runtime/app-service-types.js"
+import { HOST_ACTION_NAMES } from "../../../../src/protocol/client/host/host-action-names.js"
+import { effectiveSessionShortTitle, fitSessionTabTitle, sessionTitleProblem, TAB_TITLE_LABEL, type SessionTitlePatch } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { ClientContextValue, ConfirmRequest } from "../client-context.js"
 import { createComponent, createSignal } from "solid-js"
 import { PreviewSheet } from "./preview/session-preview.js"
@@ -14,19 +15,25 @@ export async function promptSessionRename(client: ClientContextValue, sessionId:
   if (row === undefined) return
   const originalTitle = row.title
   const originalShortTitle = effectiveSessionShortTitle(originalTitle, row.shortTitle)
-  const [shortTitle, setShortTitle] = createSignal(originalShortTitle)
+  const [tabDraft, setTabDraft] = createSignal(originalShortTitle)
   const title = await client.prompt({
-    title: "Rename session",
-    label: "Description",
+    title: HOST_ACTION_NAMES["flywheel.renameSession"],
+    label: "Title",
     initialValue: originalTitle,
-    secondaryField: { label: `Tab title (${SHORT_TITLE_MAX_CHARS} characters)`, initialValue: originalShortTitle, maxLength: SHORT_TITLE_MAX_CHARS, onChange: (value) => setShortTitle(value.slice(0, SHORT_TITLE_MAX_CHARS)), validate: () => shortTitle().trim().length === 0 ? "A tab title cannot be empty." : undefined },
+    secondaryField: {
+      label: TAB_TITLE_LABEL,
+      initialValue: originalShortTitle,
+      onChange: setTabDraft,
+      validate: () => tabDraft().trim().length === 0 ? "A tab title cannot be empty." : undefined,
+    },
     confirmLabel: "Rename",
-    validate: (value) => value.trim().length === 0 ? "A description cannot be empty." : undefined,
+    validate: sessionTitleProblem,
   })
   if (title === undefined) return
+  const shortTitle = tabDraft() === originalShortTitle ? originalShortTitle : fitSessionTabTitle(tabDraft().trim())
   const patch: SessionTitlePatch = {
     ...(title !== originalTitle ? { title: title.trim() } : {}),
-    ...(shortTitle() !== originalShortTitle ? { shortTitle: shortTitle().trim() } : {}),
+    ...(shortTitle !== originalShortTitle ? { shortTitle } : {}),
   }
   if (patch.title !== undefined || patch.shortTitle !== undefined) client.actions.renameSession(sessionId, patch)
 }

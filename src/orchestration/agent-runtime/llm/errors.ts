@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js";
 import type { QuotaExhaustionObservation } from "./routing/provider-availability-types.js";
 import type { ProviderErrorCopy, ProviderRecovery, RequestFault } from "../../../infra/providers/llm/errors/provider-error-copy.js";
 import type { ModelRefusal } from "../../../infra/providers/auth/provider-models/provider-model-catalog-store.js";
@@ -145,7 +146,7 @@ export function classifyQuotaError(status: number | undefined, message: string, 
   return undefined;
 }
 
-export const SUBSCRIPTION_PAID_REVIEW_DETAIL = "Subscription paid capacity requires review. Open Auth and select the account.";
+export const SUBSCRIPTION_PAID_REVIEW_DETAIL = `Subscription paid capacity requires review. Open ${KERNEL_COMMAND_NAMES.auth} and select the account.`;
 
 /** A model that cannot serve now, and why. */
 export interface UnservedModel {

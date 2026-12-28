@@ -156,20 +156,19 @@ describe("the list", () => {
     expect({ title, next }).toEqual({ title: "Flywheel", next: "/projects" })
     expect(body).toContain('<span class="path" title="/one/app">/one/app</span>')
     expect(body).toContain('<span class="path" title="/two/app">/two/app</span>')
-    // One state cue per row: the state names starting or closing, and the
-    // control that is not available yet keeps its name.
-    expect(body).toContain('aria-label="Open app (/one/app)" disabled aria-disabled="true">Open</button>')
-    expect(body).toContain('aria-label="Open closing" disabled aria-disabled="true">Open</button>')
+    expect([...body.matchAll(/<span class="state">([^<]+)<\/span>/g)].map(match => match[1])).toEqual(["starting", "closing", "asleep"])
+    expect(body).toContain('aria-label="Open app (/one/app)" disabled aria-disabled="true">')
+    expect(body).toContain('aria-label="Open closing" disabled aria-disabled="true">')
     expect(body).toContain('value="/projects/b/open" aria-label="Retry app (/two/app)">Retry</button>')
     expect(body).toContain('<span role="alert">release &lt;failed&gt;</span>')
     expect(body).toContain('value="/projects/d/open" aria-label="Retry &lt;delta&gt;">Retry</button>')
-    expect(body).toContain('value="/projects/e/open" aria-label="Open echo">Open</button>')
-    expect(body).toContain('href="http://127.0.0.1:43110/#token=f" aria-label="Open foxtrot">Open</a>')
-    // Only an asleep or failed project can go, and every row keeps the cell.
+    expect(body).toContain('value="/projects/e/open" aria-label="Open echo"><span aria-hidden="true">→</span></button>')
+    expect(body).toContain('href="http://127.0.0.1:43110/#token=f" aria-label="Open foxtrot"><span aria-hidden="true">→</span></a>')
+    // Only an asleep or failed project can go.
     expect([...body.matchAll(/value="\/projects\/(\w)\/forget" aria-label="([^"]+)"/g)].map((match) => [match[1], match[2]])).toEqual([
       ["b", "Remove app (/two/app) from this list"], ["e", "Remove echo from this list"],
     ])
-    expect(body.match(/<span class="remove"><\/span>/g)?.length).toBe(4)
+    expect(body).not.toMatch(/<(?:a|button) [^>]*>(?:(?!<\/a>|<\/button>).)*<button /)
 
     hub.state.projects = [asleep("e", "echo"), opened("f", "foxtrot")]
     expect((await hub.view("/projects")).next).toBeUndefined()

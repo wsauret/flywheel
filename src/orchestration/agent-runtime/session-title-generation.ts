@@ -11,7 +11,7 @@ import type { Agent, AgentFactory, AgentPurpose } from "./types.js"
 import type { RuntimeConversation } from "./request/runtime-conversation.js"
 import { createAgentGeneration } from "./runner/turn-host/host.js"
 import { redactMessage } from "../session/conversation/redact-message.js"
-import { SHORT_TITLE_MAX_CHARS } from "../../protocol/runtime/app-service-types.js"
+import { effectiveSessionShortTitle, SHORT_TITLE_MAX_CHARS } from "../../protocol/runtime/app-service-types.js"
 import { TITLE_GENERATION_ROLE_ID, type RoleResolver } from "../config/roles.js"
 import { quickTitleFromMessage, titleCaseWords, TITLE_MAX_CHARS, type SessionTitles } from "../session/metadata/session-title.js"
 
@@ -371,7 +371,7 @@ async function generateViaLLMWithModel(
       }
       const titles = {
         full: full.slice(0, TITLE_MAX_CHARS),
-        short: titleCaseWords(short).slice(0, SHORT_TITLE_MAX_CHARS),
+        short: effectiveSessionShortTitle(titleCaseWords(short)),
       }
       log.info("generated session titles", { model, fullLength: titles.full.length, shortLength: titles.short.length })
       return { titles, retryAfterEnvironmentRefresh: false }

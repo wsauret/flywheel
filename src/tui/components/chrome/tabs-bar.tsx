@@ -3,6 +3,7 @@
 import type { MouseEvent, RGBA } from "@opentui/core"
 import type { Accessor } from "solid-js"
 import { For, createEffect, createMemo, createSignal, on, untrack } from "solid-js"
+import { fitSessionTabTitle } from "../../../protocol/runtime/app-service-types.js"
 import { BOLD } from "../../terminal/text-attributes.js"
 import { truncateToWidth } from "../../terminal/text.js"
 import { CellColumn, type CellColumnState, type Gutter } from "./cell-column.js"
@@ -68,7 +69,10 @@ interface DragState {
 function layoutTabs(tabs: readonly TabPresentation[], available: number): Layout {
   if (tabs.length === 0) return { items: [], hasOverflow: false, visibleCount: 0 }
   const labelMax = Math.max(1, TAB_WIDTH - TAB_FRAME - GUTTER_SLOT)
-  const items = tabs.map((tab) => ({ tab, title: truncateToWidth(tab.title, labelMax, "") }))
+  const items = tabs.map((tab) => {
+    const prefix = truncateToWidth(tab.title, labelMax, "")
+    return { tab, title: fitSessionTabTitle(tab.title, prefix.length) }
+  })
   const visibleCount = wholeTabs(available, tabs.length)
   return { items, hasOverflow: visibleCount < tabs.length, visibleCount }
 }

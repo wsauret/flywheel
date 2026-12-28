@@ -5,7 +5,7 @@ import { useTheme } from "@tui/context/theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
 import { displayWidth, shareWidth, truncateToWidth } from "@tui/terminal/text"
 import { BOLD } from "@tui/terminal/text-attributes"
-import { createEffect, createMemo, For, type JSX, on, onCleanup, Show, untrack } from "solid-js"
+import { createEffect, createMemo, For, Index, type JSX, on, onCleanup, Show, untrack } from "solid-js"
 import type { SubscriptionUsageMetric } from "../../../infra/providers/llm/usage/subscription-usage.js"
 import { INCOMPLETE_USAGE, capFor, capNote, activityLines, consentStatus, shortDate, spendDetail, spendRows, windowActivity, type SpendRow, USAGE_HISTORY_RANGES, accountLogins, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageSpendResult, type UsageSubscriptionObservation, formatUsageValue, formatUsagePercent, historySeries, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, spendAmounts, usageCountTotal, usageFraction, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageStatusLine, usageResetText, usageWindowTone } from "../../../protocol/modules/subscription-usage.js"
 
@@ -14,7 +14,7 @@ import { sparkline } from "../../components/charts/sparkline.js"
 
 import { ModalFrame } from "../../components/modal/modal-frame.js"
 import { computeModalWidth } from "../../components/modal/modal-layout.js"
-import { usageFooterRows } from "./footer.js"
+import { usageFooterRows, type UsageFooterVariant } from "./footer.js"
 import { Section } from "../../components/modal/modal-section.js"
 import { Button } from "../../components/controls/button.js"
 import type { UsageModalView, UsageResetAttempt, UsageResetOutcome } from "./use-usage-modal.js"
@@ -411,25 +411,38 @@ function HistoryView(props: Pick<UsageModalProps, "history" | "currentScroll" | 
   </box>
 }
 
-function footerLines(view: UsageModalView, width: number) {
-  const hints = usageFooterRows({ view }).flatMap(row => row.split(HINT_SEPARATOR))
-  if (view !== "accounts") hints.push("pgup/pgdn scroll")
+function footerLines(variant: UsageFooterVariant, width: number) {
+  const hints = usageFooterRows(variant).filter(Boolean).flatMap(row => row.split(HINT_SEPARATOR))
   return wrapHints([...hints, "r refresh", "esc close"], width)
 }
 
-function UsageFooter(props: Pick<UsageModalProps, "view" | "onRefresh"> & { width: number; height: number }) {
+function UsageFooter(props: UsageModalProps & { width: number; height: number }) {
   const { theme } = useTheme()
+  const variant = createMemo((): UsageFooterVariant => {
+    const view = props.view
+    const sources = (view === "accounts" ? props.accounts : view === "spend" ? props.spend : props.history)?.sources ?? []
+    // Spend also has a selectable Total row.
+    const multiple = view === "spend" ? sources.length > 0 : sources.length > 1
+    if (view === "spend") return { view, multiple, open: !!props.spend?.sources.find(source => source.sourceId === props.selectedSourceId)?.active }
+    if (view === "history") return { view, multiple }
+    const selected = props.accounts?.sources.find(source => source.sourceId === props.selectedSourceId) ?? props.accounts?.sources[0]
+    return { view, multiple, scroll: props.currentScroll.hasOverflow(), details: !!selected && !!accountObservation(selected)?.metrics.some(isDetailWindow) }
+  })
+  // Overflow changes during layout. Patch mounted cells before paint, including
+  // the refresh target when wrapping moves it to another line.
+  const lines = createMemo(() => {
+    const wrapped = footerLines(variant(), props.width)
+    return Array.from({ length: props.height }, (_, index) => wrapped[index] ?? "")
+  })
   return <box flexDirection="column" height={props.height}>
-    <For each={footerLines(props.view, props.width)}>{line => {
-      const [before, after] = line.split("r refresh")
+    <Index each={lines()}>{line => {
+      const parts = createMemo(() => line().split("r refresh"))
       return <box flexDirection="row">
-        <text fg={theme.textMuted}>{before}</text>
-        <Show when={after !== undefined}>
-          <box onMouseDown={props.onRefresh}><text fg={theme.primary}>r refresh</text></box>
-          <text fg={theme.textMuted}>{after}</text>
-        </Show>
+        <text fg={theme.textMuted} content={parts()[0] ?? ""} />
+        <box onMouseDown={props.onRefresh}><text fg={theme.primary} content={parts()[1] === undefined ? "" : "r refresh"} /></box>
+        <text fg={theme.textMuted} content={parts()[1] ?? ""} />
       </box>
-    }}</For>
+    }}</Index>
   </box>
 }
 
@@ -442,7 +455,7 @@ export function UsageModal(props: UsageModalProps) {
   const { theme } = useTheme()
   const { termWidth, termHeight } = useModalDimensions(MAX_USAGE_MODAL_WIDTH, { reservedRows: MODAL_CHROME_ROWS, maxHeight: Number.MAX_SAFE_INTEGER })
   const layout = createMemo(() => computeUsageModalLayout(termWidth()))
-  const footerHeight = createMemo(() => Math.max(...USAGE_TABS.map(view => footerLines(view, layout().contentWidth).length)))
+  const footerHeight = createMemo(() => Math.max(...USAGE_TABS.map(view => footerLines({ view }, layout().contentWidth).length)))
   const bodyHeight = createMemo(() => usageBodyHeight(termHeight() + 2 - footerHeight()))
   const contentMaxHeight = createMemo(() => Math.max(1, bodyHeight() - usageReservedRows(props.view, props.accounts?.sources.length ?? 0)))
   const confirming = () => props.resetAttempt?.kind === "reviewing" || props.resetAttempt?.kind === "busy"

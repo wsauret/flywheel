@@ -26,11 +26,16 @@ test("resolution keeps the notification article and current actions until dismis
     const article = mounted.elements().find(node => node.tag === "article")
     const dismiss = mounted.button("Dismiss")
     assert.ok(article && dismiss)
+    assert.equal(article.properties["aria-label"], "alert")
+    assert.doesNotMatch(mounted.text(), /alert/i)
     dismiss.focus()
     mounted.publish(structuredClone(initial))
     assert.ok(mounted.elements().includes(article))
     const current = { ...episode, title: "Current title", message: "Current detail", action: { kind: "open-settings" as const } }
     mounted.publish({ modules: { project_notifications: [current] } })
+    const recovery = mounted.button("Open Settings")
+    assert.ok(recovery)
+    assert.equal(recovery.properties.class, "primary")
     const resolved = projectNotificationsDomain.view.patch({ kind: "project_notifications.resolved", sourceId: episode.sourceId, episodeId: episode.id, resolvedAt: 20 }, [current])
     assert.ok(resolved)
     mounted.publish({ modules: { project_notifications: [...resolved] } })
@@ -38,8 +43,10 @@ test("resolution keeps the notification article and current actions until dismis
     assert.ok(mounted.elements().includes(dismiss))
     assert.equal(dismiss.ownerDocument.activeElement, dismiss)
     assert.deepEqual(article.properties.classList, { "notification-alert": false, "notification-resolved": true })
-    assert.match(mounted.text(), /resolved.*Current title.*Current detail/)
-    const action = mounted.button("Open settings")?.properties.onClick
+    assert.match(mounted.text(), /Current title.*Current detail.*Resolved/)
+    assert.equal(mounted.button("Open Settings"), recovery)
+    assert.equal(recovery.properties.class, "ghost-text")
+    const action = recovery.properties.onClick
     assert.equal(typeof action, "function")
     if (typeof action === "function") action()
     assert.deepEqual(mounted.calls(), [["settings", undefined]])
@@ -59,8 +66,8 @@ test("resolution keeps the notification article and current actions until dismis
 test("the sheet distinguishes loading, empty, and a notice with only Dismiss", () => {
   const loading = renderNotifications(null)
   assert.match(loading, /aria-busy="true">Reading/)
-  assert.doesNotMatch(loading, /Nothing needs your attention/)
-  assert.match(renderNotifications([]), /Nothing needs your attention/)
+  assert.doesNotMatch(loading, /No notifications/)
+  assert.match(renderNotifications([]), /No notifications/)
   const notice = renderNotifications([{
     id: "notice", sourceId: "development:bug-report-triage", title: "Bug reports need triage",
     message: "1 bug report waits for triage. Run /bug-report-triage.", severity: "warning",

@@ -1,3 +1,4 @@
+import { PROVIDER_DETAIL_MARKER } from "../../../transcript/failure-text.js"
 import type { LoadedWorkflowView, WorkflowTree, WorkflowTreeAgent, WorkflowTreeCoverage, WorkflowTreeDisposition, WorkflowTreeJoin, WorkflowTreeLoop, WorkflowTreeNode, WorkflowTreePhase, WorkflowTreeSelection, WorkflowTreeRound } from "../../../session/workflow-view-protocol-types.js"
 
 type WorkflowAttempt = LoadedWorkflowView["attempts"][number]
@@ -6,7 +7,7 @@ type WorkflowAttempt = LoadedWorkflowView["attempts"][number]
  *  no second line, such as the parent agent. A client's agent view shows the
  *  two parts apart. */
 export function agentFailureText({ reason, providerDetail }: { readonly reason: string; readonly providerDetail?: string | undefined }): string {
-  return providerDetail === undefined ? reason : `${reason} Provider detail: ${providerDetail}`
+  return providerDetail === undefined ? reason : `${reason} ${PROVIDER_DETAIL_MARKER}${providerDetail}`
 }
 
 /** One list of a tree workflow as its progress reads it: the last phase of

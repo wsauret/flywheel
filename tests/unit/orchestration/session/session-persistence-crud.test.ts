@@ -67,7 +67,7 @@ describe("SessionMetadataStore", () => {
     for (const shortLabel of [undefined, "", "An existing title longer than fourteen"]) {
       const id = await store.create(minimalSession({ label: "Original description", ...(shortLabel !== undefined ? { shortLabel } : {}) }));
       await store.updateLabel(id, { label: "New description" }, "user");
-      expect((await store.readOrThrow(id)).shortLabel).toBe(shortLabel || "Original descr");
+      expect((await store.readOrThrow(id)).shortLabel).toBe(shortLabel || "Original");
     }
   });
 

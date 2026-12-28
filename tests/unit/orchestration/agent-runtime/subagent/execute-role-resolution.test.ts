@@ -7,7 +7,7 @@ import { rmSync } from "node:fs";
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js";
 import { Schema } from "effect";
 import { RoleSettingsSchema } from "../../../../../src/infra/providers/role-settings.js";
-import type { ResolvedRole } from "../../../../../src/orchestration/config/roles.js";
+import { DEFAULT_ROLES, type ResolvedRole } from "../../../../../src/orchestration/config/roles.js";
 import type { RuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-types.js";
 import { buildRegistry, makeContext, makeDeps, settleDispatchedWork, makeMockRunnerFactory, runnerEffort, TEST_RATIONALE } from "./_fixtures.js";
 
@@ -93,7 +93,7 @@ describe("subagent tool — execute role resolution", () => {
       agentRegistry.set("reviewer-code-data-integrity", {
         kind: "persona",
         name: "reviewer-code-data-integrity",
-        description: "Reviews durable data behavior.",
+        description: DEFAULT_ROLES["reviewer-data-integrity"].description,
         role: "reviewer-data-integrity",
         tools: ["read", "search", "list"],
         maxTurns: 50,

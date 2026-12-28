@@ -11,7 +11,7 @@ import type { FilteredResult } from "../components/modal/select/modal-select-typ
 import { Button } from "../components/controls/button.js"
 import { MODAL_FRAME_HORIZONTAL_INSET, ModalFrame } from "../components/modal/modal-frame.js"
 import { displayWidth, useWrappedLineCount } from "../terminal/text.js"
-import { MODAL_CONTROL_COPY, MODAL_FRAME_WIDTHS } from "../components/modal/modal-copy.js"
+import { backgroundFooter, MODAL_CONTROL_COPY, MODAL_FRAME_WIDTHS } from "../components/modal/modal-copy.js"
 import { ModalFooter } from "../components/modal/modal-footer.js"
 import { useHoverHighlight } from "../components/controls/use-hover-highlight.js"
 import { KERNEL_COMMAND_NAMES } from "../../protocol/commands/command-names.js"
@@ -24,6 +24,7 @@ interface BackgroundModalProps {
   cursor: number
   navigationRevision: number
   hasWork: boolean
+  hasOutput: boolean
   filter: BackgroundIndexFilter
   /** What the list says when it shows no row. */
   empty: string
@@ -74,6 +75,11 @@ function FilterToggle(props: { filter: BackgroundIndexFilter; onFilter: (filter:
 export function BackgroundModal(props: BackgroundModalProps) {
   const { theme } = useTheme()
   const { modalWidth, listMaxHeight, footerLines } = useModalDimensions(MODAL_FRAME_WIDTHS.background, { footerRows: () => [MODAL_CONTROL_COPY.background[0]] })
+  const footer = createMemo(() => {
+    const selected = props.result.rows[props.cursor]
+    const row = selected?.kind === "option" ? selected.option.value.row : undefined
+    return backgroundFooter(row !== undefined, props.hasOutput, row && canStopBackgroundRow(row) ? backgroundStopWord(row) : undefined)
+  })
   const wrappedLineCount = useWrappedLineCount()
   // A Cancel question takes the footer's place with its title, its detail,
   // its buttons, and a blank line before each of the last two, so the list
@@ -186,7 +192,7 @@ export function BackgroundModal(props: BackgroundModalProps) {
         </scrollbox>
         <Show when={props.cancelQuestion === undefined}>
           <box paddingTop={1}>
-            <ModalFooter rows={[MODAL_CONTROL_COPY.background[0]]} />
+            <ModalFooter rows={[footer()]} lines={footerLines()} />
           </box>
         </Show>
       </Show>

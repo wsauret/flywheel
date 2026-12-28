@@ -60,7 +60,7 @@ describe("generateSessionTitle — resilience", () => {
 
   it("truncates a persistently over-limit title and logs lengths without its text", async () => {
     const longTitle = "Confidential Merger Codename Bluebird Review Of The Acquisition Terms"
-    const turn = `TITLE: ${longTitle}\nSHORT: Bluebird`
+    const turn = `TITLE: ${longTitle}\nSHORT: Bluebird Acquisition`
     const records: DebugLogRecordInput[] = []
     await Log.init({ forward: (record) => { records.push(record) } })
     try {

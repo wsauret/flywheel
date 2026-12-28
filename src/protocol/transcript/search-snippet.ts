@@ -22,3 +22,21 @@ export function snippetParts(snippet: string): SnippetPart[] {
   return snippet.split(/(\[[^\]]*\])/).filter((part) => part.length > 0).map((part) =>
     part.startsWith("[") && part.endsWith("]") ? { text: part.slice(1, -1), match: true } : { text: part, match: false })
 }
+
+/** Ignore emphasis and cut marks. When the two passages start alike, the
+ *  standing line only adds information if its first difference fits. */
+export function excerptRepeatsSnippet(snippet: string, excerpt: string, fits?: (text: string) => boolean): boolean {
+  const passage = (text: string) => text.replace(/\s+/g, " ").trim().replace(/^(?:…|\.\.\.)|(?:…|\.\.\.)$/g, "").trim()
+  const match = passage(snippetParts(snippet).map(part => part.text).join(""))
+  const shown = passage(excerpt)
+  if (!match || !shown) return false
+  if (shown.includes(match) || match.includes(shown)) return true
+  if (!fits || match[0] !== shown[0] || fits(shown)) return false
+  let prefix = ""
+  for (const letter of shown) {
+    const differs = !match.startsWith(letter, prefix.length)
+    prefix += letter
+    if (differs) return !fits(prefix + "…")
+  }
+  return false
+}

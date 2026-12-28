@@ -66,25 +66,30 @@ export function parentRoleId(roleId: RoleId): RoleId | undefined {
   return familyRole(roleId);
 }
 
+/** Heading above members of a model role family, not above its default. */
+export function roleFamilyHeading(roleId: RoleId): string | undefined {
+  return parentRoleId(roleId) === "reviewer" ? "Reviewers" : undefined;
+}
+
 export const DEFAULT_ROLES = {
   chat: { id: "chat", label: "Main agent", group: "core", order: 0, description: "Replies to you in a session." },
   [WORKFLOW_AGENT_ROLE_ID]: { id: WORKFLOW_AGENT_ROLE_ID, label: "Workflow", group: "agents", order: 0, description: "Runs the agents of workflows." },
   reviewer: { id: "reviewer", label: "Reviewer", group: "agents", order: 1, description: "Reviews code and plans as a subagent." },
-  "reviewer-quality": { id: "reviewer-quality", label: "Quality", group: "agents", order: 2, description: "Reviews correctness and maintainability." },
-  "reviewer-elegance": { id: "reviewer-elegance", label: "Elegance", group: "agents", order: 3, description: "Reviews structural elegance." },
-  "reviewer-design": { id: "reviewer-design", label: "Design", group: "agents", order: 4, description: "Reviews user-facing interface work." },
-  "reviewer-data-integrity": { id: "reviewer-data-integrity", label: "Data Integrity", group: "agents", order: 5, description: "Reviews durable data behavior." },
-  "reviewer-performance": { id: "reviewer-performance", label: "Performance", group: "agents", order: 6, description: "Reviews runtime and resource costs." },
-  "reviewer-security": { id: "reviewer-security", label: "Security", group: "agents", order: 7, description: "Reviews trust boundaries and exploitability." },
-  "reviewer-mechanism": { id: "reviewer-mechanism", label: "Mechanism", group: "agents", order: 8, description: "Verifies precise runtime mechanisms." },
-  "reviewer-uat": { id: "reviewer-uat", label: "UAT", group: "agents", order: 9, description: "Exercises user-visible behavior." },
+  "reviewer-quality": { id: "reviewer-quality", label: "Quality", group: "agents", order: 2, description: "Finds bugs and code that is hard to maintain." },
+  "reviewer-elegance": { id: "reviewer-elegance", label: "Elegance", group: "agents", order: 3, description: "Finds code that could be simpler." },
+  "reviewer-design": { id: "reviewer-design", label: "Design", group: "agents", order: 4, description: "Reviews screens and wording." },
+  "reviewer-data-integrity": { id: "reviewer-data-integrity", label: "Data Integrity", group: "agents", order: 5, description: "Finds ways to lose or damage data." },
+  "reviewer-performance": { id: "reviewer-performance", label: "Performance", group: "agents", order: 6, description: "Finds slow or wasteful code." },
+  "reviewer-security": { id: "reviewer-security", label: "Security", group: "agents", order: 7, description: "Finds security holes." },
+  "reviewer-mechanism": { id: "reviewer-mechanism", label: "Mechanism", group: "agents", order: 8, description: "Checks that the code works as claimed." },
+  "reviewer-uat": { id: "reviewer-uat", label: "UAT", group: "agents", order: 9, description: "Tries the change as a user would." },
   explorer: { id: "explorer", label: "Explorer", group: "agents", order: 10, description: "Investigates the codebase without changing it." },
   implementer: { id: "implementer", label: "Implementer", group: "agents", order: 11, description: "Implements scoped tasks as a subagent." },
   ship: { id: "ship", label: "Ship", group: "agents", order: 12, description: "Publishes verified repository changes." },
   advisor: { id: "advisor", label: "Advisor", group: "agents", order: 13, description: "Provides a second opinion." },
   [LEARNING_REVIEW_ROLE_ID]: { id: LEARNING_REVIEW_ROLE_ID, label: "Learning Review", group: "background", order: 0, description: "Reviews sessions for lessons to keep." },
   [MEMORY_CURATION_ROLE_ID]: { id: MEMORY_CURATION_ROLE_ID, label: "Memory Curation", group: "background", order: 1, description: "Proposes how to prune and move memory entries." },
-  [TITLE_GENERATION_ROLE_ID]: { id: TITLE_GENERATION_ROLE_ID, label: "Title Generation", group: "background", order: 2, description: "Generates automatic session titles." },
+  [TITLE_GENERATION_ROLE_ID]: { id: TITLE_GENERATION_ROLE_ID, label: "Title Generation", group: "background", order: 2, description: "Names new sessions and workflows." },
   [BENCHMARK_JUDGE_ROLE_ID]: { id: BENCHMARK_JUDGE_ROLE_ID, label: "Benchmark Judge", group: "background", moduleOwned: true, order: 3, description: "Evaluates benchmark results." },
   [SCRIPT_MODEL_CALL_ROLE_ID]: { id: SCRIPT_MODEL_CALL_ROLE_ID, label: "Script Model Calls", group: "background", order: 4, description: "Answers single model calls that scripts make." },
 } as const satisfies RoleMetadataRegistry;

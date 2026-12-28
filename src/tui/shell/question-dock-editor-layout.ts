@@ -48,6 +48,8 @@ export interface QuestionDockEditorLayout {
 /** Lays out an editable question row once for terminal rendering, styling, and mouse hit testing. */
 export function layoutQuestionDockEditor(options: {
   prefix: string
+  /** Display cells before the choice label. */
+  indent?: number
   value: string
   cursor: number
   selection: TextEntrySelection | null
@@ -56,10 +58,14 @@ export function layoutQuestionDockEditor(options: {
 }): QuestionDockEditorLayout {
   const width = Math.max(1, Math.floor(options.width))
   const cursor = graphemeBoundaryAtOrBefore(options.value, options.cursor)
-  const prefixRows = wrapPrefix(options.prefix, width)
-  const continuationPrefix = "  "
-  const rows: LayoutRow[] = prefixRows.slice(0, -1).map((prefix) => createRow(prefix, 0))
-  let row = createRow(prefixRows.at(-1) ?? "", 0)
+  const continuationPrefix = " ".repeat(Math.min(options.indent ?? 2, width - 1))
+  const prefixRows = wrapPrefix(options.prefix, width, continuationPrefix.length)
+  const rows: LayoutRow[] = []
+  let row = createRow(prefixRows[0], 0)
+  for (const prefix of prefixRows.slice(1)) {
+    rows.push(row)
+    row = createRow(continuationPrefix + prefix, 0)
+  }
 
   const finishRow = (nextOffset: number) => {
     rows.push(row)
@@ -107,7 +113,7 @@ export function layoutQuestionDockEditor(options: {
         // that ends the next row's prefix, so the caret never reflows the text.
         row.boundaries.push({ x: row.width, offset: token.end })
         finishRow(token.end)
-        if (showCaret) row.caretColumn = row.width - 1
+        if (showCaret) row.caretColumn = Math.max(0, row.width - 1)
       }
       index += 1
       continue
@@ -163,7 +169,8 @@ export function layoutQuestionDockEditor(options: {
         if (boundary <= start) newlinesBeforeStart += 1
         if (boundary < end) newlinesBeforeEnd += 1
       }
-      return { start: start + newlinesBeforeStart, end: end + newlinesBeforeEnd }
+      const gap = 1 + continuationPrefix.length
+      return { start: start + gap * newlinesBeforeStart, end: end + gap * newlinesBeforeEnd }
     },
     cursorOffsetAt(x, y) {
       const line = rows[Math.max(0, Math.min(rows.length - 1, Math.floor(y)))]
@@ -178,14 +185,14 @@ export function layoutQuestionDockEditor(options: {
   }
 }
 
-function wrapPrefix(prefix: string, width: number): string[] {
-  const rows = [""]
+function wrapPrefix(prefix: string, width: number, indent: number): [string, ...string[]] {
+  const rows: [string, ...string[]] = [""]
   let rowWidth = 0
   for (const grapheme of graphemes(prefix)) {
     const graphemeWidth = displayWidth(grapheme.segment)
     if (rowWidth > 0 && rowWidth + graphemeWidth > width) {
       rows.push("")
-      rowWidth = 0
+      rowWidth = indent
     }
     rows[rows.length - 1] += grapheme.segment
     rowWidth += graphemeWidth

@@ -90,31 +90,13 @@ export function PromptDialog(props: { readonly request: PromptRequest; readonly 
       >
         <h2 class="dialog-title" id="dialog-title">{props.request.title}</h2>
         <Show when={props.request.detail}><p class="dialog-detail">{props.request.detail}</p></Show>
-        <Show when={props.request.secondaryField}>{(field) => (
-          <div class="dialog-field">
-            <label for="dialog-secondary-input">{field().label}</label>
-            <input
-              id="dialog-secondary-input"
-              class="dialog-input"
-              type="text"
-              data-autofocus
-              value={field().initialValue}
-              maxLength={field().maxLength}
-              aria-invalid={secondaryProblem() !== undefined}
-              aria-describedby={secondaryProblem() !== undefined ? "dialog-secondary-problem" : undefined}
-              onInput={(event) => field().onChange(event.currentTarget.value)}
-              onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); submit() } }}
-            />
-            <Show when={secondaryProblem()}><p id="dialog-secondary-problem" class="dialog-problem" role="alert">{secondaryProblem()}</p></Show>
-          </div>
-        )}</Show>
         <div class="dialog-field">
           <Show when={props.request.label}><label for="dialog-input">{props.request.label}</label></Show>
           <input
             id="dialog-input"
             class="dialog-input"
             type="text"
-            data-autofocus={props.request.secondaryField === undefined ? "" : undefined}
+            data-autofocus
             value={value()}
             placeholder={props.request.placeholder}
             aria-label={props.request.label === undefined ? props.request.title : undefined}
@@ -125,6 +107,27 @@ export function PromptDialog(props: { readonly request: PromptRequest; readonly 
           />
           <Show when={shownProblem()}><p id="dialog-problem" class="dialog-problem" role="alert">{problem()}</p></Show>
         </div>
+        <Show when={props.request.secondaryField}>{(field) => (
+          <div class="dialog-field">
+            <label for="dialog-secondary-input">{field().label}</label>
+            <input
+              id="dialog-secondary-input"
+              class="dialog-input"
+              type="text"
+              value={field().initialValue}
+              maxLength={field().maxLength}
+              aria-invalid={secondaryProblem() !== undefined}
+              aria-describedby={secondaryProblem() !== undefined ? "dialog-secondary-problem" : undefined}
+              onInput={(event) => {
+                const input = event.currentTarget
+                const accepted = field().onChange(input.value)
+                if (accepted !== undefined && accepted !== input.value) input.value = accepted
+              }}
+              onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); submit() } }}
+            />
+            <Show when={secondaryProblem()}><p id="dialog-secondary-problem" class="dialog-problem" role="alert">{secondaryProblem()}</p></Show>
+          </div>
+        )}</Show>
         <div class="dialog-actions">
           <button class="ghost-text" onClick={() => props.onSettle(undefined)}>Cancel</button>
           <button class="primary" disabled={invalid()} onClick={submit}>{props.request.confirmLabel}</button>

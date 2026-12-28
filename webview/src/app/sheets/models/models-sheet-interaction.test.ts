@@ -130,10 +130,11 @@ test("both model sheets save a model that takes no effort at once, with the role
   }
 })
 
-test("a blocked role choice gives its reason and Inherit clears the model without an effort prompt", async () => {
-  const mounted = mountModelsSheet("models", { roleId: "reviewer-design" })
+test("a blocked role choice gives its reason and the reviewer default clears the model without an effort prompt", async () => {
+  const mounted = mountModelsSheet("models", { roleId: "reviewer-design", family: "Reviewers" })
   try {
     await mounted.ready()
+    assert.match(mounted.text(), /Reviewersreviewer-design/)
     mounted.click("reviewer-design")
     mounted.resolveOptions("blocked", false)
     await mounted.ready()
@@ -142,10 +143,10 @@ test("a blocked role choice gives its reason and Inherit clears the model withou
     mounted.click("blocked")
     assert.equal(mounted.queries.some(query => query.type === "effortOptions"), false)
     await mounted.publishAuth(2)
-    mounted.resolveOptions("Inherit Reviewer", true, [], { model: null, tier: "default", inherit: true, inheritModel: "gpt-5" })
+    mounted.resolveOptions("Reviewer default", true, [], { model: null, tier: "default", inherit: true, inheritModel: "gpt-5" })
     await mounted.ready()
-    assert.match(mounted.text(), /Inherit Reviewer.*gpt-5/)
-    mounted.click("Inherit Reviewer")
+    assert.match(mounted.text(), /Reviewer default.*gpt-5/)
+    mounted.click("Reviewer default")
     await mounted.ready()
     assert.deepEqual(mounted.mutations().map(({ model, effort }) => [model, effort]), [[null, null]])
   } finally { mounted.dispose() }

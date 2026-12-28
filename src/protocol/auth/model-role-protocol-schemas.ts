@@ -12,6 +12,7 @@ export const RuntimeModelRolesResultSchema: Schema.Codec<RuntimeModelRolesResult
     id: Schema.String,
     label: Schema.String,
     group: Schema.Literals(["core", "agents", "background"]),
+    family: Schema.optionalKey(Schema.String),
     order: Schema.Number,
     description: Schema.String,
   })),

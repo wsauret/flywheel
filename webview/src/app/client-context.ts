@@ -41,7 +41,8 @@ export interface PromptRequest {
     readonly label: string
     readonly initialValue: string
     readonly maxLength?: number
-    readonly onChange: (value: string) => void
+    /** Return the accepted text when the edit needs to be shortened. */
+    readonly onChange: (value: string) => string | void
     readonly validate?: () => string | undefined
   }
   readonly confirmLabel: string

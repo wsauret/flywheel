@@ -7,7 +7,7 @@ import { KERNEL_COMMAND_NAMES } from "../../commands/command-names.js"
  *  command that does what a catalog command does takes that command's name. */
 export const HOST_ACTION_NAMES = {
   "flywheel.addFiles": "Mention a project file",
-  "flywheel.showRuntimeLog": "Runtime log",
+  "flywheel.showRuntimeLog": "Show the log",
   "flywheel.reconnect": "Reconnect",
   "flywheel.interrupt": "Interrupt",
   "flywheel.closeSession": KERNEL_COMMAND_NAMES.close,

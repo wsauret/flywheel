@@ -113,6 +113,7 @@ const AuthOperationSettlementSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("failed"), operationId: Schema.NonEmptyString, providerId: Schema.NonEmptyString, message: Schema.NonEmptyString, refused: Schema.optionalKey(Schema.Literal(true)) }),
 ])
 export const RuntimeAuthViewSchema = Schema.Struct({
+  exhaustedAccountIds: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   loginQuestions: Schema.optionalKey(Schema.Array(Schema.Struct({
     questionId: Schema.NonEmptyString,
     providerId: Schema.NonEmptyString,

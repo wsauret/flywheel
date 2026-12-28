@@ -49,14 +49,10 @@
 }
 .session-row-unreadable { color: var(--fw-fg-muted); cursor: default; }
 
-/* The lead column keeps the dot beside the title, above the description
-   and the reserved activity line. */
 .session-row-body {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas:
-    "lead title when"
-    ". subtitle meta";
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-content: center;
   column-gap: var(--fw-s2);
   align-items: center;
   min-width: 0;
@@ -65,34 +61,13 @@
 }
 .session-row.revealed .session-row-body { transform: translateX(calc(-1 * var(--session-reveal))); }
 
-/* Only a working session reserves space before its first step arrives. */
-.session-step {
-  grid-column: 2 / -1;
-  grid-row: 3;
-  min-width: 0;
-  height: 1.45em;
-  line-height: 1.45em;
-  padding-left: var(--fw-s2);
-  border-left: 2px solid var(--fw-success);
-  color: var(--fw-fg-muted);
-  font-size: var(--fw-text-xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.session-unread {
+  width: 7px;
+  height: 7px;
+  background: var(--fw-info);
+  border-radius: var(--fw-radius-pill);
 }
-.session-row-found .session-step { grid-row: 4; }
-.session-step:empty { visibility: hidden; }
-.session-step.step-question {
-  border-left-color: var(--fw-warning);
-  color: color-mix(in srgb, var(--fw-warning) 45%, var(--fw-fg));
-}
-
-.session-lead {
-  grid-area: lead;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--fw-s2);
-}
+.session-unread[aria-hidden="true"] { visibility: hidden; }
 
 /* A column the width of a dot, always present, so titles line up whatever a
    session is doing. Three states, the terminal's own vocabulary: a hollow ring
@@ -120,7 +95,7 @@
 .toolbar .session-dot.live { animation: breathe 1.4s ease-in-out infinite; }
 
 .session-title {
-  grid-area: title;
+  grid-column: 2;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -128,7 +103,6 @@
 }
 
 .session-when {
-  grid-area: when;
   min-width: 2.6em;
   text-align: right;
   color: var(--fw-fg-muted);
@@ -136,12 +110,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A found chat's matching words and standing are subtitle lines too, so they
-   share every rule, the pointer ones included, rather than restate them. */
-.session-subtitle,
+.session-step,
 .session-found-snippet,
 .session-found-excerpt {
-  grid-area: subtitle;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -151,18 +122,18 @@
 }
 
 .session-meta {
-  grid-area: meta;
-  display: inline-flex;
+  grid-column: 2 / -1;
+  min-width: 0;
+  display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--fw-s2);
   font-variant-numeric: tabular-nums;
 }
 
-.session-totals-loading {
-  color: var(--fw-fg-muted);
-  font-size: var(--fw-text-xs);
-}
+/* Reserve a working session's line before its first step arrives. */
+.session-step { flex: 1; height: 1lh; }
+.session-step.step-question { color: color-mix(in srgb, var(--fw-warning) 45%, var(--fw-fg)); }
 
 .session-badge {
   flex: 0 0 auto;
@@ -172,22 +143,7 @@
   font-weight: 600;
   letter-spacing: 0.02em;
 }
-.session-badge.waiting {
-  background: color-mix(in srgb, var(--fw-warning) 15%, transparent);
-  color: color-mix(in srgb, var(--fw-warning) 40%, var(--fw-fg));
-}
 .session-badge.error { color: color-mix(in srgb, var(--fw-error) 40%, var(--fw-fg)); background: color-mix(in srgb, var(--fw-error) 10%, transparent); }
-/* A stop the person has not read needs them, as a question does, in the
-   colour of a message. Unread messages of a working chat only mark the row:
-   the same colour, no fill. */
-.session-badge.stopped {
-  background: color-mix(in srgb, var(--fw-info) 15%, transparent);
-  color: color-mix(in srgb, var(--fw-info) 40%, var(--fw-fg));
-}
-.session-badge.unread { color: color-mix(in srgb, var(--fw-info) 60%, var(--fw-fg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fw-info) 40%, transparent); }
-/* A working row that the person has read keeps the mark's slot, so the
-   mark never opens or closes the row's second line. */
-.session-badge.unread.hidden { visibility: hidden; }
 
 /* The lines a session changed, in the terminal picker's own order and
    colours: added, changed, removed. */
@@ -235,7 +191,7 @@
 .row-action-label {
   font-size: var(--fw-text-2xs);
   line-height: 1;
-  white-space: nowrap;
+  white-space: normal;
 }
 .session-row-actions .row-action.danger-action {
   background: color-mix(in srgb, var(--fw-error) 22%, transparent);
@@ -246,7 +202,7 @@
    action so admission moves neither the tray nor a button under the finger. */
 @media not all and (hover: hover) and (pointer: fine) {
   .session-row:has(.preview-action) .session-row-body {
-    min-height: 88px;
+    min-height: 44px;
     /* Reveal the tray over the end of the row, not over its name. */
     transform: none;
     clip-path: inset(0 var(--session-reveal) 0 0);
@@ -254,20 +210,16 @@
   .session-row-actions:has(.preview-action) {
     display: grid;
     grid-auto-flow: column;
-    grid-template-rows: repeat(2, 1fr);
-    grid-auto-columns: minmax(0, 56px);
+    grid-auto-columns: minmax(0, 48px);
     width: max-content;
-    max-width: calc(100% - 48px);
   }
   .session-row-actions:has(.preview-action):not(:has(.run-action))::before { content: ""; }
-  .session-row-actions .preview-action { order: -1; }
   .session-row-actions:has(.preview-action) .row-action {
     width: auto;
     grid-template-columns: minmax(0, 1fr);
   }
   .session-row-actions:has(.preview-action) .row-action-label {
     max-width: 100%;
-    white-space: normal;
     overflow-wrap: anywhere;
   }
   .session-row-actions .row-action.preview-action { background: color-mix(in srgb, var(--fw-info) 22%, transparent); }
@@ -287,7 +239,7 @@
   }
   .session-dot { width: 8px; height: 8px; }
   .session-title { font-size: var(--fw-text-lg); }
-  .session-step, .session-subtitle, .session-found-snippet, .session-found-excerpt, .session-when { font-size: var(--fw-text-sm); }
+  .session-step, .session-found-snippet, .session-found-excerpt, .session-when { font-size: var(--fw-text-sm); }
   .session-diff, .session-badge { font-size: var(--fw-text-xs); }
 }
 
@@ -339,14 +291,8 @@
 
 /* A chat found by what was said in it: the title line, then the matching
    words in at most two lines, then where the chat stands in one. */
-.session-row-found .session-row-body {
-  grid-template-areas:
-    "lead title when"
-    ". snippet snippet"
-    ". excerpt excerpt";
-}
-.session-row-found .session-found-snippet {
-  grid-area: snippet;
+.session-found-snippet, .session-found-excerpt { grid-column: 2 / -1; }
+.session-found-snippet {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -354,12 +300,11 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.session-row-found .session-found-excerpt { grid-area: excerpt; }
 .session-found-snippet mark { background: transparent; color: var(--fw-fg); font-weight: 600; }
 
 /* The preview sheet. */
 .peek-head { display: flex; flex-direction: column; gap: var(--fw-s1); padding: 0 var(--fw-s2) var(--fw-s2); }
-.peek-stats { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--fw-s2); color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-variant-numeric: tabular-nums; }
+.peek-stats { min-height: 1lh; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--fw-s2); color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-variant-numeric: tabular-nums; }
 .peek-steps {
   height: min(42cqh, 24rem);
   margin: 0 0 var(--fw-s3);

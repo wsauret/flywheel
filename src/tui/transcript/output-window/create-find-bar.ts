@@ -111,7 +111,9 @@ export function createFindBar(deps: FindBarDeps) {
     if (found === undefined) return "…"
     const total = found.more ? `${TRANSCRIPT_FIND_LIMIT}+` : String(found.matches.length)
     const at = found.cursor
-    return at === undefined ? total : `${at + 1}/${total}`
+    if (at !== undefined) return `${at + 1}/${total}`
+    if (found.matches.length === 0) return "No matches"
+    return found.matches.length === 1 ? "1 match" : `${total} matches`
   }
 
   return {

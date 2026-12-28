@@ -1,4 +1,6 @@
 import { fg as stFg, type RGBA, type TextChunk } from "@opentui/core"
+import { displayWidth } from "@tui/terminal/text.js"
+import { excerptRepeatsSnippet } from "../../../protocol/transcript/search-snippet.js"
 import type { SessionCatalogRow } from "../../../protocol/runtime/app-service-types.js"
 import type { GroupedChat, SessionListGroup } from "../../../protocol/client/session/session-list-groups.js"
 import type { StoppedChat } from "../../../protocol/session/unread-protocol-types.js"
@@ -59,27 +61,36 @@ export function timeAgoColumnWidth(labels: readonly string[]): number {
 export function buildDiffStatChunks(
   diffStats: SessionCatalogRow["diffStats"],
   colors: DiffStatChunkColors,
+  format: (count: number) => string = String,
 ): TextChunk[] {
-  const { added, modified, removed } = diffStats ?? { added: 0, modified: 0, removed: 0 }
-  const allZero = added === 0 && modified === 0 && removed === 0
-  const success = allZero ? colors.muted : colors.success
-  const warning = allZero ? colors.muted : colors.warning
-  const error = allZero ? colors.muted : colors.error
+  if (!diffStats) return []
+  const chunks: TextChunk[] = []
+  const add = (value: number, sign: string, color: RGBA) => {
+    if (value <= 0) return
+    if (chunks.length) chunks.push(stFg(colors.muted)(" "))
+    chunks.push(stFg(color)(sign + format(value)))
+  }
+  add(diffStats.added, "+", colors.success)
+  add(diffStats.modified, "~", colors.warning)
+  add(diffStats.removed, "-", colors.error)
+  return chunks
+}
 
-  return [
-    stFg(success)(`+${added}`),
-    stFg(colors.muted)(" "),
-    stFg(warning)(`~${modified}`),
-    stFg(colors.muted)(" "),
-    stFg(error)(`-${removed}`),
-  ]
+/** Past the cursor and status dot, aligned with the title. */
+export const DETAIL_INDENT = "    "
+
+/** The extra line under a match, only when it adds information. */
+export function foundExcerpt({ found }: PickerFoundRow, rowWidth = Infinity): string | undefined {
+  const text = found.excerpt?.text.replace(/\s+/g, " ").trim()
+  const fits = (line: string) => displayWidth(line) <= rowWidth - DETAIL_INDENT.length
+  return text && !excerptRepeatsSnippet(found.snippet, text, fits) ? text : undefined
 }
 
 /** The terminal lines a picker row takes: a chat found by its messages adds
  *  its matching words and, when known, where it stands, and a chat that
  *  stopped unread adds what it stopped with. */
-export function pickerRowLines(row: PickerRow): number {
-  if (row.kind === "found") return row.found.excerpt ? 3 : 2
+export function pickerRowLines(row: PickerRow, rowWidth = Infinity): number {
+  if (row.kind === "found") return foundExcerpt(row, rowWidth) ? 3 : 2
   return row.kind === "session" && row.stopped && stopDetail(row.stopped) !== undefined ? 2 : 1
 }
 

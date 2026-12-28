@@ -7,9 +7,6 @@ scripts/**
 # webview bundle left in out/ by an older build must never ship.
 out/webview.*
 docs/**
-# Except the one docs file the extension opens at runtime. Ignored with the
-# rest, the help button would open a path that is not in the package.
-!docs/about-flywheel.md
 .vscode/**
 node_modules/**
 # The release notes and their manifest that `notes:draft` writes for the

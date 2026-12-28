@@ -1,9 +1,10 @@
+import { HOST_ACTION_NAMES } from "../../../src/protocol/client/host/host-action-names.js"
 import type { RuntimeTransportHealth } from "../../../src/protocol/runtime/app-service-types.js"
 import { runtimeFaultCopy, startRefusalCopy } from "../../../src/protocol/client/runtime/copy/runtime-fault-copy.js"
 import { describeInstallFailure } from "../runtime/bootstrap-install.js"
 import type { HostFailure, HostPhase } from "../runtime/host-lifecycle.js"
 import { describeResolveFailure } from "../runtime/runtime-resolver.js"
-import { describeStartFailure } from "../runtime/supervisor.js"
+import { describeStartFailure, EXTENSION_TOO_OLD } from "../runtime/supervisor.js"
 
 /** What the panel shows while there is no client to show: the editor is
  *  installing or starting Flywheel, or it cannot, and says why.
@@ -28,15 +29,6 @@ export interface StatusPage {
 /** How long a start waits before its page says that it is still starting. */
 export const STILL_STARTING_AFTER_MS = 15_000
 
-/** What a long start's page says. `serve ensure` is not cut short, because a
- *  slow service-manager restart or a busy cutover ends on its own, so the page
- *  says what the start waits for and how long it has waited instead. */
-export function stillStartingNotice(step: string | undefined): string {
-  // The page's body already names the step, so the notice points at it.
-  const waitsFor = step === undefined ? "Flywheel's background service to answer" : "the step above"
-  return `Flywheel is still starting after {waited}. It waits for ${waitsFor}. The editor keeps waiting and does not stop the start. Show the log lists each step.`
-}
-
 export type PageActionId = "log" | "retry" | "openFolder" | "executableSetting" | "projectRootSetting" | "installGuide" | "showExtension"
 
 interface PageAction {
@@ -45,11 +37,10 @@ interface PageAction {
   readonly primary?: true
 }
 
-const LOG: PageAction = { id: "log", label: "Show the log" }
+const LOG: PageAction = { id: "log", label: HOST_ACTION_NAMES["flywheel.showRuntimeLog"] }
 const RETRY: PageAction = { id: "retry", label: "Try again", primary: true }
+const EXECUTABLE_SETTING: PageAction = { id: "executableSetting", label: "Open the setting", primary: true }
 const STARTS_ON_CHANGE = "Flywheel starts on its own once the setting changes."
-/** The remedy for a start that failed with no remedy of its own. */
-const START_AGAIN = "Choose Try again to start Flywheel again. Show the log lists each step the start took."
 
 /** The page for every phase that is not a client. */
 export function statusPage(phase: Exclude<HostPhase, { readonly kind: "ready" }>): StatusPage {
@@ -57,10 +48,10 @@ export function statusPage(phase: Exclude<HostPhase, { readonly kind: "ready" }>
     case "starting":
       return {
         title: "Starting Flywheel",
-        body: phase.label ?? "Finding or starting Flywheel's background service.",
+        body: phase.label ?? "Waiting for Flywheel's background service to answer.",
         actions: [LOG],
         busy: true,
-        ...(phase.since === undefined ? {} : { waiting: { since: phase.since, notice: stillStartingNotice(phase.label) } }),
+        ...(phase.since === undefined ? {} : { waiting: { since: phase.since, notice: "Still starting after {waited}." } }),
       }
     case "installing":
       return {
@@ -79,16 +70,16 @@ function failurePage(failure: HostFailure): StatusPage {
     case "no_folder":
       return {
         title: "Open a folder to use Flywheel",
-        body: "Flywheel works on a project, so it needs a folder open. Open the folder you want to work in, and Flywheel starts on its own.",
+        body: "Flywheel starts on its own when you open a project folder.",
         actions: [{ id: "openFolder", label: "Open a folder", primary: true }],
       }
     case "resolve": {
       const body = describeResolveFailure(failure.failure)
       if (failure.failure.kind === "setting_unusable") {
-        return { title: "Check the Flywheel path setting", body: `${body} ${STARTS_ON_CHANGE}`, actions: [{ id: "executableSetting", label: "Open the setting", primary: true }, LOG] }
+        return { title: "Check the Flywheel path setting", body: `${body} ${STARTS_ON_CHANGE}`, actions: [EXECUTABLE_SETTING, LOG] }
       }
       return failure.failure.source === "setting"
-        ? { title: "Flywheel needs an update", body: `${body} ${STARTS_ON_CHANGE}`, actions: [{ id: "executableSetting", label: "Point at a newer build", primary: true }, LOG] }
+        ? { title: "Flywheel needs an update", body: `${body} ${STARTS_ON_CHANGE}`, actions: [EXECUTABLE_SETTING, LOG] }
         : updatePage(body)
     }
     case "install":
@@ -100,30 +91,33 @@ function failurePage(failure: HostFailure): StatusPage {
     case "client":
       return {
         title: "Flywheel's background service did not answer",
-        body: `The panel could not reach Flywheel's background service to load its client (${failure.detail}). This page goes away on its own once the service answers again.`,
+        body: `${failure.detail}\nThis page goes away on its own once the service answers again.`,
         actions: [RETRY, LOG],
       }
   }
 }
 
 function startFailurePage(failure: Extract<HostFailure, { readonly kind: "start" }>["failure"]): StatusPage {
+  if (failure.kind === "startup_failed") {
+    if (failure.refusal === undefined) return { title: "Flywheel could not start", body: failure.error, actions: [RETRY, LOG] }
+    const { title, remedy } = startRefusalCopy(failure.refusal)
+    return { title, body: remedy, actions: [RETRY, LOG] }
+  }
   const body = describeStartFailure(failure)
   switch (failure.kind) {
     case "project_root_missing":
       return { title: "Check the Flywheel project setting", body: `${body} ${STARTS_ON_CHANGE}`, actions: [{ id: "projectRootSetting", label: "Open the setting", primary: true }, LOG] }
     case "executable_missing":
-      return { title: "Flywheel could not start", body, actions: [RETRY, { id: "executableSetting", label: "Point at an existing install" }, LOG] }
+      return { title: "Flywheel could not start", body, actions: [RETRY, { id: "executableSetting", label: "Open the setting" }, LOG] }
     case "version_unsupported":
       return updatePage(body)
     case "protocol_unsupported":
       return failure.version === undefined || failure.version < failure.required
         ? updatePage(body)
-        : { title: "Update the Flywheel extension", body, actions: [{ id: "showExtension", label: "Show the extension", primary: true }, LOG] }
-    case "startup_failed":
-      return { title: failure.refusal === undefined ? "Flywheel could not start" : startRefusalCopy(failure.refusal).title, body: failure.refusal === undefined ? `${body}\n${START_AGAIN}` : startRefusalCopy(failure.refusal).remedy, actions: [RETRY, LOG] }
+        : { title: "Update the Flywheel extension", body: EXTENSION_TOO_OLD, actions: [{ id: "showExtension", label: "Show the extension", primary: true }, LOG] }
     case "no_endpoint":
     case "exited":
-      return { title: "Flywheel could not start", body: `${body}\n${START_AGAIN}`, actions: [RETRY, LOG] }
+      return { title: "Flywheel could not start", body, actions: [RETRY, LOG] }
   }
 }
 

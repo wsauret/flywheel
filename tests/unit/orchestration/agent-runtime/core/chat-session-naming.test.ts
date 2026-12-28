@@ -31,6 +31,15 @@ describe("generateSessionTitle — immediate quick title", () => {
       .toEqual({ full: "fix API bug in the new chat tab on mac", short: "Fix API" })
   })
 
+  it("keeps whole words and drops dangling punctuation on the tab", () => {
+    expect(quickTitles("faster checkout page").short).toBe("Faster")
+    expect(quickTitles("faster: checkout page").short).toBe("Faster")
+    expect(quickTitles("Launch service now").short).toBe("Launch Service")
+    expect(quickTitles("How orders work").short).toBe("How Orders")
+    expect(quickTitles("How orders, payments and refunds work").short).toBe("How Orders")
+    expect(quickTitles("abcdefghijklm𐐀op").short).toBe("Abcdefghijklm")
+  })
+
   it("hard-truncates long words to compact limits without ellipsis", () => {
     expect(quickTitles("abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuvwxyz"))
       .toEqual({ full: "abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrs", short: "Abcdefghijklmn" })

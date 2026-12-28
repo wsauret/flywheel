@@ -116,6 +116,8 @@ export const DESKTOP_ONLY_CONTROL = {
 
 /** The command's one name, which its surface also heads with. */
 export const NOTIFICATIONS_COMMAND_NAME = "Notifications"
+export const NO_NOTIFICATIONS = "No notifications"
+export const NOTIFICATION_RESOLVED = "Resolved"
 
 const OPEN: ModuleRow["action"] = { kind: "surface", id: NOTIFICATIONS_SURFACE }
 

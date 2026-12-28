@@ -89,8 +89,12 @@ describe("SessionPreviewPane", () => {
           },
         })
       },
-    }), { width: 119, height: 40 })
+    }), { width: 44, height: 30 })
     try {
+      await rendered.renderOnce()
+      for (let i = 0; i < 6; i++) await Bun.sleep(30)
+      expect(calls).toHaveLength(0)
+      rendered.resize(119, 40)
       await rendered.renderOnce()
       for (let i = 0; i < 6; i++) await Bun.sleep(30)
       const initial = calls[0]
@@ -146,10 +150,22 @@ describe("SessionPreviewPane", () => {
         else expect(preview.scrollTop).toBeGreaterThan(readingOffset)
         expect(rendered.captureCharFrame()).toContain("reading line 9")
       }
-      setCatalog({ ...catalog(), rows: [{ kind: "session", id: "a", group: "Recent", lastActiveAt: 0, session: { ...selected, title: "updated" } }] })
+      rendered.resize(44, 30)
+      await paint()
+      expect(rendered.captureCharFrame()).not.toContain("reading line")
+      rendered.resize(119, 40)
+      await paint()
+      expect(descendants(rendered.renderer.root)).toContain(tool)
+      expect(preview.scrollTop).toBe(readingOffset)
+      const top = preview.viewport.y
+      setCatalog({ ...catalog(), rows: [{ kind: "session", id: "a", group: "Recent", lastActiveAt: 0, session: {
+        ...selected, title: "updated", totalsLoading: false, totalCost: 1, totalBilledCost: 0, priceUnavailable: false,
+        totalTokens: 200, contextPercent: 10, contextPromptTokens: 50, durationMs: 1000,
+      } }] })
       await paint()
       for (let i = 0; i < 6; i++) await Bun.sleep(30)
       expect(calls).toHaveLength(1)
+      expect(preview.viewport.y).toBe(top)
       lanes.open()
       for (let i = 0; i < 6; i++) await Bun.sleep(30)
       calls[1]?.reject(new Error("recovery failed"))
@@ -157,7 +173,7 @@ describe("SessionPreviewPane", () => {
       await Promise.resolve()
       await paint()
       expect(descendants(rendered.renderer.root).includes(preview)).toBe(true)
-      expect(rendered.captureCharFrame()).toContain("Preview Unavailable")
+      expect(rendered.captureCharFrame()).toContain("Preview is out of date")
       expect(rendered.captureCharFrame()).toContain("reading line 9")
       expect(preview.scrollTop).toBe(readingOffset)
       lanes.open()
@@ -295,7 +311,7 @@ describe("SessionPreviewPane", () => {
   it("does not show loading when no session is selected", async () => {
     const frame = await renderPreview({ status: "idle", blocks: [], streamingToolText: {} })
 
-    expect(frame).toContain("No session selected")
+    expect(frame.trim()).toBe("")
     expect(frame).not.toContain("Loading Preview")
   })
 
@@ -304,7 +320,6 @@ describe("SessionPreviewPane", () => {
       status: "unavailable", sessionId: "missing", blocks: [], streamingToolText: {},
       unavailable: { title: "Unavailable", message: "This preview cannot be read", diagnostic: "missing snapshot" },
     })
-    expect(frame).toContain("Preview Unavailable")
     expect(frame).toContain("This preview cannot be read")
   })
 
@@ -313,15 +328,15 @@ describe("SessionPreviewPane", () => {
       { status: "ready", blocks: [], streamingToolText: {} },
       { id: "s1", kind: "chat", title: "Chat", lifecycleState: "inactive", notices: [], inputMode: { kind: "chat" }, lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/repo", totalsLoading: false, totalCost: 1.25, totalBilledCost: 0.5, priceUnavailable: true, totalTokens: 100, contextPercent: 10, contextPromptTokens: 50, durationMs: 1_000 },
     )
-    expect(frame).toContain("$0.50 · ~$0.75 · price unavailable")
+    expect(frame).toContain("10% context · $0.50 · ~$0.75 · price unavailable")
   })
 
-  it("cuts last known totals before the mark that says they are recalculated", async () => {
+  it("shows last known totals with the mark that says they are recalculated", async () => {
     const frame = await renderPreview(
       { status: "ready", blocks: [], streamingToolText: {} },
       { id: "s1", kind: "chat", title: "Chat", lifecycleState: "inactive", notices: [], inputMode: { kind: "chat" }, lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/repo", totalsLoading: false, totalsUpdating: true, totalCost: 1.25, totalBilledCost: 0.5, priceUnavailable: false, totalTokens: 100, contextPercent: 10, contextPromptTokens: 50, durationMs: 1_000 },
     )
-    expect(frame).toContain("1.0s · $0.50 · ~$0.75 · 100 tokens · … · totals updating │")
+    expect(frame).toContain("10% context · $0.50 · ~$0.75 · totals updating")
   })
 
   it("leaves unknown historical statistics blank", async () => {
@@ -330,6 +345,7 @@ describe("SessionPreviewPane", () => {
       { id: "s1", kind: "chat", title: "Chat", lifecycleState: "inactive", notices: [], inputMode: { kind: "chat" }, lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/repo", totalsLoading: true },
     )
 
+    expect(frame.split("\n")[0]).toContain("No messages to preview")
     expect(frame).not.toContain("totals loading")
     expect(frame).not.toContain("Loading totals")
     expect(frame).not.toContain("0%")

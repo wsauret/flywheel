@@ -98,8 +98,6 @@ async function photograph(port: number): Promise<Buffer> {
     const tabs = () => window.evaluate(`[...document.querySelectorAll(".part.editor .tab")].map((tab) => tab.ariaLabel).join()`)
     const chatShows = (text: string) => async () => String(await inClient(view, "document.body.innerText")).includes(text)
     await waitFor("the client in the panel", async () => await inClient(view, "true") === true, 60_000)
-    // The extension opens its guide and its checklist on its first start, one after the other.
-    await waitFor("the pages of the first start", async () => /about-flywheel.*Welcome|Welcome.*about-flywheel/.test(String(await tabs())))
 
     await window.press(STAGE_KEY.name, STAGE_KEY.code)
     await waitFor("only the export in the editor", async () => await tabs() === "export.ts")

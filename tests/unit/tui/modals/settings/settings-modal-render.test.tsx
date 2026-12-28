@@ -10,6 +10,7 @@ import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"
 import { createSettingsModalController } from "../../../../../src/tui/hooks/overlays/modals/settings/settings-modal-controller.js"
+import { AUTH_READINGS } from "../../../../../src/protocol/client/auth/auth-status-state.js"
 import { settingCatalogRow } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { moduleProtocolRows } from "../../../../../src/orchestration/module-contract/module-catalog.js"
 import { createModal, moduleRuntime, rowOf } from "./_settings-modal-fixtures.js"
@@ -233,17 +234,14 @@ describe("SettingsModal list rendering", () => {
   })
 
   it("keeps account health beside the switch even on a narrow terminal", async () => {
-    const rows = [
-      { ...cycle("one", "Provider", "On"), account: () => ({ text: "Connected", tone: "healthy" } as const) },
-      { ...cycle("two", "Search", "On"), account: () => ({ text: "Not connected", tone: "muted" } as const) },
-      { ...cycle("three", "Subscription", "On"), account: () => ({ text: "Needs attention", tone: "warning" } as const) },
-    ]
+    const rows = [AUTH_READINGS.connected, AUTH_READINGS.unconfigured, AUTH_READINGS["needs-attention"], AUTH_READINGS.exhausted]
+      .map((reading, index) => ({ ...cycle(String(index), "Provider", "On"), account: () => reading }))
     const result = await renderSettings(rows, { width: 44 })
     try {
       await result.renderOnce()
       const theme = resolveTheme(flywheelTheme, "dark")
       const lines = result.captureSpans().lines
-      for (const [text, color] of [["Connected", theme.success], ["Not connected", theme.textMuted], ["Needs attention", theme.warning]] as const) {
+      for (const [text, color] of [["Connected", theme.success], ["Not connected", theme.textMuted], ["Needs attention", theme.warning], ["Usage exhausted", theme.warning]] as const) {
         const line = lines.find(candidate => candidate.spans.some(span => span.text.trimEnd().endsWith(text) && span.fg.equals(color)))
         expect(line?.spans.map(span => span.text).join("") ?? "").toContain("‹ On ›")
       }

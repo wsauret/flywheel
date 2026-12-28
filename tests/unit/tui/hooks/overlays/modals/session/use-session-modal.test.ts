@@ -53,7 +53,7 @@ describe("useSessionModal", () => {
       })
 
       hook.openSessionsModal()
-      expect(hook.sessionModalActions().map((action) => action.label)).toEqual(["delete", "rename", "copy session ID", "mark unread"])
+      expect(hook.sessionModalActions().map((action) => action.label)).toEqual(["rename", "mark unread", "copy session ID", "delete"])
 
       pressCtrl(modals, "y")
       await Promise.resolve()
@@ -117,7 +117,7 @@ describe("useSessionModal", () => {
 
       hook.openSessionsModal()
       // The footer's one line truncates from the end, so Close chat comes after the primary control.
-      expect(hook.sessionModalActions().map((action) => action.key)).toEqual(["ctrl+d", "ctrl+e", "ctrl+y", "ctrl+g", "ctrl+t", "ctrl+x"])
+      expect(hook.sessionModalActions().map((action) => action.key)).toEqual(["ctrl+e", "ctrl+t", "ctrl+y", "ctrl+g", "ctrl+x", "ctrl+d"])
 
       pressCtrl(modals, "g")
       await Promise.resolve()
@@ -159,8 +159,8 @@ describe("useSessionModal", () => {
       })
 
       hook.openSessionsModal()
-      expect(hook.sessionModalActions().map((action) => action.key)).toEqual(["ctrl+d", "ctrl+e", "ctrl+y", "ctrl+t", "ctrl+x"])
-      expect(hook.sessionModalActions().at(-1)?.label).toBe("close session")
+      expect(hook.sessionModalActions().map((action) => action.key)).toEqual(["ctrl+e", "ctrl+t", "ctrl+y", "ctrl+x", "ctrl+d"])
+      expect(hook.sessionModalActions().at(-2)?.label).toBe("close session")
 
       pressCtrl(modals, "x")
       await Bun.sleep(1)
@@ -225,7 +225,7 @@ describe("useSessionModal", () => {
       hook.handleSessionFilter(query)
 
       select("chat-paused")
-      expect(hook.sessionModalActions().map((action) => `${action.key} ${action.label}`)).toEqual(["ctrl+d delete", "ctrl+e rename", "ctrl+y copy session ID", "ctrl+r resume", "ctrl+t mark unread"])
+      expect(hook.sessionModalActions().map((action) => `${action.key} ${action.label}`)).toEqual(["ctrl+e rename", "ctrl+t mark unread", "ctrl+y copy session ID", "ctrl+r resume", "ctrl+d delete"])
       pressCtrl(modals, "y")
       expect(mockClipboardCopy).toHaveBeenCalledWith("chat-paused")
       pressCtrl(modals, "r")
@@ -284,6 +284,8 @@ describe("useSessionModal", () => {
 
       hook.openSessionsModal()
       pressCtrl(modals, "e")
+      expect(hook.renameState()?.field).toBe("title")
+      modals.input({ name: "tab" })
       modals.input({ name: "left" })
       expect(modals.paste("X")).toBe(true)
 
@@ -294,19 +296,45 @@ describe("useSessionModal", () => {
       modals.input({ name: "enter" })
       expect(appService.dispatch).toHaveBeenCalledWith({ type: "session.rename", sessionId: "alpha", shortTitle: "AlphXa" })
       pressCtrl(modals, "e")
-      modals.input({ name: "tab" })
       modals.input({ name: "a", super: true })
       modals.paste("A description longer than the generated title limit of forty-six characters")
       modals.input({ name: "enter" })
       expect(appService.dispatch).toHaveBeenLastCalledWith({ type: "session.rename", sessionId: "alpha", title: "A description longer than the generated title limit of forty-six characters" })
       pressCtrl(modals, "e")
+      modals.input({ name: "tab" })
       modals.input({ name: "a", super: true })
       modals.paste("12345678901234567890")
-      expect(hook.renameState()?.shortTitle).toBe("12345678901234")
+      modals.input({ name: "enter" })
+      expect(appService.dispatch).toHaveBeenLastCalledWith({ type: "session.rename", sessionId: "alpha", shortTitle: "12345678901234" })
+      pressCtrl(modals, "e")
       modals.input({ name: "escape" })
       expect(modals.paste("query")).toBe(true)
       expect(hook.renameState()).toBeUndefined()
       expect(hook.filterQuery()).toBe("query")
+      dispose()
+    })
+  })
+
+  for (const method of ["typing", "pasting"]) it(`keeps the tab draft intact when ${method} and fits it on submit`, () => {
+    createRoot((dispose) => {
+      const { hook, modals, appService } = createModal({ sessions: [session({ id: "alpha", shortTitle: "Alpha" })] })
+      hook.openSessionsModal()
+      pressCtrl(modals, "e")
+      modals.input({ name: "tab" })
+      modals.input({ name: "a", super: true })
+      const draft = "Faster Checkout Page"
+      if (method === "pasting") modals.paste(draft)
+      else for (const character of draft) {
+        const event = parseKeypress(character)
+        if (!event) throw new Error("key sequence was not parsed")
+        modals.input(event)
+      }
+      modals.input({ name: "left", shift: true })
+      expect(hook.renamePresentation("shortTitle")).toMatchObject({
+        value: draft, cursor: 19, selection: { start: 19, end: 20 },
+      })
+      modals.input({ name: "enter" })
+      expect(appService.dispatch).toHaveBeenCalledWith({ type: "session.rename", sessionId: "alpha", shortTitle: "Faster" })
       dispose()
     })
   })
@@ -316,7 +344,7 @@ describe("useSessionModal", () => {
       const { hook, modals } = createModal({ sessions: [session({ id: "alpha", title: "Original description", shortTitle })] })
       hook.openSessionsModal()
       pressCtrl(modals, "e")
-      expect(hook.renameState()?.shortTitle).toBe("Original descr")
+      expect(hook.renameState()?.shortTitle).toBe("Original")
       expect(hook.renameState()?.title).toBe("Original description")
       dispose()
     })
@@ -411,8 +439,8 @@ describe("useSessionModal", () => {
 
       hook.openSessionsModal()
       expect(hook.sessionModalActions().map((action) => [action.key, action.label])).toEqual([
-        ["ctrl+d", "delete"],
         ["ctrl+y", "copy session ID"],
+        ["ctrl+d", "delete"],
       ])
       pressCtrl(modals, "d")
       expect(appService.dispatch).not.toHaveBeenCalled()

@@ -240,7 +240,7 @@ describe("useSessionModal catalog lifecycle", () => {
         const labels = rowLabels(hook)
         setCatalog((rows) => rows.map((row) => ({ ...row })))
         expect(hook.modalCursor()).toBe(1)
-        expect(hook.renameState()?.shortTitle).toBe("ParenXt")
+        expect(hook.renameState()?.title).toBe("ParenXt")
         expect(hook.inputPresentation()).toEqual(presentation)
         expect(rowLabels(hook)).toEqual(labels)
         expect(labels).toEqual(["Recent", "parent", "second-chat"])

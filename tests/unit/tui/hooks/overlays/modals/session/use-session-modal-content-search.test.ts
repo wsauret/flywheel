@@ -33,7 +33,7 @@ describe("useSessionModal search by what was said", () => {
 
         modals.input({ name: "down" })
         expect(hook.sessionModalResult().rows[hook.modalCursor()]?.kind).toBe("found")
-        expect(hook.sessionModalActions().map((action) => action.label)).toEqual(["delete", "rename", "copy session ID", "mark unread"])
+        expect(hook.sessionModalActions().map((action) => action.label)).toEqual(["rename", "mark unread", "copy session ID", "delete"])
 
         pressCtrl(modals, "y")
         expect(mockClipboardCopy).toHaveBeenCalledWith("beta")

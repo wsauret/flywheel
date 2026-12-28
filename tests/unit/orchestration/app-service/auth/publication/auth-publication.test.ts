@@ -1,5 +1,11 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { Rpc } from "effect/rpc"
+import { Schema } from "effect"
+import { RuntimeAuthViewSchema } from "../../../../../../src/protocol/auth/auth-status-protocol-schemas.js"
+import { accountStateReading } from "../../../../../../src/protocol/client/auth/auth-status-state.js"
+import { createSubscriptionUsageService } from "../../../../../../src/orchestration/auth/provider-observations/subscription-usage-service.js"
+import { accessProviderRegistry } from "../../../../../../src/orchestration/config/models/access-provider-registry.js"
+import { createOmpPassUsageReader } from "../../../../../../src/orchestration/modules/provider-omp-pass/usage-reader.js"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { AuthProfileStore } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js"
@@ -77,6 +83,58 @@ describe("auth publication baseline", () => {
 
 describe("provider-model auth publication", () => {
   const temporaryDirectory = temporaryDirectories()
+  test("publishes spent and restored quota without paid modes or a credential change", async () => {
+    const root = temporaryDirectory("quota-publication-")
+    const access = await new AuthProfileStore(root).create("work")
+    access.close()
+    const profile: AuthProfileResolution = { id: "work", persistedId: "work", displayName: "Work", source: "default", directory: authDir(root, "work"), projectBinding: undefined, retirements: {}, availableProfiles: [{ id: "work", displayName: "Work" }] }
+    const providerId = "omp_pass"
+    writeFileSync(join(profile.directory, "auth.json"), JSON.stringify({ [providerId]: [{
+      id: "pass", identity: "one", lineageId: crypto.randomUUID(), credential: { type: "api_key", key: "sk-omp-test" },
+    }] }))
+    const registry = accessProviderRegistry(composeFirstPartyModules())
+    let spent = true
+    const reader = createOmpPassUsageReader(Object.assign(async () => Response.json({ windows: {
+      rolling5h: { state: spent ? "exhausted" : "ok", usedFraction: spent ? 1 : 0, resetsAt: null },
+    } }), { preconnect: fetch.preconnect }))
+    const usage = createSubscriptionUsageService({
+      profile: () => profile, thresholds: () => [],
+      registry: () => ({ ...registry, usageReaders: new Map([[providerId, reader]]) }),
+    })
+    const projection = createAuthStatusProjection({
+      initialProfile: profile, moduleSelection: () => composeFirstPartyModules(),
+      subscriptionUsage: usage.snapshot,
+      subscriptionSpendConsent: () => ({ kind: "unavailable", profileId: profile.id, message: SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE }),
+    })
+    const baseline = createAuthPublicationBaseline()
+    const bus = createRuntimeUiBus()
+    const readings: ReturnType<typeof accountStateReading>[] = []
+    bus.addListener(event => {
+      if (event.type !== "patch" || event.patch.payload.kind !== "auth.changed") return
+      const auth = Schema.decodeUnknownSync(RuntimeAuthViewSchema)(Schema.encodeSync(RuntimeAuthViewSchema)(event.patch.payload.auth))
+      readings.push(accountStateReading(auth, providerId))
+    })
+    const publish = createAuthStatusPublisher({
+      runs: noRuns, manager: { listActive: async () => ({ sessions: [], errors: [] }), listForIds: async () => ({ sessions: [], errors: [] }) },
+      defaults: () => profile, userDataRoot: root, projection, attention: { state: () => {} },
+      baseline, bus, disposed: () => false, refreshChatDefault: () => {},
+    })
+    try {
+      baseline.record(await projection.snapshot())
+      for (spent of [true, false]) {
+        const snapshot = await usage.check({ forceRefresh: true })
+        expect(snapshot?.accounts[0]).toMatchObject({ kind: "supported", snapshot: { providerStatus: spent ? "exhausted" : "ok" } })
+        const delta = baseline.delta(await projection.snapshot())
+        await publish()
+        await bus.drain()
+        expect(readings.at(-1)).toEqual(spent ? { text: "Usage exhausted", tone: "warning" } : { text: "Connected", tone: "healthy" })
+        expect(delta).toEqual({ view: true, providers: false })
+      }
+    } finally {
+      await bus.clear()
+      await usage.settled()
+    }
+  })
   test("publishes the same hidden-profile question and its removal to defaults and active or observed sessions", async () => {
     const root = temporaryDirectory("question-publication-")
     const defaults: AuthProfileResolution = { id: "a", persistedId: "a", displayName: "A", source: "default", directory: authDir(root, "a"), projectBinding: undefined, retirements: {}, availableProfiles: [{ id: "a", displayName: "A" }, { id: "b", displayName: "B" }] }

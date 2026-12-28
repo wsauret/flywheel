@@ -39,8 +39,17 @@ export const SUBSCRIPTION_SPEND_CONSENT_COPY = {
  *  modal names it in these words, so one action has one glyph. */
 const MODAL_BACK_HINT = "← back"
 
+/** The selected row contributes only the actions its target and live output support. */
+export function backgroundFooter(open: boolean, output: boolean, stop?: "Stop" | "Cancel"): string {
+  const hints = []
+  if (open) hints.push("enter open")
+  if (output) hints.push("space output")
+  if (stop) hints.push(`x ${stop.toLowerCase()}`)
+  return [...hints, "g agents", "a all", "↑↓ navigate", "esc close"].join(" · ")
+}
+
 export const MODAL_CONTROL_COPY = {
-  background: ["space output · enter open · x end · g agents · a all · ↑↓ navigate · esc close", "g agents · a all · esc close"],
+  background: [backgroundFooter(true, true, "Stop"), "g agents · a all · esc close"],
   commands: ["enter select · ↑↓ navigate · type to filter · esc close", "type to filter · esc close"],
   header: {
     reading: "space add/remove · ←→ move · ↑↓ select · esc close",
@@ -111,6 +120,4 @@ export const AUTH_LIST_ACTION_COPY = [
 
 export const SESSION_CONTROL_COPY = [
   "tab switch field · enter rename · esc cancel",
-  "type to filter · esc close",
-  "enter open · ↑↓ navigate · esc close",
 ] as const

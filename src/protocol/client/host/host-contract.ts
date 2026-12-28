@@ -132,23 +132,25 @@ export interface NotificationActionView {
   readonly open: Extract<ClientCommand, { readonly type: "openSheet" | "openSurface" }>
 }
 
+const OPEN_AUTHENTICATION = "Open Authentication"
+
 /** Maps a notice's action to its button words and the client command that opens it. */
 export function notificationAction(action: NotificationAction): NotificationActionView {
   switch (action.kind) {
     case "open-settings":
-      return { label: "Open settings", open: { type: "openSheet", sheet: "settings" } }
+      return { label: "Open Settings", open: { type: "openSheet", sheet: "settings" } }
     case "open-surface":
       return { label: `Open ${action.name}`, open: { type: "openSurface", surface: action.surface } }
     case "open-usage":
       // The subscription-usage module's surface. The host contract imports
       // no module home, so the id is named here.
-      return { label: "Open usage", open: { type: "openSurface", surface: "usage" } }
+      return { label: "Open Usage", open: { type: "openSurface", surface: "usage" } }
     case "open-auth-provider":
-      return { label: "Open provider", open: { type: "openSheet", sheet: "providers", focus: { kind: "focus-provider", providerId: action.providerId } } }
+      return { label: OPEN_AUTHENTICATION, open: { type: "openSheet", sheet: "providers", focus: { kind: "focus-provider", providerId: action.providerId } } }
     case "open-auth":
-      if (!("providerId" in action)) return { label: "Open providers", open: { type: "openSheet", sheet: "providers" } }
+      if (!("providerId" in action)) return { label: OPEN_AUTHENTICATION, open: { type: "openSheet", sheet: "providers" } }
       return {
-        label: "Open provider",
+        label: OPEN_AUTHENTICATION,
         open: {
           type: "openSheet",
           sheet: "providers",

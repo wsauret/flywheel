@@ -5,7 +5,7 @@ import { Redacted } from "effect"
 
 import { RUNTIME_PROTOCOL_VERSION } from "../../../src/protocol/runtime-liveness.js"
 import type { HostPhase } from "../runtime/host-lifecycle.js"
-import { STILL_STARTING_AFTER_MS, statusPage, statusPageHtml, statusReading, stillStartingNotice } from "./status-page.js"
+import { STILL_STARTING_AFTER_MS, statusPage, statusPageHtml, statusReading } from "./status-page.js"
 
 const unavailable = (failure: Extract<HostPhase, { readonly kind: "unavailable" }>["failure"]) => ({ kind: "unavailable", failure }) as const
 const actionsOf = (page: ReturnType<typeof statusPage>) => page.actions.map((action) => action.id)
@@ -16,7 +16,9 @@ describe("the panel while there is no client", () => {
     // updated in the editor, and installing Flywheel again fixes neither.
     assert.deepEqual(actionsOf(statusPage(unavailable({ kind: "start", failure: { kind: "protocol_unsupported", version: RUNTIME_PROTOCOL_VERSION - 1, required: RUNTIME_PROTOCOL_VERSION } }))), ["installGuide", "retry", "log"])
     assert.deepEqual(actionsOf(statusPage(unavailable({ kind: "start", failure: { kind: "protocol_unsupported", version: RUNTIME_PROTOCOL_VERSION + 1, required: RUNTIME_PROTOCOL_VERSION } }))), ["showExtension", "log"])
-    assert.deepEqual(actionsOf(statusPage(unavailable({ kind: "install", failure: { kind: "fetch_failed", url: "https://install", detail: "offline" } }))), ["retry", "installGuide", "log"])
+    const install = statusPage(unavailable({ kind: "install", failure: { kind: "fetch_failed", url: "https://install", detail: "offline" } }))
+    assert.deepEqual(actionsOf(install), ["retry", "installGuide", "log"])
+    assert.equal(install.body, "The installer could not be downloaded from https://install (offline).")
   })
 
   test("offers the relevant setting, escapes the path and explains automatic restart", () => {
@@ -48,8 +50,8 @@ describe("the panel while there is no client", () => {
   test("says what a long start waits for and how long, and keeps waiting", () => {
     const page = statusPage({ kind: "starting", label: "Starting account service", since: 1_000 })
     assert.equal(page.body, "Starting account service")
-    assert.deepEqual(page.waiting, { since: 1_000, notice: "Flywheel is still starting after {waited}. It waits for the step above. The editor keeps waiting and does not stop the start. Show the log lists each step." })
-    assert.equal(stillStartingNotice(undefined), "Flywheel is still starting after {waited}. It waits for Flywheel's background service to answer. The editor keeps waiting and does not stop the start. Show the log lists each step.")
+    assert.ok(page.waiting)
+    assert.equal(statusPage({ kind: "starting", since: 1_000 }).body, "Waiting for Flywheel's background service to answer.")
     assert.deepEqual(actionsOf(page), ["log"], "nothing offers to cancel the start")
     const html = statusPageHtml(page, "n")
     assert.match(html, /id="waiting" hidden data-since="1000" data-after="15000"/)
@@ -73,12 +75,19 @@ describe("the panel while there is no client", () => {
     elapsed = 15_000
     tick()
     assert.equal(waiting.hidden, false)
-    assert.match(waiting.textContent, /after 15 seconds\./)
+    assert.equal(waiting.textContent, "Still starting after 15 seconds.")
+    elapsed = 75_000
+    tick()
+    assert.equal(waiting.textContent, "Still starting after 1 minute 15 seconds.")
   })
 
-  test("names the cause of a failed start and how to start again", () => {
-    assert.match(statusPage(unavailable({ kind: "start", failure: { kind: "exited", code: null, signal: "SIGTERM", stderr: "" } })).body, /^The Flywheel runtime was stopped by signal SIGTERM\.\nChoose Try again/)
-    assert.equal(statusPage(unavailable({ kind: "start", failure: { kind: "exited", code: 1, stderr: "Unknown serve option: ensure" } })).body, "The Flywheel runtime exited with code 1.\nUnknown serve option: ensure\nChoose Try again to start Flywheel again. Show the log lists each step the start took.")
+  test("shows the cause once and leaves the retry instruction to the button", () => {
+    const page = statusPage(unavailable({ kind: "start", failure: { kind: "startup_failed", error: "no disk" } }))
+    assert.equal(page.title, "Flywheel could not start")
+    assert.equal(page.body, "no disk")
+    assert.deepEqual(actionsOf(page), ["retry", "log"])
+    assert.equal(statusPage(unavailable({ kind: "start", failure: { kind: "exited", code: null, signal: "SIGTERM", stderr: "" } })).body, "Flywheel was stopped by signal SIGTERM.")
+    assert.equal(statusPage(unavailable({ kind: "start", failure: { kind: "exited", code: 1, stderr: "Unknown serve option: ensure" } })).body, "Flywheel exited with code 1.\nUnknown serve option: ensure")
   })
 })
 

@@ -6,7 +6,8 @@ import { countStateRequests } from "../../../../../tests/helpers/state-requests.
 import { fakeClientHost } from "../../client-context-fixture.js"
 import { remoteSettings } from "../../../modules/remote/menu.js"
 import { loadStabilityFixture } from "../../../modules/workflows/stability-fixture-loader.js"
-import { textContent } from "../../../test-support/render-ownership-host-fixture.js"
+import { authView, provider } from "../../../test-support/session-connection-fixture.js"
+import { nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
 
 const fixture = await loadStabilityFixture()
 
@@ -110,9 +111,15 @@ test("Settings shows every catalog row, by its catalog name and in catalog order
       assert.ok(mounted.text().includes(`${label}Not connected`))
     }
     assert.doesNotMatch(mounted.text(), /Serve models|Search with Exa/)
-    mounted.connect("copilot")
+    const account = { instanceId: "one", identity: "One", accountCorrelationId: "opaque", source: "oauth", expired: false, displayLabel: "One" } as const
+    const auth = authView([provider({ providerId: "copilot", displayName: "GitHub Copilot", kind: "subscription", source: "oauth", loginMethod: "device-code", accounts: [account] })])
+    mounted.publishAuth(auth)
     assert.equal(copilot.properties["aria-label"], "GitHub Copilot: Connected")
     assert.match(mounted.text(), /GitHub CopilotConnected/)
+    mounted.publishAuth({ ...auth, exhaustedAccountIds: [account.accountCorrelationId] })
+    assert.equal(copilot.properties["aria-label"], "GitHub Copilot: Usage exhausted")
+    const status = nodes(copilot.parent!.parent!).find(node => node.properties.class === "sheet-row-detail")
+    assert.equal(status?.properties["data-tone"], "warning")
     mounted.disable("provider-github-copilot")
     assert.equal(mounted.toggle("GitHub Copilot"), copilot)
     assert.equal(copilot.properties["aria-label"], "GitHub Copilot")

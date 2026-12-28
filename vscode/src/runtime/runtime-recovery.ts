@@ -35,7 +35,7 @@ export function createRuntimeRecovery(options: {
       }
       ensuring ??= (async () => {
         reconnecting = true
-        options.log.info("a runtime connection found nothing listening; finding or starting the account service")
+        options.log.info("Flywheel did not answer; finding or starting the account service")
         const result = await options.ensure()
         if (!result.ok) throw new Error(describeStartFailure(result.failure))
       })().finally(() => { ensuring = undefined })

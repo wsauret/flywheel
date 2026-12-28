@@ -44,7 +44,7 @@ export async function runScrollScenario(context: ScenarioContext): Promise<Scena
     const openStarted = performance.now()
     app.sendKeys("Enter")
     await timeline.time("open-giant", () => app.pollPane("giant transcript",
-      pane => pane.includes("End of giant fixture transcript.") && !pane.includes("Session Preview"), OPEN_TIMEOUT_MS, 50))
+      pane => pane.includes("End of giant fixture transcript.") && !pane.includes("ctrl+e rename"), OPEN_TIMEOUT_MS, 50))
     metrics["scroll.openGiantMs"] = performance.now() - openStarted
     await sleep(2000)
     terminal = observeTerminal(context.tmuxServer, context.sessionName)

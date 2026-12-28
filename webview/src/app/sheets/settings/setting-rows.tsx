@@ -1,7 +1,7 @@
 import { Key } from "@solid-primitives/keyed"
 import { createMemo, createSignal, Show, untrack, type Accessor, type JSX } from "solid-js"
 
-import { providerStatusReading } from "../../../../../src/protocol/client/auth/auth-status-state.js"
+import { accountStateReading } from "../../../../../src/protocol/client/auth/auth-status-state.js"
 import { formatModuleNumberList, parseModuleNumberList } from "../../../../../src/protocol/client/modules/module-number-list.js"
 import { formatAutoDeleteSessionDays, parseAutoDeleteSessionDays, settingScopeMark } from "../../../../../src/protocol/client/format.js"
 import { gitAiAttributionReading } from "../../../../../src/protocol/client/copy/git-ai-attribution-copy.js"
@@ -98,7 +98,7 @@ interface InPlaceShown {
   /** What the row applies to, beside its name, when that is not every project (PI-INTERACTION-199). */
   readonly mark?: string | undefined
   readonly detail: string | undefined
-  readonly detailTone?: ReturnType<typeof providerStatusReading>["tone"] | undefined
+  readonly detailTone?: ReturnType<typeof accountStateReading>["tone"] | undefined
   readonly problem: string | undefined
   /** Whether a write of the row's setting is in flight. */
   readonly working: boolean
@@ -190,7 +190,7 @@ function moduleSwitchModel(client: ClientContextValue, view: () => RuntimeModule
     const on = view().moduleIds.includes(id)
     const provider = setting?.providerId === undefined || !on
       ? undefined
-      : providerStatusReading(client.state().authStatus?.auth.providers.find((candidate) => candidate.providerId === setting.providerId))
+      : accountStateReading(client.state().authStatus?.auth, setting.providerId)
     return {
       label: setting?.label ?? id,
       detail: provider?.text ?? setting?.description,

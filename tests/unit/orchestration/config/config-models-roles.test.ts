@@ -232,7 +232,7 @@ describe("roles config parsing and resolution", () => {
 
     const options = await listModelOptionsForSlot(slot, deps);
     expect(options.find((option) => option.inherit)).toMatchObject({
-      label: "Inherit Reviewer",
+      label: "Reviewer default",
       inheritModel: "gpt-6.2-sol",
       effort: "high",
       efforts: ["low", "medium", "high"],
@@ -241,7 +241,7 @@ describe("roles config parsing and resolution", () => {
 
     const efforts = await listEffortOptionsForSlot(slot, null, deps);
     expect(efforts.find((option) => option.inherit)).toMatchObject({
-      label: "Inherit Reviewer: high",
+      label: "Reviewer default: high",
       current: true,
     });
   });

@@ -149,7 +149,7 @@ describe("QuestionDock", () => {
       await result.renderOnce()
 
       const invalidFrame = result.captureCharFrame()
-      expect(cursorAt(result)).toEndWith("Other: ")
+      expect(cursorAt(result)).toEndWith("Other ")
       expect(invalidFrame).toContain("Enter a response")
       expect(invalidFrame).toContain("shift+enter newline · enter submit")
       expect(invalidFrame).not.toContain("enter or 1-2 select")
@@ -184,8 +184,8 @@ describe("QuestionDock", () => {
         .flatMap((line) => line.spans)
         .find((span) => span.text === " (Recommended)")
 
-      expect(titleLine).toContain("Revise  Name the revision (Recommended): ")
-      expect(cursorAt(result)).toEndWith("(Recommended): ")
+      expect(titleLine).toContain("Revise  Name the revision (Recommended) ")
+      expect(cursorAt(result)).toEndWith("(Recommended) ")
       expect(recommended?.fg.equals(theme.success)).toBe(true)
 
       input.input({ name: "return" })
@@ -213,9 +213,12 @@ describe("QuestionDock", () => {
         .map((span) => span.text)
         .join("")
 
-      expect(frame.replace(/\s*\n┃  /g, "")).toContain("Revise  Name the revision (Recommended)")
-      expect(cursorAt(result)).toEndWith(": ")
-      expect(recommended).toContain(" (Recommended)")
+      expect(frame.replace(/\s*\n┃ +/g, "")).toContain("Revise  Name the revision (Recommended)")
+      const lines = frame.split("\n")
+      const first = lines.findIndex(line => line.includes("Revise"))
+      expect(lines[first + 1]!.search(/[^┃ ]/)).toBe(lines[first]!.indexOf("Revise"))
+      expect(cursorAt(result)).toEndWith(") ")
+      expect(recommended.replaceAll(" ", "")).toBe("(Recommended)")
     } finally {
       result.renderer.destroy()
     }
@@ -305,7 +308,7 @@ describe("QuestionDock", () => {
 
       setCaptureFocus(true)
       await result.renderOnce()
-      expect(cursorAt(result)).toEndWith("Other: ")
+      expect(cursorAt(result)).toEndWith("Other ")
     } finally {
       result.renderer.destroy()
     }
@@ -327,6 +330,7 @@ describe("QuestionDock", () => {
       const secondRow = lines.findIndex((line) => line.includes("second"))
       expect(firstRow).toBeGreaterThanOrEqual(0)
       expect(secondRow).toBe(firstRow + 1)
+      expect(lines[secondRow]!.indexOf("second")).toBe(lines[firstRow]!.indexOf("Other"))
 
       input.input({ name: "return" })
       expect(onAnswer).toHaveBeenCalledWith({
@@ -405,8 +409,8 @@ describe("QuestionDock", () => {
     }
     const { result, input } = await renderQuestionDock({ question: block, width: 140 })
     try {
-      expect(result.captureCharFrame()).toContain("↑↓ move · space toggle · enter next · ←→ question")
-      const hints = result.captureSpans().lines.flatMap(line => line.spans).filter(span => span.text.includes("space toggle"))
+      expect(result.captureCharFrame()).toContain("↑↓ move · space or 1-2 toggle · enter next · ←→ question")
+      const hints = result.captureSpans().lines.flatMap(line => line.spans).filter(span => span.text.includes("space or 1-2 toggle"))
       expect(hints.length).toBeGreaterThan(0)
       for (const hint of hints) {
         expect(hint.fg).toEqual(theme.textMuted)
@@ -422,9 +426,41 @@ describe("QuestionDock", () => {
       input.input({ name: "up" })
       input.input({ name: "right" })
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("space toggle · enter submit")
+      expect(result.captureCharFrame()).toContain("space or 1-2 toggle · enter submit")
     } finally {
       result.renderer.destroy()
+    }
+  })
+
+  it("fits whole shortcuts in the first visible dock frame, including beside the Sessions control", async () => {
+    const block: QuestionBlock = {
+      ...question,
+      questions: [{
+        question: "Features?",
+        choices: ["Dark mode", "Search", "Sync", "History"].map(label => ({ kind: "option", choiceId: label, label })),
+        multiSelect: true,
+      }, ...twoQuestionBlock.questions],
+    }
+    for (const width of [110, 60, 44]) {
+      const { result, setNeedsYouCount } = await renderQuestionDock({ question: block, width, docked: true })
+      try {
+        const footer = () => result.captureCharFrame().split("\n").filter(line => /move|toggle|next|←→|skip/.test(line)).map(line => line.slice(1).trim())
+        const first = footer()
+        expect(first).toHaveLength(width === 110 ? 1 : 2)
+        expect(first.join(" · ")).toBe("↑↓ move · space or 1-4 toggle · enter next · ←→ question · esc skip")
+        const height = () => result.captureCharFrame().split("\n").filter(line => line.startsWith("┃")).length
+        const initialHeight = height()
+        await result.renderOnce()
+        expect(height()).toBe(initialHeight)
+        if (width === 44) {
+          setNeedsYouCount(2)
+          await result.renderOnce()
+          await result.renderOnce()
+          expect(footer()).toEqual([expect.stringMatching(/^↑↓ move +2 need you$/), "space or 1-4 toggle", "enter next · ←→ question", "esc skip"])
+        }
+      } finally {
+        result.renderer.destroy()
+      }
     }
   })
 
@@ -490,6 +526,9 @@ describe("QuestionDock", () => {
     try {
       const flat = result.captureCharFrame().replace(/[\s\u2503]+/g, " ")
       const description = result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("Start"))
+      const lines = result.captureCharFrame().split("\n")
+      const first = lines.findIndex(line => line.includes("1. Launch"))
+      expect(lines[first + 1]!.search(/[^┃ ]/)).toBe(lines[first]!.indexOf("Launch"))
       expect(description?.fg.equals(theme.textMuted)).toBe(true)
       expect(flat).toContain("Start the implement workflow with the confirmed specification")
     } finally {

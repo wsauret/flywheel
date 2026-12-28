@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import type { DividerBlock as DividerBlockType, SystemBlock as SystemBlockType } from "@infra/substrate/events/output-blocks"
+import { splitFailureText } from "../../../protocol/transcript/failure-text.js"
 import { watchRowView } from "../../../protocol/transcript/notice-rows.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 import { isReturnedInputNotice } from "../../../protocol/transcript/composer-returns.js"
@@ -53,7 +54,13 @@ export function SystemBlock(props: SystemBlockProps) {
    *  and its count of hidden lines are; its command's lines are not. */
   const messageLines = createMemo((): readonly { readonly text: string; readonly muted: boolean }[] => {
     const view = watch()
-    if (view === undefined) return props.block.message.split("\n").map((text) => ({ text, muted: false }))
+    if (view === undefined) {
+      const { message, providerWords } = isError() && !isReturnedInput() ? splitFailureText(props.block.message) : { message: props.block.message }
+      return [
+        ...message.split("\n").map(text => ({ text, muted: false })),
+        ...(providerWords?.split("\n").map(text => ({ text, muted: true })) ?? []),
+      ]
+    }
     return [
       ...(view.labelDiscloses ? [] : [{ text: view.label, muted: true }]),
       ...(view.ending === undefined ? [] : [{ text: view.ending, muted: true }]),
@@ -69,8 +76,8 @@ export function SystemBlock(props: SystemBlockProps) {
   const markerChunks = (marker: string | null): TextChunk[] => marker === null ? []
     : [stFg(theme.text)(" "), toggle.hovered() ? stBold(stFg(theme.primaryBright)(marker)) : stFg(theme.primary)(marker)]
   const styledLine = ({ text: line, muted }: { readonly text: string; readonly muted: boolean }, index: number): StyledText => {
-    const hasCode = !isLiteral() && line.includes("`")
-    const fg = watch() !== undefined ? (muted ? theme.textMuted : theme.text) : noticeLineColor(index, hasCode)
+    const hasCode = !muted && !isLiteral() && line.includes("`")
+    const fg = muted ? theme.textMuted : watch() !== undefined ? theme.text : noticeLineColor(index, hasCode)
     const last = summaryHead() === undefined && index === messageLines().length - 1
     return new StyledText([stFg(fg)(hasCode ? line.replace(/`/g, "") : (line || " ")), ...markerChunks(last ? chevron() : null)])
   }

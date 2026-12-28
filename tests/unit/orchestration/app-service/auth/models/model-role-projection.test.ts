@@ -15,6 +15,11 @@ describe("published model roles", () => {
   test("publishes Workflow first in the agents group and rejects retired wire groups", () => {
     const roles = rolesOf(composeFirstPartyModules())
     expect(roles.filter(({ group }) => group === "agents")[0]).toMatchObject({ id: "workflow-agent", label: "Workflow", description: "Runs the agents of workflows." })
+    expect(roles.filter(role => role.family === "Reviewers").map(role => role.label)).toEqual([
+      "Quality", "Elegance", "Design", "Data Integrity", "Performance", "Security", "Mechanism", "UAT",
+    ])
+    expect(roles.find(({ id }) => id === "reviewer-quality")?.description).toBe("Finds bugs and code that is hard to maintain.")
+    expect(roles.find(({ id }) => id === "title-generation")?.description).toBe("Names new sessions and workflows.")
     expect(roles.some(({ id }) => id === "step-agent")).toBe(false)
     expect(Schema.decodeUnknownSync(RuntimeModelRolesResultSchema)({ roles })).toEqual({ roles })
     const retired = { roles: [{ id: "step-agent", label: "Step Agent", group: "steps", order: 0, description: "Runs workflow steps." }] }

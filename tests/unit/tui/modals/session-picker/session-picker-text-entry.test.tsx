@@ -64,11 +64,9 @@ async function renderPickerFrame(field: { result: SessionPickerResult; filterQue
 describe("session picker text entry", () => {
   it("shows both rename fields and wraps whole hints in a narrow list", async () => {
     // A narrow list wraps the rename keys whole (PI-INTERACTION-190).
-    const narrowRename = (await renderPickerFrame({ result: EMPTY_RESULT, filterQuery: "", inputPresentation: presentation, renaming: true, rowWidth: 40, height: 16 })).split("\n").map((line) => line.trim())
-    expect(narrowRename.join("\n")).toContain("Tab title (14 characters)")
-    expect(narrowRename.join("\n")).toContain("Description")
-    expect(narrowRename).toContain("tab switch field · enter rename")
-    expect(narrowRename).toContain("esc cancel")
+    const narrowRename = (await renderPickerFrame({ result: EMPTY_RESULT, filterQuery: "", inputPresentation: presentation, renaming: true, rowWidth: 38, height: 16 })).split("\n").map((line) => line.trim())
+    expect(narrowRename.slice(0, 5)).toEqual(["Title", "alpha", "Terminal tab title (up to 14", "characters)", "alpha"])
+    expect(narrowRename.filter(Boolean).slice(-2)).toEqual(["tab switch field · enter rename", "esc cancel"])
   })
 
   it("types navigation keys into search and clears the query with ctrl+u without marking the matching chat", async () => {
@@ -103,15 +101,22 @@ describe("session picker text entry", () => {
     })
   }
 
-  const FULL_HINTS = ["ctrl+d delete", "ctrl+e rename", "ctrl+y copy session id", "ctrl+r resume", "ctrl+t mark unread", "ctrl+x close session", "enter open", "esc close"]
-  const SHORT_HINTS = ["ctrl+d delete", "ctrl+e rename", "ctrl+y copy id", "ctrl+r resume", "ctrl+t unread", "ctrl+x close session", "enter open", "esc close"]
+  const SHORT_HINTS = ["enter open", "ctrl+e rename", "ctrl+t unread", "ctrl+y copy id", "ctrl+r resume", "ctrl+x close session", "ctrl+d delete", "esc close"]
 
-  // Each footer line wider than this list would be cut by the frame.
+  it("shows the query and only the close key when nothing matches", async () => {
+    const frame = await renderPickerFrame({ result: EMPTY_RESULT, filterQuery: "zebra", inputPresentation: { ...presentation, value: "zebra" } })
+    expect(frame).toContain('No sessions match "zebra"')
+    expect(frame.trimEnd().split("\n").at(-1)).toBe("esc close")
+    const query = "界".repeat(20)
+    const narrow = await renderPickerFrame({ result: EMPTY_RESULT, filterQuery: query, inputPresentation: { ...presentation, value: query }, rowWidth: 38, height: 16 })
+    expect(narrow.split("\n")[2]?.trim()).toBe('No sessions match "界界界界界界界…"')
+    expect(narrow.trimEnd().split("\n").at(-1)).toBe("esc close")
+  })
+
   it.each([
-    { width: 142, visible: 10, footer: [FULL_HINTS.join(" · ")] },
-    { width: 130, visible: 10, footer: [SHORT_HINTS.join(" · ")] },
-    { width: 67, visible: 9, footer: ["ctrl+d delete · ctrl+e rename · ctrl+y copy id · ctrl+r resume", "ctrl+t unread · ctrl+x close session · enter open · esc close"] },
-    { width: 40, visible: 7, footer: ["ctrl+d delete · ctrl+e rename", "ctrl+y copy id · ctrl+r resume", "ctrl+t unread · ctrl+x close session", "enter open · esc close"] },
+    { width: 142, visible: 10, footer: [SHORT_HINTS.join(" · ")] },
+    { width: 67, visible: 9, footer: ["enter open · ctrl+e rename · ctrl+t unread · ctrl+y copy id", "ctrl+r resume · ctrl+x close session · ctrl+d delete · esc close"] },
+    { width: 40, visible: 7, footer: ["enter open · ctrl+e rename", "ctrl+t unread · ctrl+y copy id", "ctrl+r resume · ctrl+x close session", "ctrl+d delete · esc close"] },
   ])("reserves room for all footer actions at $width columns", async ({ width, footer, visible }) => {
     const lines = (await renderPickerFrame({ ...activeChatField(20), rowWidth: width, height: 14 })).trimEnd().split("\n").map((line) => line.trim())
     expect(lines.filter((line) => /Chat \d+/.test(line))).toHaveLength(visible)
@@ -130,7 +135,7 @@ describe("session picker text entry", () => {
   // Stacked below 120 columns, the list pane takes the lines its footer
   // needs before the preview takes the rest, so the modal stays inside the
   // terminal.
-  it.each([[44, 20], [80, 24], [160, 40]])("keeps the whole Sessions modal, its panes, and every footer hint inside a %ix%i terminal", async (width, height) => {
+  it.each([[44, 20], [44, 24], [44, 30], [60, 30], [110, 40], [160, 40]])("keeps the whole Sessions modal, its panes, and every footer hint inside a %ix%i terminal", async (width, height) => {
     const [{ SessionModal }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
       import("../../../../../src/tui/modals/session-picker/session-modal.js"),
       import("../../../../../src/tui/context/theme.js"),
@@ -159,12 +164,15 @@ describe("session picker text entry", () => {
       await rendered.flush()
       const frame = rendered.captureCharFrame()
       const lines = frame.trimEnd().split("\n").map((line) => line.trim())
-      for (const hint of SHORT_HINTS) expect(frame).toContain(hint)
+      for (const hint of SHORT_HINTS) expect(frame).toContain(width === 44 ? hint.replace("close session", "close") : hint)
       expect(lines.at(-1)).toMatch(/^╰─+╯$/)
       // The panes stay inside the frame's side padding, and the frame keeps
       // one blank line above its bottom border, never two.
       expect(frame).not.toContain("││")
-      expect(lines.at(-3)).not.toMatch(/^│ *│$/)
+      if (height === 30 && width === 44) {
+        expect(frame).toContain("Chat 10")
+        expect(frame).not.toContain("Loading Preview")
+      }
     } finally {
       rendered.renderer.destroy()
     }

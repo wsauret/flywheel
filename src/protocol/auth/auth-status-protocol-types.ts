@@ -170,6 +170,8 @@ export interface RuntimeAuthLoginQuestion {
 }
 
 export interface RuntimeAuthView {
+  /** Account correlation IDs with confirmed exhaustion. Quota does not change credential admission. */
+  readonly exhaustedAccountIds?: readonly string[]
   readonly loginQuestions?: readonly RuntimeAuthLoginQuestion[]
   readonly eligibilityRevision?: number
   readonly providers: readonly AuthProviderStatus[]

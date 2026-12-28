@@ -28,9 +28,13 @@ describe("model modal grouping", () => {
     expect(itemLabels).toEqual(["chat", "spacer", "Agents", "workflow-agent", "reviewer", "explorer", "spacer", "Background", "learning-review", "title-generation"])
     expect(collapsed.find((item) => item.kind === "assignment" && item.row.slot.roleId === "reviewer")).toMatchObject({ row: { matchesInheritedPair: true }, disclosure: { id: "reviewer", expanded: false, interaction: "primary-and-disclosure" } })
     const expanded = buildModelModalItems(rows, new Set(["reviewer"]))
-      .flatMap((item) => item.kind === "assignment" ? [{ roleId: item.row.slot.roleId, depth: item.depth }] : [])
-    expect(expanded).toEqual([
+    const items = expanded.map((item) => item.kind === "assignment"
+      ? { roleId: item.row.slot.roleId, depth: item.depth }
+      : item.kind === "heading" ? item.title : item.kind)
+    expect(items).toEqual([
       { roleId: "chat", depth: 0 },
+      "spacer",
+      "Agents",
       { roleId: "workflow-agent", depth: 0 },
       { roleId: "reviewer", depth: 0 },
       { roleId: "reviewer-quality", depth: 1 },
@@ -42,6 +46,8 @@ describe("model modal grouping", () => {
       { roleId: "reviewer-mechanism", depth: 1 },
       { roleId: "reviewer-uat", depth: 1 },
       { roleId: "explorer", depth: 0 },
+      "spacer",
+      "Background",
       { roleId: "learning-review", depth: 0 },
       { roleId: "title-generation", depth: 0 },
     ])

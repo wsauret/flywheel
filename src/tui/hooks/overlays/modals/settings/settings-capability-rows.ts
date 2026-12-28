@@ -4,7 +4,7 @@ import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-p
 import type { BinaryModule, ModuleConfigBooleanSettingId, ModuleConfigSettingControl, ModuleProtocolRow, RuntimeModulesView, WorkflowsMode } from "../../../../../protocol/runtime/module-protocol-types.js"
 import type { SettingsStore } from "../../../state/create-settings-store.js"
 import { AUTH_PROFILE_PENDING } from "../profile/auth-profile-selection.js"
-import { providerStatusReading } from "../../../../../protocol/client/auth/auth-status-state.js"
+import { accountStateReading } from "../../../../../protocol/client/auth/auth-status-state.js"
 import { CAPABILITY_PRESET_LABELS, capabilityPreset, moduleUnavailableReason, stepWorkflowsMode, workflowModeUnavailableReason, WORKFLOWS_MODE_LABELS } from "../../../../../protocol/client/capabilities.js"
 import { settingCatalogRow } from "../../../../../protocol/settings/setting-catalog.js"
 import { cycleRowActions, type SettingsEditResult, type SettingsRow } from "../../../../modals/settings/settings-modal-types.js"
@@ -98,12 +98,13 @@ export function capabilityRows(deps: CapabilityRowDeps) {
     const setting = module.setting
     if (setting?.control !== "binary") return []
     const on = view.moduleIds.includes(module.id)
+    const { providerId } = setting
     return [{
       kind: "cycle", id: module.id, label: setting.label, description: setting.description,
       value: () => on ? "On" : "Off",
       valueTone: () => on ? "primary" : "textMuted",
-      ...(on && setting.providerId !== undefined ? {
-        account: () => providerStatusReading(deps.auth()?.providers.find((status) => status.providerId === setting.providerId)),
+      ...(on && providerId !== undefined ? {
+        account: () => accountStateReading(deps.auth(), providerId),
       } : {}),
       lockedReason: lockedReason(module),
       // oxlint-disable-next-line solid/reactivity -- boundary: callback becomes a keyboard event handler.

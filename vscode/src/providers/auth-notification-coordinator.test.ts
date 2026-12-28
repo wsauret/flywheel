@@ -149,7 +149,7 @@ describe("VS Code auth and notification coordinator", () => {
     run.setBusy(false)
     run.openLane()
     await new Promise<void>((resolve) => { setImmediate(resolve) })
-    assert.deepEqual(run.toasts.map((toast) => toast.action), ["Open provider"])
+    assert.deepEqual(run.toasts.map((toast) => toast.action), ["Open Authentication"])
     assert.deepEqual(run.opened, [{ type: "openSheet", sheet: "providers", focus: { kind: "focus-provider", providerId: "google_api" } }])
     assert.deepEqual(run.mutations, [{ type: "project_notifications.dismiss", sourceId: "absent-source", episodeId: "absent" }])
   })
@@ -162,7 +162,7 @@ describe("VS Code auth and notification coordinator", () => {
     run.emit({ type: "patch", patch: { cursor: { scope: "workspace", domain: "project_notifications" }, prevPosition: 20, position: 21, payload: { kind: "project_notifications.raised", episode: episode("second", { kind: "open-usage" }) } } })
     run.emit({ type: "patch", patch: { cursor: { scope: "workspace", domain: "auth" }, prevPosition: 10, position: 11, payload: { kind: "auth.changed", auth: authSnapshot(11).auth } } })
     await new Promise<void>((resolve) => { setImmediate(resolve) })
-    assert.deepEqual(run.toasts.map((toast) => toast.action), ["Open settings", "Open usage"])
+    assert.deepEqual(run.toasts.map((toast) => toast.action), ["Open Settings", "Open Usage"])
     assert.equal(run.authChanges.at(-1)?.snapshotPosition, 11)
     run.coordinator.dispose()
   })
@@ -177,7 +177,7 @@ describe("VS Code auth and notification coordinator", () => {
     run.setBusy(false)
     run.openLane()
     await new Promise<void>((resolve) => { setImmediate(resolve) })
-    assert.deepEqual(run.toasts.map((toast) => toast.action), ["Open settings", undefined, "Open providers"])
+    assert.deepEqual(run.toasts.map((toast) => toast.action), ["Open Settings", undefined, "Open Authentication"])
     assert.deepEqual(run.opened, [])
     run.coordinator.dispose()
   })
@@ -186,7 +186,7 @@ describe("VS Code auth and notification coordinator", () => {
     const raised = new Date(2026, 9, 6, 9, 5).getTime()
     assert.deepEqual(notificationToast(episode("auth", { kind: "open-auth" }, raised), raised), {
       text: "Notice auth: Something needs attention. Raised Oct 6, 09:05.",
-      action: "Open providers",
+      action: "Open Authentication",
     })
     assert.deepEqual(notificationToast(episode("notice", undefined, raised), raised), {
       text: "Notice notice: Something needs attention. Raised Oct 6, 09:05.",

@@ -1,5 +1,5 @@
 import { createEffect, on, untrack } from "solid-js"
-import { projectNotificationsDomain, visibleNotifications, type ProjectNotificationEpisode } from "../../../protocol/modules/project-notifications.js"
+import { NOTIFICATION_RESOLVED, NOTIFICATIONS_COMMAND, projectNotificationsDomain, visibleNotifications, type ProjectNotificationEpisode } from "../../../protocol/modules/project-notifications.js"
 import type { ToastInput } from "../../context/toast.js"
 import type { TuiPresenceProps } from "../../tui-module.js"
 
@@ -39,7 +39,7 @@ export function presentProjectNotifications(props: Pick<TuiPresenceProps, "read"
 function summaryToast(visible: () => readonly ProjectNotificationEpisode[]): ToastInput {
   return () => {
     const count = visible().length
-    return count > 0 ? { message: `${count} project notification${count === 1 ? "" : "s"} available`, variant: "info" } : null
+    return count > 0 ? { message: `${count} notification${count === 1 ? "" : "s"}. Type /${NOTIFICATIONS_COMMAND} to read ${count === 1 ? "it" : "them"}.`, variant: "info" } : null
   }
 }
 
@@ -49,7 +49,7 @@ function episodeToast(visible: () => readonly ProjectNotificationEpisode[], id: 
     if (!current) return null
     const resolved = current.resolvedAt !== undefined
     return {
-      message: `${resolved ? "Resolved: " : ""}${current.title}: ${current.message}`,
+      message: `${current.title}: ${current.message}${resolved ? ` · ${NOTIFICATION_RESOLVED}` : ""}`,
       variant: resolved ? "info" : current.severity === "alert" ? "error" : "warning",
       duration: 7000,
     }

@@ -64,7 +64,7 @@ const RETURN: Pick<Clip, "from" | "beats" | "still"> = {
   beats: [
     { until: /shop \$ *\n*$/, seconds: 2.5 },
     { until: /shop \$ f/, seconds: 1.5 },
-    { until: /Session Preview/, seconds: 1.5 },
+    { until: /ctrl\+e rename/, seconds: 1.5 },
     { until: CARD_IN_CHAT, seconds: 1.5 },
     ...VERDICTS_AND_END,
   ],
@@ -159,10 +159,10 @@ async function photographBrowsers(take: string): Promise<void> {
 /** Opens the list of chats and then the chat that works, which the list puts first. */
 async function returnToWorkingChat(client: TmuxApp): Promise<void> {
   await press(client, "C-s")
-  await client.pollPane("the working chat in the list", (pane) => /Working[^\n]*\n[^\n]*> [^\s] (?!New session)\S/.test(pane), 30_000)
+  await client.pollPane("the working chat in the list", (pane) => /Working[^\n]*\n[^\n]*>[ •][^\s] (?!New session)\S/.test(pane), 30_000)
   await Bun.sleep(1_200)
   await press(client, "Enter")
-  await client.pollPane("the chat", (pane) => !pane.includes("Session Preview"), 15_000)
+  await client.pollPane("the chat", (pane) => !pane.includes("ctrl+e rename"), 15_000)
 }
 
 async function openCard(client: TmuxApp): Promise<void> {

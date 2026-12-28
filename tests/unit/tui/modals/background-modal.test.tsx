@@ -28,7 +28,7 @@ const commandRow: BackgroundWorkRow = {
   stop: { sessionId: "chat", toolUseId: "tool-review" },
 }
 const command: BackgroundIndexEntry = { row: commandRow, depth: 0, dimmed: false }
-const MODAL_ACTIONS = { navigationRevision: 0, hasWork: true, filter: "active" as const, empty: "No active background work · a shows all", onClose: () => {}, onRowClick: () => {}, onStopClick: () => {}, onFilter: () => {}, onCancelAnswer: () => {} }
+const MODAL_ACTIONS = { hasOutput: false, navigationRevision: 0, hasWork: true, filter: "active" as const, empty: "No active background work · a shows all", onClose: () => {}, onRowClick: () => {}, onStopClick: () => {}, onFilter: () => {}, onCancelAnswer: () => {} }
 
 const entry = (fields: Partial<BackgroundWorkRow>, depth = 0): BackgroundIndexEntry => {
   const row = { ...commandRow, ...fields }
@@ -205,8 +205,8 @@ describe("BackgroundModal", () => {
       lines.findIndex((line) => line.includes("completed action")),
     )
     expect(rendered).toContain("enter open")
-    expect(rendered).toContain("x end")
-    expect(rendered).toContain("space output")
+    expect(rendered).toContain("x stop")
+    expect(rendered).not.toContain("space output")
     expect(rendered).not.toContain("Recent output")
   })
 
@@ -270,6 +270,7 @@ describe("BackgroundModal", () => {
     expect(empty).not.toMatch(/Active|Agents|All|g agents|a all/)
     const rendered = await frame([])
     expect(rendered).toContain("No active background work · a shows all")
+    expect(rendered).not.toContain("enter open")
     expect(rendered).toContain("Active")
     expect(rendered).toContain("Agents g")
     expect(rendered).toContain("All")
@@ -313,17 +314,30 @@ describe("BackgroundModal", () => {
   })
 
   it.each([[40, 24], [80, 24]])("wraps the footer whole and keeps the frame on a %sx%s screen (PI-INTERACTION-192)", async (width, height) => {
-    const entries = Array.from({ length: 30 }, (_, index) => entry({ id: `tool-${index}`, title: `Process ${index}` }))
+    const entries = Array.from({ length: 30 }, (_, index) => entry({ id: `tool-${index}`, title: `Process ${index}`, target: { kind: "session", sessionId: "child" } }))
+    entries[1] = entry({ id: "child", kind: "subagent", title: "Child", target: { kind: "session", sessionId: "child" } })
+    entries[2] = entry({ id: "done", kind: "workflow", title: "Done", status: "completed", target: { kind: "workflow", workflowId: "done" } })
+    const [cursor, setCursor] = createSignal(0)
     const result = flattenWithCategories(entries.map((value) => ({ id: value.row.id, title: value.row.title, value })), false)
     const rendered = await testRender(() => <ThemeProvider mode="dark">
       <box width="100%" height="100%" alignItems="center" justifyContent="center">
-        <BackgroundModal {...MODAL_ACTIONS} result={result} cursor={0} tail={() => undefined} />
+        <BackgroundModal {...MODAL_ACTIONS} result={result} cursor={cursor()} hasOutput={cursor() === 0} tail={() => undefined} />
       </box>
     </ThemeProvider>, { width, height })
     try {
       await rendered.renderOnce()
       const screen = rendered.captureCharFrame()
-      for (const shown of ["╭", "╰", "space output", "enter open", "x end", "g agents", "a all", "↑↓ navigate", "esc close"]) expect(screen).toContain(shown)
+      for (const shown of ["╭", "╰", "space output", "enter open", "x stop", "g agents", "a all", "↑↓ navigate", "esc close"]) expect(screen).toContain(shown)
+      const bottom = (shown: string) => shown.split("\n").findIndex(line => line.includes("╰"))
+      for (const index of [1, 2]) {
+        setCursor(index)
+        await rendered.renderOnce()
+        const next = rendered.captureCharFrame()
+        expect(next).toContain("enter open")
+        expect(next).not.toMatch(/space output|x stop/)
+        expect(next.includes("x cancel")).toBe(index === 1)
+        expect(bottom(next)).toBe(bottom(screen))
+      }
     } finally {
       rendered.renderer.destroy()
     }

@@ -117,6 +117,14 @@ describe("TabsBar", () => {
     expect(spans.find((span) => span.text === "•")?.fg.equals(theme.accent)).toBe(true)
   })
 
+  it("drops a partial second word when wide characters fill the tab", async () => {
+    const { text } = await renderTabs([{
+      kind: "session", id: "wide", title: "日本語の タイトル", isForeground: true, isBusy: false,
+    }])
+    expect(tabLabelRow(text)).toContain("日本語の")
+    expect(tabLabelRow(text)).not.toContain("タイ")
+  })
+
   it("keeps the new-tab button and working overflow arrows when the strip narrows", async () => {
     const tabs = Array.from({ length: 5 }, (_, i): TabInfo => ({
       kind: "session",

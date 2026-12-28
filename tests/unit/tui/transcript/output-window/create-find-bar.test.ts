@@ -53,7 +53,7 @@ describe("createFindBar", () => {
     h.type("needle")
     await settle()
     expect(h.requests).toEqual([{ pattern: "needle", regex: false, matchCase: false, includeThinking: false, fromBlockIndex: 0 }])
-    expect(h.bar.status()).toBe("3")
+    expect(h.bar.status()).toBe("3 matches")
     expect(h.bar.landing()).toBeUndefined()
 
     h.key("return")
@@ -80,6 +80,19 @@ describe("createFindBar", () => {
     h.dispose()
   })
 
+  it("names empty and single results before navigation", async () => {
+    const h = harness(request => result(request.pattern === "x" ? [match(0)] : [], 0, 1))
+    try {
+      h.bar.open()
+      h.type("x")
+      await settle()
+      expect(h.bar.status()).toBe("1 match")
+      h.type("y")
+      await settle()
+      expect(h.bar.status()).toBe("No matches")
+    } finally { h.dispose() }
+  })
+
   it("reads toggles, reports a bad pattern without asking, and shows a capped count as 1000+", async () => {
     const h = harness(() => result(Array.from({ length: 1000 }, (_, index) => match(index)), 999, 2000, true))
     h.bar.open()
@@ -93,7 +106,7 @@ describe("createFindBar", () => {
     h.key("c", { meta: true })
     await settle()
     expect(h.requests.at(-1)).toMatchObject({ pattern: "x+", regex: true, matchCase: true })
-    expect(h.bar.status()).toBe("1000+")
+    expect(h.bar.status()).toBe("1000+ matches")
     h.dispose()
   })
 
@@ -119,7 +132,7 @@ describe("createFindBar", () => {
     expect(mostInFlight).toBe(1)
     expect(h.requests.at(-1)?.pattern).toBe("needle")
     expect(h.reports).toEqual([])
-    expect(h.bar.status()).toBe("6")
+    expect(h.bar.status()).toBe("6 matches")
     h.dispose()
   })
 

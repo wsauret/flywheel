@@ -401,6 +401,7 @@ describe("useBackgroundModal", () => {
 
       setStreamingToolText({ "tool-a": { content: "one\ntwo\nthree\n" } })
       expect(modal.backgroundModalTail("tool-a")).toBeUndefined()
+      expect(modal.backgroundModalHasOutput()).toBe(true)
       press("space")
       expect(modal.backgroundModalTail("tool-a")).toEqual(["one", "two", "three"])
 
@@ -410,6 +411,7 @@ describe("useBackgroundModal", () => {
       press("down")
       press("space")
       expect(modal.backgroundModalTail("tool-b")).toEqual([])
+      expect(modal.backgroundModalHasOutput()).toBe(false)
 
       const long = Array.from({ length: 20 }, (_, i) => `line-${i}`).join("\n")
       setStreamingToolText({ "tool-a": { content: "updated\n" }, "tool-b": { content: long } })

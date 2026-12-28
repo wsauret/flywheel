@@ -52,6 +52,7 @@ export interface BackgroundModalHook {
   backgroundModalEmpty: Accessor<string>
   /** Undefined while collapsed; an empty tail means no output is available yet. */
   backgroundModalTail: (rowId: string) => readonly string[] | undefined
+  backgroundModalHasOutput: Accessor<boolean>
   /** Opens the target session's work, or the foreground chat when omitted. */
   openBackgroundModal: (target?: BackgroundModalTarget) => void
   /** A click: closes the list and lands on the row's card. */
@@ -244,6 +245,11 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     setTarget(opened)
   }
 
+  const hasOutput = createMemo(() => {
+    const row = rowAt(clampedCursor())
+    return !!row && isRunningCommand(row) && !!target()?.streamingToolText()[row.id]?.content
+  })
+
   return {
     backgroundModalResult: result,
     backgroundModalCursor: clampedCursor,
@@ -252,6 +258,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     backgroundModalFilter: filter,
     backgroundModalEmpty: empty,
     backgroundModalTail: tail,
+    backgroundModalHasOutput: hasOutput,
     openBackgroundModal,
     landBackgroundRow,
     stopBackgroundRow,

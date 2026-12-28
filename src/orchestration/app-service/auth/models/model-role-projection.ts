@@ -1,4 +1,4 @@
-import { AGENT_ROLE_IDS, AUX_ROLE_IDS, DEFAULT_ROLES, parentRoleId, ROLE_GROUP_ORDER, TOP_LEVEL_ROLE_IDS, type RoleId, type RoleMetadata } from "../../../config/roles.js"
+import { AGENT_ROLE_IDS, AUX_ROLE_IDS, DEFAULT_ROLES, parentRoleId, roleFamilyHeading, ROLE_GROUP_ORDER, TOP_LEVEL_ROLE_IDS, type RoleId, type RoleMetadata } from "../../../config/roles.js"
 import type { RuntimeModelRole } from "../../../../protocol/auth/model-role-protocol-types.js"
 import { parseBriefRoleId } from "../../../../protocol/auth/brief-role-id.js"
 import type { FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js"
@@ -52,7 +52,8 @@ export function publishedModelRoles(admission: ModelRoleAdmission): readonly Run
       // still assignable, but a client cannot present it, so it is left out
       // rather than shown with an invented label.
       if (!meta || !admission.admits(id)) return []
-      return [{ id, label: meta.label, group: meta.group, order: meta.order, description: meta.description }]
+      const family = roleFamilyHeading(id)
+      return [{ id, label: meta.label, group: meta.group, order: meta.order, description: meta.description, ...(family === undefined ? {} : { family }) }]
     })
     .toSorted((left, right) => ROLE_GROUP_ORDER.indexOf(left.group) - ROLE_GROUP_ORDER.indexOf(right.group) || left.order - right.order)
 }

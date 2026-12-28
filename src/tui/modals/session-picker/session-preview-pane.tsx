@@ -3,7 +3,7 @@
 import type { Accessor, JSX } from "solid-js"
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js"
 import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core"
-import { formatCostSplit, formatDuration, formatTokens } from "../../../protocol/client/format.js"
+import { formatCostSplit } from "../../../protocol/client/format.js"
 import type { SessionCatalogRow } from "../../../protocol/runtime/app-service-types.js"
 import type { DiffColorMode } from "../../../orchestration/config/schema/schema.js"
 import { TranscriptRows } from "../../transcript/output-blocks/transcript-rows.js"
@@ -29,27 +29,22 @@ interface SessionPreviewPaneProps {
 
 export function SessionPreviewPane(props: SessionPreviewPaneProps): JSX.Element {
   const { theme } = useTheme()
-  const bodyHeight = createMemo(() => Math.max(1, Math.floor(props.height) - 4))
   const selectedSessionId = createMemo(() => props.session?.id ?? props.preview.sessionId)
-  const header = createMemo(() => previewHeader(props.preview.status))
-  const stats = createMemo(() => props.session ? sessionStats(props.session, props.width - 4) : "No session selected")
-  const borderColor = createMemo(() => props.preview.status === "loading" ? theme.primary : theme.borderSubtle)
+  const stats = createMemo(() => props.session ? sessionStats(props.session, props.width) : "")
 
   return (
-    <box
-      width={props.width}
-      height={props.height}
-      flexDirection="column"
-      border={["top", "bottom", "left", "right"]}
-      borderStyle="rounded"
-      borderColor={borderColor()}
-      paddingLeft={1}
-      paddingRight={1}
-    >
-      <text fg={theme.textMuted} overflow="hidden" wrapMode="none">{header()}</text>
-      <text fg={theme.textMuted} overflow="hidden" wrapMode="none">{stats()}</text>
+    <box width={props.width} height={props.height} flexDirection="column">
       <Show when={selectedSessionId()} keyed>
-        {(_id) => <PreviewTranscript {...props} bodyHeight={bodyHeight()} />}
+        {(_id) => {
+          // A late first reading must not push the reader down during this visit.
+          const hasReading = untrack(stats) !== ""
+          const heading = () => props.preview.status === "unavailable" && props.preview.blocks.length
+            ? "Preview is out of date" : hasReading ? stats() : ""
+          return <>
+            <Show when={heading()}>{line => <text fg={theme.textMuted} wrapMode="none" truncate>{line()}</text>}</Show>
+            <PreviewTranscript {...props} bodyHeight={Math.max(1, props.height - (heading() ? 1 : 0))} />
+          </>
+        }}
       </Show>
     </box>
   )
@@ -116,10 +111,10 @@ function PreviewTranscript(props: SessionPreviewPaneProps & { bodyHeight: number
 
   return <Show when={props.preview.blocks.length > 0} fallback={
     <Show when={props.preview.status !== "idle"}>
-      <box paddingTop={1}><text fg={theme.textMuted} wrapMode="word">{
+      <text fg={theme.textMuted} wrapMode="word">{
         props.preview.status === "unavailable" ? props.preview.unavailable?.message ?? "Preview unavailable"
           : props.preview.status === "ready" ? "No messages to preview" : "Loading Preview…"
-      }</text></box>
+      }</text>
     </Show>
   }>
     <BlockDisclosureProvider value={disclosure}>
@@ -147,31 +142,20 @@ function PreviewTranscript(props: SessionPreviewPaneProps & { bodyHeight: number
   </Show>
 }
 
-function previewHeader(status: SessionPreviewState["status"]): string {
-  if (status === "loading") return "Loading Preview…"
-  if (status === "unavailable") return "Preview Unavailable"
-  return "Session Preview"
-}
-
 const UPDATING_MARK = " · totals updating"
 
 /** The statistics line of `session` for a pane with `width` columns of text. */
 function sessionStats(session: SessionCatalogRow, width: number): string {
   if (session.totalsLoading) return ""
   const parts: string[] = []
-  parts.push(formatDuration(session.durationMs))
+  const context = Math.min(100, Math.round(session.contextPercent))
+  if (context > 0) parts.push(`${context}% context`)
   const cost = formatCostSplit(session.totalCost, session.totalBilledCost)
   if (cost) parts.push(cost)
   if (session.priceUnavailable) parts.push("price unavailable")
-  parts.push(`${formatTokens(session.totalTokens)} tokens`, `${formatContextPercent(session.contextPercent)} ctx`)
+  if (!parts.length) return ""
   const totals = parts.join(" · ")
   if (!session.totalsUpdating) return totals
   // A narrow pane cuts the totals before the mark, so no total shows as exact.
   return `${truncateToWidth(totals, width - displayWidth(UPDATING_MARK), "…")}${UPDATING_MARK}`
 }
-
-function formatContextPercent(percent: number): string {
-  if (!Number.isFinite(percent) || percent <= 0) return "0%"
-  return `${Math.min(100, Math.round(percent))}%`
-}
-

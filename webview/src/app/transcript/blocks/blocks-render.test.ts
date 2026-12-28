@@ -7,6 +7,13 @@ import { foldCallRows } from "../../../../../src/protocol/client/chat/transcript
 import { rendered } from "./blocks-render-loader-fixture.js"
 const { renderBlock, renderCompactRow, renderTurnFold, renderLocalMessage, tool } = rendered
 
+test("a recorded model failure separates the provider's words from the remedy", () => {
+  const message = "Request failed. Try again. Provider detail: Invalid <request>"
+  const html = renderBlock({ kind: "system", id: "failure", level: "error", message, timestamp: 0 })
+  assert.match(html, /Request failed\. Try again\..*<div class="provider-words">Invalid &lt;request>/)
+  assert.doesNotMatch(html, /Provider detail:/)
+})
+
 test("returned input preserves the person's text in a whitespace-preserving notice", () => {
   const message = "Explorer finished before reading your message:\n\nrename `foo` to `bar`\n  keep  spacing"
   const notice: FrontendOutputBlock = { kind: "system", id: "returned-input:child:person:send", message, timestamp: 0 }

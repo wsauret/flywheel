@@ -51,28 +51,27 @@ function trayLabel(button: Parameters<typeof nodes>[0]): string | undefined {
   return label === undefined ? undefined : textContent(label)
 }
 
-test("session metadata shows only loading totals and restores prior metadata gating", async () => {
+test("a waiting row shows counts only once its totals arrive and never adds a question badge", async () => {
   const fixture = await loadBudgetRenderFixture()
   const mounted = fixture.mountSessionListBudget()
   try {
     const stable = mounted.stableControl()
     assert.equal(mounted.meta()?.properties["aria-busy"], true)
-    assert.equal(mounted.metaText(), "totals loadingquestion+1~2-3")
-    assert.deepEqual(mounted.badge()?.properties.classList, { waiting: true, stopped: false, error: false })
-    const badge = mounted.badge()
+    assert.equal(mounted.metaText(), "")
+    assert.equal(mounted.badge(), undefined)
     mounted.setUpdating()
-    assert.equal(mounted.meta()?.properties["aria-busy"], undefined)
-    assert.equal(mounted.metaText(), "totals updatingquestion+1~2-3")
-    assert.equal(mounted.badge(), badge)
+    assert.equal(mounted.meta()?.properties["aria-busy"], true)
+    assert.equal(mounted.metaText(), "+1~2-3")
+    assert.equal(mounted.badge(), undefined)
     mounted.setReady()
     assert.equal(mounted.meta()?.properties["aria-busy"], undefined)
-    assert.equal(mounted.metaText(), "question+1~2-3")
+    assert.equal(mounted.metaText(), "+1~2-3")
     assert.equal(mounted.stableControl(), stable)
     for (const [diffStats, expected] of [
-      [{ added: 1, modified: 0, removed: 0 }, "question+1"],
-      [{ added: 0, modified: 2, removed: 0 }, "question~2"],
-      [{ added: 0, modified: 0, removed: 3 }, "question-3"],
-      [{ added: 0, modified: 0, removed: 0 }, "question"],
+      [{ added: 1, modified: 0, removed: 0 }, "+1"],
+      [{ added: 0, modified: 2, removed: 0 }, "~2"],
+      [{ added: 0, modified: 0, removed: 3 }, "-3"],
+      [{ added: 0, modified: 0, removed: 0 }, ""],
     ] as const) {
       mounted.setReady(diffStats)
       assert.equal(mounted.metaText(), expected)
@@ -213,10 +212,21 @@ test("search matches title prefixes immediately and adds message results for lon
     assert.deepEqual(mounted.rowOrder(), ["other", "kafka"])
     const foundRow = mounted.row("other")
     assert.doesNotMatch(mounted.text(), /Searching messages/)
+    assert.ok(foundRow)
+    const snippet = nodes(foundRow).find(node => node.properties.class === "session-found-snippet")
+    assert.ok(snippet)
+    snippet.clientWidth = 160
     await pause()
-    answers[2]!.resolve({ chats: [{ sessionId: "other", entryId: "e8", snippet: "the [lag]" }, { sessionId: "third", entryId: "e9", snippet: "[lag] again" }] })
+    answers[2]!.resolve({ chats: [
+      { sessionId: "other", entryId: "e8", snippet: "the [lag] was resolved in staging", excerpt: { source: "checkpoint", text: "the lag was resolved in production" } },
+      { sessionId: "third", entryId: "e9", snippet: "[lag] again", excerpt: { source: "checkpoint", text: "lag again" } },
+    ] })
     await pause()
     assert.deepEqual(mounted.rowOrder(), ["other", "third"])
+    assert.equal(mounted.text().match(/the lag/g)?.length, 1, "a matching excerpt does not repeat the snippet")
+    assert.equal(mounted.text().match(/lag again/g)?.length, 1)
+    mounted.click("other")
+    assert.deepEqual(mounted.opened, ["other@e7", "other@e8"])
     assert.equal(mounted.row("other"), foundRow, "a new answer must not replace a row it keeps")
 
     // A failed search clears the rows; with nothing to show, a pending query says it searches, not that nothing matches.
@@ -253,12 +263,16 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
     assert.match(mounted.rowText("done"), /The fix is in place/)
     assert.match(mounted.rowText("done"), /3h/)
     assert.doesNotMatch(mounted.rowText("done"), /done tab/)
-    assert.deepEqual(mounted.badges("done").map((badge) => [textContent(badge), badge.properties.classList]), [["stopped", { waiting: false, stopped: true, error: false }]])
+    assert.deepEqual(mounted.badges("done"), [])
     assert.match(mounted.rowText("failed"), /the provider is overloaded/)
-    assert.deepEqual(mounted.badges("failed").map((badge) => [textContent(badge), badge.properties.classList]), [["error", { waiting: false, stopped: false, error: true }]])
+    assert.deepEqual(mounted.badges("failed").map(textContent), ["error"])
     // A working chat with unread messages keeps its place under Working.
-    assert.deepEqual(mounted.badges("busy").map((badge) => [textContent(badge), badge.properties.classList]), [["unread", { hidden: false }]])
-    const unreadMark = mounted.badges("busy")[0]
+    const unreadMark = mounted.unreadMark("busy")
+    assert.ok(unreadMark)
+    assert.equal(unreadMark.properties["aria-label"], "Unread")
+    assert.equal(unreadMark.properties.title, "New messages you have not read")
+    assert.equal(textContent(unreadMark), "")
+    assert.equal(mounted.unreadMark("done")?.properties["aria-label"], "Unread")
 
     // The marks that apply to each row: a question is answered, not read.
     assert.ok(mounted.action("done", "Mark read"))
@@ -268,20 +282,19 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
     assert.equal(mounted.action("asked", "Mark unread"), undefined)
     const markButton = mounted.action("done", "Mark read")
     assert.ok(markButton)
-    assert.equal(trayLabel(markButton), "Read")
+    assert.equal(trayLabel(markButton), "Mark read")
     const markRead = markButton.properties.onClick
     if (typeof markRead === "function") markRead({ stopPropagation() {} })
     assert.deepEqual(mounted.marked, ["read:done"])
 
     // An equal set published again keeps every row and its marks.
     const row = mounted.row("done")
-    const badge = mounted.badges("done")[0]
     mounted.setUnread({ stopped: [{ sessionId: "done", ending: { kind: "completed" }, firstLine: "The fix is in place", stoppedAt: now - 3 * 3_600_000, stopKey: "entry-done" }], unread: [], turns: {} })
     assert.equal(mounted.row("done"), row)
-    assert.equal(mounted.badges("done")[0], badge)
-    // A working row keeps the slot of its mark once read, so its height stays.
-    assert.equal(mounted.badges("busy")[0], unreadMark)
-    assert.deepEqual(unreadMark?.properties.classList, { hidden: true })
+    assert.equal(mounted.action("done", "Mark read"), markButton)
+    assert.equal(mounted.unreadMark("busy"), unreadMark)
+    assert.equal(unreadMark.properties["aria-hidden"], true)
+    assert.equal(unreadMark.properties.title, undefined)
 
     // Read: the same row moves to Recent and drops the final message.
     mounted.setUnread({ stopped: [], unread: [], turns: {} })
@@ -291,7 +304,7 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
     assert.deepEqual(mounted.badges("done"), [])
     // One mark button changes its words, so a focused button stays focused.
     assert.equal(mounted.action("done", "Mark unread"), markButton)
-    assert.equal(trayLabel(markButton), "Unread")
+    assert.equal(trayLabel(markButton), "Mark unread")
     assert.equal(markButton.properties["aria-label"], "Mark done unread")
     assert.equal(mounted.action("done", "Mark read"), undefined)
     const markUnread = mounted.action("done", "Mark unread")?.properties.onClick
@@ -315,18 +328,18 @@ test("every tray action names itself in visible words beside its unchanged acces
       ["Delete", "Delete unreadable", "Delete permanently"],
     ])
 
-    // A finger's tray shows each word whole on one line in its 52px button.
+    // A finger's tray has room for each word, including a two-line mark action.
     const { outside, blocks } = mediaBlocks(sessionListCss)
     const tray = declarations(outside, ".session-row-actions .row-action")
     assert.equal(tray.get("width"), "52px")
     const label = declarations(outside, ".row-action-label")
-    assert.equal(label.get("white-space"), "nowrap")
+    assert.notEqual(label.get("white-space"), "nowrap")
     assert.equal(label.get("overflow"), undefined)
     assert.equal(label.get("text-overflow"), undefined)
     const fontSize = Number(tokensCss.match(new RegExp(`${label.get("font-size")?.slice(4, -1)}:\\s*(\\d+)px`))?.[1])
     // 0.7em is wider than the mean glyph of a system sans face, so a label
     // under this bound fits.
-    const longest = Math.max(...buttons.map((button) => trayLabel(button)?.length ?? 0), "Unread".length)
+    const longest = Math.max(...buttons.map((button) => trayLabel(button)?.length ?? 0), "unread".length)
     assert.ok(longest * fontSize * 0.7 <= 52, `${longest} characters at ${fontSize}px fit 52px`)
 
     // A pointer's tray stays the icons it was, each named by its tooltip.

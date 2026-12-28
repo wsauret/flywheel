@@ -110,20 +110,29 @@ for (const layout of ["wide", "phone"] as const) {
 
 test("the shared rename prompt initializes both fields and sends only each changed field", async () => {
   const edits: unknown[] = []
-  let editTab = true
+  let editTab: "type" | "paste" | undefined = "type"
   let missingTab = false
   const idle = fakeViewState()
   const context = fakeClient({
-    state: () => ({ ...idle, sessions: [fakeSessionSummary({ id: "chat", kind: "chat", title: missingTab ? "Original description" : "Long description", ...(missingTab ? {} : { shortTitle: "Tab" }) })] }),
+    state: () => ({ ...idle, sessions: [fakeSessionSummary({ id: "chat", kind: "chat", title: missingTab ? "Original title details" : "Long description", ...(missingTab ? {} : { shortTitle: "Tab" }) })] }),
     actions: fakeClientActions({ renameSession: (id, patch) => { edits.push({ id, patch }) } }),
     prompt: async (request) => {
-      assert.equal(request.initialValue, missingTab ? "Original description" : "Long description")
-      assert.equal(request.secondaryField?.initialValue, missingTab ? "Original descr" : "Tab")
+      assert.equal(request.label, "Title")
+      assert.equal(request.validate?.("  "), "A title cannot be empty.")
+      assert.equal(request.secondaryField?.label, "Terminal tab title (up to 14 characters)")
+      assert.equal(request.initialValue, missingTab ? "Original title details" : "Long description")
+      assert.equal(request.secondaryField?.initialValue, missingTab ? "Original title" : "Tab")
       if (editTab) {
         request.secondaryField?.onChange("")
         assert.equal(request.secondaryField?.validate?.(), "A tab title cannot be empty.")
         assert.equal(request.validate?.("Long description"), undefined)
-        request.secondaryField?.onChange("12345678901234567890")
+        const draft = "Faster Checkout Page"
+        let input = ""
+        for (const chunk of editTab === "type" ? [...draft] : [draft]) {
+          input += chunk
+          input = request.secondaryField?.onChange(input) ?? input
+        }
+        assert.equal(input, draft)
         assert.equal(request.secondaryField?.validate?.(), undefined)
         return "Long description"
       }
@@ -131,12 +140,15 @@ test("the shared rename prompt initializes both fields and sends only each chang
     },
   })
   await promptSessionRename(context, "chat")
-  editTab = false
+  editTab = "paste"
+  await promptSessionRename(context, "chat")
+  editTab = undefined
   await promptSessionRename(context, "chat")
   missingTab = true
   await promptSessionRename(context, "chat")
   assert.deepEqual(edits, [
-    { id: "chat", patch: { shortTitle: "12345678901234" } },
+    { id: "chat", patch: { shortTitle: "Faster" } },
+    { id: "chat", patch: { shortTitle: "Faster" } },
     { id: "chat", patch: { title: "A description longer than the generated forty-six character limit" } },
     { id: "chat", patch: { title: "A description longer than the generated forty-six character limit" } },
   ])

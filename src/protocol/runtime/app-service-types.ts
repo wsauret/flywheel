@@ -402,14 +402,32 @@ interface FrontendAgentInputAnswers {
   readonly [question: string]: AgentInputAnswer
 }
 export const SHORT_TITLE_MAX_CHARS = 14
+export const TAB_TITLE_LABEL = `Terminal tab title (up to ${SHORT_TITLE_MAX_CHARS} characters)`
+
+/** Return the rename prompt's error for a blank title. */
+export function sessionTitleProblem(title: string): string | undefined {
+  return title.trim().length === 0 ? "A title cannot be empty." : undefined
+}
 
 /** The error of a `chat.compact` that found no context to compact. Clients
  *  show it as a notice, not as a failure. */
 export const NO_COMPACTION_CONTEXT = "No active context to compact yet"
 
-/** Preserve an explicit compact title; absent and legacy empty titles use the original title's first 14 characters. */
+/** Keep a fitting edit verbatim. When space runs out, cut only an oversized first word.
+ *  Callers that measure terminal columns pass the length of the prefix that fits. */
+export function fitSessionTabTitle(title: string, limit = SHORT_TITLE_MAX_CHARS): string {
+  return title.length <= limit ? title : compactTitle(title, limit)
+}
+
+function compactTitle(title: string, limit: number): string {
+  const prefix = title.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "")
+  const whole = title.length <= limit || /\s/.test(title.charAt(limit)) ? prefix : prefix.replace(/\s+\S*$/, "")
+  return whole.replace(/[\s\p{P}]+$/u, "") || prefix.trimEnd()
+}
+
+/** Preserve an explicit compact title; derive a fallback for absent and legacy empty titles. */
 export function effectiveSessionShortTitle(title: string, shortTitle?: string): string {
-  return shortTitle || title.slice(0, SHORT_TITLE_MAX_CHARS)
+  return shortTitle || compactTitle(title, SHORT_TITLE_MAX_CHARS)
 }
 
 /** Omitted fields keep their current value. User descriptions have no length cap. */
