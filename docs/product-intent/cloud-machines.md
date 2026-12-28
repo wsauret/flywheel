@@ -4,11 +4,11 @@ This document states the current intended experience for the setup, placement, f
 
 ## PI-CLOUD-001: One question sets up an AWS account
 
-Choose an AWS profile and region once. Flywheel shows the account number, resources, hourly price, and scope before creating anything. Global is selected initially. Project covers only this project. One confirmation covers account and image setup. Until the person confirms Global, no other project is enrolled. If permissions are missing, Flywheel creates nothing and shows the required policy. Only account setup and removal need AWS sign-in to manage cloud machines.
+Choose an AWS profile and region once. Flywheel shows the account number, the count of new AWS resources with their names on request, the lowest hourly price, and the scope before creating anything. The scope is each project that the person opens, which is automatic setup and is selected initially, or only this project. One confirmation covers account and image setup. Until the person confirms automatic setup, no other project is enrolled. If permissions are missing, Flywheel creates nothing and shows the required policy. Only account setup and removal need AWS sign-in to manage cloud machines.
 
 ## PI-CLOUD-002: Each project gets one machine image
 
-Global prepares new and existing projects as the person opens them, never by scanning history. Explicit project choices take precedence. Projects share a public Flywheel base with no project files. Flywheel builds a private image from current files without a Git host login. The build runs the project's setup script, tracked or not. A model writes a missing script as an uncommitted change. Setup refuses projects without Git history or with submodules and explains why.
+Automatic setup prepares new and existing projects as the person opens them, never by scanning history. Explicit project choices take precedence. Projects share a public Flywheel base with no project files. Flywheel builds a private image from current files without a Git host login. The build runs the project's setup script, tracked or not. A model writes a missing script as an uncommitted change. Setup refuses projects without Git history or with submodules and explains why.
 
 ## PI-CLOUD-003: An outdated image is rebuilt in the background
 
@@ -16,7 +16,7 @@ Flywheel rebuilds the image automatically only when the setup script, dependency
 
 ## PI-CLOUD-004: One project setting says where agents run
 
-Agents start here until the first image is ready. Eligible new agents then use cloud machines. Projects follow Global or choose cloud machines or this computer. Turning off Global returns followers here without changing explicit choices or deleting images. Changes apply to later launches. Headless agents stay on the project computer. On a managed AWS host, the main chat also uses cloud machines for eligible workspace tools when cloud agents are on. Elsewhere its tools stay on the project computer.
+Agents start here until the first image is ready. Eligible new agents then use cloud machines. A project follows automatic setup or has its own choice. Turned off, it stays here. Turned on again, it follows automatic setup with the same account and region. Turning off automatic setup returns followers here without changing own choices or deleting images. Changes apply to later launches. Headless agents stay on the project computer. On a managed AWS host, the main chat also uses cloud machines for eligible workspace tools when cloud agents are on. Elsewhere its tools stay on the project computer.
 
 ## PI-CLOUD-005: Some agents always run on the project's computer
 
@@ -96,7 +96,7 @@ Each new machine automatically receives current credentials for the project tool
 
 ## PI-CLOUD-024: One confirmation runs the whole setup in the background
 
-Confirmation explains the AWS account, cost, uploads, model edits to the setup script and automatic delivery of project credentials. Global extends these permissions to other projects the person opens. Untracked environment files need separate permission per project. Setup runs without a chat and continues after clients close or Flywheel restarts. At setup and explicit rebuild, a model checks which programs and access the project needs, even with an existing script. It corrects build failures from the log, with four builds at most. Only the Cloud agents panel shows progress, failure details, logs, and retry.
+Confirmation explains the AWS account, cost, uploads, model edits to the setup script and automatic delivery of project credentials. Automatic setup extends these permissions to other projects the person opens. Untracked environment files need separate permission per project. Setup runs without a chat and continues after clients close or Flywheel restarts. At setup and explicit rebuild, a model checks which programs and access the project needs, even with an existing script. It corrects build failures from the log, with four builds at most. Only the Cloud agents panel shows progress, failure details, logs, and retry.
 
 ## PI-CLOUD-025: The model of a setup changes only the setup script
 
@@ -104,7 +104,7 @@ The setup model runs on the project's computer. It uses working agents' project 
 
 ## PI-CLOUD-026: A cloud machine that runs out of memory says so
 
-When commands use up the memory of a cloud machine, Linux ends some of their processes, and the machine continues with the agent's files. The agent learns it with its next result, with the memory that the machine has. When a machine is lost, the agent also learns the highest memory use that the machine had reported. The Cloud agents command shows the highest memory use of each machine, and whether it ran out of memory.
+When commands use up the memory of a cloud machine, Linux ends some of their processes, and the machine continues with the agent's files. The agent learns it with its next result, with the memory that the machine has. When a machine is lost, the agent also learns the highest memory use that the machine had reported. The Cloud agents command names the memory of a machine only when it ran out or its highest use came near the limit.
 
 ## PI-CLOUD-027: Cloud agents use project tools without extra permissions
 

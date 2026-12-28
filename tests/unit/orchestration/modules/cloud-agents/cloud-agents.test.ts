@@ -58,12 +58,12 @@ describe("flywheel cloud-agents", () => {
       return { kind: "kept", assessment: { digest: "setup", proposals: [{ source: { kind: "env", name: "KAFKA_TOKEN" }, purpose: "Read topics" }], gaps: ["Browser login required"] } }
     } })
     const run = noun(account)
-    expect((await run("status")).text).toContain("Agents work on small machines in your own AWS account")
+    expect((await run("status")).text).toContain("Run agents on machines in your own AWS account")
 
     const plan = await run("setup", "--profile", "work")
     expect(plan.text).toContain(`AWS account: ${ACCOUNT}`)
-    expect(plan.text).toContain("automatically receives")
-    expect(plan.text).toContain("This computer must stay on and connected while agents work.")
+    expect(plan.text).toContain("Each machine gets the credentials")
+    expect(plan.text).toContain("Machines need this computer.")
     expect(plan.text).toContain(`run the command again with --account ${ACCOUNT}.`)
     expect(aws.roles.size).toBe(0)
 
@@ -74,13 +74,13 @@ describe("flywheel cloud-agents", () => {
     expect(await run("setup", "--profile", "work", "--account", ACCOUNT)).toMatchObject({ exitCode: 0, text: expect.stringContaining(`AWS account ${ACCOUNT} is set up.`) })
     expect(service.project(PROJECT)).toMatchObject(CHOICE)
 
-    expect((await run("status")).text).toContain("Machine image: not built yet\n  Until there is one, agents run on this computer.\n\nWhat goes to your AWS account\nProject files: 12 files, 2.0 KiB")
+    expect((await run("status")).text).toContain("Machine image: not built\n  Agents run on this computer until it is ready.")
 
     const files = await run("build")
-    expect(files.text).toContain("Project files: 12 files, 2.0 KiB")
-    expect(files.text).toContain("can edit .agents/setup")
+    expect(files.text).toContain("Project files to upload: 12 files, 2.0 KiB")
+    expect(files.text).toContain("Setup script: .agents/setup")
     expect(files.text).toContain("plan or API key")
-    expect(files.text).toContain(".env: no\n  Stays on this computer")
+    expect(files.text).toContain("Upload .env: no\n")
     expect(await run("build", "--account", "999999999999")).toMatchObject({ exitCode: 1, text: expect.stringContaining(`This project uses AWS account ${ACCOUNT} now.`) })
     expect(aws.images.size).toBe(0)
 
@@ -105,7 +105,7 @@ describe("flywheel cloud-agents", () => {
     expect(removal.text).toContain("Machine images: 1")
     expect(removal.text).toContain(`run the command again with --account ${ACCOUNT}.`)
     expect(aws.images.size).toBe(1)
-    expect(await run("remove", "--account", ACCOUNT)).toMatchObject({ exitCode: 0, text: expect.stringContaining(`Flywheel removed the selected Cloud agents resources from AWS account ${ACCOUNT}.`) })
+    expect(await run("remove", "--account", ACCOUNT)).toMatchObject({ exitCode: 0, text: expect.stringContaining(`Removed from AWS account ${ACCOUNT}.`) })
     expect([aws.images.size, aws.buckets.size, aws.anchors.length, aws.profiles.length]).toEqual([0, 0, 0, 0])
     expect(service.project(PROJECT)).toBeUndefined()
   })
@@ -172,7 +172,7 @@ describe("flywheel cloud-agents", () => {
     while (control.view(PROJECT).image?.state !== "ready") await Bun.sleep(0)
     const restarted = createCloudAgentsControl({ ...ports, account: service, prepareImage: prepared, machines: { ...NO_MACHINES, today: () => [{ region: REGION, ranMs: 7_200_000, running: 0 }] }, buildRole: BUILD_ROLE })
     expect(restarted.machines(PROJECT).today).toBeNull()
-    expect((await noun(createCloudAgentsAccount(service, restarted))("status")).text).toContain("Today: ~$0.25")
+    expect((await noun(createCloudAgentsAccount(service, restarted))("status")).text).toContain("Cost today, all projects: ~$0.25")
   })
 
   test("a broken local assessment store does not prevent AWS cleanup", async () => {
@@ -191,10 +191,10 @@ describe("flywheel cloud-agents", () => {
     await setUp(control)
     const elsewhere = noun(account, "/work/elsewhere")
     expect(await elsewhere("remove")).toMatchObject({ exitCode: 1, text: "Cloud agents are not set up for this project." })
-    expect((await elsewhere("remove", "--profile", "work")).text).toContain(`What goes from account ${ACCOUNT}`)
+    expect((await elsewhere("remove", "--profile", "work")).text).toContain(`AWS account: ${ACCOUNT}`)
     expect(await control.removalPlan(PROJECT, { profile: "other" })).toMatchObject({ kind: "removal" })
     expect(aws.hosts.has("lambda.eu-west-1.amazonaws.com")).toBe(true)
-    expect(await elsewhere("remove", "--profile", "work", "--account", ACCOUNT)).toMatchObject({ exitCode: 0, text: expect.stringContaining("Flywheel removed the selected Cloud agents resources") })
+    expect(await elsewhere("remove", "--profile", "work", "--account", ACCOUNT)).toMatchObject({ exitCode: 0, text: expect.stringContaining("Removed from AWS account") })
     expect([aws.buckets.size, aws.anchors.length]).toEqual([0, 0])
   })
 
