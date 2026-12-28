@@ -1,0 +1,16 @@
+src/infra/substrate/store/sqlite-event-read-surface.ts
+  h_4b47e9e4a8b456 172-176,179,181-182,185
+tests/unit/infra/substrate/store/event-store-query.test.ts
+  h_4b47e9e4a8b456 43-44,113-126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f3b34b4b7bc0bcba8bca998ebabcaeb6eb84ba11",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
