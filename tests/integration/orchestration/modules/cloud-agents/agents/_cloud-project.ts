@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { createCliLauncher } from "../../../../../../src/cli/account-service/runtime-launch.js"
 import { ownedCommandRunner, type OwnedCommandRunner } from "../../../../../../src/infra/owned-command.js"
+import type { ServeLane } from "../../../../../../src/infra/platform/cli-subprocess.js"
 import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 import { openProject } from "../../../../../../src/infra/projects/project-records.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../src/infra/substrate/store/event-store-types.js"
@@ -66,7 +67,7 @@ export function cloudProjects() {
   afterEach(async () => { for (const close of closers.splice(0).toReversed()) await close() })
 
   /** `data`: where the project's data is, in its own folder or in its entry in the Flywheel folder. */
-  return async function cloudProject({ data = "folder", isSetUp = true }: { readonly data?: "folder" | "entry"; readonly isSetUp?: boolean } = {}) {
+  return async function cloudProject({ data = "folder", isSetUp = true, lane = "installed" }: { readonly lane?: ServeLane; readonly data?: "folder" | "entry"; readonly isSetUp?: boolean } = {}) {
     const home = await project()
     const stop = new AbortController()
     const cloud = fakeAws()
@@ -88,8 +89,8 @@ export function cloudProjects() {
       return {
         userDataRoot, account, config,
         /** Sets the project at `root` up, as its first path names it. */
-        async setUp(root = home.root): Promise<void> {
-          await createImageStore(userDataRoot, "installed").update(arn, () => ({
+        async setUp(root = home.root, target: ServeLane = lane): Promise<void> {
+          await createImageStore(userDataRoot, target).update(target === lane ? arn : cloud.arnOf(`flywheel-project-${target}`), () => ({
             projectRoot: root, active: { version: "1.0", builtAt: Date.now(), inputs: imageInputsOf(image, bundle) },
           }))
           await changeCloudAgentsProject(config, root, () => ({ profile: "work", region: REGION, account: ACCOUNT, agents: "cloud-machines", environment_files: [] }))
@@ -154,10 +155,10 @@ export function cloudProjects() {
     }
 
     /** One runtime of Flywheel over the project as it is open now. Its `leave` is a planned exit. */
-    const runtime = (managed = false) => {
+    const runtime = (managed = false, serving: ServeLane = lane) => {
       const told: string[] = []
       const { root, directories, reader, writer, addressName, by: { config } } = at
-      const environments = createCloudEnvironments("installed", {
+      const environments = createCloudEnvironments(serving, {
         managedHost: async () => managed, aws: () => aws, bundle: async () => bundle,
         sleep: async (ms, signal) => { await abortableSleep(ms > 60_000 ? ms : 5, signal) },
         connection: {

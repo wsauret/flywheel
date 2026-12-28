@@ -2,7 +2,6 @@
  *  (ARCH-RUNTIME-101, ARCH-SUBSTRATE-024). */
 
 import { randomUUID } from "node:crypto"
-import { isDeepStrictEqual } from "node:util"
 import { Option, Schema } from "effect"
 import { Log } from "../../../../../infra/diagnostics/log.js"
 import type { ServeLane } from "../../../../../infra/platform/cli-subprocess.js"
@@ -62,7 +61,22 @@ export function ownerCell({ installation, lane, projectRoot }: HoldOwner): typeo
   return { installation, lane, projectRoot }
 }
 
-export const isOwn = (cell: typeof OwnerSchema.Type, { installation, lane, projectRoot }: HoldOwner): boolean => isDeepStrictEqual(cell, { installation, lane, projectRoot })
+const isOwn = (cell: Partial<typeof OwnerSchema.Type>, owner: HoldOwner): boolean =>
+  cell.projectRoot === owner.projectRoot && cell.lane === owner.lane && cell.installation !== undefined && cell.installation === owner.installation
+
+/** A launch can leave a hold before its agent has a state. Verify both before interpreting absence as a fresh start.
+ *  A joined store transfers only the agent's files, never the machine of the other installation. */
+export async function verifyAgentOwner(reader: Pick<AsyncEventStateReadSurface, "readInFlight">, sessionId: string, owner: HoldOwner, saved?: Partial<typeof OwnerSchema.Type>): Promise<void> {
+  const unverified = () => new Error("Flywheel cannot verify which installation started this cloud agent. Its saved work stays in place. Reopen the project with the original Flywheel installation and retry.")
+  if (saved) {
+    if (saved.installation === undefined && saved.lane === undefined) return
+    if (!isOwn(saved, owner)) throw unverified()
+  }
+  for (const { payload } of await reader.readInFlight(sessionId, HOLD_IN_FLIGHT_KIND)) {
+    const hold = Option.getOrUndefined(decodeHold(payload))
+    if (!hold || (hold.owner.projectRoot === owner.projectRoot && !isOwn(hold.owner, owner))) throw unverified()
+  }
+}
 
 /** The cell of a store that joins the project `addressName`. It keeps its installation and lane, because only the identity
  *  that started a machine can end it. AWS ends the machine of another one for its silence (PI-CLOUD-016). */

@@ -14,7 +14,7 @@ import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightPayload } fr
 import type { HeldCapture, WorkState } from "../files/machine-work.js"
 import { folderMove, foldersWithoutRecord } from "../../../../workspace-state/fact-folders.js"
 import type { DirectoryNames } from "../directory-names.js"
-import { isOwn, ownerCell, OwnerSchema, type HoldOwner } from "./machine-holds.js"
+import { ownerCell, OwnerSchema, verifyAgentOwner, type HoldOwner } from "./machine-holds.js"
 
 const log = Log.create({ service: "cloud-agents" })
 
@@ -136,8 +136,7 @@ async function contentOf(file: string): Promise<Buffer | undefined> {
 
 export interface AgentStates {
   /** Undefined for a session that has none. Drops a state that came with a copy of another project, which it
-   *  names. Rejects for a state of a form that this release does not know, because the
-   *  agent's work would otherwise read as lost. */
+   *  names. Rejects if the state or ownership cannot be verified, so the agent cannot start over. */
   read(sessionId: string): Promise<AgentState | undefined>
   write(sessionId: string, state: AgentState): Promise<void>
   /** Every session that has a state. */
@@ -174,20 +173,19 @@ export function createAgentStates({ owner, names, stateDir, reader, writer }: {
   return {
     async read(sessionId) {
       const [cell] = await reader.readInFlight(sessionId, AGENT_IN_FLIGHT_KIND)
-      if (cell === undefined) return undefined
-      const state = Option.getOrUndefined(decodeAgent(cell.payload))
-      if (state === undefined) throw new Error("This release of Flywheel cannot read what the agent left of its work on a cloud machine. The work stays in place.")
-      const { version: _version, owner: of, ...agent } = state
-      const { installation, lane, projectRoot } = of
-      const own = installation === undefined || lane === undefined ? projectRoot === owner.projectRoot : isOwn({ installation, lane, projectRoot }, owner)
-      if (own) {
-        const { start, placedOn } = agent
-        const folders = placedOn?.folders ?? { workTree: start.directory, stateDir: projectStateDir(projectRoot) }
-        return { ...agent, start: { ...start, directory: names.directoryOf(start.directory) }, ...(placedOn === undefined ? {} : { placedOn: { ...placedOn, folders } }) }
+      const state = cell && Option.getOrUndefined(decodeAgent(cell.payload))
+      if (cell && !state) throw new Error("This release of Flywheel cannot read what the agent left of its work on a cloud machine. The work stays in place. Retry with a release that can read it.")
+      if (state && state.owner.projectRoot !== owner.projectRoot) {
+        log.info("the state of an agent on a cloud machine that came with a copied project was dropped", { sessionId })
+        await drop(sessionId)
+        return undefined
       }
-      log.info("the state of an agent on a cloud machine that came with a copied project was dropped", { sessionId })
-      await drop(sessionId)
-      return undefined
+      await verifyAgentOwner(reader, sessionId, owner, state?.owner)
+      if (!state) return undefined
+      const { version: _version, owner: { projectRoot }, ...agent } = state
+      const { start, placedOn } = agent
+      const folders = placedOn?.folders ?? { workTree: start.directory, stateDir: projectStateDir(projectRoot) }
+      return { ...agent, start: { ...start, directory: names.directoryOf(start.directory) }, ...(placedOn === undefined ? {} : { placedOn: { ...placedOn, folders } }) }
     },
     async write(sessionId, { start, ...state }) {
       // Without a setup here, only work that joined can be there.

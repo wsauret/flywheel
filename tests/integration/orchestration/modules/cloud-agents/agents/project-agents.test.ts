@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, w
 import { dirname, join } from "node:path"
 import { runMachine, terminateMachine } from "../../../../../../src/orchestration/modules/cloud-agents/aws/machines.js"
 import { changeCloudAgentsProject } from "../../../../../../src/orchestration/modules/cloud-agents/config.js"
+import { capturesFolder } from "../../../../../../src/orchestration/modules/cloud-agents/agents/life/agent-state.js"
 import { createLiveStore } from "../../../../../../src/orchestration/modules/cloud-agents/agents/live/live-store.js"
 import { createImageStore } from "../../../../../../src/orchestration/modules/cloud-agents/image/image-store.js"
 import { readConversationBackgroundNotifications } from "../../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
@@ -212,6 +213,59 @@ describe.skipIf(process.platform === "win32")("a runtime that opens a project", 
     runtime()
     await until("the sweep", () => !running().includes(orphan))
     expect(running()).toEqual([id, foreign])
+  })
+
+  test.each([false, true])("keeps an unverified agent for its original lane when this lane has an image: %p", async (both) => {
+    const project = await cloudProject({ data: "entry", lane: "dev" })
+    const { home, own, runtime, started, reopen, running, left } = project
+    if (both) await own.setUp(home.root, "installed")
+    const first = runtime()
+    const remote = await started(first, 1)
+    const edit = withLine(2, "agent")
+    remote.write("lines.txt", edit)
+    const notices: string[] = []
+    const registry = () => createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { notices.push(text) } })
+    await project.runsCommand(remote.environment, 1, registry(), { command: "make", summary: "Build the app" })
+    const file = join(capturesFolder(project.directories.stateDir), agentOf(1))
+    await until("the edit is captured", () => existsSync(file))
+    await first.leave()
+    await reopen()
+    const capture = readFileSync(file)
+    const saved = await left(1)
+    expect(saved).toMatchObject([{ placedOn: { commands: { [agentOf(1)]: ["Build the app"] } } }])
+
+    const other = runtime(false, "installed")
+    expect(await other.open(1, { continued: true, commands: registry }).catch(String)).toMatch(/original.*retry/i)
+    await other.leave()
+    expect(await left(1)).toEqual(saved)
+    expect(readFileSync(file)).toEqual(capture)
+    expect(running()).toEqual([remote.id])
+
+    await reopen()
+    const commands = registry()
+    const back = await started(runtime(), 1, { continued: true, commands: () => commands })
+    expect(back.id).toBe(remote.id)
+    expect([...commands.liveCommands().values()].map(({ meta }) => meta.summary)).toEqual(["Build the app"])
+    remote.endCommands()
+    await until("the command ends", () => commands.liveCommands().size === 0)
+    expect(notices).toHaveLength(1)
+    expect(await back.environment.workCopy?.land("handoff")).toEqual({ kind: "landed" })
+    expect(home.text("lines.txt")).toBe(edit)
+  })
+
+  test("an unverified request without agent state blocks only its own launch", async () => {
+    const { home, own, runtime, started, store, running, left } = await cloudProject()
+    const first = runtime()
+    const { id } = await started(first, 1)
+    await first.leave()
+    // A request can be durable before the first directory capture.
+    store.dropInFlight(agentOf(1), "cloud-machine.agent", "agent")
+    await own.setUp(home.root, "dev")
+    const other = runtime(false, "dev")
+    expect(await other.open(1, { continued: true }).catch(String)).toMatch(/original.*retry/i)
+    const next = await started(other, 2)
+    expect(running()).toEqual([id, next.id])
+    expect(await left(1)).toEqual([])
   })
 
   test("continues an agent on its machine with its files", async () => {
