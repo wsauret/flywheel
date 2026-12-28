@@ -1,0 +1,50 @@
+README.md
+  h_4b47e9e4a8b456 9
+scripts/website/client.ts
+  h_4b47e9e4a8b456 27-38
+scripts/website/editor-scene.ts
+  h_4b47e9e4a8b456 102-104,107,123,125
+scripts/website/live-scene.ts
+  h_4b47e9e4a8b456 10,199
+website/public/recordings/hero-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/hero.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/return-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/return.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/sessions-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/sessions.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-flywheel.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-gruvbox.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-matrix.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-rosepine.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-solarized.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-system.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/usage-dark.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/usage-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/usage.json
+  h_4b47e9e4a8b456 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3fb4bf109912e842081676bb7c07bcaff1ea274e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
