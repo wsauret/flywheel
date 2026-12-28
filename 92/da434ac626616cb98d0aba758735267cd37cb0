@@ -1,0 +1,74 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 513-516
+docs/terminology.md
+  h_4b47e9e4a8b456 38
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 217-219,245
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/build-review-loop.workflow.yaml
+  h_4b47e9e4a8b456 18-22,127-148
+src/workflows/control-facts/committed-control.ts
+  h_4b47e9e4a8b456 3,69-70,72-76
+src/workflows/control-facts/family.ts
+  h_4b47e9e4a8b456 7,60,63-65,89-90,222,226
+src/workflows/control-facts/graph-types.ts
+  h_4b47e9e4a8b456 429-430,435-447,452
+src/workflows/definitions/authored-repairs.ts
+  h_4b47e9e4a8b456 138
+src/workflows/definitions/brief.ts
+  h_4b47e9e4a8b456 309-315
+src/workflows/schema/phase-references.ts
+  h_4b47e9e4a8b456 80,93-96,136-137,154-159
+src/workflows/schema/workflow-schema.ts
+  h_4b47e9e4a8b456 146-149,357-358
+src/workflows/vm/admission/workflow-file.ts
+  h_4b47e9e4a8b456 183
+src/workflows/vm/compile/compile-sources.ts
+  h_4b47e9e4a8b456 66-68,276,300,311-334,371-377
+src/workflows/vm/compile/compile.ts
+  h_4b47e9e4a8b456 198-200
+src/workflows/vm/compile/verify.ts
+  h_4b47e9e4a8b456 11,110-117,121,160-163
+src/workflows/vm/graph/structural-admission.ts
+  h_4b47e9e4a8b456 74-75,91
+src/workflows/vm/transitions/repeat-transitions.ts
+  h_4b47e9e4a8b456 79-95
+tests/integration/orchestration/workflow-authoring-examples.test.ts
+  h_4b47e9e4a8b456 23-24,275,291,351,372-375,378,388-391,412,518,531,533,536-542,544-547,555-556,566-575
+tests/unit/orchestration/workflow-host/lifecycle/path-workflow.test.ts
+  h_4b47e9e4a8b456 296
+tests/unit/orchestration/workflow-host/path-workflow-map-lists.test.ts
+  h_4b47e9e4a8b456 72-109
+tests/unit/workflows/schema/phase-references.test.ts
+  h_4b47e9e4a8b456 17-39
+tests/unit/workflows/vm/admission/definition-validation.test.ts
+  h_4b47e9e4a8b456 59-74
+tests/unit/workflows/vm/commit-protocol.test.ts
+  h_4b47e9e4a8b456 39
+tests/unit/workflows/vm/compile/compile.test.ts
+  h_4b47e9e4a8b456 261-277,279-281
+tests/unit/workflows/vm/compile/verifier-authored.test.ts
+  h_4b47e9e4a8b456 34-46
+tests/unit/workflows/vm/map-loop.test.ts
+  h_4b47e9e4a8b456 5-6,72-155
+tests/unit/workflows/vm/recovery-atomicity.test.ts
+  h_4b47e9e4a8b456 402
+tests/unit/workflows/vm/recovery/fact-fold.test.ts
+  h_4b47e9e4a8b456 486
+tests/unit/workflows/vm/recovery/recovery.test.ts
+  h_4b47e9e4a8b456 156,174,176
+tests/unit/workflows/vm/session-fact-types.test.ts
+  h_4b47e9e4a8b456 72,111
+tests/unit/workflows/workflow-authoring-skill.test.ts
+  h_4b47e9e4a8b456 219-220
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "92da434ac626616cb98d0aba758735267cd37cb0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
