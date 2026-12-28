@@ -76,6 +76,40 @@ const LOOP_KEYS = { while: true, max: true, stuck: true, each: true, reassess: t
 describe("the workflow-authoring reference", () => {
   const grammar = read("SKILL.md")
   const buildReview = loadExample("build-review-loop")
+  for (const [example, phase, field] of [
+    ["adversarial-quorum", "reviews", "findings"],
+    ["build-review-loop", "quality", "findings"],
+    ["lens-review", "security", "findings"],
+    ["loop-until-dry", "finds", "bugs"],
+    ["review-changes", "reviews", "findings"],
+    ["dedupe-before-verify", "finders", "bugs"],
+  ] as const) {
+    it(`accepts separate defects on one line and empty reports in ${example}`, async () => {
+      const workflow = example === "build-review-loop" ? buildReview : loadExample(example)
+      const submit = exampleOutput(workflow, phase)
+      const findings = Array.from({ length: 21 }, (_, index) => ({
+        path: "editor.ts", line: 12, claim: `Action ${index} loses edits.`,
+        evidence: `actions.ts:${index + 1} clears the draft.`, scenario: `Run action ${index}.`,
+        ...(example === "lens-review" ? { severity: "high" } : {}),
+        ...(example === "build-review-loop" ? { severity: "P2" } : {}),
+      }))
+      for (const list of [[], findings]) {
+        const report = { summary: "Save actions", [field]: list }
+        expect(await submit(report)).toMatchObject({ ok: true, notes: [], payload: report })
+      }
+      if (example === "lens-review" || example === "build-review-loop") return
+      const triage = exampleOutput(workflow, "triage")
+      const cases = findings.map(finding => ({ source: "1", finding }))
+      const group = { claim: "Lost edits", cases }
+      for (const plan of [
+        { summary: "No defects", groups: [], pending: [] },
+        { summary: "Save actions", groups: [group], pending: [] },
+        { summary: "Overflow", groups: [], pending: cases },
+      ]) {
+        expect(await triage(plan)).toMatchObject({ ok: true, notes: [], payload: plan })
+      }
+    })
+  }
   // The judge of dedupe-before-verify reads a reproduction and may run no tool,
   // so it alone states its evidence as text.
   for (const [example, phase, positive, negative, quotes] of [

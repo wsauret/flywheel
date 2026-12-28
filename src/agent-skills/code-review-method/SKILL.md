@@ -25,9 +25,7 @@ Check intent fidelity first. Read the change against the Design intent and class
 
 Then check complete acceptance behavior, correctness, regressions, error behavior, type contracts, boundary validation, meaningful tests, caller compatibility, naming, cohesion, maintainability, unfinished markers, necessary additions, and safe deletions. Judge tests in both directions: a missing behavioral test is a finding, and so is an added test that duplicates an existing owner's assertion, cannot fail for the reason its name states, or exercises a copy, a source spelling, a restated constant, or a mock that implements the asserted behavior.
 
-Every finding names a concrete path and line and explains what fails, under which input or condition, and why it matters. A claim about ordering, reachability, races, crashes, subprocess survival, or durability requires a traced code path. Preserve unresolved claims as `UNVERIFIED` with the evidence checked and exact missing proof. Do not treat plausibility as evidence.
-
-For an unresolved behavioral premise, tag it `UNVERIFIED`; the caller owns verification before accepting the finding. Live acceptance of the running product belongs to UAT.
+Every finding names a concrete path and line and explains what fails, under which input or condition, and why it matters. A claim about ordering, reachability, races, crashes, subprocess survival, or durability requires a traced code path. For an unresolved premise, state the evidence checked and exact missing proof. Rather than assume it is true, tag it `UNVERIFIED`; the caller owns verification before accepting the finding. Live acceptance of the running product belongs to UAT.
 
 ## Result
 

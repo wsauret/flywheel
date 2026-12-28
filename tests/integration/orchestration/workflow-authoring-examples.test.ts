@@ -166,6 +166,16 @@ async function attemptContext(
 }
 
 const EXAMPLES = readdirSync(EXAMPLES_DIR).filter((name) => name.endsWith(".workflow.yaml")).sort()
+const LENS = "lens-review.workflow.yaml"
+const BY_FILE = "review-changes.workflow.yaml"
+const BY_ANGLE = "dedupe-before-verify.workflow.yaml"
+const QUORUM = "adversarial-quorum.workflow.yaml"
+const REPEATED = "loop-until-dry.workflow.yaml"
+const GROUPED_REVIEWS = new Set([BY_FILE, BY_ANGLE, QUORUM, REPEATED])
+const lost = { path: "editor.ts", line: 12, claim: "Draft lost", evidence: "Cleared before save", scenario: "Save offline" }
+const duplicate = { ...lost, evidence: "Empty draft on reopen", scenario: "Save during an outage" }
+const stale = { ...lost, claim: "Stale preview", evidence: "No invalidation", scenario: "Open preview after save" }
+const witness = { ...stale, evidence: "Old preview after a second save", scenario: "Save twice" }
 const SWARM = "swarm.workflow.yaml"
 const COMPARE = "compare-experiments.workflow.yaml"
 const COMPARISON_INPUT = {
@@ -257,21 +267,20 @@ phases:
   // stream, its item and the agent that it follows; and each output that it
   // names in `reads`. So the run must put that data in front of the agent
   // that names it, and a structural check cannot prove it. Each row names
-  // the records whose output each reader must see, `dropped` marks a reader
-  // that must also see what a dedupe join dropped, and `seen in round` one
-  // that must see what a later round of a repeat dropped as seen.
+  // the records whose output each reader must see.
   const SEES = {
-    "adversarial-quorum.workflow.yaml": {},
+    [QUORUM]: { triage: ["reviews"] },
     [BUILD_REVIEW]: { triage: ["quality", "elegance"], fix: ["build", "triage", "checks"], verify: ["build", "triage", "checks"], refix: ["verify"] },
     [COMPARE]: { evaluate: ["trials"] },
     "curated-variants.workflow.yaml": { compare: ["variants"] },
-    "dedupe-before-verify.workflow.yaml": { report: ["finders", "judge", "dropped"] },
+    [BY_ANGLE]: { triage: ["finders"], report: ["finders", "triage", "judge"] },
     "judge-panel.workflow.yaml": { judges: ["drafts"], synthesize: ["drafts", "judges"] },
-    "lens-review.workflow.yaml": { merge: ["security", "perf", "elegance"] },
-    "loop-until-dry.workflow.yaml": { report: ["finds", "judge", "seen in round"] },
+    [LENS]: { merge: ["security", "perf", "elegance"] },
+    [REPEATED]: { progress: ["finds"], triage: ["finds"], report: ["finds", "triage", "judge"] },
     "map-loop.workflow.yaml": { plan: ["sweep"], report: ["sweep", "deepen", "test"] },
-    "review-changes.workflow.yaml": { report: ["reviews", "checks"] },
+    [BY_FILE]: { triage: ["reviews"], report: ["reviews", "triage", "checks"] },
     "scout-and-survey.workflow.yaml": { summarize: ["scout", "modules"] },
+    "simplify.workflow.yaml": { synthesize: ["structure", "state", "work", "callers", "redesign"] },
     [SWARM]: { plan: ["scouts"], synthesize: ["scouts", "plan", "workers"], revise: ["synthesize", "checks"] },
   } as const
 
@@ -297,6 +306,40 @@ phases:
       const item = scope._tag === "item" ? scope.key : "phase"
       const handoff = syntheticHandoff(workflow, definitionId, item)
       const success = { kind: "success" as const, attemptId, conversationId, handoff, reassessment: null }
+      if (name === LENS && definitionId !== "merge") {
+        const finding = definitionId === "perf" ? stale : definitionId === "security" ? lost : duplicate
+        return { ...success, handoff: { ...handoff, findings: [{ ...finding, severity: "high" }] } }
+      }
+      if (name === BUILD_REVIEW && (definitionId === "quality" || definitionId === "elegance")) {
+        const reports = definitionId === "quality" ? [lost, stale] : [duplicate]
+        return { ...success, handoff: { ...handoff, findings: reports.map(finding => ({ ...finding, severity: "P2" })) } }
+      }
+      if (GROUPED_REVIEWS.has(name)) {
+        const first = name === BY_FILE ? "1" : "Synthetic 1"
+        const second = name === BY_FILE ? "2" : "Synthetic 2"
+        const repeated = contexts.has("progress")
+        if (definitionId === "reviews" || definitionId === "finders" || definitionId === "finds") {
+          const field = definitionId === "reviews" ? "findings" : "bugs"
+          const reports = repeated ? (item === second ? [witness] : []) : item === first ? [lost, stale] : item === second ? [duplicate] : []
+          return { ...success, handoff: { ...handoff, [field]: scenario === "empty" ? [] : reports } }
+        }
+        if (definitionId === "progress") {
+          const more = scenario !== "empty" && contexts.get("progress")?.length === 1 ? "Two new defects" : null
+          return { ...success, handoff: { ...handoff, more } }
+        }
+        if (definitionId === "triage") {
+          const cases = [{ source: first, finding: stale }]
+          if (name === REPEATED) cases.push({ source: `round 2: ${second}`, finding: witness })
+          const groups = [
+            { claim: lost.claim, cases: [{ source: first, finding: lost }, { source: second, finding: duplicate }] },
+            { claim: stale.claim, cases },
+          ]
+          return { ...success, handoff: { ...handoff, groups: scenario === "empty" ? [] : groups, pending: [] } }
+        }
+        if ((definitionId === "checks" || definitionId === "judge") && item === "2") {
+          return { ...success, handoff: { ...handoff, verdict: "uncertain" } }
+        }
+      }
       if (name === SWARM && scenario === "empty" && definitionId === "synthesize") {
         return { ...success, handoff: { ...handoff, checks: [] } }
       }
@@ -341,12 +384,8 @@ phases:
     return { workflow, contexts, items, vm }
   }
 
-  // A dedupe or quorum join compares its keys as exact strings. A key that an
-  // agent phrases, such as a slug or an invented id, differs between agents
-  // and rounds, so duplicates survive and a repeat over a join never runs
-  // dry. So each key field states an exact format, and each placeholder of
-  // that format names a field that the file declares: a fact, not words.
-  it("keys each dedupe and quorum join on a field whose description states an exact format of declared fields", async () => {
+  // A key that each agent phrases differently cannot identify the same item across agents or rounds.
+  it("keys dedupe, latest and grouped quorum joins by declared fields with an exact format", async () => {
     const keys: { example: string; key: string; placeholders: string[]; undeclared: string[] }[] = []
     for (const name of EXAMPLES) {
       const { workflow } = await launchExample(name)
@@ -356,15 +395,16 @@ phases:
       for (const { phase } of allPhases(workflow)) {
         const phaseJoin = phase.join
         const params = phaseJoin?.with ?? {}
-        if (phaseJoin === undefined || !(phaseJoin.reducer === "dedupe" || (phaseJoin.reducer === "quorum" && params.group_by !== undefined))) continue
-        // A dedupe keys the items of a list of the phase that it joins: its
+        const keyedOutput = phaseJoin?.reducer === "dedupe" || phaseJoin?.reducer === "latest"
+        if (!keyedOutput && !(phaseJoin?.reducer === "quorum" && params.group_by !== undefined)) continue
+        // Dedupe and latest key the items of a list in the phase's output: its
         // own output, or its first named agent's. A quorum groups the item of
         // each agent: an item of the list that the head of its stream reads.
         const joined = phase.agents === undefined ? phase.phase : namedAgents(phase)[0]?.agent ?? ""
         const over = streams(workflow).find((stream) => stream.some(({ phase: id }) => id === phase.phase))?.[0]?.over ?? ""
         const [source = "", list] = over.split(".")
-        if (phaseJoin.reducer === "quorum" && source !== WORKFLOW_INPUT_SOURCE_ID && !outputs.has(source)) throw new Error(`${name}: no item contract for the quorum source ${over}`)
-        const [fields, key] = phaseJoin.reducer === "dedupe"
+        if (!keyedOutput && source !== WORKFLOW_INPUT_SOURCE_ID && !outputs.has(source)) throw new Error(`${name}: no item contract for the quorum source ${over}`)
+        const [fields, key] = keyedOutput
           ? [listItem(outputs.get(joined), params.items), String(params.by)]
           : [listItem(source === WORKFLOW_INPUT_SOURCE_ID ? contractFields(workflow.input) : outputs.get(source), list), String(params.group_by)]
         const placeholders = codeSpans(fields?.[key]?.description).flatMap((span) => [...span.matchAll(/<([^>]+)>/gu)].map((match) => match[1] ?? ""))
@@ -384,30 +424,64 @@ phases:
     for (const name of EXAMPLES) expect(skill).toContain(`examples/${name}`)
   })
 
+  async function expectReviewEvidence(name: string, { contexts, items }: Awaited<ReturnType<typeof runExample>>) {
+    const merge = contexts.get(name === LENS ? "merge" : "triage")?.[0]
+    if (merge === undefined) throw new Error(`${name}: no agent received the original reports`)
+    const originals = name === REPEATED
+      ? merge.reads.map(({ entry }) => entry.handoff)
+      : merge.priorHandoff === null ? [] : [merge.priorHandoff.handoff]
+    expect(originals).toHaveLength(name === REPEATED ? 2 : 1)
+    const firstRound = JSON.stringify(originals[0])
+    for (const finding of [lost, stale, duplicate]) expect(firstRound).toContain(finding.evidence)
+    if (name === BUILD_REVIEW) {
+      for (const reviewer of ["quality", "elegance"]) expect(firstRound).toContain(`"${reviewer}|phase|summary"`)
+    }
+    if (!GROUPED_REVIEWS.has(name)) return
+    if (name === REPEATED) {
+      expect(contexts.get("progress")).toHaveLength(2)
+      expect(JSON.stringify(originals[1])).toContain(witness.evidence)
+      expect(contexts.get("finds")?.at(-1)?.artifacts).toMatchObject([{ id: "search", value: { summary: "progress|phase|summary" } }])
+    }
+    const phase = name === QUORUM ? "refute" : name === BY_FILE ? "checks" : name === BY_ANGLE ? "repro" : "judge"
+    const checks = items.get(phase)
+    const groups = [
+      { cases: [{ finding: lost }, { finding: duplicate }] },
+      { cases: [{ finding: stale }, ...(name === REPEATED ? [{ finding: witness }] : [])] },
+    ]
+    expect(checks).toMatchObject(name === QUORUM ? groups.flatMap(group => [group, group, group]) : groups)
+    if (name === BY_ANGLE) expect(items.get("judge")).toEqual(checks)
+    const empty = await runExample(name, "empty")
+    expect(empty.contexts.has(phase)).toBe(false)
+    if (name === QUORUM) return
+    const report = contexts.get("report")?.[0]
+    const reads = report?.reads ?? []
+    expect(reads.filter(({ id }) => id !== "triage").map(({ entry }) => entry.handoff)).toEqual(originals)
+    expect(reads.find(({ id }) => id === "triage")?.entry.handoff).toMatchObject({ groups: checks })
+    expect(report?.priorHandoff?.handoff).toMatchObject({
+      completed: 2,
+      items: [
+        { handoff: { content: { verdict: name === BY_FILE ? "confirmed" : "real" } } },
+        { handoff: { content: { verdict: "uncertain" } } },
+      ],
+    })
+    expect(empty.contexts.get("report")).toHaveLength(1)
+  }
+
   for (const [name, sees] of Object.entries(SEES)) {
     it(`puts the output that each agent of ${name} names in front of that agent, and each read output only in front of its reader`, async () => {
-      const { workflow, contexts, items, vm } = await runExample(name)
+      const example = await runExample(name)
+      const { workflow, contexts, items, vm } = example
 
       for (const [reader, sources] of Object.entries<readonly string[]>(sees)) {
         const seen = (contexts.get(reader) ?? []).map((context) => JSON.stringify(context))
         expect(seen.length).toBeGreaterThan(0)
         for (const context of seen) {
           for (const source of sources) {
-            const marker = source === "dropped" ? "duplicate of" : source === "seen in round" ? source : `${source}|`
-            expect({ reader, source, sees: context.includes(marker) }).toEqual({ reader, source, sees: true })
-          }
-          if (name === "review-changes.workflow.yaml" && reader === "report") {
-            expect(context).toMatch(/reviews\|[^|]+\|findings\|0\|claim/u)
-            expect(context).toContain("\"verdict\":\"confirmed\"")
-          }
-          // The dedupe join keeps only findings. A finding that it dropped at
-          // a shared site, and the deviations that each reviewer classifies
-          // in its summary, reach triage only in the whole reviewer handoffs.
-          if (name === BUILD_REVIEW && reader === "triage") {
-            for (const reviewer of ["quality", "elegance"]) expect(context).toContain(`"${reviewer}|phase|summary"`)
+            expect({ reader, source, sees: context.includes(`${source}|`) }).toEqual({ reader, source, sees: true })
           }
         }
       }
+      if (name === LENS || name === BUILD_REVIEW || GROUPED_REVIEWS.has(name)) await expectReviewEvidence(name, example)
       if (name === SWARM) {
         const unchecked = await runExample(SWARM, "empty")
         expect(unchecked.contexts.has("checks")).toBe(false)
@@ -463,13 +537,13 @@ phases:
         if (checks === undefined) throw new Error("The replay has no grouped check join")
         expect(nodeOutput(committed, checks)).toMatchObject({ groups: FIRST_REPAIR_GROUPS })
       }
-      // Context is lean: each attempt receives exactly the outputs that its
-      // record names, and an agent that names none, a sibling, or an item of
-      // another phase receives none.
+      // A read of a repeated phase delivers one output per round.
       const records = agentRecords(workflow)
       for (const [definitionId, received] of contexts) {
+        const declared = records.get(definitionId)?.keys.reads ?? []
+        const reads = declared.flatMap(id => name === REPEATED && id === "finds" ? [id, id] : [id])
         for (const context of received) {
-          expect({ definitionId, reads: context.reads.map(({ id }) => id) }).toEqual({ definitionId, reads: [...records.get(definitionId)?.keys.reads ?? []] })
+          expect({ definitionId, reads: context.reads.map(({ id }) => id) }).toEqual({ definitionId, reads })
         }
       }
     })

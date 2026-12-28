@@ -23,13 +23,14 @@ Explicit requirements and confirmed correctness, behavioral, security, data-inte
 
 - Keep one source of truth for each value. Derive dependent views instead of copying or manually synchronizing state.
 - Work with the language, runtime, framework, and project grain. Prefer native capability and established project mechanisms over wrappers or reimplementations.
-- Make abstractions deep enough to hide complexity. Remove forwarding chains, shallow wrappers, and interfaces with no concrete second use.
-- Keep interfaces narrow and ownership complete. A caller must not understand or coordinate another module's internals.
+- Judge interfaces from real calls and data, including failure paths. Vary a private decision, such as key layout, while holding behavior fixed. Which outside callers would need edits? Identify the detail they should not have to know.
+- Judge simplification across the owner and its callers. Show which concepts, state, indirection or work disappear. Reject shorter code that drops behavior or merely moves complexity elsewhere.
 - Preserve dependency direction, layer boundaries, one-direction data flow, and ordered resource lifecycle.
 - Reject speculative code, compatibility paths without consumers, hypothetical hardening, and elements whose deletion changes no required behavior. Concrete signals: a branch with no reachable producer, a tie-breaker for a state prevented by construction, race protection contradicted by actual ownership or serialization, validation repeated after a trusted boundary, a fallback that conceals an invariant violation, and configuration that exists only to preserve hypothetical flexibility.
 - Report any defensive element the design or code adds for a risk the user did not state and that the design does not disclose with evidence. Missing disclosure is a finding even when the defense turns out to be justified.
 - Tolerate local duplication until a real shared abstraction is evident. Extract when reuse or cohesive ownership is concrete, not to satisfy a checklist.
-- When fixes cluster, test whether they share an assumption. Support a structural finding by showing which fixes a different representation, owner, or boundary eliminates and how it meets the same requirements and checks.
+- For clustered fixes, show exactly which ones the proposed structure eliminates and how it preserves the contract.
+- Try to disprove each suspected defect before reporting it. Check the exact input and path against caller guarantees, guards, tests and documented intent. Drop refuted claims. Narrow partial findings to the cases that survive.
 
 ## Catalog
 

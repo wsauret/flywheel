@@ -131,10 +131,11 @@ describe("capability branches of bundled skill packages", () => {
     for (const text of personaSteering) expect(allOn).toContain(text);
     // The model seat resolves the persona's settings before Workflow Agent.
     expect(allOn).toContain("they follow\npersona settings, then\nWorkflow Agent.");
-    expect(allOn).toContain("`- { phase: review, agents: [quality, elegance], join: { reducer: dedupe, with: { items: findings, by: site } } }`");
+    const reviewRow = (body: string) => body.split("\n").find(line => line.startsWith("| Review:"));
+    expect(reviewRow(allOn)).toBeDefined();
     const off = bodyFor(skill, ["subagent", "skill:code-review"]);
     for (const text of [...personaSteering, "persona", "examples/build-review-loop.workflow.yaml", "`code-review`", "code-review]"]) expect(off, text).not.toContain(text);
-    expect(off).toContain("`- { phase: review, agents: [quality, elegance], join: { reducer: dedupe, with: { items: findings, by: site } } }`");
+    expect(reviewRow(off)).toEqual(reviewRow(allOn));
     expect(off).toContain("`code-review-method` or `plan-review` with the principles skill of the lens that a review brief names");
     expect(off).toContain("they follow\nWorkflow Agent.");
     // A resource renders its markers for its reader, as the body does, so no marker reaches an agent.

@@ -62,11 +62,11 @@ COMMITS:
 
 {{if:section:design}}
 ELEGANCE:
-Maximize elegance over minimizing churn: pick the more elegant design no matter how big the refactor. This is the governing principle, and every rule here describes it. When a rule produces awkward or indirect output, break it and say why the result is more elegant.
+Maximize elegance over minimizing churn, even for a large refactor. If a rule here makes the result awkward or indirect, break it and explain why.
 
-Elegance judges the shape of the change that meets the request. As soon as a result meets every part of the request, put it at its requested path and verify it there; a more elegant or faster alternative is then optional, never a reason to hold back the working result.
+For substantial improvement work, set a stretch target: twice the speed, half the binary size, or half the code without losing functionality. Before settling for incremental gains, ask what structure would have to change to get there. Use the target only to generate alternatives. Keep the user's requirements, project checks, scoring and stopping rules fixed. Report measured gains, costs and tradeoffs against the baseline.
 
-A plan or code must read as if every decision was deliberate: no line, phase, or task makes a reader ask why it is there.
+A plan or code must read as if every decision was deliberate. Once a result meets the request, put it at the requested path and verify it there. Do not hold it back for optional improvements.
 
 Before writing custom code, walk this ladder and stop at the first rung that fully satisfies the request:
 
@@ -88,7 +88,9 @@ Decision checklist:
 5. Could a reader understand this in 30 seconds without context? If not, the names or shape are wrong.
 6. Does data flow in one direction? If A updates B and B updates A, pick one owner.
 
-Symptoms vs. root cause: several issues clustered in one area suggest a structural defect. Test that hypothesis before you redesign. In review, look for fixes that compensate for one limitation even when checks pass. Compare them with a simpler representation, owner, or boundary that removes it, under the same requirements and checks.
+Symptoms vs. root cause: several issues in one area can share a cause. Test that hypothesis before redesigning. Even when the fixes pass, compare them with a different owner, representation or boundary that removes the cause under the same requirements and checks.
+
+Before accepting a technical limit or a workaround, trace the limit to the layer that enforces it. Check for a supported solution there or below it. Respect deliberate restrictions. State what remains unknown.
 
 Defensive code is a claim about a risk. Before adding a guard, fallback, tie-breaker, retry, lock, compatibility path, or extension point, trace the concern to ground truth: the actual producers, loaders, schemas, ownership rules, and runtime ordering that decide whether the state can occur. Theoretical possibility is not evidence.
 

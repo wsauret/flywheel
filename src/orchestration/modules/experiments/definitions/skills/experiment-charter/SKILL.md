@@ -102,6 +102,8 @@ The observed `METRIC` lines verbatim from one run on the unchanged tree (see Bas
 
 ### Search strategy
 
+Set a stretch target relative to the baseline. Which cost or source of error would have to disappear to reach it? Put a cheap test of that structural change early in the search, before tuning details. Use the target only to choose experiments. Preserve the person's goal, hard gates and keep or discard rules.
+
 `###` subsections: Recommended order (lever families from cheapest to most invasive, starting with baseline and error mining), Portfolio management (each lever family is a theme; a new theme gets one reconnaissance experiment, a kept one earns at most two adjacent follow-ups, two consecutive measured losses park it, and rotation is mandatory when momentum fades), Lever menu (concrete actions grouped by lever family and the files each may touch), Experiment loop (the per-iteration cycle), ASI shape (the `asi` object fields), and Keep/discard policy. Copy the operating rules from `references/loop-rules.md` into this section verbatim.
 
 ## Review

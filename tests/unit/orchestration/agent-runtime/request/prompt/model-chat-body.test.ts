@@ -268,7 +268,8 @@ const BASE_SECTIONS = ["# This session", "# Acting", "# Finishing the work", "# 
 /** One phrase that marks each base rule, which every chat body states once. */
 const BASE_MARKERS = [
   "Do not work them out again, and do not reopen them",
-  "When you compare options, finish with the one that you recommend",
+  "When the user asks for a status update",
+  "When the user must decide, lead with your recommendation",
   "report the refused action, what refused it, and its reason",
   "Ask for permission only where a capable colleague would ask",
   "Make an approval or a question the last step. It stops your turn until the user answers, so first finish all the work that is already authorized and does not depend on the answer.",
@@ -449,14 +450,15 @@ describe("chat body", () => {
       expect(sections.every((index, at) => index >= 0 && (at === 0 || index > sections[at - 1]!))).toBe(true);
       for (const shared of ["they/them", "Use no name that you made up during the work"]) expect(body).toContain(shared);
       for (const rule of ["closing offers", "one idea per sentence", "Consecutive tool calls stay in one group", "A long session is", "If one part is truly blocked"]) expect(occurrences(body, rule), `${model}: ${rule}`).toBe(1);
-      for (const obsolete of ["Name the step that you take", "before your first tool call", "what is still uncertain", "roughly every 60 seconds", "what the next step will resolve"]) expect(body).not.toContain(obsolete);
+      for (const obsolete of ["finish with the one that you recommend", "Name the step that you take", "before your first tool call", "what is still uncertain", "roughly every 60 seconds", "what the next step will resolve"]) expect(body).not.toContain(obsolete);
       expect(body).not.toContain("\u2014");
     }
     expect(build("claude-opus-5.5", { tools: [...TOOLS, spec("recall")] })).toContain("session notes and the recorded history");
   });
 
   it("states each consolidated rule once in every assembled request, tool descriptions included", async () => {
-    const consolidated = ["is not a lookup: it needs an experiment against the real thing, which a read-only agent cannot run", ...BASE_MARKERS, ...FOLDED_MARKERS, ...BASE_SECTIONS, "An assumption is the last resort", "This call blocks: your turn stops until the user answers", "in one area"];
+    const shared = ["in one area", "Use the target only to generate alternatives", "trace the limit to the layer that enforces it"];
+    const consolidated = ["is not a lookup: it needs an experiment against the real thing, which a read-only agent cannot run", ...BASE_MARKERS, ...FOLDED_MARKERS, ...BASE_SECTIONS, "An assumption is the last resort", "This call blocks: your turn stops until the user answers", ...shared];
     // Every table model, a model of a tuned family with no entry, and a model of a line that no entry covers.
     const chatModels = [...MODEL_GUIDANCE.map(([model]) => model), "claude-opus-5.5", "claude-sonnet-4", "gpt-7-luna"];
     for (const model of chatModels) {
@@ -468,8 +470,8 @@ describe("chat body", () => {
     // turn, and no chat rule on how to answer a challenge.
     for (const model of ["gpt-6.3-astra", "gpt-6.1-sol", "claude-opus-5.5"]) {
       const subagent = await assembledRequest(model, { kind: "subagent", renderAs: "subagent", parentToolUseId: "call-1" });
-      for (const rule of [OPEN_CHOICES, "never pauses your work", "in one area", "# Finishing the work", "A long session is not a reason to stop"]) expect({ model, rule, count: occurrences(subagent, rule) }).toEqual({ model, rule, count: 1 });
-      for (const chatRule of [KEEP_GOING, CHALLENGE, "until the user writes again"]) expect(subagent).not.toContain(chatRule);
+      for (const rule of [OPEN_CHOICES, "never pauses your work", ...shared, "# Finishing the work", "A long session is not a reason to stop"]) expect({ model, rule, count: occurrences(subagent, rule) }).toEqual({ model, rule, count: 1 });
+      for (const chatRule of [KEEP_GOING, CHALLENGE, "until the user writes again", "When the user asks for a status update", "When the user must decide"]) expect(subagent).not.toContain(chatRule);
     }
   });
 
