@@ -7,7 +7,7 @@ import sharp from "sharp"
 import { openTuiUatWeb, startTuiUat, stopTuiUat, type TuiUatOptions, type TuiUatSandbox } from "../uat/harness.js"
 import type { TmuxApp } from "../uat/tmux-driver.js"
 import { browser } from "./browser.js"
-import { closeFirstRunTips, press, startClient, type } from "./client.js"
+import { closeFirstRunTips, dismissNotifications, press, startClient, type } from "./client.js"
 import { refusePrivate, type Publish } from "./publish.js"
 import { fastForward, plainText, toRecording, type Beat, type Frame } from "./recording.js"
 import { writeProject } from "./staged-account.js"
@@ -196,6 +196,7 @@ export async function recordTake(take: string, stage: Omit<TuiUatOptions, "confi
 
     await startClient(narrow)
     await closeFirstRunTips(narrow)
+    await dismissNotifications(narrow)
 
     films.push(new Film(wide, join(take, `wide${FILM_SUFFIX}`)))
     await Bun.sleep(900)

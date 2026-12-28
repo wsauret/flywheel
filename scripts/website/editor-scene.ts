@@ -99,9 +99,12 @@ async function photograph(port: number): Promise<Buffer> {
     const chatShows = (text: string) => async () => String(await inClient(view, "document.body.innerText")).includes(text)
     await waitFor("the client in the panel", async () => await inClient(view, "true") === true, 60_000)
 
+    // The panel takes the focus on the first start, and the keys of the scene belong to the editor.
+    await window.mouse("mousePressed", WINDOW.width / 2, WINDOW.height / 4, true)
+    await window.mouse("mouseReleased", WINDOW.width / 2, WINDOW.height / 4)
     await window.press(STAGE_KEY.name, STAGE_KEY.code)
     await waitFor("only the export in the editor", async () => await tabs() === "export.ts")
-    await waitFor("a new chat", async () => await chatShows("/model to change")() && await inClient(view, `document.activeElement === document.querySelector("textarea")`) === true)
+    await waitFor("a new chat", async () => await inClient(view, `document.querySelector(".intro") !== null && document.activeElement === document.querySelector("textarea")`) === true)
 
     const edge = Number(await window.evaluate(`document.querySelector(".part.auxiliarybar").getBoundingClientRect().left`)) - 2
     const middle = WINDOW.height / 2
@@ -117,9 +120,9 @@ async function photograph(port: number): Promise<Buffer> {
     await waitFor("the request in the composer", async () => await inClient(view, `document.querySelector("textarea").value`) === EXPORT_REQUEST)
     await view.press("Enter", 13, "\r")
     await waitFor("the answer", chatShows("the tests pass."))
-    await waitFor("the title of the chat", chatShows("Paid Orders"))
+    await waitFor("the title of the chat", chatShows("Export of paid orders"))
     await inClient(view, `[...document.querySelectorAll("button")].find(({ innerText }) => /Edit\\s+export\\.ts/.test(innerText)).click()`)
-    await waitFor("the diff", chatShows("Expand diff"))
+    await waitFor("the diff", async () => await inClient(view, `document.querySelector(".diff-file-path") !== null`) === true)
     await window.press(REREAD_KEY.name, REREAD_KEY.code)
     await waitFor("the edit in the editor", async () => String(await window.evaluate(`document.querySelector(".part.editor").innerText`)).includes("status?"))
     await inClient(view, "document.activeElement.blur()")

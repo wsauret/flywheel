@@ -6,7 +6,7 @@
 
 Flywheel is an open-source coding agent for your terminal, browser, phone, and VS Code. Give it a job, and it can put a whole team of agents on it. They try ideas on your real code at the same time, check each other's work, and build on what held up. It runs on the Claude, ChatGPT, Copilot, and other subscriptions you already pay for.
 
-The clip above is a real run, sped up. Seven agents each review one changed file, 18 more try to disprove what the first seven found, and a last one writes the report.
+The clip above is a real run, sped up. Seven agents each review one changed file, 19 more try to disprove what the first seven found, and a last one writes the report.
 
 In our [October 2026 comparison](bench/findings/workflow-audit-results.md#2026-10-23-parity-run) with Claude Code running Ultracode, Flywheel's estimated API cost was **30% lower**, and it won 22 blinded comparisons, lost 11, and tied 11. Flywheel's standalone subagents were off for that test. While tuning Flywheel, we repeatedly saw estimated costs 20 to 30% below Claude Code's.
 
