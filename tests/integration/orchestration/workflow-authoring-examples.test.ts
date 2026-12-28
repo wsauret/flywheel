@@ -12,6 +12,7 @@ import {
 import { decodeWorkflowInput, type WorkflowInputValue } from "../../../src/workflows/output-contract/compile.js"
 import type { AccumulatedContext } from "../../../src/workflows/context-bundle/context.js"
 import { createAttemptExecutor, type AttemptExecutorDeps } from "../../../src/workflows/vm/host/attempt-runner.js"
+import { readWorkflowCompletionEvidence, workflowCompletionContent } from "../../../src/workflows/vm/recovery/workflow-completion.js"
 import { runDefinition } from "../../../src/orchestration/workflow-host/lifecycle/definition-source.js"
 import { asAsyncEventReadSurface } from "../../../src/infra/substrate/store/event-store-types.js"
 import { resolveWorkflowAgents } from "../../../src/workflows/definitions/agent-resolution.js"
@@ -165,6 +166,7 @@ async function attemptContext(
 }
 
 const EXAMPLES = readdirSync(EXAMPLES_DIR).filter((name) => name.endsWith(".workflow.yaml")).sort()
+const SWARM = "swarm.workflow.yaml"
 const COMPARE = "compare-experiments.workflow.yaml"
 const COMPARISON_INPUT = {
   workload: "scan: ABCDE, hot: AAAAA. Empty two-slot cache for each.",
@@ -270,11 +272,12 @@ phases:
     "map-loop.workflow.yaml": { plan: ["sweep"], report: ["sweep", "deepen", "test"] },
     "review-changes.workflow.yaml": { report: ["reviews", "checks"] },
     "scout-and-survey.workflow.yaml": { summarize: ["scout", "modules"] },
+    [SWARM]: { plan: ["scouts"], synthesize: ["scouts", "plan", "workers"], revise: ["synthesize", "checks"] },
   } as const
 
   /** Run one example to completion with synthetic handoffs, and record the
    *  context of each attempt as the attempt runner builds it. */
-  async function runExample(name: string, buildReview: "mixed" | "empty" | "no-match" = "mixed") {
+  async function runExample(name: string, scenario: "mixed" | "empty" | "no-match" = "mixed") {
     const { workflow } = await launchExample(name)
     const agents = resolveWorkflowAgents(workflow)
     const vm = new SqliteVmDriver({
@@ -294,10 +297,13 @@ phases:
       const item = scope._tag === "item" ? scope.key : "phase"
       const handoff = syntheticHandoff(workflow, definitionId, item)
       const success = { kind: "success" as const, attemptId, conversationId, handoff, reassessment: null }
+      if (name === SWARM && scenario === "empty" && definitionId === "synthesize") {
+        return { ...success, handoff: { ...handoff, checks: [] } }
+      }
       if (name !== BUILD_REVIEW) return success
 
       if (definitionId === "triage") {
-        const checks = buildReview === "empty" ? [] : CHECKS
+        const checks = scenario === "empty" ? [] : CHECKS
         const causes = checks.map(({ id, group }) => ({
           id, group, cause: `Cause at ${id}`, evidence: `Read ${id}`, sites: [id.split("#")[0] ?? id],
           severity: "P2", scenario: "Reopen the saved view.", fix: `Retain state in ${group}.`,
@@ -315,12 +321,12 @@ phases:
           const reason = "occurs in no completed tool result of the submitting agent's own conversation"
           return { ...success, handoff: { ...handoff, verdict: "confirmed", evidence: [{ quote: "a line that no tool printed", verified: false, reason }] }, issues: [{ path: "evidence.0", message: `quote ${reason}` }] }
         }
-        const verdict = buildReview === "no-match" && check.verdict === "confirmed" ? "refuted" : check.verdict
+        const verdict = scenario === "no-match" && check.verdict === "confirmed" ? "refuted" : check.verdict
         return { ...success, handoff: { ...handoff, verdict } }
       }
       if (definitionId === "verify") {
         const firstRound = contexts.get("verify")?.length === 1
-        const open = buildReview === "mixed" && firstRound ? FOLLOW_UP : []
+        const open = scenario === "mixed" && firstRound ? FOLLOW_UP : []
         const results = BUILD_REVIEW_INPUT.criteria.map(({ id, check }) => ({
           check: id, expected: check, observed: open.length > 0 ? "State was reset." : "State was retained.",
           evidence: `verify|phase|${id}|evidence`, verdict: open.length > 0 ? "failed" : "verified",
@@ -330,7 +336,7 @@ phases:
       return success
     }
     // A failed check leaves its siblings and verification runnable, but the run still fails.
-    const expected = name === BUILD_REVIEW && buildReview !== "empty" ? "failed" : "completed"
+    const expected = name === BUILD_REVIEW && scenario !== "empty" ? "failed" : "completed"
     expect((await mapHost(vm, "launch", answer).run()).kind).toBe(expected)
     return { workflow, contexts, items, vm }
   }
@@ -400,6 +406,16 @@ phases:
           if (name === BUILD_REVIEW && reader === "triage") {
             for (const reviewer of ["quality", "elegance"]) expect(context).toContain(`"${reviewer}|phase|summary"`)
           }
+        }
+      }
+      if (name === SWARM) {
+        const unchecked = await runExample(SWARM, "empty")
+        expect(unchecked.contexts.has("checks")).toBe(false)
+        expect(unchecked.contexts.has("revise")).toBe(false)
+        for (const [run, final] of [[vm, "revise"], [unchecked.vm, "synthesize"]] as const) {
+          const evidence = await readWorkflowCompletionEvidence(asAsyncEventReadSurface(run.store), run.sessionId)
+          const text = workflowCompletionContent({ ...evidence, status: "completed", label: workflow.name, sessionId: run.sessionId })
+          expect(text.match(/\w+\|[^|\s]+\|summary/gu)).toEqual([`${final}|phase|summary`])
         }
       }
       if (name === COMPARE) {

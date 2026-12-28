@@ -8,6 +8,7 @@ import { join } from "node:path"
 import { WORKFLOW_FILE_MAX_BYTES } from "../../../src/infra/parsing/yaml/workflow-yaml.js"
 import { readPathWorkflow } from "../../../src/orchestration/workflow-host/lifecycle/path-workflow.js"
 import { acceptAgentOutput } from "../../../src/workflows/output-contract/accept.js"
+import { decodeWorkflowInput } from "../../../src/workflows/output-contract/compile.js"
 import { envelopeKeys } from "../../../src/workflows/output-contract/grammar.js"
 import { workflowCompletionContent } from "../../../src/workflows/vm/recovery/workflow-completion.js"
 import { REGISTERED_REDUCERS } from "../../../src/workflows/reducers/registry.js"
@@ -104,6 +105,33 @@ describe("the workflow-authoring reference", () => {
       expect(await accept({ ...decided, evidence: ["editor.discard(draft)"] })).toMatchObject({ ok: false, problems: [{ path: "evidence.0" }] })
     })
   }
+
+  it("accepts an empty Swarm search and bounds distinct tracks without requiring a follow-up check", async () => {
+    const skill = bundled.get("workflow-authoring")
+    if (!skill) throw new Error("Missing workflow-authoring")
+    const path = "examples/swarm.workflow.yaml"
+    const local = (term: string) => term !== "web" && term !== "subagent"
+    expect(offeredSkillResources(skill, local).map(resource => resource.path)).toContain(path)
+    const swarm = loadedWorkflow(yaml.load(readSkillResource(skill, path, 0, WORKFLOW_FILE_MAX_BYTES, local).content))
+    if (!swarm.inputContract) throw new Error("Missing Swarm input contract")
+    const input = { angles: [] }
+    expect(decodeWorkflowInput(swarm.inputContract, input)).toMatchObject({ success: input })
+    const plan = exampleOutput(swarm, "plan")
+    const tracks = Array.from({ length: 30 }, (_, i) => ({ name: `case-${i}`, task: `Trace case ${i}.` }))
+    for (const list of [[], tracks]) {
+      expect(await plan({ summary: "Cases", tracks: list })).toMatchObject({ ok: true, payload: { tracks: list } })
+    }
+    for (const list of [[tracks[0], tracks[0]], [...tracks, { name: "extra", task: "One more case." }]]) {
+      expect(await plan({ summary: "Cases", tracks: list })).toMatchObject({ ok: false, problems: [{ path: "tracks" }] })
+    }
+    const answer = { summary: "No conclusion.", gaps: ["No device available."] }
+    for (const phase of ["synthesize", "revise"]) {
+      const submit = exampleOutput(swarm, phase)
+      const payload = phase === "synthesize" ? { ...answer, checks: [] } : answer
+      expect(await submit(payload)).toMatchObject({ ok: true, payload })
+      expect(await submit({ ...payload, gaps: undefined })).toMatchObject({ ok: false, problems: [{ path: "gaps" }] })
+    }
+  })
 
   it("offers a runnable comparison for local work only when the caller can launch it", () => {
     const skill = bundled.get("workflow-authoring")

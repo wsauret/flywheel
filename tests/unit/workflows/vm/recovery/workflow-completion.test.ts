@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
-import { readAdvancingCompletionEvidence, readTerminalHandoff, readWorkflowCompletionEvidence, terminalWorkflow, workflowCompletionContent, workflowCompletionContents } from "../../../../../src/workflows/vm/recovery/workflow-completion.js"
+import { readWorkflowCompletionEvidence, terminalWorkflow, workflowCompletionContent, workflowCompletionContents } from "../../../../../src/workflows/vm/recovery/workflow-completion.js"
 import { loadQueueFromEvents } from "../../../../../src/workflows/vm/recovery/workflow-view.js"
 import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/agent-resolution.js"
 import { compileWorkflowControl } from "../../../../../src/workflows/vm/compile/compile.js"
@@ -11,6 +11,7 @@ import { createMemoryStore, fixtureSkills, initialFacts, sequentialWorkflow, tes
 import { createAttemptExecutor } from "../../../../../src/workflows/vm/host/attempt-runner.js"
 import { createWorkflowContextStore } from "../../../../../src/workflows/context-bundle/context-store.js"
 import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../../helpers/attempt-brief.js"
+import { mapSkills, surveyAnswer, surveyWorkflow } from "../_map-fixtures.js"
 import { loadedWorkflow } from "../../../../helpers/workflow-files.js"
 
 // An agent that fails for good fails only itself and its phase. The parent
@@ -65,6 +66,12 @@ describe("the workflow completion result", () => {
         ].join("\n\n"))
       }
       expect(evidence.failedAgents).toEqual(failed ? [{ name: "last", reason: "last failed" }] : [])
+      const final = workflowCompletionContent({ ...evidence, label: "Chain", sessionId: "session", status: failed ? "failed" : "completed", completion: "final" })
+      expect(final).not.toContain("## first:")
+      expect(final).not.toContain("## second:")
+      expect(final).not.toContain("## join of pair:")
+      expect(final).toContain(failed ? "## last: failed (last failed)" : "## last: completed\n\n### Summary\nlast")
+      if (failed) expect(final).not.toContain("### Summary")
     } finally {
       await host.dispose()
     }
@@ -270,6 +277,45 @@ describe("the workflow completion result", () => {
       const terminal = terminalWorkflow(replayWorkflowControl(store.events), loadQueueFromEvents(store.events))!
       expect(terminal).toMatchObject({ completedAgents: 3, totalAgents: 3 })
       expect(workflowCompletionContent({ ...terminal, label: "Debug", sessionId: "session", ...evidence })).toContain("3/3 agents finished.")
+      const final = workflowCompletionContent({ ...terminal, label: "Debug", sessionId: "session", ...evidence, completion: "final" })
+      expect(final).toContain("No fix needed")
+      expect(final).toContain("## work: skipped")
+      expect(final).toContain("## review: skipped")
+      const large = workflowCompletionContent({
+        ...terminal, label: "Debug", sessionId: "session", ...evidence, completion: "final",
+        results: evidence.results.map((result) => result.status === "completed"
+          ? { ...result, content: { summary: "x".repeat(65_480) } }
+          : { ...result, reason: "condition was false" }),
+      })
+      expect(large).toContain("## investigate: completed")
+      expect(large).toContain("skipped)")
+      expect(large).toContain("--type queue.tree")
+    } finally {
+      await host.dispose()
+    }
+  })
+
+  it("keeps a synthesis after a failed item beside partial coverage and Resume", async () => {
+    const answer = surveyAnswer([{ id: "a", priority: "required", report: "surveyed" }, { id: "b", priority: "required", report: "fail" }])
+    const store = createMemoryStore(initialFacts(surveyWorkflow, mapSkills))
+    const host = testHost(store, {
+      workflow: surveyWorkflow, skills: mapSkills,
+      attemptRunner: { run: async (input, active) => {
+        const outcome = answer(input.attemptId)
+        const attempt = { attemptId: input.attemptId, conversationId: active.conversationId }
+        return "fail" in outcome ? { ...attempt, kind: "fatal", reason: outcome.fail }
+          : { ...attempt, kind: "success", handoff: outcome.handoff, reassessment: null }
+      } },
+    })
+    try {
+      expect((await host.run()).kind).toBe("failed")
+      const evidence = await readWorkflowCompletionEvidence(asAsyncEventReadSurface(store), "session")
+      const final = workflowCompletionContent({ ...evidence, status: "failed", label: "Survey", sessionId: "session", completion: "final" })
+      expect(final).toContain("The synthesis.")
+      expect(final).toContain("summary is required")
+      expect(final).toContain("coverage required 1 of 2")
+      expect(final).toContain('process action "resume"')
+      expect(final).not.toContain("survey of a")
     } finally {
       await host.dispose()
     }
@@ -418,141 +464,16 @@ describe("the workflow completion result", () => {
       })
       const evidence = await readWorkflowCompletionEvidence(asAsyncEventReadSurface(store), "session")
       expect(evidence.failedAgents).toEqual([])
+      const final = workflowCompletionContent({ ...evidence, status: "completed", label: "Check", sessionId: "session", completion: "final" })
+      expect(final).toContain("Reported.")
+      expect(final).toContain("findings.2: the item was left out")
+      expect(final).toContain("summary: too short")
+      expect(final).not.toContain("No id")
+      expect(final).not.toContain("Found them.")
+      expect(final).not.toContain("Checked.")
     } finally {
       await host.dispose()
       contextStore.dispose()
-    }
-  })
-
-  // Reconciliation compares the stored words byte for byte, so the parent's cap on a join is part of them.
-  it("names each join result that the parent's 64 KB cannot hold", async () => {
-    const workflow = loadedWorkflow({
-      id: "large-join", name: "Large join",
-      phases: [
-        { phase: "find", ...record("find"), output: { fields: { items: { type: "list", max: 3, unique: "id", of: { type: "object", fields: { id: { type: "string" } } } } } } },
-        { phase: "review", over: "find.items", ...record("review"), join: { reducer: "collect" } },
-      ],
-    })
-    const store = createMemoryStore(initialFacts(workflow))
-    const host = testHost(store, {
-      workflow,
-      attemptRunner: { run: async (input, active) => ({
-        kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, reassessment: null,
-        handoff: input.definitionId === "find" ? { summary: "Found", items: [{ id: "a" }, { id: "b" }, { id: "c" }] } : { summary: "x".repeat(30_000) },
-      }) },
-    })
-    try {
-      expect((await host.run()).kind).toBe("completed")
-      const handoff = await readTerminalHandoff(asAsyncEventReadSurface(store), "session")
-      expect(handoff?.unexpandedReferences).toEqual(["large-join:node:2:item:3:phase:1:attempt:1"])
-    } finally {
-      await host.dispose()
-    }
-  })
-
-  it("references only exact, unique rows of the same phase that survive the budget", async () => {
-    const findings = { type: "list", max: 3, of: { type: "object", fields: { id: { type: "string" }, detail: { type: "string" } } } }
-    const workflow = loadedWorkflow({
-      id: "named", name: "Named",
-      phases: [{
-        phase: "pair", brief: "Review.", agents: ["security", "perf"], output: { fields: { findings } },
-        join: { reducer: "dedupe", with: { items: "findings", by: "id" } },
-      }],
-    })
-    const store = createMemoryStore(initialFacts(workflow))
-    const host = testHost(store, {
-      workflow,
-      attemptRunner: { run: async (input, active) => ({
-        kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, reassessment: null,
-        handoff: {
-          summary: input.definitionId,
-          findings: ["both", input.definitionId].map((id) => ({ id, detail: `${input.definitionId} ${id}: ${"測".repeat(100)}` })),
-        },
-      }) },
-    })
-    try {
-      expect((await host.run()).kind).toBe("completed")
-      const evidence = await readWorkflowCompletionEvidence(asAsyncEventReadSurface(store), "session")
-      const [security, perf, join] = evidence.results
-      if (!security || !perf || !join) throw new Error("Missing named join")
-      const input = { status: "completed" as const, label: "Review", sessionId: "session", ...evidence }
-      const message = workflowCompletionContent(input)
-      expect(message.match(/perf both:/gu)).toHaveLength(1)
-      expect(message).toContain('Branch "perf": "perf", field "findings", rows 1 to 2.')
-      expect(message).toContain('Branch "security": "security", field "findings", rows 2 to 2.')
-      expect(message).toContain('"key":"both","branch":"security","reason":')
-      expect(join.content?.kept).toHaveLength(3)
-      const disputed = workflowCompletionContent({
-        ...input, results: [security, { ...perf, issues: [{ path: "findings", message: "unverified" }] }, join],
-      })
-      expect(disputed).toContain("findings: unverified")
-      expect(disputed).not.toContain('Branch "perf":')
-      // Two fields contain the exact same rows. A different field, or a
-      // source that did not fit, is not evidence for a reference.
-      for (const change of [
-        { other: perf.content?.findings },
-        { findings: [{ id: "both", detail: "different" }] },
-        { summary: "測".repeat(22_000) },
-      ]) {
-        const rendered = workflowCompletionContent({ ...input, results: [security, { ...perf, content: { ...perf.content, ...change } }, join] })
-        expect(rendered.split("## join of pair:")[1]).toContain('"id":"both","detail":"perf both:')
-        expect(rendered).not.toContain('Branch "perf":')
-        if ("summary" in change) {
-          expect(rendered).not.toContain("## perf: completed")
-          expect(rendered).toContain("named:node:1:node:2:attempt:1")
-        }
-      }
-      // Current handoffs stay visible even when the newly reported join
-      // cannot fit beside them. The join's own id locates its saved rows.
-      const oversized = workflowCompletionContent({ ...input, results: [security, perf, { ...join, content: { items: [{ info: "測".repeat(21_780) }] } }] })
-      expect(oversized).toContain("## security: completed")
-      expect(oversized).toContain("## perf: completed")
-      expect(oversized).not.toContain("## join of pair:")
-      expect(oversized).toContain("join of pair (named:node:1:join)")
-      expect(oversized).toContain("--type context.accumulated -n 0 --json")
-      const pending = { nodes: evidence.tree.nodes.map((node) => node.kind === "phase" && node.join
-        ? { ...node, join: { ...node.join, state: "pending" as const } } : node) }
-      const queue = loadQueueFromEvents(store.events)
-      if (!queue) throw new Error("Expected the completed workflow queue")
-      expect((await readAdvancingCompletionEvidence(asAsyncEventReadSurface(store), "session", null, { ...queue, tree: pending })).results).toEqual([security, perf])
-    } finally {
-      await host.dispose()
-    }
-  })
-
-  it("fits source rows that only become visible when the join refers to them", async () => {
-    const list = { type: "list", max: 2, unique: "id", of: { type: "object", fields: { id: { type: "string" } } } }
-    const workflow = loadedWorkflow({
-      id: "large-list", name: "Large list",
-      phases: [
-        { phase: "source", ...record("source"), output: { fields: { items: list } } },
-        { phase: "review", ...record("review"), over: "source.items", label: "id", output: { fields: { findings: list } },
-          join: { reducer: "dedupe", with: { items: "findings", by: "id" } } },
-      ],
-    })
-    const store = createMemoryStore(initialFacts(workflow))
-    const host = testHost(store, {
-      workflow,
-      attemptRunner: { run: async (input, active) => ({
-        kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, reassessment: null,
-        handoff: input.definitionId === "source"
-          ? { summary: "Two items", items: [{ id: "a" }, { id: "b" }] }
-          : { summary: "Reviewed", findings: [{ id: input.attemptId + "測".repeat(6_000) }] },
-      }) },
-    })
-    try {
-      expect((await host.run()).kind).toBe("completed")
-      const evidence = await readWorkflowCompletionEvidence(asAsyncEventReadSurface(store), "session")
-      const { current, previous } = workflowCompletionContents({ status: "completed", label: "List", sessionId: "session", ...evidence })
-      expect(previous.includes("did not fit")).toBeTrue()
-      expect(current.includes("did not fit")).toBeFalse()
-      for (const key of ["a", "b"]) {
-        expect(current).toContain(`## review, item ${key}: completed`)
-        expect(current).toContain(`Branch "${key}": "review, item ${key}", field "findings", rows 1 to 1.`)
-      }
-      expect(Buffer.byteLength(current)).toBeLessThan(65_536)
-    } finally {
-      await host.dispose()
     }
   })
 

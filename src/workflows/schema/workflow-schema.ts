@@ -233,6 +233,8 @@ export const WorkflowDefinitionSchema = Schema.Struct({
   id: Schema.String,
   name: Schema.NonEmptyString,
   description: Schema.optionalKey(Schema.String),
+  /** Send only the final workflow result to the parent. Omission sends all results. */
+  completion: Schema.optionalKey(Schema.Literal("final")),
   guardrails: Schema.optionalKey(WorkflowGuardrailsSchema),
   /** The structured launch input that the workflow takes beside its text
    *  request: a path to a shared `.json` contract file, or the contract

@@ -1,7 +1,7 @@
 import { CorruptEventRowError, type AsyncEventReadSurface, type InFlightRecord } from "../../../../infra/substrate/store/event-store-types.js"
 import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
 import { workflowCallLaunched } from "../../../../infra/substrate/output/tools/workflow-call-source.js"
-import { readAdvancingCompletionEvidence, readTerminalHandoff, terminalWorkflow, workflowStartFailureContent, workflowStopContent, type AgentResult, type FailedAgent } from "../../../../workflows/vm/recovery/workflow-completion.js"
+import { readAdvancingCompletionEvidence, readTerminalHandoff, terminalWorkflow, workflowStartFailureContent, workflowStopContent, type AgentResult, type FailedAgent, type WorkflowCompletionInput } from "../../../../workflows/vm/recovery/workflow-completion.js"
 import { createReplayingWorkflowView } from "../../../../workflows/vm/recovery/workflow-view.js"
 import { readWorkflowControl } from "../../../../workflows/vm/recovery/recovery-fold.js"
 import type { WorkflowRunRecord } from "../../metadata/workflow-run-record.js"
@@ -24,6 +24,7 @@ interface CompletionCandidate {
   readonly tool: ToolExecutionEntry
   readonly terminal: NonNullable<ReturnType<typeof terminalWorkflow>>
   readonly unchangedSinceResult: boolean
+  readonly completion?: WorkflowCompletionInput["completion"]
   readonly results: readonly AgentResult[]
   readonly failedAgents: readonly FailedAgent[]
   readonly resumable: boolean
@@ -138,7 +139,7 @@ export async function completionCandidate(
   const queue = await createReplayingWorkflowView(reader, childSessionId).read()
   const terminal = terminalWorkflow(control, queue)
   if (!terminal || !queue) return null
-  const evidence = await readAdvancingCompletionEvidence(reader, childSessionId, control, queue)
+  const { executionPosition, ...evidence } = await readAdvancingCompletionEvidence(reader, childSessionId, control, queue)
   const recordedResult = await readRecordedResult(context, tool)
   return {
     kind: "terminal",
@@ -150,10 +151,8 @@ export async function completionCandidate(
     tool,
     terminal,
     unchangedSinceResult: tool.resultOutcome === "ok" && recordedResult !== undefined
-      && recordedResult.id === tool.resultEventId && evidence.executionPosition <= recordedResult.position,
-    results: evidence.results,
-    failedAgents: evidence.failedAgents,
-    resumable: evidence.resumable,
+      && recordedResult.id === tool.resultEventId && executionPosition <= recordedResult.position,
+    ...evidence,
   }
 }
 

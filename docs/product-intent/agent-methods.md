@@ -82,6 +82,10 @@ Before Flywheel shows a design, it tests its diagnosis and design as hypotheses 
 
 When measurements can change a choice, Flywheel tests the baseline and prototypes every plausible alternative unless concrete evidence rules it out. All options share representative cases, units and an independent scoring rule. Small comparisons stay local. Substantial comparisons get independent evaluation, with or without outside research. Project evidence and approval rules apply. Flywheel reports gains, regressions and gaps, recommends the best result meeting the person's constraints and priorities, and leaves unresolved tradeoffs to them. Routine work needs no comparison. One fact needs one probe.
 
+## PI-AGENT-197: Swarm investigates distinct questions before synthesis
+
+For a broad investigation, Swarm can scout for distinct questions and gather independent reports in parallel. A powerful model receives the full reports, checks material claims and names gaps in the evidence. Targeted follow-up checks can supply new evidence and lead to a revised answer. Discover still searches the web first for outside ideas. When measurements can change the choice, Flywheel compares alternatives on the same workload.
+
 ## PI-AGENT-188: A design states what its builder cannot find out
 
 A design states what a person gets in the likeliest situations that the request implies but does not name. It states the names, types, and formats that separately built parts share. For each check it states what the check shows on the unchanged code and which agent runs it. It states decisions, and leaves code and step-by-step instructions to the builder, except text or an algorithm that must be exact.
@@ -528,7 +532,7 @@ An agent fails after the retries that its workflow states, or after three stops 
 
 ## PI-AGENT-129: A handoff that fails its contract is delivered, not lost
 
-An agent whose handoff fails its contract three times in a row does not fail. Its last handoff is delivered with the remaining problems to later phases, joins, and the completion. Each list that a later phase, repeat, or join counts keeps the items its contract can read, up to its maximum. Each item left out is recorded whole with the problems, so no work is lost. A reassessment with no valid change leaves the plan as it is. The completion and the card mark the agent as finished with a handoff that did not pass its contract.
+After three consecutive contract failures, the agent finishes. Later phases and joins receive its last handoff with the remaining problems. Completion reports these problems even when it omits the handoff. Each list that a later phase, repeat, or join counts keeps the items its contract can read, up to its maximum. Each omitted item stays on record with its problems. A reassessment without a valid change keeps the plan. Completion and the card mark the agent as finished with a handoff that did not pass its contract.
 
 ## PI-AGENT-144: Quoted evidence is checked against what the agent saw
 
@@ -538,9 +542,9 @@ A workflow can require an agent to quote its evidence. Flywheel accepts a quote 
 
 A failed run tells its parent at once and stays resumable until it is canceled. A Resume from the person or the parent reruns the failed agents and their waiting agents; other finished agents keep their results. A rerun item agent folds its list's join again, and each later phase reading that join reruns in full. A Resume that cannot rerun the run, such as on a refused expansion or an old run, says why and offers Cancel or a new launch. Each client offers this Resume where it offers an interrupted run's, and the failed run takes no message.
 
-## PI-AGENT-117: The completion result gives the parent every agent's result
+## PI-AGENT-117: Workflow completion gives the parent all results or the final result
 
-The completion gives the parent each agent's result in workflow order, labeled by phase or agent id and item. It names each agent that failed, was skipped, or did not run. A finished agent's result is its handoff with its recorded commands and their results. Each join's output appears too. The results share one size limit, latest first. The completion names each result that did not fit and how to read it. Each failed agent appears with its reason, and the card shows it as failed; a delivered handoff shows its problems (PI-AGENT-129). It says that a Resume reruns them.
+By default, completion shows handoffs, recorded commands and their results, and joins in workflow order, labeled by phase or agent and item. A workflow can request only the last executed phase's result, including a terminal join. A failed final phase never substitutes earlier work. Both modes name failed agents and reasons, skipped or unrun agents, missing handoffs, contract problems and whether Resume retries failures. The card marks failed agents. Results share one size limit, latest first. Completion names results that did not fit and explains how to inspect omitted results.
 
 ## PI-AGENT-118: An unattended agent recovers from provider faults on its own
 

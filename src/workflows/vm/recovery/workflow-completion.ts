@@ -13,6 +13,7 @@ import { workflowAggregateId } from "../../run/run-facts.js"
 import type { WorkflowTree, WorkflowTreeAgent, WorkflowTreeNode, WorkflowTreePhase } from "../../../protocol/session/workflow-view-protocol-types.js"
 import { agentFailureText, roundCount, workflowCoverage, workflowProgress } from "../../../protocol/client/work/workflow/workflow-progress.js"
 import { createReplayingWorkflowView } from "./workflow-view.js"
+import type { AuthoredWorkflow } from "../../schema/workflow-schema.js"
 import type { WorkflowView } from "../../view/types.js"
 import type { CommittedWorkflowControl } from "../../control-facts/committed-control.js"
 import { describeOutputIssues } from "../../output-contract/accept.js"
@@ -33,6 +34,7 @@ interface HandoffSources {
 }
 
 interface CompletionSources {
+  completion?: WorkflowCompletionInput["completion"]
   readonly failures: Map<string, string>
   executionPosition: number
   retry: FailedAgentRetryEvidence
@@ -70,6 +72,12 @@ function completionSources(reader: AsyncEventReadSurface, sessionId: string) {
     aggregateId: workflowAggregateId(sessionId),
     initialState: () => ({ failures: new Map(), executionPosition: 0, retry: NO_RETRY_EVIDENCE }),
     reduce: (state, event) => {
+      if (event.type === "definition.loaded") {
+        const fact = parseProjectionFact(event, parseWorkflowSessionFact)
+        if (fact.type === "definition.loaded" && fact.payload.kind === "workflow") {
+          state.completion = fact.payload.definition.completion
+        }
+      }
       if (event.type === "attempt.failed") {
         const fact = parseProjectionFact(event, parseWorkflowSessionFact)
         if (fact.type === "attempt.failed") {
@@ -191,6 +199,7 @@ export async function readAdvancingCompletionEvidence(reader: AsyncEventStateRea
   const failed = new Map(queue.attempts.filter(({ id, status }) => status === "failed" && !superseded.has(id)).map(({ id, name }) => [id, name]))
   return {
     executionPosition: sources.executionPosition,
+    ...(sources.completion ? { completion: sources.completion } : {}),
     results: treeResults(queue.tree, { handoffs: outputs.handoffs, failures: sources.failures }, outputs.joins),
     failedAgents: [...sources.failures].flatMap(([id, reason]) => {
       const name = failed.get(id)
@@ -269,11 +278,11 @@ function treeResults(tree: WorkflowTree, sources: ResultSources, joins: Readonly
  *  does, so the live result and its durable record state the same words,
  *  and the read never replays the run's transitions. A history whose
  *  control does not replay names no superseded agent and resumes none. */
-export async function readWorkflowCompletionEvidence(reader: AsyncEventStateReadSurface, sessionId: string): Promise<Pick<WorkflowCompletionInput, "results" | "tree" | "failedAgents" | "resumable">> {
+export async function readWorkflowCompletionEvidence(reader: AsyncEventStateReadSurface, sessionId: string): Promise<Pick<WorkflowCompletionInput, "completion" | "results" | "tree" | "failedAgents" | "resumable">> {
   const [{ plan }, queue] = await Promise.all([readWorkflowRecovery(reader, sessionId), createReplayingWorkflowView(reader, sessionId).read()])
   if (!queue) throw new Error(`Workflow ${sessionId} has no loaded queue for completion`)
-  const evidence = await readAdvancingCompletionEvidence(reader, sessionId, plan.executable ? plan.control : null, queue)
-  return { results: evidence.results, tree: queue.tree, failedAgents: evidence.failedAgents, resumable: evidence.resumable }
+  const { executionPosition: _position, ...evidence } = await readAdvancingCompletionEvidence(reader, sessionId, plan.executable ? plan.control : null, queue)
+  return { ...evidence, tree: queue.tree }
 }
 
 /** One terminal handoff as the parent reads it. A post-join artifact lists
@@ -291,6 +300,8 @@ function handoffBlock(handoff: TerminalHandoff): string {
 }
 
 export interface WorkflowCompletionInput {
+  /** The delivery policy of the recorded workflow definition. */
+  readonly completion?: AuthoredWorkflow["completion"]
   readonly status: "completed" | "failed"
   readonly label: string
   readonly sessionId: string
@@ -316,18 +327,19 @@ const COMPLETION_AGENT_RESULTS_CAP_BYTES = 65_536
 /** One agent result as the parent reads it: a heading with its label and
  *  status, then its handoff as a later agent reads it, whose commands run
  *  are the checks that the agent recorded, with their exit codes. */
-function agentResultBlock(result: AgentResult, json: "pretty" | "compact"): string {
+function agentResultBlock(result: AgentResult, json: "pretty" | "compact", diagnosticsOnly = false): string {
   const reason = result.reason ? ` (${result.reason})` : ""
   switch (result.status) {
     case "completed": {
       // A handoff delivered after its correction ran out is the agent's
       // work, so it reads as completed, with the problems that remain.
-      const contract = result.issues === undefined
+      const issues = diagnosticsOnly ? result.issues?.map(({ path, message }) => ({ path, message })) : result.issues
+      const contract = issues === undefined
         ? ""
-        : `, handoff did not pass its contract\n\nProblems that remain:\n${describeOutputIssues(result.issues).map((issue) => `- ${issue}`).join("\n")}`
-      return result.content
-        ? `## ${result.label}: completed${contract}\n\n${renderAgentOutput(result.content, {}, json)}`
-        : `## ${result.label}: completed, with no recorded handoff`
+        : `, handoff did not pass its contract\n\nProblems that remain:\n${describeOutputIssues(issues).map((issue) => `- ${issue}`).join("\n")}`
+      if (!result.content) return `## ${result.label}: completed, with no recorded handoff`
+      const heading = `## ${result.label}: completed${contract}`
+      return diagnosticsOnly ? heading : `${heading}\n\n${renderAgentOutput(result.content, {}, json)}`
     }
     case "failed": return `## ${result.label}: failed${reason}`
     case "skipped": return `## ${result.label}: skipped${reason}`
@@ -410,11 +422,57 @@ function fitResults(blocks: readonly (string | undefined)[], reserved: ReadonlyS
   return shown
 }
 
+function finalResultBlocks(tree: WorkflowTree, rows: readonly ResultRow[]) {
+  // Select the phase before checking for a handoff. A failed or missing
+  // final result must never promote its predecessor to the answer.
+  const phase = tree.nodes.findLast((node) => node.kind === "phase" && node.disposition !== "skipped")
+  const final = phase?.kind === "phase" && phase.disposition === "completed"
+    ? rows.find(({ node }) => phase.form === "single" ? node?.parentId === phase.id : node === phase)
+    : undefined
+  const texts = rows.map(({ result }) => {
+    if (result.status !== "completed" || !result.content) return agentResultBlock(result, "compact")
+    if (!result.issues) return undefined
+    // A hint can contain an entire discarded item, not just a diagnostic.
+    return agentResultBlock(result, "compact", true)
+  })
+  let unexpanded: readonly string[] = []
+  const reserved = new Set<number>()
+  if (final) {
+    const { node, result, index } = final
+    let block = agentResultBlock(result, "compact")
+    if (node?.kind === "phase" && result.content) {
+      // A terminal collection is the answer. Its stored join holds references,
+      // so expand only reports from the phase that produced it.
+      const contents = new Map<string, NonNullable<AgentResult["content"]>>()
+      for (const member of rows) {
+        const agent = member.node
+        if (agent?.kind === "agent" && agent.parentId === node.id && agent.currentAttemptId && member.result.content) {
+          contents.set(agent.currentAttemptId, member.result.content)
+        }
+      }
+      // Expansion counts the payloads. Reserve the compact JSON field names
+      // too, or adding the last payload can push the whole join over budget.
+      const remaining = COMPLETION_AGENT_RESULTS_CAP_BYTES - Buffer.byteLength(block) - contents.size * Buffer.byteLength(',"content":')
+      const expanded = expandJoinReferences(result.content, (id) => contents.get(id), remaining)
+      unexpanded = expanded.unexpanded
+      block = agentResultBlock({ ...result, content: expanded.value }, "compact")
+    }
+    texts[index] = block
+    if (Buffer.byteLength(block) <= COMPLETION_AGENT_RESULTS_CAP_BYTES) reserved.add(index)
+  }
+  return { texts, selected: fitResults(texts, reserved), unexpanded }
+}
+
 /** Both forms share one graph walk and the prior admission decision. The
  *  historical text is also a delivery identity, including its omissions. */
-function agentResultsSections({ sessionId, results, tree }: WorkflowCompletionInput) {
+function agentResultsSections({ sessionId, results, tree, completion }: WorkflowCompletionInput) {
   const nodes = resultOrder(tree)
   const rows = results.map((result, index) => ({ result, index, node: nodes[index] }))
+  if (completion === "final") {
+    const { texts, selected, unexpanded } = finalResultBlocks(tree, rows)
+    const current = section(texts, selected, false, unexpanded)
+    return { current, previous: current }
+  }
   const previous = rows.map(({ result, node }) => node?.kind === "phase" && (node.form === "parallel" || !result.content)
     ? undefined : agentResultBlock(result, "pretty"))
   const original = fitResults(previous)
@@ -441,9 +499,9 @@ function agentResultsSections({ sessionId, results, tree }: WorkflowCompletionIn
     }
     shown = fitResults(blocks, visible)
   }
-  function section(texts: readonly (string | undefined)[], selected: ReadonlySet<number>, historical: boolean): string {
+  function section(texts: readonly (string | undefined)[], selected: ReadonlySet<number>, historical: boolean, unexpanded: readonly string[] = []): string {
     const parts: string[] = []
-    const omitted: string[] = []
+    const omitted = [...unexpanded]
     let needsTree = false
     for (const [index, { result, node }] of rows.entries()) {
       const block = texts[index]
@@ -459,14 +517,17 @@ function agentResultsSections({ sessionId, results, tree }: WorkflowCompletionIn
         if (!result.content) needsTree = true
       }
     }
-    if (omitted.length > 0) {
+    if (omitted.length > 0 || completion === "final") {
       const command = `flywheel events search --session ${sessionId} --type handoff.written`
+      const read = completion === "final" ? "Inspect handoffs and validation records if needed:" : "Read the latest matching records with"
       const discovery = historical
         ? `Read each handoff with \`${command} --json\`, which names the agent of each one.`
-        : `Read the latest matching records with \`${command} --type handoff.validated${needsTree ? " --type queue.tree --type attempt.failed" : ""} --type context.accumulated -n 0 --json\`.`
-      parts.push(`These agent results did not fit the ${COMPLETION_AGENT_RESULTS_CAP_BYTES}-byte limit of this message: ${omitted.join("; ")}. ${discovery}`)
+        : `${read} \`${command} --type handoff.validated${needsTree ? " --type queue.tree --type attempt.failed" : ""} --type context.accumulated -n 0 --json\`.`
+      const overLimit = omitted.length > 0 ? `These agent results did not fit the ${COMPLETION_AGENT_RESULTS_CAP_BYTES}-byte limit of this message: ${omitted.join("; ")}. ` : ""
+      parts.push(overLimit + discovery)
     }
-    return parts.length === 0 ? "" : `\n\nAgent results, in the order of the workflow:\n\n${parts.join("\n\n")}`
+    const heading = completion === "final" ? "Final result and diagnostics" : "Agent results, in the order of the workflow"
+    return parts.length === 0 ? "" : `\n\n${heading}:\n\n${parts.join("\n\n")}`
   }
   return { current: section(blocks, shown, false), previous: section(previous, original, true) }
 }
@@ -493,8 +554,8 @@ function completionHead(input: WorkflowCompletionInput): string {
 /** The result content a parent agent receives when a workflow it launched
  *  settles: the terminal verdict, each agent that failed and why, whether a
  *  Resume runs those agents again, the coverage that each survey's join
- *  reports, each bound or stuck loop stop, and each agent's result in graph order, as a subagent's
- *  completion carries its handoff (ARCH-WORKFLOWS-035, PI-AGENT-117, PI-AGENT-103). Each result carries the checks
+ *  reports, each bound or stuck loop stop, and all results in graph order
+ *  or just the final result with diagnostics (ARCH-WORKFLOWS-035, PI-AGENT-117, PI-AGENT-103). Each result carries the checks
  *  that its agent recorded, so the parent sees what the run already checked
  *  and decides what it verifies itself. Incomplete coverage and loop stops
  *  do not change the workflow's terminal status. The notification's words
@@ -506,6 +567,7 @@ export function workflowCompletionContent(input: WorkflowCompletionInput): strin
 }
 
 /** Current delivery and the exact all-agent wording that older builds stored.
+ *  Final-only workflows have no earlier wording.
  *  `previous` holds the words of v0.1.0 to v0.1.7. Compatibility: last written by v0.1.7. */
 export function workflowCompletionContents(input: WorkflowCompletionInput) {
   const head = completionHead(input)

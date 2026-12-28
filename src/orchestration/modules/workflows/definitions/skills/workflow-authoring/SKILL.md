@@ -1,5 +1,5 @@
 ---
-description: Reference for writing a workflow file (phases, briefs, joins, limits, examples). Loading it launches nothing.
+description: Use to write workflows or run a Swarm for broad investigations that need synthesis. Loading launches nothing.
 ---
 
 # Workflow Authoring
@@ -24,7 +24,7 @@ For substantial comparisons, local or after synthesis, follow project rules and 
 
 ## 1. Why a workflow
 
-Use workflows for independent checks or work beyond one context. A brief gives instructions and an output contract.
+For broad investigations that need independent evidence and a strong synthesis, adapt `examples/swarm.workflow.yaml`. Skip Swarm for routine work or one probe. For outside design ideas, follow web-first Discover in `research` instead. Do not substitute local work for missing web access.
 
 ## 2. Scout first
 
@@ -43,17 +43,18 @@ Each shape below is the `phases` list of one workflow, without the `brief` and `
 | Research: unique URLs only | `- { phase: sweep, over: input.methods, join: { reducer: dedupe, with: { items: sources, by: url } } }` `- phase: synthesize` |
 | Migrate | `- { phase: sites, over: input.sites }` `- { phase: checks, over: sites, join: { reducer: coverage, with: { priority: priority, outcome: outcome } } }` |
 
-Your chat gets each handoff and join output in workflow order; past the limit of section 9, it keeps the latest and names the rest.
+By default chat gets all handoffs and joins in workflow order, latest first for the size limit (section 9).
 
 Run independent workflows together. If one needs another's result or edits the same files, inspect the first result before writing the next workflow.
 
 ## 4. The file
 
-The file is one YAML document that the launch decodes strictly: an unknown key, a missing key, or a value of the wrong type refuses it and names the key path. The file is self-contained data: write each brief, output contract, and `input` contract inline.
+Write one strict YAML document with inline briefs and contracts. A refusal names the key path.
 
 - `id`: the workflow id.
 - `name`: the display name. `description` is optional text.
-- `input`: the optional launch input contract, with `fields` in the field grammar of section 5. The launch decodes the `input` data strictly against it, and refuses input to a file without it.
+- `input`: optional strict launch contract with `fields` (section 5). Without it, launch refuses input.
+- `completion: final`: send only the last executed workflow-level result to chat. Omit for all results. Both keep status, diagnostics and inspectable records (section 13).
 - `guardrails`: optional caps, which section 9 states.
 - `phases`: the phases and repeats that run, in order.
 
@@ -306,6 +307,6 @@ Make each agent's decision bounded and independently verifiable. Resolve a share
 
 ## 13. Launch, edit, and diagnose
 
-The launch decodes, admits, and verifies the file before any agent starts. It refuses only a file that cannot run, such as an unknown key or reference, a reference to an output that does not finish first, a contract or join that does not fit, a record that asks for more than your chat has, or a limit of section 9. A refused launch lists each problem with its key path. Fix every problem, then launch again.
+Launch checks keys, references, ordering, contracts, joins, permissions and limits before any agent starts. Fix every listed problem before relaunch.
 
 Anything else that the launch finds, such as a repaired mistake or a default `max`, is a warning that the run lists as it starts: fix it before the next launch. A run resumes from its records until final. An edit needs a new launch: cancel the old run if not final. To explain an empty or unexpected result, read the run's records by the id that the launch names: `flywheel workflow verify --workflow <run>` prints each join with what it kept and dropped, and `flywheel events search --session <run> --type handoff.written --limit 0 --json` prints each handoff in full.

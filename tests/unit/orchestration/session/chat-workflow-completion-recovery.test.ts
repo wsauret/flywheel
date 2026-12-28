@@ -38,12 +38,17 @@ import {
   QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND,
   type HeldBackgroundNotification,
 } from "../../../../src/orchestration/session/conversation/queued-background-notifications.js"
-import { recordCompletionEntry, recordTerminalResult, setupWorkflowParent } from "./_child-session-reconciliation-fixtures.js"
+import { pathSetup, FILE } from "../workflow-host/_path-launch-fixtures.js"
+import { cleanupProjectRoots } from "../workflow-host/_workflow-controller-fixtures.js"
+import { commitWorkflowEvent } from "../workflow-host/_workflow-host-fixtures.js"
+import { readWorkflowCompletionEvidence, workflowCompletionContent } from "../../../../src/workflows/vm/recovery/workflow-completion.js"
+import { recordWorkflowCall, recordCompletionEntry, recordTerminalResult, setupWorkflowParent } from "./_child-session-reconciliation-fixtures.js"
 import { loadQueueFromEvents } from "../../../../src/workflows/vm/recovery/workflow-view.js"
 import { buildHandoffWrittenFact } from "../../../../src/workflows/output-contract/facts.js"
 
 const directories: string[] = []
 
+afterEach(cleanupProjectRoots)
 afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
@@ -234,6 +239,56 @@ async function assertSingleCompletion(cycle: ReturnType<typeof openStore>, paren
 }
 
 describe("fresh-store chat workflow completion recovery", () => {
+  test("replays the final-only policy after the file is gone and delivers the same result once", async () => {
+    const setup = await pathSetup()
+    const { store, manager, chatSessionId, conversationId } = setup
+    const invalid = await setup.launch(setup.write("invalid.workflow.yaml", `completion: first\n${FILE}`))
+    if (!("error" in invalid)) throw new Error("Unknown completion policy was accepted")
+    expect(invalid.problems?.join("\n")).toContain("completion:")
+    const path = setup.write("report.workflow.yaml", `completion: final
+${FILE}  - phase: report
+    name: Report
+    brief: Summarize the survey.
+`)
+    await recordWorkflowCall(store, chatSessionId, "toolu-0", {
+      source: { kind: "path", path }, description: "Survey the routes of the web server.", summary: "Survey routes",
+    })
+    const launch = await setup.launch(path)
+    if ("error" in launch) throw new Error([launch.error, ...launch.problems ?? []].join("\n"))
+    rmSync(path)
+    const { workflowId } = launch
+    const workflow = setup.starts[0]?.workflow
+    if (!workflow) throw new Error("Missing launched workflow")
+    const commits = { manager, projectionReader: asAsyncEventReadSurface(store) }
+    let control = await commitWorkflowEvent(commits, workflowId, workflow, { type: "START" })
+    for (const { id: attemptId, definitionId } of control.attempts) {
+      const attempt = { attemptId, conversationId: `conversation-${attemptId}` }
+      control = await commitWorkflowEvent(commits, workflowId, workflow, { type: "ATTEMPT_STARTED", ...attempt }, control)
+      const handoff = { summary: definitionId === "survey" ? "Intermediate findings" : "Final report" }
+      control = await commitWorkflowEvent(commits, workflowId, workflow, { type: "ATTEMPT_SUCCEEDED", outcome: { ...attempt, handoff, reassessment: null } }, control)
+    }
+    expect(control.status).toBe("completed")
+    const evidence = await readWorkflowCompletionEvidence(commits.projectionReader, workflowId)
+    const live = workflowCompletionContent({ ...evidence, sessionId: workflowId, status: "completed", label: "Survey routes" })
+    expect(live).toContain("Final report")
+    expect(live).not.toContain("Intermediate findings")
+    expect(live).toContain(`flywheel events search --session ${workflowId} --type handoff.written`)
+    const cycle = openStore(setup.root)
+    try {
+      const reader = asAsyncEventReadSurface(cycle.store)
+      for (let pass = 0; pass < 2; pass++) {
+        await reconcileChildSessionCompletions({
+          parentSessionId: chatSessionId, reader, projectionReader: reader, writer: asAsyncEventWriter(cycle.store),
+          deliverNotification: (notification) => commitDeliveredNotification(cycle, setup.root, chatSessionId, notification),
+        })
+      }
+      await assertSingleCompletion(cycle, chatSessionId, conversationId, "toolu-0", workflowId)
+      const tree = await createConversationTreeProjection(reader, conversationId).replay()
+      expect(tree.entriesById[`workflow-completion:${workflowId}`]).toMatchObject({ message: { content: live } })
+      expect(cycle.store.read({ aggregateId: `session:${chatSessionId}`, types: ["tool.result.recorded"] })[0]?.payload.contentSha256).toBe(contentEvidence(live).sha256)
+    } finally { await cycle.runtime.dispose() }
+  })
+
   test("an open idle parent refreshes after a child completes without resuming a turn", async () => {
     const baseDir = mkdtempSync(join(tmpdir(), "flywheel-parent-first-recovery-"))
     directories.push(baseDir)
