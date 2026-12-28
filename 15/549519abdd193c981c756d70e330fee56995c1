@@ -1,0 +1,16 @@
+src/tui/modules/workflows/card-viewer.tsx
+  h_4b47e9e4a8b456 26-28,133
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 96-108,296,299
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "15549519abdd193c981c756d70e330fee56995c1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
