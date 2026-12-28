@@ -1,0 +1,14 @@
+src/agent-skills/design/SKILL.md
+  h_4b47e9e4a8b456 12,14,16,34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d41d70c6bd327d655fa890475f2c8344cc8a7274",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
