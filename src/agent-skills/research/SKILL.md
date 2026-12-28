@@ -1,10 +1,10 @@
 ---
-description: Use for broad or unfamiliar research and to discover approaches to hard, open-ended problems before design.
+description: Use for broad research. For open-ended external design ideas, route through Discover before searching the web.
 ---
 
 # Research
 
-Start with one research question, its scope and constraints, and known source boundaries. Cite primary evidence for each material claim. Distinguish verified fact, inference, and unresolved gap. In Discover, keep every search result until synthesis: a shared source does not mean an identical claim.
+Start with one research question, its scope and constraints, and known source boundaries. Cite primary evidence for each material claim. Distinguish verified fact, inference, and unresolved gap. In Discover, keep every angle's findings until synthesis: a shared source does not mean an identical claim.
 
 {{if:subagent&type:explorer}}
 This skill owns the research explorer dispatch: whether to dispatch explorers at all, how to split the question into facets, what each explorer brief carries, and how their findings consolidate. The protocol below states that method; a caller composes it and does not restate or override it.

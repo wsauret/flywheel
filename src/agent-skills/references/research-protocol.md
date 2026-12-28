@@ -1,15 +1,53 @@
 ## Research Protocol
 
-**Gate:** Start from the supplied evidence, such as a map, an earlier result or files named in the request. Check a supplied claim only when the work depends on it. This gate alone owns research breadth. Stop if no gap remains. Handle a few targeted reads or searches inline. For a specific external question, check the relevant documentation, issue or version and cite it. Stay within permitted sources and available tools. Report inaccessible evidence as a gap.
-{{if:subagent&type:explorer}}
-Send one targeted explorer for a specific external question or a single gap that needs deeper investigation. Do not repeat its search.
-{{end}}
+**Gate:** Start from the supplied evidence, such as a map, an earlier result or files named in the request. Check a supplied claim only when the work depends on it. This gate alone owns research breadth. Stop if no gap remains. Stay within permitted sources and available tools. Report inaccessible evidence as a gap.
 
 ### Discover: which approaches are we missing?
 
-For hard, open-ended questions where the viable approaches are unclear, search independently from different angles before narrowing. Choose as many distinct angles as the uncertainty, stakes and budget justify, not a fixed count. Treat each angle as one facet. The questions may overlap; the search strategies should not.
+Use Discover for open-ended requests for outside ideas, overlooked approaches or alternative designs. Skip it for routine lookups and local code, however complex.
+{{if:web}}
+If you already have one assigned angle or the synthesis, do only that part. The following routing instructions are for the caller.
+Before searching, choose independent angles that could uncover different mechanisms, not rewordings of one query. Scale their number to uncertainty, stakes and budget. Without permission or a safe public query, report the gap and stop.
+{{else}}
+Web access is unavailable. For Discover, report the gap and stop. Do not substitute local code.
+{{end}}
+{{if:web&workflow}}
 
-Give each search the problem, constraints, observed facts and one angle, not a preferred explanation or another search's findings. Label it `Discover`. For example, look for the same constraint in an adjacent field, follow unfamiliar vocabulary back to original work, trace a working implementation, or find failed attempts and counterexamples. Keep searches read-only. For each mechanism return primary citations, what transfers, limits, contrary evidence and a small test with a predicted result. Keep dead ends and unanswered questions visible.
+First load `workflow-authoring` and launch the Discover workflow before any web search of your own. Parallel queries in chat are not independent searches. Use its Discover shape: one parallel search per angle, then a separate `synthesize` brief. Omit `join` to retain every claim. Neither phase edits files or runs experiments.
+{{end}}
+{{if:web&workflow&subagent&type:explorer}}
+Set `persona: explorer` only on the search phase.
+{{end}}
+{{if:web&workflow}}
+Leave search model and effort unset. For synthesis, call `models` before setting defaults: `model: powerful` and `effort: xhigh` when supported. Use the highest supported effort up to xhigh, omitting unsupported fields. Saved settings take precedence. Check the actual selection at launch.
+
+Start each discovery brief with `Discover mode` and include the search assignment below. Require `findings`, `search_trail` and `gaps` in its output. Each finding has a claim, URL, location, limits, a test and `evidence: { type: quote }` for a short exact passage from the opened source. A string skips the evidence check. Allow an empty list for a failed search. Give synthesis the original question, constraints and Consolidation instructions below.
+{{end}}
+{{if:web&subagent&type:explorer&!workflow}}
+Before searching yourself, send one `explorer` per angle in parallel with the Discover mode assignment below. Keep the configured model and effort. Wait for independent results, then synthesize them yourself.
+{{end}}
+{{if:web&!workflow&!subagent|web&!workflow&!type:explorer}}
+Research the angles one at a time using the assignment below. Keep separate notes until synthesis.
+{{end}}
+{{if:web}}
+
+#### Discover mode search assignment
+
+Give each search the problem, constraints, facts and one angle, not a preferred solution or sibling findings.
+
+Search the public web first, after required tool instructions. Never send private details or investigate local code. Without permitted access or a safe public query, report the gap and stop. Stay read-only. Send one query per call: `web({search_query:[{q:"..."}]})`. Open by ID or URL in `ref_id`. Use `lineno` to center a page and `pattern` to find text.
+
+Look beyond first hits into adjacent fields, specialist blogs, obscure papers and implementations. Follow unfamiliar terms and citations with fresh searches. For each promising mechanism, run a separate search for failures or counterexamples. Open the original evidence on both sides. Report what you found, not a proposed search or a speculative drawback.
+
+Return a compact list of findings. For each, give the direct URL and page or section supporting the claim. State what transfers, limits, contrary evidence and a test with competing predictions. Keep the trail brief: initial query, term learned, follow-up and disconfirming queries, and links to sources opened. Record dead ends and missing evidence as gaps.
+{{end}}
+
+### Targeted: what is the answer?
+
+Handle a few targeted reads or searches inline. For a specific external question, check the relevant documentation, issue or version and cite it.
+{{if:subagent&type:explorer}}
+Send one targeted explorer for a specific external question or a single gap that needs deeper investigation. Do not repeat its search.
+{{end}}
 
 ### Enumerate: what exists?
 
@@ -42,22 +80,16 @@ Split the topic into 2-5 disjoint facets. Research each facet this way: enumerat
 Flag only what is present: EXISTING_SOLUTION (code that already covers the topic), PATTERN_CONFLICT (established conventions the topic would deviate from), DRY_VIOLATION (duplicated logic), INTEGRATION_RISK (consumers or tests that changes would impact), OPEN_QUESTION (ambiguities or multiple plausible interpretations), CLAIM_INVALID (an external source contradicts an assumption), and VERSION_ISSUE (a referenced version is deprecated or has breaking changes).
 {{end}}
 
-### Run the chosen searches
+#### Run the enumeration
 
 {{if:subagent&type:explorer}}
-Pass file paths, not file content. Send only the relevant part of a plan, under 100 lines where possible. Keep the configured explorer model and effort: never set `model` or `effort` on a search.
+For local research, pass file paths, not file content. Send only the relevant part of a plan, under 100 lines where possible. Keep the configured explorer model and effort: never set `model` or `effort` on a search.
 {{end}}
 {{if:workflow}}
-When you can launch a workflow file, run two or more facets as one workflow instead of any other dispatch for them. Use the Discover shape of `workflow-authoring`: one parallel search per angle, then a separate `synthesize` brief. Omit `join` so synthesis receives every handoff, including distinct claims from the same source. Use the Research shape with `dedupe` only for a list of unique sources. Give synthesis the original question, constraints and Consolidation instructions below. Neither phase changes files or runs experiments.
+When you can launch a workflow file, run two or more facets as one workflow instead of any other dispatch for them. Use the Understand shape of `workflow-authoring` for code enumeration and Research with `dedupe` only for unique sources.
 {{end}}
 {{if:workflow&subagent&type:explorer}}
 Set `persona: explorer` only on the search phase. Name the chosen mode in its brief.
-{{end}}
-{{if:workflow}}
-For Discover synthesis only, call `models` first. Default the synthesis brief to `model: powerful` and `effort: xhigh` when supported. Use the highest supported effort up to xhigh, omitting unsupported fields. Saved settings take precedence. Check the actual selection at launch.
-{{end}}
-{{if:subagent&type:explorer&!workflow}}
-For Discover, send one `explorer` per angle in parallel. Wait for the independent results, then synthesize them yourself.
 {{end}}
 {{if:subagent&type:explorer|workflow}}
 {{else}}
@@ -74,4 +106,10 @@ Combine the facet findings into one picture that answers the original question.
 
 Merge only identical claims, preserving their citations and flags. Reopen the original sources to resolve contradictions by evidence, applicability and recency. Report missing or failed searches as gaps.
 
-For Discover, group by mechanism, not by terminology or votes. Compare the strongest alternatives against the constraints, including contrary evidence. Pursue a new angle only if it could change the shortlist or the test. Return the smallest practical experiment that separates the contenders: setup, observable, competing predictions and what result would rule each out.
+{{if:web}}
+#### Discover synthesis
+
+Before comparing a shortlist, audit each trail for independent strategies, actual follow-ups and searches for contrary evidence. Reopen the few decisive originals, including support for the leading option even when nobody disputes it. A verified quote proves only that the agent saw the text. Check that the source supports the claim and preserve its URL and location. Fill decision-changing gaps when permitted or report incomplete coverage. Never count a blocked search as success.
+
+Group by mechanism, not terminology or votes. Compare the strongest alternatives against the constraints and contrary evidence. Return the smallest experiment that separates them: setup, observable, competing predictions and what would rule each out. Leave local validation to the caller after synthesis.
+{{end}}

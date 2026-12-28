@@ -45,7 +45,16 @@ describe("capability branches of bundled skill packages", () => {
       const body = bodyFor(research, off);
       expect(body).not.toMatch(/\{\{(?:if:|else\}|end\})/);
       const hasExplorer = !off.includes("subagent") && !off.includes("type:explorer");
-      expect(body).toContain("Discover");
+      const search = body.indexOf("Search the public web first");
+      expect(search).toBeGreaterThan(0);
+      const workflowRoute = "launch the Discover workflow";
+      const parallelRoute = "send one `explorer` per angle";
+      const soloRoute = "Research the angles one at a time";
+      const expected = !off.includes("workflow") ? workflowRoute : hasExplorer ? parallelRoute : soloRoute;
+      expect([workflowRoute, parallelRoute, soloRoute].filter((route) => body.includes(route))).toEqual([expected]);
+      expect(body.indexOf(expected)).toBeLessThan(search);
+      expect(body).toContain("web({search_query:");
+      expect(body.includes("Start each discovery brief with `Discover mode`")).toBe(!off.includes("workflow"));
       expect(body.includes("persona: explorer")).toBe(hasExplorer && !off.includes("workflow"));
       expect(body.includes("model: powerful")).toBe(!off.includes("workflow"));
       expect(body.includes("effort: xhigh")).toBe(!off.includes("workflow"));
@@ -60,6 +69,10 @@ describe("capability branches of bundled skill packages", () => {
       }
       return [explorers, workflow, sequential].filter((route) => body.includes(route));
     };
+    const offline = bodyFor(research, ["web"]);
+    expect(offline).not.toContain("web({search_query:");
+    expect(offline).not.toContain("launch the Discover workflow");
+    expect(offline).toContain("report the gap");
     // With both routes, the workflow paragraph takes precedence over the per-facet dispatch.
     expect(routes([])).toEqual([explorers, workflow]);
     expect(routes(["workflow"])).toEqual([explorers]);

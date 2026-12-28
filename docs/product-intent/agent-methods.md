@@ -68,7 +68,7 @@ Flywheel agents do what the request asks and do not expand its scope. Without th
 
 ## PI-AGENT-194: Hard design questions start with discovery
 
-When a hard problem leaves the choice of approach open, Flywheel searches for alternatives from independent angles before it tests a design. It looks beyond familiar terminology and checks where each approach fails. With workflows available, a separate synthesis phase uses the powerful model tier by default and identifies experiments that distinguish the alternatives. Routine lookups and settled changes skip discovery.
+When a hard design needs outside ideas, Discover searches the public web first, from independent angles. It follows unfamiliar terms into primary sources, checks failures and reports search trails and gaps without exposing private details. Without permitted web access, it reports incomplete research. Synthesis checks coverage and identifies experiments that distinguish alternatives before local validation. With workflows available, a separate synthesis phase uses the powerful model tier by default. Routine lookups, settled changes and investigations of the project's own code skip Discover.
 
 ## PI-AGENT-095: Designs are spiked before the user sees them
 

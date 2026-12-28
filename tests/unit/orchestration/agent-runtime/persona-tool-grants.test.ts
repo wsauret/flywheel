@@ -220,7 +220,7 @@ describe("persona tool grants", () => {
       if (!prepared.ok) throw new Error(prepared.error.content);
       return prepared;
     };
-    const line = { web: "- Use web only for data that your other tools cannot provide.", bash: "use read-only `gh` commands through bash" }[unusable] ?? "";
+    const line = { web: "Targeted and Enumerative: Use web only for data that your other tools cannot provide.", bash: "use read-only `gh` commands through bash" }[unusable] ?? "";
     const all = await prepare(() => true);
     expect(all.toolNames).toContain(unusable);
     expect(all.toolNames).toContain("search");
@@ -228,6 +228,8 @@ describe("persona tool grants", () => {
     const narrowed = await prepare((tool) => tool !== unusable);
     expect(narrowed.toolNames).toEqual(all.toolNames.filter((tool) => tool !== unusable));
     expect(narrowed.task).not.toContain(line);
+    expect(narrowed.task.includes("Search the public web first")).toBe(unusable !== "web");
+    expect(narrowed.task.includes("Report Discover as incomplete")).toBe(unusable === "web");
   });
 
   it("dispatches a project persona's body byte for byte, capability markers included", async () => {
