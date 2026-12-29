@@ -1,0 +1,68 @@
+knip.jsonc
+  h_4b47e9e4a8b456 40
+relay/README.md
+  h_4b47e9e4a8b456 6,34
+relay/app/bootstrap.css
+  h_4b47e9e4a8b456 1-3,8,18-61
+relay/app/bootstrap.ts
+  h_4b47e9e4a8b456 8,10,12,18-23,77-78,81-94,101-104,106-114,117-121,123,126-133,219,221-222,233,240,243,245-246,250-257
+relay/app/build.ts
+  h_4b47e9e4a8b456 3,16,34-45,55-61
+relay/app/client-choice.ts
+  h_4b47e9e4a8b456 21-23,28
+relay/app/client-files.test.ts
+  h_4b47e9e4a8b456 1-66
+relay/app/client-files.ts
+  h_4b47e9e4a8b456 1-59
+relay/app/index.html
+  h_4b47e9e4a8b456 19-21,27-37
+relay/app/install-carry.test.ts
+  h_4b47e9e4a8b456 6,91-126
+relay/app/install-carry.ts
+  h_4b47e9e4a8b456 97,101-123
+relay/app/page-start.test.ts
+  h_4b47e9e4a8b456 20,28,67,74-77,80,83,85,91,222-265
+relay/app/page-start.ts
+  h_4b47e9e4a8b456 20-21,28-29,53-55,57-59,93-99,105,107,113-124,129-130,132-135,137-140,143-145,147-148
+relay/app/start-screen.ts
+  h_4b47e9e4a8b456 1-105
+relay/app/start-watch.test.ts
+  h_4b47e9e4a8b456 1-187
+relay/app/start-watch.ts
+  h_4b47e9e4a8b456 1-178
+relay/worker/src/client-assets.ts
+  h_4b47e9e4a8b456 22
+scripts/lint-relay.ts
+  h_4b47e9e4a8b456 15
+webview/phone/client-replacement.test.ts
+  h_4b47e9e4a8b456 1-125
+webview/phone/client-replacement.ts
+  h_4b47e9e4a8b456 1-51
+webview/phone/main.tsx
+  h_4b47e9e4a8b456 3,192-193,229-233,235,243
+webview/src/client/input/fetch-successor.ts
+  h_4b47e9e4a8b456 1-31
+webview/src/client/input/input-reload-retry.test.ts
+  h_4b47e9e4a8b456 1-142
+webview/src/client/input/input-reload.test.ts
+  h_4b47e9e4a8b456 151-155,581-606
+webview/src/client/input/input-reload.ts
+  h_4b47e9e4a8b456 1,8-13,15,17-19,24,26-27,29-30,32-64,69-72,76,81,85-89,95-96,100-109,114-123,125-135,137,139-142
+webview/src/client/input/prepare-document-replacement.ts
+  h_4b47e9e4a8b456 1-2,4-6,13
+webview/src/host.ts
+  h_4b47e9e4a8b456 163-165,167-168
+webview/src/index.ts
+  h_4b47e9e4a8b456 129,132,137-140,142,144,148,169-172,222-228
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "08f89df29281bb3b3b4b81227aba4440bf396395",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
