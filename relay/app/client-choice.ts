@@ -18,11 +18,14 @@ import { decodeCurrentClient } from "../../src/protocol/modules/remote/relay-pro
  *  one reload, never a wrong session. */
 
 /** One paired machine as the page knows it: `current` is the identity its
- *  relay names, or undefined while the relay has named none. */
+ *  relay names, or undefined while the relay has named none. `unreachable` is
+ *  set when the relay gave no answer about the machine: it was not reached,
+ *  or it failed. */
 export interface KnownRuntime {
   readonly runtimeId: string
   readonly relay: string
   readonly current: string | undefined
+  readonly unreachable?: true
 }
 
 export interface ClientSource {

@@ -1,5 +1,6 @@
 import { mountClient } from "../src/index.js"
 import { browserNavigation } from "../src/app/screens/screen-stack.js"
+import { phoneClientReplacement } from "./client-replacement.js"
 import { mountPerPlacement, type PlacementClient } from "./placement-client.js"
 import { createPushCapability } from "./push.js"
 import { computeKeyboardInset, isIosInstalledApp, isTap, keyboardMayBeOpen, revealDelta, shouldPinScroll, type ScreenPoint } from "./keyboard-inset.js"
@@ -7,7 +8,6 @@ import { scanPairingCode } from "./qr-scan.js"
 import { createRelayHost } from "./relay-host.js"
 import { restoreSessionAddress, takeSessionAddress } from "./session-address.js"
 import type { PhoneBootstrap } from "../../src/protocol/modules/remote/phone-bootstrap.js"
-import { decodeCurrentClient } from "../../src/protocol/modules/remote/relay-protocol.js"
 import { inputScopeOf, movePhoneSelectionState } from "./selection-state.js"
 import { needsYouTitle } from "../local/tab.js"
 import { readShownChat } from "../src/client/reading/shown-chat.js"
@@ -189,7 +189,8 @@ async function main(): Promise<void> {
   const root = hostRoot()
   // The stylesheet sizes the shell differently in an installed iOS app, and
   // no media query tells it so; see isIosInstalledApp.
-  document.documentElement.classList.toggle("ios-installed", isIosInstalledApp("standalone" in navigator ? navigator : {}))
+  const iosInstalled = isIosInstalledApp("standalone" in navigator ? navigator : {})
+  document.documentElement.classList.toggle("ios-installed", iosInstalled)
   const onThemeBackground = installStatusEdge()
   const store = bootstrapStore()
   const relay = await createRelayHost(store, {
@@ -225,24 +226,13 @@ async function main(): Promise<void> {
         remote: relay.capability,
         ...(account === undefined ? {} : { account }),
         push,
-        replacement: {
-          async prepare() {
-            const frame = relay.capability.snapshot()
-            const selected = frame.selected
-            const runtime = frame.runtimes.find((candidate) => candidate.runtimeId === selected?.runtimeId)
-            if (!runtime) throw new Error("The selected machine is unavailable")
-            const origin = new URL(runtime.relay)
-            origin.protocol = origin.protocol === "ws:" ? "http:" : "https:"
-            const response = await fetch(`${origin.origin}/client/${runtime.runtimeId}/current`, { cache: "no-store" })
-            if (!response.ok) throw new Error("The phone client is unavailable")
-            const successor = decodeCurrentClient(await response.json())
-            await Promise.all(["webview.js", "webview.css"].map(async (file) => {
-              const asset = await fetch(`${origin.origin}/client/${runtime.runtimeId}/${successor.identity}/phone/${file}`)
-              if (!asset.ok) throw new Error("The phone client is unavailable")
-              await asset.arrayBuffer()
-            }))
+        replacement: phoneClientReplacement({
+          waitsForVisible: iosInstalled,
+          runtime: () => {
+            const { selected, runtimes } = relay.capability.snapshot()
+            return runtimes.find((candidate) => candidate.runtimeId === selected?.runtimeId)
           },
-          async commit() {
+          reload: () => {
             if (pendingAddress !== undefined) restoreSessionAddress(window, pendingAddress)
             if (pendingTarget) {
               const entry = navigation.state
@@ -250,7 +240,7 @@ async function main(): Promise<void> {
             }
             location.reload()
           },
-        },
+        }),
       },
       onThemeBackground,
       onAccountTargetHandled: () => { pendingTarget = undefined },

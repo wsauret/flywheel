@@ -3,7 +3,7 @@ import { join } from "node:path"
 
 import { brandTileSvg } from "../../src/protocol/client/brand.js"
 import type { DeviceStore, PairedRuntime } from "../../src/protocol/modules/remote/relay-device.js"
-import { installManifestHref, readInstallCarry } from "./install-carry.js"
+import { installManifestHref, openCarriedStore, readInstallCarry, type CarriedDevice } from "./install-carry.js"
 
 const ORIGIN = "https://remote.flywl.sh"
 const STRANDS = "iOS records this at Add to Home Screen and never reads it again, so a change strands every installed app (ARCH-PROTOCOL-070)"
@@ -87,4 +87,40 @@ test("a fragment that is not a well-formed carry carries nothing", async () => {
   for (const malformed of ["#install=", "#install=not-base64!", `#install=${btoa("{}")}`, `${fragment.slice(0, -8)}`, "#p=code", "#session=chat"]) {
     expect(await readInstallCarry(malformed)).toBeUndefined()
   }
+})
+
+/** A page at `fragment`, whose URL `replaceState` changes. */
+function pageAt(fragment: string) {
+  const location = { hash: fragment, pathname: "/" }
+  return { location, history: { state: null, replaceState: () => { location.hash = "" } } }
+}
+
+test("the installed app's URL keeps the carry until the store has it, so a load that stalls there can be loaded again", async () => {
+  const fragment = new URL((await manifestOf(await store({ extractable: true, runtimes: [DESK] }))).start_url).hash
+  const page = pageAt(fragment)
+  await expect(openCarriedStore(page, true, async () => { throw new Error("the storage is broken") })).rejects.toThrow("the storage is broken")
+  expect(page.location.hash).toBe(fragment)
+
+  const stored = Promise.withResolvers<void>()
+  const asked = Promise.withResolvers<CarriedDevice | undefined>()
+  const opening = openCarriedStore(page, true, async (carried) => {
+    asked.resolve(carried)
+    await stored.promise
+    return "store"
+  })
+  expect((await asked.promise)?.runtimes).toEqual([DESK])
+  expect(page.location.hash).toBe(fragment)
+  stored.resolve()
+  expect(await opening).toBe("store")
+  expect(page.location.hash).toBe("")
+})
+
+test("a browser tab drops a carry unread, and any other fragment stays for its own reader", async () => {
+  const fragment = new URL((await manifestOf(await store({ extractable: true, runtimes: [DESK] }))).start_url).hash
+  const tab = pageAt(fragment)
+  expect(await openCarriedStore(tab, false, async (carried) => carried)).toBeUndefined()
+  expect(tab.location.hash).toBe("")
+  const linked = pageAt("#p=code")
+  await openCarriedStore(linked, true, async () => {})
+  expect(linked.location.hash).toBe("#p=code")
 })

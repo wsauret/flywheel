@@ -1,6 +1,6 @@
 /**
  * Builds the hosted phone page into app/dist: the bootstrap, the Web Push
- * service worker, the page, and the icons. The manifest is not a file: the
+ * service worker, the page with its loading screen inlined, and the icons. The manifest is not a file: the
  * bootstrap builds it at each load (`install-carry.ts`). Wrangler publishes
  * the directory as static assets, so nothing here runs at the edge.
  *
@@ -13,6 +13,7 @@
 import { mkdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { buildWebview } from "../../webview/build.js"
+import { brandTileSvg } from "../../src/protocol/client/brand.js"
 import { stageLegalPayload } from "../../scripts/legal-payload.js"
 import { renderAppIcon } from "./icon.js"
 
@@ -30,6 +31,18 @@ export function buildBootstrapBundles(minify: boolean) {
   })
 }
 
+/** The page's inline script and styles, always minified because they are part
+ *  of the first response. */
+async function buildStartScreen(): Promise<{ readonly script: string; readonly style: string }> {
+  const built = await Bun.build({ entrypoints: [join(APP, "start-screen.ts")], target: "browser", format: "iife", minify: true })
+  const text = async (extension: string) => {
+    const output = built.outputs.find((file) => file.path.endsWith(extension))
+    if (!output) throw new Error(`the loading screen built no ${extension} file`)
+    return (await output.text()).trim()
+  }
+  return { script: await text(".js"), style: await text(".css") }
+}
+
 export async function buildApp(options: { readonly version: string; readonly minify?: boolean }): Promise<void> {
   rmSync(DIST, { recursive: true, force: true })
   mkdirSync(DIST, { recursive: true })
@@ -39,7 +52,13 @@ export async function buildApp(options: { readonly version: string; readonly min
     for (const log of built.logs) process.stderr.write(`${String(log)}\n`)
     throw new Error("the hosted phone page did not build")
   }
-  const page = (await Bun.file(join(APP, "index.html")).text()).replace("__VERSION__", options.version)
+  const start = await buildStartScreen()
+  // Each replacement is a function, because text from a bundle can hold `$&`.
+  const page = (await Bun.file(join(APP, "index.html")).text())
+    .replace("__VERSION__", () => options.version)
+    .replace("__STYLE__", () => start.style)
+    .replace("__TILE__", () => brandTileSvg(96, { corners: "rounded", markClass: "start-mark" }))
+    .replace("__START_SCREEN__", () => start.script)
   await Bun.write(join(DIST, "index.html"), page)
   // `/local` is a page of its own, not a redirect rule: the asset host admits
   // only https targets in a rule, and the hop is to the machine's loopback.

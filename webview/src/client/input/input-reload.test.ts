@@ -148,7 +148,11 @@ function exitDocument() {
   const previous = names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
   class Element extends EventTarget {
     textContent = ""
-    append() {}
+    parent: Element | undefined
+    removed = false
+    append(...children: unknown[]) { for (const child of children) if (child instanceof Element) child.parent = this }
+    remove() { this.removed = true }
+    get shown(): boolean { return !this.removed && this.parent?.shown !== false }
     setAttribute() {}
     focus() {}
   }
@@ -573,4 +577,30 @@ test("save or commit refusal retains owners and releases the commit hold", async
     expect(held).toBe(false)
     expect(errors).toEqual(["Flywheel could not replace this client. Your unsent input is still here."])
   }
+})
+
+const settle = async () => { for (let turn = 0; turn < 30; turn++) await Promise.resolve() }
+
+test("a refused page whose replacement failed loads the current client when the person returns to it", async () => {
+  const { elements, restore } = exitDocument()
+  headlessClient.setConnection({ ...selectionConnection(), resume: () => {} })
+  let offline = true
+  let commits = 0
+  const page = headlessClient.mountForTest({
+    socket: Socket.layerWebSocket("ws://localhost").pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
+    capabilities: { replacement: { prepare: async () => { if (offline) throw new Error("offline") }, commit: async () => { commits++ } } },
+  })
+  const notices = () => elements.filter((node) => node.textContent.includes("could not replace") && node.shown)
+  try {
+    await Promise.resolve()
+    Object.assign(document, { visibilityState: "visible" })
+    headlessClient.mismatch()
+    await settle()
+    expect(notices()).toHaveLength(1)
+    offline = false
+    document.dispatchEvent(new Event("visibilitychange"))
+    await settle()
+    expect(commits).toBe(1)
+    expect(notices()).toHaveLength(0)
+  } finally { page.dispose(); restore() }
 })

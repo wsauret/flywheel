@@ -16,12 +16,24 @@
 <title>Flywheel</title>
 <link rel="icon" href="/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="/icon-180.png">
-<link rel="stylesheet" href="/bootstrap.css">
+<!-- The build puts the styles, the tile, and the inline script in this
+     document, so the loading screen and its recovery wait on no request. -->
+<style>__STYLE__</style>
 </head>
 <body>
 <!-- The bootstrap stamps the loaded client's identity and the host contract
      on #root before the client's own script runs. -->
 <div id="root" data-version="__VERSION__"></div>
-<script src="/bootstrap.js"></script>
+<!-- The loading screen: the client's own, until the client or the pairing
+     screen draws in #root. It is outside #root because the client's render
+     appends to what #root holds. -->
+<div id="start" role="status" data-state="opening">
+<div class="start-tile" aria-hidden="true">__TILE__</div>
+<div class="start-title">Flywheel</div>
+<p>Opening…</p>
+<button type="button">Try again</button>
+</div>
+<script>__START_SCREEN__</script>
+<script async src="/bootstrap.js" onerror="flywheelStart.fail()"></script>
 </body>
 </html>

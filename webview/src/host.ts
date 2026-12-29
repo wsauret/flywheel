@@ -160,10 +160,12 @@ export interface HostCapabilities {
   readonly push?: PushHostCapability
   /** Loads the client again from the runtime that serves it. A host whose page
    *  is a document reloads it; the editor mounts its webview again. Absent, the
-   *  client reloads the document itself. */
+   *  client reloads the document itself. The client prepares again after a
+   *  failure or a return to the foreground. `signal` ends a step whose result
+   *  is no longer wanted. */
   readonly replacement?: {
-    prepare(): Promise<void>
-    commit(): Promise<void>
+    prepare(signal: AbortSignal): Promise<void>
+    commit(signal: AbortSignal): Promise<void>
   }
   /** Finds the runtime or starts it again, when the lane found nothing
    *  listening after it had been connected. The editor asks its extension,

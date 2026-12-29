@@ -5,19 +5,22 @@ import { pairDevice } from "../../src/protocol/modules/remote/relay-pairing.js"
 import { deviceIdentity, type PairedRuntime } from "../../src/protocol/modules/remote/relay-device.js"
 import { scanPairingCode } from "../../webview/phone/qr-scan.js"
 import { assetOrigin, currentClient, type ClientSource, type KnownRuntime } from "./client-choice.js"
+import { downloadClient } from "./client-files.js"
 import { openDeviceStore, type PageDeviceStore } from "./device-store.js"
-import { installManifestHref, isInstallCarry, readInstallCarry, type CarriedDevice } from "./install-carry.js"
+import { installManifestHref, openCarriedStore } from "./install-carry.js"
 import { createPageStart, type PairingRequest } from "./page-start.js"
-import "./bootstrap.css"
+import { DRAW_SILENCE_MS, NETWORK_SILENCE_MS, STORAGE_SILENCE_MS, type StartWatch } from "./start-watch.js"
 
 /** The hosted phone page. It owns what must outlive every client build (the
  *  device key and pairings, and the Web Push service worker beside it), picks
  *  the client build a paired machine serves, and loads that build's phone
  *  shell from the machine's relay. The shell and the client it mounts draw
- *  everything a person sees; this page draws only the one screen nothing
- *  else can: pairing, when no machine is paired, when the page opens with a
- *  pairing link, and when no paired machine could serve a client. The order
- *  of those decisions is `page-start.ts`.
+ *  everything a person sees but two screens. The loading screen is in the
+ *  document itself and stays until something else is drawn
+ *  (`start-screen.ts`); `start-watch.ts` owns what happens when that takes
+ *  too long. The pairing screen shows when no machine is paired, when the page
+ *  opens with a pairing link, and when no paired machine could serve a client.
+ *  The order of those decisions is `page-start.ts`.
  *
  *  It deploys almost never, so it holds no knowledge of the client beyond the
  *  host contract it states on `#root` and the device store it hands over. */
@@ -53,17 +56,6 @@ function installed(): boolean {
   return window.matchMedia("(display-mode: standalone)").matches || ("standalone" in navigator && navigator.standalone === true)
 }
 
-/** The installed app launches at the start URL the browser's manifest gave
- *  it, whose fragment carries the browser's device (`install-carry.ts`). The
- *  page removes the fragment from the URL in every case, and reads it only in
- *  the installed app. */
-async function takeInstallCarry(): Promise<CarriedDevice | undefined> {
-  if (!isInstallCarry(location.hash)) return undefined
-  const fragment = location.hash
-  history.replaceState(history.state, "", location.pathname)
-  return installed() ? readInstallCarry(fragment) : undefined
-}
-
 /** Safari uses the first manifest link the page inserts in a load, also one
  *  inserted after the store's first read, and ignores a later change to it. */
 async function insertManifest(store: PageDeviceStore): Promise<void> {
@@ -82,45 +74,63 @@ function pageRoot(): HTMLElement {
 /** Asks every paired machine's relay which client it serves, again each
  *  second until the relay names one for the preferred machine (or for any
  *  machine, with none preferred) or `waitMs` runs out, and answers the last
- *  word for each. */
-async function currentClients(paired: readonly PairedRuntime[], preferred: string | undefined, waitMs: number): Promise<KnownRuntime[]> {
+ *  word for each. Each round is progress, and ends by itself. */
+async function currentClients(watch: StartWatch, paired: readonly PairedRuntime[], preferred: string | undefined, waitMs: number): Promise<KnownRuntime[]> {
   const deadline = Date.now() + waitMs
   for (;;) {
-    const known = await Promise.all(paired.map(async (runtime) => ({
-      runtimeId: runtime.runtimeId,
-      relay: runtime.relay,
-      current: await currentClient(runtime.relay, runtime.runtimeId, (url) => fetch(url, { cache: "no-store", signal: AbortSignal.timeout(CURRENT_POLL_MS * 5) })),
-    })))
+    watch.expect(NETWORK_SILENCE_MS)
+    const known = await Promise.all(paired.map(async (runtime): Promise<KnownRuntime> => {
+      let answered = false
+      const current = await currentClient(runtime.relay, runtime.runtimeId, async (url) => {
+        const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(CURRENT_POLL_MS * 5) })
+        // Any other status is a relay in trouble, not its word on the machine.
+        answered = response.ok || response.status === 404 || response.status === 503
+        return response
+      })
+      return { runtimeId: runtime.runtimeId, relay: runtime.relay, current, ...(answered ? {} : { unreachable: true }) }
+    }))
+    // The person may have opened the pairing screen meanwhile, which a late
+    // answer must not draw again.
+    watch.signal.throwIfAborted()
     const answered = known.some((runtime) => runtime.current !== undefined && (preferred === undefined || runtime.runtimeId === preferred))
     if (answered || Date.now() + CURRENT_POLL_MS > deadline) return known
     await new Promise((resolve) => { setTimeout(resolve, CURRENT_POLL_MS) })
   }
 }
 
-/** Loads one client build's phone shell. Resolves once its script ran, and
- *  rejects when the relay could not serve it. */
-function loadShell(root: HTMLElement, source: ClientSource, bootstrap: PhoneBootstrap): Promise<void> {
+/** Loads one client build's phone shell, both files whole before either
+ *  applies, so the client never draws unstyled. Resolves once the client has
+ *  drawn, or when the relay cannot serve it. */
+async function loadShell(watch: StartWatch, root: HTMLElement, source: ClientSource, bootstrap: PhoneBootstrap): Promise<"drawn" | "not-served"> {
   const base = `${assetOrigin(source.relay)}/client/${source.runtimeId}/${source.identity}/phone`
-  for (const stale of document.querySelectorAll("[data-flywheel-client]")) stale.remove()
-  // The shell renders into `#root`, so the page's own screen leaves first.
-  root.replaceChildren()
+  const files = await downloadClient(base, {
+    fetch: (url, signal) => fetch(url, { signal }),
+    signal: watch.signal,
+    progress: () => watch.expect(NETWORK_SILENCE_MS),
+  })
+  if (files === undefined) return "not-served"
+  watch.expect(DRAW_SILENCE_MS)
+  // From here the client owns `#root`, where a pairing screen would join it.
+  document.querySelector("#start .pair-instead")?.remove()
   root.dataset.clientIdentity = source.identity
   root.dataset.hostContract = String(HOST_CONTRACT_VERSION)
-  const style = document.createElement("link")
-  style.rel = "stylesheet"
-  style.href = `${base}/webview.css`
-  style.dataset.flywheelClient = ""
+  const style = document.createElement("style")
+  style.textContent = files.style
+  // A shell bundle is a classic script that never reads its own address
+  // (`webview/build.ts`). As text it runs on insertion. The comment gives its
+  // errors and stack traces the address it came from.
   const script = document.createElement("script")
-  script.type = "module"
-  script.src = `${base}/webview.js`
-  script.dataset.flywheelClient = ""
-  const loaded = new Promise<void>((resolve, reject) => {
-    script.addEventListener("load", () => resolve(), { once: true })
-    script.addEventListener("error", () => reject(new Error(`the relay did not serve ${script.src}`)), { once: true })
-  })
+  script.textContent = `${files.script}\n//# sourceURL=${base}/webview.js`
   window.flywheelPhoneBootstrap = bootstrap
   document.head.append(style, script)
-  return loaded
+  await watch.drawn
+  return "drawn"
+}
+
+/** Adds the way to the pairing screen to the loading screen, whose styles show
+ *  it only while the start is in trouble. */
+function offerPairing(show: () => void): void {
+  document.querySelector("#start")?.append(element("button", { type: "button", className: "pair-instead", onclick: show }, "Pair with another machine"))
 }
 
 function screen(root: HTMLElement, build: (main: HTMLElement) => void): void {
@@ -206,9 +216,10 @@ function takePairingCode(): string | undefined {
   return code
 }
 
-async function boot(): Promise<void> {
+async function boot(watch: StartWatch): Promise<void> {
   const root = pageRoot()
-  const store = await openDeviceStore(await takeInstallCarry())
+  watch.expect(STORAGE_SILENCE_MS)
+  const store = await openCarriedStore(window, installed(), openDeviceStore)
   if (store.device !== undefined) void keepPairing()
   store.onRuntimePut(() => { void keepPairing() })
   if (!installed()) await insertManifest(store)
@@ -219,18 +230,28 @@ async function boot(): Promise<void> {
     reload: () => location.reload(),
     takePairingCode,
     notificationAddress: () => readNotificationAddress(location.hash),
-    currentClients,
+    currentClients: (paired, preferred, waitMs) => currentClients(watch, paired, preferred, waitMs),
     pairDevice: (code, device) => pairDevice(code, { publicKey: device.publicKey, sign: deviceIdentity(device).sign, label: store.label() }),
     // A shell loads only for a phone that has paired, so its key exists. The
     // shell's store is the page's, with the key it reads as a plain field.
     loadShell: async (source) => {
       const device = await store.committedDevice()
       if (device === undefined) throw new Error("this phone has machines but no key")
-      return loadShell(root, source, { store: { ...store, device } })
+      return loadShell(watch, root, source, { store: { ...store, device } })
     },
     showPairing: (request) => showPairing(root, store, request),
+    offerPairing: (request) => offerPairing(() => showPairing(root, store, request)),
   })
+  // A try that was given up must not take the pairing code from the URL.
+  watch.expect(STORAGE_SILENCE_MS)
   await page.start()
 }
 
-void boot()
+const watch = window.flywheelStart
+if (!watch) throw new Error("the hosted page did not start its watch")
+boot(watch).catch((cause: unknown) => {
+  if (watch.signal.aborted) return
+  // oxlint-disable-next-line no-console -- boundary: the browser console is the only diagnostics sink this page has
+  console.warn("Flywheel could not start", cause)
+  watch.fail()
+})
