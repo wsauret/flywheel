@@ -6,6 +6,7 @@ import type { RelayClient } from "../../src/protocol/modules/remote/relay-client
 import type { MachinePicker, MachinePickerSnapshot } from "../../src/protocol/modules/remote/machine-picker.js"
 import type { ClientCommand, ClientSummary } from "../../src/protocol/client/host/host-contract.js"
 import type { AccountFeedReader, ConnectAccountFeed } from "../../src/protocol/client/session/account-feed-reader.js"
+import type { ProjectOffers } from "../../src/protocol/client/projects/add-project.js"
 import type { AccountTarget } from "../../src/protocol/client/projects/account-target.js"
 import type { ForgetProjectOutcome } from "../../src/protocol/runtime/account-attach.js"
 import type { InputReloadStorage } from "./client/input/input-reload-checkpoint.js"
@@ -73,6 +74,10 @@ export interface RemoteHostSnapshot extends MachinePickerSnapshot {
 export interface RemoteHostCapability extends MachinePicker<RemoteHostSnapshot> {
   /** Sealed project actions on a paired machine, independent of selection. */
   readonly projects?: Pick<RelayClient, "openProject" | "releaseProject" | "refreshRelease"> & Partial<Pick<RelayClient, "refreshTransfers" | "openInOtherLane">>
+  /** A machine without a selected project may still offer folders. */
+  readonly offersOn?: (runtimeId: string) => ProjectOffers | undefined
+  /** Selects the new placement with a new session unless the person left the picker. */
+  readonly openAddedProject?: (runtimeId: string, projectId: string, signal: AbortSignal) => Promise<void>
   /** Opens the camera and resolves with the first code it reads, or nothing if
    *  the person dismissed it. Present only where a camera exists. */
   readonly scan?: () => Promise<string | undefined>
@@ -129,6 +134,8 @@ export interface AccountHostCapability {
   open(projectId: string, target: AccountTarget, leave?: (commit: () => void) => Promise<void>): Promise<void>
   /** Unlists an idle project without deleting it. Rejects on transport failure. */
   forget(projectId: string): Promise<ForgetProjectOutcome>
+  /** The account's folders, available only to a machine-wide list. */
+  readonly projectOffers?: ProjectOffers | undefined
   /** Changes the listed project's color without opening it. Rejects on refusal or transport failure. */
   setProjectColor?(project: string, slot: number): Promise<void>
 }

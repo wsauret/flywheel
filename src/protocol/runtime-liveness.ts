@@ -468,8 +468,10 @@
  *  requests and reply with project.colored.
  *  Version 137: paired machines can stop tracking a project after release.
  *  Only clients that request removal or check it can receive `untracked`.
+ *  Version 138: terminals and paired devices can request project offers and
+ *  add a project by its offered id. Only the account socket resolves paths.
  */
-export const RUNTIME_PROTOCOL_VERSION = 137
+export const RUNTIME_PROTOCOL_VERSION = 138
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

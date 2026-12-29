@@ -297,6 +297,12 @@ export function useProjectsModal(deps: ProjectsModalDeps): ProjectsModalHook {
       if (shown?.kind === "question") { handleQuestionKey(evt, shown); return true }
       if (shown?.kind === "folder") { handleFolderKey(evt, shown); return true }
       // The acts go before the search field, which would take ctrl+d as its own.
+      if (deps.addProject && evt.ctrl && !evt.meta && evt.name.toLowerCase() === "a") {
+        evt.preventDefault?.()
+        close()
+        deps.addProject()
+        return true
+      }
       if (!evt.ctrl || evt.meta || !act(`ctrl+${evt.name.toLowerCase()}`)) return false
       evt.preventDefault?.()
       return true
@@ -312,7 +318,7 @@ export function useProjectsModal(deps: ProjectsModalDeps): ProjectsModalHook {
 
   return {
     openProjectsModal, closeProjectsModal: close, isOpen, ready, rows, cursor: selection.cursor, navigationRevision: selection.revision,
-    pathOf: (id) => paths().get(id), shownPath, deleting, actions, pane, now,
+    pathOf: (id) => paths().get(id), shownPath, deleting, actions, pane, now, canAdd: deps.addProject !== undefined,
     filterPresentation: filterEditor.presentation, folderPresentation: folderEditor.presentation, selectRow, answer,
   }
 }

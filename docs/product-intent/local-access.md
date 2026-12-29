@@ -28,7 +28,7 @@ Each copy of Flywheel has a fixed local address that lists its known projects an
 
 ## PI-LOCAL-007: The project list offers Retry and Remove for projects that do not open
 
-When an open project's browser page cannot start, the list shows the cause and a Retry control, and the project stays usable from the terminal and editor. When the automatic retry of the only known project fails too, the address shows the list with that cause and a Retry control. The list removes an asleep or failed project on request, so that copy of Flywheel stops offering it until the person opens it there again.
+When an open project's browser page cannot start, the list shows the cause and a Retry control, and the project stays usable from the terminal and editor. When the automatic retry of the only known project fails too, the address shows the list with that cause and a Retry control. On request, the list hides an asleep or failed project until the person opens it again in that copy. Add project still offers it in the machine-wide session list.
 
 ## PI-LOCAL-008: The local address looks like Flywheel
 

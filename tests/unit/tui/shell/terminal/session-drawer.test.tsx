@@ -1,5 +1,7 @@
 /** @jsxImportSource @opentui/solid */
+import { sep } from "node:path"
 import { describe, expect, it } from "bun:test"
+import type { ProjectOffers } from "../../../../../src/protocol/client/projects/add-project.js"
 import { RuntimeProtocolError } from "../../../../../src/protocol/rpc/runtime-protocol-schemas.js"
 import { fakeAccountProjects } from "../../../../helpers/account-projects.js"
 import { catalogRow } from "../../../../helpers/session-catalog.js"
@@ -11,8 +13,81 @@ const terminal = terminals()
 const drawerTerminal = drawerTerminals(terminal)
 
 describe("the session list as a drawer", () => {
+  it("extends the typed folder on Tab even when Enter offers an ancestor", async () => {
+    const offers: ProjectOffers = {
+      read: async () => [],
+      folders: async () => ({ heading: "Projects", folders: [{ kind: "used", id: "known", name: "code", folder: "~/code" }] }),
+      add: async () => { throw new Error("Tab must not open a project") },
+    }
+    const t = await drawerTerminal({ account: { ...fakeAccountProjects().service, offers } })
+    await t.open()
+    t.press("a")
+    await t.mockInput.typeText("~/code/src")
+    t.mockInput.pressTab()
+    await t.settled()
+    expect(t.lines()[2]).toContain(`~/code/src${sep}`)
+    t.mockInput.pressTab()
+    await t.settled()
+    t.mockInput.pressTab()
+    await t.settled()
+    expect(t.lines()[2]).toContain(`~/code/src${sep}`)
+  })
+
+  it("resolves paths only on demand and does not start a session after leaving an opening folder", async () => {
+    const paths: string[] = []
+    const opening = Promise.withResolvers<{ kind: "added"; project: string }>()
+    const chosen: string[] = []
+    const offers: ProjectOffers = {
+      read: async () => [],
+      folders: async (path) => {
+        paths.push(path)
+        if (path.endsWith(sep)) return { heading: "Projects", folders: [
+          { kind: "used", name: "code", id: "full" },
+          { kind: "new", name: "site", id: "child", completion: true, folder: "~/code/site" },
+        ] }
+        return path === `~${sep}co` ? { heading: "Folders", folders: [{ kind: "new", name: "code", folder: "~/code", id: "c", completion: true }] }
+          : { heading: "Which folder?", folders: [
+            { kind: "new", name: "code", id: "repo", means: "Whole repository" },
+            { kind: "new", name: "site", id: "only", means: "Only this folder" },
+          ] }
+      },
+      add: async ({ id }) => {
+        chosen.push(id)
+        return id === "full" ? { kind: "refused", reason: "Folder is busy." } : opening.promise
+      },
+    }
+    const t = await drawerTerminal({ account: { ...fakeAccountProjects().service, offers }, drafts: true })
+    await t.open()
+    t.press("a")
+    await t.mockInput.typeText("~")
+    t.mockInput.pressTab()
+    await t.mockInput.typeText("co")
+    expect(paths).toEqual([])
+    t.mockInput.pressTab()
+    await waitUntil(t, `~/code${sep}`)
+    t.mockInput.pressEnter()
+    await waitUntil(t, "Folder is busy.")
+    expect(chosen.splice(0)).toEqual(["full"])
+    await t.mockInput.typeText("site")
+    t.mockInput.pressEnter()
+    await waitUntil(t, "Whole repository")
+    expect(paths.map((path) => path.replaceAll("\\", "/"))).toEqual(["~/co", "~/code/", "~/code/site"])
+    expect(chosen).toEqual([])
+    t.mockInput.pressArrow("down")
+    t.mockInput.pressEnter()
+    await waitUntil(t, "Opening…")
+    expect(chosen).toEqual(["only"])
+    t.mockInput.pressEscape()
+    await t.settled()
+    opening.resolve({ kind: "added", project: BETA })
+    await t.settled()
+    expect(t.projects.places.frontProject()).toBe(ALPHA)
+    expect(focusedPrompts(t.renderer.root)).toEqual(["alpha draft"])
+  })
+
   it("opens a large project by click, keeps Back in place, and restores the exact scrolled overview", async () => {
-    const t = await drawerTerminal({ settings: { sessionListPreview: 10 } })
+    const offers: ProjectOffers = { read: async () => [], add: async () => ({ kind: "added", project: BETA }) }
+    const t = await drawerTerminal({ settings: { sessionListPreview: 10 }, account: { ...fakeAccountProjects().service, offers } })
     t.resize(120, 22)
     const chats = Array.from({ length: 212 }, (_, i) => chatLine(BETA, i === 0 ? "same" : `s${i}`, { title: `Record ${i}`, lastActiveAt: 500 - i }))
     t.fed.send(...chats)
@@ -27,6 +102,7 @@ describe("the session list as a drawer", () => {
     await t.mockMouse.click(75, line)
     await waitUntil(t, "The words of beta s10.")
     expect(t.lines()[1]).toContain("← beta  212 sessions")
+    expect(t.screen()).not.toContain("Add project")
     await t.mockInput.typeText("21")
     t.mockInput.pressArrow("left")
     await t.mockInput.typeText("0")
@@ -305,7 +381,8 @@ describe("the session list as a drawer", () => {
   })
 
   it("gives the text that comes with Enter on an exact session id to the session that it names", async () => {
-    const t = await drawerTerminal()
+    const offers: ProjectOffers = { read: async () => [], add: async () => ({ kind: "added", project: BETA }) }
+    const t = await drawerTerminal({ account: { ...fakeAccountProjects().service, offers } })
     const id = "0a1b2c3d4e5f"
     const detail = Promise.withResolvers<void>()
     t.alpha.queries.sessionDetail = async () => { await detail.promise; return { view: detailView(catalogRow(id, "Named by id")) } }

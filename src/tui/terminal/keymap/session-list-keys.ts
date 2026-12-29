@@ -24,6 +24,14 @@ export const SESSION_ROW_KEYS = {
   removeProject: { key: "ctrl+d", label: "remove project from the list", shortLabel: "remove project" },
 } as const satisfies { readonly [name: string]: SessionListKey }
 
+/** The Enter hint of the selected action on the Add project page. */
+export const ADD_PROJECT_KEYS = {
+  chooseFolder: { key: "enter", label: "choose a folder" },
+  add: { key: "enter", label: "add" },
+  completePath: { key: "enter", label: "complete path" },
+  checkPath: { key: "enter", label: "check folder" },
+} as const satisfies { readonly [name: string]: SessionListKey }
+
 /** The keys of the list itself, which every selectable row shares. */
 export const SESSION_LIST_KEYS = {
   open: { key: "enter", label: "open" },
@@ -31,6 +39,8 @@ export const SESSION_LIST_KEYS = {
   viewAll: { key: "enter", label: "view all" },
   searchMore: { key: "enter", label: "search more projects" },
   joinWaiting: { key: "enter", label: "join the waiting sessions", shortLabel: "join sessions" },
+  addProject: { key: "ctrl+a", label: "add project" },
+  complete: { key: "tab", label: "complete a folder path", shortLabel: "complete folder" },
   close: { key: "esc", label: "close" },
   back: { key: "left arrow (right for a left drawer)", label: "back to projects or close the overview when search is empty" },
 } as const satisfies { readonly [name: string]: SessionListKey }

@@ -14,6 +14,8 @@ export interface ProjectsModalDeps {
   readonly accountHome: string
   /** Starts a chat in a project, by its id. */
   readonly newChat: (project: string) => Promise<void>
+  /** Opens the page of Add project in the Sessions list. */
+  readonly addProject?: () => void
   readonly showToast: ShellServices["showToast"]
 }
 

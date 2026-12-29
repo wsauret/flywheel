@@ -1,6 +1,27 @@
 import { render } from "solid-js/web"
 
 import { BrandTile } from "../src/app/controls/icons.js"
+import { AddProjectSheet } from "../src/app/sessions/rows/add-project.js"
+import { localOffers, projectAddress } from "./account.js"
+
+/** Show the shared picker before a project exists. The hub owns admission
+ *  and disposes the sheet on close or navigation. */
+export function mountHubPicker(
+  root: HTMLElement,
+  post: (path: string, init: RequestInit) => Promise<Response>,
+  close: () => void,
+): () => void {
+  const offers = localOffers((body, client) => post("/offers", {
+    body: JSON.stringify(body), headers: { "X-Flywheel-Client": client },
+  }))
+  async function open(project: string, signal: AbortSignal) {
+    const url = await projectAddress(await post(`/projects/${encodeURIComponent(project)}/new`, { signal }))
+    if (signal.aborted) return false
+    location.assign(url.href)
+    return true
+  }
+  return render(() => <div class="client"><AddProjectSheet offers={offers} onAdded={open} onClose={close} /></div>, root)
+}
 
 /** Why this page cannot reach the project: it holds no token, or the one it
  *  holds no longer opens the runtime at this origin. */

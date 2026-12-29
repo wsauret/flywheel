@@ -16,7 +16,7 @@ export function createInputReload(options: {
   readonly report: (message: string) => void
 }) {
   let replacing: { readonly exiting: boolean; readonly done: Promise<void> } | undefined
-  const run = async (exit?: (checkpoint: InputReloadCheckpoint) => void) => {
+  const run = async (exit?: (checkpoint: InputReloadCheckpoint) => void, cancelled?: AbortSignal) => {
     let release: (() => void) | undefined
     let committed = false
     try {
@@ -29,7 +29,7 @@ export function createInputReload(options: {
         const revision = JSON.stringify(checkpoint)
         await options.save(checkpoint)
         await options.settled()
-        if (options.signal?.aborted) return
+        if (options.signal?.aborted || cancelled?.aborted) return
         if (revision !== JSON.stringify(options.capture())) continue
         release = options.hold()
         if (exit) exit(checkpoint)
@@ -49,14 +49,14 @@ export function createInputReload(options: {
     }
   }
   return {
-    /** Exit uses the same handoff without preparing or fetching a successor. */
-    async replace(exit?: (checkpoint: InputReloadCheckpoint) => void): Promise<void> {
+    /** Exit skips replacement preparation. A cancelled project switch leaves the draft editable even if its save is already in flight. */
+    async replace(exit?: (checkpoint: InputReloadCheckpoint) => void, cancelled?: AbortSignal): Promise<void> {
       const exiting = exit !== undefined
       // A mismatch is delivered only once. Coalesce repeats, but let a
       // different request proceed when the first handoff fails.
       if (replacing && replacing.exiting !== exiting) await replacing.done
       if (options.signal?.aborted) return
-      replacing ??= { exiting, done: run(exit) }
+      replacing ??= { exiting, done: run(exit, cancelled) }
       return replacing.done
     },
     /** True from the replacement's start until it fails, and for good once

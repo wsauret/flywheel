@@ -4,17 +4,18 @@ import type { FakeConnectionScript } from "../../test-support/runtime-connection
 import type { RemoteHostCapability, RemoteHostSnapshot } from "../../host.js"
 import { useClient } from "../../app/client-context.js"
 import { RemoteSheet } from "./sheet.js"
-import { RuntimesSheet } from "./runtimes.js"
+import { RuntimesSheet, RuntimesStage } from "./runtimes.js"
 
 /** A device that has paired with no machine yet. */
 const UNPAIRED: RemoteHostSnapshot = { deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [] }
 
 /** Mounts remote surfaces with immutable client and host publications. */
-export function mountSemanticRows(kind: "remote" | "machines", initial: SemanticPublication, options: { snapshot?: RemoteHostSnapshot; transfers?: Pick<NonNullable<RemoteHostCapability["projects"]>, "refreshTransfers" | "openInOtherLane">; setLabel?: (label: string) => Promise<void>; connection?: FakeConnectionScript } = {}) {
+export function mountSemanticRows(kind: "remote" | "machines" | "stage", initial: SemanticPublication, options: { add?: Pick<RemoteHostCapability, "offersOn" | "openAddedProject">; snapshot?: RemoteHostSnapshot; transfers?: Pick<NonNullable<RemoteHostCapability["projects"]>, "refreshTransfers" | "openInOtherLane">; setLabel?: (label: string) => Promise<void>; connection?: FakeConnectionScript } = {}) {
   return createRoot(dispose => {
     const [snapshot, setSnapshot] = createSignal(options.snapshot ?? UNPAIRED)
     const listeners = new Set<(value: RemoteHostSnapshot) => void>()
     const remote: RemoteHostCapability = {
+      ...options.add,
       deviceId: "phone",
       snapshot,
       onChange(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
@@ -30,7 +31,7 @@ export function mountSemanticRows(kind: "remote" | "machines", initial: Semantic
       pair: async () => { throw new Error("The fixture pairs no machine") },
       createProject: async () => { throw new Error("The fixture creates no project") },
     }
-    const mounted = mountSemanticComponent(kind === "remote" ? RemoteSheet : RuntimesSheet, initial, options.connection, { remote })
+    const mounted = mountSemanticComponent(kind === "remote" ? RemoteSheet : kind === "stage" ? RuntimesStage : RuntimesSheet, initial, options.connection, { remote })
     const client = useClient()
     const confirm = client.confirm
     const titles: string[] = []

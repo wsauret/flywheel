@@ -6,7 +6,7 @@ import { projectColor } from "../../context/theme/project-color.js"
 import { useKeymap } from "@tui/context/keymap"
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { BOLD } from "@tui/terminal/text-attributes.js"
-import { displayWidth, truncateToWidth } from "@tui/terminal/text.js"
+import { displayWidth, truncateToWidth, wrapToWidth } from "@tui/terminal/text.js"
 import { wrapHintRows, wrapHints } from "@tui/terminal/hint-lines.js"
 import { createMemo, createSignal, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { useListSelectionReveal } from "../../components/modal/scroll/use-list-selection-reveal.js"
@@ -17,12 +17,13 @@ import { mayHaveEnded } from "./waiting-chats.js"
 import { projectNameToWidth } from "./picker-helpers.js"
 import { isSelectablePickerRow } from "./picker-rows.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
+import { ADD_PROJECT_COPY } from "../../../protocol/client/projects/add-project.js"
 import { SESSION_CONTROL_COPY } from "../../components/modal/modal-copy.js"
 import { ControlledTextField } from "../../components/controls/controlled-text-field.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
 import { formatTimeAgo } from "../../../protocol/client/format.js"
 import { TAB_TITLE_LABEL } from "../../../protocol/runtime/app-service-types.js"
-import { SESSION_LIST_KEYS, SESSION_ROW_KEYS, type SessionListKey } from "../../terminal/keymap/session-list-keys.js"
+import { ADD_PROJECT_KEYS, SESSION_LIST_KEYS, SESSION_ROW_KEYS, type SessionListKey } from "../../terminal/keymap/session-list-keys.js"
 
 /** The closing mark at the end of the search field's line, with a space before it. */
 const CLOSE_COLUMNS = 2
@@ -57,8 +58,8 @@ interface SessionPickerListProps {
 /** The lines around the scrollbox of a list `width` columns wide: search
  *  input + padding (2), the rename fields (3 or 4), the capped count or Back (1), the
  *  new session hint (1), and the footer lines. */
-function listChromeRows(width: number, renaming: boolean, extraLine: boolean): number {
-  return 3 + (renaming ? footerWidth(width) < TAB_TITLE_LABEL.length ? 4 : 3 : 0) + (extraLine ? 1 : 0) + footerLines(footerWidth(width))
+function listChromeRows(width: number, renaming: boolean, extraLine: boolean, addLines: number): number {
+  return addLines + 3 + (renaming ? footerWidth(width) < TAB_TITLE_LABEL.length ? 4 : 3 : 0) + (extraLine ? 1 : 0) + footerLines(footerWidth(width))
 }
 
 /** The footer starts under the search text and keeps the same margin at its end. */
@@ -68,8 +69,8 @@ function footerWidth(width: number): number {
 
 /** The height a list `width` columns wide needs to show its chrome, every
  *  footer line, and one row. A smaller pane would cut the footer. */
-export function sessionListMinHeight(width: number, renaming: boolean, extraLine: boolean): number {
-  return listChromeRows(width, renaming, extraLine) + 1
+export function sessionListMinHeight(width: number, renaming: boolean, extraLine: boolean, addLines = 0): number {
+  return listChromeRows(width, renaming, extraLine, addLines) + 1
 }
 
 export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
@@ -84,6 +85,12 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
     return prefix + truncateToWidth(query, room, "…") + '"'
   }
 
+  const addRow = createMemo(() => { const last = props.result.rows.at(-1); return last?.kind === "add" ? last : undefined })
+  /** The rows that scroll. Add project keeps its place under them. */
+  const listed = createMemo(() => addRow() ? props.result.rows.slice(0, -1) : props.result.rows)
+  const addSelected = () => props.result.rows[props.cursor]?.kind === "add"
+  const chooseAdd = () => props.onRowClick(props.result.rows.length - 1)
+
   const { keymap } = useKeymap()
   const newHint = createMemo(() => {
     if (!props.newSession || props.renaming) return ""
@@ -97,15 +104,16 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
     if (props.renaming) return SESSION_CONTROL_COPY
     const selected = props.result.rows[props.cursor]
     const enter = selected && enterKey(selected)
-    const back = props.result.projectView && !props.filterQuery ? [backHint(props.result.projectView.backArrow)] : []
+    const page = props.result.projectView ?? props.result.addView
+    const back = page && !props.filterQuery ? [backHint(page.backArrow, !!props.result.addView)] : []
     return hintRows([...(enter ? [enter] : []), ...props.actions, ...back, SESSION_LIST_KEYS.close], width)
   })
 
   const fieldWidth = () => Math.max(1, footerWidth(props.rowWidth) - CLOSE_COLUMNS)
 
   const listHeight = createMemo(() =>
-    Math.max(1, props.height - listChromeRows(props.rowWidth, props.renaming, props.result.capped || props.result.projectView !== undefined)))
-  const onlySearch = createMemo(() => props.result.rows.length === 1 && props.result.rows[0]?.kind === "search" && listHeight() > 1)
+    Math.max(1, props.height - listChromeRows(props.rowWidth, props.renaming, props.result.capped || props.result.projectView !== undefined || props.result.addView !== undefined, addProjectLines(props.result, props.rowWidth, props.renaming))))
+  const onlySearch = createMemo(() => listed().length === 1 && listed()[0]?.kind === "search" && listHeight() > 1)
   const viewportHeight = () => listHeight() - (onlySearch() ? 1 : 0)
 
   const rowLayout = createMemo((): PickerRowLayout => ({
@@ -122,7 +130,7 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
     oldest: number
     measured: readonly MeasuredPickerRow[]
   }>((before) => {
-    const rows = props.result.rows
+    const rows = listed()
     const layout = rowLayout()
     const dated = datedLayout()
     const now = props.now
@@ -150,7 +158,7 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
     const indices: number[] = []
     // A chat can head both viewports. Anchoring across them would move the
     // overview before View all saves its scroll position.
-    const scoped = props.result.projectView !== undefined
+    const scoped = props.result.projectView !== undefined || props.result.addView !== undefined
     for (const [index, { row, lines }] of measuredRows().entries()) {
       const key = scoped ? `project:${row.id}` : row.id
       starts.push(keys.length)
@@ -182,8 +190,7 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
     const cursor = props.cursor
     const maxH = viewportHeight()
     const cursorRow = measuredRows()[cursor]
-    if (cursorRow === undefined || maxH <= 0) return false
-    if (props.result.projectView) {
+    if (props.result.projectView || props.result.addView) {
       if (overviewTop === undefined) {
         overviewTop = scrollbox.scrollTop
         scrollbox.scrollTo(0)
@@ -200,6 +207,7 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
       })
       return true
     }
+    if (cursorRow === undefined || maxH <= 0) return false
     const top = scrollbox.scrollTop
     const bottom = top + maxH - 1
     const { starts } = lineIndex()
@@ -246,8 +254,11 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
             )}</Show>
           </box>
         )}</Show>
+        <Show when={props.result.addView}>{(view) => (
+          <text height={1} selectable={false} fg={props.theme.text} attributes={BOLD} onMouseDown={() => view().back()}>{view().backArrow === "left" ? "← " : "→ "}{ADD_PROJECT_COPY.action}</text>
+        )}</Show>
         <Show when={props.renaming}><text fg={props.theme.textMuted}>Title</text></Show>
-        <Show when={!props.renaming}><box position="absolute" top={props.result.projectView ? 1 : 0} left={1} width={props.rowWidth - 2 - (props.result.projectView ? 0 : 3)} height={1} backgroundColor={quietBlock(props.theme)} /></Show>
+        <Show when={!props.renaming}><box position="absolute" top={props.result.projectView || props.result.addView ? 1 : 0} left={1} width={props.rowWidth - 2 - (props.result.projectView || props.result.addView ? 0 : 3)} height={1} backgroundColor={quietBlock(props.theme)} /></Show>
         <ControlledTextField
           presentation={props.renaming ? props.renamePresentation("title") : props.inputPresentation}
           focused={!props.renaming || props.renameField === "title"}
@@ -272,12 +283,12 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
           />
         </Show>
       </box>
-      <Show when={props.result.rows.length === 0 || onlySearch()}>
+      <Show when={listed().length === 0 || onlySearch()}>
         <box height={onlySearch() ? 1 : listHeight()} paddingLeft={2}>
           <text fg={props.theme.textMuted} wrapMode="none">{emptyMessage()}</text>
         </box>
       </Show>
-      <Show when={props.result.rows.length > 0}>
+      <Show when={listed().length > 0}>
         <scrollbox
           ref={attach}
           height={viewportHeight()}
@@ -306,6 +317,15 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
           <text fg={props.theme.textMuted}>
             {`${props.result.totalMatches} results (showing first ${selectableRowCount(props.result.rows)})`}
           </text>
+        </box>
+      </Show>
+      <Show when={addRow() && !props.renaming}>
+        <box flexShrink={0} height={addProjectLines(props.result, props.rowWidth, props.renaming)} width={props.rowWidth} selectable={false} onMouseDown={chooseAdd}>
+          <box position="absolute" top={0} left={1} width={props.rowWidth - 2} height={1} backgroundColor={addSelected() ? props.theme.backgroundDrawerSelected : quietBlock(props.theme)} />
+          <text position="absolute" top={0} left={0} fg={props.theme.primary}>{addSelected() ? ">" : " "}</text>
+          <text position="absolute" top={0} left={LIST_MARGIN} fg={addSelected() ? props.theme.selectedListItemText : props.theme.text} attributes={BOLD}>{ADD_PROJECT_COPY.action}</text>
+          <text position="absolute" top={0} right={LIST_MARGIN} fg={props.theme.textMuted}>{SESSION_LIST_KEYS.addProject.key}</text>
+          <Show when={props.result.meaning}>{(meaning) => <text position="absolute" top={1} left={LIST_MARGIN} width={footerWidth(props.rowWidth)} overflow="hidden" wrapMode="word" fg={props.theme.textMuted}>{meaning()}</text>}</Show>
         </box>
       </Show>
       <box paddingLeft={LIST_MARGIN}>
@@ -340,10 +360,13 @@ function PickerListRow(props: {
   const selected = createMemo(() => props.cursor === props.rowIndex)
 
   return (
-    <Show when={selectable()} fallback={<TextRow row={props.measured.row} width={props.measured.layout.rowWidth} theme={props.theme} />}>
+    <Show when={selectable()} fallback={<TextRow row={props.measured.row} lines={props.measured.below} width={props.measured.layout.rowWidth} theme={props.theme} />}>
       {(measured) => {
         const row = () => measured().row
-        const spinner = useSpinnerFrame(() => measured().chat?.mark === "working")
+        const spinner = useSpinnerFrame(() => {
+          const current = row()
+          return current.kind === "offer" ? !!current.opening : measured().chat?.mark === "working"
+        })
         return (
           <SessionPickerRow
             measured={measured()}
@@ -363,8 +386,8 @@ function PickerListRow(props: {
 }
 
 /** A heading or a note. The cursor passes over both. */
-function TextRow(props: { row: PickerRow; width: number; theme: TuiTheme }): JSX.Element {
-  const note = () => props.row.kind === "note" ? props.row : undefined
+function TextRow(props: { row: PickerRow; lines?: readonly string[] | undefined; width: number; theme: TuiTheme }): JSX.Element {
+  const note = () => props.row.kind === "note" && props.lines === undefined ? props.row : undefined
   const heading = () => props.row.kind === "header" ? headingToWidth(props.row, Math.max(0, props.width - 1)) : undefined
   return (
     <box paddingRight={1} flexDirection="row">
@@ -372,6 +395,7 @@ function TextRow(props: { row: PickerRow; width: number; theme: TuiTheme }): JSX
         <text flexShrink={0} fg={props.theme.text} attributes={BOLD} overflow="hidden" wrapMode="none">{shown().label}<span style={{ fg: projectColor(props.theme, shown().slot) ?? props.theme.text }}>{shown().project}</span></text>
         <Show when={shown().detail}><text fg={props.theme.textMuted} overflow="hidden" wrapMode="none">{shown().detail}</text></Show>
       </>}</Show>
+      <Show when={props.lines}>{(lines) => <text paddingLeft={LIST_MARGIN} height={lines().length} fg={props.row.kind === "note" && props.row.failed ? props.theme.error : props.theme.textMuted} wrapMode="none">{lines().join("\n")}</text>}</Show>
       <Show when={note()}>{(row) => <text fg={row().failed ? props.theme.error : props.theme.textMuted} overflow="hidden" wrapMode="none">{truncateToWidth(`  ${row().text.replace(/\s+/g, " ")}`, Math.max(0, props.width - 1), "…")}</text>}</Show>
     </box>
   )
@@ -395,12 +419,21 @@ function enterKey(row: PickerRow): SessionListKey | undefined {
     case "more": return SESSION_LIST_KEYS.viewAll
     case "waiting": return mayHaveEnded(row.project) ? SESSION_LIST_KEYS.joinWaiting : undefined
     case "search": return SESSION_LIST_KEYS.searchMore
+    case "add": return ADD_PROJECT_KEYS.chooseFolder
+    case "retry": return { key: "enter", label: ADD_PROJECT_COPY.retry }
+    case "offer": return row.opening ? undefined : row.row.offer.completion ? ADD_PROJECT_KEYS.completePath : row.row.offer.kind === "listed" ? SESSION_LIST_KEYS.newChat : ADD_PROJECT_KEYS.add
     default: return undefined
   }
 }
 
-function backHint(direction: "left" | "right"): SessionListKey {
-  return { key: direction === "left" ? "←" : "→", label: "back to projects" }
+/** The fixed action and a blank line above the footer. */
+export function addProjectLines(result: SessionPickerResult, width: number, renaming: boolean): number {
+  if (renaming || result.rows.at(-1)?.kind !== "add") return 0
+  return 2 + (result.meaning ? wrapToWidth(result.meaning, footerWidth(width)).length : 0)
+}
+
+function backHint(direction: "left" | "right", adding = false): SessionListKey {
+  return { key: direction === "left" ? "←" : "→", label: adding ? "back" : "back to projects" }
 }
 
 /** The widest chat actions in footer order. Project heading actions fit in fewer rows. */

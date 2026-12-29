@@ -71,7 +71,8 @@ export async function createRelayHost(store: DeviceStore, options: RelayClientOp
     const connect: ConnectAccountFeed = (receive, signal) => client.connectAccountFeed(runtimeId, receive, signal)
     const reader = createAccountFeedReader({ connect })
     access.addEventListener("abort", reader.close, { once: true })
-    return { runtimeId, access, revoke, connect, reader }
+    const [offers, setOffers] = createSignal(client.offersOn(runtimeId))
+    return { runtimeId, access, revoke, connect, reader, offers, setOffers }
   }
   let feed: ReturnType<typeof machineFeed> | undefined
   picker = client.snapshot()
@@ -80,6 +81,7 @@ export async function createRelayHost(store: DeviceStore, options: RelayClientOp
       feed.revoke()
       feed = undefined
     }
+    if (feed) feed.setOffers(client.offersOn(feed.runtimeId))
     picker = next
     publish()
   })
@@ -105,6 +107,12 @@ export async function createRelayHost(store: DeviceStore, options: RelayClientOp
     },
     forget: client.forget,
     createProject: client.createProject,
+    offersOn: client.offersOn,
+    async openAddedProject(runtimeId, placementId, signal) {
+      if (signal.aborted) return
+      if (!active || active.selection() || !client.offersOn(runtimeId)) throw new Error("The selected project changed.")
+      active.select({ runtimeId, placementId }, { kind: "new" })
+    },
     ...(options.scan ? { scan: options.scan } : {}),
     async promptInstall() {
       const prompt = installPrompt
@@ -119,10 +127,10 @@ export async function createRelayHost(store: DeviceStore, options: RelayClientOp
   }
 
   let choice = 0
-  function placementScope(selected: RemoteSelection | undefined) {
+  function placementScope(selected: RemoteSelection | undefined, select: SelectTarget) {
     const [selection, setSelection] = createSignal(selected)
     const pairing = selected && client.pairingLifetime(selected.runtimeId)
-    return { selection, setSelection, pairing }
+    return { selection, setSelection, pairing, select }
   }
   let active: ReturnType<typeof placementScope> | undefined
   return {
@@ -148,7 +156,7 @@ export async function createRelayHost(store: DeviceStore, options: RelayClientOp
     },
     placement(select) {
       const { selected, runtimes } = client.snapshot()
-      const scope = placementScope(selected)
+      const scope = placementScope(selected, select)
       active = scope
       const { selection, pairing } = scope
       const inputScope = () => inputScopeOf(selection())
@@ -157,7 +165,7 @@ export async function createRelayHost(store: DeviceStore, options: RelayClientOp
       const { runtimeId, placementId: originalId } = selected
       const originalName = machine.label
       if (!feed || feed.access.aborted) feed = machineFeed(runtimeId, pairing)
-      const { access, reader, connect } = feed
+      const { access, reader, connect, offers } = feed
       let leaving = false
       function current() {
         const snapshot = client.snapshot()
@@ -169,6 +177,7 @@ export async function createRelayHost(store: DeviceStore, options: RelayClientOp
         inputScope,
         account: {
           machineId: runtimeId,
+          get projectOffers() { return offers() },
           reader,
           get machineName() { return picker?.runtimes.find(runtime => runtime.runtimeId === runtimeId)?.label ?? originalName },
           get projectId() { return selection()?.placementId ?? originalId },

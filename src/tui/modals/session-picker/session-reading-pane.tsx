@@ -13,6 +13,7 @@ import { displayWidth, wrapToWidth } from "../../terminal/text.js"
 import { chatDiffStats, chatName, chatUsage, commandRowText, diffLabels } from "./picker-helpers.js"
 import { projectFailure, projectStateWords } from "./picker-rows.js"
 import type { PickerCorruptRow, PickerRow, PreviewedSessionList } from "./picker-types.js"
+import { ADD_PROJECT_COPY } from "../../../protocol/client/projects/add-project.js"
 import { ProjectFactsPane } from "./project-facts-pane.js"
 import { SessionPreviewPane } from "./session-preview-pane.js"
 import { mayHaveEnded } from "./waiting-chats.js"
@@ -86,7 +87,7 @@ export function SessionReadingPane(props: SessionReadingPaneProps): JSX.Element 
   const bodyRows = () => Math.max(1, props.height - frameRows() - (props.compact ? 0 : BLANK_UNDER_TRANSCRIPT + BLANK_UNDER_FRAME))
   let reader: SessionPreviewReader | undefined
   const preview = useSessionPreview(subject, bodyRows, undefined, () => reader)
-  const place = () => ["Preview", rowProject(props.row), preview().status === "unavailable" ? preview().blocks.length ? "out of date" : "unavailable" : undefined].filter(Boolean).join(" · ")
+  const place = () => props.row.kind === "retry" || props.row.kind === "add" || props.row.kind === "offer" ? ADD_PROJECT_COPY.action : ["Preview", rowProject(props.row), preview().status === "unavailable" ? preview().blocks.length ? "out of date" : "unavailable" : undefined].filter(Boolean).join(" · ")
   function openShown(open: () => void): void {
     const row = chat()
     if (row) props.list.openFromPreview(row, open)
@@ -132,6 +133,9 @@ function rowTitle(row: PickerRow): string {
     case "more":
     case "waiting":
     case "search": return commandRowText(row)
+    case "retry": return ADD_PROJECT_COPY.retry
+    case "add": return "Work in another folder"
+    case "offer": return row.row.name
     default: return ""
   }
 }
@@ -147,6 +151,9 @@ function rowKeys(row: PickerRow): string {
     case "new": return `enter to start a session, ${escape}`
     case "more": return `enter to view all, ${escape}`
     case "search": return `enter to search, ${escape}`
+    case "retry": return `enter to try again, ${escape}`
+    case "add": return `enter to choose a folder, ${escape}`
+    case "offer": return row.opening ? escape : `enter to ${row.row.offer.completion ? "complete the path" : row.row.offer.kind === "listed" ? "start a session" : "add"}, ${escape}`
     case "waiting": return mayHaveEnded(row.project) ? `enter to join the sessions, ${escape}` : escape
     default: return `enter to open, ${escape}`
   }

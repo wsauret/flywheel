@@ -6,6 +6,7 @@ import type { LauncherContext } from "../../../../infra/process-supervisor.js"
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
 import { awaitWithAbortSignal } from "../../../../infra/timing/abort.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import type { ProjectOffers } from "../../../../protocol/client/projects/add-project.js"
 import type { AccountModuleRequest } from "../../../../protocol/runtime/account-attach.js"
 import type { RuntimeUnreadChatsSnapshotResult } from "../../../../protocol/session/unread-protocol-types.js"
 import { composeModuleServices, NO_MODULE_SERVICES, type ModuleServiceHandle, type ModuleServices } from "../../../../infra/definitions/modules/module-service.js"
@@ -87,7 +88,8 @@ export interface AccountModuleServiceOptions<Runtime extends { dispose(): Promis
   readonly version: string
   readonly registry: AccountProjectRegistry
   readonly projects: AccountService<Runtime>
-  /** Machine-wide access for an admitted device. Neither operation opens a project. */
+  /** Machine-wide access for an admitted device. Only choosing an offer opens a project. */
+  readonly projectOffers?: (caller: string) => ProjectOffers
   readonly webSessions?: { readonly serve: AccountFeed["serveWeb"]; readonly forget: ProjectStates["forget"]; readonly setProjectColor: ProjectStates["setProjectColor"] }
   /** The account's one owner of project creation from a repository. */
   readonly projectClone: Pick<AccountProjectClone, "clone">

@@ -7,7 +7,7 @@ import { holderName, waitingChatsLabel } from "../../../protocol/client/projects
 import type { KnownProjectState } from "../../../protocol/rpc/account-feed.js"
 import type { ProjectHolder } from "../../../protocol/runtime/project-holder.js"
 import type { SessionCatalogError, SessionCatalogRow } from "../../../protocol/runtime/app-service-types.js"
-import { MAX_RENDERED_ROWS } from "../../components/modal/select/modal-select-helpers.js"
+import { firstSelectableRow, MAX_RENDERED_ROWS } from "../../components/modal/select/modal-select-helpers.js"
 import { parseSessionIdQuery } from "./picker-helpers.js"
 import type { PickerCorruptRow, PickerRow, PickerSessionRow, SelectablePickerRow } from "./picker-types.js"
 
@@ -222,6 +222,12 @@ export function shownPickerRows({ rows, beyond, capped }: PickerRows, selected: 
 /** The first chat under View all that the overview does not already show. */
 export function firstHiddenChat({ rows, beyond }: PickerRows, projectId: string): string | undefined {
   return rows.find((row) => row.kind === "session" && row.project.id === projectId && beyond.has(row.id))?.id
+}
+
+/** Prefer a chat preview to a heading's New action when a list opens or its filter changes. */
+export function firstPreview(rows: readonly PickerRow[]): number {
+  const first = rows.findIndex((row) => row.kind === "session" || row.kind === "found")
+  return first < 0 ? firstSelectableRow(rows, isSelectablePickerRow) : first
 }
 
 export function isSelectablePickerRow(row: PickerRow | undefined): row is SelectablePickerRow {

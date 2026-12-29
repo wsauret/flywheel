@@ -5,13 +5,14 @@ import { Socket } from "effect/socket"
 import { ProjectHeldError, projectHolder } from "../../app-service/runtime/project-serving-lane.js"
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import type { AccountProjectClone } from "../../app-service/account/project-management/account-project-clone.js"
-import type { ProjectId } from "../../../infra/projects/project-records.js"
+import { entryName, type ProjectId } from "../../../infra/projects/project-records.js"
 import type { AccountProject, AccountProjectRegistry } from "../../app-service/account/account-project-registry.js"
 import { powerReserved, type AccountService } from "../../app-service/account/account-service.js"
 import type { RelayChannelSocket } from "../../../protocol/modules/remote/relay-channel.js"
 import { decodeJsonFrame, DEFAULT_REMOTE_APP_ORIGIN, fromBase64Url, type OpenFrame, type Placement } from "../../../protocol/modules/remote/relay-protocol.js"
 import { decodeRemoteAccountRequest, type RemoteAccountAnswer, type RemoteAccountRequest } from "../../../protocol/modules/remote/account-requests.js"
 import type { AccountModuleRequestServer, AccountModuleServiceOptions } from "../../app-service/account/projects/account-module-services.js"
+import { webProjectOffer } from "../../../protocol/runtime/project-offers.js"
 import { decodeMachineRequest, machinePlacementId, type MachineAnswer, type MachineRequest } from "../../../protocol/modules/remote/project-creation.js"
 import { sealedSocket } from "../../../protocol/modules/remote/sealed-socket.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../protocol/runtime-liveness.js"
@@ -109,6 +110,7 @@ export function createAccountRelayService(options: {
    *  the machine placement. */
   readonly projectClone: Pick<AccountProjectClone, "clone">
   readonly webSessions?: AccountModuleServiceOptions<OpenedProject>["webSessions"]
+  readonly projectOffers?: AccountModuleServiceOptions<OpenedProject>["projectOffers"]
   readonly keepAwake: KeepAwake
   readonly connectWebSocket?: (url: string) => RelayChannelSocket
   readonly pairingWindowMs?: number
@@ -121,7 +123,7 @@ export function createAccountRelayService(options: {
   // Phone opens outlive the dormant control that hands ownership to the
   // project. Disposal joins them; clones belong to the clone owner.
   const openings = new Set<Promise<unknown>>()
-  const trackOpening = (opening: Promise<void>): Promise<void> => {
+  const trackOpening = <T>(opening: Promise<T>): Promise<T> => {
     const settled = opening.then(() => {}, () => {})
     openings.add(settled)
     void settled.then(() => openings.delete(settled))
@@ -166,6 +168,7 @@ export function createAccountRelayService(options: {
     // held project is a point at which a hold that gave up tries again.
     await options.keepAwake.hold()
   }
+  const tryHoldAwake = (id: ProjectId) => holdAwake(id).catch(() => { awakeProjects.delete(id) })
   const releaseAwake = async (id: ProjectId): Promise<void> => {
     if (!awakeProjects.delete(id) || awakeProjects.size > 0) return
     await options.keepAwake.release()
@@ -299,7 +302,7 @@ export function createAccountRelayService(options: {
       // success and records the listing, including when it joins a live slot.
       await trackOpening(Promise.all([
         options.projects.open(id, "explicit open"),
-        holdAwake(id).catch(() => { awakeProjects.delete(id) }),
+        tryHoldAwake(id),
       ]).then(() => {}))
       if (destination) return { type: "project.opened", placementId: destination.placementId(options.registry.entry(id).address.name) }
       return { type: "project.state", state: "open" }
@@ -346,7 +349,25 @@ export function createAccountRelayService(options: {
     yield* sealed.established.pipe(Effect.timeoutOrElse({ duration: CREATE_REQUEST_TIMEOUT_MS, orElse: () => Effect.fail(new Error("the device did not complete the handshake in time")) }))
     const asked = yield* Deferred.await(request).pipe(Effect.timeoutOrElse({ duration: CREATE_REQUEST_TIMEOUT_MS, orElse: () => Effect.fail(new Error("the device did not send a request in time")) }))
     machineChannelFailures.end(device.id)
-    if (asked.type === "account.feed") {
+    if (asked.type === "project.offers" || asked.type === "project.add") {
+      const current = pairedDevice(device.id)
+      if (!options.projectOffers || current?.publicKey !== device.publicKey || current.pairedAt !== device.pairedAt) return
+      const offers = options.projectOffers(`${device.id}:${device.pairedAt}`)
+      const respond = async () => {
+        if (asked.type === "project.offers") return (await offers.read()).map(webProjectOffer)
+        const result = await trackOpening(offers.add({ kind: "offer", id: asked.id }))
+        if (result.kind === "refused") return { kind: result.kind, reason: result.reason }
+        const id = entryName(result.project)
+        const project = runtimeIdentity.placementId(options.registry.entry(id).address.name)
+        await tryHoldAwake(id)
+        return { kind: result.kind, project }
+      }
+      // A local read error can contain a path. Close without a reply so the
+      // device reports an unsuccessful exchange, not an empty list.
+      const response = yield* bridgeExternalPromise(() => respond().catch(() => undefined)).owned
+      if (response === undefined) return
+      yield* write(new TextEncoder().encode(`${JSON.stringify(response)}\n`))
+    } else if (asked.type === "account.feed") {
       const sessions = options.webSessions
       if (!sessions) return
       const paired = () => pairedDevice(device.id)?.publicKey === device.publicKey

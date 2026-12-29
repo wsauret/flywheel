@@ -34,19 +34,20 @@ const LIST_SHARE = 0.6
 const hintRow = (keys: readonly SessionListKey[], short: boolean): string =>
   keys.map(({ key, label, shortLabel }) => `${key} ${short ? shortLabel ?? label : label}`).join(HINT_SEPARATOR)
 
-const { newChat, place, delete: remove, close } = PROJECTS_VIEW_KEYS
+const { newChat, add, place, delete: remove, close } = PROJECTS_VIEW_KEYS
 /** The most that a row offers. No other row's footer is wider. */
-const WIDEST_KEYS = [newChat, place, remove, close]
+const WIDEST_KEYS = [newChat, add, place, remove, close]
 
 /** Every project of this machine: a list with a search, and beside it the
  *  facts of the selected project or the act on it (PI-INTERACTION-257). */
 export function ProjectsModal(props: { readonly view: ProjectsView }): JSX.Element {
   const dimensions = useTerminalSize()
   const contentWidth = createMemo(() => computeModalWidth(dimensions().width, MODAL_FRAME_WIDTHS.projects) - MODAL_FRAME_HORIZONTAL_INSET)
-  const shortKeys = createMemo(() => displayWidth(hintRow(WIDEST_KEYS, false)) > contentWidth())
+  const widest = () => props.view.canAdd ? WIDEST_KEYS : WIDEST_KEYS.filter((key) => key !== add)
+  const shortKeys = createMemo(() => displayWidth(hintRow(widest(), false)) > contentWidth())
   const { modalWidth, listMaxHeight, footerLines, termWidth } = useModalDimensions(MODAL_FRAME_WIDTHS.projects, {
     reservedRows: RESERVED_ROWS, maxHeight: MAX_HEIGHT,
-    footerVariants: () => [hintRow(WIDEST_KEYS, shortKeys()), ...Object.values(MODAL_CONTROL_COPY.projects)].map((row) => [row]),
+    footerVariants: () => [hintRow(widest(), shortKeys()), ...Object.values(MODAL_CONTROL_COPY.projects)].map((row) => [row]),
   })
   const layout = createMemo(() => computeResponsivePaneLayout(termWidth(), contentWidth(), listMaxHeight(), LIST_CHROME_ROWS + LIST_MIN_ROWS, LIST_SHARE))
   const beside = () => layout().mode === "split"
@@ -57,10 +58,10 @@ export function ProjectsModal(props: { readonly view: ProjectsView }): JSX.Eleme
   const footer = createMemo(() => {
     const pane = props.view.pane()
     if (pane !== undefined) return MODAL_CONTROL_COPY.projects[pane.kind]
-    if (props.view.rows().length === 0) return MODAL_CONTROL_COPY.projects.none
+    if (props.view.rows().length === 0) return props.view.canAdd ? hintRow([add, close], false) : MODAL_CONTROL_COPY.projects.none
     // Enter does what ctrl+r does where the folder is gone, and one name says it.
     const actions = props.view.actions().filter((action, index, all) => all.findIndex(({ label }) => label === action.label) === index)
-    return hintRow([...actions, close], shortKeys())
+    return hintRow([...actions, ...(props.view.canAdd ? [add] : []), close], shortKeys())
   })
 
   return (

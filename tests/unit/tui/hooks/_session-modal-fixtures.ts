@@ -103,6 +103,7 @@ export function createModal(options: {
   /** The status of each session that the row's dot reads; none when absent. */
   statusView?: (sessionId: string) => StatusView | undefined
   openChat?: SessionModalDeps["openChat"]
+  offers?: SessionModalDeps["offers"]
   lastChat?: () => void
   nextNeedsYou?: () => void
   removeTab?: SessionModalDeps["removeTab"]
@@ -133,6 +134,7 @@ export function createModal(options: {
     needsYou, chatTurns: () => options.unreadChats?.()?.turns, statusView: options.statusView ?? (() => undefined), catalogReady: () => true,
   }
   const hook = useSessionModal({
+    ...(options.offers ? { offers: options.offers } : {}),
     userDataRoot: "/scratch/account",
     modal: modals,
     keys: { resolve: createKeymap().keymap.resolve, closingArrow: () => "left", lastChat: options.lastChat ?? (() => {}), nextNeedsYou: options.nextNeedsYou ?? (() => {}) },

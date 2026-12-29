@@ -16,6 +16,7 @@ export function createTerminalProjectsView(deps: {
   readonly projects: AccountProjects
   readonly accountHome: string
   readonly navigation: Pick<TerminalNavigation, "newChat">
+  readonly addProject: () => void
   readonly now: Accessor<number>
   readonly toast: ToastState
 }): LazyController<ProjectsModalHook> {
@@ -27,6 +28,7 @@ export function createTerminalProjectsView(deps: {
       projects: deps.projects,
       accountHome: deps.accountHome,
       newChat: deps.navigation.newChat,
+      ...(deps.projects.offers ? { addProject: deps.addProject } : {}),
       showToast: deps.toast.show,
     })
     return view

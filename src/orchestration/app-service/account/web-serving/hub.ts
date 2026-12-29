@@ -1,9 +1,13 @@
 import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
 import { ACCOUNT_HUB_HOSTNAME, accountHubOrigin, accountHubPort } from "../../../../infra/platform/files/paths.js"
+import { ADD_PROJECT_COPY, type ProjectOffers } from "../../../../protocol/client/projects/add-project.js"
 import { brandTileSvg } from "../../../../protocol/client/brand.js"
 import { distinguishingPath } from "../../../../protocol/client/format.js"
 import type { ForgetProjectOutcome } from "../../../../protocol/runtime/account-attach.js"
 import { ServeStartupFailure } from "../../../../protocol/runtime/serve-handshake.js"
+import { browserOffers } from "./browser-sessions.js"
+import type { ControlUiAssets } from "./control-ui-assets.js"
+import { serveControlUiStatic } from "./control-ui-static.js"
 import { applyControlUiSecurityHeaders } from "./control-ui-csp.js"
 import { isReadHttpMethod } from "./control-ui-http-utils.js"
 import { escapeHtml, renderFlywheelPage, renderLoadingCard, renderMessageCard } from "./flywheel-page.js"
@@ -37,10 +41,12 @@ export interface AccountHubOptions {
   readonly lane: ServeLane
   readonly listProjects: () => Promise<readonly AccountHubProject[]>
   readonly openProject: (id: string, explicitOpen?: boolean) => Promise<string>
-  /** Forgets one registered project so no surface offers it again until it is opened here. */
+  /** Removes one project from this copy’s list. Add project can still offer it. */
   readonly forgetProject: (id: string) => Promise<ForgetProjectOutcome>
   readonly key: HubKey
-  readonly handoff?: (id: string, link: string) => string
+  readonly projectOffers?: (caller: string) => ProjectOffers
+  readonly assets?: Pick<ControlUiAssets, "prepare" | "openable">
+  readonly handoff?: (id: string, link: string, target?: { readonly kind: "new" }) => string
 }
 
 /** Starts the account-owned wake surface on its lane's fixed loopback
@@ -84,7 +90,7 @@ function accountHeaders(): Headers {
  *  itself. */
 const NOTICES = {
   stale: "The project list was out of date, so nothing changed. Choose the project again.",
-  removed: "Removed the project from this list.",
+  removed: `Removed the project from this list. ${ADD_PROJECT_COPY.removed}`,
   used: "That project is in use, so it stays on this list. Close it on every surface first.",
   gone: "That project is no longer on this list. Choose a project again.",
   failed: "The project did not start. Its row says why. Choose Retry after you repair the cause.",
@@ -105,7 +111,9 @@ const PAGE_STYLE = `main{width:min(42rem,100%);min-width:0}h1{font-size:1rem}.no
 ul{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}
 li{position:relative;display:flex;align-items:center;gap:.5rem;padding:.5rem .75rem;border:1px solid var(--fw-hairline);border-radius:.5rem;background:var(--fw-raised)}
 .identity{flex:1;min-width:0;display:grid;overflow-wrap:anywhere}.path,.state,.empty,.remove{color:var(--fw-fg-muted)}
-.action,button{display:grid;place-items:center;min-height:44px;min-width:44px;border:none;background:transparent;font:inherit;cursor:pointer}
+.action,main button{display:grid;place-items:center;min-height:44px;min-width:44px;border:none;background:transparent;font:inherit;cursor:pointer}
+#root{position:fixed;inset:0}#root:empty{display:none}
+.picker{color:var(--fw-link);position:sticky;bottom:0;background:var(--fw-bg)}
 .action{color:var(--fw-link);text-decoration:none;order:1}.action span{font-size:1.25rem}
 .action::after{content:"";position:absolute;inset:0;border-radius:.5rem}
 li:has(.action:is(a,:enabled):hover){background:var(--fw-secondary-hover)}
@@ -127,7 +135,7 @@ function projectPath(id: string): string {
   return `/projects/${encodeURIComponent(id)}`
 }
 
-function renderList(projects: readonly AccountHubProject[], notice: HubNotice | undefined): HubView {
+function projectList(projects: readonly AccountHubProject[], notice: HubNotice | undefined, canAdd: boolean): HubView {
   const listed = projects.map(({ label, projectRoot }) => ({ label, root: projectRoot }))
   const rows = projects.map((project) => {
     const path = distinguishingPath({ label: project.label, root: project.projectRoot }, listed)
@@ -154,12 +162,12 @@ function renderList(projects: readonly AccountHubProject[], notice: HubNotice | 
   // The notice keeps its place when it is empty, so a screen reader hears the
   // text that a request puts in it.
   const lead = `<p class="notice" role="status">${notice === undefined ? "" : NOTICES[notice]}</p>`
-  const list = projects.length === 0
-    ? `<p class="empty">No project is registered. Open Flywheel in a project's terminal to add it.</p>`
-    : `<ul>${rows}</ul>`
+  const list = rows ? `<ul>${rows}</ul>` : ""
+  const add = canAdd ? `<button type="button" class="picker" value="/picker">${ADD_PROJECT_COPY.action}</button>` : ""
+  const hint = canAdd ? ADD_PROJECT_COPY.meaning : "Open Flywheel in a project's terminal to add it."
   return {
     title: "Flywheel",
-    body: `<h1>Flywheel projects</h1>${lead}${list}`,
+    body: `<h1>Flywheel projects</h1>${lead}${list}${projects.length <= 1 ? `<p class="empty">${hint}</p>` : ""}${add}`,
     ...projects.some(isChanging) ? { next: notice === undefined ? "/projects" : `/projects?notice=${notice}` } : {},
   }
 }
@@ -203,6 +211,9 @@ const PAGE = renderFlywheelPage({
  * so a tab that shows a page of an older service still learns what to do. */
 export function createAccountHubHandler(options: AccountHubOptions, origin: string): (request: Request) => Promise<Response> {
   const starts = new Set<string>()
+  const renderList = (listed: readonly AccountHubProject[], notice: HubNotice | undefined) =>
+    projectList(listed, notice, options.projectOffers !== undefined)
+  let bundle: string | undefined
   // The same tile the web client serves as its icon, so a bookmark of the
   // project list carries the drawing the project pages carry.
   const files = new Map([
@@ -258,8 +269,12 @@ export function createAccountHubHandler(options: AccountHubOptions, origin: stri
   return async (request) => {
     const url = new URL(request.url, origin)
     const headers = accountHeaders()
+    if (bundle && (url.pathname === `${bundle}.js` || url.pathname === `${bundle}.css`) &&
+      options.assets && isReadHttpMethod(request.method) && isServedHost(request.headers, origin)) {
+      return serveControlUiStatic(request, options.assets.prepare())
+    }
     const file = files.get(url.pathname)
-    const route = /^\/(?:key|projects(?:\/([^/]+)(?:\/(open|forget))?)?)$/.exec(url.pathname)
+    const route = /^\/(?:key|picker|offers|projects(?:\/([^/]+)(?:\/(open|forget|new))?)?)$/.exec(url.pathname)
     if (!file && !route) return new Response("Not Found", { status: 404, headers })
     if (file ? !isReadHttpMethod(request.method) : request.method !== "POST") return new Response("Method Not Allowed", { status: 405, headers })
     if (file) {
@@ -279,7 +294,24 @@ export function createAccountHubHandler(options: AccountHubOptions, origin: stri
       return key === undefined ? refuse() : new Response(key, { headers })
     }
     if (!await options.key.admits(presented)) return refuse()
+    if (url.pathname === "/offers") return browserOffers(request, origin, headers, options.projectOffers)
+    if (url.pathname === "/picker") {
+      if (!options.assets || !options.projectOffers) return refuse()
+      await options.assets.openable().catch(() => {})
+      const state = options.assets.prepare()
+      if (state.kind !== "resolved") {
+        const body = `<p role="alert">${ADD_PROJECT_COPY.unreadable}</p><button class="picker" value="/picker">${ADD_PROJECT_COPY.retry}</button>`
+        return Response.json({ title: ADD_PROJECT_COPY.action, body }, { headers })
+      }
+      bundle = `/client/${state.identity}/local/webview`
+      return Response.json({ picker: bundle }, { headers })
+    }
     const id = route?.[1] === undefined ? undefined : decodeURIComponent(route[1])
+    if (id !== undefined && route?.[2] === "new") {
+      const link = await options.openProject(id, true).catch(() => undefined)
+      if (!link || !options.handoff) return new Response(null, { status: 409, headers })
+      return Response.json({ link: options.handoff(id, link, { kind: "new" }) }, { headers })
+    }
     const view = id === undefined ? list(hubNotice(url)) : route?.[2] === "open" ? open(id, true) : route?.[2] === "forget" ? forget(id) : follow(id)
     return Response.json(await view, { headers })
   }

@@ -1,12 +1,13 @@
 import { Effect, Layer } from "effect"
 import { Socket } from "effect/socket"
 
+import type { ProjectOffers } from "../../client/projects/add-project.js"
 import type { ForgetProjectOutcome } from "../../runtime/account-attach.js"
 import { reconnectBackoffMs } from "../../runtime/reconnect-backoff.js"
 import { attachDeviceChannel, RelayRefusal, watchPresence, type PresenceWatch } from "./relay-channel.js"
 import type { MachinePicker, MachinePickerSnapshot, RemoteCreation, RemotePairing, RemoteStart } from "./machine-picker.js"
 import { parseRepository } from "../../git/repository-reference.js"
-import { connectAccountFeed, controlProject, forgetProject, setProjectColor, type ProjectAction, requestProjectCreation, resolveLegacyPlacement } from "./project-creation.js"
+import { addOfferedProject, readProjectOffers, connectAccountFeed, controlProject, forgetProject, setProjectColor, type ProjectAction, requestProjectCreation, resolveLegacyPlacement } from "./project-creation.js"
 import { createProjectControls, type ControlledMachine } from "./project-controls.js"
 import { deviceIdentity, type DeviceStore, type PairedRuntime, type RemoteSelection } from "./relay-device.js"
 import { pairDevice } from "./relay-pairing.js"
@@ -38,6 +39,7 @@ import { sealedSocket } from "./sealed-socket.js"
  *  every host has. */
 
 const PRESENCE_MAX_ATTEMPT = 8
+const ADD_PROJECT_VERSION = 138
 
 export interface RelayClient extends MachinePicker {
   /** Ends on revocation, forgetting or replacement, even between connections.
@@ -46,6 +48,9 @@ export interface RelayClient extends MachinePicker {
   /** Streams one paired machine's account list until aborted. Disconnects
    *  reject; only confirmed pairing loss calls onRevoked. */
   connectAccountFeed(runtimeId: string, onData: (chunk: Uint8Array) => void, signal: AbortSignal, onRevoked?: () => void): Promise<void>
+  /** Available on paired machines that support Add project. Success waits
+   *  for live presence but leaves selection to the requesting surface. */
+  offersOn(runtimeId: string): ProjectOffers | undefined
   /** Removes an unused placement from the list, without opening it. Rejects
    *  if the machine cannot confirm the outcome. */
   forgetProject(runtimeId: string, placementId: string): Promise<ForgetProjectOutcome>
@@ -96,6 +101,7 @@ interface EarlierIdQuestion {
 }
 
 interface RuntimeState extends ControlledMachine {
+  offers?: ProjectOffers
   readonly lifetime: AbortController
   watch: PresenceWatch | undefined
   attempt: number
@@ -477,6 +483,25 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
         }
         throw cause
       }
+    },
+    offersOn(runtimeId) {
+      const state = runtimes.get(runtimeId)
+      if (!state || state.lifetime.signal.aborted || !supportsControl(state, ADD_PROJECT_VERSION)) return undefined
+      const { signal } = state.lifetime
+      const address = () => {
+        signal.throwIfAborted()
+        if (!supportsControl(state, ADD_PROJECT_VERSION)) throw new Error("Add project needs an updated Flywheel on this machine.")
+        return machineAddress(state)
+      }
+      state.offers ??= {
+        read: async () => readProjectOffers(address(), signal),
+        async add({ id }) {
+          const result = await addOfferedProject(address(), id, signal)
+          if (result.kind === "added") await whenLive({ runtimeId, placementId: result.project }, signal)
+          return result
+        },
+      }
+      return state.offers
     },
     async forgetProject(runtimeId, placementId) {
       const state = requirePairedRuntime(runtimeId)

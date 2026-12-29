@@ -53,6 +53,17 @@ One session can ask another about its work, or send instructions to a running wo
 
 **Needs you** lists the sessions that have an open question, or that finished or failed since you last looked. The separate **Notifications** list of the project keeps notices for 48 hours.
 
+### Add a project or bring one back
+
+Press `Ctrl+S`, then `Ctrl+A` in the terminal. On a phone or in a browser with access to the machine, choose **Add project** at the bottom of the session list. If you chose **View all** for one project, go back to the full list first. You can also search the full list for a name and choose a match under **Not in your list**.
+
+- **Projects** shows every project the machine has on record, most recently used first. Choose one here even if you removed it from your list.
+- **Create new project** suggests nearby Git folders that Flywheel has not yet registered. For another folder, type or paste its path in the terminal, for example `~/code/data`. Press `Tab` to complete a folder name. The folder must already exist.
+
+Choosing a folder opens or creates its project and starts a new session. Earlier sessions stay available. Every client of this copy of Flywheel now lists the project. To hide an unused project without deleting its sessions or files, choose **×** on its heading.
+
+You can also press `Ctrl+A` in `/projects` or choose **Add project** under **New session > Start in** on the phone. To clone a repository on the phone, use **Machines**.
+
 ## Memory and skills
 
 Flywheel can remember a preference across sessions and save a repeatable procedure as a skill.

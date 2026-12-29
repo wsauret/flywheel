@@ -167,6 +167,58 @@ describe("phone relay host", () => {
     }
   })
 
+  test("Add project waits for live presence and carries a new session into the first mount", async () => {
+    const fresh = await createRelayHost({ ...deviceStore, selection: async () => undefined })
+    const targets: (AccountTarget | undefined)[] = []
+    let mounted: ReturnType<RelayHost["placement"]>
+    const page = mountPerPlacement(fresh, (_id, _notification, select, target) => {
+      mounted = fresh.placement(select)
+      targets.push(target)
+      return { command() {}, dispose() {} }
+    }, { navigation: memoryNavigation().navigation, shownChat: () => "remembered" })
+    try {
+      const publish = watches.at(-1)![3]
+      const machine = { ...live, id: "machine", protocolVersion: 138 }
+      publish([{ ...machine, protocolVersion: 137 }])
+      expect(fresh.capability.offersOn?.("machine")).toBeUndefined()
+      publish([machine])
+      const offers = fresh.capability.offersOn?.("machine")
+      expect(offers).toBeDefined()
+      expect(offers!.folders).toBeUndefined()
+      using _feed = spyOn(requests, "connectAccountFeed").mockResolvedValue(undefined)
+      using _add = spyOn(requests, "addOfferedProject").mockResolvedValue({ kind: "added", project: live.id })
+      let ready = false
+      const adding = offers!.add({ kind: "offer", id: crypto.randomUUID() }).then(result => { ready = true; return result })
+      publish([machine, { ...live, state: "dormant" }])
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(ready).toBe(false)
+      publish([machine, live])
+      expect(await adding).toEqual({ kind: "added", project: live.id })
+      await fresh.capability.openAddedProject!("machine", live.id, AbortSignal.abort())
+      expect(targets).toEqual([undefined])
+      await fresh.capability.openAddedProject!("machine", live.id, new AbortController().signal)
+      expect(targets).toEqual([undefined, { kind: "new" }])
+      expect(fresh.capability.snapshot().selected?.placementId).toBe(live.id)
+      const account = mounted!.account!
+      const available: boolean[] = []
+      const stop = createRoot(dispose => {
+        createComputed(() => { available.push(account.projectOffers !== undefined) })
+        return dispose
+      })
+      try {
+        publish([machine, live])
+        publish([{ ...machine, protocolVersion: 137 }, live])
+        expect(available).toEqual([true, false])
+      } finally { stop() }
+      await expect(offers!.add({ kind: "offer", id: crypto.randomUUID() })).rejects.toThrow("updated")
+      expect(_add).toHaveBeenCalledTimes(1)
+    } finally {
+      page.handle.dispose()
+      await fresh.capability.forget("machine")
+    }
+  })
+
   test("a cold choice in the selected project waits for wake and draft handoff before delivering the target", async () => {
     using _feed = spyOn(requests, "connectAccountFeed").mockResolvedValue(undefined)
     const wake = Promise.withResolvers<requests.ProjectState>()

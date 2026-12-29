@@ -51,6 +51,44 @@ button.session-project-name {
 .session-project-state { flex: 0 0 auto; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }
 .session-project-note { padding: 0 var(--fw-s3) var(--fw-s1); color: var(--fw-fg-muted); font-size: var(--fw-text-xs); line-height: var(--fw-leading-tight); overflow-wrap: anywhere; }
 
+/* A sibling of the scroller, even when the list lives in a sheet. */
+.add-bar {
+  flex: none;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--fw-s2);
+  width: 100%;
+  min-height: 34px;
+  padding: var(--fw-s1) var(--fw-s4);
+  border: 0;
+  border-top: 1px solid var(--fw-hairline);
+  border-radius: 0;
+  background: transparent;
+  color: var(--fw-fg);
+  font-size: var(--fw-text-sm);
+  font-weight: 600;
+  text-align: left;
+}
+.sheet-footer:has(> .add-bar) { flex: none; padding: 0; border: 0; }
+.add-bar > .icon { color: var(--fw-fg-muted); }
+.add-bar > small { grid-column: 2; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-weight: 400; }
+.add-choice { display: inline-flex; align-items: center; gap: var(--fw-s2); }
+button.add-offer {
+  display: block;
+  width: calc(100% - 2 * var(--fw-s1));
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fw-fg);
+  text-align: left;
+}
+@media (hover: hover) {
+  .add-bar:hover, button.add-offer:hover { background: var(--fw-bg-raised); }
+}
+.add-offer[aria-disabled="true"]:not([aria-busy]) { opacity: .5; }
+.add-offer-words { grid-column: 2 / -1; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); line-height: var(--fw-leading-tight); overflow-wrap: anywhere; }
+.add-offer-words[role="alert"] { color: var(--fw-fg); }
 /* Its text sits on the row titles' edge: row inset, mark, gap. */
 .session-more {
   display: flex; align-items: center; gap: var(--fw-s1);
@@ -275,6 +313,9 @@ button.session-project-name {
 @media not all and (hover: hover) and (pointer: fine) {
   /* Pin replaces Copy ID only on the account tray, never in a preview. */
   .session-row-actions .pin-action ~ .copy-action { display: none; }
+  .add-bar { min-height: 44px; padding-block: var(--fw-s2) max(var(--fw-s2), env(safe-area-inset-bottom, 0px)); font-size: var(--fw-text-lg); }
+  .add-bar > small, .add-offer-words { font-size: var(--fw-text-sm); }
+  .add-choice { min-height: 30px; }
   .session-row-body, .session-more { min-height: 36px; }
   .session-row:has(.preview-action) .session-row-body {
     /* Reveal the tray over the end of the row, not over its name. */

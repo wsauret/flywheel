@@ -124,6 +124,8 @@ test("hub admission gives one project a durable grant and carries each switch ta
     folders: () => projectFolders(record.projectRoot), forget: () => {}, watch: () => () => {},
     setProjectColor: (id: ProjectId, slot: number) => { colors.push([id, slot]) },
   }
+  const callers: string[] = []
+  const choices: unknown[] = []
   let hub!: ReturnType<typeof createAccountHubHandler>
   const hubOrigin = "http://127.0.0.1:41000"
   const options = {
@@ -134,6 +136,17 @@ test("hub admission gives one project a durable grant and carries each switch ta
       hub = createAccountHubHandler(config, hubOrigin)
       return { origin: hubOrigin, held: () => true, stop: () => {} }
     },
+    projectOffers: (caller: string) => ({
+      read: async () => {
+        callers.push(caller)
+        return [{ id: "opaque", name: "beta", kind: "new" as const, folder: "/private/beta", means: "inside /private" }]
+      },
+      add: async (choice: { readonly kind: "offer"; readonly id: string }) => {
+        callers.push(caller)
+        choices.push(choice)
+        return { kind: "added" as const, project: second.id }
+      },
+    }),
     serveWeb: async (write: (lines: Uint8Array) => Promise<void>) => write(new TextEncoder().encode("catalog\n")),
   }
   let addresses = startAccountWebAddresses(options)
@@ -145,12 +158,14 @@ test("hub admission gives one project a durable grant and carries each switch ta
     const ticket = (url: string) => new URLSearchParams(new URL(url).hash.slice(1)).get("account")
     expect(ticket(link)).toBeTruthy()
     expect(link).not.toContain(key)
-    const ask = (operation: string, credential: string | null, body?: unknown, id = record.id, served = origin) =>
+    const tab = crypto.randomUUID()
+    const ask = (operation: string, credential: string | null, body?: unknown, id = record.id, served = origin, client: string = tab) =>
       addresses.accountResponse(id, new Request(served + "/account/installed/" + operation, {
-        method: "POST", headers: { "X-Flywheel-Account": credential ?? "" }, body: JSON.stringify(body),
+        method: "POST", headers: { "X-Flywheel-Account": credential ?? "", "X-Flywheel-Client": client }, body: JSON.stringify(body),
       }), served)
     for (const denied of [null, "a", key]) {
       expect((await ask("feed", denied)).status).toBe(403)
+      expect((await ask("offers", denied, { kind: "read" })).status).toBe(403)
       expect((await ask("forget", denied, { projectId: second.id })).status).toBe(403)
       expect((await ask("color", denied, { projectId: second.id, slot: 3 })).status).toBe(403)
       expect((await ask("open", denied, { projectId: second.id, target: { kind: "new" } })).status).toBe(403)
@@ -162,6 +177,16 @@ test("hub admission gives one project a durable grant and carries each switch ta
     expect((await ask("feed", grant, undefined, second.id)).status).toBe(403)
     expect((await ask("feed", grant, undefined, record.id, "http://127.0.0.1:43200")).status).toBe(403)
     expect(await (await ask("feed", grant)).text()).toBe("catalog\n")
+    expect((await ask("offers", grant, { kind: "folders", path: "/private" })).status).toBe(400)
+    expect((await ask("offers", grant, { kind: "offer", id: "opaque", path: "/private" })).status).toBe(400)
+    expect(await (await ask("offers", grant, { kind: "read" })).json()).toEqual([{ id: "opaque", name: "beta", kind: "new" }])
+    const choice = { kind: "offer", id: "opaque" }
+    expect(await (await ask("offers", grant, choice)).json()).toEqual({ kind: "added", project: second.id })
+    await ask("offers", grant, { kind: "read" }, record.id, origin, crypto.randomUUID())
+    expect(callers).toHaveLength(3)
+    expect(callers[1]).toBe(callers[0])
+    expect(callers[2]).not.toBe(callers[0])
+    expect(choices).toEqual([choice])
     expect((await ask("color", grant, { projectId: second.id, slot: 12 })).status).toBe(400)
     expect((await ask("color", grant, { projectId: second.id, slot: 3 })).status).toBe(204)
     expect(colors).toEqual([[second.id, 3]])
@@ -175,6 +200,9 @@ test("hub admission gives one project a durable grant and carries each switch ta
     expect(await (await enterDestination()).json()).toMatchObject({ projectId: second.id, target })
     expect((await enterDestination()).status).toBe(403)
     expect(await (await ask("forget", grant, { projectId: second.id })).json()).toBe("in-use")
+    const added = await (await post("/projects/" + second.id + "/new", key)).json()
+    const arrive = await ask("enter", ticket(added.link), undefined, second.id, new URL(added.link).origin)
+    expect(await arrive.json()).toMatchObject({ projectId: second.id, target: { kind: "new" } })
     addresses.stop()
     addresses = startAccountWebAddresses(options)
     expect(await (await ask("enter", grant)).json()).toMatchObject({ projectId: record.id, grant })

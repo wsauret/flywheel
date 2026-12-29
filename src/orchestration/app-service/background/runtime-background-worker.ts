@@ -31,6 +31,7 @@ import { createTranscriptSearch, searchableSessions } from "../../session/conver
 import type { ChatSearchRequest, ChatSearchResult, TranscriptSearchRequest, TranscriptSearchResult } from "../../../protocol/transcript/transcript-protocol-types.js"
 import { catalogSessionKinds, createSessionMetadataProjection, sessionsFromProjection } from "../../session/metadata/session-metadata-projection.js"
 import { acquireSessionSummaryIndex, type SessionSummaryIndex, type TotalsWanted } from "../../session/metadata/catalog/summary-index/session-summary-index.js"
+import { discoverProjects } from "./project-discovery.js"
 import { createClosedProjects } from "./closed-project-chats.js"
 import { createRuntimeBackgroundOperations, createRuntimeBackgroundProjectMap } from "./runtime-background-projects.js"
 import type { RuntimeBackgroundSummaryResult } from "../../../protocol/rpc/runtime-protocol-schemas.js"
@@ -183,6 +184,7 @@ export async function runRuntimeBackgroundWorker(worker: WorkerSelf, init: Runti
         RuntimeBackgroundRecall: ({ conversationId, contract, ...project }) => fromPromise(() => projectOf(project).recall(conversationId, contract)),
         RuntimeBackgroundTranscriptSearch: ({ request, ...project }) => fromPromise(() => projectOf(project).transcriptSearch(request)),
         RuntimeBackgroundChatSearch: ({ request, ...project }) => fromPromise((signal) => projectOf(project).findChats(request, signal)),
+        RuntimeBackgroundDiscoverProjects: (request) => fromPromise(() => jobs.run(async () => discoverProjects(request))),
         RuntimeBackgroundClosedChats: ({ projects: requests }) => fromPromise(async () => await closedProjects?.read(requests) ?? []),
         RuntimeBackgroundReleaseClosedChats: ({ projectRoot }) => fromPromise(async () => { closedProjects?.release(projectRoot) }),
         RuntimeBackgroundReleaseProject: ({ stateDir }) => fromPromise(async () => projects.release(requestStateDir(stateDir))),

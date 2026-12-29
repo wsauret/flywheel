@@ -1,6 +1,8 @@
 import { Redacted, type Schema } from "effect"
 import { join } from "node:path"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import type { ProjectOfferRequest } from "../../../../protocol/runtime/project-offers.js"
+import type { ProjectOffers } from "../../../../protocol/client/projects/add-project.js"
 import type { FolderOfClient } from "./project-of-client.js"
 import { startRefusalOf } from "../../../../protocol/runtime/serve-handshake.js"
 import { startupPhase, type StartupReached } from "../../../../protocol/runtime/startup-steps.js"
@@ -36,6 +38,18 @@ interface ConnectionAdmission {
   opening?: Promise<AccountProjectConnection>
   /** Aborts when the connection of an attach that opens no project closes before its request ends. */
   withdrawn?: AbortController
+}
+
+async function serveOffers(offers: ProjectOffers, request: ProjectOfferRequest, answer: (payload: Schema.Json) => Promise<void>, closed: AbortSignal): Promise<void> {
+  if (request.kind === "read") {
+    for (const offer of await offers.read()) {
+      if (closed.aborted) break
+      await answer(offer)
+    }
+  } else if (request.kind === "folders") {
+    if (!offers.folders) throw new Error("This client cannot choose a path.")
+    await answer(await offers.folders(request.path))
+  } else await answer(await offers.add(request))
 }
 
 /** Admit account-socket connections and route their remaining protocol bytes
@@ -90,6 +104,7 @@ export function createAccountSocketRouter<Connection extends object | string | n
    *  `write`, whose promise settles once the socket took them, and settles
    *  after `closed` aborts. */
   readonly feed: (write: (lines: Uint8Array) => Promise<void>, closed: AbortSignal) => Promise<void>
+  readonly projectOffers: (caller: string) => ProjectOffers
   /** Serves the rows of the Projects view on one connection, as `feed` serves its lines. */
   readonly projectRows: (write: (lines: Uint8Array) => Promise<void>, closed: AbortSignal) => Promise<void>
   /** Does one act on a project and answers what became of it. `closed` aborts when the client closes first. */
@@ -197,7 +212,7 @@ export function createAccountSocketRouter<Connection extends object | string | n
         connections.delete(connection)
         return "accepted"
       }
-      if (result.intent === "module") {
+      if (result.intent === "module" || result.intent === "offers") {
         if (result.remainder.length > 0) {
           connections.delete(connection)
           return "rejected"
@@ -205,7 +220,9 @@ export function createAccountSocketRouter<Connection extends object | string | n
         const withdrawn = new AbortController()
         pending.withdrawn = withdrawn
         try {
-          await options.moduleRequest(result.module, result.request, (payload) => withdrawn.signal.aborted ? Promise.resolve() : send(connection, { kind: "answer", payload }), withdrawn.signal)
+          const answer = (payload: Schema.Json) => withdrawn.signal.aborted ? Promise.resolve() : send(connection, { kind: "answer", payload })
+          if (result.intent === "module") await options.moduleRequest(result.module, result.request, answer, withdrawn.signal)
+          else await serveOffers(options.projectOffers(result.caller), result.request, answer, withdrawn.signal)
           if (!withdrawn.signal.aborted) await send(connection, { kind: "end" })
         } catch (cause) {
           if (!withdrawn.signal.aborted) await send(connection, { kind: "failed", error: errorMessage(cause) })

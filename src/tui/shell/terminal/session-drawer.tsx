@@ -73,6 +73,7 @@ export function createSessionDrawer(deps: {
   readonly front: Accessor<{ readonly project: string; readonly sessionId: string | undefined }>
   readonly now: Accessor<number>
   readonly toast: ToastState
+  readonly offers?: AccountProjects["offers"]
   /** Does an act on a project of this machine. Absent for a terminal on another machine. */
   readonly projectAct: AccountProjects["request"] | undefined
   readonly clipboard: Clipboard
@@ -97,7 +98,10 @@ export function createSessionDrawer(deps: {
   const [loaded, setLoaded] = createSignal<LoadedList>()
   const controller = createLazyController(kernelModalControllers.sessions, (code) => {
     const list = createList(code)
-    const cursorRow = createMemo(() => list.isOpen() ? list.sessionModalResult().rows[list.modalCursor()] : undefined)
+    const cursorRow = createMemo(() => {
+      const row = list.isOpen() ? list.sessionModalResult().rows[list.modalCursor()] : undefined
+      return row?.kind === "note" || row?.kind === "header" ? undefined : row
+    })
     setLoaded({ code, list, drawn: drawnList(list), row: code.createRestingRow(cursorRow) })
     return list
   })
@@ -112,6 +116,7 @@ export function createSessionDrawer(deps: {
       keys: { resolve: deps.resolveKey, closingArrow: () => side() === "right" ? "left" : "right", ...deps.hops },
       now: deps.now,
       chats: deps.chats,
+      offers: deps.offers,
       connected,
       connections: deps.connections,
       front: deps.front,

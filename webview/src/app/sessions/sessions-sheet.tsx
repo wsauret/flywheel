@@ -25,8 +25,9 @@ export function SessionsSheet() {
   const searchFirst = matchMedia("(pointer: fine)").matches
   return (
     <><Sheet
-      title={<Show when={browser.account} fallback={KERNEL_COMMAND_NAMES.sessions}><browser.Title /> · {browser.subtitle()}</Show>}
-      onBack={browser.scope() ? browser.back : undefined}
+      title={<Show when={browser.account || browser.adding()} fallback={KERNEL_COMMAND_NAMES.sessions}><browser.Title /> · {browser.subtitle()}</Show>}
+      onBack={browser.scope() || browser.adding() ? browser.back : undefined}
+      footer={browser.offers && !browser.adding() && !browser.scope() ? <browser.AddBar /> : undefined}
       fill
       onClose={client.closeSheet}
       tools={<browser.NewButton />}

@@ -6,6 +6,7 @@ import pageScript from "../../../../src/orchestration/app-service/account/web-se
 const KEY = "k".repeat(48)
 
 interface View {
+  readonly picker?: string
   readonly title?: string
   readonly body?: string
   readonly next?: string
@@ -28,6 +29,12 @@ function openPage(hash: string, storage: Map<string, string>, answers: (path: st
   const events: string[] = []
   const listeners = new Map<string, (event: PageEvent) => void>()
   const timers = new Map<number, () => void>()
+  const root = {
+    mountPicker(_root: HTMLElement, _post: (path: string, init: RequestInit) => Promise<Response>, close: () => void) {
+      listeners.set("back", close)
+      return () => { listeners.delete("back") }
+    },
+  }
   let timerId = 0
   const location = {
     hash,
@@ -40,13 +47,18 @@ function openPage(hash: string, storage: Map<string, string>, answers: (path: st
     history: { replaceState: (_state: null, _title: string, url: string) => { location.hash = ""; events.push(`address ${url}`) } },
     localStorage: { getItem: (name: string) => storage.get(name) ?? null, setItem: (name: string, value: string) => { storage.set(name, value) } },
     document: {
+      createElement: () => ({
+        addEventListener(type: string, run: () => void) { if (type === "load") queueMicrotask(run) },
+        remove() {},
+      }),
+      head: { append() {} },
       querySelector: (selector: string) => selector === "main"
         ? {
           addEventListener: (type: string, listener: (event: PageEvent) => void) => { listeners.set(type, listener) },
           cloneNode: () => ({ innerHTML: "" }),
           isEqualNode: (wanted: { readonly innerHTML: string }) => { events.push(`show ${wanted.innerHTML}`); return true },
         }
-        : { innerHTML: selector },
+        : selector === "#root" ? root : { innerHTML: selector },
     },
     addEventListener: (type: string, listener: (event: PageEvent) => void) => { listeners.set(type, listener) },
     setTimeout: (run: () => void) => {
@@ -69,6 +81,9 @@ function openPage(hash: string, storage: Map<string, string>, answers: (path: st
   }
   return {
     settled,
+    dismiss(event: "back" | "pagehide") {
+      listeners.get(event)?.({})
+    },
     /** A second passes. */
     async tick() {
       const due = [...timers.values()]
@@ -98,6 +113,32 @@ const service = (code: string) => (path: string, credential: string): Answer => 
 }
 
 describe("the hub's page", () => {
+  test("Back from Add project resumes the changing list, but leaving the page does not", async () => {
+    const next = "/projects?notice=removed"
+    const visit = () => openPage("", new Map([["flywheel.hub.key.v1", KEY]]), (path) => {
+      if (path === "/picker") return { status: 200, view: { picker: "/client" } }
+      if (path === "/projects/a/forget") return { status: 200, view: { body: "closing", next } }
+      if (path === next) return { status: 200, view: { body: "closed" } }
+      return { status: 200, view: { body: "the list", next: "/projects" } }
+    })
+    const page = visit()
+    await page.settled()
+    expect(await page.click("/projects/a/forget")).toEqual([`POST /projects/a/forget ${KEY}`, "show closing"])
+    expect(await page.click("/picker")).toEqual([`POST /picker ${KEY}`])
+    expect(await page.tick()).toEqual([])
+    page.dismiss("back")
+    expect(await page.tick()).toEqual([`POST ${next} ${KEY}`, "show closed"])
+    expect(await page.tick()).toEqual([])
+    for (const back of [false, true]) {
+      const leaving = visit()
+      await leaving.settled()
+      expect(await leaving.click("/picker")).toEqual([`POST /picker ${KEY}`])
+      if (back) leaving.dismiss("back")
+      leaving.dismiss("pagehide")
+      expect(await leaving.tick()).toEqual([])
+    }
+  })
+
   test("exchanges the link's code for the key once, and the browser keeps the key for later tabs", async () => {
     const storage = new Map<string, string>()
     // The code leaves the address before anything is asked with it.

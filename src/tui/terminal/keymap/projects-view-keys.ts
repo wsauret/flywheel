@@ -1,4 +1,4 @@
-import type { SessionListKey } from "./session-list-keys.js"
+import { SESSION_LIST_KEYS, type SessionListKey } from "./session-list-keys.js"
 
 /** The keys of the Projects view. A row action beside Enter is a ctrl chord
  *  that the text field does not need, so it never competes with the search
@@ -6,6 +6,7 @@ import type { SessionListKey } from "./session-list-keys.js"
  *  here. */
 export const PROJECTS_VIEW_KEYS = {
   newChat: { key: "enter", label: "start a session", shortLabel: "new session" },
+  add: SESSION_LIST_KEYS.addProject,
   placeGone: { key: "enter", label: "give it another folder", shortLabel: "another folder" },
   place: { key: "ctrl+r", label: "give it another folder", shortLabel: "another folder" },
   delete: { key: "ctrl+d", label: "delete its data", shortLabel: "delete data" },

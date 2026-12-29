@@ -13,13 +13,15 @@ import { firstSelectableRow, matchAction } from "../../../../components/modal/se
 import { commandNotice } from "../../../../context/toast.js"
 import { chooseProjectColor } from "../../../../modals/session-picker/project-color-picker.js"
 import { chatName } from "../../../../modals/session-picker/picker-helpers.js"
-import { chatRowId, firstHiddenChat, heldProjectAdvice, isSelectablePickerRow, pickerRowsFor, shownPickerRows, type ConnectedCatalog, type PickerRows } from "../../../../modals/session-picker/picker-rows.js"
+import { chatRowId, firstHiddenChat, firstPreview, heldProjectAdvice, isSelectablePickerRow, pickerRowsFor, shownPickerRows, type ConnectedCatalog, type PickerRows } from "../../../../modals/session-picker/picker-rows.js"
 import type { PickerChatRow, PickerCorruptRow, PickerFoundRow, PickerRow, SelectablePickerRow, SessionPickerResult, SessionRenameState } from "../../../../modals/session-picker/picker-types.js"
 import { copyNotice } from "../../../../terminal/clipboard.js"
-import { SESSION_ROW_KEYS } from "../../../../terminal/keymap/session-list-keys.js"
+import { ADD_PROJECT_KEYS, SESSION_LIST_KEYS, SESSION_ROW_KEYS } from "../../../../terminal/keymap/session-list-keys.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY, type TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
 import { createKeyedListSelection } from "../create-keyed-list-selection.js"
 import { createSessionPins } from "./create-session-pins.js"
+import { ADD_PROJECT_COPY } from "../../../../../protocol/client/projects/add-project.js"
+import { createAddProject, removeProject } from "./create-add-project.js"
 import { createMessageSearch } from "./create-message-search.js"
 import type { SessionModalAction, SessionModalDeps, SessionModalHook } from "./use-session-modal-types.js"
 
@@ -92,6 +94,16 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     return matches
   })
 
+  const adding = deps.offers && createAddProject(deps.offers, filterQuery, (path) => {
+    handleSessionFilter(path)
+    filterEditor.resetEphemeralState({ cursor: path.length })
+  }, deps.newChat)
+  const addPage = () => adding?.page() === true
+  const canAdd = () => adding !== undefined && !scope() && !addPage()
+  // The fixed action is reachable by arrows, but never takes the cursor from
+  // an exact session id or a search still waiting for its first result.
+  const [projectAction, setProjectAction] = createSignal<"add" | "offer">()
+
   // Chats found by their messages go below every title match, so an answer
   // never moves a row above it (PI-INTERACTION-178).
   const search = () => createMessageSearch({
@@ -149,21 +161,47 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     return [{ kind: "search", id: "search", projects: others }]
   })
 
-  const selection = createKeyedListSelection(() => [...titleRows().rows, ...foundRows(), ...searchRows()].map((row) => isSelectablePickerRow(row) ? row.id : undefined))
+  const trailingRows = createMemo((): readonly PickerRow[] => {
+    const offers = canAdd() ? adding?.inSearch() ?? [] : []
+    const rows = [...foundRows(), ...searchRows()]
+    if (offers.length && (titleRows().rows.length || rows.length)) rows.push({ kind: "header", id: "spacer:offers", label: "" })
+    return [...rows, ...offers]
+  })
+  const selection = createKeyedListSelection(() => {
+    const rows = adding?.page() ? adding.rows() : [...titleRows().rows, ...trailingRows()]
+    // Keep offers reachable by arrow while the automatic cursor waits for a chat.
+    const wait = canAdd() && searching() && !projectAction()
+    return rows.map((row) => {
+      if (wait && (row.kind === "offer" || row.kind === "retry")) return undefined
+      return isSelectablePickerRow(row) ? row.id : undefined
+    })
+  })
   const currentResult = createMemo<SessionPickerResult>(() => {
+    if (adding?.page()) return {
+      rows: adding.rows(), addView: { backArrow: deps.keys.closingArrow(), back: leaveAdd },
+      totalMatches: 0, capped: false, effectiveHighlightQuery: "", searchingMessages: false,
+    }
     const titles = titleRows()
     const { totalMatches, capped, effectiveHighlightQuery } = titles
     const visible = titles.beyond.size > 0 || capped ? shownPickerRows(titles, selection.key()) : titles.rows
-    const rows = [...visible, ...foundRows(), ...searchRows()]
+    const rows = [...visible, ...trailingRows()]
+    if (canAdd()) rows.push({ kind: "add", id: "add" })
     const focused = scope()
-    return { rows, ...(focused ? { projectView: { name: focused.name, count: projectAt(focused.id)?.listedCount ?? 0, colorSlot: projectAt(focused.id)?.colorSlot, backArrow: deps.keys.closingArrow(), backToProjects } } : {}), totalMatches, capped, effectiveHighlightQuery, searchingMessages: searching() }
+    return {
+      rows, totalMatches, capped, effectiveHighlightQuery, searchingMessages: searching(),
+      ...(canAdd() && !several() ? { meaning: ADD_PROJECT_COPY.meaning } : {}),
+      ...(focused ? { projectView: { name: focused.name, count: projectAt(focused.id)?.listedCount ?? 0, colorSlot: projectAt(focused.id)?.colorSlot, backArrow: deps.keys.closingArrow(), backToProjects } } : {}),
+    }
   })
   const modalCursor = createMemo((): number => {
+    if (projectAction() === "add" && canAdd()) return currentResult().rows.length - 1
     const selected = selection.key()
-    return Math.max(0, currentResult().rows.findIndex((row) => isSelectablePickerRow(row) && row.id === selected))
+    const index = currentResult().rows.findIndex((row) => isSelectablePickerRow(row) && row.id === selected)
+    return index === -1 && currentResult().rows[0]?.kind === "add" ? -1 : Math.max(0, index)
   })
   const setModalCursor = (index: number): void => {
     const row = currentResult().rows[index]
+    setProjectAction(row?.kind === "add" ? "add" : row?.kind === "offer" || row?.kind === "retry" ? "offer" : undefined)
     selection.choose(isSelectablePickerRow(row) ? row.id : undefined)
   }
 
@@ -183,6 +221,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   }
 
   function listClosed(): void {
+    adding?.close()
     globalSearch.stop()
     projectSearch.stop()
     unsearchable.clear()
@@ -191,16 +230,12 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     resetEditors()
   }
 
-  function firstPreview(rows: readonly PickerRow[]): number {
-    const first = rows.findIndex((row) => row.kind === "session" || row.kind === "found")
-    return first < 0 ? firstSelectableRow(rows, isSelectablePickerRow) : first
-  }
-
   function openSessionsModal(): void {
     batch(() => {
       pins.refresh()
       setFilterQuery("")
       setScope(undefined)
+      setProjectAction(undefined)
       selection.choose(undefined)
       entry = deps.modal.replace(LIST_ENTRY, { onKey: handleKey, onPaste: handlePaste, onClose: listClosed, route: { kind: "sessions" }, drawnByOpener: true })
       const { rows } = currentResult()
@@ -280,6 +315,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   }
 
   const newSession = createMemo(() => {
+    if (addPage()) return undefined
     const row = selectedPickerRow()
     const only = list().projects.length === 1 ? list().projects[0]?.project : undefined
     const project = row && "project" in row ? row.project : only
@@ -312,8 +348,38 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     })
   }
 
+  type OverviewPosition = { query: string; key: string | undefined; action: ReturnType<typeof projectAction> }
+  let overview: OverviewPosition
+
+  /** Opens the page of Add project. It takes the search text with it, because a
+   *  person who did not find a project by name looks for its folder next. */
+  function showAdd(): void {
+    if (!adding || addPage()) return
+    overview = { query: filterQuery(), key: selection.key(), action: projectAction() }
+    batch(() => {
+      setProjectAction(undefined)
+      setModalConfirmDelete(undefined)
+      adding.show()
+      selection.select(firstSelectableRow(currentResult().rows, isSelectablePickerRow))
+    })
+  }
+
+  function leaveAdd(): void {
+    batch(() => {
+      adding?.leave()
+      setFilterQuery(overview.query)
+      adding?.change()
+      filterEditor.resetEphemeralState({ cursor: overview.query.length })
+      setProjectAction(overview.action)
+      selection.choose(overview.key)
+    })
+  }
+
   function activateRow(row: SelectablePickerRow): void {
     switch (row.kind) {
+      case "add": return showAdd()
+      case "retry": return adding?.retry()
+      case "offer": void adding?.choose(row.row); return
       case "session":
       case "found": return openChat(row)
       case "new": return startChat(row.project)
@@ -469,16 +535,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     const { forget } = deps.chats
     const { state: { kind }, id } = project
     if (forget === undefined || (kind !== "asleep" && kind !== "failed") || deps.connected().has(id)) return undefined
-    return () => { void removeProject(project, forget) }
-  }
-
-  async function removeProject({ id, label }: FeedProjectChats, forget: NonNullable<SessionModalDeps["chats"]["forget"]>): Promise<void> {
-    try {
-      if (await forget(id) === "in-use") showToast({ message: `${label} is in use, so it stays in the list`, variant: "warning" })
-      else showToast({ message: `Removed ${label} from the list. It comes back when you open it on this machine.`, variant: "info" })
-    } catch (error) {
-      showToast({ message: `Could not remove ${label}: ${extractErrorMessage(error)}`, variant: "error" })
-    }
+    return () => { void removeProject(project, forget, showToast, adding?.invalidate) }
   }
 
   function actionsForRow(row: SelectablePickerRow): SessionModalAction[] {
@@ -490,8 +547,11 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
         ...(row.color ? [{ ...SESSION_ROW_KEYS.projectColor, onTrigger: row.color }] : []),
         ...(row.remove ? [{ ...SESSION_ROW_KEYS.removeProject, onTrigger: row.remove }] : []),
       ]
+      case "retry":
+      case "offer":
       case "more":
       case "waiting":
+      case "add":
       case "search": return []
     }
   }
@@ -499,6 +559,10 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   const sessionModalActions = (): readonly SessionModalAction[] => {
     if (renameState() !== undefined) return []
     const row = selectedPickerRow()
+    if (adding?.path()) return [
+      ...(!row ? [{ ...ADD_PROJECT_KEYS.checkPath, onTrigger: () => { void adding.resolvePath(false) } }] : []),
+      { ...SESSION_LIST_KEYS.complete, onTrigger: () => { void adding.resolvePath(true, selectedPickerRow()) } },
+    ]
     return row ? actionsForRow(row) : []
   }
 
@@ -508,6 +572,11 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
    *  bindings (such as ctrl+e for line end) yield to the footer's actions. */
   function handleActionKey(evt: ListModalKeyEvent): boolean {
     if (!evt.ctrl || evt.meta || evt.shift || evt.super) return false
+    if (canAdd() && evt.name.toLowerCase() === "a") {
+      evt.preventDefault?.()
+      showAdd()
+      return true
+    }
     const row = selectedPickerRow()
     const action = row ? matchAction(`ctrl+${evt.name.toLowerCase()}`, actionsForRow(row)) : undefined
     if (!action) return false
@@ -526,7 +595,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
       return true
     }
     const plain = !evt.ctrl && !evt.meta && !evt.shift && !evt.super
-    if (plain && evt.name === keys.closingArrow() && filterQuery() === "") return take(scope() ? backToProjects : close)
+    if (plain && evt.name === keys.closingArrow() && filterQuery() === "") return take(addPage() ? leaveAdd : scope() ? backToProjects : close)
     switch (keys.resolve(evt)) {
       case "new": return take(newSession()?.start)
       case "sessions": return take(close)
@@ -560,6 +629,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     onSelect: () => {
       const row = selectedPickerRow()
       if (row) activateRow(row)
+      else if (adding?.page()) void adding.resolvePath(false)
       else openUnlisted()
     },
     onClose: close,
@@ -582,6 +652,11 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
         selectModalItem(name === "up" ? firstSelectableRow(rows, isSelectablePickerRow) : Math.max(0, rows.findLastIndex(isSelectablePickerRow)))
         return true
       }
+      if (addPage() && name === "tab") {
+        evt.preventDefault?.()
+        void adding?.resolvePath(true, selectedPickerRow())
+        return true
+      }
       return handleActionKey(evt) || handleTerminalKey(evt)
     },
     textInput: (evt) => { filterEditor.handleKey(evt) },
@@ -595,11 +670,16 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   function handleSessionFilter(query: string): void {
     batch(() => {
       setFilterQuery(query)
+      if (!scope()) adding?.change()
       // Clearing search keeps Enter on a chat, not the new session action above it.
-      setModalCursor(firstPreview(currentResult().rows))
+      const rows = currentResult().rows
+      const first = firstPreview(rows)
+      setProjectAction(undefined)
+      const row = rows[first]
+      selection.choose(isSelectablePickerRow(row) ? row.id : undefined)
       setModalConfirmDelete(undefined)
     })
-    messages().update()
+    if (!addPage()) messages().update()
   }
 
   return {
@@ -615,6 +695,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     previewClient: connections.look,
     isOpen,
     openSessionsModal,
+    openAddProject: () => { openSessionsModal(); showAdd() },
     togglePin: pins.toggle,
     closeSessionsModal: close,
     selectModalItem,

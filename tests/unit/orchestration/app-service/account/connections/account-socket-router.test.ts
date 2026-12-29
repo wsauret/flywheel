@@ -22,6 +22,7 @@ const unserved = {
   moduleRequest: async (): Promise<void> => { throw new Error("no module service in this test"); },
   feed: async (): Promise<void> => { throw new Error("no feed in this test"); },
   forgetProject: (): "unknown" => "unknown",
+  projectOffers: (): never => { throw new Error("no picker in this test"); },
   projectRows: async (): Promise<void> => { throw new Error("no Projects view in this test"); },
   projectAct: async (): Promise<never> => { throw new Error("no act on a project in this test"); },
 };
@@ -571,6 +572,10 @@ describe("account socket router", () => {
         forgotten.push(project);
         return "in-use";
       },
+      projectOffers: (caller) => ({
+        read: async () => [{ kind: "used", id: caller, name: "data" }],
+        add: async () => ({ kind: "refused", reason: "No such entry" }),
+      }),
       projectRows: async (write, closed) => {
         views.push(closed);
         await write(encoder.encode("row\n"));
@@ -591,6 +596,8 @@ describe("account socket router", () => {
     expect(feeds[0]?.aborted).toBe(true);
     expect(await router.receive("broken", attach)).toBe("accepted");
     expect(await router.receive("forget", encoder.encode(encodeAccountAttach({ intent: "forget", project: "opaque-a", credential })))).toBe("accepted");
+    const offers = encoder.encode(encodeAccountAttach({ intent: "offers", credential, caller: "terminal", request: { kind: "read" } }));
+    expect(await router.receive("offers", offers)).toBe("accepted");
     const view = router.receive("view", encoder.encode(encodeAccountAttach({ intent: "projects", credential })));
     router.close("view");
     expect(await view).toBe("accepted");
@@ -605,12 +612,14 @@ describe("account socket router", () => {
       "feed line\n",
       'broken {"flywheel":"account.attach.failed","error":"the known projects could not be read"}\n',
       'forget {"flywheel":"account.forget","outcome":"in-use"}\n',
+      'offers {"flywheel":"account.module.answer","payload":{"kind":"used","id":"terminal","name":"data"}}\n',
+      'offers {"flywheel":"account.module.end"}\n',
       "view row\n",
       'act {"flywheel":"account.project","answer":{"kind":"refused","refusal":{"kind":"open-here"}}}\n',
       'failed act {"flywheel":"account.attach.failed","error":"only a deletion is answered"}\n',
     ]);
     expect(forgotten).toEqual(["opaque-a"]);
-    expect(admitted).toEqual(["feed", "broken", "forget", "view", "act", "failed act", "trailing"]);
+    expect(admitted).toEqual(["feed", "broken", "forget", "offers", "view", "act", "failed act", "trailing"]);
     expect(feeds).toHaveLength(2);
     expect(opens).toBe(0);
   });

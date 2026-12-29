@@ -72,6 +72,7 @@ export interface AccountWebAddressOptions<Runtime extends BrowserProject> {
   readonly known: Pick<ProjectStates, "list" | "read" | "forget" | "setProjectColor">
   readonly assets: Pick<ControlUiAssets, "prepare" | "openable">
   readonly serveWeb?: AccountFeed["serveWeb"]
+  readonly projectOffers?: AccountHubOptions["projectOffers"]
   readonly startHub?: (options: AccountHubOptions) => Hub
 }
 
@@ -99,6 +100,7 @@ export function startAccountWebAddresses<Runtime extends BrowserProject>(options
   const hubOptions: AccountHubOptions = {
     lane: options.lane,
     key,
+    projectOffers: options.projectOffers, assets,
     listProjects: async () => known.list().map((project) => hubProject(project, service.project(project.id), assets.prepare(), service.released(project.id))),
     openProject: async (named, explicitOpen) => {
       const project = registry.read(entryName(named))
@@ -115,7 +117,7 @@ export function startAccountWebAddresses<Runtime extends BrowserProject>(options
     },
     forgetProject: async (id) => known.forget(id),
   }
-  const sessions = options.serveWeb && createBrowserSessions(options.lane, key, hubOptions.openProject, hubOptions.forgetProject, options.serveWeb, known.setProjectColor)
+  const sessions = options.serveWeb && createBrowserSessions(options.lane, key, hubOptions.openProject, hubOptions.forgetProject, options.serveWeb, known.setProjectColor, options.projectOffers)
   const hub = (options.startHub ?? startAccountHub)({ ...hubOptions, handoff: sessions?.handoff })
   // Only older pages omit their lane. The other service owns its release
   // record, so only a fresh read can tell whether this is a stale redial.

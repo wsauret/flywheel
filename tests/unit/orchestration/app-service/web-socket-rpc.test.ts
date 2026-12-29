@@ -66,6 +66,7 @@ describe("authenticated loopback web socket server", () => {
           expect(yield* status({ ...admitted, Authorization: "Bearer wrong" }, "/account/installed/feed")).toBe(403)
           expect(yield* status(admitted, "/account/installed/feed")).toBe(ready ? 202 : 503)
           expect(yield* status(admitted, "/account/installed/color")).toBe(ready ? 202 : 503)
+          expect(yield* status(admitted, "/account/installed/offers")).toBe(ready ? 202 : 503)
           // Authorization does not depend on readiness. Only an authorized
           // page can receive the transient response before sockets are accepted.
           expect(yield* status({ Origin: endpoint.origin, ...token }, "/socket/dev")).toBe(409)

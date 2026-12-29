@@ -86,6 +86,9 @@ function createList(options: Parameters<typeof withList>[0]) {
       case "session":
       case "found": return `${row.project.id}/${row.chat.id}`
       case "new": return row.project.label
+      case "offer":
+      case "add":
+      case "retry":
       case "more":
       case "waiting":
       case "search": return commandRowText(row)

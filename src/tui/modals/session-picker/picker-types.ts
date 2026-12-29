@@ -6,6 +6,7 @@ import type { AccountFeedChat } from "../../../protocol/rpc/account-feed.js"
 import type { FoundChat } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { SessionListKey } from "../../terminal/keymap/session-list-keys.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
+import type { AddProjectRow } from "../../../protocol/client/projects/add-project.js"
 import type { SessionPreviewAppService } from "./use-session-preview.js"
 
 /** Every row's `id` is its identity: it stays while the row moves, and a chat's names its project too. */
@@ -25,6 +26,19 @@ interface PickerHeaderRow {
   readonly path?: string
 }
 
+/** A folder that the machine offers to add. Enter makes it a project or opens the one that it has. */
+export interface PickerOfferRow {
+  readonly kind: "offer"
+  readonly id: string
+  readonly row: AddProjectRow
+  /** Its line starts with "Add project", as among the results of a search for sessions. */
+  readonly named?: true
+  /** It was chosen, and its session is not in front yet. */
+  readonly opening?: true
+  /** Why it was refused. */
+  readonly problem?: string
+}
+
 /** One line that the cursor passes over: why a project's chats are missing,
  *  that they are still read, or how far a message search is. */
 interface PickerNoteRow {
@@ -32,6 +46,8 @@ interface PickerNoteRow {
   readonly id: string
   readonly text: string
   readonly failed: boolean
+  /** Shows every word, on more lines when it needs them. */
+  readonly whole?: true
 }
 
 interface ChatRow {
@@ -76,13 +92,21 @@ export interface PickerCorruptRow {
 
 /** A row that Enter runs instead of opening a chat. */
 export type PickerCommandRow =
+  | PickerOfferRow
   | { readonly kind: "new"; readonly id: string; readonly project: FeedProjectChats; readonly path?: string; readonly state?: string; readonly remove?: () => void; readonly color?: () => void }
   | { readonly kind: "more"; readonly id: string; readonly project: FeedProjectChats; readonly count: number }
   | { readonly kind: "waiting"; readonly id: string; readonly project: FeedProjectChats }
   | { readonly kind: "search"; readonly id: string; readonly projects: readonly FeedProjectChats[] }
+  /** Add project, which the list draws in its own place and never scrolls. */
+  | { readonly kind: "retry"; readonly id: "retry" }
+  | { readonly kind: "add"; readonly id: "add" }
 
 /** The rows the session picker shows for the current filter. */
 export interface SessionPickerResult {
+  /** The page of Add project, in the place of the sessions. */
+  readonly addView?: { readonly backArrow: "left" | "right"; back(): void }
+  /** The words under Add project, while the person has at most one project. */
+  readonly meaning?: string
   readonly projectView?: { readonly name: string; readonly count: number; readonly colorSlot?: number | undefined; readonly backArrow: "left" | "right"; backToProjects(): void }
   readonly rows: readonly PickerRow[]
   readonly totalMatches: number

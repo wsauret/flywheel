@@ -34,6 +34,7 @@ export function SessionRail() {
       <div class="rail-list scroll-edges" ref={scrollEdges} role="listbox" aria-label="Session list">
         <BrowserList browser={browser} actions={actions} />
       </div>
+      <browser.AddBar />
     </aside><browser.Picker /></>
   )
 }

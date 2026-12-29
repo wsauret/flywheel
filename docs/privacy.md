@@ -86,6 +86,8 @@ The bundled Claude engine runs with its own telemetry and automatic updates turn
 
 **What the relay can read:** The relay carries the channel traffic between your machine and a paired device. That traffic is sealed end to end, so the relay cannot read your sessions. The relay does see the connection setup and routing data that this section lists, and it serves the web client files to the phone. The hosted phone page does not check those files against your machine, so the phone trusts the relay to deliver the client that your machine served.
 
+**What Add project shares:** A paired phone can see the names of projects you removed from your list and of nearby Git folders that Flywheel has never opened. The machine sends these choices over the encrypted channel without their paths. The phone can choose a folder from those offers but cannot supply a path.
+
 **What the relay receives:** Your machine connects to the relay only after you pair a device, or while a pairing code is open. When the machine connects, it sends:
 
 - The relay protocol version, its runtime id, its public key, and a signature that proves that it holds the private key. The runtime id is a digest of the public key, so it stays the same until the machine makes a new key. The installed Flywheel and a source run on one machine each have their own key and runtime id.

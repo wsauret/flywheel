@@ -6,6 +6,7 @@ import { blendToward } from "@tui/context/theme/color-contrast.js"
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { chunksWidth, displayWidth, fitChunks, nextGraphemeBoundary, truncateToWidth, wrapToWidth } from "@tui/terminal/text.js"
 import { createEffect, createMemo, createSignal, For, mergeProps, type JSX } from "solid-js"
+import { ADD_PROJECT_COPY } from "../../../protocol/client/projects/add-project.js"
 import { formatTimeAgo } from "../../../protocol/client/format.js"
 import { excerptRepeatsSnippet, snippetParts } from "../../../protocol/transcript/search-snippet.js"
 import { chatName, commandRowParts, commandRowText, pickerRowMark, projectNameToWidth } from "./picker-helpers.js"
@@ -44,6 +45,7 @@ export interface MeasuredPickerRow<Row extends PickerRow = PickerRow> {
   readonly layout: PickerRowLayout
   readonly lines: number
   readonly heading?: { readonly name: string; readonly state: string; readonly below: readonly string[] }
+  readonly below?: readonly string[]
   readonly chat?: MeasuredChat
 }
 
@@ -93,6 +95,12 @@ function measureChat(row: PickerChatRow, layout: PickerRowLayout, before: Measur
 export function measurePickerRow<Row extends PickerRow>(row: Row, layout: PickerRowLayout, before?: MeasuredPickerRow): MeasuredPickerRow<Row>
 export function measurePickerRow(row: PickerRow, layout: PickerRowLayout, before?: MeasuredPickerRow): MeasuredPickerRow {
   if (before?.row === row && before.layout === layout) return before
+  if (row.kind === "offer" || (row.kind === "note" && row.whole)) {
+    const detail = row.kind === "note" ? row.text : row.problem ?? row.row.detail
+    const room = Math.max(1, layout.rowWidth - (row.kind === "note" ? 2 * LIST_MARGIN : BESIDE_TEXT))
+    const below = detail ? wrapToWidth(detail, room) : []
+    return { row, layout, lines: below.length + (row.kind === "offer" ? 1 : 0), below }
+  }
   if (row.kind === "new") {
     const room = Math.max(1, layout.rowWidth - 2 * LIST_MARGIN - GAP.length - NEW_LABEL.length - (row.remove ? GAP.length + REMOVE_LABEL.length : 0))
     const name = projectNameToWidth(commandRowText(row), room)
@@ -133,6 +141,19 @@ function rowLines(input: BuildSessionRowChunksInput): Line[] {
     const name = stBold(stFg(projectColor(theme, row.project.colorSlot) ?? theme.text)(heading.name))
     const right = [...(heading.state ? [muted(heading.state + GAP)] : []), ...(row.remove ? [muted(REMOVE_LABEL + GAP)] : []), stBold(stFg(theme.text)(NEW_LABEL))]
     return [spread([row.color && input.hovered ? stBg(quietBlock(theme))(name) : name], right, width, theme), ...heading.below.map((line) => [muted(line)])]
+  }
+  if (row.kind === "offer") {
+    const { offer, end } = row.row
+    const time = offer.lastActiveAt === undefined ? "" : formatTimeAgo(offer.lastActiveAt, input.now)
+    const right = row.opening ? ADD_PROJECT_COPY.opening : end ?? time
+    const room = Math.max(1, width - MARK_COLUMNS - displayWidth(right) - 1)
+    const label = truncateToWidth(commandRowText(row), room, TITLE_ELLIPSIS)
+    const title = stFg(input.selected ? theme.selectedListItemText : theme.text)(label)
+    const detail = stFg(row.problem ? theme.error : theme.textMuted)
+    return [
+      spread([statusMark(input, row.opening ? "working" : undefined), title], [muted(right)], width, theme),
+      ...(input.measured.below ?? []).map((line) => [detail("  " + line)]),
+    ]
   }
   if (row.kind === "corrupt") {
     const right = [stFg(theme.error)("unreadable")]

@@ -4,7 +4,7 @@ import { Socket } from "effect/socket"
 import { mountClient } from "../src/index.js"
 import { projectLeft, type RuntimeHealth } from "../../src/protocol/runtime/app-service-types.js"
 import { localAccount } from "./account.js"
-import { showGate } from "./gate.js"
+import { mountHubPicker, showGate } from "./gate.js"
 import { localInputStorage } from "./input-scope.js"
 import { createAddressFollower, sessionFromPath } from "./route.js"
 import { applyTabIdentity, reloadWhenRestoredFromCache } from "./tab.js"
@@ -15,17 +15,22 @@ import "./theme.css"
 const root = document.querySelector<HTMLElement>("#root")
 if (!root) throw new Error("local browser page has no #root")
 
-reloadOnFreshLink(window, location, () => { location.reload() })
-const fragment = new URLSearchParams(location.hash.slice(1))
-const openingTicket = fragment.has("token") ? fragment.get("account") ?? undefined : undefined
-const storedToken = consumeLocalBrowserToken(location, history)
-if (storedToken) {
-  void mountLocalClient(root, storedToken, openingTicket)
-  // The client disposes on pagehide. Reuse the cached page's lane instead
-  // of requesting HTML, which can start a different lane on the same port.
-  reloadWhenRestoredFromCache(window, () => { void mountLocalClient(root, storedToken) })
-} else {
-  showGate(root, "missing")
+if (root.dataset.hub !== undefined) Object.assign(root, { mountPicker: mountHubPicker })
+else mountProject(root)
+
+function mountProject(host: HTMLElement): void {
+  reloadOnFreshLink(window, location, () => { location.reload() })
+  const fragment = new URLSearchParams(location.hash.slice(1))
+  const openingTicket = fragment.has("token") ? fragment.get("account") ?? undefined : undefined
+  const storedToken = consumeLocalBrowserToken(location, history)
+  if (storedToken) {
+    void mountLocalClient(host, storedToken, openingTicket)
+    // The client disposes on pagehide. Reuse the cached page's lane instead
+    // of requesting HTML, which can start a different lane on the same port.
+    reloadWhenRestoredFromCache(window, () => { void mountLocalClient(host, storedToken) })
+  } else {
+    showGate(host, "missing")
+  }
 }
 
 const PROBE_FIRST_MS = 1_000

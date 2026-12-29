@@ -6,6 +6,7 @@ import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
 import { isProjectColorSlot } from "../../../../infra/projects/project-color.js"
 import type { ProjectStates } from "../known/project-states.js"
 import { AccountTargetSchema, type AccountTarget } from "../../../../protocol/client/projects/account-target.js"
+import { decodeProjectOfferRequest, webProjectOffer } from "../../../../protocol/runtime/project-offers.js"
 import type { AccountFeed } from "../connections/account-feed.js"
 import type { AccountHubOptions } from "./hub.js"
 import type { HubKey } from "./hub-key.js"
@@ -19,6 +20,22 @@ const decodeOpen = Schema.decodeUnknownOption(Schema.Struct({
 }))
 const decodeForget = Schema.decodeUnknownOption(Schema.Struct({ projectId: Schema.NonEmptyString }))
 const decodeColor = Schema.decodeUnknownOption(Schema.Struct({ projectId: Schema.NonEmptyString, slot: Schema.Number.check(Schema.makeFilter(isProjectColorSlot)) }))
+
+const validClient = Schema.is(Schema.String.check(Schema.isUUID()))
+
+/** Both the hub and a project page call this only after account admission.
+ *  Tabs share their grant but not the offers they requested. */
+export async function browserOffers(request: Request, caller: string, headers: Headers, provide: AccountHubOptions["projectOffers"]): Promise<Response> {
+  const client = request.headers.get("X-Flywheel-Client")
+  const choice = decodeProjectOfferRequest(await request.json().catch(() => undefined))
+  if (!provide || !validClient(client) || !choice || choice.kind === "folders") return new Response(null, { status: 400, headers })
+  try {
+    const offers = provide(JSON.stringify([caller, client]))
+    return Response.json(choice.kind === "read" ? (await offers.read()).map(webProjectOffer) : await offers.add(choice), { headers })
+  } catch {
+    return new Response(null, { status: 503, headers })
+  }
+}
 
 interface Handoff {
   readonly projectId: string
@@ -37,6 +54,7 @@ export function createBrowserSessions(
   forgetProject: AccountHubOptions["forgetProject"],
   serve: AccountFeed["serveWeb"],
   setProjectColor: ProjectStates["setProjectColor"],
+  projectOffers?: AccountHubOptions["projectOffers"],
 ) {
   const pending = new Map<string, Handoff>()
   function handoff(projectId: string, link: string, target?: AccountTarget, pins?: string): string {
@@ -65,6 +83,7 @@ export function createBrowserSessions(
         target: ticket?.target, pins: ticket?.pins,
       }, { headers })
     }
+    if (operation === "offers") return browserOffers(request, `${origin}/${projectId}`, headers, projectOffers)
     if (operation === "feed") {
       const stream = new TransformStream<Uint8Array, Uint8Array>()
       const writer = stream.writable.getWriter()

@@ -246,6 +246,7 @@ describe("AccountService monotonic lifecycle", () => {
       moduleRequest: async () => { throw new Error("no module service in this test") },
       feed: async () => { throw new Error("no feed in this test") },
       forgetProject: () => "unknown",
+      projectOffers: (): never => { throw new Error("no picker in this test") },
       projectRows: () => Promise.reject(new Error("no Projects view in this test")),
       projectAct: () => Promise.reject(new Error("no act on a project in this test")),
       client: async () => ({ kind: "failed", error: "no client in this test" }),

@@ -9,6 +9,38 @@ describe("useSessionModal search by what was said", () => {
   const pause = () => new Promise((resolve) => setTimeout(resolve, 1))
   const type = (modals: ReturnType<typeof createModal>["modals"], text: string) => { for (const name of text) modals.input({ name, raw: name }) }
 
+  it.each([false, true])("waits for a message unless the person selects the project offer (arrow: %s)", async (navigate) => {
+    await createRoot(async (dispose) => {
+      try {
+        const answer = Promise.withResolvers<{ chats: ReturnType<typeof found>[] }>()
+        const add = mock(async () => ({ kind: "added", project: "tools" } as const))
+        const { hook, modals, openChat } = createModal({
+          sessions: sessions.slice(1),
+          chatSearch: async ({ request }) => request.query ? answer.promise : { chats: [] },
+          offers: { read: async () => [{ kind: "new", id: "tools", name: "kafka-tools" }], add },
+        })
+        hook.openSessionsModal()
+        type(modals, "ka")
+        await Promise.resolve()
+        type(modals, "fka")
+        const selected = () => hook.sessionModalResult().rows[hook.modalCursor()]?.kind
+        expect(hook.sessionModalResult().rows.some(row => row.kind === "offer")).toBe(true)
+        expect(selected()).not.toBe("offer")
+        if (navigate) modals.input({ name: "down" })
+        else modals.input({ name: "return" })
+        expect(add).not.toHaveBeenCalled()
+        answer.resolve({ chats: [found("beta")] })
+        await pause()
+        expect(selected()).toBe(navigate ? "offer" : "found")
+        modals.input({ name: "return" })
+        if (navigate) expect(add).toHaveBeenCalledTimes(1)
+        else expect(openChat).toHaveBeenCalledWith(LIST_PROJECT, "beta", "Other work", "entry-beta")
+      } finally {
+        dispose()
+      }
+    })
+  })
+
   it("shows titles first, then offers actions and opens the selected message match", async () => {
     await createRoot(async (dispose) => {
       try {

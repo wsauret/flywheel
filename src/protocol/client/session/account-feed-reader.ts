@@ -33,6 +33,8 @@ export interface AccountFeedReader {
   /** Every known project as last read. A project that did not change keeps
    *  its identity, and so does the list when nothing changed. */
   projects(): readonly FeedProjectChats[]
+  /** Whether a connection has named every project, including an empty list. */
+  ready(): boolean
   /** Calls the listener once for each read of the socket that changed
    *  something, with the chats that changed or came since the read before.
    *  The first list of a project names none of its chats, and a new
@@ -78,6 +80,7 @@ export function createAccountFeedReader(options: AccountFeedReaderOptions): Acco
   const listeners = new Set<(changes: readonly FeedChatChange[]) => void>()
   const closing = new AbortController()
   let projects: readonly FeedProjectChats[] = []
+  let ready = false
   // The changes of the read that is being applied, by project and chat.
   let changes = new Map<string, FeedChatChange>()
 
@@ -135,11 +138,13 @@ export function createAccountFeedReader(options: AccountFeedReaderOptions): Acco
       case "chat": return applyChat(line.project, line.chat.id, line.chat)
       case "chat.removed": return applyChat(line.project, line.chat, undefined)
       case "project.removed": held.delete(line.project); named.delete(line.project); return
-      case "ready": for (const id of held.keys()) if (!named.has(id)) held.delete(id)
+      case "ready":
+        for (const id of held.keys()) if (!named.has(id)) held.delete(id)
+        ready = true
     }
   }
 
-  function publish(): void {
+  function publish(wasReady: boolean): void {
     const next = [...held.values()].map((entry) => {
       entry.needingView ??= needingView(entry)
       entry.view ??= projectView(entry.project, entry.chats, entry.needingView)
@@ -147,8 +152,8 @@ export function createAccountFeedReader(options: AccountFeedReaderOptions): Acco
     })
     const changed = [...changes.values()]
     changes = new Map()
-    if (next.length === projects.length && next.every((project, index) => project === projects[index])) return
-    projects = next
+    if (next.length !== projects.length || next.some((project, index) => project !== projects[index])) projects = next
+    else if (wasReady === ready) return
     for (const listener of listeners) listener(changed)
   }
 
@@ -161,8 +166,9 @@ export function createAccountFeedReader(options: AccountFeedReaderOptions): Acco
       await options.connect((chunk) => {
         if (connection.signal.aborted || closing.signal.aborted) return
         const read = lines.push(chunk)
+        const wasReady = ready
         for (const line of read.lines) apply(line, named)
-        publish()
+        publish(wasReady)
         if (read.kind === "failed") connection.abort()
       }, AbortSignal.any([connection.signal, closing.signal]))
     } catch {
@@ -187,6 +193,7 @@ export function createAccountFeedReader(options: AccountFeedReaderOptions): Acco
 
   return {
     projects: () => projects,
+    ready: () => ready,
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }

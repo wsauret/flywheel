@@ -74,7 +74,7 @@ export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail
     const client = fakeClient({
       ...(surface === undefined ? {} : { account: {
         needsYou: () => 0, search, setSearch, opening, setOpening,
-        projects,
+        projects, ready: () => true,
         ...createAccountPins("machine"),
         host: {
           machineName: "Studio", machineId: "machine", projectId: "local",

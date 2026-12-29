@@ -116,7 +116,7 @@ function typingTarget(target: EventTarget | null): boolean {
 
 export interface AppProps {
   readonly exit: () => void
-  readonly leaveProject?: (commit: () => void) => Promise<void>
+  readonly leaveProject?: (commit: () => void, cancelled?: AbortSignal) => Promise<void>
   readonly inputCheckpoint?: ComposerCheckpoint
   readonly onComposer?: (handle: ComposerHandle) => void
   readonly host: ClientHost

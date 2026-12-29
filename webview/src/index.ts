@@ -254,7 +254,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   const unmount = render(() => App({
     host,
     exit: () => { void reload.replace(exit) },
-    leaveProject: commit => reload.replace(commit),
+    leaveProject: (commit, cancelled) => reload.replace(commit, cancelled),
     modules: WEB_MODULES,
     session,
     connection,

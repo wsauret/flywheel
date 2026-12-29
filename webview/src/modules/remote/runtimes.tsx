@@ -1,6 +1,8 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
+import { ADD_PROJECT_COPY, type ProjectOffers } from "../../../../src/protocol/client/projects/add-project.js"
+import { AddProjectSheet } from "../../app/sessions/rows/add-project.js"
 import { lingerNotice } from "../../../../src/protocol/client/copy/process-initiation-copy.js"
 import { canCreateProject, creationDetail, creationOn, machineStatus, projectPlacements, projectStatus, type ProjectControl, type RemoteRuntimeSummary } from "../../../../src/protocol/modules/remote/machine-picker.js"
 import type { RelayClient } from "../../../../src/protocol/modules/remote/relay-client.js"
@@ -254,7 +256,7 @@ function ProjectActions(props: {
   </Show>
 }
 
-function RuntimeList(props: { readonly remote: RemoteHostCapability; readonly snapshot: RemoteHostSnapshot; readonly onSelected?: () => void }) {
+function RuntimeList(props: { readonly onAdd?: ((runtime: string, offers: ProjectOffers) => void) | undefined; readonly remote: RemoteHostCapability; readonly snapshot: RemoteHostSnapshot; readonly onSelected?: () => void }) {
   const client = useClient()
   const controller = new AbortController()
   onCleanup(() => controller.abort())
@@ -339,6 +341,10 @@ function RuntimeList(props: { readonly remote: RemoteHostCapability; readonly sn
                     )
                   }}
                 </Key>
+                <Show when={props.onAdd && projectPlacements(runtime()).length === 0 && props.remote.offersOn?.(runtime().runtimeId)}>{offers => <>
+                  <p class="runtime-note">{ADD_PROJECT_COPY.meaning}</p>
+                  <button class="primary new-project-first" onClick={() => props.onAdd?.(runtime().runtimeId, offers())}>{ADD_PROJECT_COPY.action}</button>
+                </>}</Show>
                 <Show when={canCreateProject(runtime())}>
                   <NewProject remote={props.remote} snapshot={props.snapshot} runtime={runtime()} {...(props.onSelected === undefined ? {} : { onSelected: props.onSelected })} />
                 </Show>
@@ -409,20 +415,28 @@ function PairPanel(props: { readonly remote: RemoteHostCapability; readonly snap
 /** The surface while there is no runtime to show. */
 export function RuntimesStage(props: { readonly remote: RemoteHostCapability }) {
   const snapshot = useRemoteSnapshot(props.remote)
-  return (
+  const [picker, setPicker] = createSignal<{ runtime: string; offers: ProjectOffers }>()
+  const open = () => !snapshot().selected && props.remote.openAddedProject
+  const first = () => open() && snapshot().runtimes.every(runtime => !projectPlacements(runtime).length) &&
+    snapshot().runtimes.some(runtime => props.remote.offersOn?.(runtime.runtimeId))
+  return <>
     <div class="stage stage-runtimes">
       <Mark />
-      <div class="stage-title">{snapshot().runtimes.length === 0 ? "Pair this device with a machine" : "Choose a project"}</div>
+      <div class="stage-title">{snapshot().runtimes.length === 0 ? "Pair this device with a machine" : first() ? ADD_PROJECT_COPY.firstAction : "Choose a project"}</div>
       <Show when={snapshot().runtimes.length > 0 ? snapshot().install : undefined}>
         {(guide) => <InstallGuide guide={guide()} onPrompt={props.remote.promptInstall} />}
       </Show>
       <Show when={snapshot().runtimes.length > 0}>
-        <RuntimeList remote={props.remote} snapshot={snapshot()} />
+        <RuntimeList remote={props.remote} snapshot={snapshot()} onAdd={open() ? (runtime, offers) => setPicker({ runtime, offers }) : undefined} />
       </Show>
       <PairPanel remote={props.remote} snapshot={snapshot()} />
       <p class="stage-note">The machine lists this device under Remote as <strong>{snapshot().deviceLabel}</strong> and can unpair it at any time.</p>
     </div>
-  )
+    <Show when={picker()} keyed>{choice =>
+      <AddProjectSheet offers={choice.offers} onClose={() => setPicker(undefined)}
+        onAdded={(project, signal) => props.remote.openAddedProject!(choice.runtime, project, signal)} />
+    }</Show>
+  </>
 }
 
 /** The same list as a sheet, once a runtime is open. */

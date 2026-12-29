@@ -3,12 +3,13 @@
 import { useTheme } from "@tui/context/theme"
 import { createMemo, Index, type JSX } from "solid-js"
 import { truncateToWidth, useWrappedLineCount } from "../../terminal/text.js"
+import { ADD_PROJECT_COPY } from "../../../protocol/client/projects/add-project.js"
 import { formatTimeAgo } from "../../../protocol/client/format.js"
 import { stopWords } from "../../../protocol/client/session/row-marks.js"
 import { chatName } from "./picker-helpers.js"
 import { heldProjectEnterFact, projectFailure, projectStateWords } from "./picker-rows.js"
 import { waitingChatsFacts } from "./waiting-chats.js"
-import type { PickerChatRow, PickerCommandRow } from "./picker-types.js"
+import type { PickerChatRow, PickerCommandRow, PickerOfferRow } from "./picker-types.js"
 
 type FactsRow = PickerChatRow | PickerCommandRow
 
@@ -28,7 +29,7 @@ export function ProjectFactsPane(props: { readonly row: FactsRow; readonly now: 
   const { theme } = useTheme()
   const wrappedLines = useWrappedLineCount()
   const textWidth = () => Math.max(1, props.width)
-  const place = createMemo(() => props.row.kind === "search" ? [] : [
+  const place = createMemo(() => props.row.kind === "retry" || props.row.kind === "search" || props.row.kind === "add" ? [] : props.row.kind === "offer" ? [props.row.row.offer.folder ?? props.row.row.name] : [
     [props.row.project.label, projectStateWords(props.row.project.state)].filter(Boolean).join(" · "),
     props.row.project.root,
   ])
@@ -51,6 +52,9 @@ export function ProjectFactsPane(props: { readonly row: FactsRow; readonly now: 
 
 function rowFacts(row: FactsRow, now: number): readonly Fact[] {
   if (row.kind === "waiting") return waitingChatsFacts(row.project)
+  if (row.kind === "retry") return [{ text: ADD_PROJECT_COPY.unreadable, color: "error" }]
+  if (row.kind === "add") return [{ text: ADD_PROJECT_FACTS.what, color: "text", long: true }, { text: ADD_PROJECT_FACTS.how, color: "textMuted", long: true }]
+  if (row.kind === "offer") return offerFacts(row)
   const enter: Fact = { text: enterFact(row), color: "textMuted" }
   if (row.kind === "search") return [{ ...enter, long: true }]
   const failure = projectFailure(row.project)
@@ -69,7 +73,25 @@ function rowFacts(row: FactsRow, now: number): readonly Fact[] {
   ]
 }
 
-function enterFact(row: Exclude<FactsRow, { readonly kind: "waiting" }>): string {
+const ADD_PROJECT_FACTS = {
+  what: "A project is a folder that Flywheel works in. Each one keeps its own sessions, and this list shows them all.",
+  how: "Enter shows the folders of this computer that you can add.",
+} as const
+
+function offerFacts({ row, opening, problem }: PickerOfferRow): readonly Fact[] {
+  if (opening) return [{ text: `Opening ${row.name}…`, color: "text" }]
+  if (problem !== undefined) return [{ text: problem, color: "error", long: true }]
+  const { offer } = row
+  if (offer.completion) return [{ text: "Enter completes the path to this folder.", color: "textMuted" }]
+  if (offer.heldBy !== undefined) return [{ text: `${row.detail}. It cannot open here until you close it there.`, color: "text", long: true }]
+  switch (offer.kind) {
+    case "used": return [{ text: `You used ${row.name} before.`, color: "text" }, { text: "Enter puts it in your list with its earlier sessions and starts a new one.", color: "textMuted", long: true }]
+    case "listed": return [{ text: `${row.name} is in your list.`, color: "text" }, { text: "Enter starts a session in it.", color: "textMuted", long: true }]
+    default: return [{ text: `Flywheel has not worked in ${row.name} yet.`, color: "text" }, { text: "Enter makes it a project, puts it in your list, and starts a session.", color: "textMuted", long: true }]
+  }
+}
+
+function enterFact(row: Exclude<FactsRow, { readonly kind: "waiting" | "retry" | "add" | "offer" }>): string {
   if (row.kind === "search") return `Also searches the messages of ${row.projects.map((project) => project.label).join(", ")} until you close this list. A project that is asleep starts.`
   const { label, state } = row.project
   if (row.kind === "more") return `Shows all sessions of ${label}.`

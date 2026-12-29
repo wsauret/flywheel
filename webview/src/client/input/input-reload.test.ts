@@ -522,6 +522,22 @@ test("replacement prepares before capture, saves the latest accepted revision, a
   expect(held).toBe(true)
 })
 
+test("Back during a project switch save cancels departure without holding the draft", async () => {
+  const controller = new AbortController()
+  const events: string[] = []
+  const reload = createInputReload({
+    prepare: async () => {},
+    settled: async () => {},
+    capture: () => ({ version: 1, scope: "project" }),
+    save: async () => { events.push("save"); controller.abort() },
+    hold: () => { events.push("hold"); return () => {} },
+    commit: async () => {},
+    report: () => { events.push("failure") },
+  })
+  await reload.replace(() => events.push("open"), controller.signal)
+  expect(events).toEqual(["save"])
+  expect(reload.replacing).toBe(false)
+})
 test("a bundle refusal during Exit still replaces the client if Exit fails", async () => {
   const events: string[] = []
   let saves = 0

@@ -1,5 +1,6 @@
 import { Key } from "@solid-primitives/keyed"
 import { batch, createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
+import { ADD_PROJECT_COPY, type ProjectOffers } from "../../../../src/protocol/client/projects/add-project.js"
 import { PROJECT_COLORS } from "../../../../src/protocol/settings/project-colors.js"
 import { refusalStands } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createAccountGroups } from "./rows/account-items.js"
@@ -50,32 +51,48 @@ export function useSessionBrowser(newLocal: () => void) {
   const groups = createAccountGroups(account, local)
   const projects = createMemo(() => groups()?.projects.map(group => group.project) ?? [])
   const scoped = createMemo(() => projects().find(project => project.id === scope()))
-  const title = () => scoped()?.label ?? account?.host.machineName
+  // Presence can disappear while the page is open. Keep its query and rows;
+  // the machine checks admission again on each request.
+  const [page, setPage] = createSignal<{ offers: ProjectOffers; query: string }>()
+  const offers = () => page()?.offers ?? account?.host.projectOffers
+  const adding = () => page() !== undefined
+  const title = () => adding() ? ADD_PROJECT_COPY.action : scoped()?.label ?? account?.host.machineName
   const subtitle = () => {
+    if (adding()) return account?.host.machineName
     if (loading()) return "Loading projects..."
     const count = scoped()?.listedCount ?? projects().length
     return `${count} ${scoped() ? "session" : "project"}${count === 1 ? "" : "s"}`
   }
-  const searchLabel = () => scoped() ? "Search this project" : "Search sessions"
+  const searchLabel = () => adding() ? ADD_PROJECT_COPY.placeholder(false) : scoped() ? "Search this project" : "Search sessions"
   const localVisible = () => !account || (local() !== undefined && (!scope() || scope() === local()))
   let scrollTop = 0
+  let list!: HTMLElement
   let scroller: HTMLElement | null = null
   let search!: HTMLInputElement
   let backButton: HTMLButtonElement | undefined
+  let addButton: HTMLButtonElement | undefined
   const more = new Map<string, HTMLButtonElement>()
-  const viewAll = (project: string, button: HTMLElement) => {
-    scroller = button.closest<HTMLElement>(".rail-list, .sheet-body")
+  const enter = (target: string | ProjectOffers) => {
+    scroller = list.closest<HTMLElement>(".rail-list, .sheet-body")
     scrollTop = scroller?.scrollTop ?? 0
-    setScope(project)
+    if (typeof target === "string") setScope(target)
+    else batch(() => { setPicker(undefined); setPage({ offers: target, query: filter() }) })
     if (scroller) scroller.scrollTop = 0
-    const target = backButton ?? search
-    target.focus({ preventScroll: true })
+    const focus = backButton ?? search
+    focus.focus({ preventScroll: true })
+  }
+  const showAdd = () => enter(offers()!)
+  const added = async (id: string, signal: AbortSignal) => {
+    if (id !== local()) return openProject(client, id, { kind: "new" }, signal)
+    setPage(undefined)
+    newLocal()
   }
   const back = () => {
     const from = scope()
-    batch(() => { setFilter(""); setScope(undefined) })
+    if (adding()) setPage(undefined)
+    else batch(() => { setFilter(""); setScope(undefined) })
     if (scroller) scroller.scrollTop = scrollTop
-    const target = (from ? more.get(from) : undefined) ?? search
+    const target = (from ? more.get(from) : offers() && addButton) ?? search
     target.focus({ preventScroll: true })
   }
   const searchAll = () => {
@@ -99,7 +116,7 @@ export function useSessionBrowser(newLocal: () => void) {
       const result = await account.host.forget(project.id)
       if (client.signal.aborted) return
       if (result === "in-use") client.report("warning", `${project.label} is in use. Close it before removing it from the list.`)
-      else client.report("info", `${project.label} removed from the list. Open it again to bring it back.`)
+      else client.report("info", `${project.label} removed from the list. ${offers() ? ADD_PROJECT_COPY.removed : "Open it again to bring it back."}`)
     } catch {
       if (!client.signal.aborted) client.report("warning", "Could not remove this project from the list. Try again.")
     }
@@ -136,6 +153,9 @@ export function useSessionBrowser(newLocal: () => void) {
             else openProject(client, id, { kind: "search", query: filter() })
           }} />
         }</Key>
+        <Show when={kind === "new" && offers()}>
+          <SheetRow label={<span class="add-choice"><Icon path={ICONS.folderAdd} size={16} />{ADD_PROJECT_COPY.action}</span>} onClick={showAdd} />
+        </Show>
       </Sheet>
     }}</Show>
   }
@@ -143,7 +163,7 @@ export function useSessionBrowser(newLocal: () => void) {
     return <span class={props.class} style={projectColor(scoped()?.colorSlot)}>{title()}</span>
   }
   function Heading() {
-    return <Show when={scope()} fallback={<PlacementButton title={title()} subtitle={account && subtitle()} />}>
+    return <Show when={scope() || adding()} fallback={<PlacementButton title={title()} subtitle={account && subtitle()} />}>
       <button ref={node => { backButton = node }} class="ghost toolbar-back" title="All projects" aria-label="All projects" onClick={back}><Icon path={ICONS.chevronLeft} /></button>
       <span class="toolbar-heading">
         <span class="toolbar-title"><Title class="toolbar-title-text" /></span>
@@ -156,9 +176,9 @@ export function useSessionBrowser(newLocal: () => void) {
     const id = () => project()?.id ?? scope()
     const name = () => project() ? `New session in ${project()?.label}` : "New session"
     const busy = () => (id() !== undefined && account?.opening() === id()) || (id() === local() && client.actions.working(actionKey("new-chat")))
-    return <button class="ghost" classList={{ "session-new": !!account }} title={name()} aria-label={name()} disabled={project()?.state.kind === "held" || loading()}
+    return <Show when={props.project || !adding()}><button class="ghost" classList={{ "session-new": !!account }} title={name()} aria-label={name()} disabled={project()?.state.kind === "held" || loading()}
       aria-busy={busy() || undefined}
-      onClick={() => start(id())}><Icon path={ICONS.plus} /></button>
+      onClick={() => start(id())}><Icon path={ICONS.plus} /></button></Show>
   }
   function Search(props: { sheet?: boolean; autofocus?: boolean }) {
     if (account) createEffect(on(() => local() && (props.sheet || client.stack?.screen() === "sessions"), visible => {
@@ -170,12 +190,28 @@ export function useSessionBrowser(newLocal: () => void) {
       setFilter(query)
     }))
     return <input ref={node => { search = node }} class={props.sheet ? "sheet-search" : undefined} type="search" placeholder={searchLabel()} aria-label={searchLabel()}
-      value={filter()} onInput={event => setFilter(event.currentTarget.value)} data-autofocus={props.autofocus || undefined} />
+      value={page()?.query ?? filter()} onInput={event => {
+        const active = page()
+        if (active) setPage({ ...active, query: event.currentTarget.value })
+        else setFilter(event.currentTarget.value)
+      }} data-autofocus={props.autofocus || undefined} />
+  }
+  function AddBar() {
+    return <Show when={offers() && !scope() && !adding()}>
+      <button ref={node => { addButton = node }} class="add-bar" onClick={showAdd}>
+        <Icon path={ICONS.folderAdd} size={18} />
+        <span>{ADD_PROJECT_COPY.action}</span>
+        <Show when={account?.ready() && projects().length < 2}><small>{ADD_PROJECT_COPY.meaning}</small></Show>
+      </button>
+    </Show>
   }
   return {
+    get offers() { return offers() },
+    adding, addQuery: () => page()?.query, added, AddBar,
+    listRef: (node: HTMLElement) => { list = node },
     get account() { return loading() && local() ? undefined : account },
     get local() { return local() },
-    localVisible, loading, groups, scope, title, subtitle, filter, viewAll, back, searchAll, messages, forget, more,
+    localVisible, loading, groups, scope, title, subtitle, filter, viewAll: enter, back, searchAll, messages, forget, more,
     chooseColor: account?.host.setProjectColor && ((project: string) => setPicker({ project })),
     changingColor: (id: string) => client.actions.working(colorKey(id)),
     focusSearch: () => search.focus({ preventScroll: true }),

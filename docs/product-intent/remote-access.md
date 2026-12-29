@@ -60,7 +60,7 @@ On a phone, a session opens at recent messages or the reader's saved place witho
 
 ## PI-REMOTE-009: A paired phone can open an asleep known project
 
-When the machine's account service is installed and the machine is awake, a paired phone lists the projects of that copy of Flywheel. It shows each project as open or asleep and opens an asleep project with one tap. The row says Flywheel is starting until the project reports open, and says when Flywheel could not open it. A device is offered only projects the machine has opened and never names a path on the machine.
+When the machine's account service is installed and the machine is awake, a paired phone lists the projects of that copy of Flywheel. It shows each project as open or asleep and opens an asleep project with one tap. The row says Flywheel is starting until the project reports open, and says when Flywheel could not open it. Add project offers every project the machine has on record and suggests neighboring Git folders by name, without paths. A device never names a path on the machine.
 
 ## PI-REMOTE-054: A paired phone can release a project from installed or development Flywheel
 
@@ -76,7 +76,7 @@ A paired device can create a project on the machine by naming a repository to cl
 
 ## PI-REMOTE-022: A person can stop tracking a project on one copy of Flywheel
 
-A paired phone can stop tracking a project without opening it. Confirmation names the project, machine and copy, and explains the effects. Open projects wait for work to finish before release, even if the phone disconnects. The person can cancel while waiting. Only that listing disappears. Files, history and drafts stay. Only a deliberate open there lists it again. The remote projects command, Remote view and fixed local page also let people forget dormant projects. Remote access names the copy at confirmation. Projects whose directories disappear leave the list automatically.
+A paired phone can stop tracking a project without opening it. Confirmation names the project, machine and copy, and explains the effects. Open projects wait for work to finish before release, even if the phone disconnects. The person can cancel while waiting. Only that listing disappears. Files, history and drafts stay. Only a deliberate open in that copy, including through Add project, lists it again. The remote projects command, Remote view and fixed local page also let people forget dormant projects. Remote access names the copy at confirmation. Projects whose directories disappear leave the list automatically.
 
 ## PI-REMOTE-023: The machine stays awake for a phone
 

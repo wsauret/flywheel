@@ -1,9 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 import { createTextAttributes } from "@opentui/core"
 import { describe, expect, it } from "bun:test"
+import type { ProjectOffers } from "../../../../../src/protocol/client/projects/add-project.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
-import { accountFeed, ALPHA, BETA, chatLine, click, feedLine, focusedPrompts, GAMMA, terminals, waitUntil, whole } from "./_terminal-shell-fixtures.js"
+import { fakeAccountProjects } from "../../../../helpers/account-projects.js"
+import { accountFeed, handed, ALPHA, BETA, chatLine, click, feedLine, focusedPrompts, GAMMA, opens, terminals, waitUntil, whole } from "./_terminal-shell-fixtures.js"
 import { drawerTerminals, listAt } from "./_session-drawer-fixtures.js"
 
 const terminal = terminals()
@@ -12,6 +14,103 @@ const LIST_COLUMNS = 50
 const theme = resolveTheme(flywheelTheme, "dark")
 
 describe("session drawer layout and motion", () => {
+  it("keeps Add project in view, carries the search to it, and starts a session after a retry", async () => {
+    let reads = 0
+    const opening = Promise.withResolvers<{ kind: "added"; project: string }>()
+    const chosen: string[] = []
+    const offers: ProjectOffers = {
+      read: async () => {
+        reads++
+        return [
+          { kind: "listed", name: "alpha", id: "a" },
+          { kind: "used", name: "data", id: `d${reads}`, heldBy: "installed" },
+          { kind: "new", name: "server", id: "s" },
+        ]
+      },
+      add: async ({ id }) => {
+        chosen.push(id)
+        if (chosen.length === 2) return { kind: "refused", reason: "This choice expired. Open Add project again." }
+        return chosen.length <= 3 ? { kind: "refused", reason: "Close it there, then try again." } : opening.promise
+      },
+    }
+    const t = await drawerTerminal({ account: { ...fakeAccountProjects().service, offers } })
+    await t.open()
+    const bar = t.lines().findIndex((line) => /Add project +ctrl\+a/.test(line))
+    expect(bar).toBeGreaterThan(0)
+    expect(reads).toBe(0)
+    t.mockInput.pressArrow("up")
+    t.mockInput.pressArrow("up")
+    await t.settled()
+    expect(t.lines()[bar]).toContain("> Add project")
+    await t.mockMouse.click(75, bar)
+    await waitUntil(t, "Search, or type a path")
+    expect(t.screen()).toContain("in your list")
+    expect(t.screen()).toContain("Create new project")
+    t.mockInput.pressArrow("left")
+    await waitUntil(t, "Search sessions")
+    await t.mockInput.typeText("dat")
+    await waitUntil(t, "Not in your list")
+    expect(t.screen()).toContain("Add project data")
+    t.press("a")
+    await waitUntil(t, "← Add project")
+    expect(t.lines()[2]).toContain("dat")
+    await t.mockInput.typeText("a")
+    await t.mockMouse.click(75, t.lines().findIndex((line) => line.includes("← Add project")))
+    await waitUntil(t, "Not in your list")
+    expect(t.lines()[1]).toContain("dat")
+    expect(t.lines()[1]).not.toContain("data")
+    t.press("a")
+    await waitUntil(t, "← Add project")
+    expect(t.screen()).not.toContain("Create new project")
+    expect(t.screen()).toContain("Open in the installed Flywheel")
+    expect(reads).toBe(1)
+    t.mockInput.pressEnter()
+    await waitUntil(t, "Close it there, then try again.")
+    await t.mockMouse.click(75, t.lines().findIndex((line) => line.includes("← Add project")))
+    await t.settled()
+    expect(t.screen()).toContain("Add project data")
+    expect(reads).toBe(2)
+    await t.mockMouse.click(75, t.lines().findIndex((line) => line.includes("Add project data")))
+    await waitUntil(t, "This choice expired")
+    t.press("a")
+    await waitUntil(t, "← Add project")
+    expect(t.lines()[2]).toContain("dat")
+    expect(reads).toBe(3)
+    t.mockInput.pressEnter()
+    await waitUntil(t, "Close it there, then try again.")
+    await t.mockMouse.click(75, t.lines().findIndex((line) => line.slice(70).includes("data")))
+    await waitUntil(t, "Opening…")
+    await t.mockInput.typeText("a")
+    opening.resolve({ kind: "added", project: GAMMA })
+    await t.settled()
+    expect(chosen).toEqual(["d1", "d2", "d3", "d3"])
+    expect(t.projects.places.frontProject()).toBe(GAMMA)
+    expect(opens(t.gamma.commands)).toBe(1)
+  })
+
+  it("explains Add project for the first project, and keeps the action above the keys while the list scrolls", async () => {
+    const offers = { read: async () => [], add: async () => ({ kind: "added", project: BETA } as const) }
+    const fed = accountFeed()
+    const t = await terminal(undefined, { ...handed, tabs: handed.tabs.slice(0, 1), places: handed.places.slice(0, 1) }, fed.feed, { ...fakeAccountProjects().service, offers })
+    const chats = Array.from({ length: 40 }, (_, i) => chatLine(ALPHA, i === 0 ? "same" : `s${i}`, { title: `Long list ${i}`, lastActiveAt: 100 - i }))
+    fed.send(...whole(ALPHA, { state: { kind: "open" } }, ...chats), { kind: "ready" })
+    t.mockInput.pressKey("s", { ctrl: true })
+    await waitUntil(t, "A project is a folder. You can have several.")
+    const action = () => t.captureSpans().lines.findIndex((line) => line.spans.some(({ text }) => text.includes("Add project")))
+    const bar = action()
+    const label = t.captureSpans().lines[bar]?.spans.find(({ text }) => text.includes("Add project"))
+    expect(label?.attributes).toBe(createTextAttributes({ bold: true }))
+    expect(label?.fg.equals(theme.text)).toBe(true)
+    expect(t.screen()).toContain("ctrl+n new in")
+    const first = () => t.screen().split("\n")[4]?.slice(70)
+    expect(first()).toContain("Long list 0")
+    await t.mockMouse.scroll(85, 8, "down")
+    await t.settle()
+    expect(first()).not.toContain("Long list 0")
+    expect(action()).toBe(bar)
+    expect(t.screen()).toContain("A project is a folder. You can have several.")
+  })
+
   it("stands beside the chat in 50 columns over the whole height, with no line between, and takes nothing once it is closed", async () => {
     const t = await drawerTerminal({ drafts: true })
     await waitUntil(t, "The words of alpha same.")
@@ -65,6 +164,47 @@ describe("session drawer layout and motion", () => {
     t.mockInput.pressKey("d", { ctrl: true })
     await t.settle()
     expect(forgotten).toEqual([GAMMA, "recent-1a2b3c4d"])
+  })
+
+  it("offers a removed project again in the same search and Add project page without reading per key", async () => {
+    const fed = accountFeed()
+    let listed = true
+    let reads = 0
+    const offers: ProjectOffers = {
+      read: async () => {
+        reads++
+        return [{ kind: listed ? "listed" : "used", id: GAMMA, name: "gamma" }]
+      },
+      add: async () => ({ kind: "added", project: GAMMA }),
+    }
+    const t = await terminal(undefined, undefined, {
+      ...fed.feed,
+      forget: async (project) => {
+        listed = false
+        fed.send({ kind: "project.removed", project })
+        return "removed"
+      },
+    }, { ...fakeAccountProjects().service, offers })
+    fed.send(...whole(ALPHA, { state: { kind: "open" } }), ...whole(GAMMA, {}), { kind: "ready" })
+    t.mockInput.pressKey("s", { ctrl: true })
+    await waitUntil(t, "Search sessions")
+    await t.mockInput.typeText("g")
+    await t.settle()
+    expect(reads).toBe(1)
+    expect(t.screen()).not.toContain("Add project gamma")
+    t.mockInput.pressBackspace()
+    await waitUntil(t, "Search sessions")
+    await click(t, "×")
+    await waitUntil(t, "Removed gamma")
+    expect(reads).toBe(1)
+    await t.mockInput.typeText("gam")
+    await t.settle()
+    expect(t.screen()).toContain("Add project gamma")
+    t.mockInput.pressKey("a", { ctrl: true })
+    await waitUntil(t, "← Add project")
+    expect(t.screen().split("\n").some((line) => line.slice(70).trimEnd().endsWith("gamma"))).toBe(true)
+    expect(t.screen()).not.toContain("in your list")
+    expect(reads).toBe(2)
   })
 
   it("matches tab colors to project labels, updates from the feed and keeps the active tab distinct", async () => {

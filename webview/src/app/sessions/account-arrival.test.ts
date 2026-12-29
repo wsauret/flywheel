@@ -34,6 +34,226 @@ function accountHost() {
   }
 }
 
+test("the phone adds from Start in but Back cancels an open from the fixed bar", async () => {
+  const host = accountHost()
+  const opened: unknown[] = []
+  let reads = 0
+  const pending = Promise.withResolvers<{ kind: "added"; project: string }>()
+  const mounted = fixture.mountAppReadiness({ phone: true, account: {
+    ...host.account,
+    projectOffers: {
+      async read() {
+        if (++reads === 1) throw new Error("Unavailable")
+        return [{ kind: "listed", id: "a", name: "project" }, { kind: "used", id: "b", name: "data" }, { kind: "new", id: "c", name: "tools" }]
+      },
+      async add(choice) {
+        if (choice.id === "a") return { kind: "added", project: "project" }
+        return pending.promise
+      },
+    },
+    async open(id, target) { opened.push([id, target]) },
+  } })
+  try {
+    host.publish({ kind: "project", project: feedProject("project", []) })
+    const bar = find(mounted, "add-bar")
+    const list = find(mounted, "rail-list")
+    assert.ok(bar && list && !list.contains(bar))
+    assert.equal(mounted.textOf(bar), "Add project")
+    host.publish({ kind: "ready" })
+    assert.ok(find(mounted, "add-bar") === bar)
+    assert.match(mounted.textOf(bar), /Add projectA project is a folder/)
+    assert.equal(reads, 0)
+    list.scrollTop = 45
+    bar.click()
+    await Bun.sleep(1)
+    assert.match(mounted.text(), /Could not read the project list/)
+    const button = (label: string) => {
+      const node = mounted.elements().find(item => item.tag === "button" && mounted.textOf(item).includes(label))
+      assert.ok(node, label)
+      return node
+    }
+    button("Try again").click()
+    await Bun.sleep(1)
+    assert.match(mounted.text(), /Projects.*projectin your list.*data.*Create new project.*tools/)
+    const tools = button("tools")
+    tools.click()
+    const input = mounted.elements().find(node => node.properties.type === "search")?.properties.onInput
+    assert.ok(typeof input === "function")
+    input({ currentTarget: { value: "tool" } })
+    assert.match(mounted.textOf(tools), /Opening…/)
+    host.publish({ kind: "project", project: feedProject("project", []) })
+    assert.ok(button("tools") === tools)
+    find(mounted, "toolbar-back")!.click()
+    assert.equal(list.scrollTop, 45)
+    const restored = find(mounted, "add-bar")!
+    assert.ok(restored.ownerDocument.activeElement === restored)
+    assert.deepEqual(restored.properties.focusOptions, { preventScroll: true })
+    pending.resolve({ kind: "added", project: "third" })
+    await Bun.sleep(1)
+    assert.deepEqual(opened, [])
+    mounted.elements().find(item => item.properties["aria-label"] === "New session")!.click()
+    assert.match(mounted.text(), /Start in.*project.*Add project/)
+    find(mounted, "add-choice")!.closest(".sheet-row")!.click()
+    await Bun.sleep(1)
+    button("in your list").click()
+    await Bun.sleep(1)
+    assert.equal(mounted.newChats.length, 1)
+    assert.deepEqual(opened, [])
+  } finally { mounted.dispose() }
+})
+
+test("the first-run explanation waits for the complete project list", () => {
+  const host = accountHost()
+  const mounted = fixture.mountAppReadiness({ phone: true, account: {
+    ...host.account,
+    projectOffers: { read: async () => [], add: async () => { throw new Error("Unexpected add") } },
+  } })
+  try {
+    const bar = find(mounted, "add-bar")!
+    assert.equal(mounted.textOf(bar), "Add project")
+    host.publish({ kind: "project", project: feedProject("project", []) })
+    assert.equal(mounted.textOf(bar), "Add project")
+    host.publish({ kind: "project", project: feedProject("other", []) }, { kind: "ready" })
+    assert.ok(find(mounted, "add-bar") === bar)
+    assert.equal(mounted.textOf(bar), "Add project")
+  } finally { mounted.dispose() }
+})
+
+test("opening the page after a refused search or an unfinished add renews the choices", async () => {
+  const host = accountHost()
+  const attempts: string[] = []
+  const pending = Promise.withResolvers<{ kind: "added"; project: string }>()
+  let reads = 0
+  const mounted = fixture.mountAppReadiness({ phone: true, account: {
+    ...host.account,
+    projectOffers: {
+      async read() { return [{ kind: "used", id: String(++reads), name: "data" }] },
+      async add({ id }) {
+        attempts.push(id)
+        if (attempts.length === 1) return { kind: "refused", reason: "Open Add project again." }
+        if (attempts.length === 2) return pending.promise
+        throw new Error("The machine stopped answering. Check the project list.")
+      },
+    },
+  } })
+  try {
+    const input = mounted.elements().find(node => node.properties.type === "search")?.properties.onInput
+    assert.ok(typeof input === "function")
+    input({ currentTarget: { value: "da" } })
+    await Bun.sleep(1)
+    find(mounted, "add-offer")!.click()
+    await Bun.sleep(1)
+    find(mounted, "add-bar")!.click()
+    await Bun.sleep(1)
+    find(mounted, "add-offer")!.click()
+    find(mounted, "toolbar-back")!.click()
+    pending.resolve({ kind: "added", project: "other" })
+    await Bun.sleep(1)
+    find(mounted, "add-bar")!.click()
+    await Bun.sleep(1)
+    find(mounted, "add-offer")!.click()
+    await Bun.sleep(1)
+    assert.deepEqual(attempts, ["1", "2", "3"])
+    assert.match(mounted.text(), /Check the project list/)
+  } finally { mounted.dispose() }
+})
+
+test("session search reads folders once, keeps a refused row and retries with a new-session destination", async () => {
+  const host = accountHost()
+  const opened: unknown[] = []
+  let reads = 0
+  let attempts = 0
+  const mounted = fixture.mountAppReadiness({ phone: true, account: {
+    ...host.account,
+    projectOffers: {
+      async read() { reads++; return [{ kind: "used", id: "a", name: "data", heldBy: "installed" }] },
+      async add() {
+        if (++attempts === 1) return { kind: "refused", reason: "Release it first." }
+        return { kind: "added", project: "second" }
+      },
+    },
+    async open(id, target) { opened.push([id, target]) },
+  } })
+  try {
+    host.publish({ kind: "project", project: feedProject("project", []) })
+    const input = mounted.elements().find(node => node.properties.type === "search")?.properties.onInput
+    assert.ok(typeof input === "function")
+    input({ currentTarget: { value: "da" } })
+    await Bun.sleep(1)
+    const offer = find(mounted, "add-offer")
+    assert.ok(offer)
+    input({ currentTarget: { value: "dat" } })
+    assert.match(mounted.text(), /Not in your listAdd project data.*Open in/)
+    offer.click()
+    await Bun.sleep(1)
+    assert.match(mounted.textOf(offer), /Release it first/)
+    assert.ok(offer === find(mounted, "add-offer"))
+    offer.click()
+    input({ currentTarget: { value: "data" } })
+    assert.match(mounted.textOf(offer), /Opening…/)
+    await Bun.sleep(1)
+    assert.equal(reads, 1)
+    assert.deepEqual(opened, [["second", { kind: "new" }]])
+  } finally { mounted.dispose() }
+})
+
+for (const leaves of [true, false]) {
+  test(`an added project ${leaves ? "keeps Opening until the page leaves" : "whose switch stops frees its row"}`, async () => {
+    const host = accountHost()
+    const mounted = fixture.mountAppReadiness({ phone: true, account: {
+      ...host.account,
+      projectOffers: {
+        read: async () => [{ kind: "new", name: "tools", id: "entry" }],
+        add: async () => ({ kind: "added", project: "other" }),
+      },
+      async open(_id, _target, leave = async commit => { commit() }) { if (leaves) await leave(() => {}) },
+    } })
+    try {
+      find(mounted, "add-bar")!.click()
+      await Bun.sleep(1)
+      const offer = find(mounted, "add-offer")!
+      offer.click()
+      await Bun.sleep(1)
+      assert.equal(/Opening…/.test(mounted.textOf(offer)), leaves)
+    } finally { mounted.dispose() }
+  })
+}
+
+test("closing the sessions sheet while the host prepares a destination prevents navigation", async () => {
+  const host = accountHost()
+  const ready = Promise.withResolvers<void>()
+  const preparing = Promise.withResolvers<void>()
+  let navigated = false
+  const mounted = fixture.mountAppReadiness({ account: {
+    ...host.account,
+    projectOffers: {
+      read: async () => [{ kind: "new", name: "tools", id: "entry" }],
+      add: async () => ({ kind: "added", project: "other" }),
+    },
+    async open(_id, _target, leave = async commit => { commit() }) {
+      preparing.resolve()
+      await ready.promise
+      await leave(() => { navigated = true })
+    },
+  } })
+  try {
+    mounted.command({ type: "openSheet", sheet: "sessions" })
+    const sheet = find(mounted, "sheet")
+    const bar = find(mounted, "add-bar")
+    assert.ok(sheet && bar && sheet.contains(bar))
+    bar.click()
+    await Bun.sleep(1)
+    find(mounted, "add-offer")!.click()
+    await preparing.promise
+    const escape = sheet.properties.onKeyDown
+    assert.ok(typeof escape === "function")
+    escape({ key: "Escape", preventDefault() {} })
+    ready.resolve()
+    await Bun.sleep(1)
+    assert.equal(navigated, false)
+  } finally { mounted.dispose() }
+})
+
 test("the phone shows the machine before the project answers and keeps the host reader across mounts", async () => {
   const host = accountHost()
   const reader = createAccountFeedReader({ connect: host.account.connect })

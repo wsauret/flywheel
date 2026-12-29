@@ -1,3 +1,4 @@
+import type { ProjectOffers } from "./add-project.js"
 import { type AccountProjectLine, type AccountProjectRow, createAccountProjectLineReader } from "../../rpc/account-projects.js"
 import type { AccountProjectAnswer, AccountProjectRequest } from "../../runtime/project-acts.js"
 import { MAX_RECONNECT_ATTEMPT, reconnectBackoffMs } from "../../runtime/reconnect-backoff.js"
@@ -6,6 +7,7 @@ import { type ConnectAccountFeed, waitFor } from "../session/account-feed-reader
 /** Every project of this machine, as the Projects view and the questions of a
  *  terminal reach them through the account service. */
 export interface AccountProjects {
+  readonly offers?: ProjectOffers
   /** Opens one connection that carries the rows of the Projects view. The
    *  service reads the numbers of the rows only while it is open. */
   readonly connect: ConnectAccountFeed

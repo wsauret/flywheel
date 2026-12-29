@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { Redacted } from "effect"
+import { decodeProjectOfferRequest, type ProjectOfferRequest } from "./project-offers.js"
 import type { RuntimeStartupPhase } from "./app-service-types.js"
 import { type AccountProjectAnswer, type AccountProjectRequest, decodeAccountProjectAnswer, decodeAccountProjectRequest } from "./project-acts.js"
 import { decodeServeStartRefusal, decodeServeStatusLine, encodeServeStatusRecord, type ServeStartRefusal } from "./serve-handshake.js"
@@ -83,6 +84,8 @@ export type AccountAttach =
    *  as the lines of `account-projects.ts` until the connection closes. The
    *  service reads the numbers of the rows only meanwhile. */
   | { readonly intent: "projects"; readonly credential: string }
+  /** Lists or chooses entries for one terminal. The caller id spans its short-lived connections. */
+  | { readonly intent: "offers"; readonly caller: string; readonly request: ProjectOfferRequest; readonly credential: string }
   /** Asks for one act on a project, and is answered once it is done or refused. */
   | { readonly intent: "project"; readonly request: AccountProjectRequest; readonly credential: string }
 
@@ -108,6 +111,7 @@ type AccountAttachReadResult =
   | { readonly kind: "accepted"; readonly intent: "feed"; readonly remainder: Uint8Array }
   | { readonly kind: "accepted"; readonly intent: "forget"; readonly project: string; readonly remainder: Uint8Array }
   | { readonly kind: "accepted"; readonly intent: "projects"; readonly remainder: Uint8Array }
+  | { readonly kind: "accepted"; readonly intent: "offers"; readonly caller: string; readonly request: ProjectOfferRequest; readonly remainder: Uint8Array }
   | { readonly kind: "accepted"; readonly intent: "project"; readonly request: AccountProjectRequest; readonly remainder: Uint8Array }
 
 export interface AccountAttachReader {
@@ -220,6 +224,10 @@ export function createAccountAttachReader(options: {
       if (parsed.intent === "client") {
         settled = "accepted"
         return { kind: "accepted", intent: "client", host: parsed.host, remainder }
+      }
+      if (parsed.intent === "offers") {
+        settled = "accepted"
+        return { kind: "accepted", intent: "offers", caller: parsed.caller, request: parsed.request, remainder }
       }
       if (parsed.intent === "module") {
         settled = "accepted"
@@ -460,6 +468,10 @@ function decodeAttach(bytes: Uint8Array): AccountAttach | undefined {
   }
   if (value.intent === "forget" && keys === 4 && typeof value.project === "string" && value.project.length > 0) {
     return { intent: "forget", project: value.project, credential: value.credential }
+  }
+  if (value.intent === "offers" && keys === 5 && typeof value.caller === "string" && value.caller.length > 0) {
+    const request = decodeProjectOfferRequest(value.request)
+    return request && { intent: "offers", caller: value.caller, request, credential: value.credential }
   }
   if (value.intent === "project" && keys === 4) {
     const request = decodeAccountProjectRequest(value.request)

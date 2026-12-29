@@ -58,6 +58,7 @@ class InThreadServerWorker extends InThreadWorker {
         }),
         RuntimeBackgroundQueueSnapshotBatch: unused,
         RuntimeBackgroundModuleSnapshot: unused,
+        RuntimeBackgroundDiscoverProjects: unused,
         RuntimeBackgroundClosedChats: unused,
         RuntimeBackgroundReleaseClosedChats: unused,
         RuntimeBackgroundModuleQuery: unused,

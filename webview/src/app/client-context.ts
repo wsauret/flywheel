@@ -69,7 +69,7 @@ export interface ClientContextValue {
   readonly signal: AbortSignal
   /** Save input and detach this client only. A failed save leaves it open. */
   readonly exit: () => void
-  readonly leaveProject?: (commit: () => void) => Promise<void>
+  readonly leaveProject?: (commit: () => void, cancelled?: AbortSignal) => Promise<void>
   readonly host: ClientHost
   readonly account?: AccountSessions
   readonly connection: RuntimeConnection

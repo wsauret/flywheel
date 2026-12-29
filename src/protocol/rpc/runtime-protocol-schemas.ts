@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { CLIENT_IDENTITY_PATTERN } from "../runtime/client-identity.js"
 import { RuntimeClientDiagnosticSchema } from "../runtime/runtime-client-diagnostics.js"
 import { RuntimeCursorIdentitySchema } from "./runtime-cursor-schemas.js"
+import { ProjectHolderSchema } from "../runtime/project-holder.js"
 import { ClosedChatsAnswerSchema, ClosedChatsRequestSchema } from "./closed-chats-schemas.js"
 import { AuthProfileIdSchema } from "../../infra/platform/auth-profile-id-schema.js"
 import { ChatInputObjectSchema } from "../../infra/substrate/events/chat-input-schema.js"
@@ -619,6 +620,19 @@ export const RuntimeProtocolRpc = RpcGroup.make(
 // calls refuse any key their payload or result does not declare, at every depth.
 const strictParse = { onExcessProperty: "error" } as const
 
+/** Account-only background reads. A client receives an opaque offer, never this record. */
+const ProjectDiscoveryRequestSchema = Schema.Struct({ home: Schema.NonEmptyString, userDataRoot: Schema.NonEmptyString, folder: Schema.optionalKey(Schema.NonEmptyString) })
+export type ProjectDiscoveryRequest = typeof ProjectDiscoveryRequestSchema.Type
+const DiscoveredProjectSchema = Schema.Struct({
+  root: Schema.String,
+  identity: Schema.optionalKey(Schema.String),
+  project: Schema.optionalKey(Schema.String),
+  name: Schema.String,
+  lastActiveAt: Schema.optionalKey(Schema.Number),
+  heldBy: Schema.optionalKey(ProjectHolderSchema),
+})
+export type DiscoveredProject = typeof DiscoveredProjectSchema.Type
+
 export const RuntimeBackgroundRpc = RpcGroup.make(
   Rpc.make("RuntimeBackgroundRecall", { payload: Schema.Struct({ ...RuntimeBackgroundProjectFields, conversationId: Schema.NonEmptyString, contract: RecallInputSchema }), success: RecallResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
   Rpc.make("RuntimeBackgroundTranscriptSearch", { payload: Schema.Struct({ ...RuntimeBackgroundProjectFields, request: TranscriptSearchRequestSchema }), success: TranscriptSearchResultSchema, error: RuntimeProtocolError }),
@@ -630,6 +644,7 @@ export const RuntimeBackgroundRpc = RpcGroup.make(
   // One RPC serves every module domain that declares a background codec; the
   // Worker encodes and the client decodes with `protocolBackgroundSchema(domain)`.
   Rpc.make("RuntimeBackgroundModuleSnapshot", { payload: Schema.Struct({ ...RuntimeBackgroundProjectFields, domain: Schema.Literals(PROTOCOL_BACKGROUND_DOMAINS), sessionId: Schema.String }), success: Schema.Unknown, error: RuntimeProtocolError }),
+  Rpc.make("RuntimeBackgroundDiscoverProjects", { payload: ProjectDiscoveryRequestSchema, success: Schema.Array(DiscoveredProjectSchema), error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
   // The listed chats of the projects that the account does not have open, for its feed.
   Rpc.make("RuntimeBackgroundClosedChats", { payload: Schema.Struct({ projects: Schema.Array(ClosedChatsRequestSchema) }), success: Schema.Array(ClosedChatsAnswerSchema), error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
   Rpc.make("RuntimeBackgroundReleaseClosedChats", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString }), success: Schema.Void, error: RuntimeProtocolError }),

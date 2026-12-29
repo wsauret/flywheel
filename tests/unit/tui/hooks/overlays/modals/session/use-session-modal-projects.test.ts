@@ -374,7 +374,7 @@ describe("the Sessions list of several projects", () => {
       pressCtrl(t.modals, "d")
       await settle()
       expect(forgotten).toEqual(["b", "f"])
-      expect(t.toasts).toEqual(["info: Removed b from the list. It comes back when you open it on this machine.", "warning: f is in use, so it stays in the list"])
+      expect(t.toasts).toEqual(["info: Removed b from the list. Add project brings it back.", "warning: f is in use, so it stays in the list"])
     })
   })
 

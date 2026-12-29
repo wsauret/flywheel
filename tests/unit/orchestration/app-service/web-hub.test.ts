@@ -20,7 +20,7 @@ const opened = (id: string, label = id): AccountHubProject => ({ id, label, proj
 
 /** The hub over the projects a test holds, the key a browser got from a code
  *  of the web command, and what the hub did. */
-async function harness(initial: readonly AccountHubProject[], actions: Partial<Pick<AccountHubOptions, "openProject" | "forgetProject">> = {}) {
+async function harness(initial: readonly AccountHubProject[], actions: Partial<Pick<AccountHubOptions, "openProject" | "forgetProject" | "projectOffers" | "assets">> = {}) {
   const state = { projects: initial }
   const opens: string[] = []
   const forgotten: string[] = []
@@ -28,6 +28,8 @@ async function harness(initial: readonly AccountHubProject[], actions: Partial<P
   const handler = createAccountHubHandler({
     lane: "installed",
     key,
+    projectOffers: actions.projectOffers,
+    assets: actions.assets,
     listProjects: async () => state.projects,
     openProject: async (id, explicitOpen) => {
       opens.push(id)
@@ -89,7 +91,7 @@ describe("what the hub tells a browser that the web command did not open", () =>
     }
     const page = await (await hub.get()).text()
     for (const [why, headers] of Object.entries(refused)) {
-      for (const path of ["/projects", "/projects?notice=removed", "/projects/a", "/projects/b/open", "/projects/b/forget"]) {
+      for (const path of ["/picker", "/offers", "/projects/a/new", "/projects", "/projects?notice=removed", "/projects/a", "/projects/b/open", "/projects/b/forget"]) {
         const response = await hub.post(path, headers)
         expect({ why, path, status: response.status, body: await response.text() }).toEqual({ why, path, status: 403, body: page })
       }
@@ -97,7 +99,7 @@ describe("what the hub tells a browser that the web command did not open", () =>
     expect(hub.opens).toEqual([])
     expect(hub.forgotten).toEqual([])
     // A plain read reaches none of them, with or without the key.
-    for (const path of ["/projects", "/projects/a", "/projects/b/open", "/projects/b/forget", "/key"]) {
+    for (const path of ["/picker", "/offers", "/projects/a/new", "/projects", "/projects/a", "/projects/b/open", "/projects/b/forget", "/key"]) {
       expect((await hub.get(path, hub.browser)).status).toBe(405)
     }
     expect((await hub.get("/projects/a/status")).status).toBe(404)
@@ -177,9 +179,19 @@ describe("the list", () => {
   })
 
   test("with no known project says how to add one", async () => {
-    const hub = await harness([])
+    const hub = await harness([], {
+      projectOffers: () => ({ read: async () => [], add: async () => { throw new Error("unexpected add") } }),
+      assets: { prepare: () => ({ kind: "resolved", root: "/scratch", identity: "a".repeat(64) }), openable: async () => {} },
+    })
     const view = await hub.view("/projects")
-    expect(view.body).toContain("No project is registered. Open Flywheel in a project's terminal to add it.")
+    expect(view.body).toContain("A project is a folder. You can have several.")
+    expect(view.body).toContain('value="/picker">Add project</button>')
+    expect(await hub.view("/picker")).toMatchObject({ picker: "/client/" + "a".repeat(64) + "/local/webview" })
+    const response = await hub.handler(new Request(ORIGIN + "/offers", {
+      method: "POST", headers: { ...hub.browser, "X-Flywheel-Client": crypto.randomUUID() }, body: JSON.stringify({ kind: "read" }),
+    }))
+    expect(await response.json()).toEqual([])
+    expect(hub.opens).toEqual([])
     expect(view.next).toBeUndefined()
   })
 

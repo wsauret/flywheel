@@ -34,6 +34,7 @@ export function SessionsScreen() {
       <div class="rail-list scroll-edges" ref={scrollEdges} role="listbox" aria-label="Session list">
         <BrowserList browser={browser} actions={actions} shown={client.stack?.screen() === "sessions"} />
       </div>
+      <browser.AddBar />
     </section><browser.Picker /></>
   )
 }

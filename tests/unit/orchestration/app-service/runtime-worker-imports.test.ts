@@ -29,6 +29,14 @@ test("background RPCs require each folder of the project that a request needs", 
   const processRequests = new Set(["RuntimeBackgroundShutdown", "RuntimeBackgroundPrepareToolLibraries"])
   for (const [name, rpc] of RuntimeBackgroundRpc.requests) {
     if (processRequests.has(name)) continue
+    if (name === "RuntimeBackgroundDiscoverProjects") {
+      const decode = Schema.decodeUnknownSync(rpc.payloadSchema)
+      const account = { home: "/home", userDataRoot: "/account" }
+      expect(decode(account)).toEqual(account)
+      expect(() => decode({ home: account.home })).toThrow()
+      expect(() => decode({ userDataRoot: account.userDataRoot })).toThrow()
+      continue
+    }
     if (name === "RuntimeBackgroundClosedChats") {
       // One request names every closed project, each by its entry and its root.
       const decodeClosed = Schema.decodeUnknownSync(rpc.payloadSchema)

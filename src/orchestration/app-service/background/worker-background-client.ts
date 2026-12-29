@@ -10,7 +10,7 @@ import type { ProjectStateDir } from "../../../infra/platform/files/project-stat
 import { createOrderedLane } from "../../../infra/async/ordered-lane.js"
 import { bunWorkerClientLayers } from "../../../infra/process/workers/bun-worker-rpc.js"
 import type { RuntimeSessionDetailQuery, RuntimeSessionDetailResult } from "../../../protocol/session/session-detail-protocol-types.js"
-import { RuntimeBackgroundRpc, type RuntimeBackgroundSummaryResult } from "../../../protocol/rpc/runtime-protocol-schemas.js"
+import { type DiscoveredProject, type ProjectDiscoveryRequest, RuntimeBackgroundRpc, type RuntimeBackgroundSummaryResult } from "../../../protocol/rpc/runtime-protocol-schemas.js"
 import { stringRequestId } from "../../../protocol/rpc/rpc-request-id.js"
 import { protocolBackgroundQueryResultSchema, protocolBackgroundSchema, type ProtocolBackgroundDomain, type ProtocolBackgroundQuery, type ProtocolBackgroundQueryResult, type ProtocolBackgroundSnapshot } from "../../../protocol/modules.js"
 import type { TotalsWanted } from "../../session/metadata/catalog/summary-index/session-summary-index.js"
@@ -57,6 +57,8 @@ export interface ClosedProjectsClient {
 }
 
 export interface WorkerBackgroundProcessClient {
+  /** Lists project choices without opening a project. Rejects on a failed registry read or disposal. */
+  discover(request: ProjectDiscoveryRequest): Promise<readonly DiscoveredProject[]>
   readonly closedProjects: ClosedProjectsClient
   acquire(project: ProjectFolders): RuntimeBackgroundClient
   /** Runs one pass of the breadcrumb sweep of the data folder `stateDir` on the Worker thread and resolves when it is done.
@@ -153,6 +155,7 @@ export function createProcessBackgroundClient(options: ProcessBackgroundClientOp
   return {
     sweepBreadcrumbs: (stateDir) => job((client) => client.RuntimeBackgroundSweepBreadcrumbs({ stateDir })),
     prepareToolLibraries: () => job((client) => client.RuntimeBackgroundPrepareToolLibraries()),
+    discover: (request) => job((client) => client.RuntimeBackgroundDiscoverProjects(request)),
     closedProjects: {
       read: (projects) => call((client) => client.RuntimeBackgroundClosedChats({ projects })),
       release: (projectRoot) => call((client) => client.RuntimeBackgroundReleaseClosedChats({ projectRoot })),

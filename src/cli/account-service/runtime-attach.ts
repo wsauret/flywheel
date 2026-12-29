@@ -12,7 +12,7 @@ import { createAccountAttachResponseReader, encodeAccountAttach, type AccountAtt
 import type { ConnectAccountFeed } from "../../protocol/client/session/account-feed-reader.js"
 import type { AccountProjects } from "../../protocol/client/projects/account-projects-reader.js"
 import { readAccountFeed } from "./account-feed-connection.js"
-import { requestAccountModule } from "./account-module-request.js"
+import { requestAccountModule, terminalProjectOffers } from "./account-module-request.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../protocol/runtime-liveness.js"
 import { createServeStatusReader, decodeServeStartRefusal, ServeStartupFailure, startRefusalOf } from "../../protocol/runtime/serve-handshake.js"
 import { startupPhase } from "../../protocol/runtime/startup-steps.js"
@@ -236,6 +236,7 @@ export function createAccountRuntimeAttach(options: AccountRuntimeAttachOptions,
         (response) => response.kind === "forgot" ? { answer: response.outcome } : undefined, "The account service closed before it answered")
     },
     projects: {
+      offers: terminalProjectOffers(socketPath, credential, () => ensure(() => {})),
       async connect(onData, signal) {
         await ensure(() => {})
         await readAccountFeed(socketPath, new TextEncoder().encode(encodeAccountAttach({ intent: "projects", credential: Redacted.value(credential) })), onData, signal)

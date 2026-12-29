@@ -1,9 +1,23 @@
 import { Schema } from "effect"
 
+import { WebProjectOfferSchema, AddProjectResultSchema, type ProjectOfferRequest } from "../../src/protocol/runtime/project-offers.js"
+import type { ProjectOffers } from "../../src/protocol/client/projects/add-project.js"
 import { AccountTargetSchema } from "../../src/protocol/client/projects/account-target.js"
 import { accountPinsKey, mergeAccountPins } from "../src/client/session/account/account-pins.js"
 import type { AccountHostCapability, AccountTarget } from "../src/host.js"
 import { pathForSession } from "./route.js"
+
+const decodeOffers = Schema.decodeUnknownSync(Schema.Array(WebProjectOfferSchema))
+const decodeAdded = Schema.decodeUnknownSync(AddProjectResultSchema)
+
+/** The hub and an admitted project tab use the same names-only requests. */
+export function localOffers(post: (body: Exclude<ProjectOfferRequest, { kind: "folders" }>, client: string) => Promise<Response>): ProjectOffers {
+  const client = crypto.randomUUID()
+  return {
+    read: async () => decodeOffers(await (await post({ kind: "read" }, client)).json()),
+    add: async choice => decodeAdded(await (await post(choice, client)).json()),
+  }
+}
 
 const decodeAdmission = Schema.decodeUnknownSync(Schema.Struct({
   projectId: Schema.NonEmptyString,
@@ -14,6 +28,14 @@ const decodeAdmission = Schema.decodeUnknownSync(Schema.Struct({
   pins: Schema.optionalKey(Schema.String),
 }))
 const decodeLink = Schema.decodeUnknownSync(Schema.Struct({ link: Schema.String }))
+
+/** A handoff must point to a loopback project, never an external page. */
+export async function projectAddress(response: Response): Promise<URL> {
+  const url = new URL(decodeLink(await response.json()).link)
+  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1") throw new Error("Invalid project address.")
+  return url
+}
+
 const decodeOutcome = Schema.decodeUnknownSync(Schema.Literals(["removed", "unknown", "in-use"]))
 const decodePending = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
   entry: Schema.NonEmptyString,
@@ -68,10 +90,10 @@ export async function localAccount(
   if (!credential) return undefined
   const revoked = new AbortController()
   const active = AbortSignal.any([lifetime, revoked.signal])
-  const post = async (operation: string, presented: string, body?: unknown, signal = active) => {
+  const post = async (operation: string, presented: string, body?: unknown, signal = active, client?: string) => {
     const send = () => page.fetch(`/account/${lane}/${operation}`, {
       method: "POST", redirect: "error", signal,
-      headers: { Authorization: `Bearer ${token}`, "X-Flywheel-Account": presented },
+      headers: { Authorization: `Bearer ${token}`, "X-Flywheel-Account": presented, ...(client ? { "X-Flywheel-Client": client } : {}) },
       body: JSON.stringify(body),
     })
     let response = await send()
@@ -101,6 +123,7 @@ export async function localAccount(
   }
   const account: AccountHostCapability = {
     machineId, machineName, projectId,
+    projectOffers: localOffers((body, client) => post("offers", grant, body, active, client)),
     onRevoked(listener) {
       revoked.signal.addEventListener("abort", listener)
       return () => revoked.signal.removeEventListener("abort", listener)
@@ -112,8 +135,7 @@ export async function localAccount(
     },
     async open(id, selection, leave = async commit => { commit() }) {
       const response = await post("open", grant, { projectId: id, target: selection, pins: read(pinsKey) ?? "[]" })
-      const url = new URL(decodeLink(await response.json()).link)
-      if (url.protocol !== "http:" || url.hostname !== "127.0.0.1") throw new Error("Invalid project address.")
+      const url = await projectAddress(response)
       if (selection.kind === "session" && !selection.action) url.pathname = pathForSession(selection.sessionId)
       await leave(() => page.location.assign(url.href))
     },

@@ -10,6 +10,7 @@ import type { FoundChat } from "../../../../src/protocol/transcript/transcript-p
 import { formatTimeAgo } from "../../../../src/protocol/client/format.js"
 import { sessionMark, type MarkSource, type SessionSummary } from "../../client/session/view-state.js"
 import { useClient } from "../client-context.js"
+import { ProjectChoices } from "./rows/add-project.js"
 import { accountItems } from "./rows/account-items.js"
 import { ProjectHeading, projectColor, type SessionBrowser } from "./session-browser.js"
 import type { FeedProjectChats } from "../../../../src/protocol/client/session/account-feed-reader.js"
@@ -33,18 +34,24 @@ import "../../styles/session-list.css"
 /** The same account view and local message index back all three list frames. */
 export function BrowserList(props: { browser: SessionBrowser; actions: SessionListActions; shown?: boolean }) {
   const client = useClient()
-  return <SessionList
-    sessions={client.state().sessions}
-    needsYou={client.state().needsYou}
-    turns={client.state().turns}
-    errors={props.browser.localVisible() ? client.state().sessionErrors : []}
-    selected={client.state().sessionId}
-    shown={props.shown !== false}
-    grouped
-    filter={props.browser.filter()}
-    browser={props.browser}
-    actions={props.actions}
-  />
+  const view = props.browser
+  return <div ref={view.listRef}>
+    <SessionList
+      sessions={client.state().sessions}
+      needsYou={client.state().needsYou}
+      turns={client.state().turns}
+      errors={view.localVisible() ? client.state().sessionErrors : []}
+      selected={client.state().sessionId}
+      shown={props.shown !== false && !view.adding()}
+      grouped
+      filter={view.filter()}
+      browser={view}
+      actions={props.actions}
+    />
+    <Show when={!view.scope() && (view.adding() || view.filter().trim().length > 0) && view.offers}>{offers =>
+      <ProjectChoices offers={offers()} query={view.addQuery() ?? view.filter()} inSearch={!view.adding()} shown={props.shown !== false} onAdded={view.added} />
+    }</Show>
+  </div>
 }
 export function SessionList(props: {
   readonly browser?: SessionBrowser
@@ -158,7 +165,7 @@ export function SessionList(props: {
 
   const stops = createMemo(() => new Map(props.needsYou.rows.flatMap(row => row.kind === "stopped" ? [[row.sessionId, row.stopped] as const] : [])))
   return (
-    <div class="session-list" data-behind={props.shown === false || undefined} ref={(root) => { listRoot = root; onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
+    <div class="session-list" hidden={browser?.adding()} data-behind={props.shown === false || undefined} ref={(root) => { listRoot = root; onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
       <Show when={opening()}>{name => <div class="session-opening" role="status"><div>Opening {name()}...</div></div>}</Show>
       <Show when={layout().length === 0 && found().length === 0 && (props.errors.length === 0 || browser?.scope())}>
         <div class="session-list-empty">{browser?.loading() ? "Loading projects..." : searchingMessages() ? "Searching messages..." : (props.filter?.trim().length ?? 0) > 0 ? "No sessions match." : "No sessions yet."}</div>
@@ -176,7 +183,7 @@ export function SessionList(props: {
           onCleanup(() => view.more.delete(id))
           return <button class="session-more" ref={element => { view.more.set(id, element) }}
             aria-label={`View all ${project().listedCount} sessions in ${project().label}`}
-            onClick={event => view.viewAll(id, event.currentTarget)}>
+            onClick={() => view.viewAll(id)}>
             View all {project().listedCount}<Icon path={ICONS.chevronRight} size={12} />
           </button>
         }

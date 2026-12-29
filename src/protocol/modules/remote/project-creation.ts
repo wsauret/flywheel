@@ -2,6 +2,7 @@ import { Deferred, Effect, Schema, Stream } from "effect"
 import { Socket } from "effect/socket"
 
 import { isProjectColorSlot } from "../../../infra/projects/project-color.js"
+import { AddProjectResultSchema, WebProjectOfferSchema } from "../../runtime/project-offers.js"
 import type { ForgetProjectOutcome } from "../../runtime/account-attach.js"
 import { RelayRefusal, attachDeviceChannel, type DeviceIdentity } from "./relay-channel.js"
 import { decodeJsonFrame, fromBase64Url, RELAY_PROJECT_START_TIMEOUT_MS, type Placement } from "./relay-protocol.js"
@@ -65,6 +66,8 @@ const MachineRequestSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literal("project.forget"), placementId: Schema.NonEmptyString }),
   Schema.Struct({ type: Schema.Literal("project.color"), placementId: Schema.NonEmptyString, slot: Schema.Number.check(Schema.makeFilter(isProjectColorSlot)) }),
   Schema.Struct({ type: Schema.Literal("account.feed") }),
+  Schema.Struct({ type: Schema.Literal("project.offers") }),
+  Schema.Struct({ type: Schema.Literal("project.add"), id: Ticket }),
 ])
 export type MachineRequest = typeof MachineRequestSchema.Type
 
@@ -98,10 +101,13 @@ const OfferAnswer = Schema.Struct({ type: Schema.Literal("project.offered"), off
 const ConsumeAnswer = Schema.Struct({ type: Schema.Literal("project.opened"), placementId: Schema.NonEmptyString })
 type TransferSuccess = typeof DiscoveryAnswer.Type | typeof OfferAnswer.Type | typeof ConsumeAnswer.Type
 const ProjectColoredSchema = Schema.Struct({ type: Schema.Literal("project.colored") })
+const ProjectOffersSchema = Schema.Array(WebProjectOfferSchema)
 export type MachineAnswer = TransferSuccess | typeof ProjectColoredSchema.Type | typeof ProjectForgotSchema.Type | typeof ProjectControlAnswerSchema.Type | typeof ProjectCreationAnswerSchema.Type | typeof PlacementResolvedSchema.Type
 
 const decodeOptions = { onExcessProperty: "error" } as const
 export const decodeMachineRequest = Schema.decodeUnknownSync(MachineRequestSchema, decodeOptions)
+const decodeOffers = Schema.decodeUnknownSync(ProjectOffersSchema, decodeOptions)
+const decodeAdded = Schema.decodeUnknownSync(AddProjectResultSchema, decodeOptions)
 const decodeProjectForgot = Schema.decodeUnknownSync(Schema.Union([ProjectForgotSchema, ProjectFailedSchema]), decodeOptions)
 const decodeDiscovery = Schema.decodeUnknownSync(Schema.Union([DiscoveryAnswer, ProjectControlFailedSchema]), decodeOptions)
 const decodeOffer = Schema.decodeUnknownSync(Schema.Union([OfferAnswer, ProjectControlFailedSchema]), decodeOptions)
@@ -198,6 +204,26 @@ export function setProjectColor(address: MachineChannelAddress, placementId: str
   return machineExchange<void>(address, { type: "project.color", placementId, slot }, "The machine stopped answering.", (bytes, settle) => {
     const answer = decodeJsonFrame(decodeProjectColored, new TextDecoder().decode(bytes))
     settle(answer.type === "project.failed" ? Effect.fail(new Error(answer.message)) : Effect.void)
+  }, signal)
+}
+
+/** A single JSON list can span sealed frames. A final newline ends it;
+ *  disconnecting before that rejects the read, never returning a partial list. */
+export function readProjectOffers(address: MachineChannelAddress, signal: AbortSignal): Promise<typeof ProjectOffersSchema.Type> {
+  const decoder = new TextDecoder("utf-8", { fatal: true })
+  let list = ""
+  return machineExchange(address, { type: "project.offers" }, "The machine stopped answering.", (bytes, settle) => {
+    const more = bytes.at(-1) !== 10
+    list += decoder.decode(bytes, { stream: more })
+    if (!more) settle(Effect.succeed(decodeJsonFrame(decodeOffers, list)))
+  }, signal)
+}
+
+/** Opens an entry the machine offered to this pairing. Success names a
+ *  placement, not the account's project id. A lost reply rejects the call. */
+export function addOfferedProject(address: MachineChannelAddress, id: string, signal: AbortSignal): Promise<typeof AddProjectResultSchema.Type> {
+  return machineExchange(address, { type: "project.add", id }, "The machine stopped answering. Check the project list.", (bytes, settle) => {
+    settle(Effect.succeed(decodeJsonFrame(decodeAdded, new TextDecoder().decode(bytes))))
   }, signal)
 }
 

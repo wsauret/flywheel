@@ -30,6 +30,30 @@ const { renderMachinesSheet, renderRemoteSheet }: typeof import("./sheet-fixture
 
 const { mountSemanticRows } = await loadSemanticRowsFixture<typeof import("./semantic-rows-fixture.js")>(new URL("semantic-rows-fixture.tsx", import.meta.url))
 
+test("a first project stays selectable when its placement arrives before the open answer", async () => {
+  const machine = { runtimeId: "machine", label: "Machine", relay: "https://relay.example", presence: "online" } as const
+  const offer = { id: "machine", projectLabel: "New project from repository", version: "1", protocolVersion: 1, state: "live" } as const
+  const snapshot: RemoteHostSnapshot = { deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [{ ...machine, placements: [offer] }] }
+  const pending = Promise.withResolvers<{ kind: "added"; project: string }>()
+  const opened: string[] = []
+  const mounted = mountSemanticRows("stage", {}, { snapshot, add: {
+    offersOn: () => ({ read: async () => [{ name: "data", kind: "used", id: "entry" }], add: () => pending.promise }),
+    async openAddedProject(runtime, project) { opened.push(`${runtime}:${project}`) },
+  } })
+  try {
+    assert.match(mounted.text(), /Add your first project.*A project is a folder/)
+    clickButton(mounted.button("Add project"))
+    await Bun.sleep(1)
+    const row = mounted.button("data")
+    clickButton(row)
+    mounted.publishSnapshot({ ...snapshot, runtimes: [{ ...machine, placements: [offer, { ...offer, id: "project", projectLabel: "data" }] }] })
+    assert.ok(row && mounted.elements().includes(row))
+    pending.resolve({ kind: "added", project: "project" })
+    await Bun.sleep(1)
+    assert.deepEqual(opened, ["machine:project"])
+  } finally { mounted.dispose() }
+})
+
 test("remote rows keep their nodes and a rename draft through current view updates", async () => {
   const remote: RuntimeRemoteView = { machine: "dev (Box)", relayUrl: "", connection: "connected", attachedClients: 1, pairing: null, lastError: null, pushPublicKey: null,
     devices: [{ id: "phone", label: "Phone", pairedAt: 0, notifies: true, attached: true }],

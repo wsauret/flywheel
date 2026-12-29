@@ -10,7 +10,7 @@ import * as serving from "../../../../../src/orchestration/app-service/runtime/p
 import * as pairing from "../../../../../src/orchestration/modules/remote/remote-pairing-store.js"
 import { createAccountProjectClone } from "../../../../../src/orchestration/app-service/account/project-management/account-project-clone.js"
 import { ensureRemoteIdentity } from "../../../../../src/orchestration/modules/remote/pairing/remote-identity.js"
-import { ProjectControlFailure, consumeProjectOffer, controlProject, discoverReleasedProjects, offerProject, decodeMachineRequest, requestProjectCreation, resolveLegacyPlacement, type CreatedProject, type ProjectOffer } from "../../../../../src/protocol/modules/remote/project-creation.js"
+import { ProjectControlFailure, readProjectOffers, addOfferedProject, consumeProjectOffer, controlProject, discoverReleasedProjects, offerProject, decodeMachineRequest, requestProjectCreation, resolveLegacyPlacement, type CreatedProject, type ProjectOffer } from "../../../../../src/protocol/modules/remote/project-creation.js"
 import { attachDeviceChannel } from "../../../../../src/protocol/modules/remote/relay-channel.js"
 import { toBase64Url } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
 import { accountAt, temporaryDirectories } from "../../../../helpers/directories.js"
@@ -78,7 +78,22 @@ test("a paired device creates, releases, lists, reopens and forgets a project ov
   const { runtimeId } = identity
   await phone.putRuntime({ runtimeId, relay: stub.url, publicKey: toBase64Url(identity.publicKey), label: "Machine", pairedAt: 0 })
   const client = await createRelayClient(phone)
-  const service = createAccountRelayService({ webSessions, userDataRoot, lane: "installed", version: "test", registry, projects, projectClone, keepAwake: NO_KEEP_AWAKE })
+  const entry = { id: crypto.randomUUID(), kind: "listed", name: "tool", heldBy: "dev" } as const
+  const callers: string[] = []
+  let unreadable = false
+  const projectOffers = (caller: string) => {
+    callers.push(caller)
+    return {
+      async read() {
+        if (unreadable) throw new Error(projectsRoot)
+        return Array.from({ length: 3000 }, () => ({ ...entry, folder: projectsRoot, means: projectsRoot }))
+      },
+      add: async ({ id }: { id: string }) => id === entry.id
+        ? { kind: "added" as const, project: registry.list()[0]!.id }
+        : { kind: "refused" as const, reason: "Choose again." },
+    }
+  }
+  const service = createAccountRelayService({ webSessions, projectOffers, userDataRoot, lane: "installed", version: "test", registry, projects, projectClone, keepAwake: NO_KEEP_AWAKE })
   try {
     // A machine with no project yet still offers to create one, under the machine's name.
     await waitFor(() => client.snapshot().runtimes[0]?.placements.some((placement) => placement.id === runtimeId) === true)
@@ -105,6 +120,22 @@ test("a paired device creates, releases, lists, reopens and forgets a project ov
     expect(await resolveLegacyPlacement(machine, createHash("sha256").update("/elsewhere").digest("base64url"))).toBeUndefined()
     expect(new TextDecoder().decode(Buffer.concat(stub.pumped))).not.toContain(legacy)
 
+    const signal = new AbortController().signal
+    const rows = await client.offersOn(runtimeId)!.read()
+    expect(rows).toHaveLength(3000)
+    expect(rows.at(-1)).toEqual(entry)
+    expect(await addOfferedProject(machine, entry.id, signal)).toEqual({ kind: "added", project: created.placementId })
+    expect(service.phoneKeepAwake.held(registry.list()[0]!.id)).toBe(true)
+    expect(await addOfferedProject(machine, crypto.randomUUID(), signal)).toEqual({ kind: "refused", reason: "Choose again." })
+    expect(callers).toHaveLength(3)
+    expect(new Set(callers).size).toBe(1)
+    expect(callers[0]).toContain(device.deviceId)
+    unreadable = true
+    await expect(readProjectOffers(machine, signal)).rejects.toThrow("The machine stopped answering.")
+    expect(new TextDecoder().decode(Buffer.concat(stub.pumped))).not.toContain(entry.id)
+    expect(() => decodeMachineRequest({ type: "project.add", id: projectRoot })).toThrow()
+    expect(() => decodeMachineRequest({ type: "project.add", id: entry.id, path: projectRoot })).toThrow()
+    expect(() => decodeMachineRequest({ type: "project.offers", path: projectRoot })).toThrow()
     expect(() => decodeMachineRequest({ type: "account.feed", projectRoot })).toThrow()
     expect(() => decodeMachineRequest({ type: "project.forget", placementId: created.placementId, projectRoot })).toThrow()
     expect(await client.forgetProject(runtimeId, created.placementId)).toBe("in-use")

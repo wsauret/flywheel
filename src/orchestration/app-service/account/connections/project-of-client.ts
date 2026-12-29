@@ -2,6 +2,7 @@ import { Log } from "../../../../infra/diagnostics/log.js"
 import { entryName, ProjectFolderGoneError, projectOfFolder, type ProjectId, type RecordedProject } from "../../../../infra/projects/project-records.js"
 import { startRefusalText } from "../../../../protocol/client/copy/start-failure-copy.js"
 import { ServeStartupFailure, type ServeStartRefusal } from "../../../../protocol/runtime/serve-handshake.js"
+import type { AccountService } from "../account-service.js"
 import type { AccountProjectRegistry } from "../account-project-registry.js"
 
 const log = Log.create({ service: "account-connections" })
@@ -28,6 +29,14 @@ export async function openProjectOfClient<Runtime>(userDataRoot: string, registr
 export function projectOfClient(userDataRoot: string, registry: Registry, folder: FolderOfClient): ProjectId {
   refuseAnotherProject(userDataRoot, registry, folder)
   return registry.open(folder.projectRoot).id
+}
+
+/** Resolve a preview only against a project already open. Never wake or hold it. */
+export function openProjectForLook<Runtime extends { dispose(): Promise<void> }>(userDataRoot: string, registry: Registry, folder: FolderOfClient, projects: AccountService<Runtime>) {
+  const id = projectOfLook(userDataRoot, registry, folder)
+  const slot = id === undefined ? undefined : projects.project(id)
+  if (id === undefined || slot?.state !== "open") throw new Error("The project is not open")
+  return { id, project: slot.runtime }
 }
 
 /** The project of the folder that a client only looks at, or undefined for a

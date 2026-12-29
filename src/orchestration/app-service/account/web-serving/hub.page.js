@@ -10,6 +10,8 @@ const away = document.querySelector("#away").innerHTML
 let heldKey
 let latest = 0
 let timer
+let followShown
+let closePicker
 
 /** The key this page asks with. Privacy settings can deny the storage, and the
  *  key then lasts as long as the page. */
@@ -55,17 +57,67 @@ const settle = (shown, wanted) => {
   while (shown.childNodes.length > children.length) shown.lastChild.remove()
 }
 
-const place = (title, body) => {
+const place = (title, body, follow) => {
+  followShown = follow
   document.title = title
   const wanted = main.cloneNode(false)
   wanted.innerHTML = body
   settle(main, wanted)
+  followShown?.()
+}
+
+// The shared client can show the picker without opening a project. Keep the
+// key here, also when the browser denies access to storage.
+const pick = async (bundle, key, turn) => {
+  let root = document.querySelector("#root")
+  if (!root) {
+    root = document.createElement("div")
+    root.id = "root"
+    root.dataset.hub = ""
+    document.body.append(root)
+  }
+  const style = document.createElement("link")
+  style.rel = "stylesheet"
+  style.href = bundle + ".css"
+  const script = document.createElement("script")
+  script.type = "module"
+  script.src = bundle + ".js"
+  const load = (element) => new Promise((resolve, reject) => {
+    element.addEventListener("load", resolve, { once: true })
+    element.addEventListener("error", reject, { once: true })
+    document.head.append(element)
+  })
+  try {
+    await Promise.all([load(style), load(script)])
+    if (turn !== latest) { style.remove(); return }
+    const close = () => {
+      main.inert = false
+      dispose()
+      style.remove()
+      closePicker = undefined
+    }
+    const dispose = root.mountPicker(root, (path, init) => fetch(path, {
+      ...init, method: "POST", redirect: "error",
+      headers: { ...init.headers, Authorization: `Bearer ${key}` },
+    }), () => {
+      close()
+      followShown?.()
+    })
+    main.inert = true
+    closePicker = close
+  } catch {
+    style.remove()
+    if (turn === latest) show("/projects?notice=stale", false)
+  } finally {
+    script.remove()
+  }
 }
 
 /** Asks for the view at `path`, shows it, and follows it. `chosen` says that a
  *  person chose the project here, so Back returns to the list. A request that
  *  gets no answer is followed by `retry` until the service answers. */
 const show = async (path, chosen, retry = path) => {
+  closePicker?.()
   latest += 1
   const turn = latest
   clearTimeout(timer)
@@ -89,12 +141,14 @@ const show = async (path, chosen, retry = path) => {
     follow(retry)
   } else if (answer.refused) {
     place("Flywheel", usage)
+  } else if (answer.view.picker !== undefined) {
+    await pick(answer.view.picker, key, turn)
   } else if (answer.view.link !== undefined) {
     if (chosen) location.assign(answer.view.link)
     else location.replace(answer.view.link)
   } else {
-    place(answer.view.title, answer.view.body)
-    if (answer.view.next !== undefined) follow(answer.view.next)
+    const { title, body, next } = answer.view
+    place(title, body, next === undefined ? undefined : () => follow(next))
   }
 }
 
@@ -124,6 +178,7 @@ main.addEventListener("click", (event) => {
   }
 })
 // A link opened in a tab that already shows the page changes only the fragment.
+addEventListener("pagehide", () => { latest++; clearTimeout(timer); closePicker?.() })
 addEventListener("hashchange", enter)
 addEventListener("pageshow", (event) => { if (event.persisted) enter() })
 enter()

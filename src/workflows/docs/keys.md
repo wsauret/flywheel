@@ -52,6 +52,8 @@ These are the default keys of the terminal interface. The `/shortcuts` command s
 | `ctrl+k` | Choose project color |
 | `ctrl+n` | Start a session in the selected project |
 | `enter` | Open, start a session on a project heading, view all, search more projects, or join the waiting sessions |
+| `ctrl+a` | Add project |
+| `tab` | Complete a folder path |
 | `esc` | Close |
 | `left arrow (right for a left drawer)` | Back to projects or close the overview when search is empty |
 
@@ -60,6 +62,7 @@ These are the default keys of the terminal interface. The `/shortcuts` command s
 | Keys | Action |
 | --- | --- |
 | `enter` | Start a session or give it another folder |
+| `ctrl+a` | Add project |
 | `ctrl+r` | Give it another folder |
 | `ctrl+d` | Delete its data |
 | `esc` | Close |

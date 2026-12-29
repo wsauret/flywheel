@@ -140,16 +140,26 @@ export function projectActions(client: ClientContextValue, actions: SessionListA
   }
 }
 
-/** Only one project switch can own the current client's departure. */
-export async function openProject(client: ClientContextValue, projectId: string, target: AccountTarget) {
+/** Only one project switch owns departure. An Add project picker supplies its
+ *  cancellation signal and displays any refusal in the selected row. Resolves
+ *  with whether the page leaves, because a switch can end without a failure. */
+export async function openProject(client: ClientContextValue, projectId: string, target: AccountTarget, cancelled?: AbortSignal): Promise<boolean> {
   const account = client.account!
-  if (account.opening() !== undefined) return
+  if (account.opening() !== undefined) return false
   account.setOpening(projectId)
+  let left = false
   try {
-    await account.host.open(projectId, target, client.leaveProject)
-  } catch {
+    await account.host.open(projectId, target, cancelled ? async leave => {
+      if (cancelled.aborted) return
+      const commit = () => { leave(); left = true }
+      if (client.leaveProject) await client.leaveProject(commit, cancelled)
+      else commit()
+    } : client.leaveProject)
+  } catch (cause) {
+    if (cancelled) throw cause
     if (!client.signal.aborted) client.report("warning", "Could not open this project. Try again.")
   } finally {
     account.setOpening(undefined)
   }
+  return left
 }

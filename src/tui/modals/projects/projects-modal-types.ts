@@ -28,6 +28,7 @@ export interface ProjectsFolderField {
 
 /** What the Projects view shows, and what a press of the mouse does in it. */
 export interface ProjectsView {
+  readonly canAdd?: boolean
   /** Whether the service named every project of this machine. */
   readonly ready: Accessor<boolean>
   /** The projects that match the search, newest use first. */

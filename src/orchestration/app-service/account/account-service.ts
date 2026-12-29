@@ -16,6 +16,18 @@ import { ServeStartupFailure, startRefusalOf } from "../../../protocol/runtime/s
 
 const log = Log.create({ service: "account-service" })
 
+const admissionReasons = {
+  stopping: "This machine is stopping. Try again after it starts.",
+  unreadable: "This version cannot read the project's release record. Update Flywheel and try again.",
+}
+
+/** Only these fixed admission reasons can reach a device without exposing a path. */
+export class ProjectAdmissionRefusal extends Error {
+  constructor(kind: keyof typeof admissionReasons) {
+    super(admissionReasons[kind])
+  }
+}
+
 /** A root-owned reservation on the host's volatile file system. Its modification
  * time is the deadline in case the caller disappears before the power change. */
 export const POWER_RESERVATION = "/run/flywheel-power"
@@ -212,7 +224,7 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
   const openProject = (id: ProjectId, requester?: ProjectOpenRequester, onStartupStep?: (reached: StartupReached) => void): Promise<Runtime> => {
     if (admission === "closed") return Promise.reject(new Error("Account service is closing"))
     if (admission === "starting") return admissionDecided.promise.then(() => openProject(id, requester, onStartupStep))
-    if (powerReserved(options.powerReservation)) return Promise.reject(new Error("This machine is stopping. Try again after it starts."))
+    if (powerReserved(options.powerReservation)) return Promise.reject(new ProjectAdmissionRefusal("stopping"))
     const commit = releases.committing(id)
     if (commit) return commit.then(() => openProject(id, requester, onStartupStep))
     const current = projects.get(id)
@@ -452,7 +464,7 @@ function createProjectReleases<Runtime>(options: ReleaseOptions<Runtime>, projec
   }
   function readDecision(id: ProjectId, refresh = false) {
     const state = store.read(id, refresh)
-    if (state === "unreadable") throw new Error("This version cannot read the project's release record. Update Flywheel and try again.")
+    if (state === "unreadable") throw new ProjectAdmissionRefusal("unreadable")
     return state
   }
 

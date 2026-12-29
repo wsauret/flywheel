@@ -2,6 +2,7 @@ import type { Accessor } from "solid-js"
 import type { RuntimeConfigValues } from "../../../../../protocol/settings/runtime-config-protocol-types.js"
 import type { FeedProjectChats } from "../../../../../protocol/client/session/account-feed-reader.js"
 import type { DrawnSessionList, PreviewedSessionList } from "../../../../modals/session-picker/picker-types.js"
+import type { ProjectOffers } from "../../../../../protocol/client/projects/add-project.js"
 import type { ModalContext } from "../../../../components/modal-stack.js"
 import type { ShellServices, ShellSignals } from "../../../state/shell-state.js"
 import type { Clipboard } from "../../../../terminal/clipboard.js"
@@ -15,6 +16,7 @@ type ListedProjectSignals = Pick<ShellSignals, "listedSessions" | "hiddenSession
 
 export interface SessionModalDeps {
   readonly userDataRoot: string
+  readonly offers?: ProjectOffers | undefined
   readonly previewSize?: Accessor<RuntimeConfigValues["sessionListPreview"] | undefined>
   /** The terminal's own dialog stack, whichever project is in front. */
   modal: ModalContext
@@ -76,6 +78,8 @@ export interface SessionModalHook extends DrawnSessionList, PreviewedSessionList
   sessionModalActions: Accessor<readonly SessionModalAction[]>
   isOpen(): boolean
   openSessionsModal(): void
+  /** Opens the list on the page of Add project, as from the Projects view. */
+  openAddProject(): void
   /** Pin or unpin a chat on this terminal, without opening the list. */
   togglePin(project: string, sessionId: string): void
   handleSessionFilter(query: string): void

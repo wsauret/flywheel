@@ -41,7 +41,7 @@ import { createProcessorGovernor } from "../executor/processor-governor.js"
 import { createConnectionHolds, createProjectRuntime, type ProjectRuntime } from "./projects/project-runtime.js"
 import { runtimeHandlers, type RuntimeHandlerOptions } from "./connections/runtime-protocol-handlers.js"
 import { runtimeProtocolSocketServer } from "./connections/runtime-protocol-socket-server.js"
-import { openProjectOfClient, projectOfLook, type FolderOfClient } from "./connections/project-of-client.js"
+import { openProjectOfClient, openProjectForLook } from "./connections/project-of-client.js"
 import { webSocketServerLayer } from "./connections/web-socket-server.js"
 import { createControlUiAssets, type ControlUiAssets } from "./web-serving/control-ui-assets.js"
 import { serveControlUiStatic } from "./web-serving/control-ui-static.js"
@@ -55,6 +55,7 @@ import { composeRealmModuleSnapshot } from "../../module-contract/module-composi
 import { createAccountFileHints, createAccountModules, createAccountModuleServiceOwner, createProjectTaskRunner } from "./projects/account-module-services.js"
 import { createRuntimeConfigOwner } from "../../config/runtime-config-owner.js"
 import { createProcessBackgroundClient } from "../background/worker-background-client.js"
+import { createProjectPicker } from "./project-management/project-picker.js"
 import { createMaintenanceQueue } from "../background/runtime-maintenance-owner.js"
 import { createStorageReclaims } from "./projects/project-storage.js"
 import { createAccountUpdates, type AccountUpdates, type AccountUpdatesOptions } from "../../update/account-updates.js"
@@ -492,11 +493,13 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         throw error
       }
     },
-    startHub: (service) => (webAddresses = startAccountWebAddresses({
+    startHub: (service): AccountWebAddresses => (webAddresses = startAccountWebAddresses({
       lane: options.lane, hubKeyPath: accountHubKeyPath(options.userDataRoot, options.lane), service, registry: options.registry, known, assets,
+      projectOffers: (caller) => picker(`browser:${caller}`),
       serveWeb: (write, closed): Promise<void> => feed.serveWeb(write, closed), ...(options.startHub ? { startHub: options.startHub } : {}),
     })),
   })
+  const picker = createProjectPicker(options.accountHome, options.registry, projects, { userDataRoot: options.userDataRoot, lane: options.lane, backgroundClient })
   const follow = (project: ProjectComposition, following: ListedChatsOptions): ListedChats => project.composition.client.followListedChats(following)
   const feed = createAccountFeed({ known, service: projects, follow, closedProjects: untrackedStores(backgroundClient.closedProjects, options.userDataRoot, options.registry, run) })
   // A composition that fails after the hub started must not leave the hub
@@ -520,6 +523,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     // its fault stays in the report until a start of it succeeds.
     const accountModuleOwner = createAccountModuleServiceOwner({
       userDataRoot: options.userDataRoot, version: options.version,
+      projectOffers: (caller) => picker(`device:${caller}`),
       webClient: assets.settle, webSessions: { serve: feed.serveWeb, forget: known.forget, setProjectColor: known.setProjectColor },
       registry: options.registry, projects, projectClone,
       launcher: options.launcher,
@@ -582,12 +586,6 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         uses.runInBackground("end", () => wakes.report(id, null))
       },
     })
-    const alreadyOpen = (folder: FolderOfClient) => {
-      const id = projectOfLook(options.userDataRoot, options.registry, folder)
-      const slot = id === undefined ? undefined : projects.project(id)
-      if (id === undefined || slot?.state !== "open") throw new Error("The project is not open")
-      return { id, project: slot.runtime }
-    }
     const router = createAccountSocketRouter<BunRawSocketConnection>({
       credential: options.credential,
       canonicalizeProjectRoot: canonicalPathWithMissingTail,
@@ -606,11 +604,12 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         await accountModuleOwner.serveRequest(module, request, answer, signal)
       },
       feed: feed.serve,
+      projectOffers: (caller) => picker(`terminal:${caller}`, true),
       projectRows: management.rows.serve,
       projectAct: management.act,
       forgetProject: known.forget,
       openProject: async (folder, intent, connection, onStartupStep) => {
-        const { id, project } = intent === "look" ? alreadyOpen(folder) : await openProjectOfClient(options.userDataRoot, options.registry, folder, (named) =>
+        const { id, project } = intent === "look" ? openProjectForLook(options.userDataRoot, options.registry, folder, projects) : await openProjectOfClient(options.userDataRoot, options.registry, folder, (named) =>
           projects.open(named, folder.explicitOpen === true ? "explicit open" : intent === "browser" ? "browser" : "client attach", onStartupStep))
         // The socket's handlers serve this composition alone, so the socket
         // ends when the project closes, as for Reclaim storage while a client

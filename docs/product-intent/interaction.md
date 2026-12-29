@@ -776,7 +776,7 @@ The web list shows Needs you, then Working, then Recent. Needs you and Working u
 
 ## PI-INTERACTION-289: One web session list covers the machine
 
-On a paired phone or in a local browser with machine access, one list covers all projects. Needs you and Working name the project below each title. Recent groups sessions by project. Each project offers + to start a session, × for removal when available and View all when more sessions exist. The browser remembers pins by machine, project and session. Opening the list starts no project. Choosing or starting a session opens only its project. The editor and a browser with access to one project keep that project's list.
+On a paired phone or in a local browser with machine access, one list covers the projects listed in that copy of Flywheel. Needs you and Working name the project below each title. Recent groups sessions by project. Each project offers + to start a session, × for removal when available and View all when more sessions exist. The browser remembers pins by machine, project and session. Opening the list starts no project. Choosing or starting a session opens only its project. The editor and a browser with access to one project keep that project's list.
 
 ## PI-INTERACTION-184: The terminal session picker leads with sessions that need an answer
 
@@ -840,7 +840,19 @@ Each machine assigns twelve presets in order, starting with the most recently us
 
 ## PI-INTERACTION-290: Remove an unused project from the list
 
-In terminal and web session lists, an unused project's heading offers removal from the machine's list. Removing a project leaves its sessions, settings and files intact. Opening it again brings it back. A project in use stays in the list.
+In terminal and web session lists, an unused project's heading offers removal from the machine's list. Removing a project leaves its sessions, settings and files intact. The removal message says that Add project brings it back. Opening it again also restores it. A project in use stays in the list.
+
+## PI-INTERACTION-293: Add project stays in view in the session list
+
+The terminal and web keep Add project in view below the machine-wide session list. It replaces the list with one page. Projects shows every project the machine has on record, most recently used first, and marks those already in the list. Create new project suggests neighboring Git folders without a project record. The terminal also accepts a path. Choosing an entry opens or creates its project, lists it across this copy of Flywheel and brings a new session to the front. A failure stays on the page with its reason.
+
+## PI-INTERACTION-294: A search for a missing project offers to add it
+
+When a search of the machine-wide session list matches a project or folder that the list does not show, the results offer to add it under Not in your list, after the matching sessions. Ctrl+A in the terminal opens Add project with the search text.
+
+## PI-INTERACTION-295: A person without a project learns what a project is
+
+With no project or only one, the session list says what a project is beside the Add project action. A paired phone whose machine has no project explains what a project is and offers Add your first project.
 
 ## PI-INTERACTION-084: The web header names the open session and where it works
 
@@ -944,7 +956,7 @@ One terminal lists the sessions of the projects listed in this copy of Flywheel,
 
 ## PI-INTERACTION-243: A project that is asleep keeps its sessions in the list
 
-The terminal lists the sessions of a project that is asleep as they are now, also after another Flywheel process changed them. Reopening a terminal or restarting the service does not reconstruct unchanged lists from history when a current index is available. Showing them starts nothing. Opening a session there, or another action on its row, starts the project. When a project cannot open, its group says why, such as another Flywheel that has it open, and its sessions stay listed. A project that is asleep can be removed from the list until this machine opens it again.
+The terminal lists the sessions of a project that is asleep as they are now, also after another Flywheel process changed them. Reopening a terminal or restarting the service does not reconstruct unchanged lists from history when a current index is available. Showing them starts nothing. Opening a session there, or another action on its row, starts the project. When a project cannot open, its group says why, such as another Flywheel that has it open, and its sessions stay listed. Removing a sleeping project hides it until the person reopens it in that copy.
 
 ## PI-INTERACTION-259: Two systems never use the same sessions at once
 

@@ -1,3 +1,4 @@
+import { ADD_PROJECT_COPY } from "../../../protocol/client/projects/add-project.js"
 import { waitingChatsLabel } from "../../../protocol/client/projects/project-data-copy.js"
 import type { SessionCatalogRow } from "../../../protocol/runtime/app-service-types.js"
 import type { AccountFeedChat } from "../../../protocol/rpc/account-feed.js"
@@ -49,6 +50,9 @@ export function commandRowParts(row: PickerCommandRow): readonly { label: string
     case "new": return [{ label: row.path ?? row.project.label }]
     case "more": return [{ label: `View all ${row.count}` }]
     case "waiting": return [{ label: waitingChatsLabel(row.project) ?? "" }]
+    case "offer": return [{ label: row.named ? `${ADD_PROJECT_COPY.action} ${row.row.name}` : row.row.name }]
+    case "retry": return [{ label: ADD_PROJECT_COPY.retry }]
+    case "add": return [{ label: ADD_PROJECT_COPY.action }]
     case "search": {
       if (row.projects.length > 2) return [{ label: `Search messages in ${row.projects.length} more projects` }]
       const names = row.projects.flatMap((project, index) => index === 0 ? [project] : [{ label: " and " }, project])

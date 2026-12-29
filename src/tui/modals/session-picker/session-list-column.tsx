@@ -3,7 +3,8 @@
 import { useTheme } from "@tui/context/theme"
 import type { JSX } from "solid-js"
 import type { DrawnSessionList } from "./picker-types.js"
-import { SessionPickerList, sessionListMinHeight } from "./session-picker-list.js"
+import { ADD_PROJECT_COPY } from "../../../protocol/client/projects/add-project.js"
+import { addProjectLines, SessionPickerList, sessionListMinHeight } from "./session-picker-list.js"
 
 /** The blank line above the search field, which then stands beside the tabs. */
 const TOP_ROWS = 1
@@ -15,7 +16,10 @@ const MIN_PREVIEW_ROWS = 6
 
 /** The list takes the whole terminal when the remaining lines cannot show a preview. */
 export function rowsAboveChat(list: DrawnSessionList, width: number, height: number): number {
-  const least = TOP_ROWS + sessionListMinHeight(width, list.renameState() !== undefined, list.sessionModalResult().capped || list.sessionModalResult().projectView !== undefined)
+  const result = list.sessionModalResult()
+  const renaming = list.renameState() !== undefined
+  const extra = result.capped || !!result.projectView || !!result.addView
+  const least = TOP_ROWS + sessionListMinHeight(width, renaming, extra, addProjectLines(result, width, renaming))
   const rows = Math.max(least, Math.ceil(height * SHARE_ABOVE_CHAT))
   return height - rows < MIN_PREVIEW_ROWS ? height : rows
 }
@@ -46,13 +50,16 @@ export function SessionListColumn(props: {
           deletingRows={props.list.deletingRows()}
           onRowClick={(index, start) => {
             const row = props.list.sessionModalResult().rows[index]
-            if (row?.kind === "more" || (row?.kind === "new" && start)) props.list.activateRow(row)
+            if (row?.kind === "offer" || row?.kind === "retry") {
+              props.list.selectModalItem(index)
+              props.list.activateRow(row)
+            } else if (row?.kind === "more" || row?.kind === "add" || (row?.kind === "new" && start)) props.list.activateRow(row)
             else props.list.selectModalItem(index)
           }}
           onClose={props.list.closeSessionsModal}
           filterQuery={props.list.filterQuery()}
           inputPresentation={props.list.inputPresentation()}
-          inputPlaceholder={props.list.sessionModalResult().projectView ? "Search this project" : "Search sessions"}
+          inputPlaceholder={props.list.sessionModalResult().addView ? ADD_PROJECT_COPY.placeholder(true) : props.list.sessionModalResult().projectView ? "Search this project" : "Search sessions"}
           renaming={props.list.renameState() !== undefined}
           renameField={props.list.renameState()?.field}
           renamePresentation={props.list.renamePresentation}

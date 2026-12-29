@@ -85,6 +85,11 @@ export { events, rejectGrant, reset, unavailable, transfer } from "local-test-ho
                 projectId: "beta", machineName: "Computer", machineId: "machine", grant: "grant",
                 ...(credential === "ticket" ? { target: { kind: "session", sessionId: "same", action: "markUnread" }, pins: incoming } : {}),
               });
+              if (path.endsWith("/offers")) {
+                const input = JSON.parse(init.body);
+                events.push([new Headers(init.headers).get("X-Flywheel-Client"), input]);
+                return Response.json(input.kind === "read" ? [] : { kind: "refused", reason: "Gone" });
+              }
               if (path.endsWith("/open")) {
                 events.push(JSON.parse(init.body));
                 return Response.json({ link: "http://127.0.0.1:43111/#token=c&account=next" });
@@ -99,6 +104,7 @@ export { events, rejectGrant, reset, unavailable, transfer } from "local-test-ho
           export function tokenAdmitted() {}
           export function applyTabIdentity() {}
           export function reloadWhenRestoredFromCache() {}
+          export function mountHubPicker() {}
           export function showGate() {}
         `, loader: "js",
       }))
@@ -217,6 +223,18 @@ describe("local browser session address", () => {
       ["/account/dev/feed", "grant"], ["/account/dev/open", "grant"],
       { projectId: "gamma", target: { kind: "new" }, pins: "[]" },
       "http://127.0.0.1:43111/#token=c&account=next",
+    ])
+    const offers = account?.projectOffers
+    expect(offers?.folders).toBeUndefined()
+    expect(await offers?.read()).toEqual([])
+    const choice = { kind: "offer" as const, id: "opaque" }
+    expect(await offers?.add(choice)).toEqual({ kind: "refused", reason: "Gone" })
+    const client = localHost.events.at(-1)
+    if (!Array.isArray(client)) throw new TypeError("No offer request")
+    expect(client[0]).toBeString()
+    expect(localHost.events.slice(-4)).toEqual([
+      ["/account/dev/offers", "grant"], [client[0], { kind: "read" }],
+      ["/account/dev/offers", "grant"], [client[0], choice],
     ])
     let revoked = false
     const stop = account?.onRevoked?.(() => { revoked = true })

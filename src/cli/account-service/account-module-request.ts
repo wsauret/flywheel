@@ -1,4 +1,27 @@
-import { createAccountModuleAnswerReader, type AccountModuleAnswerHandler } from "../../protocol/runtime/account-attach.js"
+import { Redacted, Schema } from "effect"
+import type { RuntimeIdentity } from "./runtime-identity-record.js"
+import type { ProjectOffers } from "../../protocol/client/projects/add-project.js"
+import { AddProjectResultSchema, ProjectOfferSchema, TypedFoldersSchema, type ProjectOfferRequest } from "../../protocol/runtime/project-offers.js"
+import { encodeAccountAttach, createAccountModuleAnswerReader, type AccountModuleAnswerHandler } from "../../protocol/runtime/account-attach.js"
+
+/** Use one caller id across this terminal's short requests. The same answer
+ *  stream as a module request carries a line per offer, or one result. */
+export function terminalProjectOffers(socketPath: string, credential: Redacted.Redacted<string>, ensure: () => Promise<RuntimeIdentity | undefined>): ProjectOffers {
+  const caller = crypto.randomUUID()
+  async function askOffers<T>(request: ProjectOfferRequest, schema: Schema.Codec<T>): Promise<T> {
+    await ensure()
+    const preface = encodeAccountAttach({ intent: "offers", caller, request, credential: Redacted.value(credential) })
+    const answers: unknown[] = []
+    await requestAccountModule(socketPath, new TextEncoder().encode(preface), (value) => { answers.push(value) })
+    return Schema.decodeUnknownSync(schema)(request.kind === "read" ? answers : answers[0])
+  }
+
+  return {
+    read: () => askOffers({ kind: "read" }, Schema.Array(ProjectOfferSchema)),
+    folders: (path) => askOffers({ kind: "folders", path }, TypedFoldersSchema),
+    add: (choice) => askOffers(choice, AddProjectResultSchema),
+  }
+}
 
 /** One `module` attach: writes its preface and reads answers until the
  *  service ends the request. A close before the first byte cannot say why on

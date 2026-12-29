@@ -129,6 +129,7 @@
 .placement.creating:hover { background: var(--fw-input-bg); }
 .placement-detail.plain { white-space: normal; overflow-wrap: anywhere; font-family: inherit; }
 .placement-action { flex: none; max-width: 40%; overflow-wrap: anywhere; }
+.new-project-first { align-self: flex-start; min-height: 44px; padding-inline: var(--fw-s4); }
 .new-project-open { align-self: flex-start; }
 .new-project-form {
   display: flex;
