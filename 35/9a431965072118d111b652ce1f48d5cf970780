@@ -1,0 +1,30 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 741-742
+oxlint.config.ts
+  h_4b47e9e4a8b456 288-290
+scripts/check-owned-process-launches.ts
+  h_4b47e9e4a8b456 43-48,125-126,128,136
+scripts/check-terminal-io.ts
+  h_4b47e9e4a8b456 28-29
+src/orchestration/modules/bash/definitions/skills/agent-browser/SKILL.md
+  h_4b47e9e4a8b456 29-30
+src/orchestration/modules/bash/definitions/skills/agent-browser/references/two-pages.md
+  h_4b47e9e4a8b456 1-52
+src/orchestration/modules/bash/definitions/skills/agent-browser/scripts/side-by-side.ts
+  h_4b47e9e4a8b456 1-171
+tests/unit/orchestration/modules/bash/side-by-side.test.ts
+  h_4b47e9e4a8b456 1-25
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 103,112,115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "359a431965072118d111b652ce1f48d5cf970780",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
