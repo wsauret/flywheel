@@ -17,7 +17,7 @@ function machine(runtimeId: string, label: string): PairedRuntime {
 /** A phone as the page finds it at load: what its store holds, the code its
  *  URL carries, and which client each machine's relay names. Every effect
  *  the page has is recorded in the order it happened. */
-async function phone(input: { readonly runtimes: readonly PairedRuntime[]; readonly selection: RemoteSelection | undefined; readonly code: string | undefined; readonly current: ReadonlyMap<string, string>; readonly served?: ReadonlySet<string>; readonly address?: RemoteSelection; readonly installed?: boolean }) {
+async function phone(input: { readonly runtimes: readonly PairedRuntime[]; readonly selection: RemoteSelection | undefined; readonly code: string | undefined; readonly current: ReadonlyMap<string, string>; readonly served?: ReadonlySet<string>; readonly broken?: Set<string>; readonly unreachable?: ReadonlySet<string>; readonly address?: RemoteSelection; readonly installed?: boolean }) {
   const generated = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"])
   if (!("privateKey" in generated)) throw new Error("expected an asymmetric key pair")
   let runtimes = [...input.runtimes]
@@ -25,6 +25,7 @@ async function phone(input: { readonly runtimes: readonly PairedRuntime[]; reado
   let code = input.code
   const events: unknown[] = []
   const screens: PairingRequest[] = []
+  const offers: PairingRequest[] = []
   const listeners: Parameters<PageDeviceStore["onRuntimePut"]>[0][] = []
   // A phone that has paired has its key; one that has not makes it at pairing.
   const ownKey = { keyPair: generated, deviceId: "phone", publicKey: new Uint8Array(32) }
@@ -63,25 +64,31 @@ async function phone(input: { readonly runtimes: readonly PairedRuntime[]; reado
     },
     currentClients: async (paired, preferred, waitMs): Promise<KnownRuntime[]> => {
       events.push({ asked: paired.map((runtime) => runtime.runtimeId), preferred, waitMs })
-      return paired.map((runtime) => ({ runtimeId: runtime.runtimeId, relay: runtime.relay, current: input.current.get(runtime.runtimeId) }))
+      return paired.map((runtime) => ({ runtimeId: runtime.runtimeId, relay: runtime.relay, current: input.current.get(runtime.runtimeId), ...(input.unreachable?.has(runtime.runtimeId) ? { unreachable: true as const } : {}) }))
     },
     pairDevice: async (text, as) => {
       events.push({ paired: text, as: as.deviceId })
       return machine("studio", "Studio")
     },
     loadShell: async (source: ClientSource) => {
+      if (input.broken?.has(source.identity)) {
+        events.push({ broke: source.identity })
+        throw new Error("the connection was lost")
+      }
       if (input.served !== undefined && !input.served.has(source.identity)) {
         events.push({ failed: source })
-        throw new Error("not served")
+        return "not-served"
       }
       events.push({ loaded: source })
+      return "drawn"
     },
+    offerPairing: (request) => { offers.push(request) },
     showPairing: (request) => {
       events.push({ pairing: request.code, unreachable: request.unreachable })
       screens.push(request)
     },
   })
-  return { page, store, events, screens, runtimes: () => runtimes, selection: () => selection }
+  return { page, store, events, screens, offers, runtimes: () => runtimes, selection: () => selection }
 }
 
 /** Lets the page finish what a store write started. */
@@ -211,4 +218,48 @@ test("the only saved machine is named in the note even when the phone has no pro
     { asked: ["desk"], preferred: undefined, waitMs: 30_000 },
     { pairing: undefined, unreachable: { machine: "Desk" } },
   ])
+})
+
+test("a client download that breaks off fails the start and shows no pairing steps, and the next try still opens the machine just paired", async () => {
+  const broken = new Set<string>()
+  const subject = await phone({ runtimes: [machine("desk", "Desk")], selection: undefined, code: CODE, current: new Map([["desk", "b".repeat(64)], ["studio", A]]), broken })
+  await subject.page.start()
+  await subject.screens[0]!.pair(CODE, () => {})
+  await settle()
+  const paired = subject.events.length
+
+  broken.add(A)
+  await expect(subject.page.start()).rejects.toThrow("the connection was lost")
+  expect(subject.events.slice(paired)).toEqual([{ asked: ["desk", "studio"], preferred: "studio", waitMs: 30_000 }, { broke: A }])
+  // A machine or relay that is gone for good must not keep the person from
+  // pairing with another one.
+  expect(subject.offers.at(-1)).toMatchObject({ code: undefined, unreachable: { machine: "Studio" } })
+
+  broken.clear()
+  await subject.page.start()
+  expect(subject.events.slice(paired + 2)).toEqual([
+    { asked: ["desk", "studio"], preferred: "studio", waitMs: 30_000 },
+    { loaded: { runtimeId: "studio", relay: RELAY, identity: A } },
+  ])
+})
+
+test("when a newer client's download breaks off, the client this phone loaded last still opens", async () => {
+  const current = new Map([["desk", A]])
+  const subject = await phone({ runtimes: [machine("desk", "Desk")], selection: undefined, code: undefined, current, broken: new Set(["b".repeat(64)]) })
+  await subject.page.start()
+  current.set("desk", "b".repeat(64))
+  await subject.page.start()
+  expect(subject.events.slice(-2)).toEqual([{ broke: "b".repeat(64) }, { loaded: { runtimeId: "desk", relay: RELAY, identity: A } }])
+})
+
+test("a phone that reaches no relay, with no client to fall back on, fails the start rather than saying its machine is asleep", async () => {
+  const subject = await phone({ runtimes: [machine("desk", "Desk")], selection: undefined, code: undefined, current: new Map(), unreachable: new Set(["desk"]) })
+  await expect(subject.page.start()).rejects.toThrow("no answer")
+  expect(subject.screens).toEqual([])
+})
+
+test("another machine's relay that answers does not say that the selected machine is asleep", async () => {
+  const subject = await phone({ runtimes: [machine("desk", "Desk"), machine("laptop", "Laptop")], selection: { runtimeId: "desk", placementId: "p" }, code: undefined, current: new Map(), unreachable: new Set(["desk"]) })
+  await expect(subject.page.start()).rejects.toThrow("no answer")
+  expect(subject.screens).toEqual([])
 })

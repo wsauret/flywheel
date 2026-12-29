@@ -126,24 +126,26 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   let pendingComposer = checkpoint?.composer
   const hadCheckpoint = checkpoint !== undefined
   const replacement = host.capabilities.replacement ?? {
-    prepare: () => prepareDocumentReplacement(location.href),
+    prepare: (signal: AbortSignal) => prepareDocumentReplacement(location.href, signal),
     async commit() { location.reload() },
   }
-  let replacementFailure: HTMLElement | undefined
+  let replacementFailure: { readonly stack: HTMLElement; readonly toast: HTMLElement } | undefined
   const reportReplacement = (message: string) => {
     if (replacementFailure === undefined) {
       const stack = document.createElement("div")
       stack.className = "toasts"
-      replacementFailure = document.createElement("div")
-      replacementFailure.className = "toast toast-warning"
-      replacementFailure.setAttribute("role", "alert")
-      stack.append(replacementFailure)
+      const toast = document.createElement("div")
+      toast.className = "toast toast-warning"
+      toast.setAttribute("role", "alert")
+      stack.append(toast)
       root.append(stack)
+      replacementFailure = { stack, toast }
     }
-    replacementFailure.textContent = message
+    replacementFailure.toast.textContent = message
   }
   const reload = createInputReload({
     signal: replacementLifetime.signal,
+    visible: () => document.visibilityState !== "hidden",
     prepare: replacement.prepare,
     settled: async () => { await composer?.settled(); await admission.settled() },
     capture: () => {
@@ -164,6 +166,10 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     hold: admission.hold,
     commit: replacement.commit,
     report: reportReplacement,
+    recovered: () => {
+      replacementFailure?.stack.remove()
+      replacementFailure = undefined
+    },
   })
   const connection = createRuntimeConnection({
     socket: host.socket,
@@ -213,8 +219,13 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
 
   // A page coming back to the foreground has usually had its socket closed
   // behind it, with or without a close event. The connection decides from the
-  // lane's own evidence whether to reattach or leave a healthy lane alone.
-  const onVisible = () => { if (document.visibilityState === "visible") connection.resume() }
+  // lane's own evidence whether to reattach or leave a healthy lane alone. A
+  // refused build can never reattach, so its replacement continues here.
+  const onVisible = () => {
+    if (document.visibilityState !== "visible") return
+    connection.resume()
+    reload.foreground()
+  }
   document.addEventListener("visibilitychange", onVisible)
 
   // The checkpoint carries the messages on their way to the next page

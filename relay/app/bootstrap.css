@@ -1,10 +1,11 @@
-/* The hosted page's own screen: pairing, which also says when no paired
-   machine could serve a client. Everything else a person sees is the client
-   the page loads. The page draws with the client's tokens and the phone
+/* The hosted page's own screens: loading, and pairing, which also says when no
+   paired machine could serve a client. Everything else a person sees is the
+   client the page loads. The page draws with the client's tokens and the phone
    shell's theme, bundled in when the page is built, so its screen reads as
    the same app the client is. */
 
 @import "../../webview/src/styles/tokens.css";
+@import "../../webview/local/theme.css";
 @import "../../webview/phone/host-theme.css";
 
 body {
@@ -13,6 +14,50 @@ body {
   line-height: var(--fw-leading);
   color: var(--fw-fg);
 }
+
+/* The loading screen. It has the geometry of the client's StartingStage
+   (`.stage-starting` in webview/src/styles/app.css), which takes its place. It
+   covers the shell's status edge, which arrives before the client draws. */
+#start {
+  position: fixed;
+  inset: 0;
+  z-index: var(--fw-z-toast);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: var(--fw-s2);
+  padding: var(--fw-s5) var(--fw-s4);
+  overflow-y: auto;
+  background: var(--fw-bg);
+  color: var(--fw-fg);
+  text-align: center;
+}
+#start > * { flex-shrink: 0; }
+#start .start-tile { line-height: 0; border-radius: 22.37%; box-shadow: var(--fw-shadow-sheet); }
+#start .start-tile svg { display: block; }
+#start .start-mark { transform-box: fill-box; transform-origin: center; animation: start-spin 3s linear infinite; }
+@keyframes start-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  #start .start-mark { animation: none; }
+}
+#start .start-title { margin-top: var(--fw-s2); font-size: var(--fw-text-lg); font-weight: 600; letter-spacing: -0.01em; }
+#start p { margin: 0; max-width: 42ch; font-size: var(--fw-text-sm); color: var(--fw-fg-muted); }
+#start button {
+  min-height: 44px;
+  margin-top: var(--fw-s2);
+  padding: var(--fw-s2) var(--fw-s4);
+  border: none;
+  border-radius: var(--fw-radius);
+  background: var(--fw-accent);
+  color: var(--fw-accent-fg);
+  font: inherit;
+  font-weight: 500;
+}
+#start .pair-instead { background: none; color: var(--fw-fg-muted); }
+#start button:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
+#start[data-state="opening"] button { display: none; }
 
 .boot {
   box-sizing: border-box;

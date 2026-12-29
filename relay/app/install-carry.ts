@@ -94,9 +94,31 @@ export async function installManifestHref(origin: string, store: CarrySource): P
   return `${MANIFEST_DATA_PREFIX}${encodeURIComponent(JSON.stringify(manifest))}`
 }
 
-/** Whether a URL fragment is a carry, which the page removes from the URL. */
-export function isInstallCarry(fragment: string): boolean {
+function isInstallCarry(fragment: string): boolean {
   return fragment.startsWith(CARRY_PREFIX)
+}
+
+/** Opens the store with the carry that the page's URL holds, when it holds
+ *  one. The installed app launches at the start URL that the browser's
+ *  manifest gave it, so only an installed app reads the carry; any other page
+ *  drops it. The URL keeps the carry until the store is open, which has then
+ *  imported it or needs none: a load that stops before that can be loaded
+ *  again without losing the pairing. */
+export async function openCarriedStore<Store>(
+  page: { readonly location: Pick<Location, "hash" | "pathname">; readonly history: Pick<History, "state" | "replaceState"> },
+  installed: boolean,
+  open: (carried: CarriedDevice | undefined) => Promise<Store>,
+): Promise<Store> {
+  const fragment = page.location.hash
+  if (!isInstallCarry(fragment)) return open(undefined)
+  const drop = () => page.history.replaceState(page.history.state, "", page.location.pathname)
+  if (!installed) {
+    drop()
+    return open(undefined)
+  }
+  const store = await open(await readInstallCarry(fragment))
+  drop()
+  return store
 }
 
 /** Reads a carry fragment. Answers undefined for any other fragment and for a

@@ -17,15 +17,16 @@ import type { PageDeviceStore } from "./device-store.js"
  *  a new machine attaches its projects to the relay in that time. */
 const CURRENT_WAIT_MS = 3_000
 const FIRST_CURRENT_WAIT_MS = 30_000
-/** The machine a pairing just added, kept across the reload that follows it. */
+/** The machine a pairing just added, kept across the reload that follows it
+ *  and until a load of the page draws something. */
 const JUST_PAIRED_KEY = "flywheel-just-paired"
 
 /** What the pairing screen shows and does. */
 export interface PairingRequest {
   /** A code from the page's link, which the screen pairs from at once. */
   readonly code: string | undefined
-  /** Set when this phone pairs with machines but none could load: they are
-   *  asleep or offline. `machine` names the one the page tried, when known. */
+  /** Set when this phone pairs with machines but none could load.
+   *  `machine` names the one the page tried, when known. */
   readonly unreachable: { readonly machine: string | undefined } | undefined
   /** Pairs from a code, keeps the machine, and calls `paired` with its label;
    *  the page then loads again and opens that machine. Rejects with a message
@@ -49,10 +50,13 @@ export interface PageStartEffects {
   currentClients(paired: readonly PairedRuntime[], preferred: string | undefined, waitMs: number): Promise<KnownRuntime[]>
   /** Pairs `device` with the machine `code` names. */
   pairDevice(code: string, device: DeviceRecord): Promise<PairedRuntime>
-  /** Resolves once the client's phone shell ran, and rejects when the relay
-   *  could not serve it. */
-  loadShell(source: ClientSource): Promise<void>
+  /** Resolves once the client has drawn, or when the relay answers that it
+   *  cannot serve that client. Rejects when the download fails. */
+  loadShell(source: ClientSource): Promise<"drawn" | "not-served">
   showPairing(request: PairingRequest): void
+  /** Lets the person open the pairing screen from a start that is in trouble,
+   *  because a relay that is gone for good fails every try. */
+  offerPairing(request: PairingRequest): void
 }
 
 export function createPageStart(effects: PageStartEffects) {
@@ -86,43 +90,62 @@ export function createPageStart(effects: PageStartEffects) {
     }
   }
 
+  function showPairing(request: PairingRequest): void {
+    storage.removeItem(JUST_PAIRED_KEY)
+    effects.showPairing(request)
+  }
+
+  /** Resolves once something is drawn. Rejects when the page could not learn
+   *  or fetch what to draw, which another load may repair. */
   async function start(): Promise<void> {
     const justPaired = storage.getItem(JUST_PAIRED_KEY) ?? undefined
-    storage.removeItem(JUST_PAIRED_KEY)
     // A link is a request to pair, whatever this phone already pairs with
     // (PI-REMOTE-001), so it goes first and waits on no relay.
     const code = effects.takePairingCode()
-    if (code !== undefined) return effects.showPairing({ code, unreachable: undefined, pair })
+    if (code !== undefined) return showPairing({ code, unreachable: undefined, pair })
     const paired = await store.runtimes()
-    if (paired.length === 0) return effects.showPairing({ code: undefined, unreachable: undefined, pair })
+    if (paired.length === 0) return showPairing({ code: undefined, unreachable: undefined, pair })
     const addressed = effects.notificationAddress?.()?.selection
     if (addressed && paired.some((runtime) => runtime.runtimeId === addressed.runtimeId)) await store.setSelection(addressed)
     const preferred = justPaired ?? (await store.selection())?.runtimeId
     const lastLoaded = readLastClient(storage)
     const waitMs = justPaired !== undefined || lastLoaded === undefined ? FIRST_CURRENT_WAIT_MS : CURRENT_WAIT_MS
-    const choice = chooseClient({ runtimes: await effects.currentClients(paired, preferred, waitMs), preferred, lastLoaded })
+    // A phone with one saved machine and no selection still names that machine.
+    const unreachable = (runtimeId: string | undefined): PairingRequest => ({
+      code: undefined,
+      unreachable: { machine: paired.find((runtime) => runtime.runtimeId === (runtimeId ?? (paired.length === 1 ? paired[0]?.runtimeId : undefined)))?.label },
+      pair,
+    })
+    effects.offerPairing(unreachable(preferred))
+    const runtimes = await effects.currentClients(paired, preferred, waitMs)
+    const choice = chooseClient({ runtimes, preferred, lastLoaded })
+    const wanted = runtimes.filter((runtime) => preferred === undefined || runtime.runtimeId === preferred)
+    if (choice.kind === "pair" && wanted.length > 0 && wanted.every((runtime) => runtime.unreachable)) throw new Error("the relay gave no answer, and this phone has no client to load")
+    let failure: unknown
     if (choice.kind === "load") {
       const chosen: ClientSource = { runtimeId: choice.runtimeId, relay: choice.relay, identity: choice.identity }
       const candidates = [chosen, ...(lastLoaded !== undefined && lastLoaded.identity !== chosen.identity && paired.some((runtime) => runtime.runtimeId === lastLoaded.runtimeId) ? [lastLoaded] : [])]
       for (const source of candidates) {
+        // When the relay cannot serve this identity, or its download fails,
+        // the next candidate may still be in this browser's cache.
         try {
-          await effects.loadShell(source)
-          shellLoaded = true
-          writeLastClient(storage, source)
-          return
-        } catch {
-          // A relay that has never seen this identity and reaches no machine
-          // that serves it: the next candidate may still be in this browser's
-          // cache.
+          if (await effects.loadShell(source) === "not-served") continue
+        } catch (cause) {
+          failure ??= cause
+          continue
         }
+        shellLoaded = true
+        storage.removeItem(JUST_PAIRED_KEY)
+        writeLastClient(storage, source)
+        return
       }
     }
-    // Every paired machine is asleep or offline, as far as this page can
+    // Only the relay's own answer says that a machine is asleep or offline.
+    if (failure !== undefined) throw failure
+    // Every paired machine is asleep or offline, as far as the relay can
     // tell, so the person sees how to pair rather than a dead end
-    // (PI-REMOTE-010). A phone with one saved machine and no selection
-    // still names that machine.
-    const tried = choice.kind === "load" ? choice.runtimeId : preferred ?? (paired.length === 1 ? paired[0]?.runtimeId : undefined)
-    effects.showPairing({ code: undefined, unreachable: { machine: paired.find((runtime) => runtime.runtimeId === tried)?.label }, pair })
+    // (PI-REMOTE-010).
+    showPairing(unreachable(choice.kind === "load" ? choice.runtimeId : preferred))
   }
 
   async function pair(code: string, paired: (label: string) => void): Promise<void> {

@@ -37,7 +37,7 @@
       // The counting Worker the storage tests serve by path, the bootstrap the
       // hosted page bundles, and the build and dev scripts that produce and
       // serve it. knip reads the Worker entry from the wrangler configuration.
-      "entry": ["worker/test/counting-relay.ts", "app/bootstrap.ts", "app/sw/sw.ts", "app/serve.ts", "**/*.test.ts"],
+      "entry": ["worker/test/counting-relay.ts", "app/bootstrap.ts", "app/start-screen.ts", "app/sw/sw.ts", "app/serve.ts", "**/*.test.ts"],
       "project": ["worker/src/**/*.ts", "worker/test/**/*.ts", "app/sw/*.ts", "app/*.ts"]
     },
     "website": {

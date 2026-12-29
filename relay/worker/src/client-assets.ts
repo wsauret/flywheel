@@ -19,8 +19,7 @@ const ASSET_SILENCE_MS = 15_000
 
 /** What a phone may cache and read across origins. The client is public,
  *  immutable, and keyed by a public runtime id and a content hash; the hosted
- *  page loads it as a module script from another origin, which is a CORS
- *  fetch that fails without the allow header.
+ *  page fetches it from another origin, which fails without the allow header.
  *
  *  The rest keeps a runtime's bytes inert on this domain. `nosniff` holds the
  *  browser to the type the relay names, so a file is never run or shown as
