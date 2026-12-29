@@ -1,0 +1,16 @@
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 352-357
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 897-904
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5c14410e43b980e45463144972be2eac9fdfcc35",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
