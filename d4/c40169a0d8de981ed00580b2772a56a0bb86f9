@@ -1,0 +1,184 @@
+src/protocol/client/chat/transcript/transcript-store-paging.ts
+  h_4b47e9e4a8b456 334-335
+tests/unit/protocol/client/chat/transcript/transcript-store.test.ts
+  h_4b47e9e4a8b456 135-148
+webview/src/app/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 20,31-32,35,67,71,89,98,100-103,157-160
+webview/src/app/app-saved-value.test.ts
+  h_4b47e9e4a8b456 1-31
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 42,193-195,613
+webview/src/app/composer/composer-history.test.ts
+  h_4b47e9e4a8b456 63-85
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 153-154
+webview/src/app/composer/menus/mention-panel.tsx
+  h_4b47e9e4a8b456 1-2,23,30-59,66-96,99-103,105-108,117-123,126,128-136,145-152,154-158,162-165,167-171,174-175,179
+webview/src/app/composer/menus/option-picker-interaction-fixture.tsx
+  h_4b47e9e4a8b456 1-2,8-53,64
+webview/src/app/composer/menus/option-picker-interaction.test.ts
+  h_4b47e9e4a8b456 25-215
+webview/src/app/controls/control-css.test.ts
+  h_4b47e9e4a8b456 40-54
+webview/src/app/controls/row-focus.ts
+  h_4b47e9e4a8b456 1-183
+webview/src/app/dialogs/focus-trap.ts
+  h_4b47e9e4a8b456 2,6-7,33,41,46-50
+webview/src/app/sessions/account-arrival.test.ts
+  h_4b47e9e4a8b456 332-379
+webview/src/app/sessions/preview/session-preview-fixture.tsx
+  h_4b47e9e4a8b456 12,120,122-123,131-132
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 10-19,154,173,236-274,276,423
+webview/src/app/sessions/rows/account-items.test.ts
+  h_4b47e9e4a8b456 6-8,27,34,59-90
+webview/src/app/sessions/rows/account-items.ts
+  h_4b47e9e4a8b456 7,9,11,13-24,39-76,80,82-87,90,93,106,119,125,139
+webview/src/app/sessions/session-browser.tsx
+  h_4b47e9e4a8b456 51,68-69,216-217
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 234-260
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 2,14,74,76,89-91,151,153,159-162,165,167-170,172,178-180,188-189,255-256,376
+webview/src/app/sheets/doctor-sheet.tsx
+  h_4b47e9e4a8b456 33-34
+webview/src/app/sheets/providers/browser-login-step.tsx
+  h_4b47e9e4a8b456 43
+webview/src/app/sheets/providers/providers-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 135,137,204,206,290
+webview/src/app/sheets/providers/providers-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 4,359-362,365-391,394-396,399-406
+webview/src/app/sheets/providers/providers-sheet-login.test.ts
+  h_4b47e9e4a8b456 1-284
+webview/src/app/sheets/providers/providers-sheet.tsx
+  h_4b47e9e4a8b456 35-37,78-79,91-94,409,434-436,454,469,495-498,515,518,522,592,644-645
+webview/src/app/sheets/settings/appearance-fixture.tsx
+  h_4b47e9e4a8b456 41-47
+webview/src/app/sheets/settings/appearance.test.ts
+  h_4b47e9e4a8b456 45-59
+webview/src/app/sheets/settings/appearance.tsx
+  h_4b47e9e4a8b456 1,42-43
+webview/src/app/sheets/sheet.test.ts
+  h_4b47e9e4a8b456 8,73-103,166-190
+webview/src/app/sheets/workspace/background-sheet.tsx
+  h_4b47e9e4a8b456 19,145
+webview/src/app/toolbar/readings/header-rows.ts
+  h_4b47e9e4a8b456 68-69
+webview/src/app/transcript/blocks/block-disclosure.ts
+  h_4b47e9e4a8b456 4,44-56
+webview/src/app/transcript/blocks/blocks-render.test.ts
+  h_4b47e9e4a8b456 503
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 32,94-95,134,609
+webview/src/app/transcript/blocks/find-landing.tsx
+  h_4b47e9e4a8b456 6,89
+webview/src/app/transcript/blocks/message/image-boxes.tsx
+  h_4b47e9e4a8b456 7-8
+webview/src/app/transcript/blocks/message/local-message.ts
+  h_4b47e9e4a8b456 1-25
+webview/src/app/transcript/blocks/message/message.tsx
+  h_4b47e9e4a8b456 1,6,10-13,22,25,28,44,54
+webview/src/app/transcript/blocks/message/person-text.tsx
+  h_4b47e9e4a8b456 2,6,9,23,25
+webview/src/app/transcript/blocks/text/file-diff.tsx
+  h_4b47e9e4a8b456 1,5,284
+webview/src/app/transcript/blocks/text/growing-text.tsx
+  h_4b47e9e4a8b456 1-15
+webview/src/app/transcript/blocks/text/markdown-dom.ts
+  h_4b47e9e4a8b456 1-2,7,10-11,20-42,57
+webview/src/app/transcript/blocks/text/person-shell.tsx
+  h_4b47e9e4a8b456 6,60
+webview/src/app/transcript/blocks/text/tool-output.tsx
+  h_4b47e9e4a8b456 1,5,79
+webview/src/app/transcript/blocks/turn-features.test.ts
+  h_4b47e9e4a8b456 23-25,28-31,50
+webview/src/app/transcript/render-continuity.test.ts
+  h_4b47e9e4a8b456 19,349-376,411,419,565-615
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 2,9,13,40-47,118-122,145,673,676-681,688,695-698,700,705-712
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 59-62,101-103,160-163,204,228,335-338,405,407-409
+webview/src/modules/bug-reports/surfaces.test.ts
+  h_4b47e9e4a8b456 94-95,223,228
+webview/src/modules/bug-reports/surfaces.tsx
+  h_4b47e9e4a8b456 34-35,76
+webview/src/modules/cloud-agents/sheet.tsx
+  h_4b47e9e4a8b456 54
+webview/src/modules/mcp/sheet.tsx
+  h_4b47e9e4a8b456 1,26,33-34,36,40-42,44,48,55,61-65,76
+webview/src/modules/project-notifications/sheet.test.ts
+  h_4b47e9e4a8b456 7,67-150
+webview/src/modules/reclaim-storage/sheet.test.ts
+  h_4b47e9e4a8b456 48-49,66,104
+webview/src/modules/reclaim-storage/sheet.tsx
+  h_4b47e9e4a8b456 96-98
+webview/src/modules/remote/install-guide.tsx
+  h_4b47e9e4a8b456 1,56,87-88,90,93,95,98,103
+webview/src/modules/remote/push-guide.tsx
+  h_4b47e9e4a8b456 30
+webview/src/modules/remote/runtimes.css
+  h_4b47e9e4a8b456 93-94
+webview/src/modules/remote/runtimes.tsx
+  h_4b47e9e4a8b456 110,203,242-243,325,336,378,389,404,408
+webview/src/modules/remote/semantic-rows-fixture.tsx
+  h_4b47e9e4a8b456 13,31
+webview/src/modules/remote/sheet.test.ts
+  h_4b47e9e4a8b456 13,102-193,356,421-424,431
+webview/src/modules/side-question/sheet.tsx
+  h_4b47e9e4a8b456 108,110
+webview/src/modules/subscription-usage/sheet.test.tsx
+  h_4b47e9e4a8b456 10,174-204
+webview/src/modules/subscription-usage/sheet.tsx
+  h_4b47e9e4a8b456 272-273
+webview/src/modules/subscription-usage/stats-sheet.test.tsx
+  h_4b47e9e4a8b456 115-135
+webview/src/modules/subscription-usage/stats-sheet.tsx
+  h_4b47e9e4a8b456 87-89,100-101
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 1,13,53-54,57,61-81,139-140,151,154-157,183,358-374,394,396-399,407,411,415,448
+webview/src/modules/workflows/inspection.test.ts
+  h_4b47e9e4a8b456 115-141
+webview/src/modules/workflows/screen/agent-header-fixture.tsx
+  h_4b47e9e4a8b456 62
+webview/src/modules/workflows/screen/card-screen-fixture.tsx
+  h_4b47e9e4a8b456 1,42,44,51,60,63,65-78
+webview/src/modules/workflows/screen/card-screen.tsx
+  h_4b47e9e4a8b456 63,152-153
+webview/src/modules/workflows/screen/workflow-card-screen.test.ts
+  h_4b47e9e4a8b456 206-242
+webview/src/modules/workflows/semantic-rows-fixture.tsx
+  h_4b47e9e4a8b456 1,8,11,14-15
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 258
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 564
+webview/src/styles/base.css
+  h_4b47e9e4a8b456 72-74,113,117-118,132,143-144,160,168
+webview/src/styles/blocks.css
+  h_4b47e9e4a8b456 31
+webview/src/styles/command-panel.css
+  h_4b47e9e4a8b456 246,253-257
+webview/src/styles/providers.css
+  h_4b47e9e4a8b456 4-5,79
+webview/src/styles/question-image.css
+  h_4b47e9e4a8b456 6,29-30
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 132
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 1,9-10,21-22,31-32,43,59,81,103-145,181,208-212,217,239-244,246,255-259,261,286-287,290-292,294,302,329,337,340-341,343,354-355,357-360,370,398-399,428,436-437,444-458,467-476
+webview/src/test-support/semantic-rows-fixture.tsx
+  h_4b47e9e4a8b456 5,25,56-59,71-72
+webview/test-support/web-blocks-render.ts
+  h_4b47e9e4a8b456 20-21,181-182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d4c40169a0d8de981ed00580b2772a56a0bb86f9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
