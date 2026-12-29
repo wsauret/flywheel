@@ -6,7 +6,7 @@ import { summarizeProviderError } from "../../../../infra/providers/llm/errors/p
 import { extractProviderErrorDetail, type ProviderRecovery, type ProviderUnavailableCause } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
 import { redactSecrets } from "../../../../infra/redact-secrets.js";
 import { ChatGptAdapterApiError } from "../chatgpt-adapter-error.js";
-import { classifyQuotaError, clientRestrictedRefusal, ContextLengthExceededError, LlmStreamError, ModelAccessRefusedError, OutputLengthExceededError, ProviderRequestValidationError, QuotaCoordinationError, QuotaExhaustedError, RouteUnavailableError, StreamIdleTimeoutError } from "../errors.js";
+import { classifyQuotaError, clientRestrictedRefusal, ContextLengthExceededError, LlmStreamError, ModelAccessRefusedError, OutputLengthExceededError, ProviderRequestValidationError, QuotaCoordinationError, QuotaExhaustedError, RequestBlockedError, RouteUnavailableError, StreamIdleTimeoutError } from "../errors.js";
 import { DegenerateRepetitionError } from "./reasoning-repetition.js";
 import { ThinkingStallError } from "./thinking-stall.js";
 
@@ -159,6 +159,7 @@ export function failureCopyCause(failure: FailoverFailure): ProviderUnavailableC
   if (failure._tag === "RouteUnavailableFailure") return "route_unavailable";
   if (failure._tag === "RateLimitFailure") return "rate_limit";
   if (failure.cause instanceof ThinkingStallError || (failure.cause instanceof StreamIdleTimeoutError && failure.cause.phase === "idle")) return "stall";
+  if (failure.cause instanceof RequestBlockedError) return "blocked";
   const status = statedStatus(failure);
   if (status !== undefined && status >= 500 && status !== 529) return "server_error";
   return failure._tag === "OverloadedFailure" ? "overload" : "connection";
@@ -176,11 +177,11 @@ function statedStatus(failure: ProviderFailure): number | undefined {
  *  the server's own text. */
 const SDK_MESSAGE_FRAME = /^\d{3}\s+(?:status code \(no body\)$)?/;
 
-/** A rate limit or an outage as the provider itself answered it: the HTTP status when it stated one, and its own text
- *  on one line, redacted. A person who waits on the provider reads it (PI-MODEL-063). Undefined for spent quota, and
+/** A rate limit, an outage, or a block as the provider itself answered it: the HTTP status when it stated one, and its
+ *  own text on one line, redacted. A person who waits on the provider reads it (PI-MODEL-063). Undefined for spent quota, and
  *  for a failure that the provider did not state, such as a lost connection. */
 export function providerAnswer(failure: ProviderFailure): string | undefined {
-  if (!isProviderAttributedFailure(failure)) return undefined;
+  if (!isProviderAttributedFailure(failure) && !(failure.cause instanceof RequestBlockedError)) return undefined;
   const status = statedStatus(failure);
   const text = extractProviderErrorDetail(redactSecrets(failure.message)).replace(/\s+/g, " ").replace(SDK_MESSAGE_FRAME, "").trim();
   const answer = [status === undefined ? "" : `HTTP ${status}`, text].filter((part) => part !== "").join(", ");

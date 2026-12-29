@@ -11,7 +11,7 @@ import { Option, Schema } from "effect";
 import { DebugLog } from "../../../../../infra/diagnostics/debug-log.js";
 import { ChatGptAdapterApiError } from "../../chatgpt-adapter-error.js";
 import { ChatGptAdapterTransportError } from "./chatgpt-adapter/types.js";
-import { classifyQuotaError, ContentRefusedError, ContextLengthExceededError, LlmStreamError, OutputLengthExceededError, ProviderRequestValidationError, QUOTA_CODES, QuotaCoordinationError, QuotaExhaustedError } from "../../errors.js";
+import { classifyQuotaError, ContentRefusedError, ContextLengthExceededError, LlmStreamError, OutputLengthExceededError, ProviderRequestValidationError, QUOTA_CODES, QuotaCoordinationError, QuotaExhaustedError, RequestBlockedError } from "../../errors.js";
 import type { CompletedStopReason } from "../../../../../infra/providers/llm/conversation/messages.js";
 import { clampReasoningEffort, openAIReasoningEffort, type ReasoningEffortTier, supportsAdaptiveEffort, supportsReasoningOff } from "../../../../../infra/providers/llm/models/model-compat.js";
 import { applyOpenAIResponsesOptions, openAIReasoningSummary, openAIRequestServiceTier } from "./openai-options.js";
@@ -75,6 +75,10 @@ const REQUEST_VALIDATION_CODES: ReadonlySet<string> = new Set(["invalid_prompt",
  *  stream frame or in a 400 body. Every later request with the same content meets the same refusal. */
 const POLICY_REFUSAL_CODES: ReadonlySet<string> = new Set(["cyber_policy", "bio_policy", "misalignment_policy_violation"]);
 
+/** The whole text of a block that OpenAI sends under the code of a malformed request. It is intermittent: the same
+ *  conversation is served again seconds or minutes later. */
+const BARE_BLOCK_RE = /\bRequest blocked\.?$/;
+
 /** Classify a Responses failure frame. `error` is the frame's error payload, or the SDK `APIError` that a
  *  streamed error frame became: its `type` stands in for a missing `code`, and it stays the `cause` of the
  *  classified error, where the shared classification reads its response headers. */
@@ -98,6 +102,7 @@ export function classifyResponseFailed(
   if (code !== undefined && POLICY_REFUSAL_CODES.has(code)) {
     return new ContentRefusedError("OpenAI", new ProviderRequestValidationError("OpenAI", message, { cause }), { reason: message, part: undefined, policy: code });
   }
+  if (code === "invalid_request_error" && BARE_BLOCK_RE.test(message)) return new RequestBlockedError(message, { cause });
   // A request the backend rejects as malformed (an invalid prompt, an orphaned
   // function_call, a broken item chain) is deterministic: a retry replays the
   // same transcript and fails identically, so it must not enter the

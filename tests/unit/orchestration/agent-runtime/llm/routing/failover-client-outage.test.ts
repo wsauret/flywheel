@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { AccessProviderId } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
+import { classifyResponseFailed } from "../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-helpers.js";
 import { classifyApiError } from "../../../../../../src/infra/providers/llm/errors/provider-error-copy.js";
 import { AllCandidatesExhaustedError, LlmStreamError, ProviderRequestValidationError, QuotaExhaustedError, StreamIdleTimeoutError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { toFailureReason } from "../../../../../../src/orchestration/agent-runtime/runner/errors.js";
@@ -294,6 +295,7 @@ describe("sole-source availability", () => {
     [new LlmStreamError("busy", "overload"), "Provider overloaded", false, undefined],
     [new Error("ECONNRESET"), "Connection lost", false, "connection"],
     [new StreamIdleTimeoutError("stream idle timeout", "idle"), "Model response stalled", false, "stall"],
+    [classifyResponseFailed({ code: "invalid_request_error", message: "Request blocked." }, undefined), "Request blocked", false, "blocked"],
   ] as const)("renders the current request cause %s after exhaustion", async (failure, title, marked, requestFault) => {
     const availability = fakeAvailability({});
     const before = Date.now();
@@ -305,7 +307,7 @@ describe("sole-source availability", () => {
     // The last spent route always states when to try again, so an unattended agent waits rather than fails.
     expect(copy.guidance).toContain("Wait until then");
     expect(error.recovery.kind).toBe("at");
-    // Only a stall or a lost connection that no provider stated rests on no missing capacity (PI-AGENT-118).
+    // Only a stall, a block, or a lost connection that no provider stated rests on no missing capacity (PI-AGENT-118).
     expect(error.requestFault).toBe(requestFault);
     if (marked) return;
     // A failure the provider did not state holds back no other session; the bound is this request's alone.

@@ -12,11 +12,15 @@ Flywheel orders failover candidates by spend class: included subscription use fi
 
 ## PI-MODEL-059: A failure the request caused is reported at once
 
-Except for content refusals (PI-MODEL-031), Flywheel reports request failures such as malformed requests, bad credentials or unclassified errors at once without trying other candidates. The report names the failure, never spent quota or credits. For bad credentials on a provider whose accounts never rotate (PI-MODEL-094), the request moves to another provider when the person does not log in again.
+Except for content refusals (PI-MODEL-031) and blocks without a stated reason (PI-MODEL-118), Flywheel reports request failures such as malformed requests, bad credentials or unclassified errors at once without trying other candidates. The report names the failure, never spent quota or credits. For bad credentials on a provider whose accounts never rotate (PI-MODEL-094), the request moves to another provider when the person does not log in again.
 
 ## PI-MODEL-060: A failing candidate is retried in place before failover
 
 Flywheel retries a candidate that drops the connection, throttles, or reports overload in place with bounded backoff, and moves on only when those retries are spent. When the provider states a wait, the next try comes after it. A stated wait over a minute ends the retries at once and, without another route, becomes that agent's own wait (PI-MODEL-063). A rate limit that names no spent usage window, such as too many concurrent requests, is throttling that clears as other requests finish, never spent quota, whatever its text says.
+
+## PI-MODEL-118: A block without a stated reason is retried
+
+When OpenAI blocks a request and names no policy or reason, Flywheel treats the block as a fault that can clear. It retries in place and then tries the other routes. When every route fails, the session waits and tries again by itself, without a message from the person. An unattended agent counts each blocked run as a failed attempt (PI-AGENT-118). The retry status and the wait state the provider's own words. A refusal that names a usage policy stays a content refusal (PI-MODEL-031).
 
 ## PI-MODEL-115: Retry progress stays visible until output resumes
 

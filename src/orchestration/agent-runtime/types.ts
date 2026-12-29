@@ -548,8 +548,8 @@ export type AgentFailureReason =
    *  `contentRefused` marks the provider's refusal of
    *  the conversation content that no repair cleared. Every other api_error is a fault of the request.
    *  `unserved` names the model that could not serve and why, which a wait for it states (PI-MODEL-063).
-   *  `requestFault` marks an exhaustion whose routes that can serve now failed only by stalls or lost connections,
-   *  and `heldRoutes` marks one where a shared gate held another route (`AllCandidatesExhaustedError`). */
+   *  `requestFault` marks an exhaustion whose routes that can serve now failed only by stalls, blocks, or lost
+   *  connections, and `heldRoutes` marks one where a shared gate held another route (`AllCandidatesExhaustedError`). */
   | { kind: "api_error"; message: string; copy?: ProviderErrorCopy; recovery: ProviderRecovery; candidatesExhausted?: true; unserved?: UnservedModel; requestFault?: RequestFault; heldRoutes?: true; contentRefused?: true }
   | { kind: "model_unavailable"; message: string; missing: ModelUnavailableMissing | "preferences" }
   | { kind: "transient_disconnect"; message: string }

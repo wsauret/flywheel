@@ -287,7 +287,7 @@ Not: Retry loops inside provider adapters.
 
 ## ARCH-PROVIDERS-033: Only the named failover class advances after work starts
 
-Before work starts, captured authentication, compatibility, authorization, quota, proven unaffordability, or a route this machine cannot run can skip a candidate. A captured rate limit or outage only moves it behind the others, in the fixed order (ARCH-PROVIDERS-031). After work starts, only the named failover class advances the walk: spent quota, throttling, overload, a provider-stated outage, or an account's refusal of a model or its extended window. Other failures end as classified, except as ARCH-PROVIDERS-066 states. No classification invents a quota or service observation. The walk waits only when no candidate can be asked and a quota recheck is pending.
+Before work starts, captured authentication, compatibility, authorization, quota, proven unaffordability, or a route this machine cannot run can skip a candidate. A captured rate limit or outage only moves it behind the others (ARCH-PROVIDERS-031). After work starts, only the named failover class advances the walk: spent quota, throttling, overload, a provider-stated outage, an unexplained block (PI-MODEL-118), or an account's refusal of a model or its extended window. Other failures end as classified, except as ARCH-PROVIDERS-066 states. No classification invents a quota or service observation. The walk waits only when no candidate can be asked and a quota recheck is pending.
 
 ## ARCH-PROVIDERS-090: Every known provider fault reaches the walk as a typed provider failure
 

@@ -170,11 +170,10 @@ export class AllCandidatesExhaustedError extends Schema.TaggedError<AllCandidate
   /** The model that could not serve and why, which a wait for it states (PI-MODEL-063). */
   readonly unserved?: UnservedModel;
   /** Set when every candidate that waiting can clear and that no shared gate
-   *  holds failed only because its response stalled or its connection
-   *  dropped: the routes that can serve now failed on the network, so an
-   *  unattended caller counts the failure as a fresh attempt instead of
-   *  waiting for `recovery` (PI-AGENT-118). It is `stall` when any of those
-   *  candidates stalled. */
+   *  holds failed only because its response stalled, its provider blocked the
+   *  request without a reason, or its connection dropped. No route that can
+   *  serve now lacks capacity, so an unattended caller counts the failure as
+   *  a fresh attempt instead of waiting for `recovery` (PI-AGENT-118). */
   readonly requestFault?: RequestFault;
   /** Set with `requestFault` when a shared gate, such as a spent limit,
    *  holds another candidate. An unattended caller whose fresh attempts are
@@ -258,5 +257,14 @@ export class StreamIdleTimeoutError extends LlmStreamError {
     super(message, "transient");
     this.name = "StreamIdleTimeoutError";
     this.phase = phase;
+  }
+}
+
+/** The provider blocked the request and named no policy and no reason. The same conversation is served again later, so
+ *  the block is retried like a lost connection. It says nothing about other requests, so it marks no outage. */
+export class RequestBlockedError extends LlmStreamError {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, "transient", undefined, options);
+    this.name = "RequestBlockedError";
   }
 }

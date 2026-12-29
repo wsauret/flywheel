@@ -56,11 +56,13 @@ const BANKED_RESET_HINT = "This account has a banked reset that you can apply in
 const SWITCH_MODELS_ACTION: ProviderErrorAction = { label: "Switch models", command: "/model" };
 const MANAGE_AUTH_ACTION: ProviderErrorAction = { label: "Manage credentials", command: "/auth" };
 
-export type ProviderUnavailableCause = "quota" | "rate_limit" | "server_error" | "overload" | "connection" | "stall" | "unavailable" | "route_unavailable" | "ineligible" | "model_access" | "extended_context";
+export type ProviderUnavailableCause = "quota" | "rate_limit" | "server_error" | "overload" | "connection" | "stall" | "blocked" | "unavailable" | "route_unavailable" | "ineligible" | "model_access" | "extended_context";
 
-/** The causes of a refused request that rest on no missing capacity: the model's response stalled, or the connection
- *  dropped, and no provider stated a limit, a throttle, or an outage. */
-export type RequestFault = Extract<ProviderUnavailableCause, "stall" | "connection">;
+/** The causes of a refused request that rest on no missing capacity: the model's response stalled, the provider blocked
+ *  the request without a reason, or the connection dropped, and no provider stated a limit, a throttle, or an outage.
+ *  The first one that a candidate met names the fault of the whole request. */
+const REQUEST_FAULTS = ["stall", "blocked", "connection"] as const satisfies readonly ProviderUnavailableCause[];
+export type RequestFault = (typeof REQUEST_FAULTS)[number];
 
 /** Causes that only a person clears: what an account grants, and a route whose program is missing or unusable on
  *  this machine. Waiting does not change them, so they carry no reset bound. */
@@ -80,6 +82,7 @@ const EXHAUSTED_COPY = {
   overload: { presentation: "provider.overloaded", title: "Provider overloaded", message: "The model providers reported overload." },
   connection: { presentation: "provider.connection_lost", title: "Connection lost", message: "The connections to the model providers failed. This does not establish a provider outage." },
   stall: { presentation: "provider.connection_lost", title: "Model response stalled", message: "The models stopped sending progress while composing their responses." },
+  blocked: { presentation: "provider.unavailable", title: "Request blocked", message: "The model providers blocked this request and gave no reason." },
   unavailable: UNAVAILABLE_COPY,
   route_unavailable: UNAVAILABLE_COPY,
   ineligible: { presentation: "provider.unavailable", title: "No eligible provider", message: "None of the configured providers was eligible for this request." },
@@ -142,16 +145,15 @@ export function exhaustedProvidersRecovery(candidates: readonly { readonly cause
   return { kind: "none" };
 }
 
-/** The fault of a request that every candidate refused, when the candidates that could serve now failed on the
- *  network: at least one candidate that waiting can clear has no shared gate (`held`) that holds it, and each such
- *  candidate failed by a stall or a lost connection. A held candidate, such as a spent limit, does not count, so the
+/** The fault of a request that every candidate refused, when the candidates that could serve now failed for no missing
+ *  capacity: at least one candidate that waiting can clear has no shared gate (`held`) that holds it, and each such
+ *  candidate failed by one of `REQUEST_FAULTS`. A held candidate, such as a spent limit, does not count, so the
  *  fault stands also when the model's other routes are spent. The recheck bound of the unheld candidates is then this
- *  request's own, and a run that waited for it without counting would wait again after every stall (PI-AGENT-118).
- *  It is `stall` when any of those candidates stalled. */
+ *  request's own, and a run that waited for it without counting would wait again after every stall (PI-AGENT-118). */
 export function exhaustedRequestFault(candidates: readonly { readonly cause: ProviderUnavailableCause; readonly held: boolean }[]): RequestFault | undefined {
   const servable = candidates.filter((candidate) => !candidate.held && waitingClears(candidate.cause));
-  if (servable.length === 0 || !servable.every((candidate) => candidate.cause === "stall" || candidate.cause === "connection")) return undefined;
-  return servable.some((candidate) => candidate.cause === "stall") ? "stall" : "connection";
+  if (!servable.every((candidate) => REQUEST_FAULTS.some((fault) => fault === candidate.cause))) return undefined;
+  return REQUEST_FAULTS.find((fault) => servable.some((candidate) => candidate.cause === fault));
 }
 
 /** Renders request-local evidence after routing ends. Causes and hold bounds

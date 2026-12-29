@@ -5,7 +5,7 @@ import { ChatGptAdapterApiError, parseChatGptAdapterErrorResponse } from "../../
 import { classifyOpenAIStreamError, classifyResponseFailed, createOpenAIStream } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-helpers.js";
 import { ContentFilteredError, ContentRefusedError, ContextLengthExceededError, LlmStreamError, ProviderRequestValidationError, QuotaCoordinationError, QuotaExhaustedError } from "../../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { createChatCompletionsAdapter } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.js";
-import { classifyProviderFailure, isProviderAttributedFailure, normalizeProviderAttemptFailure, ProviderAttemptFailure } from "../../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
+import { classifyProviderFailure, isFailoverFailure, isProviderAttributedFailure, normalizeProviderAttemptFailure, ProviderAttemptFailure, providerAnswer } from "../../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { ApiError, fromStreamError } from "../../../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js";
 import { planRefusalSubstitution } from "../../../../../../../src/orchestration/agent-runtime/llm/history/content-substitution.js";
 import type { ConversationMessage } from "../../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
@@ -97,6 +97,18 @@ describe("classifyOpenAIStreamError folds ChatGptAdapterApiError into the stream
   test.each(["invalid_request_error", "bad_request_error"])("%s is a deterministic rejection, never retried", (code) => {
     const classified = classifyResponseFailed({ code, message: "No tool output found for function call call_x." }, undefined);
     expect(classified).toBeInstanceOf(ProviderRequestValidationError);
+  });
+
+  test("a bare block of the request is retried over both transports, and marks no outage", async () => {
+    const error = { type: "invalid_request_error", code: "invalid_request_error", message: "Request blocked." };
+    const webSocket = new ChatGptAdapterTransportError("read", await drainAdapterEvents({ type: "error", error }));
+    const sse = await namedErrorFrameFailure({ error });
+    for (const thrown of [webSocket, sse]) {
+      const { failure } = normalizeProviderAttemptFailure(classify(thrown));
+      expect(isFailoverFailure(failure)).toBe(true);
+      expect(isProviderAttributedFailure(failure)).toBe(false);
+      expect(providerAnswer(failure)).toContain("Request blocked.");
+    }
   });
 
   test("an HTTP rate-limit code stays retryable even when ChatGPT renders usage-limit copy", () => {
