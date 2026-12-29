@@ -27,8 +27,8 @@ export interface PickerRowsInput {
   readonly previewSize?: typeof SESSION_LIST_PREVIEWS[number] | undefined
   /** A project view lists every title match, even past the global search limit. */
   readonly scoped?: boolean
-  /** The identity of the chat in front, which its group always shows. */
-  readonly front: string | undefined
+  /** The identities of the chats that have a tab, which their group always shows. */
+  readonly tabRows: ReadonlySet<string>
 }
 
 export interface PickerRows {
@@ -106,7 +106,7 @@ function waitingRows(project: FeedProjectChats): PickerRow[] {
   return waitingChatsLabel(project) === undefined ? [] : [{ kind: "waiting", id: `waiting:${project.id}`, project }]
 }
 
-function projectRows({ list, front, removalFor, colorFor, previewSize = SESSION_LIST_PREVIEWS[0] }: PickerRowsInput, rowOf: RowOf, nameOf: NameOf, corruptOf: CorruptOf): Pick<PickerRows, "rows" | "beyond"> {
+function projectRows({ list, tabRows, removalFor, colorFor, previewSize = SESSION_LIST_PREVIEWS[0] }: PickerRowsInput, rowOf: RowOf, nameOf: NameOf, corruptOf: CorruptOf): Pick<PickerRows, "rows" | "beyond"> {
   const rows: PickerRow[] = []
   const beyond = new Set<string>()
   for (const [label, entries] of [["Needs you", list.needsYou], ["Working", list.working]] as const) {
@@ -128,7 +128,7 @@ function projectRows({ list, front, removalFor, colorFor, previewSize = SESSION_
     for (const [index, entry] of recent.entries()) {
       const row = rowOf(entry)
       rows.push(row)
-      if (index >= previewSize && !row.chat.active && row.id !== front) {
+      if (index >= previewSize && !row.pinned && !row.chat.active && !tabRows.has(row.id)) {
         beyond.add(row.id)
         hasMore = true
       }

@@ -44,7 +44,7 @@ for (const size of [30, 300]) {
         assert.equal(selected.find(item => item.key === visible.key), visible)
         setPin(true)
         assert.deepEqual(groups()?.recent.filter(entry => entry.pinned).map(entry => entry.key), ["local/same"])
-        assert.equal(groups()?.recent[3]?.key, "local/same")
+        assert.equal(groups()?.recent[0]?.key, "local/same")
         setPin(false)
         assert.equal(groups()?.recent[3]?.key, "local/3")
         setProjects([local])

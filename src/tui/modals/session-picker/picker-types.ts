@@ -137,6 +137,8 @@ export interface DrawnSessionList {
   sessionModalActions: Accessor<readonly SessionListKey[]>
   /** The identity of the row of the chat in front. */
   frontRow: Accessor<string | undefined>
+  /** The identities of the rows whose chat has a tab. */
+  tabRows: Accessor<ReadonlySet<string>>
   /** The minute clock for row and preview time labels. */
   pickerNow: Accessor<number>
   /** The identity of the row whose delete waits on a second press. */

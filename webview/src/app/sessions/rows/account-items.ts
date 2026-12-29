@@ -106,7 +106,7 @@ export function accountItems(browser: ItemSource, selected: string | undefined):
       items.push({ key: `project:${project.id}`, kind: "project", project })
       let shown = 0
       for (const entry of recent) {
-        if (shown >= limit && !entry.row.active) break
+        if (shown >= limit && !entry.pinned && !entry.row.active) break
         add(entry)
         shown++
       }

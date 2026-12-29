@@ -15,11 +15,11 @@ describe("terminal shortcuts", () => {
     expect(focusedPrompts(t.renderer.root)).toEqual(["alpha draft"])
     t.mockInput.pressKey("s", { ctrl: true })
     await waitUntil(t, "ctrl+p unpin")
-    expect(t.screen()).toContain("> ★ Alpha chat")
+    expect(t.screen()).toContain(">▎★ Alpha chat")
     t.mockInput.pressKey("p", { ctrl: true })
     await waitUntil(t, "ctrl+p pin")
     expect(t.screen()).toContain("Session unpinned")
-    expect(t.screen()).toContain(">   Alpha chat")
+    expect(t.screen()).toContain(">▎  Alpha chat")
   })
 
   it("opens Commands by submitting /help from the session", async () => {

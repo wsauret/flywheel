@@ -58,8 +58,8 @@ type RowOptions = Partial<Omit<Parameters<typeof SessionPickerRow>[0], "measured
 
 /** The styled chunks of every line that a mounted SessionPickerRow shows, in the drawer's 50 columns unless the test says otherwise. */
 async function rowLines(row: SelectablePickerRow, { width = 50, front = false, hoverName, dated = false, highlightedWidths, ...options }: RowOptions = {}): Promise<TextChunk[][]> {
-  const measured = measurePickerRow(row, { rowWidth: width, dated, ...(front ? { frontRow: row.id } : {}) })
-  const result = await testRender(() => createComponent(SessionPickerRow, { measured, theme, now, selected: false, spinner: "⠖", ...options, rowIndex: 0, onRowClick: () => {} }), { width, height: 8 })
+  const measured = measurePickerRow(row, { rowWidth: width, dated })
+  const result = await testRender(() => createComponent(SessionPickerRow, { measured, theme, now, selected: false, front, spinner: "⠖", ...options, rowIndex: 0, onRowClick: () => {} }), { width, height: 8 })
   try {
     await result.renderOnce()
     if (hoverName) {
@@ -152,6 +152,14 @@ describe("SessionPickerRow", () => {
     expect(chunkOf(selected, "Session")).toMatchObject({ fg: theme.text, attributes: BOLD, bg: theme.backgroundDrawerSelected })
     expect(selected?.[0]).toMatchObject({ text: ">", fg: theme.primary })
     expect(chunkOf(selected, "5m")?.fg).toEqual(theme.textMuted)
+  })
+
+  it("marks a chat with a tab by a bar along every line, beside its mark and without moving its text", async () => {
+    const row = pickerRow(session({ title: "Move the checkout to the new payment service" }), { pinned: true, projectName: "storefront" })
+    const lines = await rowLines(row, { inTab: true })
+    expect(lines).toHaveLength(3)
+    expect(lines.map((line) => line[1])).toEqual(lines.map(() => expect.objectContaining({ text: "▎", fg: theme.primary })))
+    expect(lines.map((line) => textOf(line).replace("▎", " "))).toEqual(await texts(row))
   })
 
   it("keeps the own part of a project's name when the line is too short for it", async () => {

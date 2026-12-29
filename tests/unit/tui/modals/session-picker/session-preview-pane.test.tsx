@@ -446,19 +446,19 @@ describe("SessionPreviewPane", () => {
     const lines: AnyBlock[] = Array.from({ length: 90 }, (_, i) => ({ kind: "text", id: `t${i}`, timestamp: i, content: `Fixed line ${i}` }))
     const range = (request: OutputRangeRequest) => hydrateDerivedOutputRange({ ...indexOutputBlocks(lines), consistencyToken: "v1" }, request)
     const t = await terminal(({ beta }) => {
-      beta.setSessions([catalogRow("same", "Beta chat")])
+      beta.setSessions([catalogRow("same", "Beta chat"), catalogRow("other", "Beta chat without a tab")])
       beta.queries.outputRange = ({ request }) => range(request)
       beta.queries.outputWindow = async ({ request }) => ({ range: await range(request.range), totalBlocks: lines.length, visibleMessageCount: lines.length, snapshotPosition: 0 })
     }, { ...handed, places: handed.places.map((place) => ({ ...place, drafts: {} })) }, fed.feed)
     fed.send(
       ...whole(ALPHA, { state: { kind: "open" }, attended: true }, chatLine(ALPHA, "same", { title: "Alpha chat", lastActiveAt: 9 })),
-      ...whole(BETA, { state: { kind: "open" }, attended: true, lastUsedAt: 5 }, chatLine(BETA, "same", { title: "Beta chat", lastActiveAt: 7 })),
+      ...whole(BETA, { state: { kind: "open" }, attended: true, lastUsedAt: 5 }, chatLine(BETA, "same", { title: "Beta chat", lastActiveAt: 7 }), chatLine(BETA, "other", { title: "Beta chat without a tab", lastActiveAt: 6 })),
       { kind: "ready" },
     )
     await t.settle()
     t.mockInput.pressKey("s", { ctrl: true })
     await waitUntil(t, "Search")
-    for (let step = 0; step < 2; step++) t.mockInput.pressArrow("down")
+    for (let step = 0; step < 3; step++) t.mockInput.pressArrow("down")
     await waitUntil(t, "Fixed line 89")
     /** Where the newest line stands, and the lines of the frame under it. */
     const places = () => {

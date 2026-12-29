@@ -40,6 +40,8 @@ interface SessionPickerListProps {
   rowWidth: number
   /** The identity of the row of the chat in front. */
   frontRow?: string
+  /** The identities of the rows whose chat has a tab. */
+  tabRows?: ReadonlySet<string>
   now: number
   onClose: () => void
   /** The identity of the row whose delete waits on a second press. */
@@ -116,10 +118,7 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
   const onlySearch = createMemo(() => listed().length === 1 && listed()[0]?.kind === "search" && listHeight() > 1)
   const viewportHeight = () => listHeight() - (onlySearch() ? 1 : 0)
 
-  const rowLayout = createMemo((): PickerRowLayout => ({
-    rowWidth: props.rowWidth,
-    ...(props.frontRow === undefined ? {} : { frontRow: props.frontRow }),
-  }), undefined, { equals: sameLayout })
+  const rowLayout = createMemo((): PickerRowLayout => ({ rowWidth: props.rowWidth }))
 
   const datedLayout = createMemo(() => ({ ...rowLayout(), dated: true }))
   // Only the oldest relative time can be first to need a date. Until then
@@ -302,6 +301,8 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
                 now={props.now}
                 rowIndex={visible().first + index()}
                 cursor={props.cursor}
+                frontRow={props.frontRow}
+                tabRows={props.tabRows}
                 theme={props.theme}
                 confirmDeleteRow={props.confirmDeleteRow}
                 deletingRows={props.deletingRows}
@@ -336,11 +337,6 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
   )
 }
 
-function sameLayout(before: PickerRowLayout | undefined, after: PickerRowLayout): boolean {
-  return before !== undefined && before.rowWidth === after.rowWidth
-    && before.frontRow === after.frontRow
-}
-
 function isSelectable(measured: MeasuredPickerRow): measured is MeasuredPickerRow<SelectablePickerRow> {
   return isSelectablePickerRow(measured.row)
 }
@@ -350,6 +346,8 @@ function PickerListRow(props: {
   now: number
   rowIndex: number
   cursor: number
+  frontRow?: string
+  tabRows?: ReadonlySet<string>
   theme: TuiTheme
   confirmDeleteRow?: string
   deletingRows?: ReadonlySet<string>
@@ -373,6 +371,8 @@ function PickerListRow(props: {
             rowIndex={props.rowIndex}
             theme={props.theme}
             selected={selected()}
+            front={props.frontRow === row().id}
+            inTab={props.tabRows?.has(row().id) ?? false}
             now={props.now}
             spinner={spinner()}
             confirming={props.confirmDeleteRow === row().id}

@@ -481,9 +481,9 @@ describe("the account feed of a terminal", () => {
   })
 
   it.each([
-    { name: "beta", where: "has a tab behind", project: BETA, tab: [] },
-    { name: "gamma", where: "has no tab here", project: GAMMA, tab: [{ project: GAMMA, sessionId: "same" }] },
-  ])("opens a subagent from the preview of a chat whose project $where over that chat, and Escape returns there", async ({ name, project, tab }) => {
+    { name: "beta", where: "has a tab behind", project: BETA, id: "other" },
+    { name: "gamma", where: "has no tab here", project: GAMMA, id: "same" },
+  ])("opens a subagent from the preview of a chat whose project $where over that chat, and Escape returns there", async ({ name, project, id }) => {
     const t = await paged()
     const child = viewerSurface("subagent").summary()
     if (!child) throw new Error("no child row")
@@ -494,9 +494,9 @@ describe("the account feed of a terminal", () => {
     const { queries } = project === BETA ? t.beta : t.gamma
     queries.outputRange = ({ request }) => hydrateDerivedOutputRange({ ...indexOutputBlocks([card]), consistencyToken: "v1" }, request)
     // The child belongs to a chat that is not the previewed one, as on a fork's card.
-    queries.sessionDetail = ({ sessionId }) => ({ view: sessionId === "child" ? detailView(child) : null })
+    queries.sessionDetail = ({ sessionId }) => ({ view: sessionId === "child" ? detailView(child) : sessionId === id ? detailView(catalogRow(id, `Chat of ${name}`)) : null })
     const open = { state: { kind: "open" }, attended: true } as const
-    await t.send(...whole(ALPHA, open, chatLine(ALPHA, "same", { title: "Alpha chat" })), ...whole(project, open, chatLine(project, "same", { title: `Chat of ${name}` })), { kind: "ready" })
+    await t.send(...whole(ALPHA, open, chatLine(ALPHA, "same", { title: "Alpha chat" })), ...whole(project, open, chatLine(project, id, { title: `Chat of ${name}` })), { kind: "ready" })
     const tabs = t.projects.places.tabs().length
     t.mockInput.pressKey("s", { ctrl: true })
     await waitUntil(t, `Chat of ${name}`)
@@ -504,9 +504,9 @@ describe("the account feed of a terminal", () => {
     await waitUntil(t, "Explorer")
     await click(t, "↗ Open")
     await waitUntil(t, "Subagent")
-    const there = { project, target: { kind: "session", sessionId: "same" } } as const
+    const there = { project, target: { kind: "session", sessionId: id } } as const
     expect(t.projects.places.front()).toEqual(there)
-    expect(t.projects.places.tabs()).toHaveLength(tabs + tab.length)
+    expect(t.projects.places.tabs()).toHaveLength(tabs + 1)
     t.mockInput.pressEscape()
     await t.settle()
     expect(t.screen()).not.toContain("Subagent")

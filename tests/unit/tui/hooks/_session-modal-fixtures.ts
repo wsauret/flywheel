@@ -143,6 +143,7 @@ export function createModal(options: {
     connected: () => new Map([[LIST_PROJECT, signals]]),
     connections: { client: () => ({ ...fakeLanes().client, ...appService, subscribe: () => () => {}, close: async () => {} }), look: () => undefined, keep: () => {}, release: () => {} },
     front: () => ({ project: LIST_PROJECT, sessionId: options.foregroundId }),
+    tabs: () => [],
     openChat, openById, closeChat, removeTab, newChat: async () => {}, joinWaiting: () => { throw new Error("no waiting chats in this test") },
     toastAbout: () => showToast,
     showToast,

@@ -17,7 +17,7 @@ const stopped = (hoursAgo: number, firstLine?: string): Pick<AccountFeedChat, "s
 function rowsOf(projects: readonly FeedProjectChats[], input: Partial<Omit<PickerRowsInput, "list">> = {}) {
   return pickerRowsFor({
     list: groupAccountSessions({ projects }),
-    catalogOf: () => undefined, query: "", front: undefined, ...input,
+    catalogOf: () => undefined, query: "", tabRows: new Set(), ...input,
   })
 }
 
@@ -65,7 +65,7 @@ describe("the rows of several projects", () => {
   it("keeps the heading of a project whose chats all work, counts them under View all, and lists them in the view of that project", () => {
     const busy = feedProject("busy", [chat("one", 1, { working: true }), chat("two", 2, { working: true })])
     const part = feedProject("part", [chat("three", 3, { working: true }), ...Array.from({ length: 6 }, (_, index) => chat(`old-${index}`, 10 + index))])
-    const overview = rowsOf([busy, part], { front: chatRowId("busy", "two") })
+    const overview = rowsOf([busy, part], { tabRows: new Set([chatRowId("busy", "two")]) })
     expect(lines(shownPickerRows(overview, undefined))).toEqual([
       "Working", "  one [busy  1h]", "  two [busy  2h]", "  three [part  3h]", "",
       "busy  asleep", "",
@@ -136,15 +136,22 @@ describe("the rows of several projects", () => {
     expect(lines(rows).slice(0, 4)).toEqual(["a  asleep", "  one [1h]", "  ! broken", ""])
   })
 
-  it("keeps the chat in front and the selected chat past the limit, and names the first hidden chat", () => {
+  it("keeps a chat with a tab and the selected chat past the limit, and names the first hidden chat", () => {
     const many = feedProject("many", Array.from({ length: 250 }, (_, index) => chat(`c${index}`, index)))
     const other = feedProject("other", [chat("x", 500)])
     const shownChats = (rows: readonly PickerRow[]) => rows.flatMap((row) => row.kind === "session" && row.project.id === "many" ? [row.chat.id] : row.kind === "more" ? [commandRowText(row)] : [])
-    const first = rowsOf([many, other], { front: chatRowId("many", "c9") })
+    const first = rowsOf([many, other], { tabRows: new Set([chatRowId("many", "c9")]) })
     expect(shownChats(shownPickerRows(first, undefined))).toEqual(["c0", "c1", "c2", "c3", "c4", "c9", "View all 250"])
     // The selection holds its chat while newer chats push it past the limit.
     expect(shownChats(shownPickerRows(first, chatRowId("many", "c7")))).toEqual(["c0", "c1", "c2", "c3", "c4", "c7", "c9", "View all 250"])
     expect(firstHiddenChat(first, "many")).toBe(chatRowId("many", "c5"))
+  })
+
+  it("shows every pinned chat first, also past the limit, and then the active ones", () => {
+    const many = feedProject("many", [chat("active", 1, { active: true }), ...Array.from({ length: 9 }, (_, index) => chat(`c${index}`, 2 + index))])
+    const list = groupAccountSessions({ projects: [many, feedProject("other", [])], pinned: (_project, id) => /c[3-8]/.test(id) })
+    expect(lines(shownPickerRows(pickerRowsFor({ list, catalogOf: () => undefined, query: "", tabRows: new Set() }), undefined)).slice(1, 9))
+      .toEqual(["  c3 [5h]", "  c4 [6h]", "  c5 [7h]", "  c6 [8h]", "  c7 [9h]", "  c8 [10h]", "  active [1h]", "  View all 10"])
   })
 
   it("matches titles, short titles and ids of every project at once, past the limit, with group headings and each project named", () => {

@@ -5,6 +5,7 @@ import type { FeedProjectChats } from "../../../../../../../src/protocol/client/
 import type { ForgetProjectOutcome } from "../../../../../../../src/protocol/runtime/account-attach.js"
 import { createModalStack } from "../../../../../../../src/tui/components/modal-stack.js"
 import { useSessionModal } from "../../../../../../../src/tui/hooks/overlays/modals/session/use-session-modal.js"
+import type { PlacedTarget } from "../../../../../../../src/tui/terminal/terminal-places.js"
 import { createKeymap } from "../../../../../../../src/tui/terminal/keymap/keymap.js"
 import { commandRowText } from "../../../../../../../src/tui/modals/session-picker/picker-helpers.js"
 import { fakeLanes } from "../../../../../../helpers/fake-lanes.js"
@@ -19,6 +20,7 @@ export async function withList(options: {
   readonly projects: readonly FeedProjectChats[]
   readonly connected?: readonly string[]
   readonly front?: { readonly project: string; readonly sessionId?: string }
+  readonly tabs?: readonly PlacedTarget[]
   readonly answer?: () => Promise<{ ok: true } | { ok: false; error: string }>
   readonly search?: { readonly [id: string]: QueryAnswer<"chatSearch"> }
   readonly forget?: (id: string) => Promise<ForgetProjectOutcome>
@@ -69,7 +71,7 @@ function createList(options: Parameters<typeof withList>[0]) {
       },
     },
     joinWaiting: ({ id }) => { calls.push(`waiting ${id}`) },
-    front, openChat, newChat, openById: async (id) => { calls.push(`id ${id}`) },
+    front, tabs: () => options.tabs ?? [], openChat, newChat, openById: async (id) => { calls.push(`id ${id}`) },
     closeChat: async (project, id) => { calls.push(`tab close ${project} ${id}`) },
     removeTab: (project, id) => { calls.push(`tab gone ${project} ${id}`) },
     toastAbout: ({ id, label }) => ({ message, variant }) => { toasts.push(`${variant}: ${id === front().project ? "" : `${label}: `}${message}`) },

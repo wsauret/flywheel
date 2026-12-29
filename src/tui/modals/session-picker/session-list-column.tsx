@@ -45,6 +45,7 @@ export function SessionListColumn(props: {
           height={props.height - TOP_ROWS}
           rowWidth={props.width}
           frontRow={props.list.frontRow()}
+          tabRows={props.list.tabRows()}
           now={props.list.pickerNow()}
           confirmDeleteRow={props.list.modalConfirmDelete()}
           deletingRows={props.list.deletingRows()}

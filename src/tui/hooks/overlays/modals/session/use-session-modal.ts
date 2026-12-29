@@ -61,6 +61,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     const { project, sessionId } = deps.front()
     return sessionId === undefined ? undefined : chatRowId(project, sessionId)
   })
+  const tabRows = createMemo<ReadonlySet<string>>(() => new Set(deps.tabs().flatMap(({ project, target }) => target.kind === "session" ? [chatRowId(project, target.sessionId)] : [])))
   // The chats are read and grouped only while the list is open.
   const projects = createMemo<readonly FeedProjectChats[]>(() => isOpen() ? deps.chats.projects().map((project) => {
     const hidden = deps.connected().get(project.id)?.hiddenSessions()
@@ -78,7 +79,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   const catalogs = createMemo<ReadonlyMap<string, ConnectedCatalog>>(() => new Map(isOpen() ? [...deps.connected()].map(([id, signals]) =>
     [id, { rows: new Map(signals.listedSessions().map((row) => [row.id, row])), errors: signals.sessionCatalogErrors() }]) : []))
   const titleRows = createMemo<PickerRows>(() => pickerRowsFor({
-    list: list(), removalFor, colorFor, catalogOf: (id) => catalogs().get(id), query: filterQuery(), front: frontRow(),
+    list: list(), removalFor, colorFor, catalogOf: (id) => catalogs().get(id), query: filterQuery(), tabRows: tabRows(),
     scoped: scope() !== undefined, previewSize: deps.previewSize?.(),
   }))
   const titleMatches = createMemo<ReadonlyMap<string, readonly string[]>>(() => {
@@ -688,6 +689,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     deletingRows,
     sessionModalResult: currentResult,
     frontRow,
+    tabRows,
     pickerNow: nowMinute,
     sessionModalActions,
     newSession,

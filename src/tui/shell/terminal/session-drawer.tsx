@@ -21,6 +21,7 @@ import { createDrawerDismissal } from "./drawer-dismissal.js"
 import { createDrawerSlide } from "./drawer-slide.js"
 import type { InputHold } from "./input-hold.js"
 import type { ListConnections } from "./list-connections.js"
+import { tabKey } from "../../terminal/terminal-places.js"
 import type { TerminalChats } from "./terminal-chats.js"
 import type { TerminalNavigation } from "./terminal-navigation.js"
 import type { TerminalProjects } from "./terminal-projects.js"
@@ -120,6 +121,7 @@ export function createSessionDrawer(deps: {
       connected,
       connections: deps.connections,
       front: deps.front,
+      tabs: places.tabs,
       async openChat(project, sessionId, title, landOn) {
         await openChat(project, sessionId, title)
         if (landOn !== undefined && isFront(project, sessionId)) projects.find(project)?.view()?.landOnEntry(landOn)
@@ -155,7 +157,7 @@ export function createSessionDrawer(deps: {
     const shortTitle = held(() => list.renamePresentation("shortTitle"))
     return {
       sessionModalResult: held(list.sessionModalResult), modalCursor: held(list.modalCursor), modalNavigationRevision: held(list.modalNavigationRevision),
-      sessionModalActions: held(list.sessionModalActions), newSession: held(list.newSession), frontRow: held(list.frontRow), pickerNow: held(list.pickerNow),
+      sessionModalActions: held(list.sessionModalActions), newSession: held(list.newSession), frontRow: held(list.frontRow), tabRows: held(list.tabRows), pickerNow: held(list.pickerNow),
       modalConfirmDelete: held(list.modalConfirmDelete), deletingRows: held(list.deletingRows), filterQuery: held(list.filterQuery),
       inputPresentation: held(list.inputPresentation), renameState: held(list.renameState),
       renamePresentation: (field) => field === "title" ? title() : shortTitle(),
@@ -186,12 +188,32 @@ export function createSessionDrawer(deps: {
   const chat = createMemo(() => extent(beside() && isOpen() && slide.shown() === DRAWER_COLUMNS), undefined, { equals: sameExtent })
   /** Where a preview stands: beside the list from its first frame on. */
   const free = createMemo(() => extent(beside() && isOpen()), undefined, { equals: sameExtent })
-  /** The row whose chat the preview shows. Beside the list, the chat in front shows itself. */
+  /** The row whose chat the preview shows. Beside the list, a chat with a tab shows itself. */
   const preview = createMemo(() => {
     if (arrived()) return handoff()?.cover
     const row = loaded()?.row()
-    return beside() && row?.id === loaded()?.list.frontRow() ? undefined : row
+    return beside() && row !== undefined && loaded()?.list.tabRows().has(row.id) ? undefined : row
   })
+  // The cursor brings the tab of its chat to the front (PI-INTERACTION-297).
+  // The row that the list opens on brings none: the person did not go there.
+  createEffect(on([() => loaded()?.row()?.id, beside], ([id, wide], before) => {
+    if (!wide || id === undefined || before?.[0] === undefined || untrack(handoff) !== undefined) return
+    const row = untrack(() => loaded()?.row())
+    if (row?.kind === "session" || row?.kind === "found") navigation.showTab(tabKey({ project: row.project.id, target: { kind: "session", sessionId: row.chat.id } }))
+  }))
+  /** The chat that was in front when the list opened. */
+  const cameFrom = createMemo<ReturnType<typeof deps.front> | undefined>((held) => isOpen() ? held ?? untrack(deps.front) : undefined)
+  /** Whether the front only shows a tab that the cursor went to. */
+  const browses = () => {
+    const from = cameFrom()
+    return from !== undefined && !isFront(from.project, from.sessionId)
+  }
+  /** Whether the cursor is at another row than the chat in front, also in the
+   *  moment before the tab of that row comes to the front. */
+  const looksElsewhere = () => {
+    const row = loaded()?.row()
+    return row !== undefined && row.id !== loaded()?.list.frontRow()
+  }
 
   const coversFront = () => preview() !== undefined || (isOpen() && !beside())
 
@@ -254,7 +276,7 @@ export function createSessionDrawer(deps: {
     return moving
   }
 
-  function isFront(project: string, sessionId: string): boolean {
+  function isFront(project: string, sessionId: string | undefined): boolean {
     const front = deps.front()
     return front.project === project && front.sessionId === sessionId
   }
@@ -330,9 +352,10 @@ export function createSessionDrawer(deps: {
     load, isOpen, chat, openChat, Drawer, coversFront, setChatArea,
     /** The arrow that opens the list, which points to its side. */
     openingArrow: side,
-    /** Whether the person looks at something else than the chat in front. The
-     *  list stays open until the chat that opens is in front, and its preview is that chat. */
-    hidesFront: () => isOpen() && coversFront(),
+    /** Whether the person is not at the chat in front: something else covers it,
+     *  or the cursor of the list only passes its tab. The list stays open until
+     *  the chat that opens is in front, and its preview is that chat. */
+    hidesFront: () => isOpen() && (coversFront() || looksElsewhere() || browses()),
     /** Whether the preview of another chat shows, whose readings the header does not have. */
     previews: () => beside() && preview() !== undefined,
   }

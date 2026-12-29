@@ -106,16 +106,16 @@ describe("the Sessions list of several projects", () => {
       pressCtrl(t.modals, "p")
       expect(t.keys()).toContain("ctrl+p unpin")
       expect(t.selected()).toBe("b/old")
-      expect(t.labels()).toEqual(["Working", "b/working", "", "b", "b/active", "b/middle", "b/old", "b/new", "", "a", "a/new", "a/old"])
+      expect(t.labels()).toEqual(["Working", "b/working", "", "b", "b/middle", "b/old", "b/active", "b/new", "", "a", "a/new", "a/old"])
       expect(t.calls).toEqual([])
     })
     await withList({ userDataRoot, projects: [other, { ...group(true), root: "/work/moved-b" }] }, (t) => {
       t.hook.openSessionsModal()
       t.select("b/old")
       expect(t.keys()).toContain("ctrl+p unpin")
-      expect(t.labels().slice(-7, -4)).toEqual(["b/old", "b/middle", "b/new"])
+      expect(t.labels().slice(-8, -4)).toEqual(["b/middle", "b/old", "b/active", "b/new"])
       t.setProjects([other, group(false)])
-      expect(t.labels().slice(-6, -4)).toEqual(["b/old", "b/new"])
+      expect(t.labels().slice(-8, -4)).toEqual(["b/middle", "b/old", "b/active", "b/new"])
       pressCtrl(t.modals, "p")
       expect(t.selected()).toBe("b/old")
       expect(t.labels().slice(-6, -4)).toEqual(["b/new", "b/old"])
@@ -404,7 +404,7 @@ describe("the Sessions list of several projects", () => {
     })
   })
 
-  it("keeps all active Recent sessions and fills spare places with pinned sessions first", async () => {
+  it("shows every active Recent session after the pinned ones", async () => {
     const active = chats("a", "b", "c", "d", "e", "f").map((chat) => ({ ...chat, active: true }))
     const project = (count: number) => feedProject("b", [
       feedChat("ask", { question: { openedAt: 1 }, active: true }), feedChat("busy", { working: true, active: true }),
@@ -421,7 +421,7 @@ describe("the Sessions list of several projects", () => {
       pressCtrl(t.modals, "p")
       t.modals.input({ name: "left" })
       t.setProjects([other, project(4)])
-      expect(t.labels().slice(-9)).toEqual(["b", "b/a", "b/b", "b/c", "b/d", "b/old", "View all 8", "", "a"])
+      expect(t.labels().slice(-9)).toEqual(["b", "b/old", "b/a", "b/b", "b/c", "b/d", "View all 8", "", "a"])
     })
   })
 

@@ -13,17 +13,18 @@ const B = "b"
 async function hops(options: { readonly projects?: readonly FeedProjectChats[] } = {}) {
   const [projects, setProjects] = createSignal(options.projects ?? [feedProject("a", ["a1", "a2", "a3"].map((id) => feedChat(id))), feedProject("b", ["b1", "b2", "b3"].map((id) => feedChat(id)))])
   let clock = 10_000
+  const [passing, setPassing] = createSignal(false)
   const showToast = mock((_toast: { message: string }) => {})
   const { places, keys, dispose } = createRoot((disposeRoot) => {
     const terminalPlaces = createTerminalPlaces({ front: placed(chat("a1"), A), tabs: [placed(chat("a1"), A)] })
-    const hopKeys = createChatHops({ places: terminalPlaces, chats: { projects, needing: projects }, open: (project, sessionId) => { terminalPlaces.setFront(placed(chat(sessionId), project)) }, showToast, now: () => clock })
+    const hopKeys = createChatHops({ places: terminalPlaces, chats: { projects, needing: projects }, open: (project, sessionId) => { terminalPlaces.setFront(placed(chat(sessionId), project)) }, showToast, passing, now: () => clock })
     return { places: terminalPlaces, keys: hopKeys, dispose: disposeRoot }
   })
   const settle = async () => { await Promise.resolve() }
   await settle()
   const at = () => { const { target } = places.front(); return target?.kind === "session" ? target.sessionId : undefined }
   return {
-    places, keys, setProjects, dispose, at, messages: () => showToast.mock.calls.map(([toast]) => toast.message),
+    places, keys, setProjects, setPassing, dispose, at, messages: () => showToast.mock.calls.map(([toast]) => toast.message),
     async go(...visits: readonly (readonly [string, string])[]) { for (const [project, id] of visits) { places.setFront(placed(chat(id), project)); await settle() } },
     /** Presses the last-chat key `after` ms after the press before. */
     async last(after = 5000) { clock += after; keys.lastChat(); await settle(); return at() },
@@ -47,6 +48,17 @@ describe("the key to the last chat", () => {
     expect([await t.last(), await t.last(200), await t.last(200)]).toEqual(["b3", "b2", "b1"])
     // The next walk starts from b1, and the chats passed on the way kept their place.
     expect([await t.last(), await t.last(200), await t.last(200), await t.last(200), await t.last(200), await t.last(200)]).toEqual(["a2", "b3", "b2", "a3", "a1", "a1"])
+    t.dispose()
+  })
+
+  it("counts no visit to a chat that the person passes, only to the one where the passing ends", async () => {
+    const t = await hops()
+    t.setPassing(true)
+    await t.go([B, "b1"], [A, "a2"], [B, "b2"])
+    t.setPassing(false)
+    await Promise.resolve()
+    expect([await t.last(), await t.last(200)]).toEqual(["a1", "a1"])
+    expect(await t.last()).toBe("b2")
     t.dispose()
   })
 

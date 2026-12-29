@@ -30,6 +30,8 @@ const DATE_COLUMNS = " • Dec 31".length
 const DELETE_PROMPT = "Press ctrl+d again to delete "
 const TITLE_ELLIPSIS = "…"
 const MORE = "›"
+/** Stands along every line of a chat that has a tab (PI-INTERACTION-296). */
+const TAB_BAR = "▎"
 
 /** The shade of the chat in front and of the search field: halfway to the highlight, which so stays the strongest. */
 export const quietBlock = (theme: TuiTheme): RGBA => blendToward(theme.backgroundDrawer, theme.backgroundDrawerSelected, 0.5)
@@ -37,7 +39,6 @@ export const quietBlock = (theme: TuiTheme): RGBA => blendToward(theme.backgroun
 export interface PickerRowLayout {
   readonly rowWidth: number
   readonly dated?: boolean
-  readonly frontRow?: string
 }
 
 export interface MeasuredPickerRow<Row extends PickerRow = PickerRow> {
@@ -64,6 +65,10 @@ interface BuildSessionRowChunksInput {
   measured: MeasuredPickerRow<SelectablePickerRow>
   theme: TuiTheme
   selected: boolean
+  /** Whether the chat is in front. */
+  front?: boolean
+  /** Whether the chat has a tab. */
+  inTab?: boolean
   now: number
   spinner: string
   /** Whether the pointer is on the project name, which a press recolors. */
@@ -118,13 +123,12 @@ export function measurePickerRow(row: PickerRow, layout: PickerRowLayout, before
 type Line = TextChunk[]
 
 function buildSessionRowLines(input: BuildSessionRowChunksInput): Line[] {
-  const { theme, selected, confirming, measured: { row, layout } } = input
+  const { theme, selected, front, confirming, measured: { layout } } = input
   const width = layout.rowWidth
   if (width === 0) return []
-  const front = row.id === layout.frontRow
   const ground = confirming ? theme.error : selected ? theme.backgroundDrawerSelected : front ? quietBlock(theme) : undefined
   return rowLines(input).map((content, index) => {
-    const card = padChunks(fitChunks([stFg(theme.text)(" "), ...content], Math.max(0, width - 3)), theme, width - 2)
+    const card = padChunks(fitChunks([stFg(theme.primary)(input.inTab ? TAB_BAR : " "), ...content], Math.max(0, width - 3)), theme, width - 2)
       .map((chunk) => ground && !chunk.bg ? stBg(ground)(confirming ? { ...chunk, fg: theme.background } : chunk) : chunk)
     const cursor = stFg(theme.primary)(selected && index === 0 ? ">" : " ")
     return fitChunks([cursor, ...card, stFg(theme.text)(" ")], width)
@@ -172,8 +176,7 @@ function spread(left: Line, right: Line, width: number, theme: TuiTheme): Line {
 }
 
 function chatLines(input: BuildSessionRowChunksInput, row: PickerChatRow, chat: MeasuredChat, width: number): Line[] {
-  const { theme, selected, measured: { layout } } = input
-  const front = row.id === layout.frontRow
+  const { theme, selected, front } = input
   const indent = stFg(theme.text)(" ".repeat(MARK_COLUMNS))
   const paint = (text: string) => front ? stBold(stFg(theme.text)(text)) : stFg(selected ? theme.selectedListItemText : theme.text)(text)
   const muted = (text: string) => stFg(theme.textMuted)(text)

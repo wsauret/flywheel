@@ -345,7 +345,7 @@ describe("session drawer layout and motion", () => {
     expect(listAt(t)).toBe(0)
     await waitUntil(t, "Preview · alpha")
     expect(t.screen()).toContain("The words of alpha same.")
-    expect(t.lines().find((line) => line.includes("Alpha chat"))).toMatch(/>   Alpha chat +(?:Dec 31|Jan 1)  $/)
+    expect(t.lines().find((line) => line.includes("Alpha chat"))).toMatch(/>▎  Alpha chat +(?:Dec 31|Jan 1)  $/)
     expect(t.screen()).toContain("ctrl+d delete")
     expect(t.screen()).toContain("esc close")
     expect(t.lines()[23]).toStartWith("╰")

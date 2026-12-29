@@ -6,6 +6,7 @@ import type { ProjectOffers } from "../../../../../protocol/client/projects/add-
 import type { ModalContext } from "../../../../components/modal-stack.js"
 import type { ShellServices, ShellSignals } from "../../../state/shell-state.js"
 import type { Clipboard } from "../../../../terminal/clipboard.js"
+import type { PlacedTarget } from "../../../../terminal/terminal-places.js"
 import type { Keymap } from "../../../../terminal/keymap/keymap.js"
 import type { SessionListKey } from "../../../../terminal/keymap/session-list-keys.js"
 import type { ForgetProjectOutcome } from "../../../../../protocol/runtime/account-attach.js"
@@ -49,6 +50,8 @@ export interface SessionModalDeps {
   }
   /** The project in front and its chat. */
   front: Accessor<{ readonly project: string; readonly sessionId: string | undefined }>
+  /** The tabs of the terminal, over every project. */
+  tabs: Accessor<readonly PlacedTarget[]>
   /** Opens a chat of any project, and lands its transcript on `landOn` when a
    *  row found it by that entry. The three opens close the list once the
    *  session is in front. One that is refused leaves the list as it is. */

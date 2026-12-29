@@ -153,7 +153,7 @@ describe("the session list as a drawer", () => {
     expect(focusedPrompts(t.renderer.root)).toEqual([""])
   })
 
-  it("shows the chat under the cursor to read only, changes nothing by it, and closes the drawer with Escape", async () => {
+  it("shows a chat without a tab under the cursor to read only, changes nothing by it, and closes the drawer with Escape", async () => {
     const t = await drawerTerminal({ drafts: true })
     t.renderer.emit("focus")
     await t.settle()
@@ -162,10 +162,9 @@ describe("the session list as a drawer", () => {
     const counts = () => [t.alpha, t.beta].map(({ commands }) => commands.filter(({ type }) => type !== "chat.presence").length)
     const before = counts()
     expect(presence(t.alpha.commands)).toEqual(["same"])
-    // Past the heading of beta, to the chat of beta.
-    for (let step = 0; step < 3; step++) t.mockInput.pressArrow("down")
-    await waitUntil(t, "The words of beta same.")
-    expect(t.screen()).toContain("Preview · beta")
+    t.mockInput.pressArrow("down")
+    await waitUntil(t, "The words of alpha older.")
+    expect(t.screen()).toContain("Preview · alpha")
     expect(t.screen()).toContain("enter to open, esc to close")
     expect(t.screen()).not.toContain("alpha draft")
     // Output that arrives in the hidden chat is unread until the person is back.
@@ -181,6 +180,41 @@ describe("the session list as a drawer", () => {
     expect(t.screen()).toContain("The words of alpha same.")
     expect(focusedPrompts(t.renderer.root)).toEqual(["alpha draft"])
     expect(presence(t.alpha.commands)).toEqual(["same", "none", "same"])
+  })
+
+  it("switches to the tab of the chat under the cursor beside the list, previews only a chat without one, and stays there after Escape", async () => {
+    const t = await drawerTerminal({ drafts: true })
+    t.renderer.emit("focus")
+    await t.open()
+    const frontOf = () => { const { project, target } = t.projects.places.front(); return `${project === ALPHA ? "alpha" : "beta"} ${target?.kind === "session" ? target.sessionId : ""}` }
+    // The bar marks the two chats with a tab and not the one without.
+    const barred = () => t.lines().map((line) => line.slice(70)).filter((line) => line[1] === "▎").map((line) => line.slice(4).trim().split("  ")[0])
+    expect(barred()).toEqual(["Alpha chat", "Beta chat"])
+    await downTo(t, 1, "The words of alpha older.")
+    expect([t.screen().includes("Preview · alpha"), frontOf()]).toEqual([true, "alpha same"])
+    await downTo(t, 2, "The words of beta same.")
+    expect([t.screen().includes("Preview"), frontOf(), listAt(t)]).toEqual([false, "beta same", 70])
+    expect([presence(t.alpha.commands), presence(t.beta.commands)]).toEqual([["same", "none"], []])
+    t.mockInput.pressEscape()
+    await t.settled()
+    expect([listAt(t), frontOf()]).toEqual([undefined, "beta same"])
+    expect(focusedPrompts(t.renderer.root)).toEqual(["beta draft"])
+    expect(presence(t.beta.commands)).toEqual(["same"])
+    t.press("o")
+    await waitUntil(t, "The words of alpha same.")
+    expect(frontOf()).toBe("alpha same")
+  })
+
+  it("switches to no tab by its opening alone", async () => {
+    const t = await drawerTerminal()
+    // The list does not show the chat in front, so the cursor starts on the first row, which has a tab.
+    const front = { project: ALPHA, target: { kind: "session", sessionId: "unlisted" } } as const
+    t.projects.places.setFront(front)
+    await t.settled()
+    await t.open()
+    expect(t.lines().find((line) => line[70] === ">")).toContain("▎  Alpha chat")
+    expect(t.projects.places.front()).toEqual(front)
+    expect(t.screen()).not.toContain("Preview")
   })
 
   it("shows what the feed knows of a chat of a project that is asleep, and starts nothing", async () => {
@@ -331,9 +365,8 @@ describe("the session list as a drawer", () => {
     const tabs = t.projects.places.tabs().length
     t.mockInput.pressKey("s", { ctrl: true })
     await waitUntil(t, "Search")
-    for (let step = 0; step < steps; step++) t.mockInput.pressArrow("down")
-    await t.settle()
-    t.renderer.stdin.emit("data", Buffer.from("\rQZ"))
+    // Enter comes before the cursor rests, so a chat with a tab is not in front yet.
+    t.renderer.stdin.emit("data", Buffer.from(`${"\x1b[B".repeat(steps)}\rQZ`))
     await t.settle()
     expect(t.projects.places.frontProject()).toBe(project)
     const refusing = project === BETA ? t.beta : t.gamma
@@ -559,17 +592,21 @@ describe("the session list as a drawer", () => {
 
   it("keeps a chat's preview, its tab, and its place for ctrl+o when its project's folder gets another name", async () => {
     const t = await drawerTerminal()
+    const other = chatLine(BETA, "other", { title: "Beta chat without a tab", lastActiveAt: 6 })
+    t.beta.setSessions([catalogRow("same", "Beta chat"), catalogRow("other", "Beta chat without a tab")])
+    t.fed.send(other)
     t.mockInput.pressTab()
     await waitUntil(t, "The words of beta same.")
     t.mockInput.pressTab()
     await waitUntil(t, "The words of alpha same.")
     await t.open()
-    await downTo(t, 3, "Preview · beta")
+    await downTo(t, 4, "Preview · beta")
+    await waitUntil(t, "The words of beta other.")
     const reads = () => t.beta.asked.filter((kind) => kind === "outputRange").length
     const before = reads()
-    t.fed.send(...whole(BETA, { root: "/scratch/renamed", state: { kind: "open" }, attended: true, lastUsedAt: 5 }, chatLine(BETA, "same", { title: "Beta chat", lastActiveAt: 7 })))
+    t.fed.send(...whole(BETA, { root: "/scratch/renamed", state: { kind: "open" }, attended: true, lastUsedAt: 5 }, chatLine(BETA, "same", { title: "Beta chat", lastActiveAt: 7 }), other))
     await t.settled()
-    expect(t.screen()).toContain("The words of beta same.")
+    expect(t.screen()).toContain("The words of beta other.")
     expect(reads()).toBe(before)
     t.press("o")
     await t.settled()

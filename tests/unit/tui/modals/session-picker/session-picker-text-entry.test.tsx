@@ -71,7 +71,7 @@ async function columnFrame(field: { result: SessionPickerResult; filterQuery: st
   ])
   const list: DrawnSessionList = {
     newSession: () => undefined, sessionModalResult: () => field.result, modalCursor: () => field.cursor ?? 0, modalNavigationRevision: () => 0, sessionModalActions: () => field.actions,
-    frontRow: () => undefined, pickerNow: () => 0, modalConfirmDelete: () => undefined, deletingRows: () => new Set(), filterQuery: () => field.filterQuery,
+    frontRow: () => undefined, tabRows: () => new Set(), pickerNow: () => 0, modalConfirmDelete: () => undefined, deletingRows: () => new Set(), filterQuery: () => field.filterQuery,
     inputPresentation: () => field.inputPresentation, renameState: () => undefined, renamePresentation: () => presentation, selectModalItem: () => {}, activateRow: () => {}, closeSessionsModal: () => {},
   }
   const rows = above ? rowsAboveChat(list, width, height) : height

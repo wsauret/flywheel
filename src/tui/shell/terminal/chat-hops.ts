@@ -14,6 +14,7 @@ export function createChatHops(deps: {
   readonly chats: Pick<TerminalChats, "projects" | "needing">
   readonly open: (project: string, sessionId: string, title: string | undefined) => void
   readonly showToast: ShellServices["showToast"]
+  readonly passing?: () => boolean
   readonly now?: () => number
 }) {
   const { places, chats } = deps
@@ -30,7 +31,7 @@ export function createChatHops(deps: {
       return project !== undefined && (project.chats.kind !== "listed" || project.listed.some(({ id }) => id === targetId(chat.target)))
     }
   }
-  const visits = createChatVisits(front, { existing, ...(deps.now === undefined ? {} : { now: deps.now }) })
+  const visits = createChatVisits(front, { existing, ...(deps.passing === undefined ? {} : { passing: deps.passing }), ...(deps.now === undefined ? {} : { now: deps.now }) })
 
   function lastChat(): void {
     const chat = visits.back()

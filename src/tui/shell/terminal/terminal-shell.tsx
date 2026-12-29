@@ -100,7 +100,7 @@ export function TerminalShell(props: Pick<ProjectShellHost, "directories" | "app
   const report = createAsyncReporter(toast.show)
   const hold = createInputHold(renderer.keyInput)
   // A held key counts from its press, however long the chat before it took to open.
-  const hops = createChatHops({ places, chats, showToast: toast.show, now: hold.inputAt, open: (project, sessionId, title) => report(() => drawer.openChat(project, sessionId, title)) })
+  const hops = createChatHops({ places, chats, showToast: toast.show, now: hold.inputAt, passing: () => drawer.isOpen(), open: (project, sessionId, title) => report(() => drawer.openChat(project, sessionId, title)) })
   const accountProjects = props.accountProjects && { ...props.accountProjects, request: followJoins(props.accountProjects.request) }
   const drawer = createSessionDrawer({ userDataRoot: props.directories.userDataRoot, renderer, dimensions, modal: overlay.dialog, projects, chats, connections, navigation, front, now, toast, offers: accountProjects?.offers, projectAct: accountProjects?.request, clipboard: props.clipboard, hold, selectionDrag, resolveKey: keymap.resolve, hops })
   const projectsView = accountProjects && createTerminalProjectsView({ modal: overlay.dialog, projects: accountProjects, accountHome: props.directories.accountHome, navigation, addProject: () => { report(async () => (await drawer.load())?.openAddProject()) }, now, toast })

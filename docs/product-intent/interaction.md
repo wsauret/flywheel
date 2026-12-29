@@ -286,7 +286,7 @@ Terminal spinners stay vertically centered beside the text throughout each rotat
 
 A session appears active in tab and session indicators while Flywheel owes work for it, including while its parent agent waits for running background commands, subagents, or workflows. It appears idle only after Flywheel yields the turn to the user.
 
-Terminal and web lists reserve one space before aligned titles. The first matching mark wins: ? for a question, ✓ for an unread answer, ! for an error, a moving spinner for work, then a yellow star for a pin. Otherwise the space stays empty, even for open sessions.
+Terminal and web lists reserve one space before aligned titles. The first matching mark wins: ? for a question, ✓ for an unread answer, ! for an error, a moving spinner for work, then a yellow star for a pin. Otherwise the space stays empty, even for active sessions.
 
 ## PI-INTERACTION-105: A session's prompt shows its activity in every view
 
@@ -782,9 +782,9 @@ On a paired phone or in a local browser with machine access, one list covers the
 
 The terminal session picker shows Needs you, then Working, with bold headings in the text color. Needs you lists unanswered questions before unread stops, including closed sessions. Working lists the remaining sessions whose agents are working. Both groups name the project below each title only when the list covers several projects. In either view, Needs you shows the question or stop message when available. Each project follows with a preview of Recent. Search keeps the Needs you, Working and Recent headings. While a session other than the one in front needs the person, the terminal shows how many do.
 
-## PI-INTERACTION-288: Each project preview keeps every active session in Recent
+## PI-INTERACTION-288: Each project preview keeps every pinned, active and open session in Recent
 
-In the terminal drawer overview, each project shows every active session in Recent. Inactive sessions fill the preview up to five sessions by default, with pinned sessions first. The person can choose five or ten in the account's appearance settings. Working and Needs you do not count toward this number.
+In the terminal drawer overview, each project shows every pinned session, every active session and every session with a tab in Recent. Other sessions fill the preview up to five sessions by default. The person can choose five or ten in the account's appearance settings. Working and Needs you do not count toward this number.
 
 ## PI-INTERACTION-287: New session follows the selected project in the terminal drawer
 
@@ -804,7 +804,7 @@ A session stops for the person when its agent ends a turn with nothing awaited, 
 
 ## PI-INTERACTION-187: A session is read when the person is at it
 
-A session's messages are read when the session is in front of a client and the person is at that client. A terminal that reports focus counts while it has focus; any other terminal counts from the person's next key press, click, or scroll. A browser, the phone app, and the editor count while their window is visible and focused. Read state is one per session for every client and device, and reading on one never moves another's view. The person can mark a session read or unread from the list.
+A session's messages are read when the session is in front of a client and the person is at that client. A terminal that reports focus counts while it has focus; any other terminal counts from the person's next key press, click, or scroll. A browser, the phone app, and the editor count while their window is visible and focused. Read state is one per session for every client and device, and reading on one never moves another's view. Tabs passed in the terminal session list stay unread. The person can mark a session read or unread from the list.
 
 ## PI-INTERACTION-188: Unread messages mark a session in place
 
@@ -812,7 +812,15 @@ A session with agent messages that the person has not read shows an unread mark 
 
 ## PI-INTERACTION-282: The terminal session list stands beside the session that it shows
 
-The full-height terminal list opens on the right unless the person chose the left. Titles wrap in full. The highlight covers the whole row, with > in the first column. The session in front has a bold title and a quieter background when another row has the highlight. A read-only preview beside the list shows the selection's project, title, statistics and changed line counts without opening tabs, marking sessions read or starting projects. The list omits line counts. Enter opens the session. Escape closes the list. Narrow terminals show the list above the session.
+The full-height terminal list opens on the right unless the person chose the left. Titles wrap in full. The highlight covers the whole row, with > in the first column. The session in front has a bold title and a quieter background when another row has the highlight. For a session without a tab, a read-only preview beside the list shows its project, title, statistics and changed line counts without opening tabs, marking sessions read or starting projects. The list omits line counts. Enter opens the session. Escape closes the list. Narrow terminals show the list above the preview.
+
+## PI-INTERACTION-296: The terminal session list marks sessions with a tab
+
+In the terminal session list, a thin bar at the left edge of a row marks each session that has a tab, in every group and in search results. It stands beside the row's other mark, runs along all lines of the row and moves no text. It appears and goes with the tab.
+
+## PI-INTERACTION-297: The terminal session list shows an open tab itself
+
+When the highlight moves to a session with a tab, the terminal switches to that tab beside the list. In a quick run of moves, it switches only where the highlight rests. Closing the list stays on the tab that shows. Opening the list switches to no tab. The key for the last session skips tabs that the person only passed in the list. In a narrow terminal, the list shows a preview instead.
 
 ## PI-INTERACTION-283: One key returns to the last session, one goes to the next that waits
 
@@ -828,7 +836,7 @@ Ctrl+P pins or unpins the session in front, or the selected session when the dra
 
 ## PI-INTERACTION-189: Session lists order sessions by their latest turn
 
-Lists with pins put active sessions first in Recent, then pinned inactive sessions, then other inactive sessions. Within each part, in Working and in other clients' Recent, the latest turn to start or stop comes first. Opening, closing, reading and restarting do not change that time. A session with no recorded turn takes the time of its newest message. Terminal and web lists put projects with a working session first, then the other projects, each part by latest turn. Empty projects come last, by last use. The current project has no special place.
+Lists with pins put pinned sessions first in Recent, then active sessions, then inactive sessions. Within each part, in Working and in other clients' Recent, the latest turn to start or stop comes first. Opening, closing, reading and restarting do not change that time. A session with no recorded turn takes the time of its newest message. Terminal and web lists put projects with a working session first, then the other projects, each part by latest turn. Empty projects come last, by last use. The current project has no special place.
 
 ## PI-INTERACTION-291: Project names and tabs share a color
 

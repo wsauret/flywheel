@@ -136,7 +136,7 @@ export function groupAccountProject(project: FeedProjectChats, pinned?: Pinned) 
 }
 
 function byPin(left: AccountListedChat, right: AccountListedChat): number {
-  const rank = ({ row, pinned }: AccountListedChat) => row.active ? 0 : pinned ? 1 : 2
+  const rank = ({ row, pinned }: AccountListedChat) => pinned ? 0 : row.active ? 1 : 2
   return rank(left) - rank(right)
 }
 
@@ -171,8 +171,8 @@ export function combineAccountSessions(groups: readonly ReturnType<typeof groupA
  *  `groupSessionList`, and orders the projects: those with a working chat
  *  come first, then the others, each part by the latest turn of its chats,
  *  then the projects with no chat by their last use (PI-INTERACTION-189).
- *  With local pins, Recent shows active chats, then pinned inactive chats,
- *  then the rest. */
+ *  With local pins, Recent shows pinned chats, then active chats, then the
+ *  rest. */
 export function groupAccountSessions(input: {
   readonly projects: readonly FeedProjectChats[]
   readonly pinned?: Pinned

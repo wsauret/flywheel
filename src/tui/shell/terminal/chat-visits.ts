@@ -13,6 +13,9 @@ const QUICK_PRESS_MS = 1000
 export function createChatVisits(front: TerminalPlaces["front"], options: {
   /** Reads once which chats exist now, and answers for each of them. */
   readonly existing: () => (chat: PlacedTarget) => boolean
+  /** Whether the front only shows the tabs that the person passes in the
+   *  Sessions list. The one where the list closes is a visit. */
+  readonly passing?: () => boolean
   readonly now?: () => number
 }) {
   const now = options.now ?? (() => performance.now())
@@ -28,8 +31,8 @@ export function createChatVisits(front: TerminalPlaces["front"], options: {
     if (walk) visit(walk.shown)
     walk = undefined
   }
-  createEffect(on(() => front(), ({ project, target }) => {
-    if (target?.kind !== "session") return
+  createEffect(on([front, () => options.passing?.() ?? false], ([{ project, target }, passing]) => {
+    if (passing || target?.kind !== "session") return
     const chat = { project, target }
     if (walk && samePlace(walk.shown, chat)) return
     endWalk()
