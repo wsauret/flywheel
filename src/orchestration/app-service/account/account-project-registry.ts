@@ -7,16 +7,16 @@ import { coalescedRuns } from "../../../infra/async/coalesced-runs.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { changeProject, ensureProjectsDir, entryName, isAtRecordedPath, isEntryName, locateProject, openProject, placeProject, ProjectFolderGoneError, projectRecordStamp, projectsDir, recordChanges, recordedProject, recordedProjects, type ProjectId, type ProjectRecord, type RecordedProject } from "../../../infra/projects/project-records.js"
+import { changeProject, ensureProjectsDir, entryName, isAtRecordedPath, isEntryName, locateProject, openProject, placeProject, ProjectFolderGoneError, projectRecordStamp, projectsDir, recordChanges, recordedProject, recordedProjects, recordForgottenProject, type ProjectId, type ProjectRecord, type RecordedProject } from "../../../infra/projects/project-records.js"
 import { backfillProjectColors, changeListing, finishSharedListConversion, latestProjectUse, projectLastAttachedAt, projectListings, type ProjectListings } from "../../../infra/projects/project-listing.js"
 import { isProjectColorSlot } from "../../../infra/projects/project-color.js"
-import { projectDirectories, projectFolders } from "../../../infra/projects/project-place.js"
-import { projectEntryDir, stateInEntry } from "../../../infra/platform/files/project-state-directory.js"
+import { holdsStore, projectDirectories, projectFolders } from "../../../infra/projects/project-place.js"
+import { projectEntryDir, projectStateDir, stateInEntry } from "../../../infra/platform/files/project-state-directory.js"
 import { asAsyncEventReadSurface, type InFlightRecord } from "../../../infra/substrate/store/event-store-types.js"
 import { accountEventStoreDbFile } from "../../../infra/platform/files/paths.js"
 import { createRuntimeEventStore } from "../../../infra/substrate/store/sqlite-event-store.js"
 import type { ProfileStateStore } from "../executor/execution/module-service-host.js"
-import { type FormerProject, formerListTaken, formerProjects, newcomersAtFormerPorts, newsOfFormerProjects, recordFormerListTaken } from "./former-projects.js"
+import { type FormerList, type FormerProject, formerListTaken, formerProjects, newcomersAtFormerPorts, newsOfFormerProjects, recordFormerListTaken } from "./former-projects.js"
 
 const HANDOFF_IN_FLIGHT_KIND = "account.replacement_handoff"
 const RELEASE_IN_FLIGHT_KIND = "account.project_release"
@@ -199,7 +199,7 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
   const dbFile = accountEventStoreDbFile(userDataRoot)
   // The open makes what the store lacks: another process can be making the store of a new account now, and such a start can have been cut.
   const store = createRuntimeEventStore(dbFile)
-  let formerList: readonly FormerProject[] | undefined
+  let formerList: FormerList | undefined
   try {
     formerList = formerListTaken(userDataRoot) ? undefined : formerProjects(store)
   } catch (error) {
@@ -318,26 +318,37 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
   }
 
   /** Gives each project that an earlier release listed its entry, with the
-   *  addresses that it had there. Once every one of them has it, the records are
-   *  the one list, and no start reads the earlier one again.
+   *  addresses that it had there. One that a person removed there gets an entry
+   *  that no list shows, when its folder holds sessions, so that it can be
+   *  opened again. Once every one of them has it, the records are the one list,
+   *  and no start reads the earlier one again.
    *  Compatibility: last written by v0.1.7. */
-  function takeFormerProjects(list: readonly FormerProject[]): void {
-    const recorded = list.length === 0 ? [] : recordedProjects(userDataRoot)
+  function takeFormerProjects({ known: list, forgotten }: FormerList): void {
+    const recorded = list.length + forgotten.length === 0 ? [] : recordedProjects(userDataRoot)
     const news = newsOfFormerProjects(list, recorded)
     for (const { id, address } of newcomersAtFormerPorts(news, recorded)) changeProject(userDataRoot, id, (record) => ({ ...record, address }))
+    let taken = 0
     let failed = 0
-    for (const { former, recorded: known, change: said } of news) {
+    const take = (projectRoot: string, record: () => boolean): void => {
       try {
-        const target = known ?? openProject(userDataRoot, former.root)
-        changeProject(userDataRoot, target.id, (record) => ({ ...record, ...said }))
+        if (record()) taken += 1
       } catch (error) {
-        pendingFormer.set(former.root, former)
         failed += 1
-        log.warn("a project of an earlier release has no entry yet; the next start tries again", { projectRoot: former.root, error: errorMessage(error) })
+        log.warn("a project of an earlier release has no entry yet; the next start tries again", { projectRoot, error: errorMessage(error) })
       }
     }
+    for (const { former, recorded: known, change: said } of news) {
+      pendingFormer.set(former.root, former)
+      take(former.root, () => {
+        const target = known ?? openProject(userDataRoot, former.root)
+        changeProject(userDataRoot, target.id, (record) => ({ ...record, ...said }))
+        return pendingFormer.delete(former.root)
+      })
+    }
+    // Last, so that each takes a port that no former page has.
+    for (const project of forgotten) take(project.root, () => holdsStore(projectStateDir(project.root)) && recordForgottenProject(userDataRoot, project) !== undefined)
     if (failed === 0) recordFormerListTaken(userDataRoot)
-    if (news.length > 0) log.info("projects that an earlier release listed have entries", { projects: news.length - failed })
+    if (taken > 0) log.info("projects that an earlier release knew have entries", { projects: taken })
   }
 
   /** The project with its folder where it is now, or undefined while the folder is gone. */
