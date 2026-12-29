@@ -286,7 +286,9 @@ Terminal spinners stay vertically centered beside the text throughout each rotat
 
 A session appears active in tab and session indicators while Flywheel owes work for it, including while its parent agent waits for running background commands, subagents, or workflows. It appears idle only after Flywheel yields the turn to the user.
 
-Terminal and web lists reserve one space before aligned titles. The first matching mark wins: ? for a question, ✓ for an unread answer, ! for an error, a moving spinner for work, then a yellow star for a pin. Otherwise the space stays empty, even for active sessions.
+## PI-INTERACTION-301: A session row shows one mark
+
+A session row shows at most one mark. The first matching mark wins: ? for a question, ✓ for an unread answer, ! for an error, a moving spinner for work, then a star for a pin. The terminal list reserves one space for the mark before aligned titles, and the space stays empty otherwise, even for active sessions. The web list reserves no space: every title starts at one edge, a mark in Needs you or Working starts the row's second line, and any other mark sits before the row's time.
 
 ## PI-INTERACTION-105: A session's prompt shows its activity in every view
 
@@ -774,9 +776,13 @@ On a web pane wide enough to keep the transcript column beside it, Background an
 
 The web list shows Needs you, then Working, then Recent. Needs you and Working use bold headings in the text color. Needs you lists unanswered questions before unread stops, newest first within each kind, including closed sessions. Interrupted or crashed turns keep their place by work and recency. The open session is in view when the list opens. As in the terminal, the time sits at the right of the title line and reads now, 4m, 14h, 2d or Dec 3, for example. Outside Needs you, a dot directly before the time marks unread messages.
 
+## PI-INTERACTION-302: The web session list lifts what needs the person and what runs
+
+In the web session list, a session that waits on an answer is a card tinted with the theme's warning color. The card shows the title, the question in at most two lines, the project, the time, and an Answer control that opens the session. Unread stops in Needs you share one raised card, and working sessions share another, where each row shows its latest activity. Sessions under a project are flat rows. The open session's row takes a stronger ground and keeps its weight.
+
 ## PI-INTERACTION-289: One web session list covers the machine
 
-On a paired phone or in a local browser with machine access, one list covers the projects listed in that copy of Flywheel. Needs you and Working name the project below each title. Recent groups sessions by project. Each project offers + to start a session, × for removal when available and View all when more sessions exist. The browser remembers pins by machine, project and session. Opening the list starts no project. Choosing or starting a session opens only its project. The editor and a browser with access to one project keep that project's list.
+On a paired phone or in a local browser with machine access, one list covers the projects listed in that copy of Flywheel. Needs you and Working name the project below each title. Recent groups sessions by project. Each project's heading offers + to start a session, × for removal when available and View all when more sessions exist. The browser remembers pins by machine, project and session. Opening the list starts no project. Choosing or starting a session opens only its project. The editor and a browser with access to one project keep that project's list.
 
 ## PI-INTERACTION-184: The terminal session picker leads with sessions that need an answer
 
@@ -840,11 +846,15 @@ Lists with pins put pinned sessions first in Recent, then active sessions, then 
 
 ## PI-INTERACTION-291: Project names and tabs share a color
 
-The terminal, browser and paired phone show each project's color on its session list headings and project names, including in search results. Session titles in the list stay neutral. When terminal tabs span projects, each title takes its project's color. With one project, tab titles stay neutral. The selected tab keeps its bold title and rule. Status marks keep their own colors. For a waiting question, only the question mark takes the theme's warning color.
+The terminal shows each project's color on its session list headings and project names, including in search results. The browser and paired phone show the color as a small block before the project's neutral name, wherever the name appears. Session titles in the list stay neutral. When terminal tabs span projects, each title takes its project's color. With one project, tab titles stay neutral. The selected tab keeps its bold title and rule. Status marks keep their own colors. Only a waiting question takes the theme's warning color: its mark in the terminal, and its card on the web.
 
 ## PI-INTERACTION-292: Choose a project color from its heading
 
-Each machine assigns twelve presets in order, starting with the most recently used projects. It takes the first free color. When all are in use, it reuses the color whose most recent use was longest ago. The project name in the heading is bold, in color and without an underline. Selecting the name opens the color choices without opening the project. Ctrl+K does the same in the terminal. The choice updates across clients on that machine. The color stays through a rename, a change of order or a restart.
+Each machine assigns twelve presets in order, starting with the most recently used projects. It takes the first free color. When all are in use, it reuses the color whose most recent use was longest ago. The terminal heading shows the project name bold, in color and without an underline. Selecting the name opens the color choices without opening the project. Ctrl+K does the same in the terminal. The choice updates across clients on that machine. The color stays through a rename, a change of order or a restart.
+
+## PI-INTERACTION-300: A web project heading reads as a labeled rule
+
+In the web session list, a project's heading shows the project's color block, then its name in the monospaced face with a slash at the end. The block of an asleep project is an outline, and its heading does not spell the state out. A thin rule follows, then View all with the session count when more sessions exist, and +.
 
 ## PI-INTERACTION-290: Remove an unused project from the list
 

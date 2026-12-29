@@ -5,6 +5,7 @@ import { test } from "node:test"
 const declarations = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "")
 const tokens = declarations(await Bun.file(new URL("../src/styles/tokens.css", import.meta.url)).text())
 const theme = declarations(await Bun.file(new URL("theme.css", import.meta.url)).text())
+const editor = declarations(await Bun.file(new URL("../editor/vscode-theme.css", import.meta.url)).text())
 
 /** Names whose value names a colour of its own: the palette a theme must
  *  restate. A value built only from other tokens follows them on its own; one
@@ -33,4 +34,10 @@ test("the light set restates every literal colour of the dark default, so no dar
   const unchanged = new Set(["--fw-qr-ground", "--fw-qr-ink"])
   const missing = [...literalPaletteNames(tokens)].filter((name) => !assigned.has(name) && !unchanged.has(name))
   assert.deepEqual(missing, [])
+  // A shade toward a pole follows its token but not the scheme, so a role that takes another pole or step on a light ground is restated in every host's light set.
+  const editorLight = editor.match(/body\.vscode-light,\s*body\.vscode-high-contrast-light \{([^}]*)\}/)?.[1]
+  assert.ok(editorLight, "the editor host has a light set")
+  for (const name of ["--fw-fg-strong", "--fw-list-ground", "--fw-list-card"]) {
+    assert.ok(light.includes(`${name}:`) && editorLight.includes(`${name}:`), `${name} has a light value in each host`)
+  }
 })

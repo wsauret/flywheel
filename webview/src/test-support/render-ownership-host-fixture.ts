@@ -155,6 +155,18 @@ const document = {
   },
 }
 
+/** A click that reaches the control's ancestors until a handler stops it, as a browser's does; `click` calls the control alone. */
+export function tap(control: Node): void {
+  const reach = (node: Node | undefined): void => {
+    if (!node) return
+    let stopped = false
+    const handler = node.properties.onClick
+    if (typeof handler === "function") handler({ target: control, currentTarget: node, stopPropagation() { stopped = true } })
+    if (!stopped) reach(node.parent)
+  }
+  reach(control)
+}
+
 function createNode(tag: string | undefined, text?: string): Node {
   const listeners = new Map<string, Set<(event?: FixtureEvent) => void>>()
   const attributes = new Map<string, string>()

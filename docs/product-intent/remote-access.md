@@ -32,7 +32,11 @@ On the phone a session sits one screen above the session list, and its header na
 
 ## PI-REMOTE-026: The phone shows session changes in the preview
 
-The phone header uses the list's marks without moving the title. Both show the title once, shortened only to fit. Outside search, sessions under a project show one line. Needs you and Working add the project below the title with any question or stop message, never raw shell text. A long press shows changed line counts in the preview, not the list. Single-line rows and View all are 36 pixels tall, two-line rows about 56. Swipe controls fit the row. Heading controls keep 44-pixel targets. Desktop spacing stays unchanged.
+The phone header uses the list's marks without moving the title. Both show the title once, shortened only to fit. Outside search, sessions under a project show one line. Needs you and Working add a line with the project and the question, the stop message, or the latest activity of a working session, never raw shell text. A long press shows changed line counts in the preview, not the list.
+
+## PI-REMOTE-056: Phone session rows fit a finger
+
+On the phone, a one-line session row is 44 pixels tall and a two-line row 52. Swipe controls fit the row. Heading controls keep 44-pixel targets. The rail and the sessions sheet draw the same list at their own smaller sizes.
 
 ## PI-REMOTE-041: Session row controls include a preview
 
@@ -164,7 +168,7 @@ A machine whose Flywheel is too old or too new for the relay is refused, and the
 
 ## PI-REMOTE-018: A source run pairs devices on its own
 
-The installed Flywheel and a source run of Flywheel on the same machine pair devices separately, and both can be attached to the relay at once. A paired device lists the installed Flywheel under the machine's name, and the source run as its own machine named dev followed by the machine's name in parentheses, as in "dev (Studio)". Neither is named after a project. A paired device shows each machine's current name, which it learns whenever that machine is awake, without pairing again.
+The installed Flywheel and a source run of Flywheel on the same machine pair devices separately, and both can be attached to the relay at once. A paired device lists the installed Flywheel under the machine's name, and the source run as its own machine named dev followed by the machine's name in parentheses, as in "dev (Studio)". The session list's header shows a source run as dev, with the machine's name below it. Neither is named after a project. A paired device shows each machine's current name, which it learns whenever that machine is awake, without pairing again.
 
 ## PI-REMOTE-036: A person sends an auth profile to a machine they paired
 

@@ -12,6 +12,9 @@
     --fw-fg: #2b2926;
     --fw-fg-muted: #5f5a53;
     --fw-fg-prose: #1c1b19;
+    --fw-fg-strong: color-mix(in srgb, var(--fw-fg) 18%, black);
+    --fw-list-ground: color-mix(in srgb, var(--fw-bg) 94%, black);
+    --fw-list-card: color-mix(in srgb, white 72%, var(--fw-list-ground));
     --fw-accent: #2563eb;
     --fw-accent-hover: #1d4fc2;
     --fw-accent-fg: #ffffff;

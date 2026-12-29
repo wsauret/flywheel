@@ -3,7 +3,7 @@ import { createComputed, createEffect, createMemo, createSignal, For, on, onClea
 
 import type { SessionCatalogError } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { NeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
-import type { ListedTurns } from "../../../../src/protocol/client/session/session-list-groups.js"
+import type { ListedTurns, SessionListGroup } from "../../../../src/protocol/client/session/session-list-groups.js"
 import { contentSearchable, contentResults, createContentSearch, sessionTitleMatcher, type ContentAnswer } from "../../../../src/protocol/client/session/session-search.js"
 import { excerptRepeatsSnippet, snippetParts } from "../../../../src/protocol/transcript/search-snippet.js"
 import type { FoundChat } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
@@ -12,7 +12,8 @@ import { sessionMark, type MarkSource, type SessionSummary } from "../../client/
 import { useClient } from "../client-context.js"
 import { ProjectChoices } from "./rows/add-project.js"
 import { accountItems } from "./rows/account-items.js"
-import { ProjectHeading, projectColor, type SessionBrowser } from "./session-browser.js"
+import { ProjectChip } from "./project-chip.js"
+import { ProjectHeading, type SessionBrowser } from "./session-browser.js"
 import type { FeedProjectChats } from "../../../../src/protocol/client/session/account-feed-reader.js"
 import { RunButton, SessionButtons } from "./preview/session-preview.js"
 import { Icon, ICONS } from "../controls/icons.js"
@@ -177,16 +178,8 @@ export function SessionList(props: {
         const view = browser!
         const first = item()
         const project = () => item().project
-        if (first.kind === "project") return <ProjectHeading browser={view} project={project()} />
+        if (first.kind === "project") return <ProjectHeading browser={view} project={project()} more={item().more} />
         const id = first.project.id
-        if (first.kind === "more") {
-          onCleanup(() => view.more.delete(id))
-          return <button class="session-more" ref={element => { view.more.set(id, element) }}
-            aria-label={`View all ${project().listedCount} sessions in ${project().label}`}
-            onClick={() => view.viewAll(id)}>
-            View all {project().listedCount}<Icon path={ICONS.chevronRight} size={12} />
-          </button>
-        }
         // The key includes the item kind, so this accessor always holds a chat.
         const row = () => item().row!
         const local = createMemo(() => id === view.local)
@@ -194,7 +187,7 @@ export function SessionList(props: {
         const key = first.key
         return <>
           <Show when={row().heading}>{label => <div class="session-group-label">{label()}</div>}</Show>
-          <RowFrame now={now} lastActiveAt={row().lastActiveAt} row={row()}
+          <RowFrame now={now} lastActiveAt={row().lastActiveAt} row={row()} group={row().group}
             selected={local() && row().session.id === selected()} shown={props.shown !== false} revealSelected={revealSelected}
             reveal={revealOf(key)} dragging={draggingOf(key)} actions={actions()} dismissTray={dismissTray}
             unread={row().unread} onOpen={() => actions().onSelect(row().session.id)}
@@ -211,7 +204,7 @@ export function SessionList(props: {
           <>
             <Show when={row().heading}>{(label) => <div class="session-group-label">{label()}</div>}</Show>
             <RowFrame
-              now={now} lastActiveAt={row().lastActiveAt}
+              now={now} lastActiveAt={row().lastActiveAt} group={props.grouped ? row().group : undefined}
               row={row()} selected={row().session.id === props.selected}
               shown={props.shown !== false} revealSelected={revealSelected}
               active={props.active === index()} onActive={() => props.onActive?.(index())}
@@ -226,7 +219,7 @@ export function SessionList(props: {
       </Key>
       <Show when={found().length > 0}>
         <div class="session-group-label">In messages<Show when={browser?.account && !browser.scope()}>
-          {" · "}<span style={projectColor(localProject()?.colorSlot)}>{localProject()?.label ?? "Current project"}</span>
+          {" · "}<ProjectChip label={localProject()?.label ?? "Current project"} slot={localProject()?.colorSlot} />
         </Show></div>
       </Show>
       <Key each={found()} by={(entry) => entry.chat.sessionId}>
@@ -284,6 +277,8 @@ export function SessionList(props: {
 
 function RowFrame(props: {
   readonly row: MarkSource
+  /** The group that files the row, which chooses its tier. A row outside the groups is flat. */
+  readonly group?: SessionListGroup | undefined
   readonly foreign?: boolean
   readonly resumable?: boolean | undefined
   readonly rowKey?: string
@@ -310,6 +305,9 @@ function RowFrame(props: {
     const row = props.row
     return sessionMark(row, props.actions.pinned?.(row.session.id))
   })
+  // A question is a card of its own, and every other row of Needs you and
+  // Working shares the lifted card of its run. The rest of the list is flat.
+  const tier = () => props.group === undefined || props.group === "Recent" ? undefined : mark() === "question" ? "ask" : "card"
   const dot = () => showsUnread(props.unread, mark())
   const [hovered, setHovered] = createSignal(false)
   const [focused, setFocused] = createSignal(false)
@@ -330,6 +328,7 @@ function RowFrame(props: {
       data-session={session().id}
       data-row-key={props.rowKey}
       data-project-id={props.projectId}
+      data-tier={tier()}
       data-found={props.found ? session().id : undefined}
       tabIndex={props.found || props.rowKey ? 0 : undefined}
       classList={{ dragging: props.dragging, revealed: props.reveal > 0 }}
@@ -350,6 +349,9 @@ function RowFrame(props: {
           {formatTimeAgo(when(), props.now())}
         </span>
         {props.children}
+        <Show when={tier() === "ask"}>
+          <button class="session-answer" aria-label={`Answer ${session().title}`} onClick={event => { event.stopPropagation(); open() }}>Answer</button>
+        </Show>
       </div>
       <span class="session-row-actions">
         <Show when={props.actions.onPreview}>
@@ -374,11 +376,11 @@ function RowFrame(props: {
 function SessionBody(props: { row: Row; project?: FeedProjectChats | undefined }) {
   const line = () => {
     const { session, stopped } = props.row
-    return stopped ? stopWords(stopped) : session.awaitingAnswer ? session.step : undefined
+    return stopped ? stopWords(stopped) : session.awaitingAnswer || session.working ? session.step : undefined
   }
   return (
     <span class="session-meta">
-      <Show when={props.project}>{project => <span class="session-project-tag" style={projectColor(project().colorSlot)} title={project().label}>{project().label}</span>}</Show>
+      <Show when={props.project}>{project => <ProjectChip class="session-project-tag" label={project().label} slot={project().colorSlot} title={project().label} />}</Show>
       <span class="session-step" hidden={!line()}>{line()}</span>
     </span>
   )

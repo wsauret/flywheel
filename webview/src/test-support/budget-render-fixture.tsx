@@ -303,6 +303,7 @@ export function mountSessionListUnread(sessions: readonly SessionSummary[]) {
     const [waiting, setWaiting] = createSignal<WaitingSessionsView | undefined>()
     const [unread, setUnread] = createSignal<UnreadChatsView | undefined>()
     const marked: string[] = []
+    const opened: string[] = []
     let reads = 0
     const root = createElement("root")
     insert(root, createComponent(SessionList, {
@@ -312,7 +313,7 @@ export function mountSessionListUnread(sessions: readonly SessionSummary[]) {
       get turns() { reads += 1; return unread()?.turns },
       selected: undefined,
       grouped: true,
-      actions: { onSelect() {}, working: () => false, onMarkRead(id) { marked.push(`read:${id}`) }, onMarkUnread(id) { marked.push(`unread:${id}`) } },
+      actions: { onSelect(id) { opened.push(id) }, working: () => false, onMarkRead(id) { marked.push(`read:${id}`) }, onMarkUnread(id) { marked.push(`unread:${id}`) } },
     }))
     const row = (id: string) => nodes(root).find((node) => node.properties["data-session"] === id)
     return {
@@ -334,6 +335,7 @@ export function mountSessionListUnread(sessions: readonly SessionSummary[]) {
       setWaiting: (waitingSessions: WaitingSessionsView["sessions"]) => setWaiting({ sessions: waitingSessions }),
       setUnread: (view: UnreadChatsView) => setUnread({ stopped: view.stopped.map((chat) => ({ ...chat })), unread: [...view.unread], turns: { ...view.turns } }),
       marked,
+      opened,
       row,
       rowOrder: () => nodes(root).flatMap((node) => typeof node.properties["data-session"] === "string" ? [node.properties["data-session"]] : []),
       headings: () => nodes(root).filter((node) => node.properties.class === "session-group-label").map(textContent),

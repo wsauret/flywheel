@@ -1,7 +1,8 @@
 /* The phone host's own layer over the browser hosts' theme (local/theme.css,
    which main.tsx imports first): the phone's type scale and its installed-app
-   geometry. The host mirrors the client's theme background on the document
-   root for the status edge, keyboard surround and scanner overlay. */
+   geometry. The host mirrors the ground of the client's screen in front on the
+   document root, as --fw-screen-ground, for the status edge, keyboard surround
+   and scanner overlay. */
 
 /* The touch type scale: one step larger than the editor's, because a phone is
    read at arm's length. A device whose main pointer is a mouse or trackpad is
@@ -12,14 +13,16 @@
     --fw-text-xs: 12px;
     --fw-text-sm: 13px;
     --fw-text: 15px;
+    --fw-text-md: 16px;
     --fw-text-lg: 17px;
+    --fw-text-display: 24px;
   }
 }
 
 html, body {
   margin: 0;
   height: 100%;
-  background: var(--fw-bg);
+  background: var(--fw-screen-ground, var(--fw-bg));
   /* The shell is a fixed column; the transcript scrolls inside it. */
   overflow: hidden;
   overscroll-behavior: none;
@@ -67,7 +70,7 @@ html.ios-installed { height: calc(100% + env(safe-area-inset-top, 0px)); }
   right: 0;
   height: var(--fw-s2);
   z-index: var(--fw-z-popover);
-  background: var(--fw-bg);
+  background: var(--fw-screen-ground, var(--fw-bg));
   pointer-events: none;
 }
 /* The client's wide rung; the client fills the viewport on the phone. */
@@ -86,7 +89,7 @@ html.ios-installed { height: calc(100% + env(safe-area-inset-top, 0px)); }
   gap: var(--fw-s4);
   padding: var(--fw-s5);
   padding-bottom: calc(var(--fw-s5) + env(safe-area-inset-bottom, 0px));
-  background: var(--fw-bg);
+  background: var(--fw-screen-ground, var(--fw-bg));
   color: var(--fw-fg);
 }
 .scan-overlay video {

@@ -15,8 +15,10 @@ import { useClient } from "../../client-context.js"
 import { Markdown } from "../../transcript/blocks/text/markdown-view.js"
 import { Sheet } from "../../sheets/sheet.js"
 import { feedSummary } from "../rows/account-items.js"
+import type { FeedProjectChats } from "../../../../../src/protocol/client/session/account-feed-reader.js"
 import type { SessionListActions, SessionRowActions } from "../rows/session-rows.js"
 import { Icon, ICONS } from "../../controls/icons.js"
+import { ProjectChip } from "../project-chip.js"
 
 function previewStats(row: SessionRow | AccountFeedChat["usage"]): string {
   if (!row || ("totalsLoading" in row && row.totalsLoading)) return "Loading totals..."
@@ -200,7 +202,7 @@ export function PreviewSheet(props: { id: string; projectId?: string | undefined
   const actions = props.actions
   const project = createMemo(() => account?.projects().find(entry => entry.id === projectId))
   if (!account || !projectId || !actions.onLivePreview) {
-    return <LocalPreview id={props.id} actions={actions} dismiss={dismiss} project={project()?.label} />
+    return <LocalPreview id={props.id} actions={actions} dismiss={dismiss} project={project()} />
   }
   const id = props.id
   const chat = createMemo(() => project()?.listed.find(row => row.id === id))
@@ -213,7 +215,7 @@ export function PreviewSheet(props: { id: string; projectId?: string | undefined
     </>
     return <Sheet title={row().title} onClose={dismiss} footer={footer}>
       <div class="peek-head">
-        <span role="status">{account.opening() === projectId ? `Opening ${project()?.label}...` : project()?.label}</span>
+        <span role="status"><Show when={account.opening() === projectId} fallback={<Show when={project()}>{entry => <ProjectChip label={entry().label} slot={entry().colorSlot} />}</Show>}>Opening {project()?.label}...</Show></span>
         <div class="peek-stats">
           <Show when={row().usage}>{usage => <span>{previewStats(usage())}{usage().totalsUpdating ? " · totals updating" : ""}</span>}</Show>
           <SessionDiff session={session()} />
@@ -229,7 +231,7 @@ export function PreviewSheet(props: { id: string; projectId?: string | undefined
 }
 
 /** Follow the catalog by id even when the originating row leaves its list. */
-function LocalPreview(props: { id: string; actions: SessionListActions; dismiss: () => void; project: string | undefined }) {
+function LocalPreview(props: { id: string; actions: SessionListActions; dismiss: () => void; project: FeedProjectChats | undefined }) {
   const client = useClient()
   const dismiss = props.dismiss
   const id = props.id
@@ -274,7 +276,7 @@ function LocalPreview(props: { id: string; actions: SessionListActions; dismiss:
     </>
     return <Sheet title={row().title} onClose={dismiss} footer={footer}>
       <div class="peek-head">
-        <Show when={props.project}>{name => <span>{name()}</span>}</Show>
+        <Show when={props.project}>{project => <ProjectChip label={project().label} slot={project().colorSlot} />}</Show>
         <div class="peek-stats"><span>{previewStats(control.detail())}</span><Show when={marked()}><span style={{ visibility: updating() ? "visible" : "hidden" }}>totals updating</span></Show><SessionDiff session={row()} /></div>
       </div>
       <div class="peek-steps" tabIndex={0} ref={element => { output = element }} aria-label="Latest steps">

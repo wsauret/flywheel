@@ -33,7 +33,7 @@ function fromHex(color: string, ground?: RgbColor) {
 }
 
 function projectPalette(bg: RgbColor, fg: RgbColor, menu: RgbColor, hover: RgbColor, warning: RgbColor, error: RgbColor) {
-  // The rail blends 8% foreground into the page. Selection adds another 10% on both rail and sheet.
+  // The rail blends 8% foreground into the page. A raised row adds another 10% on both rail and sheet.
   const rail = mix(bg, fg, 0.08)
   // Browsers can quantize the premultiplied fill and the retained ground separately.
   // Round both toward the text pole so neither selected surface loses contrast.
@@ -69,12 +69,15 @@ function palette(source: Palette, mode: Mode) {
   }
   const accent = text("primary")
   const fg = text("text")
+  // The steps that tokens.css and each host's light set take from their own ground.
+  const listGround = mix(bg, black, ink === white ? 0.16 : 0.06)
   const number = text("chatCodeNumber")
   const warning = text("warning")
   const error = text("error")
   return {
     ...Object.fromEntries(projectPalette(bg, fg, raised, hover, warning, error).map((color, slot) => [`project-${slot}`, color])),
-    bg, fg, "fg-muted": text("textMuted"), "fg-prose": mix(fg, ink, 0.35),
+    bg, fg, "fg-muted": text("textMuted"), "fg-prose": mix(fg, ink, 0.35), "fg-strong": mix(fg, ink, 0.82),
+    "list-ground": listGround, "list-card": ink === white ? mix(listGround, fg, 0.10) : mix(listGround, white, 0.72),
     accent, "accent-fg": pole(accent), "accent-hover": mix(accent, ink, 0.15),
     secondary: raised, "secondary-hover": hover, "list-hover": hover,
     "input-bg": raised, "menu-bg": raised, "hover-bg": raised, "code-bg": raised,
@@ -121,7 +124,7 @@ export function createThemeStyle(read: Accessor<string | undefined>, account = f
   return createMemo(() => {
     const style = named()
     if (style) return style
-    // The phone's inline --fw-bg still mirrors the named theme until the status bar updates.
+    // The host's own ground, which no named theme replaces.
     light()
     const css = getComputedStyle(document.documentElement)
     const token = (role: string) => fromHex(css.getPropertyValue(`--fw-${role}`).trim())

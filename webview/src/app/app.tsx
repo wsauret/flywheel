@@ -162,11 +162,6 @@ export function App(props: AppProps) {
   const accountHost = props.host.capabilities.account
   const account = accountHost && createAccountSessions(accountHost, props.host.initialAccountTarget)
   const themeStyle = createThemeStyle(createShownTheme(() => state().settings), !!account)
-  const onThemeBackground = props.host.onThemeBackground
-  if (onThemeBackground) {
-    const background = createMemo(() => themeStyle()?.["--fw-bg"])
-    createEffect(on(background, (value) => onThemeBackground(value)))
-  }
   // Coalesces bursts into one paint. A streaming turn publishes a delta per
   // token, and rebuilding the frame for each one spends more time in the
   // projection than in the renderer.
@@ -554,13 +549,22 @@ export function App(props: AppProps) {
   }}><Dynamic component={shownHostStage()} /></ErrorBoundary>
   const hasSessions = () => hasProject() || (account?.projects().length ?? 0) > 0
   const stacked = () => stack() !== undefined && !wide() && hasSessions()
+  const listInFront = () => stacked() && stack()?.screen() === "sessions"
+  const onThemeBackground = props.host.onThemeBackground
+  if (onThemeBackground) {
+    const background = createMemo(() => {
+      const theme = themeStyle()
+      return listInFront() ? theme?.["--fw-list-ground"] ?? "var(--fw-list-ground)" : theme?.["--fw-bg"]
+    })
+    createEffect(on(background, (value) => onThemeBackground(value)))
+  }
   // The phone's list in front hides the chat it last showed, and a full
   // workflow card hides the transcript of the chat under it.
   followPresence({
     host: props.host,
     connection: props.connection,
     selected: () => state().sessionId,
-    covered: () => coversConversation() || (stacked() && stack()?.screen() === "sessions"),
+    covered: () => coversConversation() || listInFront(),
     onDiagnostic: props.host.onDiagnostic ?? (() => {}),
   })
   const stackX = () => {
@@ -607,7 +611,7 @@ export function App(props: AppProps) {
       <div
         class="client"
         ref={(el) => { root = el }}
-        classList={{ wide: wide(), stack: stacked(), dragging: stack()?.dragX() !== undefined, "standard-diffs": state().settings?.diffColors === "standard" }}
+        classList={{ wide: wide(), stack: stacked(), "list-in-front": listInFront(), dragging: stack()?.dragX() !== undefined, "standard-diffs": state().settings?.diffColors === "standard" }}
         data-theme={themeStyle()?.["--fw-bg"] ? "named" : undefined}
         style={{ ...themeStyle(), "--fw-stack-x": stackX(), "--fw-rail-width": rail().width === undefined ? undefined : `${rail().width}px` }}
         onPointerDown={keyboardDismissal.onPointerDown}
@@ -636,7 +640,7 @@ export function App(props: AppProps) {
           <SessionsScreen />
         </Show>
         <div class="workspace-fit" ref={element => { workspaceFit = element }} aria-hidden="true" />
-        <div class="pane" ref={element => { pane = element }} inert={stacked() && stack()?.screen() === "sessions" && stack()?.dragX() === undefined}>
+        <div class="pane" ref={element => { pane = element }} inert={listInFront() && stack()?.dragX() === undefined}>
           <PersistentPane
             active={showConversation()}
             takeover={

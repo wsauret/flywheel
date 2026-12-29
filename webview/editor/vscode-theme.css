@@ -67,6 +67,9 @@
 body.vscode-light,
 body.vscode-high-contrast-light {
   color-scheme: light;
+  --fw-fg-strong: color-mix(in srgb, var(--fw-fg) 18%, black);
+  --fw-list-ground: color-mix(in srgb, var(--fw-bg) 94%, black);
+  --fw-list-card: color-mix(in srgb, white 72%, var(--fw-list-ground));
   --fw-input-backdrop: var(--fw-input-backdrop-light);
 }
 body.vscode-dark,

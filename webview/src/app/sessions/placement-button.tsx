@@ -9,8 +9,8 @@ import { Icon, ICONS } from "../controls/icons.js"
 export function PlacementButton(props: { title?: string | undefined; subtitle?: string | undefined }) {
   const client = useClient()
   const placement = () => client.stack?.placement()
-  const Heading = () => <span class="toolbar-heading">
-    <span class="toolbar-title"><span class="toolbar-title-text">{props.title ?? placement()?.project ?? "Flywheel"}</span></span>
+  const Heading = (heading: { chevron?: boolean }) => <span class="toolbar-heading">
+    <span class="toolbar-title"><span class="toolbar-title-text">{props.title ?? placement()?.project ?? "Flywheel"}</span><Show when={heading.chevron}><Icon path={ICONS.chevronDown} size={14} /></Show></span>
     <span class="toolbar-subtitle">{props.subtitle ?? placement()?.machine ?? "No machine selected"}</span>
   </span>
   return (
@@ -20,8 +20,7 @@ export function PlacementButton(props: { title?: string | undefined; subtitle?: 
         if (action?.kind === "surface") client.openSurface(action.id)
         else if (action?.kind === "command") client.actions.invokeCommand(action.id)
       }}>
-        <Heading />
-        <Icon path={ICONS.chevronDown} />
+        <Heading chevron />
       </button>
     </Show>
   )

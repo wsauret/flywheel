@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { loadBudgetRenderFixture } from "../../test-support/budget-render-test-loader.js"
-import { nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
+import { nodes, tap, textContent } from "../../test-support/render-ownership-host-fixture.js"
 import { selectionConnection } from "../../client/session/session-selection-fixture.js"
 import { runtimeQuery } from "../../../../tests/helpers/runtime-dispatch.js"
 import { statusView } from "../../../../tests/helpers/runtime-views.js"
@@ -68,14 +68,17 @@ test("a waiting row keeps its question mark without counts as totals arrive", as
   } finally { mounted.dispose() }
 })
 
-test("a working row adds a line only for a question and updates it in place", async () => {
+test("a row shows its live step while it works and its question while it waits, in one line that updates in place", async () => {
   const mounted = (await loadBudgetRenderFixture()).mountSessionListBudget()
   try {
     mounted.setNeed({ working: true, step: "Run tests" })
     const line = mounted.elements().find(node => node.properties.class === "session-step")
     assert.ok(line)
-    assert.equal(line.textContent, "")
-    assert.equal(line.properties.hidden, true)
+    assert.equal(line.textContent, "Run tests")
+    assert.equal(line.properties.hidden, false)
+    mounted.setNeed({ working: true, step: "Fix lint" })
+    assert.ok(line.isConnected)
+    assert.equal(line.textContent, "Fix lint")
     mounted.setNeed({ awaitingAnswer: true, step: "Run tests?" })
     assert.equal(line.textContent, "Run tests?")
     mounted.setNeed({ awaitingAnswer: true, step: "Publish now?" })
@@ -92,7 +95,7 @@ test("a working row adds a line only for a question and updates it in place", as
   } finally { mounted.dispose() }
 })
 
-test("a catalog prefix updates the summary without changing the row or revisiting other sessions", async () => {
+test("a catalog prefix updates the step in its row without changing the row or revisiting other sessions", async () => {
   const fixture = await loadBudgetRenderFixture()
   for (const size of [3, 100]) {
     const base = selectionConnection()
@@ -121,7 +124,8 @@ test("a catalog prefix updates the summary without changing the row or revisitin
         } })
         assert.equal(mounted.row(chat.id), row)
         assert.equal(mounted.listed()[0]?.step, step)
-        assert.ok(row && !row.textContent.includes(step))
+        assert.ok(row)
+        assert.equal(textContent(nodes(row).find(node => node.properties.class === "session-step")!), step)
         assert.equal(mounted.reads(), reads)
         assert.equal(mounted.frames().length, 0)
       }
@@ -246,6 +250,8 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
     })
     assert.deepEqual(mounted.rowOrder(), ["asked", "done", "failed", "busy"])
     assert.deepEqual(mounted.headings(), ["Needs you", "Working"])
+    const tiers = () => mounted.rowOrder().map(id => [id, mounted.row(id)?.properties["data-tier"]])
+    assert.deepEqual(tiers(), [["asked", "ask"], ["done", "card"], ["failed", "card"], ["busy", "card"]])
     assert.match(mounted.rowText("done"), /The fix is in place/)
     assert.match(mounted.rowText("done"), /3h/)
     assert.doesNotMatch(mounted.rowText("done"), /done tab/)
@@ -273,6 +279,13 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
     assert.equal(mounted.mark("busy")?.textContent, "!")
     assert.equal(mounted.mark("busy")?.properties["aria-label"], "Error")
 
+    // Only a question offers Answer, which opens its session once, not once more as a tap on the card.
+    assert.equal(nodes(mounted.row("done")!).some(node => node.properties.class === "session-answer"), false)
+    const answer = nodes(mounted.row("asked")!).find(node => node.properties.class === "session-answer")
+    assert.ok(answer)
+    tap(answer)
+    assert.deepEqual(mounted.opened, ["asked"])
+
     // The marks that apply to each row: a question is answered, not read.
     assert.ok(mounted.action("done", "Mark read"))
     assert.equal(mounted.action("done", "Mark unread"), undefined)
@@ -298,7 +311,7 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
     // Read: the same row moves to Recent and drops the final message.
     mounted.setUnread({ stopped: [], unread: [], turns: {} })
     assert.equal(mounted.row("done"), row, "reading a chat must not replace its row")
-    assert.deepEqual(mounted.rowOrder(), ["asked", "busy", "done", "failed"])
+    assert.deepEqual(tiers(), [["asked", "ask"], ["busy", "card"], ["done", undefined], ["failed", undefined]], "the same row loses its card with its group")
     assert.doesNotMatch(mounted.rowText("done"), /The fix is in place|done tab/)
     assert.equal(mounted.mark("done"), done)
     assert.equal(done.textContent, "")
