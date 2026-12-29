@@ -1,0 +1,156 @@
+src/tui/components/composer/suggestions/composer-editor.tsx
+  h_4b47e9e4a8b456 129,131-132,168,207
+src/tui/components/composer/suggestions/create-mention-suggestions.ts
+  h_4b47e9e4a8b456 2,5,29-38,45-46,55,61-63,69,72,75,77,80
+src/tui/components/composer/suggestions/create-slash-suggestions.ts
+  h_4b47e9e4a8b456 2,4,31,33-35,83-85,100,105,108-111,113,116-118,124-125,130
+src/tui/components/modal/scroll/modal-scroll-controller.ts
+  h_4b47e9e4a8b456 83-84,145-146,148-149
+src/tui/components/modal/scroll/use-keyed-list-scroll.ts
+  h_4b47e9e4a8b456 4-6,9,11,13,16-17,21-23,36,42,44-47,50-52,57-62
+src/tui/components/modal/scroll/use-list-selection-reveal.ts
+  h_4b47e9e4a8b456 18-19,30,58,68-69,71,79,87,90,93
+src/tui/components/modal/select/create-keyed-list-selection.ts
+  h_4b47e9e4a8b456 3-20,22-38,40-43,47-49,55-57,59-63,65-79,81,85
+src/tui/components/modal/select/modal-select.tsx
+  h_4b47e9e4a8b456 6,9,14-15,28-31,46-51
+src/tui/hooks/overlays/modals/header-editor.tsx
+  h_4b47e9e4a8b456 4,22,66-68,72,82,95,99,101,106-107,112
+src/tui/hooks/overlays/modals/model/use-model-modal.ts
+  h_4b47e9e4a8b456 15,127,193,198,204,207,234,325
+src/tui/hooks/overlays/modals/profile/use-profile-modal.ts
+  h_4b47e9e4a8b456 10,77-80,84,91,123,137-138,154
+src/tui/hooks/overlays/modals/projects/use-projects-modal.ts
+  h_4b47e9e4a8b456 19,125,288
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 17,21,208-210,258,377-383,390,589,605,629,633
+src/tui/hooks/overlays/modals/settings/settings-modal-controller.ts
+  h_4b47e9e4a8b456 2,6,95,160-162,186,194,228,235,253,263,279,311,316-317,323,327,344-345,376-377,388,396-397,408,414,495,513,541,548,550,560
+src/tui/hooks/overlays/modals/use-background-modal.ts
+  h_4b47e9e4a8b456 2,151,160,174,182,188-189,195,210,212,243,247,253
+src/tui/hooks/overlays/modals/use-command-palette.ts
+  h_4b47e9e4a8b456 2,8,10,30,34-36,39,43,60,67-68
+src/tui/hooks/overlays/modals/use-status-modal.ts
+  h_4b47e9e4a8b456 4,13,18,101,108,118,133,143-144,154,162,167-168
+src/tui/hooks/overlays/modals/use-theme-modal.ts
+  h_4b47e9e4a8b456 3,5,43-44,54,64,95,103,117
+src/tui/modals/command-palette-types.ts
+  h_4b47e9e4a8b456 7
+src/tui/modals/command-palette.tsx
+  h_4b47e9e4a8b456 47
+src/tui/modals/doctor-modal.tsx
+  h_4b47e9e4a8b456 16-19,27-28,37,40,44,59-65
+src/tui/modals/model/model-modal-types.ts
+  h_4b47e9e4a8b456 55-56
+src/tui/modals/model/model-modal.tsx
+  h_4b47e9e4a8b456 98
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 119-121,156-158
+src/tui/modals/session-picker/project-color-picker.tsx
+  h_4b47e9e4a8b456 3,13,18-19,24,37,40
+src/tui/modals/session-picker/session-list-column.tsx
+  h_4b47e9e4a8b456 52-55
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 15,57,354
+src/tui/modals/session-picker/session-picker-row.tsx
+  h_4b47e9e4a8b456 16,82,249-251,253
+src/tui/modals/settings/settings-modal-types.ts
+  h_4b47e9e4a8b456 151,153,155-156
+src/tui/modals/settings/settings-modal.tsx
+  h_4b47e9e4a8b456 10,107-113,128-133,151-152,182,202
+src/tui/modals/status-modal-types.ts
+  h_4b47e9e4a8b456 16-18
+src/tui/modals/status-modal.tsx
+  h_4b47e9e4a8b456 11-13,51,60,63,65-66,68,74
+src/tui/modules/cloud-agents/surface.tsx
+  h_4b47e9e4a8b456 21,31,36,57-58,60,62,65-67,72-75,80,82,93-94,103,108,111,136-138,153-155
+src/tui/modules/context-view/model.ts
+  h_4b47e9e4a8b456 12,25-26,126,181-183,186-189,200,204-206,210-218,225,230
+src/tui/modules/context-view/surface.tsx
+  h_4b47e9e4a8b456 101
+src/tui/modules/mcp/list.ts
+  h_4b47e9e4a8b456 8,67-76,83-84,89-90,95-96,119
+src/tui/modules/mcp/modal.tsx
+  h_4b47e9e4a8b456 75
+src/tui/modules/project-notifications/list.ts
+  h_4b47e9e4a8b456 2,53-59,61,66,96
+src/tui/modules/remote/use-remote-modal.ts
+  h_4b47e9e4a8b456 11,64-65,109,137-138,150,163,173,203,216
+src/tui/modules/subscription-usage/surface.tsx
+  h_4b47e9e4a8b456 8-10
+src/tui/modules/subscription-usage/use-usage-modal.ts
+  h_4b47e9e4a8b456 9,100-105,117-133,164,180-182,242-243,245-247,251-253,256-257,276,298,322-323,327-328,385
+src/tui/modules/workflows/card-viewer.tsx
+  h_4b47e9e4a8b456 5,7,143-152,221,223,227,238,285,295
+src/tui/transcript/output-window/create-output-scroll-controller.ts
+  h_4b47e9e4a8b456 852-863
+tests/unit/tui/components/composer/composer-ghost.test.ts
+  h_4b47e9e4a8b456 1-2,85-131
+tests/unit/tui/components/composer/prompt-area-draft.test.ts
+  h_4b47e9e4a8b456 215-216
+tests/unit/tui/components/composer/suggestions/slash-suggestions-scrollbar.test.tsx
+  h_4b47e9e4a8b456 35
+tests/unit/tui/components/modal/scroll/modal-scroll-controller.test.tsx
+  h_4b47e9e4a8b456 79-87
+tests/unit/tui/components/modal/select/modal-select.test.tsx
+  h_4b47e9e4a8b456 5-6,9,21-53,55-106
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 275-330
+tests/unit/tui/hooks/mention-suggestions.test.ts
+  h_4b47e9e4a8b456 30-54
+tests/unit/tui/hooks/overlays/modals/background-modal.test.ts
+  h_4b47e9e4a8b456 88-136
+tests/unit/tui/hooks/overlays/modals/command-palette.test.ts
+  h_4b47e9e4a8b456 2-6,118-145
+tests/unit/tui/hooks/overlays/modals/projects/use-projects-modal.test.ts
+  h_4b47e9e4a8b456 79-98
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal.test.ts
+  h_4b47e9e4a8b456 379
+tests/unit/tui/hooks/overlays/modals/terminal-list-highlight.test.ts
+  h_4b47e9e4a8b456 1-592
+tests/unit/tui/hooks/overlays/modals/use-status-modal.test.ts
+  h_4b47e9e4a8b456 153,173,177-178
+tests/unit/tui/hooks/slash-suggestions.test.ts
+  h_4b47e9e4a8b456 179,195-196
+tests/unit/tui/modals/doctor-modal.test.tsx
+  h_4b47e9e4a8b456 78-130
+tests/unit/tui/modals/modal-copy-budgets.test.ts
+  h_4b47e9e4a8b456 39
+tests/unit/tui/modals/model/model-modal-regression-rendering.test.ts
+  h_4b47e9e4a8b456 30,139,188,219,306,500
+tests/unit/tui/modals/model/model-modal-scopes.test.ts
+  h_4b47e9e4a8b456 154
+tests/unit/tui/modals/session-picker/session-picker-scroll.test.tsx
+  h_4b47e9e4a8b456 10-12,395-461
+tests/unit/tui/modals/settings/settings-modal-scroll.test.tsx
+  h_4b47e9e4a8b456 1-72
+tests/unit/tui/modals/status-modal.test.tsx
+  h_4b47e9e4a8b456 46-72
+tests/unit/tui/modules/cloud-agents/surface.test.tsx
+  h_4b47e9e4a8b456 22,46,65,476-502
+tests/unit/tui/modules/context-view.test.tsx
+  h_4b47e9e4a8b456 137-139,339-371
+tests/unit/tui/modules/mcp/modal.test.tsx
+  h_4b47e9e4a8b456 46-79,167,200,240
+tests/unit/tui/modules/remote/use-remote-modal.test.ts
+  h_4b47e9e4a8b456 2,24,39,271-294
+tests/unit/tui/modules/subscription-usage/modal.test.tsx
+  h_4b47e9e4a8b456 2,5,399-462
+tests/unit/tui/modules/subscription-usage/use-usage-modal.test.ts
+  h_4b47e9e4a8b456 3,286-370
+tests/unit/tui/transcript/output-window/output-window-bottom-follow.test.tsx
+  h_4b47e9e4a8b456 7,12-15,22-37,100,379-425
+webview/src/app/sheets/saved-field.test.ts
+  h_4b47e9e4a8b456 3-4,6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "57b11b05df5792095f65c0e956be09f7845e80ca",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
