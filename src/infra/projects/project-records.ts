@@ -667,13 +667,25 @@ function directoryName(root: string, attempt: number): ProjectId {
   return entryName(`${label}-${digestOf(root).slice(0, 8)}${attempt === 0 ? "" : `-${attempt}`}`)
 }
 
-function createEntry(userDataRoot: string, root: string, folder: ProjectFolder, others: readonly RecordedProject[]): RecordedProject {
+type Removal = Required<Pick<ProjectRecord, "formerId" | "forgottenAt">>
+
+/** Publish a missing entry with the removal in the same write. Unlike an open,
+ *  conversion must never move a project or change an existing record. */
+export function recordForgottenProject(userDataRoot: string, { root, formerId, forgottenAt }: Removal & { readonly root: string }): RecordedProject | undefined {
+  const identity = identityAt(root)
+  if (!identity) return undefined
+  const projects = projectLookup(userDataRoot)
+  if (projects.projectAt(root)) return undefined
+  return createEntry(userDataRoot, root, { ...identity, ...checkoutAt(root) }, projects.all(), { formerId, forgottenAt })
+}
+
+function createEntry(userDataRoot: string, root: string, folder: ProjectFolder, others: readonly RecordedProject[], removed?: Removal): RecordedProject {
   ensureProjectsDir(userDataRoot)
   for (let attempt = 0; ; attempt += 1) {
     const id = directoryName(root, attempt)
     const existing = readEntry(userDataRoot, id)
     if (existing.kind === "absent") {
-      const project: RecordedProject = { id, version: 1, root, folder, label: folderLabel(root), address: newAddress(id, root, others) }
+      const project: RecordedProject = { id, version: 1, root, folder, label: folderLabel(root), address: newAddress(id, root, others), ...removed }
       indexFolder(userDataRoot, project)
       if (publishEntry(userDataRoot, project)) return project
     }

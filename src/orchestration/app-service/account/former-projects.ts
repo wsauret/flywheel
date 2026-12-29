@@ -46,24 +46,44 @@ const FormerListFactSchema = defineFact({
 
 const parseFormerListFact = Schema.decodeUnknownSync(FormerListFactSchema, { onExcessProperty: "error" })
 
+export interface FormerList {
+  readonly known: readonly FormerProject[]
+  readonly forgotten: readonly ForgottenProject[]
+}
+
 interface FormerListReader {
   read(query: { readonly aggregateId: string; readonly types: readonly string[] }): readonly StoredFact[]
 }
 
-/** The projects of the former list whose folder exists, in the order that decided their ports. */
-export function formerProjects(reader: FormerListReader): readonly FormerProject[] {
-  const listed = new Map<string, Omit<FormerProject, "port"> | undefined>()
-  for (const { type, version, actor, payload: stored } of reader.read({ aggregateId: "account-project-registry", types: ["account.project.registration.updated"] })) {
+/** A project that a person removed from the former list. */
+interface ForgottenProject {
+  readonly root: string
+  readonly formerId: string
+  readonly forgottenAt: number
+}
+
+/** What the former list says: the projects that it shows whose folder exists,
+ *  in the order that decided their ports, and those that a person removed
+ *  from it, which had no port. */
+export function formerProjects(reader: FormerListReader): FormerList {
+  const listed = new Map<string, Omit<FormerProject, "port"> | ForgottenProject>()
+  for (const { type, version, actor, timestamp, payload: stored } of reader.read({ aggregateId: "account-project-registry", types: ["account.project.registration.updated"] })) {
     const { payload } = parseFormerListFact({ type, version, actor, payload: stored })
-    listed.set(payload.projectRoot, payload.status === "known" ? { formerId: payload.id, root: payload.projectRoot, label: payload.label, lastAttachedAt: payload.lastAttachedAt } : undefined)
+    const identity = { formerId: payload.id, root: payload.projectRoot }
+    listed.set(payload.projectRoot, payload.status === "known" ? { ...identity, label: payload.label, lastAttachedAt: payload.lastAttachedAt } : { ...identity, forgottenAt: timestamp })
   }
   const claimed = new Set<number>()
-  return [...listed.values()].flatMap((project) => {
-    if (project === undefined || !existsSync(project.root)) return []
-    const port = claimProjectWebPort(project.root, claimed)
-    claimed.add(port)
-    return [{ ...project, port }]
-  })
+  const known: FormerProject[] = []
+  const forgotten: ForgottenProject[] = []
+  for (const project of listed.values()) {
+    if ("forgottenAt" in project) forgotten.push(project)
+    else if (existsSync(project.root)) {
+      const port = claimProjectWebPort(project.root, claimed)
+      claimed.add(port)
+      known.push({ ...project, port })
+    }
+  }
+  return { known, forgotten }
 }
 
 /** The projects of the former list, for a process that serves nothing. This read never creates, writes, migrates,
@@ -71,7 +91,7 @@ export function formerProjects(reader: FormerListReader): readonly FormerProject
  *  use at the same moment. Throws when the store cannot be read. */
 export function readFormerProjects(userDataRoot: string): readonly FormerProject[] {
   const store = accountEventStoreDbFile(userDataRoot)
-  return existsSync(store) ? readEventStoreFile(store, formerProjects) : []
+  return existsSync(store) ? readEventStoreFile(store, formerProjects).known : []
 }
 
 /** Says beside the entries that every project of the former list has its record. */
