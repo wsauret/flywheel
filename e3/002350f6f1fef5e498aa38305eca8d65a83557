@@ -1,0 +1,56 @@
+src/orchestration/modules/cloud-agents/cli/verbs.ts
+  h_4b47e9e4a8b456 5,8,75,127,142,162,207
+src/orchestration/modules/subscription-usage/protocol.ts
+  h_4b47e9e4a8b456 1,37-41
+src/orchestration/modules/subscription-usage/queries.ts
+  h_4b47e9e4a8b456 1,9,11,15-20,42-43,66-74,77,93-94,96-97,105,109,116-119,132,136,156,189-195,199,202,204-205
+src/orchestration/modules/subscription-usage/usage-projection.ts
+  h_4b47e9e4a8b456 21-22,257,305-320
+src/protocol/modules/cloud-agents/surface-driver.ts
+  h_4b47e9e4a8b456 3-5,11,24-25,35-36,49-51,53-54,56-58,60-69,72-80,89,106-108,111,130-131
+src/protocol/modules/cloud-agents/surface.ts
+  h_4b47e9e4a8b456 4,15-32,45-46,53-70,74-84,89,102-104,108-109,117-141,144,149-153,157-169,174-182,184,186-207,211-226,230-231,233,240-246,249-250,255,259-263,266-271,274-276,278,299-302,321-339,341-343,346-357,360-364,387-389,404-414,416,421-423,472-475,478-479,481-483,550,554-563,566,569,573-574,586-589,595,597-598,602,614-624,634,636,650,656-662,676,721-724,733,737
+src/protocol/modules/subscription-usage.ts
+  h_4b47e9e4a8b456 15-17,47-49,319-321,340,405
+src/tui/components/controls/button.tsx
+  h_4b47e9e4a8b456 16-18,23-25,28-29
+src/tui/modules/cloud-agents/surface.tsx
+  h_4b47e9e4a8b456 7,10-11,17-18,36,57-59,61,102-106,121,127,155-164,166-167,173-185,194,215,229-231
+tests/fixtures/cloud-agents.ts
+  h_4b47e9e4a8b456 40-43,56,62-65
+tests/helpers/late-answers.ts
+  h_4b47e9e4a8b456 1-32
+tests/unit/orchestration/modules/subscription-usage/subscription-usage-alert-publication.test.ts
+  h_4b47e9e4a8b456 86,93,103-110,112-115,117,119-124
+tests/unit/orchestration/modules/subscription-usage/usage-protocol.test.ts
+  h_4b47e9e4a8b456 14,39-41,55,176-249
+tests/unit/tui/components/controls/button.test.tsx
+  h_4b47e9e4a8b456 77-96
+tests/unit/tui/hooks/overlays/modals/terminal-list-highlight.test.ts
+  h_4b47e9e4a8b456 520,524,526
+tests/unit/tui/modules/cloud-agents/_surface-harness.tsx
+  h_4b47e9e4a8b456 1-85
+tests/unit/tui/modules/cloud-agents/surface-in-place.test.tsx
+  h_4b47e9e4a8b456 1-363
+tests/unit/tui/modules/cloud-agents/surface.test.tsx
+  h_4b47e9e4a8b456 1,4-5,7
+webview/src/modules/cloud-agents/sheet-fixture.ts
+  h_4b47e9e4a8b456 2,6,15-16,34-35,38,45,51-52
+webview/src/modules/cloud-agents/sheet.css
+  h_4b47e9e4a8b456 25-28
+webview/src/modules/cloud-agents/sheet.test.ts
+  h_4b47e9e4a8b456 4,255-485
+webview/src/modules/cloud-agents/sheet.tsx
+  h_4b47e9e4a8b456 4-6,10,22,47-48,50,54-56,59-62,67-78,82,93,102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e3002350f6f1fef5e498aa38305eca8d65a83557",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
