@@ -1,0 +1,32 @@
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 290
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 15,21-24
+src/infra/providers/llm/errors/provider-error-copy.ts
+  h_4b47e9e4a8b456 59,61-65,85,148-150,152,155-156
+src/orchestration/agent-runtime/llm/adapters/openai/openai-helpers.ts
+  h_4b47e9e4a8b456 14,78-81,105
+src/orchestration/agent-runtime/llm/errors.ts
+  h_4b47e9e4a8b456 173-176,262-270
+src/orchestration/agent-runtime/llm/stream/provider-failure.ts
+  h_4b47e9e4a8b456 9,162,180-181,184
+src/orchestration/agent-runtime/runner/unattended-recovery.ts
+  h_4b47e9e4a8b456 49-53,177-179,379-380
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 551-552
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/openai-error-classification.test.ts
+  h_4b47e9e4a8b456 8,102-113
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-outage.test.ts
+  h_4b47e9e4a8b456 3,298,310
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b8c97c34f69f4bb3192cd8de50929dd2b80f7ebd",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
