@@ -1,4 +1,4 @@
-import { currentOf } from "../../../../../src/protocol/client/runtime/reading/reading.js"
+import { currentOf } from "../../../../../src/protocol/client/reading.js"
 import { Show } from "solid-js"
 
 import { useClient } from "../../client-context.js"

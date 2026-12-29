@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 
 import sharp from "sharp";
 
-import { brandTileSvg } from "../src/protocol/client/brand.js";
+import { brandTileSvg } from "../src/protocol/client/host/brand.js";
 import { bundleFiles, launcherSourceSha256, MACOS_LAUNCHER_BUNDLE, MACOS_LAUNCHER_IDENTIFIER, macosLauncherDir } from "./binary-native-assets.js";
 
 const ROOT = resolve(import.meta.dir, "..");

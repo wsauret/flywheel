@@ -1,4 +1,4 @@
-import { READING } from "../../../src/protocol/client/runtime/reading/reading.js"
+import { READING } from "../../../src/protocol/client/reading.js"
 import { currentHeld } from "../../../tests/helpers/current-held.js"
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
@@ -14,6 +14,7 @@ import { createCommandRoster } from "./commands/command-choices.js"
 import type { RuntimeSession } from "./session/session.js"
 import { fakePanelSettings, fakeRuntimeSession } from "../app/client-context-fixture.js"
 import { fakeRuntimeConnection } from "../test-support/runtime-connection-fixture.js"
+import type { PanelSeat } from "./session-settings.js"
 import { settingKeys } from "./settings-actions.js"
 import { createSurfaceOpener, type CaptureSurfaceOpener } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { CommandOutcome } from "../../../src/protocol/commands/command-catalog-protocol-types.js"
@@ -55,6 +56,9 @@ function actionsFixture(session: Partial<RuntimeSession> = {}, connection: Runti
   })
   return { actions, reports }
 }
+
+/** The chat seat of the session `seatSessionId`, as the panel steers it. */
+const seatOf = (seatSessionId: string) => currentHeld<PanelSeat>({ seatSlot: { kind: "role", roleId: "chat" }, seatSessionId })
 
 const flush = async () => { for (let index = 0; index < 20; index += 1) await Promise.resolve() }
 
@@ -363,7 +367,8 @@ describe("action owner", () => {
     const refreshed: unknown[] = []
     let tab = "first"
     const { actions } = actionsFixture({
-      get panelSettings() { return currentHeld(fakePanelSettings({ seatSessionId: tab })) },
+      get panelSettings() { return currentHeld(fakePanelSettings()) },
+      get seat() { return seatOf(tab) },
       refreshAuth: async (scope) => { refreshed.push(scope) },
       refreshSettings: async () => {},
     }, fakeRuntimeConnection({
@@ -384,9 +389,11 @@ describe("action owner", () => {
   test("a queued profile toggle cannot write another profile after a tab change", async () => {
     const gate = deferred()
     const writes: FrontendMutation[] = []
-    let settings = fakePanelSettings({ profileId: "first", seatSessionId: "one" })
+    let tab = "one"
+    let settings = fakePanelSettings({ profileId: "first" })
     const { actions } = actionsFixture({
       get panelSettings() { return currentHeld(settings) },
+      get seat() { return seatOf(tab) },
       refreshSettings: async () => {},
     }, fakeRuntimeConnection({
       onDispatch: async (mutation) => { writes.push(mutation); await gate.promise },
@@ -394,7 +401,8 @@ describe("action owner", () => {
     }))
     const first = actions.applySetting({ kind: "set-allow-training-routes", on: true })
     const second = actions.applySetting({ kind: "set-allow-training-routes", on: false })
-    settings = fakePanelSettings({ profileId: "second", seatSessionId: "two", allowTrainingRoutes: true })
+    tab = "two"
+    settings = fakePanelSettings({ profileId: "second", allowTrainingRoutes: true })
     gate.resolve()
     await first
     assert.equal((await second).kind, "notice")

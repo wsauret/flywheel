@@ -1,5 +1,5 @@
 import { CHAT_SLOT } from "./session/residents/active-model.js"
-import { currentOf } from "../../../src/protocol/client/runtime/reading/reading.js"
+import { currentOf } from "../../../src/protocol/client/reading.js"
 import { currentHeld } from "../../../tests/helpers/current-held.js"
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
@@ -14,7 +14,7 @@ import { actionKey } from "./action-key.js"
 import { createClientActions } from "./actions.js"
 import { fakeConnection } from "../test-support/session-connection-fixture.js"
 import { fakeRuntimeSession } from "../app/client-context-fixture.js"
-import type { PanelModuleSetting, PanelSeat, SettingsTarget, ShownSettings } from "./session-settings.js"
+import type { PanelModuleSetting, PanelSeat, SettingsTarget, PanelSettings } from "./session-settings.js"
 import { applyInlineSetting, parseProviderSetting, validCompactionThreshold } from "./settings-actions.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../tests/helpers/runtime-dispatch.js"
 
@@ -50,7 +50,7 @@ describe("validCompactionThreshold", () => {
   })
 })
 
-const nordSettings: ShownSettings = {
+const nordSettings: PanelSettings = {
   capabilities: {
     capabilities: ["web"], moduleIds: ["web"], descriptorIdentity: "one", modules: [{ id: "workflows", installed: true, effective: false, dependencies: [], setting: { control: "workflow-mode", topic: "Agents & workflows", label: "Workflows", description: "Run workflows" } }], warnings: [], requireWorkflowConfirmation: false, workflowsMode: "ask",
     persistentProcesses: { effective: false, persisted: false, forcedByCli: false },
@@ -85,7 +85,7 @@ const nordSettings: ShownSettings = {
 }
 
 /** What a write takes once the shown chat has answered. */
-const targetOf = (settings: ShownSettings, seat?: PanelSeat): SettingsTarget =>
+const targetOf = (settings: PanelSettings, seat?: PanelSeat): SettingsTarget =>
   ({ settings: currentOf(currentHeld(settings)), seat: currentOf(currentHeld(seat)) })
 const nord = targetOf(nordSettings)
 
@@ -212,8 +212,8 @@ test("direct profile selection writes only the requested scope and reports refus
 
 function settingsActionsFixture(
   result: RuntimeConfigMutationResult,
-  refreshed: ShownSettings = nordSettings,
-  initial: ShownSettings = nordSettings,
+  refreshed: PanelSettings = nordSettings,
+  initial: PanelSettings = nordSettings,
 ) {
   const mutations: FrontendMutation[] = []
   const reports: { severity: "info" | "warning"; message: string }[] = []
@@ -273,8 +273,8 @@ const WORKSPACE_SWITCHES = [
 ] as const
 
 for (const { name, kind, id } of WORKSPACE_SWITCHES) describe(`${name} settings action`, () => {
-  const on: ShownSettings = { ...nordSettings, [id]: true }
-  const off: ShownSettings = { ...nordSettings, [id]: false }
+  const on: PanelSettings = { ...nordSettings, [id]: true }
+  const off: PanelSettings = { ...nordSettings, [id]: false }
 
   test("writes off for the account once even when selected again", async () => {
     const fixture = settingsActionsFixture({ kind: "committed", revision: 2 }, off, on)
@@ -444,7 +444,7 @@ describe("a queued write states the value in force when it runs", () => {
   // refuses it as stale and the latest choice is lost.
   const numberList: Extract<PanelModuleSetting, { readonly control: "config-number-list" }> = { control: "config-number-list", topic: "Tools & permissions", section: "synthetic", key: "steps", min: 1, max: 9, defaultValue: [1], value: [1, 2], label: "Steps", description: "A list" }
   const toggle = { control: "config-boolean" as const, topic: "Tools & permissions" as const, section: "synthetic", key: "enabled", defaultValue: true, value: true, label: "Synthetic switch", description: "A switch" }
-  const inForce: ShownSettings = {
+  const inForce: PanelSettings = {
     ...nordSettings,
     providerSettings: [{ ...creditCap, value: 20 }],
     moduleSettings: [{ ...numberList, value: [3] }, { ...toggle, value: false }],

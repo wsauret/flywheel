@@ -1,5 +1,3 @@
-import { explainedByConnection } from "../connection-failures.js"
-
 /** The newest attempt runs, waits for the connection, whose next lane reads again, or failed on its own. */
 export type Unanswered =
   | { readonly kind: "reading" }
@@ -89,11 +87,6 @@ export function newerOf(held: Held<unknown>): Unanswered | undefined {
 export function readingOf<Value>(held: Held<Value>): Reading<Value> {
   if (held.kind === "idle") return READING
   return held.kind === "ready" && !held.current ? held.newer ?? READING : held
-}
-
-/** A failed attempt as a reading states it. The connection's own notice explains a delayed one. */
-export function failedReading(cause: unknown): Unanswered {
-  return explainedByConnection(cause) ? DELAYED : { kind: "failed", cause }
 }
 
 /** `next`, or `previous` when both hold the same data, so an equal answer under a fresh identity rebuilds nothing. */

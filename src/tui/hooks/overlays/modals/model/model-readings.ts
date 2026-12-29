@@ -3,7 +3,7 @@ import type { ModelAssignmentRow, ModelOptionRow, ModelSelectionSlot, RuntimeMod
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import { modelScopeRestriction } from "../../../../../protocol/client/format.js"
-import { shownOf, standsIn, type Held } from "../../../../../protocol/client/runtime/reading/reading.js"
+import { shownOf, standsIn, type Held } from "../../../../../protocol/client/reading.js"
 import { catalogRevision, readWorkflowModelSettings, type WorkflowModelSettings } from "../../../../../protocol/client/work/workflow/workflow-model-settings.js"
 import { defaultRoleSlots, sameSlot } from "../../../../../orchestration/config/models/role-selection.js"
 import { isProfileModelRole } from "../../../../../protocol/auth/brief-role-id.js"

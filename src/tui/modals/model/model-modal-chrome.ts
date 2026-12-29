@@ -8,7 +8,7 @@ import type { ModelAssignmentItem, ModelModalState } from "./model-modal-types.j
 import { modalDisclosureAction, modalDisclosureHelp } from "./modal-disclosure.js"
 import { offersRetry, READING_RETRY_HOTKEY } from "../../components/modal/reading-retry.js"
 import { canResetAssignments } from "./model-modal-helpers.js"
-import { modelScopeNote } from "../../../protocol/client/format.js"
+import { modelScopeNote, PROFILES_DIFFER } from "../../../protocol/client/format.js"
 import { scopeBreadcrumbRoot, scopeContextLine } from "./model-modal-scope.js"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
 
@@ -40,18 +40,24 @@ export function contextLine(state: ModelModalState): string {
   return context(target, saved, state.scopeRestriction)
 }
 
-/** The rows between the title and the view, at `width` columns: `contextLine` under blank rows. A picker keeps one count of
- *  rows in every scope and for every profile, so Search and the models stay where they are when the content changes. That
- *  is one row more than its longest context, and a saved model that cannot serve uses it when it needs a line. */
+/** The rows between the title and the view, at `width` columns: `contextLine` under blank rows. The count of rows is one
+ *  for every scope, every profile, and either answer to whether Both is possible, so nothing below moves when one of them
+ *  changes. A picker keeps one row more than its longest context, and a saved model that cannot serve uses it when it
+ *  needs a line. */
 export function contextRows(state: ModelModalState, width: number): readonly string[] {
   const linesOf = (shown: ModelModalState) => { const text = contextLine(shown); return text ? wrapHintRows([text], width).flatMap((line) => wrapToWidth(line, width)) : [] }
   const lines = linesOf(state)
-  if (state.view.kind === "assignments") return lines.length > 0 ? ["", ...lines] : []
   const { auth } = state
-  const scopes = !state.scopeToggleAvailable ? [state.contentScope]
-    : ["session", "defaults", ...(state.scopeRestriction ? [] : ["defaults-and-session" as const])] as const
-  const owners = auth ? auth.profile.availableProfiles.map((profile) => ({ ...auth, profile: { ...auth.profile, ...profile } })) : []
-  const contexts = scopes.flatMap((contentScope) => [auth, ...owners].map((owner) => linesOf({ ...state, contentScope, auth: owner, savedModel: undefined }).length))
+  const profiles = auth?.profile.availableProfiles ?? []
+  const scopeRestriction = state.scopeRestriction ?? (state.scopeToggleAvailable && profiles.length > 1 ? PROFILES_DIFFER : undefined)
+  if (state.view.kind === "assignments") {
+    const rows = Math.max(lines.length, linesOf({ ...state, scopeRestriction }).length)
+    return rows > 0 ? [...Array.from({ length: rows + 1 - lines.length }, () => ""), ...lines] : []
+  }
+  const shownIn = !state.scopeToggleAvailable ? [{ contentScope: state.contentScope }]
+    : [{ contentScope: "session", scopeRestriction }, { contentScope: "defaults", scopeRestriction }, { contentScope: "defaults-and-session", scopeRestriction: undefined }] as const
+  const owners = auth ? profiles.map((profile) => ({ ...auth, profile: { ...auth.profile, ...profile } })) : []
+  const contexts = shownIn.flatMap((shown) => [auth, ...owners].map((owner) => linesOf({ ...state, ...shown, auth: owner, savedModel: undefined }).length))
   return [...Array.from({ length: Math.max(...contexts) + 1 - lines.length }, () => ""), ...lines]
 }
 

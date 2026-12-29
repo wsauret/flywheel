@@ -5,7 +5,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path"
 import sharp from "sharp"
 
-import { brandTileSvg } from "../src/protocol/client/brand.js"
+import { brandTileSvg } from "../src/protocol/client/host/brand.js"
 import { HOST_CONTRACT_VERSION } from "../src/protocol/client/host/host-contract.js"
 import { stageLegalPayload } from "../scripts/legal-payload.js"
 

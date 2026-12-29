@@ -7,7 +7,7 @@ import type {
   RuntimeSaveModelEffortMutation,
 } from "../../../protocol/auth/model-assignment-protocol-types.js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
-import type { Held } from "../../../protocol/client/runtime/reading/reading.js"
+import type { Held } from "../../../protocol/client/reading.js"
 import type { ModalDisclosureItem } from "./modal-disclosure.js"
 
 export type ModelAssignmentContent =

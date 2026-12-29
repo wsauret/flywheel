@@ -1,6 +1,6 @@
-import { hold, IDLE, type Held, type Reading } from "../../../../../src/protocol/client/runtime/reading/reading.js"
+import { hold, IDLE, type Held, type Reading } from "../../../../../src/protocol/client/reading.js"
 import type { RuntimeAuthStatusSnapshotResult } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
-import type { PanelEffortOption, PanelSeat, ShownSettings, WorkspaceReading } from "../../session-settings.js"
+import type { PanelEffortOption, PanelSeat, PanelSettings, WorkspaceReading } from "../../session-settings.js"
 import type { SeatReading } from "./session-seat.js"
 import type { AuthMonitor } from "../workspace/auth-monitor.js"
 
@@ -11,7 +11,7 @@ export interface ShownReadings {
    *  that a consent write must echo. */
   readonly authStatus: Held<RuntimeAuthStatusSnapshotResult>
   /** The settings rows: the workspace's settings with those of the profile in `authStatus`. */
-  readonly panelSettings: Held<ShownSettings>
+  readonly panelSettings: Held<PanelSettings>
   /** The seat in use: the running agent's while an agent of a workflow runs, otherwise the chat's. */
   readonly seat: Held<PanelSeat>
   /** The effort stops of the model in `seat`. Another model of the same seat is another scope. */
@@ -34,8 +34,8 @@ export function createShownReadings(deps: {
   const authStatus = () => auth(scope(), deps.auth().reading)
 
   // The rows keep their identity until a source changes.
-  let settings: { readonly workspace: WorkspaceReading; readonly from: Held<RuntimeAuthStatusSnapshotResult>; readonly held: Held<ShownSettings> } | undefined
-  function panelSettings(): Held<ShownSettings> {
+  let settings: { readonly workspace: WorkspaceReading; readonly from: Held<RuntimeAuthStatusSnapshotResult>; readonly held: Held<PanelSettings> } | undefined
+  function panelSettings(): Held<PanelSettings> {
     const workspace = deps.workspace()
     const from = authStatus()
     if (from.kind !== "ready") return from

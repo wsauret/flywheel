@@ -1,3 +1,4 @@
+import { DELAYED, type Unanswered } from "../reading.js"
 import { PROJECT_RELEASED_CLOSE_CODE } from "../../runtime/serve-handshake.js"
 import { Socket } from "effect/socket"
 
@@ -96,6 +97,11 @@ export class RuntimeSilent extends Error {
  *  may live on. */
 export function explainedByConnection(error: unknown): boolean {
   return lostWithLane(error) || findCause(error, (cause): cause is RuntimeSilent => cause instanceof RuntimeSilent) !== undefined
+}
+
+/** A failed attempt as a reading states it. The connection's own notice explains a delayed one. */
+export function failedReading(cause: unknown): Unanswered {
+  return explainedByConnection(cause) ? DELAYED : { kind: "failed", cause }
 }
 
 /** Whether a call ended as an outcome rather than a failure: its lane took it

@@ -1,6 +1,6 @@
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import { currentOf, shownOf, type Held } from "../../../../../protocol/client/runtime/reading/reading.js"
+import { currentOf, shownOf, type Held } from "../../../../../protocol/client/reading.js"
 import type { RuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import type { SettingsEditResult, SettingsEditSpec } from "../../../../modals/settings/settings-modal-types.js"
 import { AUTH_PROFILE_PENDING } from "./auth-profile-selection.js"

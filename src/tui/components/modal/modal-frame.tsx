@@ -6,7 +6,7 @@ import { Button } from "@tui/components/controls/button"
 import { OpaqueBox } from "@tui/components/layout/opaque-box"
 import { BOLD } from "@tui/terminal/text-attributes"
 import { displayWidth } from "@tui/terminal/text"
-import { createReadingMarks } from "./reading-view.js"
+import { createReadingMarks, type FrameReading } from "./reading-view.js"
 
 const MODAL_SIDE_PADDING = 2
 /** The rows of the frame around its body: the border, the padding, and the title. */
@@ -87,12 +87,15 @@ export function ModalFrame(props: {
   /** A write that runs, such as "Saving...". It takes the place in the border where a `ReadingView` of the body says
    *  that its content updates. */
   busy?: string | undefined
+  /** The reading behind a body that draws content without it. The border alone says that it is read, or why it failed, so
+   *  the body keeps its rows. A body that is one reading uses `ReadingView`. */
+  reading?: FrameReading | undefined
   children: JSX.Element
 }) {
   const { theme } = useTheme()
   const accent = () => props.accentColor ?? theme.primary
   const contentWidth = createMemo(() => props.width - MODAL_FRAME_HORIZONTAL_INSET)
-  const marks = createReadingMarks(() => props.width - BORDER_WORDS_INSET)
+  const marks = createReadingMarks(() => props.width - BORDER_WORDS_INSET, () => props.reading)
   // In the border, which every frame draws, so the words take no row and no column from the title.
   const status = () => { const words = props.busy ?? marks.words(); return words && ` ${words} ` }
   return (

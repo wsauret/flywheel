@@ -1,4 +1,4 @@
-import { currentOf } from "../../../../src/protocol/client/runtime/reading/reading.js"
+import { currentOf } from "../../../../src/protocol/client/reading.js"
 import "./sheet.css"
 import { createMemo, createResource, createSignal, For, Index, onCleanup, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"

@@ -36,7 +36,7 @@ import { PROJECTS_ELSEWHERE } from "../../../protocol/client/projects/project-da
 import { chatRowOf } from "../state/chat-row-of.js"
 import { settingsPlace, type SettingsDestination } from "../../modals/settings/settings-destination.js"
 import { kernelModalControllers, LazyAuthModal, LazyBackgroundModal, LazyCommandPalette, LazyModalHelp, LazyModelModal, LazyProfileModal, LazySettingsModal, LazyStatusModal, LazyThemeModal } from "../../modals/lazy-modal-registry.js"
-import { currentOf } from "../../../protocol/client/runtime/reading/reading.js"
+import { currentOf } from "../../../protocol/client/reading.js"
 import { effectiveSessionShortTitle } from "../../../protocol/runtime/app-service-types.js"
 
 const log = Log.create({ service: "modals" })
@@ -297,7 +297,7 @@ export function createModalModals(deps: ModalsDeps) {
       refreshAuth,
       appService: deps.appService,
       authProfileSelection,
-      renderModal: () => <LazyProfileModal auth={signals.auth()} onRetryAuth={refreshAuth} result={profileModal.profileModalResult()} cursor={profileModal.profileModalCursor()} current={profileModal.profileModalCurrent()} onClose={() => modal.clear()} onRowClick={profileModal.selectProfileRow} />,
+      renderModal: () => <LazyProfileModal auth={signals.auth()} result={profileModal.profileModalResult()} cursor={profileModal.profileModalCursor()} current={profileModal.profileModalCurrent()} onClose={() => modal.clear()} onRowClick={profileModal.selectProfileRow} />,
       showToast: services.showToast,
     })
     return profileModal
@@ -402,7 +402,6 @@ export function createModalModals(deps: ModalsDeps) {
       renderModal: () => <LazyAuthModal
         view={authModal.authView()}
         auth={authModal.auth()}
-        onRetryAuth={authModal.retryAuth}
         disconnect={authModal.disconnectConfirmation()}
         serverDialog={authModal.serverDialog()}
         onConfirmServerRemove={authModal.confirmServerRemove}
@@ -445,7 +444,6 @@ export function createModalModals(deps: ModalsDeps) {
           cursor={settingsModal.settingsModalCursor()}
           view={settingsModal.settingsView()}
           auth={signals.auth()}
-          onRetryAuth={refreshAuth}
           onClose={() => settingsModal.closeSettingsModal()}
           onEditBlur={settingsModal.finishSettingsEdit}
           onActivate={settingsModal.activateSettingsRow}

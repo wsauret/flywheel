@@ -1,4 +1,4 @@
-import { shownOf } from "../../../src/protocol/client/runtime/reading/reading.js"
+import { shownOf } from "../../../src/protocol/client/reading.js"
 import { Layer } from "effect"
 import { Socket } from "effect/socket"
 import { getOwner, runWithOwner } from "solid-js"
@@ -67,7 +67,6 @@ export function fakePanelSettings(fields: Partial<PanelSettings> = {}): PanelSet
     compatibleRendering: "auto", sessionListPreview: 5, sessionListSide: "right", reduceMotion: false, fontTipDismissed: false,
     profileId: "default", providerSettings: [], gitAiAttribution: false, allowTrainingRoutes: false, problems: [],
     profile: { displayName: "Default", count: 1 }, configProblems: [],
-    seatSlot: { kind: "role", roleId: "chat" },
     ...fields,
   }
 }

@@ -7,7 +7,7 @@ import { apiKeyReference } from "../../../../../infra/providers/auth/store/api-k
 import type { RuntimeAuthLoginResult } from "../../../../../protocol/auth/auth-login-protocol-types.js"
 import type { AuthOperationConfirmation, AuthOperationSettlement, AuthProviderAccountStatus, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
 import { keptFreePlanMessage, loginOutcome } from "../../../../../protocol/client/auth-login.js"
-import { currentOf, shownOf, standsIn } from "../../../../../protocol/client/runtime/reading/reading.js"
+import { currentOf, shownOf, standsIn } from "../../../../../protocol/client/reading.js"
 import type { HeldReading } from "../../../state/domains/create-reading.js"
 import type { AuthProfileScopeLabel } from "../profile/auth-profile-selection.js"
 import { asksRetry } from "../../../../components/modal/reading-retry.js"
@@ -644,7 +644,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
 
   return {
     profile: () => shownAuth()?.profile,
-    auth: heldAuth, retryAuth: refreshAuth,
+    auth: heldAuth,
     authView: settingEdits.view,
     disconnectConfirmation: disconnect.confirmation, confirmDisconnect: whenCurrent(disconnect.confirm), cancelDisconnect: disconnect.cancel,
     serverDialog: server.dialog, confirmServerRemove: whenCurrent(server.confirmRemove), leaveServerDialog: server.leave,

@@ -352,7 +352,7 @@
   padding: var(--fw-s1);
 }
 .sheet-picker .sheet-segment-option { text-align: left; padding: var(--fw-s2); }
-.sheet-picker button:hover:not(:disabled) { background-color: var(--fw-list-hover); }
+.sheet-picker button:hover:not(:disabled, [aria-disabled="true"]) { background-color: var(--fw-list-hover); }
 @media (pointer: coarse) {
   .sheet-picker button { min-height: 44px; }
 }
@@ -369,7 +369,7 @@
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.sheet-segment-option:hover:not(:disabled) { color: var(--fw-fg); }
+.sheet-segment-option:hover:not(:disabled, [aria-disabled="true"]) { color: var(--fw-fg); }
 .sheet-segment-option.selected { background: var(--fw-bg-raised-strong); color: var(--fw-fg); font-weight: 600; }
 
 /* A value that edits on tap reads as a field at rest: the input's own ground

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { join } from "node:path"
 
-import { brandTileSvg } from "../../src/protocol/client/brand.js"
+import { brandTileSvg } from "../../src/protocol/client/host/brand.js"
 import type { DeviceStore, PairedRuntime } from "../../src/protocol/modules/remote/relay-device.js"
 import { installManifestHref, openCarriedStore, readInstallCarry, type CarriedDevice } from "./install-carry.js"
 

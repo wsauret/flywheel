@@ -39,6 +39,13 @@ test("every tappable control kind shows the press token while pressed, and a dis
   assert.match(prelude, /:not\([^)]*:disabled, \[aria-disabled="true"\], \.static/)
 })
 
+test("an option that waits for its own content shows no hover", async () => {
+  const sheets = await Bun.file(new URL("../../styles/sheets.css", import.meta.url)).text()
+  // `SheetSegment` keeps a waiting option focusable, so it carries aria-disabled and never `disabled`.
+  const hovers = [...sheets.matchAll(/^(\.sheet-(?:segment-option|picker button):hover[^{]*)\{/gm)].map(([, selector]) => selector?.trim())
+  assert.deepEqual(hovers, ['.sheet-picker button:hover:not(:disabled, [aria-disabled="true"])', '.sheet-segment-option:hover:not(:disabled, [aria-disabled="true"])'])
+})
+
 test("a tap is never read as a double-tap zoom and shows no default highlight", () => {
   assert.ok(declarationsOf((text) => text === "*").has("touch-action: manipulation"))
   assert.ok(declarationsOf((text) => text === "html").has("-webkit-tap-highlight-color: transparent"))

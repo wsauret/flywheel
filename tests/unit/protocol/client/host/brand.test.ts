@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { brandTileSvg, FLYWHEEL_MARK_PATHS, flywheelMarkSvg } from "../../../../src/protocol/client/brand.js"
+import { brandTileSvg, FLYWHEEL_MARK_PATHS, flywheelMarkSvg } from "../../../../../src/protocol/client/host/brand.js"
 
 describe("the brand drawing", () => {
   test("the glyph and the tile draw the same mark", () => {

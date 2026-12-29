@@ -1,7 +1,7 @@
 import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
 import { ACCOUNT_HUB_HOSTNAME, accountHubOrigin, accountHubPort } from "../../../../infra/platform/files/paths.js"
 import { ADD_PROJECT_COPY, type ProjectOffers } from "../../../../protocol/client/projects/add-project.js"
-import { brandTileSvg } from "../../../../protocol/client/brand.js"
+import { brandTileSvg } from "../../../../protocol/client/host/brand.js"
 import { distinguishingPath } from "../../../../protocol/client/format.js"
 import type { ForgetProjectOutcome } from "../../../../protocol/runtime/account-attach.js"
 import { ServeStartupFailure } from "../../../../protocol/runtime/serve-handshake.js"

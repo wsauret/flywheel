@@ -1,9 +1,10 @@
-import type { AttachedRuntimeClient } from "../../../runtime/app-service-types.js"
-import { cursorKey, type RuntimeCursorIdentity, type RuntimePosition, type RuntimeUiPatchPayload } from "../../../runtime/runtime-ui-protocol-types.js"
-import { isGlobalRuntimeInvalidation } from "../../../rpc/runtime-invalidation.js"
-import { createReadRetry } from "../background-reads.js"
-import { createCursorIntake, isLaneBreak } from "../cursor-intake.js"
-import { failedReading, keepEqual, READING, type Reading } from "./reading.js"
+import type { AttachedRuntimeClient } from "../../runtime/app-service-types.js"
+import { cursorKey, type RuntimeCursorIdentity, type RuntimePosition, type RuntimeUiPatchPayload } from "../../runtime/runtime-ui-protocol-types.js"
+import { isGlobalRuntimeInvalidation } from "../../rpc/runtime-invalidation.js"
+import { createReadRetry } from "./background-reads.js"
+import { createCursorIntake, isLaneBreak } from "./cursor-intake.js"
+import { failedReading } from "./connection-failures.js"
+import { keepEqual, READING, type Reading } from "../reading.js"
 
 /** One whole view the runtime publishes on one cursor, held live.
  *

@@ -10,7 +10,7 @@ import type { AuthModalDeps, AuthModalHook } from "../../../../../src/tui/hooks/
 import type { ProviderModelView } from "../../../../../src/protocol/auth/provider-model-preference-protocol-types.js"
 import type { CopyOutcome } from "../../../../../src/tui/terminal/clipboard.js"
 import { currentHeld } from "../../../../helpers/current-held.js"
-import { shownOf } from "../../../../../src/protocol/client/runtime/reading/reading.js"
+import { shownOf } from "../../../../../src/protocol/client/reading.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery, type DispatchAnswer, type DispatchAnswers, type QueryAnswer, type QueryAnswers } from "../../../../helpers/runtime-dispatch.js"
 

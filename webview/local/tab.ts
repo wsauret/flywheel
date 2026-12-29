@@ -1,4 +1,4 @@
-import { brandTileSvg } from "../../src/protocol/client/brand.js"
+import { brandTileSvg } from "../../src/protocol/client/host/brand.js"
 import type { ClientSummary } from "../../src/protocol/client/host/host-contract.js"
 
 /** What the tab says about the project at a glance: the session is working,

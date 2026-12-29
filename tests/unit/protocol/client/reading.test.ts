@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import { createEffect, createMemo, createRoot, createSignal } from "solid-js"
-import type { ReadTimers } from "../../../../../../src/protocol/client/runtime/background-reads.js"
-import { RuntimeLaneLost, RuntimeSilent } from "../../../../../../src/protocol/client/runtime/connection-failures.js"
-import { currentOf, DELAYED, hold, IDLE, READING, readingOf, shownOf, type Held, type Reading } from "../../../../../../src/protocol/client/runtime/reading/reading.js"
-import { createReading as terminalReader } from "../../../../../../src/tui/hooks/state/domains/create-reading.js"
-import { createReading as webReader } from "../../../../../../webview/src/client/reading/create-reading.js"
-import { RuntimeCallTimeout } from "../../../../../../src/protocol/rpc/runtime-client-deadlines.js"
-import { fakeLanes } from "../../../../../helpers/fake-lanes.js"
-import { runtimeQuery } from "../../../../../helpers/runtime-dispatch.js"
+import type { ReadTimers } from "../../../../src/protocol/client/runtime/background-reads.js"
+import { RuntimeLaneLost, RuntimeSilent } from "../../../../src/protocol/client/runtime/connection-failures.js"
+import { currentOf, DELAYED, hold, IDLE, READING, readingOf, shownOf, type Held, type Reading } from "../../../../src/protocol/client/reading.js"
+import { createReading as terminalReader } from "../../../../src/tui/hooks/state/domains/create-reading.js"
+import { createReading as webReader } from "../../../../webview/src/client/reading/create-reading.js"
+import { RuntimeCallTimeout } from "../../../../src/protocol/rpc/runtime-client-deadlines.js"
+import { fakeLanes } from "../../../helpers/fake-lanes.js"
+import { runtimeQuery } from "../../../helpers/runtime-dispatch.js"
 
 type Value = string | null
 const ready = (value: Value): Reading<Value> => ({ kind: "ready", value })

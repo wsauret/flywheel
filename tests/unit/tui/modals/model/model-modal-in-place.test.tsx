@@ -28,7 +28,7 @@ const authOf = (id: string, eligibilityRevision: number, profiles: readonly stri
 })
 const ROLES = ["chat", "workflow-agent", "explorer", "reviewer", "implementer"] as const
 
-type Held = "auth" | "rows" | "options" | "save" | "reset"
+type Held = "auth" | "defaults" | "rows" | "options" | "save" | "reset"
 
 /** The real controller and view over a runtime whose answers of the types in `held` wait for `answer`. */
 async function mountModels(options: { readonly height?: number; readonly records?: () => readonly string[]; readonly models?: () => number; readonly fast?: boolean; readonly profiles?: readonly string[]; readonly defaultsProfile?: string; readonly savedIn?: string } = {}) {
@@ -71,7 +71,7 @@ async function mountModels(options: { readonly height?: number; readonly records
         onLane: fakeLanes().onLane,
         dispatch,
         query: runtimeQuery({
-          authStatusSnapshot: ({ scope }) => later("auth", () => ({ snapshotPosition: 0, auth: scope.kind === "defaults" && options.defaultsProfile ? authOf(options.defaultsProfile, 1, options.profiles) : auth(1) })),
+          authStatusSnapshot: ({ scope }) => later(scope.kind === "defaults" ? "defaults" : "auth", () => ({ snapshotPosition: 0, auth: scope.kind === "defaults" && options.defaultsProfile ? authOf(options.defaultsProfile, 1, options.profiles) : auth(1) })),
           "workflow.modelRecords": () => ({ records: ["alpha", "bravo", "charlie", "delta"].map((id) => ({ phaseId: "work", definitionId: id, roleId: `brief.${id}` })) }),
           modelAssignments: ({ scope, slots }) => {
             reads.push(`rows ${scope.kind}`)
@@ -156,7 +156,7 @@ describe("the Models modal updates in place", () => {
     const before = view.places("This session", "Both", "Role chat", "Role implementer")
     expect(before).not.toContain(-1)
     await view.close()
-    view.hold("auth")
+    view.hold("auth", "defaults")
     view.hook().openModelsModal()
     await view.settle()
     expect(view.places("This session", "Both", "Role chat", "Role implementer")).toEqual(before)
@@ -164,7 +164,7 @@ describe("the Models modal updates in place", () => {
     await view.key("g")
     await view.key("g")
     expect(view.hook().modelModalState().scopeChoices?.find(({ selected }) => selected)?.label).toBe("This session")
-    await view.answer("auth")
+    await view.answer("auth", "defaults")
     expect(view.places("This session", "Both", "Role chat", "Role implementer")).toEqual(before)
     await view.key("g")
     await view.key("g")
@@ -292,6 +292,28 @@ describe("the Models modal updates in place", () => {
       await view.key("g", { ctrl: true })
       expect(places()).toEqual(before)
     }
+  })
+
+  test.each([["the picker", true, ["Search:", "alpha-0", "alpha-4", "Input", "enter confirm"]], ["the list", false, ["New sessions", "Role chat", "Role implementer", "esc close"]]] as const)("%s moves nothing when Both starts or stops being possible", async (_name, picker, marks) => {
+    const note = "use different profiles"
+    const view = await mountModels({ profiles: ["Work", "Home"], defaultsProfile: "Home" })
+    view.hold("defaults")
+    view.hook().openModelsModal()
+    await view.settle()
+    if (picker) await view.key("return")
+    const before = view.places(...marks)
+    expect(before).not.toContain(-1)
+    expect(view.frame()).not.toContain(note)
+    await view.answer("defaults")
+    expect(view.frame()).toContain(note)
+    expect(view.places(...marks)).toEqual(before)
+    // The chat moves to the profile of new sessions, and back.
+    await view.publish(SESSION, 2, "Home")
+    expect(view.frame()).not.toContain(note)
+    expect(view.places(...marks)).toEqual(before)
+    await view.publish(SESSION, 3, "Work")
+    expect(view.frame()).toContain(note)
+    expect(view.places(...marks)).toEqual(before)
   })
 
   test("a failed read of another scope removes its rows, says why, and Retry reads again", async () => {

@@ -12,7 +12,7 @@
 import { join, resolve } from "node:path"
 
 import { renderAppIcon } from "../../relay/app/icon.js"
-import { brandTileSvg, flywheelMarkSvg } from "../../src/protocol/client/brand.js"
+import { brandTileSvg, flywheelMarkSvg } from "../../src/protocol/client/host/brand.js"
 
 const ROOT = resolve(import.meta.dir, "..")
 const SIZE = 128

@@ -2,7 +2,7 @@ import { createMemo, Show } from "solid-js"
 
 import { providerSetup } from "../../../../../src/protocol/client/providers/provider-setup.js"
 import { providerSetupAction } from "../../../../../src/protocol/client/providers/provider-summary.js"
-import { shownOf, standsIn } from "../../../../../src/protocol/client/runtime/reading/reading.js"
+import { shownOf, standsIn } from "../../../../../src/protocol/client/reading.js"
 import { activeModelOf } from "../../../client/session/residents/active-model.js"
 import { useClient } from "../../client-context.js"
 import { Icon, ICONS } from "../../controls/icons.js"

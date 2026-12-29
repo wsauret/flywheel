@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { READING } from "../../../../../src/protocol/client/runtime/reading/reading.js"
+import { READING } from "../../../../../src/protocol/client/reading.js"
 import { expect, it, spyOn } from "bun:test"
 import { TextRenderable, type Renderable } from "@opentui/core"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"

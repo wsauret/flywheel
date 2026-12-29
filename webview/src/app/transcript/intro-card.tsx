@@ -1,4 +1,4 @@
-import { shownOf } from "../../../../src/protocol/client/runtime/reading/reading.js"
+import { shownOf } from "../../../../src/protocol/client/reading.js"
 import { createMemo, Show, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { cardProfileName } from "../../../../src/protocol/client/chat/new-chat-card.js"

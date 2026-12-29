@@ -1,4 +1,4 @@
-import { shownOf } from "../../../../../src/protocol/client/runtime/reading/reading.js"
+import { shownOf } from "../../../../../src/protocol/client/reading.js"
 import type { BuiltInCommandDescriptor, CommandReading as CommandReadingKind, CommandSurfaceTarget, KernelSurface, SurfacePlace, TerminalSurface } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import type { SurfaceOpening } from "../../../../../src/protocol/client/commands/surface-presentation.js"
 import { commandMenuGroups } from "../../../../../src/protocol/client/commands/command-menu.js"

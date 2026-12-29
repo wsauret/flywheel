@@ -10,7 +10,7 @@ import type {
 } from "../../../../../protocol/auth/model-assignment-protocol-types.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import { currentOf, shownOf } from "../../../../../protocol/client/runtime/reading/reading.js"
+import { currentOf, shownOf } from "../../../../../protocol/client/reading.js"
 import { createModelReadings, type WorkflowModelsTarget } from "./model-readings.js"
 import { createKeyedListSelection } from "../create-keyed-list-selection.js"
 import { defaultRoleSlots, roleSlot } from "../../../../../orchestration/config/models/role-selection.js"

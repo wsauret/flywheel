@@ -15,7 +15,7 @@ import type { ToastInput } from "../../context/toast.js"
 import type { TuiComponentSurface, TuiControllerHost, TuiModule, TuiNavigation, TuiPresenceProps, TuiSurface, TuiSurfaceHost } from "../../tui-module.js"
 import { createDomainReader, type ModuleDomainIntakes } from "../state/domains/create-module-domain-intakes.js"
 import { createLazyController } from "./lazy-controller.js"
-import { currentOf } from "../../../protocol/client/runtime/reading/reading.js"
+import { currentOf } from "../../../protocol/client/reading.js"
 import type { SurfaceRequest } from "../../commands/command-surfaces.js"
 
 const log = Log.create({ service: "module-slots" })

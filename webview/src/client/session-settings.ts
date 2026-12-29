@@ -1,7 +1,7 @@
 import type { RuntimeConfigValues } from "../../../src/protocol/settings/runtime-config-protocol-types.js"
 import type { ModuleId } from "../../../src/protocol/runtime/module-ids.js"
 import { configProblemText } from "../../../src/protocol/client/runtime/copy/config-problem-copy.js"
-import { currentOf, type Current, type Held } from "../../../src/protocol/client/runtime/reading/reading.js"
+import { currentOf, type Current, type Held } from "../../../src/protocol/client/reading.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { ModelSelectionSlot } from "../../../src/protocol/auth/model-assignment-protocol-types.js"
 import type { ModuleConfigBooleanControl, ModuleConfigNumberListControl, ModuleProtocolRow, RuntimeModulesView } from "../../../src/protocol/runtime/module-protocol-types.js"
@@ -131,20 +131,17 @@ export interface PanelSeat {
 }
 
 /** What the settings rows show: the workspace's settings with those of the shown chat's profile. */
-export type ShownSettings = WorkspaceSettings & ProfileSettings
-
-/** The settings that the panel's rows draw, with the fields of the seat in use where a surface has them. */
-export type PanelSettings = ShownSettings & Partial<PanelSeat>
+export type PanelSettings = WorkspaceSettings & ProfileSettings
 
 /** What a settings write states and targets: the settings in force, and the seat of the session that the panel steers.
  *  Each is undefined until it is known for that session, also while the last chat's stands in. */
 export interface SettingsTarget {
-  readonly settings: Current<ShownSettings> | undefined
+  readonly settings: Current<PanelSettings> | undefined
   readonly seat: Current<PanelSeat> | undefined
 }
 
 /** The target of a settings write now. */
-export function settingsTargetOf({ panelSettings, seat }: { readonly panelSettings: Held<ShownSettings>; readonly seat: Held<PanelSeat> }): SettingsTarget {
+export function settingsTargetOf({ panelSettings, seat }: { readonly panelSettings: Held<PanelSettings>; readonly seat: Held<PanelSeat> }): SettingsTarget {
   return { settings: currentOf(panelSettings), seat: currentOf(seat) }
 }
 

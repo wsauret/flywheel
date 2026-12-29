@@ -1,6 +1,7 @@
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import { createReadRetry } from "../../../../../src/protocol/client/runtime/background-reads.js"
-import { failedReading, READING, type Reading, type Unanswered } from "../../../../../src/protocol/client/runtime/reading/reading.js"
+import { READING, type Reading, type Unanswered } from "../../../../../src/protocol/client/reading.js"
+import { failedReading } from "../../../../../src/protocol/client/runtime/connection-failures.js"
 import type { ModelSelectionSlot } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 import type { RuntimeRoleAssignmentEntry } from "../../../../../src/protocol/auth/role-protocol-types.js"
 import { panelSeat, readEffortStops, readServingEntry, type PanelEffortOption, type PanelSeat } from "../../session-settings.js"

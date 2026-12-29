@@ -8,7 +8,7 @@
 
 import sharp from "sharp"
 
-import { brandTileSvg, type BrandTileOptions } from "../../src/protocol/client/brand.js"
+import { brandTileSvg, type BrandTileOptions } from "../../src/protocol/client/host/brand.js"
 
 /** One tile at `size` pixels, as PNG bytes. A launcher rounds the corners
  *  itself, so the default is a full-bleed square; a surface that shows the

@@ -32,7 +32,7 @@ import type { RuntimeConfigCache } from "../hooks/state/runtime/create-runtime-c
 import { createTranscriptInView } from "../hooks/transcript/transcript-in-view.js"
 import { useLoginQuestion } from "../hooks/overlays/questions/use-login-question.js"
 import { usePaidUseQuestion } from "../hooks/overlays/questions/use-paid-use-question.js"
-import { currentOf } from "../../protocol/client/runtime/reading/reading.js"
+import { currentOf } from "../../protocol/client/reading.js"
 import { copyAnswerSurface } from "./copy-answer-surface.js"
 import type { ShellComposerCore } from "./shell-composer-core.js"
 import type { ShellPlaces } from "./shell-places.js"

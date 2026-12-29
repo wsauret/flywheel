@@ -1,7 +1,7 @@
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { RuntimeAuthProfileWriteScope } from "../../../src/protocol/auth/auth-profile-selection-protocol-types.js"
 import type { RuntimeConfigMutation, RuntimeConfigMutationResult } from "../../../src/protocol/settings/runtime-config-protocol-types.js"
-import type { PanelModuleSetting, PanelProviderSetting, PanelSeat, SettingsTarget, ShownSettings } from "./session-settings.js"
+import type { PanelModuleSetting, PanelProviderSetting, PanelSeat, SettingsTarget, PanelSettings } from "./session-settings.js"
 import type { ModelSelectionSlot, RuntimeModelAssignmentScope, RuntimeSaveModelEffortResult } from "../../../src/protocol/auth/model-assignment-protocol-types.js"
 import type { WriteSyntaxThemeId } from "../../../src/protocol/settings/write-syntax-theme.js"
 import type { UpdateAutoInstall } from "../../../src/protocol/runtime/update-protocol-types.js"
@@ -35,15 +35,15 @@ export type InlineSettingAction =
   | { readonly kind: "set-fast"; readonly on: boolean }
   | { readonly kind: "set-compaction-threshold"; readonly tokens: number }
   | { readonly kind: "set-auto-delete-session-days"; readonly days: number }
-  | { readonly kind: "set-project-data"; readonly place: ShownSettings["projectData"] }
+  | { readonly kind: "set-project-data"; readonly place: PanelSettings["projectData"] }
   | { readonly kind: "set-idle-compaction"; readonly on: boolean }
   | { readonly kind: "set-shell-write-guard"; readonly on: boolean }
   | { readonly kind: "set-show-thinking"; readonly on: boolean }
   | { readonly kind: "set-show-build"; readonly on: boolean }
   | { readonly kind: "set-write-syntax-theme"; readonly theme: WriteSyntaxThemeId }
-  | { readonly kind: "set-compatible-rendering"; readonly mode: ShownSettings["compatibleRendering"] }
-  | { readonly kind: "set-session-list-preview"; readonly count: ShownSettings["sessionListPreview"] }
-  | { readonly kind: "set-session-list-side"; readonly side: ShownSettings["sessionListSide"] }
+  | { readonly kind: "set-compatible-rendering"; readonly mode: PanelSettings["compatibleRendering"] }
+  | { readonly kind: "set-session-list-preview"; readonly count: PanelSettings["sessionListPreview"] }
+  | { readonly kind: "set-session-list-side"; readonly side: PanelSettings["sessionListSide"] }
   | { readonly kind: "set-reduce-motion"; readonly on: boolean }
   | { readonly kind: "set-diff-colors"; readonly mode: "theme" | "standard" }
   | { readonly kind: "change-header"; readonly change: HeaderChange }
@@ -145,7 +145,7 @@ export interface SettingKeys { readonly row: string; readonly write: string }
  *  choice lands last. A toggle or a cycle has no value of its own, so a
  *  repeat joins it. Pass the displayed settings, and the seat for its
  *  own changes, for controls whose target comes from the current panel. */
-export function settingKeys(action: InlineSettingAction, settings?: ShownSettings, seat?: PanelSeat): SettingKeys {
+export function settingKeys(action: InlineSettingAction, settings?: PanelSettings, seat?: PanelSeat): SettingKeys {
   const target = settingTarget(action)
   const row = settingRowKey(target)
   const value = settingValue(action)
@@ -241,7 +241,7 @@ const WORKSPACE_SWITCHES = { "set-idle-compaction": "idleCompaction", "set-shell
 /** The switch of the active profile each direct set writes. */
 const PROFILE_SWITCHES = { "set-git-ai-attribution": "gitAiAttribution", "set-allow-training-routes": "allowTrainingRoutes" } as const
 
-async function resetDefaults(connection: RuntimeConnection, profileId: string, current: ShownSettings, autoInstall: UpdateAutoInstall | undefined): Promise<SettingOutcome> {
+async function resetDefaults(connection: RuntimeConnection, profileId: string, current: PanelSettings, autoInstall: UpdateAutoInstall | undefined): Promise<SettingOutcome> {
   if (current.profileId !== profileId) return { kind: "notice", severity: "warning", message: RESET_PROFILE_CHANGED }
   const applyPolicies = prepareSettingsReset(current.capabilities, autoInstall)
   if (!applyPolicies) return { kind: "notice", severity: "warning", message: RESET_POLICIES_PENDING }
@@ -392,14 +392,14 @@ async function toggleAutoInstall(connection: RuntimeConnection, state: UpdateAut
 }
 
 /** Chooses the place of project data, and says what follows for the projects. */
-async function writeProjectData(connection: RuntimeConnection, value: ShownSettings["projectData"], place: ShownSettings["projectData"]): Promise<SettingOutcome> {
+async function writeProjectData(connection: RuntimeConnection, value: PanelSettings["projectData"], place: PanelSettings["projectData"]): Promise<SettingOutcome> {
   if (place === value) return { kind: "applied" }
   const outcome = await writeSetting(connection, { id: "projectData", expected: { kind: "value", value }, desired: place })
   return outcome.kind === "applied" ? { kind: "notice", severity: "info", message: PROJECT_DATA_COPY.chosen[place] } : outcome
 }
 
 /** Writes one edit of the project's header against the readings and tabs in force. */
-async function writeHeader(connection: RuntimeConnection, { header, headerTabs }: ShownSettings, action: Extract<InlineSettingAction, { readonly kind: "change-header" | "set-header-tabs" }>): Promise<SettingOutcome> {
+async function writeHeader(connection: RuntimeConnection, { header, headerTabs }: PanelSettings, action: Extract<InlineSettingAction, { readonly kind: "change-header" | "set-header-tabs" }>): Promise<SettingOutcome> {
   if (action.kind === "set-header-tabs") {
     if (action.count === headerTabs) return { kind: "applied" }
     return writeProjectSetting(connection, { id: "headerTabs", expected: { kind: "value", value: headerTabs }, desired: action.count })
@@ -466,7 +466,7 @@ async function saveSeatSpeed(connection: RuntimeConnection, { scope, slot }: Sea
  *  force when it runs, not the one its row showed at the tap. A setting that
  *  `current` no longer lists keeps the row's value, and the runtime refuses
  *  the write if that value is stale. */
-function moduleSettingInForce<S extends PanelModuleSetting>(current: ShownSettings, setting: S): S {
+function moduleSettingInForce<S extends PanelModuleSetting>(current: PanelSettings, setting: S): S {
   const id = moduleSettingId(setting)
   return current.moduleSettings.find((candidate): candidate is S => candidate.control === setting.control && moduleSettingId(candidate) === id) ?? setting
 }

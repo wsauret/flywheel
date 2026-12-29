@@ -1,4 +1,4 @@
-import { currentOf } from "../../../../../src/protocol/client/runtime/reading/reading.js"
+import { currentOf } from "../../../../../src/protocol/client/reading.js"
 import { HOST_ACTION_NAMES } from "../../../../../src/protocol/client/host/host-action-names.js"
 import { Key } from "@solid-primitives/keyed"
 import { scrollEdges } from "../../controls/scroll-edges.js"

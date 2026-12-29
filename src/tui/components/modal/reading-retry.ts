@@ -1,4 +1,4 @@
-import { newerOf, type Held } from "../../../protocol/client/runtime/reading/reading.js"
+import { newerOf, type Held } from "../../../protocol/client/reading.js"
 
 /** The key that reads a failed value again, in a modal whose letters type into a field. */
 export const READING_RETRY_HOTKEY = "ctrl+r"

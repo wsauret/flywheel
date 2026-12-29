@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { READING } from "../../../../../src/protocol/client/runtime/reading/reading.js"
+import { READING } from "../../../../../src/protocol/client/reading.js"
 import { describe, expect, test } from "bun:test"
 const { testRender } = await import("../../../../helpers/tui-render.js")
 const { createSignal, createRoot } = await import("solid-js")

@@ -1,6 +1,6 @@
 import type { Accessor, JSX } from "solid-js"
 import type { RuntimeAuthProfileView, RuntimeAuthStatusScope, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import type { Held } from "../../../../../protocol/client/runtime/reading/reading.js"
+import type { Held } from "../../../../../protocol/client/reading.js"
 import type { HeldReading } from "../../../state/domains/create-reading.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import type { ExternalUrlOpener } from "../../../../../infra/substrate/output/notify/open-external-url.js"
@@ -82,9 +82,8 @@ export interface AuthModalHook {
   apiKeyDraft: Accessor<string>
   authInputPresentation: Accessor<TextEditorPresentation>
   profile: Accessor<RuntimeAuthProfileView | undefined>
-  /** The auth that the modal draws, which its frame marks while it stands in, and Retry for a failed one. */
+  /** The auth that the modal draws, whose frame says that it is read or why it failed. */
   auth: Accessor<Held<RuntimeAuthView>>
-  retryAuth: () => void
   openAuthModal: () => void
   /** Push over Models when nested, otherwise open from the settings tree. */
   openAvailableModels: (nested?: boolean, defaults?: HeldReading<RuntimeAuthView>) => void

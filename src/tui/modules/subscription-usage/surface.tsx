@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { currentOf, shownOf } from "../../../protocol/client/runtime/reading/reading.js"
+import { currentOf, shownOf } from "../../../protocol/client/reading.js"
 import type { TuiControllerHost } from "../../tui-module.js"
 import type { ModalContext } from "../../components/modal-stack.js"
 import { UsageModal } from "./modal.js"

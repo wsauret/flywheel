@@ -1,8 +1,9 @@
 import { createMemo, createResource, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
 import type { AttachedRuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
 import { createReadRetry, type ReadTimers } from "../../../../protocol/client/runtime/background-reads.js"
-import { failedReading, hold, IDLE, keepEqual, READING, shownOf, type Held, type Reading } from "../../../../protocol/client/runtime/reading/reading.js"
-import { createHeldView, type HeldViewOptions } from "../../../../protocol/client/runtime/reading/held-view.js"
+import { hold, IDLE, keepEqual, READING, shownOf, type Held, type Reading } from "../../../../protocol/client/reading.js"
+import { failedReading } from "../../../../protocol/client/runtime/connection-failures.js"
+import { createHeldView, type HeldViewOptions } from "../../../../protocol/client/runtime/held-view.js"
 
 /** One scope to read. A new `key` names another scope. A new `revision` reads the same scope again, as for a changed
  *  period or catalog. `read` is undefined while the scope waits for another reading, so the surface keeps what it shows. */
