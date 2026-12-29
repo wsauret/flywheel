@@ -1,0 +1,70 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 289,785,787,807,815-823,839
+src/protocol/client/session/session-list-groups.ts
+  h_4b47e9e4a8b456 139,174-175
+src/tui/hooks/overlays/modals/session/use-session-modal-types.ts
+  h_4b47e9e4a8b456 9,53-54
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 64,82,692
+src/tui/modals/session-picker/picker-rows.ts
+  h_4b47e9e4a8b456 30-31,109,131
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 140-141
+src/tui/modals/session-picker/session-list-column.tsx
+  h_4b47e9e4a8b456 48
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 43-44,121,304-305,349-350,374-375
+src/tui/modals/session-picker/session-picker-row.tsx
+  h_4b47e9e4a8b456 33-34,68-71,126,131,179
+src/tui/shell/terminal/chat-hops.ts
+  h_4b47e9e4a8b456 17,34
+src/tui/shell/terminal/chat-visits.ts
+  h_4b47e9e4a8b456 16-18,34-35
+src/tui/shell/terminal/session-drawer.tsx
+  h_4b47e9e4a8b456 24,124,160,191,195,197-216,279,355-358
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 103
+tests/unit/protocol/client/session/session-list-groups.test.ts
+  h_4b47e9e4a8b456 95,101
+tests/unit/tui/hooks/_session-modal-fixtures.ts
+  h_4b47e9e4a8b456 146
+tests/unit/tui/hooks/overlays/create-modals-startup-consent.test.ts
+  h_4b47e9e4a8b456 130
+tests/unit/tui/hooks/overlays/modals/session/_session-project-list.ts
+  h_4b47e9e4a8b456 8,23,74
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-projects.test.ts
+  h_4b47e9e4a8b456 109,116,118,407,424
+tests/unit/tui/modals/session-picker/picker-rows.test.ts
+  h_4b47e9e4a8b456 20,68,139,143,150-156
+tests/unit/tui/modals/session-picker/session-picker-row.test.ts
+  h_4b47e9e4a8b456 61-62,157-164
+tests/unit/tui/modals/session-picker/session-picker-text-entry.test.tsx
+  h_4b47e9e4a8b456 74
+tests/unit/tui/modals/session-picker/session-preview-pane.test.tsx
+  h_4b47e9e4a8b456 449,455,461
+tests/unit/tui/shell/terminal/chat-hops.test.ts
+  h_4b47e9e4a8b456 16,20,27,54-64
+tests/unit/tui/shell/terminal/session-drawer-layout.test.tsx
+  h_4b47e9e4a8b456 348
+tests/unit/tui/shell/terminal/session-drawer.test.tsx
+  h_4b47e9e4a8b456 156,165-167,185-219,368-369,595-597,603-604,607,609
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 484-486,497,499,507,509
+tests/unit/tui/shell/terminal/terminal-shortcuts.test.ts
+  h_4b47e9e4a8b456 18,22
+webview/src/app/sessions/rows/account-items.test.ts
+  h_4b47e9e4a8b456 47
+webview/src/app/sessions/rows/account-items.ts
+  h_4b47e9e4a8b456 109
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "98e6f76326fda82a0e3cffa6ee8c4edf79262c12",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
