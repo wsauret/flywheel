@@ -1,0 +1,30 @@
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 431
+docs/architecture.md
+  h_4b47e9e4a8b456 630
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 783,815
+src/protocol/client/session/session-list-groups.ts
+  h_4b47e9e4a8b456 146-147
+src/tui/modals/session-picker/picker-rows.ts
+  h_4b47e9e4a8b456 53-54,80,112-117,129
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 57
+tests/integration/local/terminal-session-list.test.ts
+  h_4b47e9e4a8b456 111,113-116
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-projects.test.ts
+  h_4b47e9e4a8b456 109,131-135,381-382,386,399,416,424,485-488
+tests/unit/tui/modals/session-picker/picker-rows.test.ts
+  h_4b47e9e4a8b456 54,56,59,61,65-77,127-128,130-131
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ea2b336f28bf2698e19169a5d0234227899472b1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
