@@ -1,0 +1,78 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 289-291,779-782,785,849,853-857
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 35-39,171
+webview/editor/vscode-theme.css
+  h_4b47e9e4a8b456 70-72
+webview/local/theme.css
+  h_4b47e9e4a8b456 15-17
+webview/local/theme.test.ts
+  h_4b47e9e4a8b456 8,37-42
+webview/phone/host-theme.css
+  h_4b47e9e4a8b456 3-5,16,18,25,73,92
+webview/phone/main.tsx
+  h_4b47e9e4a8b456 138-139,157-159
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 552-560,567,614,643
+webview/src/app/sessions/account-arrival.test.ts
+  h_4b47e9e4a8b456 274,293-303,467,481
+webview/src/app/sessions/machine-title.test.ts
+  h_4b47e9e4a8b456 1-14
+webview/src/app/sessions/machine-title.ts
+  h_4b47e9e4a8b456 1-8
+webview/src/app/sessions/placement-button.tsx
+  h_4b47e9e4a8b456 12-13,23
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 7,247-254,256-257,264,268,271,273,277-278,285,354,357,389-405
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 18,21,205,218,234,279
+webview/src/app/sessions/project-chip.tsx
+  h_4b47e9e4a8b456 1-10
+webview/src/app/sessions/rows/account-items.test.ts
+  h_4b47e9e4a8b456 42-43
+webview/src/app/sessions/rows/account-items.ts
+  h_4b47e9e4a8b456 7,12-14,18,107,119
+webview/src/app/sessions/session-browser.tsx
+  h_4b47e9e4a8b456 2,14,16,56-58,63-65,140,150,164-166,182,227,238-241,243-246,248,250-251,261-265
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 5,71,77-81,98,127-128,253-254,282-288,314
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 6,15-16,181,190,207,222,280-281,308-310,331,352-354,379,383
+webview/src/app/sheets/settings/appearance.test.ts
+  h_4b47e9e4a8b456 82-87
+webview/src/app/sheets/settings/theme-style.ts
+  h_4b47e9e4a8b456 36,72-73,79-80,127
+webview/src/app/theme-continuity.test.ts
+  h_4b47e9e4a8b456 24,32
+webview/src/app/toolbar/session-mark.tsx
+  h_4b47e9e4a8b456 3-4
+webview/src/client/session/view-state.test.ts
+  h_4b47e9e4a8b456 139
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 552-554,558
+webview/src/host.ts
+  h_4b47e9e4a8b456 217-221
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 74-75,115,126-128,447-448,455-467,470-498
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 3-28,52-57,64,66-67,69,71-86,96-117,133,138,150,154,156,159-160,164,166,173-175,178-180,188,190,192,195-203,206-233,236,240-241,245-248,251-252,260,262-265,283-298,328,333,335-337,340,345,347,349,351-354,368,374-415,474,500,503-522,524-526,529-536,539,543,549-551,554-557,564,566-567,569-571,577-581,608
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 240-243
+webview/src/styles/tokens.css
+  h_4b47e9e4a8b456 24-27,76-77,115-121
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 306,316,338
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 158-169
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "989e5ad6df69332539c76198a947d1d61b3d2481",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
