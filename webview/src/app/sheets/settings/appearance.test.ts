@@ -113,13 +113,13 @@ test("system project colors follow the host ground even while the phone still sh
           }
         }
       }
-      assert.equal(ui.style()?.["--fw-project-0"], "#c78bee")
+      assert.equal(ui.style()?.["--fw-project-0"], "#caade6")
       checkSelection("#3a3937", "#343330")
       background = light["host-bg"]
       scheme.matches = true
       scheme.dispatchEvent(new Event("change"))
       const system = ui.style()
-      assert.equal(system?.["--fw-project-0"], "#7a43a1")
+      assert.equal(system?.["--fw-project-0"], "#5e3982")
       checkSelection("#d5d4d2", "#e9e9e9")
       ui.publish("github")
       background = ui.style()!["--fw-bg"]!

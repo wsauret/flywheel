@@ -110,7 +110,7 @@ describe("SessionPickerRow", () => {
     const [heading] = await rowLines({ kind: "new", id: "new", project: named }, { selected: true })
     const fg = chunkOf(heading, named.label)?.fg
     expect(fg).toBeDefined()
-    expect(fg).toEqual(RGBA.fromHex("#bb8df2"))
+    expect(fg).toEqual(RGBA.fromHex("#c1ace7"))
     for (const factsBeside of [false, true]) {
       const lines = await rowLines(pickerRow(session(), { project: named, projectName: named.label }), { selected: true, factsBeside })
       expect(chunkOf(lines.flat(), named.label)?.fg).toEqual(fg)
