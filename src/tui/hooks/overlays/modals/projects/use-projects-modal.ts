@@ -122,6 +122,7 @@ export function useProjectsModal(deps: ProjectsModalDeps): ProjectsModalHook {
   function openProjectsModal(): void {
     batch(() => {
       entry = deps.modal.replace(deps.renderModal, { onKey: handleKey, onPaste: handlePaste, onClose: closed })
+      selection.reset()
       setReader(createAccountProjectsReader({ connect: deps.projects.connect, changed: publish }))
     })
   }
@@ -284,7 +285,7 @@ export function useProjectsModal(deps: ProjectsModalDeps): ProjectsModalHook {
     const row = rows()[selection.cursor()]
     const action = matchAction(key, actions())
     if (row === undefined || action === undefined) return false
-    action.run(row)
+    if (selection.claim()) action.run(row)
     return true
   }
 

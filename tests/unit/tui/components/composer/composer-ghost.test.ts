@@ -1,4 +1,5 @@
-import { expect, it } from "bun:test"
+import { describe, expect, it } from "bun:test"
+import { createSignal } from "solid-js"
 import { createTextAttributes } from "@opentui/core"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
@@ -80,4 +81,51 @@ it.each(["/se foo", "please /se foo"])("shows no hint over text after the caret 
   } finally {
     result.renderer.destroy()
   }
+})
+
+describe.each(["/", "/se"])("the highlighted command of %s", (text) => {
+  const row = (id: string) => ({ id, value: `/${id}`, title: id, footer: `/${id}` })
+  const base = [row("settings"), row("sessions"), row("select")]
+
+  /** The popup with /sessions highlighted, after the catalog changed to `next`. */
+  async function change(next: typeof base) {
+    const draftCache = createDraftCache()
+    draftCache.set("chat-1", { text, pastes: [], attachments: [] })
+    const [catalog, setCatalog] = createSignal(base)
+    const submitted: string[] = []
+    const result = await mountPrompt({
+      draftCache, foregroundId: () => "chat-1", kittyKeyboard: true, slashCatalog: catalog, dispatchableNames: () => [],
+      onSubmit: ({ text: sent }) => { submitted.push(sent); return true },
+    })
+    await result.renderOnce()
+    result.mockInput.pressArrow("down")
+    setCatalog(next)
+    await result.renderOnce()
+    const click = async (command: string) => {
+      const lines = result.captureCharFrame().split("\n")
+      const y = lines.findIndex((line) => line.includes(command))
+      await result.mockMouse.click(lines[y]!.indexOf(command), y)
+    }
+    return { input: result.mockInput, submitted, click, draft: () => draftCache.get("chat-1").text, [Symbol.dispose]() { result.renderer.destroy() } }
+  }
+
+  it("is the one that Enter submits after another command arrives above it", async () => {
+    using popup = await change([row("serve"), ...base])
+    popup.input.pressEnter()
+    expect(popup.submitted).toEqual(["/sessions "])
+  })
+
+  it("gives way to its neighbour when it leaves, which the first key or click only confirms", async () => {
+    // A bare slash has no hint for Right to accept.
+    for (const name of ["enter", "tab", "click", ...(text === "/" ? [] : ["right"])]) {
+      using popup = await change([base[0]!, base[2]!])
+      if (name === "enter") popup.input.pressEnter()
+      else if (name === "tab") popup.input.pressTab()
+      else if (name === "right") popup.input.pressArrow("right")
+      else await popup.click("/select")
+      expect([popup.submitted, popup.draft()], name).toEqual([[], text])
+      popup.input.pressEnter()
+      expect(popup.submitted, name).toEqual(["/select "])
+    }
+  })
 })

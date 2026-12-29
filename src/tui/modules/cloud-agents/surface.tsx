@@ -12,13 +12,13 @@ import { driveCloudAgentsSurface } from "../../../protocol/modules/cloud-agents/
 import { Button } from "../../components/controls/button.js"
 import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 import { createListModalKeys, type ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
-import { firstSelectableRow } from "../../components/modal/select/modal-select-helpers.js"
 import { ModalSelect } from "../../components/modal/select/modal-select.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { ModalFrame } from "../../components/modal/modal-frame.js"
 import type { ModalHandle } from "../../components/modal-stack.js"
 import { useModalDimensions } from "../../components/modal/use-modal-dimensions.js"
 import { useTheme } from "../../context/theme.js"
+import { createKeyedListSelection } from "../../hooks/overlays/modals/create-keyed-list-selection.js"
 import { copyNotice } from "../../terminal/clipboard.js"
 import { BOLD } from "../../terminal/text-attributes.js"
 import type { TuiControllerHost } from "../../tui-module.js"
@@ -28,13 +28,12 @@ type Control = Extract<CloudAgentsItem, { readonly kind: "choice" | "switch" | "
 
 const isControl = (item: CloudAgentsItem): item is Control => item.kind === "choice" || item.kind === "switch" || item.kind === "disclosure" || item.kind === "action"
 
-/** One opening: the shared driver holds what the surface shows, and this holds the cursor and the open list of choices. */
+/** One opening: the shared driver holds what the surface shows, and this holds the two highlights and which list of choices is open. */
 function createCloudAgentsModel(host: Host, argument: string | undefined, close: () => void) {
   const view = createMemo(() => host.read(cloudAgentsDomain) ?? undefined)
   const [state, setState] = createSignal(cloudAgentsStart(argument, untrack(view)))
   const [now, setNow] = createSignal(Date.now())
-  const [cursorId, setCursorId] = createSignal<string>()
-  const [list, setList] = createSignal<{ readonly choice: "profile" | "region"; readonly cursor: number }>()
+  const [list, setList] = createSignal<"profile" | "region">()
   const scroll = createModalScrollController()
 
   const driver = driveCloudAgentsSurface({
@@ -54,29 +53,33 @@ function createCloudAgentsModel(host: Host, argument: string | undefined, close:
 
   const screen = createMemo(() => { const current = view(); return current && cloudAgentsScreen(current, state(), { now: now(), formatClock, formatDateTime, opensBrowser: host.runtimeOpensBrowser }) })
   const page = createMemo(() => screen()?.page)
-  createEffect(on(page, () => { scroll.scrollTo(0) }, { defer: true }))
   const controls = createMemo(() => screen()?.items.filter(isControl) ?? [])
-  const cursor = createMemo(() => Math.max(0, controls().findIndex(({ id }) => id === cursorId())))
-  const selected = createMemo(() => controls()[cursor()]?.id)
+  const selection = createKeyedListSelection(() => controls().map(({ id }) => id))
+  createEffect(on(page, () => { selection.reset(); scroll.scrollTo(0) }, { defer: true }))
 
-  const listed = createMemo(() => { const open = list(); return open && controls().find((item) => item.kind === "choice" && item.id === open.choice) })
+  const listed = createMemo(() => { const open = list(); return open && controls().find((item) => item.kind === "choice" && item.id === open) })
   const options = createMemo(() => { const item = listed(); return item?.kind === "choice" ? item.options.map((value, rowIndex) => ({ kind: "option" as const, id: value, rowIndex, option: { id: value, title: value, value } })) : [] })
+  const optionSelection = createKeyedListSelection(() => options().map(({ id }) => id))
 
   function activate(id: string): void {
-    const item = controls().find((control) => control.id === id)
-    if (item === undefined) return
-    setCursorId(id)
+    const index = controls().findIndex((control) => control.id === id)
+    const item = controls()[index]
+    if (item === undefined || !selection.claim(index)) return
     if (item.kind !== "choice") driver.act(item.id, item.act)
     else if (item.id === "scope") {
       const other = item.options.find((option) => option !== item.value)
       if (other !== undefined) driver.choose(item.id, other)
-    } else setList({ choice: item.id, cursor: Math.max(0, item.options.indexOf(item.value ?? "")) })
+    } else {
+      setList(item.id)
+      optionSelection.choose(item.value)
+    }
   }
   function choose(index: number): void {
     const open = list()
     const row = options()[index]
+    if (open === undefined || row === undefined || !optionSelection.claim(index)) return
     setList(undefined)
-    if (open !== undefined && row !== undefined) driver.choose(open.choice, row.option.value)
+    driver.choose(open, row.option.value)
   }
   function back(): void {
     const to = screen()?.back
@@ -86,10 +89,9 @@ function createCloudAgentsModel(host: Host, argument: string | undefined, close:
   }
   const canGoBack = () => list() !== undefined || screen()?.back !== undefined
 
-  const moveTo = (index: number): void => { setCursorId(controls()[index]?.id) }
   const pageKeys = createListModalKeys<Control>({
-    rows: controls, cursor, setCursor: moveTo, selectable: () => true,
-    onSelect: () => { const id = selected(); if (id !== undefined) activate(id) },
+    rows: controls, cursor: selection.cursor, setCursor: selection.select, selectable: () => true,
+    onSelect: () => { const id = selection.key(); if (id !== undefined) activate(id) },
     onClose: back,
     extra: (event) => {
       const name = event.name.toLowerCase()
@@ -98,16 +100,15 @@ function createCloudAgentsModel(host: Host, argument: string | undefined, close:
       if (paged === undefined && step === undefined) return false
       event.preventDefault?.()
       if (paged !== undefined) scroll.pageBy(paged)
-      else if (step !== undefined && controls().length > 0) moveTo((cursor() + step + controls().length) % controls().length)
+      else if (step !== undefined && controls().length > 0) selection.select((selection.cursor() + step + controls().length) % controls().length)
       return true
     },
   })
   const listKeys = createListModalKeys({
-    rows: options, cursor: () => list()?.cursor ?? firstSelectableRow(options()),
-    setCursor: (index) => { setList((open) => open && { ...open, cursor: index }) }, onSelect: choose, onClose: back,
+    rows: options, cursor: optionSelection.cursor, setCursor: optionSelection.select, onSelect: choose, onClose: back,
   })
   const key = (event: ListModalKeyEvent): void => { (list() === undefined ? pageKeys : listKeys)(event) }
-  return { screen, page, selected, cursorId, list, listed, options, choose, activate, back, canGoBack, key, close, scroll }
+  return { screen, page, selected: selection.key, navigationRevision: selection.revision, listCursor: optionSelection.cursor, list, listed, options, choose, activate, back, canGoBack, key, close, scroll }
 }
 type CloudAgentsModel = ReturnType<typeof createCloudAgentsModel>
 
@@ -132,8 +133,9 @@ function CloudAgentsModal(props: { readonly model: CloudAgentsModel }) {
     onCleanup(() => { props.model.scroll.detach(); props.model.scroll.reset() })
   }))
   // Only the person's own move scrolls. An update from the runtime leaves the reader where they are.
-  createEffect(on([() => props.model.cursorId(), viewport], ([id, scrollbox]) => {
-    const element = id === undefined ? undefined : scrollbox?.content.findDescendantById(controlId(id))
+  createEffect(on([() => props.model.navigationRevision(), viewport], ([revision, scrollbox]) => {
+    const id = props.model.selected()
+    const element = revision === 0 || id === undefined ? undefined : scrollbox?.content.findDescendantById(controlId(id))
     if (element) props.model.scroll.scrollIntoView(element, { preferTop: true })
   }))
   // A page keeps one height while what it reads arrives, so nothing on it moves. The short first page has no reading.
@@ -148,9 +150,9 @@ function CloudAgentsModal(props: { readonly model: CloudAgentsModel }) {
         </scrollbox>
       </Show>
       <box paddingTop={1}><ModalFooter rows={[footer()]} /></box>
-    </>}>{(list) =>
-      <ModalSelect result={{ rows: props.model.options(), totalMatches: props.model.options().length, capped: false }} cursor={list().cursor} current={currentChoice(props.model.listed())} theme={theme} listMaxHeight={listMaxHeight()} onRowClick={props.model.choose} footerRows={[footer()]} />
-    }</Show>
+    </>}>
+      <ModalSelect result={{ rows: props.model.options(), totalMatches: props.model.options().length, capped: false }} cursor={props.model.listCursor()} current={currentChoice(props.model.listed())} theme={theme} listMaxHeight={listMaxHeight()} onRowClick={props.model.choose} footerRows={[footer()]} />
+    </Show>
   </ModalFrame>
 }
 

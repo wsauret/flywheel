@@ -2,9 +2,11 @@
 
 import { describe, expect, it } from "bun:test"
 import { testRender } from "@opentui/solid"
-import { createTextAttributes } from "@opentui/core"
+import { batch, createSignal } from "solid-js"
+import { createTextAttributes, ScrollBoxRenderable, type Renderable } from "@opentui/core"
 import flywheelTheme from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { ModalSelect } from "../../../../../../src/tui/components/modal/select/modal-select.js"
+import { flattenWithCategories } from "../../../../../../src/tui/components/modal/select/modal-select-helpers.js"
 import type { ModalSelectOption, FilteredResult } from "../../../../../../src/tui/components/modal/select/modal-select-types.js"
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 import { ThemeProvider } from "../../../../../../src/tui/context/theme.js"
@@ -16,7 +18,92 @@ function option(id: string): ModalSelectOption<string> {
   return { id, title: id, value: id, footer: "hint" }
 }
 
+const ids = (count: number) => Array.from({ length: count }, (_, index) => `row-${index}.`)
+const resultOf = (list: readonly string[], category?: (id: string) => string) =>
+  flattenWithCategories(list.map((id) => ({ id, title: id, value: id, ...(category ? { category: category(id) } : {}) })), true)
+
+/** An 8-line list whose rows, highlight and height the test publishes. */
+async function mountList(initial: FilteredResult<string> = resultOf(ids(30))) {
+  const [result, setResult] = createSignal(initial)
+  const [cursor, setCursor] = createSignal(0)
+  const [height, setHeight] = createSignal(8)
+  const clicked: string[] = []
+  const rendered = await testRender(() => (
+    <ThemeProvider mode="dark">
+      <ModalFrame title="Select" width={40} onClose={() => {}}>
+        <ModalSelect result={result()} cursor={cursor()} theme={theme} listMaxHeight={height()} footerRows={["Enter open"]}
+          onRowClick={(index) => { const row = result().rows[index]; if (row?.kind === "option") clicked.push(row.id) }} />
+      </ModalFrame>
+    </ThemeProvider>
+  ), { width: 40, height: 20 })
+  const settle = async () => { await rendered.renderOnce(); await rendered.renderOnce() }
+  await settle()
+  const find = (node: Renderable): ScrollBoxRenderable | undefined => node instanceof ScrollBoxRenderable ? node : node.getChildren().map(find).find((box) => box !== undefined)
+  const box = find(rendered.renderer.root)
+  if (!box) throw new Error("the list has no scroll box")
+  const lines = () => rendered.captureCharFrame().split("\n")
+  return {
+    rendered, box, clicked, settle, setResult, setCursor, setHeight, lines,
+    rows: () => box.content.getChildren(),
+    /** The first word of each line of the viewport. */
+    shown: () => lines().slice(box.viewport.screenY, box.viewport.screenY + box.viewport.height).map((line) => line.replace(/[│>\s]+/g, " ").trim()).filter(Boolean),
+    [Symbol.dispose]() { rendered.renderer.destroy() },
+  }
+}
+
 describe("ModalSelect", () => {
+  it("keeps the rows and the reader's place when equal rows arrive while the highlight is out of view", async () => {
+    using list = await mountList()
+    list.box.scrollTo(5)
+    await list.settle()
+    const rows = list.rows()
+    list.setResult(resultOf(ids(30)))
+    await list.rendered.renderOnce()
+    expect([list.box.scrollTop, list.shown()[0]]).toEqual([5, "row-5."])
+    expect(list.rows().every((row, index) => row === rows[index])).toBe(true)
+    await list.settle()
+    await list.rendered.mockMouse.click(6, list.box.viewport.screenY + 2)
+    expect(list.clicked).toEqual(["row-7."])
+  })
+
+  it("shows a row that arrives above the highlight at the top, and holds the reader's rows further down", async () => {
+    using list = await mountList()
+    batch(() => { list.setResult(resultOf(["new", ...ids(30)])); list.setCursor(1) })
+    await list.settle()
+    expect([list.box.scrollTop, list.shown()[0]]).toEqual([0, "new"])
+    list.setCursor(15)
+    await list.settle()
+    const [first] = list.shown()
+    batch(() => { list.setResult(resultOf(["newer", "new", ...ids(30)])); list.setCursor(16) })
+    await list.settle()
+    expect(list.shown()[0]).toBe(first)
+  })
+
+  it("shows the highlight after it moves, after a shorter list, and in a smaller viewport", async () => {
+    using list = await mountList()
+    list.setCursor(20)
+    await list.settle()
+    expect(list.shown()).toContain("row-20.")
+    batch(() => { list.setResult(resultOf(ids(3))); list.setCursor(0) })
+    await list.settle()
+    expect(list.shown()).toEqual(ids(3))
+    batch(() => { list.setResult(resultOf(ids(30))); list.setCursor(29) })
+    await list.settle()
+    expect(list.shown()).toContain("row-29.")
+    list.setCursor(26)
+    list.setHeight(3)
+    await list.settle()
+    expect(list.shown()).toContain("row-26.")
+  })
+
+  it("keeps the order of the rows when a category heading repeats", async () => {
+    const parity = (id: string) => Number(id.slice(4, -1)) % 2 ? "Odd" : "Even"
+    using list = await mountList(resultOf(ids(4), parity))
+    expect(list.shown()).toEqual(["Even", "row-0.", "Odd", "row-1.", "Even", "row-2.", "Odd", "row-3."])
+    list.setResult(resultOf(ids(4).toReversed(), parity))
+    await list.settle()
+    expect(list.shown()).toEqual(["Odd", "row-3.", "Even", "row-2.", "Odd", "row-1.", "Even", "row-0."])
+  })
 
   it("aligns current, status-icon and plain titles and marks a clipped description", async () => {
     const resultModel: FilteredResult<string> = {

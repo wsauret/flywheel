@@ -176,7 +176,7 @@ describe("createSlashSuggestions dismiss", () => {
 })
 
 describe("createSlashSuggestions frequency reactivity", () => {
-  it("reorders the empty-query listing when the frequency map updates", () => {
+  it("reorders the empty-query listing under the highlighted command when the frequency map updates", () => {
     createRoot((dispose) => {
       const [text] = createSignal("/")
       const [frequency, setFrequency] = createSignal<ReadonlyMap<string, number>>(new Map())
@@ -192,8 +192,8 @@ describe("createSlashSuggestions frequency reactivity", () => {
       expect(hook.completedText()).toBe("/sessions ")
       setFrequency(new Map([["papercuts", 3], ["debug-log", 1]]))
       expect(hook.matches().slice(0, 2).map((m) => m.id)).toEqual(["papercuts", "debug-log"])
-      expect(hook.selectedIndex()).toBe(0)
-      expect(hook.completedText()).toBe("/papercuts ")
+      expect(hook.matches()[hook.selectedIndex()]?.id).toBe("sessions")
+      expect(hook.completedText()).toBe("/sessions ")
       dispose()
     })
   })

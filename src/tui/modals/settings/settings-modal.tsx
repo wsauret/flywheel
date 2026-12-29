@@ -6,7 +6,7 @@ import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
 import { MODAL_FRAME_CLOSE_WIDTH, MODAL_FRAME_HORIZONTAL_INSET, ModalFrame, modalFrameBackWidth } from "@tui/components/modal/modal-frame"
 import { displayWidth, truncateToWidth, useWrappedLineCount } from "@tui/terminal/text"
 import { BOLD } from "@tui/terminal/text-attributes"
-import { createEffect, createMemo, createSignal, For, Index, Match, onCleanup, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Index, Match, Show, Switch } from "solid-js"
 import { ModalSelect } from "../../components/modal/select/modal-select.js"
 import type { FilteredResult } from "../../components/modal/select/modal-select-types.js"
 import { refusalReason, type SettingsView, type SettingsVisibleRow } from "./settings-modal-types.js"
@@ -15,7 +15,6 @@ import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { MODAL_CONTROL_COPY, MODAL_FRAME_WIDTHS } from "../../components/modal/modal-copy.js"
 import { ControlledTextField } from "../../components/controls/controlled-text-field.js"
 import { useKeyedListScroll } from "../../components/modal/scroll/use-keyed-list-scroll.js"
-import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 import { fittedScopeMark, scopeMarkText } from "./scope-mark.js"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
 import { SETTINGS_INDEX } from "../../../protocol/settings/setting-catalog.js"
@@ -101,9 +100,13 @@ export function SettingsModal(props: SettingsModalProps) {
   const firstTopic = createMemo(() => visibleItems().findIndex(row => row.kind === "group"))
   const heading = (index: number) => firstTopic() <= 0 ? undefined
     : index === 0 ? SETTINGS_INDEX.quick : index === firstTopic() ? SETTINGS_INDEX.all : undefined
-  const lineAt = (index: number) => index * rowHeight() + (firstTopic() <= 0 ? 0 : index < firstTopic() ? 1 : 2)
-  const lines = createMemo(() => lineAt(visibleItems().length))
-  const counter = createMemo(() => lines() > viewport() * rowHeight() ? `${props.cursor + 1}/${visibleItems().length}` : "")
+  /** The key of each line that the list draws: a heading, a row, and the topic under a search result. */
+  const lineKeys = createMemo(() => visibleItems().flatMap((row, index) => {
+    const label = heading(index)
+    return [...(label === undefined ? [] : [`heading:${label}`]), `row:${row.id}`, ...(rowHeight() === 2 ? [`topic:${row.id}`] : [])]
+  }))
+  const cursorLine = createMemo(() => { const row = visibleItems()[props.cursor]; return row === undefined ? -1 : lineKeys().indexOf(`row:${row.id}`) })
+  const counter = createMemo(() => lineKeys().length > viewport() * rowHeight() ? `${props.cursor + 1}/${visibleItems().length}` : "")
   const titleRoom = createMemo(() => {
     const back = props.view.kind === "list" && props.view.back ? modalFrameBackWidth("Back") : 0
     const accessory = counter() ? displayWidth(counter()) + 1 : 0
@@ -118,18 +121,12 @@ export function SettingsModal(props: SettingsModalProps) {
     return displayWidth(path) <= titleRoom() ? path : truncateToWidth(label, titleRoom())
   })
   const [scrollboxRef, setScrollboxRef] = createSignal<ScrollBoxRenderable>()
-  const listScroll = createModalScrollController()
-  onCleanup(listScroll.detach)
-  createEffect(() => {
-    const scrollbox = scrollboxRef()
-    if (!scrollbox || props.view.kind !== "list") return
-    const line = lineAt(props.cursor)
-    const height = viewport() * rowHeight()
-    const start = heading(props.cursor) && height > 1 ? line - 1 : line
-    const top = scrollbox.scrollTop
-    if (start < top) listScroll.scrollTo(start)
-    else if (line + rowHeight() > top + height) listScroll.scrollTo(line + rowHeight() - height)
-    else listScroll.scrollTo(top)
+  const listLines = () => viewport() * rowHeight()
+  useKeyedListScroll({
+    scrollbox: scrollboxRef, keys: lineKeys, height: listLines,
+    navigationRevision: () => props.view.kind === "list" ? props.view.navigationRevision : undefined,
+    cursor: () => cursorLine() + rowHeight() - 1,
+    anchor: () => cursorLine() - (heading(props.cursor) !== undefined && listLines() > 1 ? 1 : 0),
   })
 
   return (
@@ -147,8 +144,8 @@ export function SettingsModal(props: SettingsModalProps) {
                 <ControlledTextField presentation={view().presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder="search all settings" width={Math.max(1, modalWidth() - 8)} textColor={theme.text} placeholderColor={theme.textMuted} />
               </box>
               <scrollbox
-                ref={(el: ScrollBoxRenderable) => { listScroll.attach(el); setScrollboxRef(el) }}
-                height={Math.max(1, Math.min(lines(), viewport() * rowHeight()))}
+                ref={setScrollboxRef}
+                height={Math.max(1, Math.min(lineKeys().length, listLines()))}
                 scrollbarOptions={{ visible: false }}
               >
                 <Index each={visibleItems()} fallback={<text fg={theme.textMuted}>{view().presentation.value.trim() ? "No matches" : "No settings"}</text>}>
@@ -178,6 +175,7 @@ export function SettingsModal(props: SettingsModalProps) {
               <ModalSelect
                 result={markSelected(view().result, view().selectedIds)}
                 cursor={view().cursor}
+                navigationRevision={view().navigationRevision}
                 theme={theme}
                 listMaxHeight={listMaxHeight()}
                 onRowClick={props.onToggle}
@@ -197,6 +195,7 @@ export function SettingsModal(props: SettingsModalProps) {
               <ModalSelect
                 result={view().result}
                 cursor={view().cursor}
+                navigationRevision={view().navigationRevision}
                 current={view().currentId}
                 theme={theme}
                 listMaxHeight={listMaxHeight()}

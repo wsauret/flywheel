@@ -4,16 +4,36 @@ import type { ScrollBoxRenderable } from "@opentui/core"
 import { ManualClock } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { describe, expect, it } from "bun:test"
-import { createSignal } from "solid-js"
+import { createSignal, Show } from "solid-js"
 import { createComponent } from "solid-js/web"
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { heightEstimatesFromBlocks } from "../../../../../src/tui/transcript/transcript-store/output-height-estimates.js"
 import { wheelProfileFor } from "../../../../../src/tui/transcript/output-window/output-window-wheel.js"
+import { ThemeProvider } from "../../../../../src/tui/context/theme.js"
+import { TickPoolProvider } from "../../../../../src/tui/context/tick-pool-context.js"
+import { OutputWindow } from "../../../../../src/tui/transcript/output-window/output-window.js"
+import { createTranscriptLayoutCache } from "../../../../../src/tui/transcript/output-window/output-window-scroll.js"
 import type { OutputTranscriptView, TranscriptSnapshot, TranscriptStatus } from "../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
 import { makeView as makeLiveView, mutationTranscriptFixture, renderScheduledFrame, renderWindow as renderLiveWindow, transcriptOf } from "./_output-window-transcript.js"
 import { BOLD } from "../../../../../src/tui/terminal/text-attributes.js"
 
 type TranscriptWindow = TranscriptSnapshot["window"]
+
+const SESSION_INTRO = {
+  moduleRows: () => [],
+  runtimeIdentity: () => ({ version: "0.0.0-test", buildId: null }), showBuild: () => false,
+  projectRoot: () => "/scratch/project",
+  accountHome: "/scratch/home",
+  userDataRoot: "/scratch/home/.flywheel",
+  branchName: () => undefined,
+  sessionKind: () => "chat" as const,
+  modelLabel: () => undefined,
+  profileName: () => "default",
+  fontTipDismissed: () => false,
+  onOpenProfile: () => {},
+  availableWidth: () => 60,
+  noProviderReady: () => false,
+}
 
 function textBlock(id: string, content: string): FrontendOutputBlock {
   return { kind: "text", id, content, timestamp: 1 }
@@ -65,10 +85,6 @@ function makeView(initial: TranscriptSnapshot) {
 
 /** `belowRows` sizes a sibling under the transcript that takes rows from it, as the prompt area does. */
 async function renderWindow(view: OutputTranscriptView, belowRows: () => number = () => 0, height = 8, clock?: ManualClock): Promise<{ scrollbox: ScrollBoxRenderable; result: Awaited<ReturnType<typeof testRender>> }> {
-  const [{ OutputWindow }, { ThemeProvider }] = await Promise.all([
-    import("../../../../../src/tui/transcript/output-window/output-window.js"),
-    import("../../../../../src/tui/context/theme.js"),
-  ])
   let scrollbox!: ScrollBoxRenderable
   const result = await testRender(
     () => createComponent(ThemeProvider, {
@@ -81,21 +97,7 @@ async function renderWindow(view: OutputTranscriptView, belowRows: () => number 
           // One row per report on every host: these tests count rows.
           wheel: wheelProfileFor("darwin", {}),
           captureScrollbox: (el: ScrollBoxRenderable) => { scrollbox = el },
-          sessionIntro: {
-            moduleRows: () => [],
-            runtimeIdentity: () => ({ version: "0.0.0-test", buildId: null }), showBuild: () => false,
-            projectRoot: () => "/scratch/project",
-            accountHome: "/scratch/home",
-            userDataRoot: "/scratch/home/.flywheel",
-            branchName: () => undefined,
-            sessionKind: () => "chat" as const,
-            modelLabel: () => undefined,
-            profileName: () => "default",
-            fontTipDismissed: () => false,
-            onOpenProfile: () => {},
-            availableWidth: () => 60,
-            noProviderReady: () => false,
-          },
+          sessionIntro: SESSION_INTRO,
         })
         return (
           <box flexDirection="column" height="100%">
@@ -372,5 +374,52 @@ describe("OutputWindow bottom follow", () => {
     } finally {
       result.renderer.destroy()
     }
+  })
+})
+
+describe("the first frame after a switch back to a chat that ends in a tall table", () => {
+  const table = ["| Name | Value |", "|---|---|", ...Array.from({ length: 70 }, (_, index) => `| cell${index}. | value ${index} |`)].join("\n")
+  const place = (slot: { readonly scrollbox: ScrollBoxRenderable }, frame: string) => ({ atEnd: slot.scrollbox.scrollTop === slot.scrollbox.scrollHeight - slot.scrollbox.viewport.height, firstCell: /cell\d+\./.exec(frame)?.[0], end: frame.includes("cell69.") })
+
+  /** Opens the table chat, scrolls up by `wheel` steps, shows another chat, and comes back. */
+  async function comeBack(before: number, wheel: number) {
+    const chats = {
+      table: transcriptOf([...Array.from({ length: before }, (_, index) => textBlock(`b${index}`, `TOP ${index}`)), textBlock("last", table)]),
+      other: transcriptOf([textBlock("other", "OTHER")]),
+    }
+    const layouts = createTranscriptLayoutCache()
+    const [shown, setShown] = createSignal<keyof typeof chats>("table")
+    let scrollbox!: ScrollBoxRenderable
+    const clock = new ManualClock()
+    const result = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider><Show when={shown()} keyed>{(chat) => (
+      <OutputWindow layoutSlot={layouts(chat)} transcript={chats[chat]} running={false} captureScrollbox={(element) => { scrollbox = element }} sessionIntro={SESSION_INTRO} />
+    )}</Show></TickPoolProvider></ThemeProvider>, { width: 80, height: 20, clock })
+    const settle = async () => { do await renderScheduledFrame(result, clock); while (result.renderer.getSchedulerState().hasScheduledRender) }
+    try {
+      await settle()
+      for (let step = 0; step < wheel; step++) await result.mockMouse.scroll(4, 4, "up")
+      await settle()
+      const left = place({ scrollbox }, result.captureCharFrame())
+      setShown("other")
+      await settle()
+      const painted: typeof left[] = []
+      result.renderer.on("frame", () => { painted.push(place({ scrollbox }, result.captureCharFrame())) })
+      setShown("table")
+      await settle()
+      expect(painted.length).toBeGreaterThan(0)
+      return { left, painted }
+    } finally { result.renderer.destroy() }
+  }
+
+  it.each([0, 1, 3, 6])("shows the end of the table after %i short messages", async (before) => {
+    const { left, painted } = await comeBack(before, 0)
+    expect(left).toMatchObject({ atEnd: true, end: true })
+    for (const frame of painted) expect(frame).toEqual(left)
+  })
+
+  it.each([0, 3, 6])("keeps the row of a reader who scrolled up, after %i short messages", async (before) => {
+    const { left, painted } = await comeBack(before, 5)
+    expect(left).toMatchObject({ atEnd: false, end: false })
+    for (const frame of painted) expect(frame).toEqual(left)
   })
 })

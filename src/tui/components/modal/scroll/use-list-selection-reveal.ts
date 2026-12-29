@@ -15,7 +15,8 @@ export function useListSelectionReveal(deps: {
    *  above the selection show, such as a chat that moves into the first
    *  group. Otherwise, when a data change moves the selected line while it
    *  is in view, it keeps its screen line, so the selection never leaves the
-   *  screen; else the top line keeps its place. */
+   *  screen; else the top line keeps its place. When the selected line leaves
+   *  while it is in view, the line that takes the selection comes into view. */
   selectedKey?: Accessor<string | undefined>
   elements: (viewport: ScrollBoxRenderable) => readonly Renderable[]
   reveal: (viewport: ScrollBoxRenderable) => boolean
@@ -26,6 +27,7 @@ export function useListSelectionReveal(deps: {
   let completion: (() => void) | undefined
   let anchorCompletion: (() => void) | undefined
   let previousKeys: readonly string[] = []
+  let previousSelected: string | undefined
   const cancel = (): void => {
     if (completion) renderer.off("frame", completion)
     completion = undefined
@@ -53,6 +55,7 @@ export function useListSelectionReveal(deps: {
     onCleanup(scroll.detach)
   }))
   createEffect(on([deps.viewport, deps.revision], () => {
+    previousSelected = untrack(() => deps.selectedKey?.())
     cancel()
     releaseAnchor()
     pending = true
@@ -62,7 +65,10 @@ export function useListSelectionReveal(deps: {
     releaseAnchor()
     const keys = deps.fixedKeys?.()
     const oldKeys = previousKeys
+    const oldSelected = previousSelected
+    const selected = untrack(() => deps.selectedKey?.())
     if (keys) previousKeys = keys
+    previousSelected = selected
     if (pending) { complete(); return }
     untrack(() => {
       const viewport = deps.viewport()
@@ -70,8 +76,7 @@ export function useListSelectionReveal(deps: {
       if (keys) {
         const top = viewport.scrollTop
         const line = Math.floor(top)
-        const selected = deps.selectedKey?.()
-        const selectedLine = selected === undefined ? -1 : oldKeys.indexOf(selected)
+        const selectedLine = oldSelected === undefined ? -1 : oldKeys.indexOf(oldSelected)
         // The height the reader saw decides what was in view. The height
         // after this layout is known only on the next frame, so the restore
         // reads it again there and keeps a selection that was in view inside
@@ -79,13 +84,13 @@ export function useListSelectionReveal(deps: {
         const inView = selectedLine >= line && selectedLine < line + viewport.viewport.height && keys.includes(selected ?? "")
         if (line === 0 && !inView) return
         const selectedIndex = keys.indexOf(selected ?? "")
-        const anchorLine = inView ? selectedLine : line
+        const anchorLine = inView && selected === oldSelected ? selectedLine : line
         const key = oldKeys[anchorLine]
         const index = key === undefined ? -1 : keys.indexOf(key)
-        if (index >= 0) {
+        if (index >= 0 || inView) {
           const restore = () => {
             const height = viewport.viewport.height
-            const kept = line === 0 && selectedIndex < height ? 0 : Math.max(0, index - (anchorLine - line)) + top - line
+            const kept = line === 0 && selectedIndex < height ? 0 : index < 0 ? top : Math.max(0, index - (anchorLine - line)) + top - line
             viewport.scrollTo(inView ? Math.min(Math.max(kept, selectedIndex - height + 1), selectedIndex) : kept)
           }
           restore()

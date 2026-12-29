@@ -72,7 +72,7 @@ export function McpModal(props: { list: McpList }) {
           <Show when={servers().length > 0} fallback={<text fg={theme.textMuted}>No MCP servers configured.</text>}>
             <scrollbox ref={setViewport} maxHeight={Math.max(2, listMaxHeight() - switchHeight() - panelHeight())} contentOptions={{ minHeight: 0 }} scrollbarOptions={{ visible: false }}>
               <Key each={servers()} by="name">{(row, index) => <box id={`mcp:${row().name}`} flexShrink={0}>
-                <McpRow row={row()} active={cursor() === index()} width={rowWidth()} onSelect={() => { props.list.select(index()); props.list.repair() }} />
+                <McpRow row={row()} active={cursor() === index()} width={rowWidth()} onSelect={() => props.list.repair(index())} />
                 <Show when={facts(row())}>{(text) => <box paddingLeft={4}><text fg={theme.textMuted} wrapMode="word">{text()}</text></box>}</Show>
                 <Show when={row().description}>{(text) => <box paddingLeft={4}><text fg={theme.textMuted} wrapMode="word">{cursor() === index() ? text() : truncateToWidth(text(), modalWidth() - 10)}</text></box>}</Show>
                 <Show when={cursor() === index() && reason()}>{(text) => <box paddingLeft={4}><text fg={theme.textMuted} wrapMode="word">{text()}</text></box>}</Show>

@@ -13,3 +13,6 @@ export interface StatusRow {
   /** Enter and a click run this instead of copying the row. */
   action?: ModuleRowAction
 }
+
+/** What names a row while its value changes. */
+export const statusRowKey = (row: StatusRow): string => row.id ?? row.label

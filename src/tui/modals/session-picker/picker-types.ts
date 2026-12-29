@@ -116,6 +116,9 @@ export interface SessionPickerResult {
   readonly searchingMessages: boolean
 }
 
+/** The parts of a project heading that act on a press. */
+export type HeadingMark = "start" | "remove" | "color"
+
 /** What the person edits while they rename a chat. */
 export interface SessionRenameState {
   readonly project: FeedProjectChats
@@ -150,8 +153,9 @@ export interface DrawnSessionList {
   renameState: Accessor<SessionRenameState | undefined>
   renamePresentation(field: "title" | "shortTitle"): TextEditorPresentation
   selectModalItem(rowIndex: number): void
-  /** Runs what Enter does on the row. */
-  activateRow(row: SelectablePickerRow): void
+  /** Runs what Enter does on the row, or what the pressed mark of its heading does. It only highlights the row
+   *  while the highlight waits for the person's confirmation. */
+  activateRow(rowIndex: number, mark?: HeadingMark): void
   closeSessionsModal(): void
 }
 

@@ -1,6 +1,7 @@
 import type { Accessor } from "solid-js"
-import { createMemo, createSignal } from "solid-js"
+import { createComputed, createMemo, createSignal, on } from "solid-js"
 import { searchCommandOptions, type CommandOption } from "../../../commands/command-catalog.js"
+import { createKeyedListSelection } from "../../../hooks/overlays/modals/create-keyed-list-selection.js"
 
 /** The leading slash token of the input (`/model`). */
 const LEADING_TOKEN = /^\/[\w:.-]*/
@@ -27,8 +28,11 @@ export interface SlashSuggestionsHook {
   selectedIndex: () => number
   /** Move the highlight, wrapping at either end of the suggestions. */
   moveSelection: (delta: 1 | -1) => void
-  /** Highlight a row; clicks activate directly. */
+  /** Highlight a row. */
   select: (index: number) => void
+  /** Highlights the row that a key or a click aims at, and says whether it may be accepted. It may not when the row
+   *  that the person saw highlighted has just left. */
+  claim: (index?: number) => boolean
   /** The full input text with the leading slash token replaced by the selected
    *  suggestion (trailing space when no arguments follow), or undefined when
    *  nothing is selected. */
@@ -63,7 +67,6 @@ export function createSlashSuggestions(opts: SlashSuggestionsOptions): SlashSugg
     { n: 0, active: false },
   )
   const [dismissed, setDismissed] = createSignal<{ episode: number; token: string }>()
-  const [selection, setSelection] = createSignal<{ revision: number; index: number; value: string }>()
 
   const matches = createMemo<readonly CommandOption[]>(() => {
     const q = query()
@@ -76,6 +79,9 @@ export function createSlashSuggestions(opts: SlashSuggestionsOptions): SlashSugg
     }
     return searchCommandOptions(entries, q)
   })
+
+  const selection = createKeyedListSelection(() => matches().map(({ value }) => value))
+  createComputed(on(queryRevision, selection.reset, { defer: true }))
 
   function visible(): boolean {
     const q = query()
@@ -91,48 +97,37 @@ export function createSlashSuggestions(opts: SlashSuggestionsOptions): SlashSugg
     return d !== undefined && d.episode === episode().n && d.token === query()
   }
 
-  function currentSelection() {
-    const s = selection()
-    return s && s.revision === queryRevision() && matches()[s.index]?.value === s.value ? s : undefined
-  }
-
-  function selectedIndex(): number {
-    return currentSelection()?.index ?? 0
-  }
-
-  function select(index: number): void {
-    const row = matches()[index]
-    if (!row) return
-    setSelection({ revision: queryRevision(), index, value: row.value })
-  }
+  const selected = (): CommandOption | undefined => matches()[selection.cursor()]
 
   return {
     visible,
     matches,
-    selectedIndex,
+    selectedIndex: selection.cursor,
     moveSelection(delta) {
       const len = matches().length
-      if (len === 0) return
-      select((selectedIndex() + delta + len) % len)
+      if (len > 0) selection.select((selection.cursor() + delta + len) % len)
     },
-    select,
+    select(index) {
+      if (matches()[index]) selection.select(index)
+    },
+    claim: selection.claim,
     ghostSuffix() {
       const prefix = query()?.toLowerCase()
-      const selected = matches()[selectedIndex()]
-      if (!prefix || !selected) return ""
-      const name = [selected.id, ...(selected.aliases ?? [])].find(
+      const command = selected()
+      if (!prefix || !command) return ""
+      const name = [command.id, ...(command.aliases ?? [])].find(
         candidate => candidate.length > prefix.length && candidate.toLowerCase().startsWith(prefix),
       )
       return name?.slice(prefix.length) ?? ""
     },
     completedText() {
-      const selected = matches()[selectedIndex()]
-      if (!selected) return undefined
+      const row = selected()
+      if (!row) return undefined
       const input = opts.inputText()
       const token = LEADING_TOKEN.exec(input)?.[0] ?? input
       const rest = input.slice(token.length)
       // Usage belongs to the token the person typed, including an exact alias.
-      const command = selected.aliases?.includes(token.slice(1).toLowerCase()) ? token : selected.value
+      const command = row.aliases?.includes(token.slice(1).toLowerCase()) ? token : row.value
       return `${command}${rest || " "}`
     },
     dismiss() {

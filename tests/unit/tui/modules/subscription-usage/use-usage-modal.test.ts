@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
-import type { UsageAccountsResult, UsageHistoryResult, UsageSpendResult, UsageMetadataResult } from "../../../../../src/protocol/modules/subscription-usage.js"
+import { spendRows, type UsageAccountsResult, type UsageHistoryResult, type UsageSpendResult, type UsageMetadataResult } from "../../../../../src/protocol/modules/subscription-usage.js"
 import type { RuntimeAuthStatusScope } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { RuntimeLaneLost } from "../../../../../src/protocol/client/runtime/connection-failures.js"
 import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"
@@ -283,6 +283,91 @@ describe("useUsageModal unified usage protocol", () => {
     expect(settings.isTop()).toBe(true)
   })
 
+  it("opens the account of a selected model as the person's choice, so its next Enter acts", async () => {
+    const fixture = harness("spend")
+    fixture.hook.openUsageModal(); await tick()
+    fixture.modal.input({ name: "down" })
+    expect([fixture.hook.selectedSourceId(), fixture.hook.selectedModel()]).toEqual(["chatgpt:work", "gpt-5"])
+    fixture.modal.input({ name: "return" }); await tick()
+    expect([fixture.hook.usageView(), fixture.hook.selectedSourceId()]).toEqual(["accounts", "chatgpt:work"])
+    fixture.modal.input({ name: "return" })
+    expect(fixture.hook.resetAttempt()).toMatchObject({ kind: "reviewing", sourceId: "chatgpt:work" })
+  })
+
+  /** Every view holds the same two accounts. */
+  function twoAccounts(initialView?: UsageModalView) {
+    const fixture = harness(initialView)
+    const history = { ...usageHistory, sources: [...usageHistory.sources, { ...usageHistory.sources[0]!, sourceId: "api:openai", label: "OpenAI API" }] }
+    fixture.query.mockImplementation(async (request) => request.type === "usage.metadata" ? usageMetadata : request.type === "usage.history" ? history : request.type === "usage.spend" ? usageSpend : usageAccounts)
+    const press = async (name: string) => { fixture.modal.input({ name }); await tick() }
+    const selected = () => [fixture.hook.usageView(), fixture.hook.selectedSourceId(), fixture.hook.selectedModel()]
+    const spendRow = (sourceId: string | undefined, model?: string) => {
+      const row = spendRows(usageSpend).find((candidate) => candidate.sourceId === sourceId && candidate.model === model)
+      if (!row) throw new Error("Missing Spend row")
+      fixture.hook.selectSpendRow(row)
+    }
+    return { ...fixture, press, selected, spendRow }
+  }
+
+  it.each([["h", "history"], ["tab", "history"], ["a", "accounts"]])("keeps the account of a model row when %s opens a view for the first time", async (key, view) => {
+    const t = twoAccounts("spend")
+    t.hook.openUsageModal(); await tick()
+    t.spendRow("api:openai", "o3")
+    expect(t.selected()).toEqual(["spend", "api:openai", "o3"])
+    await t.press(key)
+    expect(t.selected()).toEqual([view, "api:openai", undefined])
+  })
+
+  it("keeps the first highlighted account in a view that orders the accounts differently", async () => {
+    const t = twoAccounts()
+    t.hook.openUsageModal(); await tick()
+    t.query.mockResolvedValue({ ...usageSpend, sources: usageSpend.sources.toReversed() })
+    await t.press("s")
+    expect(t.selected()).toEqual(["spend", "chatgpt:work", undefined])
+  })
+
+  it.each([["a model", "chatgpt:work", "gpt-5"], ["the total", undefined, undefined], ["an account that Accounts does not hold", "legacy:inactive", undefined]])("acts on the first Enter in Accounts after %s was selected in Spend", async (_row, sourceId, model) => {
+    for (const opened of ["accounts", "spend"] as const) {
+      const t = twoAccounts(opened)
+      t.hook.openUsageModal(); await tick()
+      await t.press("s")
+      t.spendRow(sourceId, model)
+      await t.press("a")
+      expect(t.selected()).toEqual(["accounts", "chatgpt:work", undefined])
+      await t.press("return")
+      expect(t.hook.resetAttempt(), opened).toMatchObject({ kind: "reviewing", sourceId: "chatgpt:work" })
+    }
+  })
+
+  it("returns to the chosen account after a view that does not hold it", async () => {
+    const t = twoAccounts()
+    t.hook.openUsageModal(); await tick()
+    t.hook.setSelectedSourceId("copilot:personal")
+    await t.press("h")
+    expect(t.selected()).toEqual(["history", "chatgpt:work", undefined])
+    await t.press("a")
+    expect(t.selected()).toEqual(["accounts", "copilot:personal", undefined])
+  })
+
+  it("still only confirms the neighbour of a removed account after a view change", async () => {
+    const t = twoAccounts()
+    const [work, ...others] = usageAccounts.sources
+    const first = { ...work!, sourceId: "chatgpt:gone" }
+    t.query.mockResolvedValue({ ...usageAccounts, sources: [first, work!, ...others] })
+    t.hook.openUsageModal(); await tick()
+    expect(t.selected()).toEqual(["accounts", "chatgpt:gone", undefined])
+    t.query.mockResolvedValue(usageAccounts)
+    t.hook.refreshUsage(); await tick()
+    expect(t.selected()).toEqual(["accounts", "chatgpt:work", undefined])
+    t.query.mockResolvedValue(usageHistory)
+    await t.press("h")
+    t.query.mockResolvedValue(usageAccounts)
+    await t.press("a")
+    await t.press("return")
+    expect(t.hook.resetAttempt().kind).toBe("idle")
+    await t.press("return")
+    expect(t.hook.resetAttempt()).toMatchObject({ kind: "reviewing", sourceId: "chatgpt:work" })
+  })
   it("pages the selected Account without moving the source", async () => {
     const fixture = harness()
     const scrollBy = mock((_rows: number) => {})

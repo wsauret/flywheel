@@ -42,6 +42,40 @@ describe("MCP modal", () => {
     } finally { rendered.renderer.destroy() }
   })
 
+  test("a press after the highlighted server left only confirms the row or the action under it", async () => {
+    const row = (name: string): McpStatusRow => ({ ...global, name })
+    const [rows, setRows] = createSignal([row("alpha"), row("beta"), row("gamma")])
+    const commands: FrontendMutation[] = []
+    const answered = async (command: FrontendMutation) => { commands.push(command); return { ok: true as const } }
+    let list!: ReturnType<typeof createMcpList>
+    function Harness() {
+      list = createMcpList({ read: moduleDomainReader(() => ({ servers: rows(), claudeAiConnectors: false })), client: { dispatch: runtimeDispatch({ "mcp.authenticate": answered, "mcp.setEnabled": answered }) }, projectRoot: () => "/work/flow", showToast: () => {}, close: () => {} })
+      return <McpModal list={list} />
+    }
+    const rendered = await testRender(() => <ThemeProvider mode="dark"><Harness /></ThemeProvider>, { width: 80, height: 40 })
+    const press = async (text: string) => {
+      await rendered.renderOnce(); await rendered.renderOnce()
+      const lines = rendered.captureCharFrame().split("\n")
+      const y = lines.findIndex((line) => line.includes(text))
+      await rendered.mockMouse.click(lines[y]!.indexOf(text), y)
+      await rendered.renderOnce()
+    }
+    try {
+      list.key({ name: "down" })
+      setRows([row("alpha"), row("gamma")])
+      await press("Turn off in all projects")
+      expect([commands, list.selected()?.name]).toEqual([[], "gamma"])
+      await press("Turn off in all projects")
+      expect(commands).toMatchObject([{ type: "mcp.setEnabled", server: "gamma" }])
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+      setRows([row("alpha"), row("delta")])
+      await press("delta")
+      expect(commands).toHaveLength(1)
+      await press("delta")
+      expect(commands.at(-1)).toEqual({ type: "mcp.authenticate", server: "delta" })
+    } finally { rendered.renderer.destroy() }
+  })
+
   test("renders scope, sibling controls, pointer disable and Cancel-first review with one footer", async () => {
     const [rows, setRows] = createSignal<readonly McpStatusRow[]>([global])
     const [hydrated, setHydrated] = createSignal(false)
@@ -129,6 +163,7 @@ describe("MCP modal", () => {
       for (const length of [40, 128, 256]) {
         const name = "a".repeat(length)
         setRows([{ ...global, name }])
+        list.select(0)
         list.key({ name: "d" })
         await rendered.renderOnce()
         const question = rendered.captureCharFrame()
@@ -161,6 +196,7 @@ describe("MCP modal", () => {
       expect(rendered.captureCharFrame()).toContain("e  Turn on in flow")
       expect(rendered.captureCharFrame()).toContain("Turned off")
       expect(rendered.captureCharFrame()).toContain("Only in flow")
+      list.select(0)
       list.remove()
       await rendered.renderOnce()
       expect(rendered.captureCharFrame()).toContain("server for all projects")
@@ -200,6 +236,7 @@ describe("MCP modal", () => {
       const compactFrame = () => rendered.captureCharFrame().replace(/[│\s]/g, "")
       expect(compactFrame()).toContain(longName)
       result = Promise.withResolvers<{ ok: true }>()
+      list.select(0)
       await press("Authenticate")
       expect(compactFrame()).toContain(`Authenticating${longName}...`)
       expect(commands.at(-1)).toEqual({ type: "mcp.authenticate", server: longName })

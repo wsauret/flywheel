@@ -49,12 +49,10 @@ export function SessionListColumn(props: {
           now={props.list.pickerNow()}
           confirmDeleteRow={props.list.modalConfirmDelete()}
           deletingRows={props.list.deletingRows()}
-          onRowClick={(index, start) => {
-            const row = props.list.sessionModalResult().rows[index]
-            if (row?.kind === "offer" || row?.kind === "retry") {
-              props.list.selectModalItem(index)
-              props.list.activateRow(row)
-            } else if (row?.kind === "more" || row?.kind === "add" || (row?.kind === "new" && start)) props.list.activateRow(row)
+          onRowClick={(index, mark) => {
+            const kind = props.list.sessionModalResult().rows[index]?.kind
+            const runs = kind === "offer" || kind === "retry" || kind === "more" || kind === "add" || mark !== undefined
+            if (runs) props.list.activateRow(index, mark)
             else props.list.selectModalItem(index)
           }}
           onClose={props.list.closeSessionsModal}

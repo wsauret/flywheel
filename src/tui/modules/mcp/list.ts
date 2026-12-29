@@ -64,30 +64,36 @@ export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "sh
   let active = true
   onCleanup(() => { active = false })
   const select = (index: number) => { if (!pending() && !held()) selection.select(Math.max(0, index)) }
-  /** Runs the one action that repairs the selected row's connection, when its status has one. */
-  const repair = () => {
-    const row = selected()
-    if (!row || held()) return
+  /** The row that an action key or a press acts on, or none while the list takes no action or only confirms the highlight. */
+  const acted = (index = cursor()): McpStatusRow | undefined => {
+    if (!active || pending() || held()) return undefined
+    const row = rows()?.[index]
+    return row !== undefined && selection.claim(index) ? row : undefined
+  }
+  /** Runs the one action that repairs the row's connection, when its status has one. */
+  const repair = (index?: number) => {
+    const row = acted(index)
+    if (!row) return
     const action = mcpRepairAction(row)
     if (action?.kind === "authenticate") operations.run(`Authenticating ${row.name}...`, { type: "mcp.authenticate", server: row.name }, `${row.name} authenticated`, () => active)
     else if (action?.kind === "reconnect") operations.run(`Reconnecting ${row.name}...`, { type: "mcp.reconnect", server: row.name }, `${row.name} connected`, () => active)
   }
   const project = () => projectNameOf(host.projectRoot())
   const setEnabled = (projectOnly = false) => {
-    const row = selected()
-    if (!row || held()) return
+    const row = acted()
+    if (!row) return
     const action = projectOnly ? mcpProjectEnabledAction(row, project()) : mcpEnabledAction(row, project())
     if (action) operations.run(`Turning ${action.enabled ? "on" : "off"} ${row.name}...`, { type: "mcp.setEnabled", server: row.name, scope: action.scope, enabled: action.enabled, expected: row.expected }, `${row.name} ${action.enabled ? "on" : "off"}`, () => active)
   }
   const setClient = () => {
-    const row = selected()
-    if (!row || held()) return
+    const row = acted()
+    if (!row) return
     const action = mcpClientAction(row)
     if (action) operations.run(`Switching ${row.name}...`, { type: "mcp.setClient", server: row.name, scope: row.definitionScope, client: action.client, expected: row.expected }, `${row.name} uses ${action.client === "claude" ? "Claude" : "Flywheel"} as client`, () => active)
   }
   const describe = () => {
-    const row = selected()
-    if (!row || held() || pending() || mcpDescriptionLabel(row) === undefined) return
+    const row = acted()
+    if (!row || mcpDescriptionLabel(row) === undefined) return
     setEditing({ row, value: row.description ?? "" })
     editor.resetEphemeralState()
   }
@@ -110,7 +116,7 @@ export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "sh
     if (on === undefined || held()) return
     operations.run(`Turning ${on ? "off" : "on"} claude.ai connectors...`, { type: "mcp.setClaudeAiConnectors", enabled: !on }, `claude.ai connectors ${on ? "off" : "on"}`, () => active)
   }
-  const remove = () => { const row = selected(); if (active && row && mcpRemovable(row) && !pending() && !held()) setReview({ row, focus: 0 }) }
+  const remove = () => { const row = acted(); if (row && mcpRemovable(row)) setReview({ row, focus: 0 }) }
   const cancel = () => { if (!pending()) setReview(undefined) }
   const confirm = () => {
     const state = review()

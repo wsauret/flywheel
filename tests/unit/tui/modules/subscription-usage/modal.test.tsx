@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, it, mock } from "bun:test"
 import { Renderable, ScrollBoxRenderable, TextAttributes } from "@opentui/core"
+import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 const [{ testRender }, { createComponent }, { createStore }, { ThemeProvider }, { UsageModal }, { createModalScrollController }, fixtures] = await Promise.all([import("../../../../helpers/tui-render.js"), import("solid-js/web"), import("solid-js/store"), import("../../../../../src/tui/context/theme.js"), import("../../../../../src/tui/modules/subscription-usage/modal.js"), import("../../../../../src/tui/components/modal/scroll/modal-scroll-controller.js"), import("../../usage-fixtures.js")])
@@ -393,5 +394,68 @@ describe("Usage account browser", () => {
     const split = await frame({}, 66)
     expect(split).not.toContain("1/4 ChatGPT Work")
     expect(split).toContain("▌ ChatGPT Work")
+  })
+})
+
+const [{ createUsageSurface }, { createModalStack }, { createSignal, For }, { runtimeDispatch, runtimeQuery }] = await Promise.all([import("../../../../../src/tui/modules/subscription-usage/surface.js"), import("../../../../../src/tui/components/modal-stack.js"), import("solid-js"), import("../../../../helpers/runtime-dispatch.js")])
+describe("Usage selection through new readings", () => {
+  const base = fixtures.usageAccounts.sources[0]!
+  const accountsOf = (ids: readonly string[]) => ({ ...fixtures.usageAccounts, sources: ids.map((sourceId) => ({ ...base, sourceId, label: `Account ${sourceId}` })) })
+  const AUTH: RuntimeAuthView = {
+    providers: [], warnings: [],
+    subscriptionSpendConsent: { kind: "unavailable", profileId: "profile", message: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can." },
+    profile: { id: "profile", displayName: "Profile", source: "sticky", availableProfiles: [] },
+  }
+  const names = Array.from({ length: 20 }, (_, index) => `n${index}.`)
+
+  async function open(initial: readonly string[]) {
+    const modal = createModalStack()
+    const [ids, setIds] = createSignal(initial)
+    const applied: string[] = []
+    const host = {
+      modal, foregroundId: () => undefined, auth: () => AUTH,
+      client: {
+        query: runtimeQuery({ "usage.accounts": async () => accountsOf(ids()), "usage.metadata": async () => ({ ...fixtures.usageOpenResult.usage, kind: "usage.metadata" }) }),
+        dispatch: runtimeDispatch({ "usage.open": async () => fixtures.usageOpenResult, "usage.refresh": async () => fixtures.usageRefreshResult, "usage.apply_reset": async ({ sourceId }) => { applied.push(sourceId); return { kind: "reset" } } }),
+      },
+    }
+    createUsageSurface(host)()
+    const result = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() {
+      return createComponent(For, { get each() { return modal.stack.slice(-1) }, children: (entry: (typeof modal.stack)[number]) => typeof entry.element === "function" ? entry.element() : entry.element })
+    } }), { width: 120, height: 24 })
+    const settle = async () => { await new Promise<void>((resolve) => { setImmediate(resolve) }); await result.renderOnce(); await result.renderOnce() }
+    await settle(); await settle()
+    const rail = () => result.captureCharFrame().split("\n").map((line) => line.slice(0, 37)).filter((line) => /Account n\d/.test(line)).map((line) => line.replace(/[│\s]+/g, " ").trim())
+    return {
+      result, modal, applied, rail, settle,
+      refresh: async (next: readonly string[]) => { setIds(next); modal.input({ name: "r" }); await settle() },
+      [Symbol.dispose]() { modal.clear(); result.renderer.destroy() },
+    }
+  }
+
+  it("holds the place in the account rail when a new reading keeps the selected account", async () => {
+    using usage = await open(names)
+    for (let step = 0; step < 20; step++) await usage.result.mockMouse.scroll(20, 10, "down")
+    await usage.settle()
+    const place = usage.rail()
+    expect(place.join("\n")).not.toContain("n0.")
+    await usage.refresh([...names])
+    expect(usage.rail()).toEqual(place)
+  })
+
+  it("selects the neighbour of an account that left, and asks about its banked reset on the second key only", async () => {
+    using usage = await open(["n0.", "n1.", "n2."])
+    usage.modal.input({ name: "down" })
+    await usage.refresh(["n0.", "n2."])
+    expect(usage.rail().find((line) => line.includes("▌"))).toContain("n2.")
+    usage.modal.input({ name: "return" })
+    await usage.settle()
+    expect(usage.result.captureCharFrame()).not.toContain("Keep reset")
+    usage.modal.input({ name: "return" })
+    await usage.settle()
+    expect(usage.result.captureCharFrame()).toContain("Keep reset")
+    usage.modal.input({ name: "return" })
+    await usage.settle()
+    expect(usage.applied).toEqual(["n2."])
   })
 })

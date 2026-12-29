@@ -98,7 +98,7 @@ function Line(props: { readonly line: ContextLine; readonly model: ContextViewMo
       <Match when={as("action")}>{(line) => <Choice line={line()} model={props.model} indent={indent() + 2}>{line().label}</Choice>}</Match>
       <Match when={as("switch")}>{(line) => (
         <box id={line().key} flexShrink={0} paddingLeft={indent() + 4}>
-          <Button label={CONTEXT_ACTIONS.openSwitch} {...props.model.selected() === line().row ? { hotkey: "s" } : {}} onPress={() => props.model.openSwitch(line().switch)} />
+          <Button label={CONTEXT_ACTIONS.openSwitch} {...props.model.selected() === line().row ? { hotkey: "s" } : {}} onPress={() => props.model.openSwitch(line().row)} />
         </box>
       )}</Match>
       <Match when={as("text")}>{(line) => (

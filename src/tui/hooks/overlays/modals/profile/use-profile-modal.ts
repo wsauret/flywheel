@@ -3,6 +3,7 @@ import { chatScopeChoices } from "../../../../../protocol/client/format.js"
 import { AUTH_PROFILE_PENDING, type AuthProfileSelection } from "./auth-profile-selection.js"
 import type { RuntimeAuthProfileView, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
+import { createKeyedListSelection } from "../create-keyed-list-selection.js"
 import { observeModelCatalog } from "../model/observe-model-catalog.js"
 import { createListModalKeys } from "../../../../components/modal/select/modal-list-keys.js"
 import { flattenWithCategories } from "../../../../components/modal/select/modal-select-helpers.js"
@@ -32,7 +33,6 @@ export interface ProfileModalHook {
 }
 
 export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
-  const [cursor, setCursor] = createSignal(0)
   const [targetId, setTargetId] = createSignal<string>()
   const [defaultProfile, setDefaultProfile] = createSignal<RuntimeAuthProfileView>()
   let entry: ModalHandle | undefined
@@ -74,17 +74,21 @@ export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
     }
   })
 
+  // A profile can have the id of a scope, so the key says which of the two pages holds the row.
+  const pageKey = (scopes: boolean, id: string) => `${scopes ? "scope" : "profile"}:${id}`
+  const selection = createKeyedListSelection(() => { const { rows, scopeFor } = result(); return rows.map((row) => pageKey(scopeFor !== undefined, row.id)) })
+
   function showProfiles(currentId: string): void {
     batch(() => {
       setTargetId(undefined)
-      setCursor(result().rows.find(row => row.kind === "option" && row.option.value === currentId)?.rowIndex ?? 0)
+      selection.choose(pageKey(false, currentId))
     })
   }
 
   function showScopes(id: string): void {
     batch(() => {
       setTargetId(id)
-      setCursor(0)
+      selection.select(0)
     })
   }
 
@@ -118,7 +122,7 @@ export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
   function selectProfileRow(rowIndex: number): void {
     const { rows, scopeFor } = result()
     const row = rows[rowIndex]
-    if (row?.kind !== "option" || !editableProfile()) return
+    if (row?.kind !== "option" || !selection.claim(rowIndex) || !editableProfile()) return
     const id = targetId()
     if (scopeFor === undefined || id === undefined) {
       showScopes(row.option.value)
@@ -132,8 +136,8 @@ export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
 
   const handleKey = createListModalKeys({
     rows: () => result().rows,
-    cursor,
-    setCursor,
+    cursor: selection.cursor,
+    setCursor: selection.select,
     onSelect: selectProfileRow,
     onClose: () => deps.modal.clear(),
     extra: (evt) => {
@@ -148,7 +152,7 @@ export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
 
   return {
     profileModalResult: result,
-    profileModalCursor: cursor,
+    profileModalCursor: selection.cursor,
     profileModalCurrent: () => result().scopeFor === undefined ? deps.auth()?.profile.id : undefined,
     openProfileSwitcher,
     selectProfileRow,
