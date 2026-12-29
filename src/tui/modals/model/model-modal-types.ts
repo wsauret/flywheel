@@ -3,6 +3,7 @@ import type {
   ModelOptionRow,
   ModelSelectionEffort,
   ModelSelectionSlot,
+  RuntimeModelAssignmentScope,
   RuntimeModelAssignmentWriteScope,
   RuntimeSaveModelEffortMutation,
 } from "../../../protocol/auth/model-assignment-protocol-types.js"
@@ -59,6 +60,8 @@ export interface ModelModalStore extends Pick<ModelModalState, "scope" | "view" 
   sessionId: string | undefined
   workflow: ({ readonly workflowId: string } & Pick<WorkflowModelSettings, "phases" | "declares">) | undefined
   assignments: readonly ModelAssignmentRow[]
+  /** The scope that `assignments` were read from. After a scope change it differs from the open scope until the new rows arrive. */
+  assignmentsScope: RuntimeModelAssignmentScope["kind"]
   activeSlot: ModelSelectionSlot | undefined
   /** Only the current operation can install its result, navigate or show feedback. */
   operation: { kind: "idle" } | {

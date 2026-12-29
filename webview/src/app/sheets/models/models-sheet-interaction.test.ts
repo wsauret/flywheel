@@ -36,6 +36,35 @@ test("equivalent frames keep the model table but changing session or scope inval
   }
 })
 
+test("changing the scope keeps every row in place and holds actions until its values arrive", async () => {
+  const mounted = mountModelsSheet()
+  try {
+    await mounted.ready()
+    const labels = ["This session", "New sessions", "Both", "Main agent", "Reset every role"]
+    const kept = labels.map((label) => mounted.row(label))
+    assert.ok(kept.every(Boolean))
+    const unchanged = () => labels.every((label, index) => mounted.row(label) === kept[index])
+    for (const [label, model] of [["New sessions", "default-model"], ["Both", "session-model"], ["This session", "own-model"]] as const) {
+      const shown = mounted.text().match(/[a-z]+-(?:model|5)/)?.[0]
+      mounted.configure({ kind: "value", value: { model, effort: "medium" } })
+      mounted.click(label)
+      assert.ok(unchanged(), `${label} must not replace a row while its values load`)
+      assert.ok(shown && mounted.text().includes(shown))
+      assert.doesNotMatch(mounted.text(), /Reading/)
+      assert.equal(mounted.row(label)?.properties["aria-busy"], true)
+      const queries = mounted.queryCount()
+      mounted.click("Main agent")
+      mounted.click("Reset every role")
+      assert.equal(mounted.queryCount(), queries)
+      assert.equal(mounted.prompts.length, 0)
+      await mounted.ready()
+      assert.ok(unchanged(), `${label} must update the rows in place`)
+      assert.ok(mounted.text().includes(model))
+      assert.equal(mounted.row(label)?.properties["aria-busy"], undefined)
+    }
+  } finally { mounted.dispose() }
+})
+
 test("Models opens availability for the displayed profile and explains conflicting targets", async () => {
   const mounted = mountModelsSheet("models", { differentProfiles: true })
   try {

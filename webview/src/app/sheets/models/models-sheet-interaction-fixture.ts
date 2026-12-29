@@ -61,7 +61,7 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
         modelAssignments: () => [{
           slot: { kind: "role", roleId },
           label: roleId === "chat" ? "Main agent" : roleId,
-          model: "gpt-5",
+          model: configured?.kind === "value" && configured.value.model ? configured.value.model : "gpt-5",
           effort: "medium",
           modelSource: "explicit",
           matchesInheritedPair: false,
