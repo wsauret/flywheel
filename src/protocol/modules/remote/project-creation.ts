@@ -1,6 +1,7 @@
 import { Deferred, Effect, Schema, Stream } from "effect"
 import { Socket } from "effect/socket"
 
+import { isProjectColorSlot } from "../../../infra/projects/project-color.js"
 import type { ForgetProjectOutcome } from "../../runtime/account-attach.js"
 import { RelayRefusal, attachDeviceChannel, type DeviceIdentity } from "./relay-channel.js"
 import { decodeJsonFrame, fromBase64Url, RELAY_PROJECT_START_TIMEOUT_MS, type Placement } from "./relay-protocol.js"
@@ -16,7 +17,7 @@ import { sealedSocket } from "./sealed-socket.js"
  *  opened it, or why it could not. The relay sees one more placement and
  *  ciphertext, so the relay contract does not change. The same channel also
  *  resolves legacy placement ids and carries project release, status,
- *  cancellation and explicit open requests (PI-REMOTE-054), project removal
+ *  cancellation and explicit open requests (PI-REMOTE-054), project colors, removal
  *  and the web account feed, and offers to open a released project in the
  *  other lane (PI-REMOTE-055).
  *
@@ -61,6 +62,7 @@ export type ProjectTransfer = typeof TransferSchema.Type
 const MachineRequestSchema = Schema.Union([
   ProjectCreateRequestSchema, PlacementResolveRequestSchema, ProjectControlSchema, TransferSchema,
   Schema.Struct({ type: Schema.Literal("project.forget"), placementId: Schema.NonEmptyString }),
+  Schema.Struct({ type: Schema.Literal("project.color"), placementId: Schema.NonEmptyString, slot: Schema.Number.check(Schema.makeFilter(isProjectColorSlot)) }),
   Schema.Struct({ type: Schema.Literal("account.feed") }),
 ])
 export type MachineRequest = typeof MachineRequestSchema.Type
@@ -94,7 +96,8 @@ const DiscoveryAnswer = Schema.Struct({ type: Schema.Literal("project.released")
 const OfferAnswer = Schema.Struct({ type: Schema.Literal("project.offered"), offer: ProjectOfferSchema })
 const ConsumeAnswer = Schema.Struct({ type: Schema.Literal("project.opened"), placementId: Schema.NonEmptyString })
 type TransferSuccess = typeof DiscoveryAnswer.Type | typeof OfferAnswer.Type | typeof ConsumeAnswer.Type
-export type MachineAnswer = TransferSuccess | typeof ProjectForgotSchema.Type | typeof ProjectControlAnswerSchema.Type | typeof ProjectCreationAnswerSchema.Type | typeof PlacementResolvedSchema.Type
+const ProjectColoredSchema = Schema.Struct({ type: Schema.Literal("project.colored") })
+export type MachineAnswer = TransferSuccess | typeof ProjectColoredSchema.Type | typeof ProjectForgotSchema.Type | typeof ProjectControlAnswerSchema.Type | typeof ProjectCreationAnswerSchema.Type | typeof PlacementResolvedSchema.Type
 
 const decodeOptions = { onExcessProperty: "error" } as const
 export const decodeMachineRequest = Schema.decodeUnknownSync(MachineRequestSchema, decodeOptions)
@@ -102,6 +105,7 @@ const decodeProjectForgot = Schema.decodeUnknownSync(Schema.Union([ProjectForgot
 const decodeDiscovery = Schema.decodeUnknownSync(Schema.Union([DiscoveryAnswer, ProjectControlFailedSchema]), decodeOptions)
 const decodeOffer = Schema.decodeUnknownSync(Schema.Union([OfferAnswer, ProjectControlFailedSchema]), decodeOptions)
 const decodeConsume = Schema.decodeUnknownSync(Schema.Union([ConsumeAnswer, ProjectControlFailedSchema]), decodeOptions)
+const decodeProjectColored = Schema.decodeUnknownSync(Schema.Union([ProjectColoredSchema, ProjectFailedSchema]), decodeOptions)
 const decodeProjectState = Schema.decodeUnknownSync(ProjectControlAnswerSchema, decodeOptions)
 const decodeProjectCreationAnswer = Schema.decodeUnknownSync(ProjectCreationAnswerSchema, decodeOptions)
 const decodePlacementResolved = Schema.decodeUnknownSync(PlacementResolvedSchema, decodeOptions)
@@ -183,6 +187,14 @@ export function forgetProject(address: MachineChannelAddress, placementId: strin
   return machineExchange<ForgetProjectOutcome>(address, { type: "project.forget", placementId }, "The machine stopped answering.", (bytes, settle) => {
     const answer = decodeJsonFrame(decodeProjectForgot, new TextDecoder().decode(bytes))
     settle(answer.type === "project.failed" ? Effect.fail(new Error(answer.message)) : Effect.succeed(answer.outcome))
+  }, signal)
+}
+
+/** Changes the preset without opening the project. Rejects on refusal or a lost reply. */
+export function setProjectColor(address: MachineChannelAddress, placementId: string, slot: number, signal: AbortSignal): Promise<void> {
+  return machineExchange<void>(address, { type: "project.color", placementId, slot }, "The machine stopped answering.", (bytes, settle) => {
+    const answer = decodeJsonFrame(decodeProjectColored, new TextDecoder().decode(bytes))
+    settle(answer.type === "project.failed" ? Effect.fail(new Error(answer.message)) : Effect.void)
   }, signal)
 }
 

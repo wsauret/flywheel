@@ -1,8 +1,9 @@
 /** @jsxImportSource @opentui/solid */
+import { createTextAttributes } from "@opentui/core"
 import { describe, expect, it } from "bun:test"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
-import { accountFeed, ALPHA, BETA, chatLine, click, focusedPrompts, GAMMA, terminals, waitUntil, whole } from "./_terminal-shell-fixtures.js"
+import { accountFeed, ALPHA, BETA, chatLine, click, feedLine, focusedPrompts, GAMMA, terminals, waitUntil, whole } from "./_terminal-shell-fixtures.js"
 import { drawerTerminals, listAt } from "./_session-drawer-fixtures.js"
 
 const terminal = terminals()
@@ -64,6 +65,57 @@ describe("session drawer layout and motion", () => {
     t.mockInput.pressKey("d", { ctrl: true })
     await t.settle()
     expect(forgotten).toEqual([GAMMA, "recent-1a2b3c4d"])
+  })
+
+  it("matches tab colors to project labels, updates from the feed and keeps the active tab distinct", async () => {
+    const fed = accountFeed()
+    const t = await terminal(undefined, undefined, fed.feed)
+    t.resize(156, 40)
+    fed.send(...whole(ALPHA, { colorSlot: 0 }), ...whole(BETA, { colorSlot: 1 }), { kind: "ready" })
+    t.mockInput.pressKey("s", { ctrl: true })
+    await waitUntil(t, "+ New")
+    const tab = (title: string) => t.captureSpans().lines[1]?.spans.find((span) => span.text.includes(title))
+    const heading = (name: string) => t.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.trim() === name)
+    const alpha = tab("Alpha chat")
+    const beta = tab("Beta chat")
+    expect(alpha?.fg.equals(theme.text)).toBe(false)
+    expect(alpha?.fg).toEqual(heading("alpha")?.fg)
+    expect(beta?.fg).toEqual(heading("beta")?.fg)
+    expect(alpha?.fg).not.toEqual(beta?.fg)
+    const bold = createTextAttributes({ bold: true })
+    expect((alpha?.attributes ?? 0) & bold).toBe(bold)
+    expect((beta?.attributes ?? 0) & bold).toBe(0)
+    fed.send(feedLine(ALPHA, { colorSlot: 1 }))
+    await t.settle()
+    expect(tab("Alpha chat")?.fg).toEqual(beta?.fg)
+    t.projects.places.close(t.projects.tabs()[1]!.id)
+    await t.settle()
+    expect(tab("Alpha chat")?.fg.equals(theme.text)).toBe(true)
+    expect(heading("alpha")?.fg).toEqual(beta?.fg)
+  })
+
+  it("chooses a named color by mouse or keyboard without opening the project", async () => {
+    const fed = accountFeed()
+    const choices: [string, number][] = []
+    const t = await terminal(undefined, undefined, { ...fed.feed, setProjectColor: async (id, slot) => { choices.push([id, slot]) } })
+    fed.send(...whole(GAMMA, { colorSlot: 0 }), { kind: "ready" })
+    t.mockInput.pressKey("s", { ctrl: true })
+    await waitUntil(t, "gamma  asleep")
+    await click(t, "gamma  asleep")
+    await t.settle()
+    expect(t.screen()).toContain("ctrl+k color")
+    t.mockInput.pressKey("k", { ctrl: true })
+    await waitUntil(t, "Purple")
+    t.mockInput.pressArrow("down")
+    t.mockInput.pressEnter()
+    await t.settle()
+    expect(choices).toEqual([[GAMMA, 1]])
+    await click(t, "Color")
+    await waitUntil(t, "Aqua")
+    await click(t, "Aqua")
+    await t.settle()
+    expect(choices).toEqual([[GAMMA, 1], [GAMMA, 11]])
+    expect(t.connects()).toBe(1)
   })
 
   it("wraps the chat once for an opening and once for a closing, and asks for no frame while it rests", async () => {

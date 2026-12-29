@@ -38,7 +38,7 @@ export interface ActRuntime {
 export interface ProjectActsOptions<Runtime extends ActRuntime> extends AccountDirectories {
   readonly registry: Pick<AccountProjectRegistry, "ids" | "find" | "open" | "folders" | "decline" | "joinsLater" | "place" | "reload">
   readonly projects: Pick<AccountService<Runtime>, "project" | "open" | "close" | "closeFor">
-  readonly states: Pick<ProjectStates, "stateOf">
+  readonly states: Pick<ProjectStates, "stateOf" | "setProjectColor">
   readonly numbers: Pick<ProjectNumbers, "chats">
   readonly maintenance: Pick<MaintenanceQueue, "leave">
   /** What an agent or a command does in the project now. */
@@ -230,6 +230,9 @@ export function createProjectActs<Runtime extends ActRuntime>(options: ProjectAc
     if (found === undefined) return refused({ kind: "unknown" })
     const { id } = found.project
     switch (request.kind) {
+      case "color":
+        states.setProjectColor(id, request.slot)
+        return { kind: "done", project: id }
       case "connect": {
         const into = registry.find(entryName(request.into))
         if (into === undefined) return refused({ kind: "unknown", label: "The earlier project" })

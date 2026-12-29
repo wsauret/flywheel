@@ -62,6 +62,7 @@ export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail
     const baselineListeners = lanes.listeners
     const opened: [string, AccountTarget][] = []
     const forgotten: string[] = []
+    const colors: [string, number][] = []
     const reports: string[] = []
     const [search, setSearch] = createSignal<string>()
     const [opening, setOpening] = createSignal<string>()
@@ -83,6 +84,7 @@ export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail
             }
           },
           async forget(project: string) { forgotten.push(project); return "removed" as const },
+          async setProjectColor(project: string, slot: number) { colors.push([project, slot]) },
         },
       } }),
       report: (_, message) => { reports.push(message) },
@@ -123,7 +125,7 @@ export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail
     }
     return {
       failNextOpen() { failOpen = true },
-      dispose, setShown, setProjects, opened, forgotten, reports, reads, writes, selected, marked, lanes,
+      dispose, setShown, setProjects, opened, forgotten, colors, reports, reads, writes, selected, marked, lanes,
       elements: () => nodes(root), text: () => textContent(root),
       sheet: () => nodes(root).findLast(node => node.properties.role === "dialog"),
       row: away,

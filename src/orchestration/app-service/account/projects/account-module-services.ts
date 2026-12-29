@@ -88,7 +88,7 @@ export interface AccountModuleServiceOptions<Runtime extends { dispose(): Promis
   readonly registry: AccountProjectRegistry
   readonly projects: AccountService<Runtime>
   /** Machine-wide access for an admitted device. Neither operation opens a project. */
-  readonly webSessions?: { readonly serve: AccountFeed["serveWeb"]; readonly forget: ProjectStates["forget"] }
+  readonly webSessions?: { readonly serve: AccountFeed["serveWeb"]; readonly forget: ProjectStates["forget"]; readonly setProjectColor: ProjectStates["setProjectColor"] }
   /** The account's one owner of project creation from a repository. */
   readonly projectClone: Pick<AccountProjectClone, "clone">
   readonly launcher: LauncherContext

@@ -253,7 +253,7 @@ export function createAccountRelayService(options: {
 
   /** Resolve only ids that this pairing currently offers. A saved id, a
    *  project name, or the other lane's id confers no authority here. */
-  const controlProject = async (device: PairedDevice, runtime: RemoteIdentity, request: Extract<MachineRequest, { type: "project.control" | "project.forget" }>): Promise<MachineAnswer> => {
+  const controlProject = async (device: PairedDevice, runtime: RemoteIdentity, request: Extract<MachineRequest, { type: "project.control" | "project.forget" | "project.color" }>): Promise<MachineAnswer> => {
     if (pairedDevice(device.id)?.publicKey !== device.publicKey) return { type: "project.failed", message: "Pair this device with the machine again." }
     const project = options.registry.list().find((entry) => runtime.placementId(entry.address.name) === request.placementId)
     if (request.type === "project.forget") {
@@ -261,6 +261,15 @@ export function createAccountRelayService(options: {
       return { type: "project.forgot", outcome: project ? options.webSessions.forget(project.id) : "unknown" }
     }
     if (!project) return { type: "project.failed", message: "This machine no longer offers that project. Choose it again in Machines." }
+    if (request.type === "project.color") {
+      if (!options.webSessions) return { type: "project.failed", message: "This machine cannot change project colors." }
+      try {
+        options.webSessions.setProjectColor(project.id, request.slot)
+        return { type: "project.colored" }
+      } catch {
+        return { type: "project.failed", message: "Could not save the project color." }
+      }
+    }
     if (request.action === "open") return openForDevice(project.id)
     try {
       return { type: "project.state", state: await options.projects.release(project.id, request.action) }
@@ -351,7 +360,7 @@ export function createAccountRelayService(options: {
       // A web feed write contains at least one line. Reserve an empty sealed
       // frame for a revoked pairing, distinct from a network disconnect.
       yield* write(new Uint8Array())
-    } else if (asked.type === "project.control" || asked.type === "project.forget") {
+    } else if (asked.type === "project.control" || asked.type === "project.forget" || asked.type === "project.color") {
       yield* answer(yield* Effect.promise(() => controlProject(device, runtimeIdentity, asked)))
     } else if (asked.type === "placement.resolve") {
       // Releases before 2026-11-25 announced the unkeyed SHA-256 of the root,

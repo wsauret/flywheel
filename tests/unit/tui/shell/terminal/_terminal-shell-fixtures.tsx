@@ -203,6 +203,7 @@ export function accountFeed() {
   const connections: { readonly send: (...lines: readonly AccountFeedLine[]) => void; readonly end: () => void; readonly signal: AbortSignal }[] = []
   const feed: TerminalFeed = {
     forget: async () => "unknown",
+    setProjectColor: async () => {},
     look: () => { throw new Error("the terminal of the test looks at its own projects") },
     connect: (onData, signal) => new Promise((resolve) => {
       signal.addEventListener("abort", () => { resolve() }, { once: true })

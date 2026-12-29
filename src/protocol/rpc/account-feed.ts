@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { boundedText } from "../../infra/parsing/bounded-text.js"
+import { isProjectColorSlot } from "../../infra/projects/project-color.js"
 import { ProjectHolderSchema } from "../runtime/project-holder.js"
 import { type AccountLineReader, createAccountLineReader } from "./account-lines.js"
 import { ChatTurnEndingSchema } from "../session/chat-settlement-protocol-types.js"
@@ -36,6 +37,7 @@ const AccountFeedProjectSchema = Schema.Struct({
   /** The canonical project root, empty for web readers. */
   root: Schema.String,
   label: Schema.String,
+  colorSlot: Schema.optionalKey(Schema.Number.check(Schema.makeFilter(isProjectColorSlot))),
   /** When a client last opened the project, in epoch milliseconds. */
   lastUsedAt: Schema.Number,
   state: KnownProjectStateSchema,

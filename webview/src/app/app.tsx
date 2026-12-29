@@ -160,7 +160,7 @@ export function App(props: AppProps) {
   const [state, setState] = createSignal(projectFrame(props.session))
   const accountHost = props.host.capabilities.account
   const account = accountHost && createAccountSessions(accountHost, props.host.initialAccountTarget)
-  const themeStyle = createThemeStyle(() => state().settings?.theme)
+  const themeStyle = createThemeStyle(() => state().settings?.theme, !!account)
   const onThemeBackground = props.host.onThemeBackground
   if (onThemeBackground) {
     const background = createMemo(() => themeStyle()?.["--fw-bg"])
@@ -607,7 +607,7 @@ export function App(props: AppProps) {
         class="client"
         ref={(el) => { root = el }}
         classList={{ wide: wide(), stack: stacked(), dragging: stack()?.dragX() !== undefined, "standard-diffs": state().settings?.diffColors === "standard" }}
-        data-theme={themeStyle() ? "named" : undefined}
+        data-theme={themeStyle()?.["--fw-bg"] ? "named" : undefined}
         style={{ ...themeStyle(), "--fw-stack-x": stackX(), "--fw-rail-width": rail().width === undefined ? undefined : `${rail().width}px` }}
         onPointerDown={keyboardDismissal.onPointerDown}
         onPointerUp={keyboardDismissal.onPointerUp}

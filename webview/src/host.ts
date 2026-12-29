@@ -129,6 +129,8 @@ export interface AccountHostCapability {
   open(projectId: string, target: AccountTarget, leave?: (commit: () => void) => Promise<void>): Promise<void>
   /** Unlists an idle project without deleting it. Rejects on transport failure. */
   forget(projectId: string): Promise<ForgetProjectOutcome>
+  /** Changes the listed project's color without opening it. Rejects on refusal or transport failure. */
+  setProjectColor?(project: string, slot: number): Promise<void>
 }
 
 /** What this host can do for the client. Every entry is optional, and the

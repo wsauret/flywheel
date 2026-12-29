@@ -98,6 +98,17 @@ async function lostAndNew(f: Awaited<ReturnType<typeof service>>, ...newChats: s
   return { old, fresh: await f.project("elsewhere/app", ...newChats) }
 }
 
+it("changes the color of a held project without opening it or changing its last use", async () => {
+  await using f = await service()
+  const { id } = await f.project("held")
+  heldInContainer(f.registry.folders(id).stateDir)
+  const before = f.states.read(id) ?? expect.unreachable("a registered project must be listed")
+  expect(before.state.kind).toBe("held")
+  expect(await f.act({ kind: "color", project: id, slot: 9 })).toEqual({ kind: "done", project: id })
+  expect(f.states.read(id)).toEqual({ ...before, colorSlot: 9 })
+  expect(f.projects.project(id)).toBeUndefined()
+})
+
 describe("the question about a project's folder", () => {
   it("names the one earlier project that the new folder looks like, with its chats and where it was, until the person says no", async () => {
     await using f = await service()

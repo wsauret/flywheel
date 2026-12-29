@@ -24,7 +24,7 @@ export function refusingProjectRegistry(): AccountProjectRegistry {
   return {
     list: refuse("list"), read: refuse("read"), ids: refuse("ids"), find: refuse("find"), entry: refuse("entry"), open: refuse("open"), present: refuse("present"), folders: refuse("folders"), directories: refuse("directories"), isAt: refuse("isAt"), record: refuse("record"),
     listedIn: refuse("listedIn"), readProjectReleases: refuse("readProjectReleases"), swapProjectRelease: refuse("swapProjectRelease"),
-    register: refuse("register"), recordUse: refuse("recordUse"), forget: refuse("forget"), decline: refuse("decline"), joinsLater: refuse("joinsLater"), place: refuse("place"), reload: refuse("reload"), watch: refuse("watch"), profileStore: refusingProfileStore(), dispose: refuse("dispose"),
+    register: refuse("register"), recordUse: refuse("recordUse"), setProjectColor: refuse("setProjectColor"), forget: refuse("forget"), decline: refuse("decline"), joinsLater: refuse("joinsLater"), place: refuse("place"), reload: refuse("reload"), watch: refuse("watch"), profileStore: refusingProfileStore(), dispose: refuse("dispose"),
   }
 }
 

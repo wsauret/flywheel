@@ -23,6 +23,8 @@ export interface TerminalFeed {
   readonly connect: ConnectAccountFeed
   /** Looks at a project of the feed. Its reads fail when the project is not open. */
   readonly look: (project: Pick<FeedProjectChats, "id" | "root">) => ProjectLook
+  /** Saves an account preset without opening the project. Rejects on refusal. */
+  readonly setProjectColor: (project: string, slot: number) => Promise<void>
   /** Removes a project from the known projects. */
   readonly forget: (project: string) => Promise<ForgetProjectOutcome>
 }
@@ -128,6 +130,7 @@ export function createTerminalChats(deps: {
     /** The project of a change. */
     find: (id: string): FeedProjectChats | undefined => byId().get(id),
     forget: feed?.forget,
+    setProjectColor: feed?.setProjectColor,
     look: feed?.look,
     close,
   }

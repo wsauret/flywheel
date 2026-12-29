@@ -25,7 +25,7 @@ export function SessionsSheet() {
   const searchFirst = matchMedia("(pointer: fine)").matches
   return (
     <><Sheet
-      title={browser.account ? `${browser.title()} · ${browser.subtitle()}` : KERNEL_COMMAND_NAMES.sessions}
+      title={<Show when={browser.account} fallback={KERNEL_COMMAND_NAMES.sessions}><browser.Title /> · {browser.subtitle()}</Show>}
       onBack={browser.scope() ? browser.back : undefined}
       fill
       onClose={client.closeSheet}

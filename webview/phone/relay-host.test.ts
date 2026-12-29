@@ -59,6 +59,7 @@ describe("phone relay host", () => {
     const wakes: RemoteSelection[] = []
     const feeds: [string, AbortSignal][] = []
     const forgotten: RemoteSelection[] = []
+    const colored: (RemoteSelection & { slot: number })[] = []
     const create = relay.createRelayClient
     using _client = spyOn(relay, "createRelayClient").mockImplementation(async (store, options) => ({
       ...await create(store, options),
@@ -68,6 +69,7 @@ describe("phone relay host", () => {
         await new Promise<void>(resolve => { signal.addEventListener("abort", () => resolve(), { once: true }) })
       },
       forgetProject: async (runtimeId, placementId) => { forgotten.push({ runtimeId, placementId }); return "in-use" as const },
+      setProjectColor: async (runtimeId, placementId, slot) => { colored.push({ runtimeId, placementId, slot }) },
     }))
     const fresh = await createRelayHost({ ...deviceStore, selection: async () => undefined })
     try {
@@ -94,6 +96,9 @@ describe("phone relay host", () => {
       expect(wakes).toEqual([])
       expect(feeds.map(([id]) => id)).toEqual(["machine"])
       expect(await account.forget("second")).toBe("in-use")
+      await account.setProjectColor!("second", 4)
+      expect(colored).toEqual([{ ...second, slot: 4 }])
+      expect(wakes).toEqual([])
       expect(forgotten).toEqual([second])
       const target = { kind: "session", sessionId: "shared" } as const
       const superseded = account.open("second", target)
@@ -132,6 +137,8 @@ describe("phone relay host", () => {
       expect(revoked).toBe(1)
       expect(feeds[0]![1].aborted).toBe(true)
       await expect(last.forget("second")).rejects.toThrow()
+      await expect(last.setProjectColor!("second", 7)).rejects.toThrow()
+      expect(colored).toEqual([{ ...second, slot: 4 }])
       expect(forgotten).toEqual([second])
       off()
       using _pair = spyOn(pairing, "pairDevice").mockResolvedValue((await deviceStore.runtimes())[0]!)

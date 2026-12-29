@@ -34,7 +34,7 @@ export interface SheetBackdrop {
  *  knows nothing about where it is. Escape and the scrim close it, focus stays
  *  inside it, and the body scrolls on its own so the header never leaves. */
 export function Sheet(props: {
-  readonly title: string
+  readonly title: JSX.Element
   /** What the sheet's settings apply to, after the title, when that is not every project. */
   readonly mark?: string | undefined
   readonly onClose: () => void

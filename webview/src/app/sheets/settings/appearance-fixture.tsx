@@ -6,12 +6,12 @@ import { fakeClient, fakePanelSettings, fakeViewState } from "../../client-conte
 import type { ConfirmRequest } from "../../client-context.js"
 import { createThemeStyle } from "./theme-style.js"
 
-export function mountAppearance() {
+export function mountAppearance(account = false) {
   return createRoot(dispose => {
     const root = createElement("root")
     const [sheet, setSheet] = createSignal<Component>()
     const [state, publish] = createSignal(fakeViewState({ settings: fakePanelSettings({ fontTipDismissed: false }) }))
-    const style = createThemeStyle(() => state().settings?.theme)
+    const style = createThemeStyle(() => state().settings?.theme, account)
     const mutations: FrontendMutation[] = []
     const confirmations: ConfirmRequest[] = []
     const reports: string[] = []

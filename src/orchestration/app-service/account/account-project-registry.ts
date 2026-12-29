@@ -8,7 +8,8 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { changeProject, ensureProjectsDir, entryName, isAtRecordedPath, isEntryName, locateProject, openProject, placeProject, ProjectFolderGoneError, projectRecordStamp, projectsDir, recordChanges, recordedProject, recordedProjects, type ProjectId, type ProjectRecord, type RecordedProject } from "../../../infra/projects/project-records.js"
-import { changeListing, finishSharedListConversion, projectListings, type ProjectListings } from "../../../infra/projects/project-listing.js"
+import { backfillProjectColors, changeListing, finishSharedListConversion, latestProjectUse, projectLastAttachedAt, projectListings, type ProjectListings } from "../../../infra/projects/project-listing.js"
+import { isProjectColorSlot } from "../../../infra/projects/project-color.js"
 import { projectDirectories, projectFolders } from "../../../infra/projects/project-place.js"
 import { projectEntryDir, stateInEntry } from "../../../infra/platform/files/project-state-directory.js"
 import { asAsyncEventReadSurface, type InFlightRecord } from "../../../infra/substrate/store/event-store-types.js"
@@ -50,7 +51,7 @@ export interface ReleasedHandoff {
 }
 
 /** A project that the lists show. */
-export interface AccountProject extends Pick<RecordedProject, "id" | "label" | "address" | "stay"> {
+export interface AccountProject extends Pick<RecordedProject, "id" | "label" | "address" | "stay" | "colorSlot"> {
   /** Where the project's folder is. */
   readonly projectRoot: string
   /** When a client last attached to the project. The newest one names the
@@ -111,6 +112,8 @@ export interface AccountProjectRegistry {
    *  shows: a project that was forgotten while it is open stays forgotten
    *  until it opens again. */
   recordUse(id: ProjectId): void
+  /** Saves a preset without opening the project. Throws for an invalid preset or unlisted project. */
+  setProjectColor(id: ProjectId, slot: number): void
   /** Remove the project only from this lane until a person opens it here again. */
   forget(id: ProjectId): void
   /** Records that the folder of `id` is not that of the earlier project `other` (PI-INTERACTION-256). */
@@ -296,6 +299,21 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
     void store.close()
     throw error
   }
+  let backfillFailed = false
+  function needsColor(project: RecordedProject): boolean {
+    const times = listings.get(project.id)
+    return !backfillFailed && project.colorSlot === undefined && times !== undefined && latestProjectUse(times) !== undefined
+  }
+  if (projects.values().some(needsColor)) backfillColors()
+
+  function backfillColors(): void {
+    try {
+      for (const project of backfillProjectColors(userDataRoot)) hold(project.id, project)
+    } catch (error) {
+      backfillFailed = true
+      log.warn("project colors could not be saved; the next start tries again", { kind: error instanceof Error ? error.name : "unknown" })
+    }
+  }
 
   /** Gives each project that an earlier release listed its entry, with the
    *  addresses that it had there. Once every one of them has it, the records are
@@ -324,9 +342,16 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
   function present(project: RecordedProject): RecordedProject | undefined {
     const { id } = project
     if (isAtRecordedPath(project)) {
-      if (located.delete(id)) {
-        // A list or a single read can see the return before revalidation. Finish that read first.
-        queueMicrotask(() => { for (const watcher of watchers) watcher(id) })
+      const returned = located.delete(id)
+      if (returned || needsColor(project)) {
+        // Finish the read first. A legacy folder absent at startup missed the
+        // ordered backfill. Saving its color also notifies the watchers.
+        queueMicrotask(() => {
+          const current = projects.get(id)
+          if (disposed || !current) return
+          if (needsColor(current)) backfillColors()
+          if (returned && projects.get(id) === project) for (const watcher of watchers) watcher(id)
+        })
       }
       return project
     }
@@ -354,8 +379,8 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
     if (lastAttachedAt === undefined) return undefined
     const there = present(project)
     if (there === undefined) return undefined
-    const { id, root, label, address, stay } = there
-    return { id, projectRoot: root, label, address, lastAttachedAt, ...(stay === undefined ? {} : { stay }) }
+    const { id, root, label, address, stay, colorSlot } = there
+    return { id, projectRoot: root, label, address, lastAttachedAt, ...(colorSlot === undefined ? {} : { colorSlot }), ...(stay === undefined ? {} : { stay }) }
   }
 
   function entry(id: ProjectId): RecordedProject {
@@ -376,7 +401,10 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
     const former = pendingFormer.get(project.address.name)
     const pending = former && newsOfFormerProjects([former], [project])[0]
     const seed = pending ? { ...project, lastAttachedAt: pending.change.lastAttachedAt } : project
-    hold(project.id, project, changeListing(userDataRoot, seed, currentLane, next))
+    const times = changeListing(userDataRoot, seed, currentLane, next)
+    // Only the first listing can also assign a preset. Publish both changes together.
+    const assigned = project.colorSlot === undefined && times[currentLane] !== undefined
+    hold(project.id, assigned ? recordedProject(userDataRoot, project.id) : project, times)
     if (former) pendingFormer.delete(former.root)
   }
 
@@ -422,6 +450,17 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
       if (last === undefined) return
       const at = now()
       if (at - last >= SAME_USE_MS) update(entry(id), (current) => current !== undefined && at - current >= SAME_USE_MS ? at : current)
+    },
+    setProjectColor(id, slot) {
+      if (!isProjectColorSlot(slot)) throw new Error("Invalid project color.")
+      if (!listed(projects.get(id))) throw new Error("Unknown project.")
+      const next = changeProject(userDataRoot, id, (record) => {
+        const project = { ...record, id }
+        if (projectLastAttachedAt(userDataRoot, project, currentLane) === undefined || !locateProject(project, projects.values())) throw new Error("Unknown project.")
+        return { ...record, colorSlot: slot }
+      })
+      hold(id, next)
+      if (!next) throw new Error("Unknown project.")
     },
     forget(id) {
       const project = projects.get(id)

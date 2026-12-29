@@ -245,8 +245,11 @@ describe("AccountAttach", () => {
     const credential = newAccountAttachCredential();
     const read = (line: string) => createAccountAttachReader({ credential: Redacted.make(credential), canonicalizeProjectRoot: () => { throw new Error("no project root crosses here"); } }).push(encoder.encode(line));
     expect(read(encodeAccountAttach({ intent: "projects", credential }))).toEqual({ kind: "accepted", intent: "projects", remainder: new Uint8Array() });
-    for (const request of [{ kind: "connect", project: "a", into: "b" }, { kind: "place", project: "a", folder: "/work/a", joins: true }, { kind: "join-waiting", project: "a", since: 1.5 }] as const) {
+    for (const request of [{ kind: "connect", project: "a", into: "b" }, { kind: "place", project: "a", folder: "/work/a", joins: true }, { kind: "join-waiting", project: "a", since: 1.5 }, { kind: "color", project: "a", slot: 0 }] as const) {
       expect(read(encodeAccountAttach({ intent: "project", request, credential }))).toEqual({ kind: "accepted", intent: "project", request, remainder: new Uint8Array() });
+    }
+    for (const slot of [-1, 1.5, 12]) {
+      expect(read(encodeAccountAttach({ intent: "project", request: { kind: "color", project: "a", slot }, credential }))).toEqual({ kind: "rejected" });
     }
     expect(read(`${JSON.stringify({ flywheel: "account.attach", intent: "project", request: { kind: "rename", project: "a" }, credential })}\n`)).toEqual({ kind: "rejected" });
     const answer = { kind: "refused", refusal: { kind: "held", by: "another-system", label: "app" } } as const;

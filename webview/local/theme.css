@@ -8,7 +8,7 @@
 
 @media (prefers-color-scheme: light) {
   :root {
-    --fw-bg: #faf9f7;
+    --fw-host-bg: #faf9f7;
     --fw-fg: #2b2926;
     --fw-fg-muted: #5f5a53;
     --fw-fg-prose: #1c1b19;

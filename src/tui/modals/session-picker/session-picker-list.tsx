@@ -2,6 +2,7 @@
 
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { useSpinnerFrame } from "../../components/activity/use-spinner-frame.js"
+import { projectColor } from "../../context/theme/project-color.js"
 import { useKeymap } from "@tui/context/keymap"
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { BOLD } from "@tui/terminal/text-attributes.js"
@@ -219,7 +220,7 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
         <Show when={props.result.projectView}>{(view) => (
           <box height={1} width={fieldWidth()} flexDirection="row">
             <text flexGrow={1} selectable={false} fg={props.theme.primary} wrapMode="none" overflow="hidden" onMouseDown={() => view().backToProjects()}>
-              <b>{props.filterQuery || props.renaming ? "  " : view().backArrow === "left" ? "← " : "→ "}Back to projects</b>{` · ${projectNameToWidth(view().name, Math.max(1, fieldWidth() - displayWidth("← Back to projects · ") - NEW_SESSION_LABEL.length - 1))}`}
+              <b>{props.filterQuery || props.renaming ? "  " : view().backArrow === "left" ? "← " : "→ "}Back to projects</b>{" · "}<span style={{ fg: projectColor(props.theme, view().colorSlot) ?? props.theme.primary }}>{projectNameToWidth(view().name, Math.max(1, fieldWidth() - displayWidth("← Back to projects · ") - NEW_SESSION_LABEL.length - 1))}</span>
             </text>
             <Show when={props.newSession}>{(target) => (
               <text flexShrink={0} selectable={false} fg={props.theme.primary} attributes={BOLD} onMouseDown={() => target().start()}>{NEW_SESSION_LABEL}</text>
@@ -355,7 +356,7 @@ function TextRow(props: { row: PickerRow; width: number; theme: TuiTheme }): JSX
   return (
     <box paddingRight={1} flexDirection="row">
       <Show when={heading()}>{(shown) => <>
-        <text flexShrink={0} fg={props.theme.textMuted} attributes={BOLD} overflow="hidden" wrapMode="none">{shown().label}</text>
+        <text flexShrink={0} fg={props.theme.textMuted} attributes={BOLD} overflow="hidden" wrapMode="none">{shown().label}<span style={{ fg: projectColor(props.theme, shown().slot) ?? props.theme.textMuted }}>{shown().project}</span></text>
         <Show when={shown().detail}><text fg={props.theme.textMuted} overflow="hidden" wrapMode="none">{shown().detail}</text></Show>
       </>}</Show>
       <Show when={note()}>{(row) => <text fg={row().failed ? props.theme.error : props.theme.textMuted} overflow="hidden" wrapMode="none">{truncateToWidth(`  ${row().text.replace(/\s+/g, " ")}`, Math.max(0, props.width - 1), "…")}</text>}</Show>
@@ -368,7 +369,8 @@ function headingToWidth(row: Extract<PickerRow, { readonly kind: "header" }>, wi
   const label = truncateToWidth(` ${row.label}`, width, "…")
   const room = width - displayWidth(label) - 2
   const path = row.path === undefined || room <= 0 ? "" : `  ${projectNameToWidth(row.path, room)}`
-  return { label, detail: path }
+  const split = row.messageProject ? 1 + row.label.length - row.messageProject.label.length : label.length
+  return { label: label.slice(0, split), project: label.slice(split), slot: row.messageProject?.colorSlot, detail: path }
 }
 
 /** What Enter does on a row, or nothing for one that cannot open. */
@@ -384,7 +386,7 @@ function enterKey(row: PickerRow): SessionListKey | undefined {
   }
 }
 
-/** The widest chat actions in footer order. Command rows have only Enter, an optional remove action, and Escape. */
+/** The widest chat actions in footer order. Project heading actions fit in fewer rows. */
 const WIDEST_HINTS: readonly SessionListKey[] = [
   SESSION_LIST_KEYS.open, SESSION_ROW_KEYS.rename, SESSION_ROW_KEYS.markUnread, SESSION_ROW_KEYS.copyId,
   SESSION_ROW_KEYS.interrupt, SESSION_ROW_KEYS.closeChat, SESSION_ROW_KEYS.unpin, SESSION_ROW_KEYS.delete, SESSION_LIST_KEYS.close,

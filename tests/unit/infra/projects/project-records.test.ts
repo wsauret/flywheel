@@ -1,10 +1,13 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
+import { Worker } from "node:worker_threads"
+import { once } from "node:events"
 
 import { Log } from "../../../../src/infra/diagnostics/log"
 import { canonicalDirectory } from "../../../../src/infra/platform/files/directory-authorities"
-import { changeProject, ensureProjectsDir, entryName, openProject, ProjectFolderGoneError, projectOfFolder, projectsDir, recordChanges, recordedProject, recordedProjects, type ProjectId, type RecordedProject } from "../../../../src/infra/projects/project-records"
+import { listProject, projectLastAttachedAt } from "../../../../src/infra/projects/project-listing"
+import { changeProject, ensureProjectsDir, entryName, openProject, ProjectFolderGoneError, projectLookup, projectOfFolder, projectsDir, recordChanges, recordedProject, recordedProjects, type ProjectId, type RecordedProject } from "../../../../src/infra/projects/project-records"
 import { removeForAnother, temporaryDirectories } from "../../../helpers/directories"
 
 const temporaryDirectory = temporaryDirectories()
@@ -161,11 +164,17 @@ describe("the entry of a project", () => {
 
   it("is named by each change of its record, and a reader that lost its place is told every entry", async () => {
     const { userDataRoot, folder, open } = machine()
-    const [first, second] = [open(folder("api")).id, open(folder("web")).id]
+    const imported = open(folder("api"))
+    const first = imported.id
+    const second = open(folder("web")).id
     const changes = recordChanges(userDataRoot)
     expect(await changes()).toEqual([])
 
-    changeProject(userDataRoot, first, (project) => ({ ...project, lastAttachedAt: 5 }))
+    // Machine transfer registers a project directly, without an account service.
+    listProject(userDataRoot, imported, "dev", 5)
+    expect(recordedProject(userDataRoot, first)?.colorSlot).toBe(0)
+    expect(projectLastAttachedAt(userDataRoot, imported, "dev")).toBe(5)
+    expect(projectLastAttachedAt(userDataRoot, imported, "installed")).toBeUndefined()
     expect(await changes()).toEqual([first])
     changeProject(userDataRoot, first, (project) => project)
     expect(await changes()).toEqual([])
@@ -177,6 +186,26 @@ describe("the entry of a project", () => {
     expect(fs.statSync(join(projectsDir(userDataRoot), ".changes")).size).toBe(0)
     expect((await late()).toSorted()).toEqual([first, second].toSorted())
     expect(await late()).toEqual([])
+  })
+
+  it("keeps a manual color change made while another process renames the project", async () => {
+    const { userDataRoot, folder, open, record } = machine()
+    const { id } = open(folder("api"))
+    const start = new Int32Array(new SharedArrayBuffer(4))
+    const peer = new Worker(new URL("../fixtures/project-color-peer.ts", import.meta.url), {
+      workerData: { root: userDataRoot, id, start: start.buffer },
+    })
+    try {
+      expect(await once(peer, "message")).toEqual(["editing"])
+      const saved = once(peer, "message")
+      Atomics.store(start, 0, 1)
+      Atomics.notify(start, 0)
+      changeProject(userDataRoot, id, (project) => ({ ...project, colorSlot: 7 }))
+      expect(await saved).toEqual(["saved"])
+      expect(record(id)).toMatchObject({ colorSlot: 7, label: "Renamed" })
+    } finally {
+      await peer.terminate()
+    }
   })
 
   it("stays readable on Windows while another program holds the record", () => {
@@ -217,7 +246,12 @@ describe("which project a folder is", () => {
 
     expect(find(join(top, "backend"))).toBe(first.id)
     expect(open(join(top, "backend"))).toEqual({ ...first, root: join(top, "backend"), label: "backend" })
-    expect(open(join(top, "work", "web"))).toEqual({ ...second, root: join(top, "work", "web"), label: "Shop" })
+    const lookup = projectLookup(userDataRoot)
+    const moved = join(top, "work", "web")
+    expect(lookup.projectAt(moved)?.id).toBe(second.id)
+    changeProject(userDataRoot, second.id, (project) => ({ ...project, colorSlot: 7 }))
+    expect(openProject(userDataRoot, moved, lookup)).toEqual({ ...second, root: moved, label: "Shop", colorSlot: 7 })
+    expect(record(second.id)?.colorSlot).toBe(7)
     expect(record(first.id)?.root).toBe(join(top, "backend"))
   })
 

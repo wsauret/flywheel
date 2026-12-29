@@ -21,6 +21,7 @@ async function terminalChats(options: { readonly feed: boolean }) {
   const opened = Promise.withResolvers<void>()
   const feed: TerminalFeed = {
     forget: async () => "unknown",
+    setProjectColor: async () => {},
     look: () => { throw new Error("no look at a project in this test") },
     connect: (onData, signal) => new Promise((resolve) => {
       signal.addEventListener("abort", () => { resolve() }, { once: true })

@@ -52,6 +52,7 @@ describe("ModalHelp shortcuts", () => {
         "ctrl+g - Interrupt",
         "ctrl+t - Mark read or mark unread",
         "ctrl+x - Close session",
+        "ctrl+k - Choose project color",
         "ctrl+n - Start a session in the selected project",
         "enter - Open, start a session on a project heading, view all, search more projects, or join the waiting sessions",
         "esc - Close",

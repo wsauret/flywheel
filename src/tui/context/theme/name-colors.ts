@@ -1,5 +1,5 @@
 import { RGBA } from "@opentui/core"
-import { oklchToRgb, rgbToOklch } from "./oklch.js"
+import { oklchToRgb, rgbToOklch } from "../../../protocol/settings/oklch.js"
 
 /** Below this gap in perceptual hue, a name reads as the colour of a state. */
 const NAME_HUE_GAP = 40

@@ -1,9 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 
-import type { MouseEvent, RGBA } from "@opentui/core"
+import type { MouseEvent } from "@opentui/core"
 import type { Accessor } from "solid-js"
 import { For, createEffect, createMemo, createSignal, on, untrack } from "solid-js"
 import { fitSessionTabTitle } from "../../../protocol/runtime/app-service-types.js"
+import { projectColor } from "../../context/theme/project-color.js"
 import { BOLD } from "../../terminal/text-attributes.js"
 import { truncateToWidth } from "../../terminal/text.js"
 import { CellColumn, type CellColumnState, type Gutter } from "./cell-column.js"
@@ -15,6 +16,8 @@ import { MARK_GLYPHS, markColor, type ChatMark } from "../notices/chat-marks.js"
 export interface TabPresentation {
   id: string
   title: string
+  /** Present only when tabs belong to more than one project. */
+  readonly colorSlot?: number | undefined
   isForeground: boolean
   // Runner is currently processing a chat turn.
   isBusy: boolean
@@ -79,6 +82,7 @@ function layoutTabs(tabs: readonly TabPresentation[], available: number): Layout
 
 interface AppendTabCellsInput {
   item: TabLayout
+  colorSlot: number | undefined
   index: number
   items: readonly TabLayout[]
   state: DragState | null
@@ -110,39 +114,35 @@ function tabCell(input: AppendTabCellsInput): Cell {
   const tab = input.item.tab
   const isFg = tab.isForeground
   const dragging = input.state?.active === true && input.state.sessionId === tab.id
-  // A question or a stop colours the title; unread messages mark only the badge.
-  const marked = tab.mark !== undefined && tab.mark !== "unread" ? markColor(input.theme, tab.mark) : undefined
+  const { theme } = input
+  const color = projectColor(theme, input.colorSlot)
   return {
     key: `tab-${tab.id}`,
     width: TAB_WIDTH,
     text: input.item.title,
-    ...tabTextStyle(input.theme, isFg, marked, dragging),
+    textFg: dragging ? theme.primary : color ?? (isFg ? theme.text : theme.textMuted),
+    textFgHover: !isFg && !color ? theme.text : undefined,
+    textAttributes: isFg ? BOLD : undefined,
+    textAttributesHover: !isFg && color ? BOLD : undefined,
     textCentered: true,
     paddingLeft: 1,
     paddingRight: 1,
-    barColor: dragging ? input.theme.primary : isFg ? input.theme.primary : input.theme.border,
+    barColor: dragging || isFg ? theme.primary : theme.border,
     leftBreak: false,
     rightBreak: false,
-    gutter: tabGutter(tab, dragging),
+    gutter: tabGutter(tab, dragging, theme),
     // Unread messages mark a working tab beside its spinner, so the tab
     // still says that its agent works (PI-INTERACTION-188).
-    badge: tab.mark === "unread" ? { char: MARK_GLYPHS.unread, fg: markColor(input.theme, "unread") } : undefined,
+    badge: tab.mark === "unread" ? { char: MARK_GLYPHS.unread, fg: markColor(theme, "unread") } : undefined,
     onClick: () => input.onActivate(tab.id),
     onMouseDown: (event) => input.startTabDrag(tab.id, event),
   }
 }
 
-function tabTextStyle(theme: TuiTheme, isFg: boolean, marked: RGBA | undefined, dragging: boolean): Pick<Cell, "textFg" | "textFgHover"> {
-  return {
-    textFg: dragging ? theme.primary : marked ?? (isFg ? theme.text : theme.textMuted),
-    textFgHover: !isFg && !marked ? theme.text : undefined,
-  }
-}
-
-function tabGutter(tab: TabPresentation, dragging: boolean): Gutter | undefined {
-  if (dragging) return { kind: "glyph", char: DRAG_GLYPH }
-  if (tab.mark !== undefined && tab.mark !== "unread") return { kind: "glyph", char: MARK_GLYPHS[tab.mark] }
-  return tab.isBusy ? { kind: "spinner" } : undefined
+function tabGutter(tab: TabPresentation, dragging: boolean, theme: TuiTheme): Gutter | undefined {
+  if (dragging) return { kind: "glyph", char: DRAG_GLYPH, fg: theme.primary }
+  if (tab.mark !== undefined && tab.mark !== "unread") return { kind: "glyph", char: MARK_GLYPHS[tab.mark], fg: markColor(theme, tab.mark) }
+  return tab.isBusy ? { kind: "spinner", fg: tab.isForeground ? theme.text : theme.textMuted } : undefined
 }
 
 /** One arrow of the switcher. It rests when the chat in front is the only one. */
@@ -194,6 +194,10 @@ export function TabsBar(props: TabsBarProps) {
   }))
 
   const visibleItems = createMemo(() => layout().items.slice(startIndex(), startIndex() + visibleCount()))
+  // A chat update also publishes its project. Repaint only for a new preset.
+  const visibleSlots = createMemo(() => visibleItems().map(({ tab }) => tab.colorSlot), [], {
+    equals: (a, b) => a.length === b.length && a.every((slot, i) => slot === b[i]),
+  })
   const canScrollLeft = createMemo(() => startIndex() > 0)
   const canScrollRight = createMemo(() => startIndex() + visibleCount() < previewTabs().length)
   const scrollLeft = () => { if (canScrollLeft()) setScrollAnchor(startIndex() - 1) }
@@ -290,7 +294,7 @@ export function TabsBar(props: TabsBarProps) {
     const result: Cell[] = []
     for (let i = 0; i < items.length; i++) {
       const item = items[i]
-      if (item) appendTabCells(result, { item, index: i, items, state, theme: props.theme, onActivate: props.onActivate, startTabDrag })
+      if (item) appendTabCells(result, { item, colorSlot: visibleSlots()[i], index: i, items, state, theme: props.theme, onActivate: props.onActivate, startTabDrag })
     }
     const switcher = hasOverflow && items.length === 0
     if (switcher) result.push(...switcherCells())
