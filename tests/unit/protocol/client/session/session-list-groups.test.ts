@@ -82,20 +82,19 @@ describe("groupAccountSessions", () => {
   test("puts Needs you over all projects first, questions before stops, then the groups of each project by latest turn", () => {
     expect(keysOf(groupAccountSessions({ projects: [alpha, beta] }))).toEqual({
       needsYou: [["alpha/same", 10], ["beta/same", 60], ["beta/ended", 80], ["alpha/done", 70]],
-      projects: [["beta", [], ["fresh", "new"]], ["alpha", ["busy"], ["old"]]],
+      projects: [["alpha", ["busy"], ["old"]], ["beta", [], ["fresh", "new"]]],
     })
   })
 
-  test("orders the front project first, then by latest turn, then the projects with no chat by last use", () => {
-    const projects = [project("unused", 3, []), alpha, project("used", 9, []), beta]
-    expect(groupAccountSessions({ projects }).projects.map((group) => group.project.id)).toEqual(["beta", "alpha", "used", "unused"])
-    expect(groupAccountSessions({ projects, frontProjectId: "unused" }).projects.map((group) => group.project.id)).toEqual(["unused", "beta", "alpha", "used"])
+  test("orders the projects that work first, also behind a question, each part by latest turn, then the projects with no chat by last use", () => {
+    const asks = project("asks", 1, [chat("asks", 8, { working: true, question: { openedAt: 8 } })])
+    const projects = [project("unused", 3, []), asks, project("older", 99, [chat("rest", 12)]), alpha, project("used", 9, []), beta]
+    expect(groupAccountSessions({ projects }).projects.map((group) => group.project.id)).toEqual(["alpha", "asks", "beta", "older", "used", "unused"])
   })
 
   test("mixes projects by turn for Working and search without losing duplicate IDs or the active and pinned order", () => {
     const list = groupAccountSessions({
       projects: [alpha, project("front", 2, [chat("busy", 24, { working: true }), chat("newest", 80), chat("active", 2, { active: true })]), beta],
-      frontProjectId: "front",
       pinned: (projectId, id) => projectId === "beta" && id === "new",
     })
     expect(list.working.map(entry => entry.key)).toEqual(["alpha/busy", "front/busy"])

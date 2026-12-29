@@ -135,7 +135,7 @@ describe("session drawer layout and motion", () => {
     expect(focusedPrompts(t.renderer.root)).toEqual(["alpha draft"])
   })
 
-  it("orders project headings by front, latest turn, then empty by last use, with removal separate from New", async () => {
+  it("orders project headings by latest turn with the project in front in its place, then empty by last use, with removal separate from New", async () => {
     const fed = accountFeed()
     const forgotten: string[] = []
     const t = await terminal(undefined, undefined, { ...fed.feed, forget: async (id) => { forgotten.push(id); return "in-use" } })
@@ -152,7 +152,7 @@ describe("session drawer layout and motion", () => {
     await waitUntil(t, "Could not open: missing")
     const headings = t.screen().split("\n").filter((line) => line.trimEnd().endsWith("+")).map((line) => line.slice(70).trim().replace(/ +/g, " "))
     expect(headings).toEqual([
-      "alpha +", "gamma Asleep × +", "beta Asleep +",
+      "gamma Asleep × +", "beta Asleep +", "alpha +",
       "recent Could not open × +", "older Asleep × +",
     ])
     await click(t, "×")

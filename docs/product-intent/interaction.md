@@ -828,7 +828,7 @@ Ctrl+P pins or unpins the session in front, or the selected session when the dra
 
 ## PI-INTERACTION-189: Session lists order sessions by their latest turn
 
-Lists with pins put active sessions first in Recent, then pinned inactive sessions, then other inactive sessions. Within each part, in Working and in other clients' Recent, the latest turn to start or stop comes first. Opening, closing, reading and restarting do not change that time. A session with no recorded turn takes the time of its newest message. Terminal and web lists put the current project first, then other projects by latest turn, then empty projects by last use.
+Lists with pins put active sessions first in Recent, then pinned inactive sessions, then other inactive sessions. Within each part, in Working and in other clients' Recent, the latest turn to start or stop comes first. Opening, closing, reading and restarting do not change that time. A session with no recorded turn takes the time of its newest message. Terminal and web lists put projects with a working session first, then the other projects, each part by latest turn. Empty projects come last, by last use. The current project has no special place.
 
 ## PI-INTERACTION-291: Project names and tabs share a color
 

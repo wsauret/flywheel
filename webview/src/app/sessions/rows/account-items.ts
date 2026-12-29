@@ -49,7 +49,7 @@ export function createAccountGroups(account: GroupSource | undefined, local: () 
   // entry can retain the whole project, never the chat itself.
   const rows = new WeakMap<AccountFeedChat, SessionRow>()
   const chats = new WeakMap<AccountListedChat, Extract<AccountItem, { kind: "chat" }>>()
-  return createMemo(() => Object.assign(combineAccountSessions(groups(), local(), true), { positions: positions(), rows, chats }))
+  return createMemo(() => Object.assign(combineAccountSessions(groups(), true), { positions: positions(), rows, chats }))
 }
 
 interface ItemSource {

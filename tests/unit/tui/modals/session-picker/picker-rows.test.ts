@@ -14,11 +14,10 @@ const NOW = 100 * 24 * HOUR
 const chat = (id: string, hoursAgo: number, fields: Partial<AccountFeedChat> = {}) => feedChat(id, { lastActiveAt: NOW - hoursAgo * HOUR, ...fields })
 const stopped = (hoursAgo: number, firstLine?: string): Pick<AccountFeedChat, "stopped"> => ({ stopped: { ending: { kind: "completed" }, stoppedAt: NOW - hoursAgo * HOUR, stopKey: "s", ...(firstLine === undefined ? {} : { firstLine }) } })
 
-function rowsOf(projects: readonly FeedProjectChats[], input: Partial<Omit<PickerRowsInput, "list">> & { readonly frontProject?: string } = {}) {
-  const { frontProject, ...rest } = input
+function rowsOf(projects: readonly FeedProjectChats[], input: Partial<Omit<PickerRowsInput, "list">> = {}) {
   return pickerRowsFor({
-    list: groupAccountSessions({ projects, ...(frontProject === undefined ? {} : { frontProjectId: frontProject }) }),
-    catalogOf: () => undefined, query: "", front: undefined, ...rest,
+    list: groupAccountSessions({ projects }),
+    catalogOf: () => undefined, query: "", front: undefined, ...input,
   })
 }
 
@@ -55,7 +54,7 @@ describe("the rows of several projects", () => {
   it("shows Needs you and then Working over all projects, each row with its project, then a group for each project with its newest and View all", () => {
     const flywheel = feedProject("flywheel-dev", [chat("audit", 1), chat("slow", 3, { working: true, unread: true }), ...Array.from({ length: 6 }, (_, index) => chat(`old-${index}`, 10 + index))], { state: { kind: "open" } })
     const data = feedProject("data", [chat("zone", 2, { question: { openedAt: NOW - 2 * HOUR } }), chat("done", 5, stopped(4)), chat("rules", 72), chat("long", 6, { working: true }), chat("new", 1, { working: true })])
-    expect(lines(shownPickerRows(rowsOf([data, flywheel], { frontProject: "data" }), undefined))).toEqual([
+    expect(lines(shownPickerRows(rowsOf([data, flywheel]), undefined))).toEqual([
       "Needs you", "  zone [data  2h]", "  done [data  4h]", "",
       "Working", "  new [data  1h]", "  slow [flywheel-dev  3h]", "  long [data  6h]", "",
       "data  asleep", "  rules [3d]", "",
@@ -153,7 +152,7 @@ describe("the rows of several projects", () => {
       feedProject("a", [...Array.from({ length: 8 }, (_, index) => chat(`a${index}`, 1 + index)), chat("a-old", 90, { title: "Kafka lag" })]),
       feedProject("b", [chat("b1", 1, { title: "Other", shortTitle: "Kafka" }), chat("kafka-id", 2, { title: "Named by id" }), chat("asks", 3, { title: "Kafka?", question: { openedAt: 1 } })]),
     ]
-    expect(lines(rowsOf(projects, { query: "kaf", frontProject: "a" }).rows)).toEqual(["Needs you", "  asks [b  3h]", "", "Recent", "  b1 [b  1h]", "  kafka-id [b  2h]", "  a-old [a  4d]"])
+    expect(lines(rowsOf(projects, { query: "kaf" }).rows)).toEqual(["Needs you", "  asks [b  3h]", "", "Recent", "  b1 [b  1h]", "  kafka-id [b  2h]", "  a-old [a  4d]"])
     expect(lines(rowsOf([projects[0]!], { query: "kaf" }).rows)).toEqual(["Recent", "  a-old [4d]"])
     const busy = feedProject("busy", Array.from({ length: 200 }, (_, index) => chat(`busy-${index}`, 1, { title: "Kafka", working: true })))
     const capped = rowsOf([...projects, busy], { query: "kaf" })

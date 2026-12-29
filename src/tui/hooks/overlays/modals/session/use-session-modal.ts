@@ -69,10 +69,9 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     return { ...project, listed, listedCount: listed.length }
   }) : [], [], { equals: sameProjects })
   const list = createMemo<AccountSessionList>(() => {
-    const front = deps.front().project
     const focused = scope()
     const included = focused ? projects().filter((project) => project.id === focused.id) : projects()
-    return groupAccountSessions({ pinned: pins.pinned, projects: included, frontProjectId: front })
+    return groupAccountSessions({ pinned: pins.pinned, projects: included })
   })
   const paths = createMemo(() => new Map(list().projects.map(({ project, path }) => [project.id, path])))
   const several = () => list().projects.length > 1

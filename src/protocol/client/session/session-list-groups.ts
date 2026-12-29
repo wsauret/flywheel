@@ -129,6 +129,8 @@ export function groupAccountProject(project: FeedProjectChats, pinned?: Pinned) 
     needing: chats.filter(chat => chat.group === "Needs you").map(entry => ({ place: needingPlace(project.id, entry.row), entry })),
     working: chats.filter((chat) => chat.group === "Working"),
     recent,
+    // A session that asks a question can still work, though it is under Needs you.
+    works: listed.some((chat) => chat.working),
     latestTurnAt: listed.reduce((latest, chat) => Math.max(latest, chat.lastActiveAt), Number.NEGATIVE_INFINITY),
   }
 }
@@ -139,10 +141,9 @@ function byPin(left: AccountListedChat, right: AccountListedChat): number {
 }
 
 /** Mixes filed projects with the same pin policy as their Recent groups. */
-export function combineAccountSessions(groups: readonly ReturnType<typeof groupAccountProject>[], frontProjectId: string | undefined, withPins: boolean): AccountSessionList {
+export function combineAccountSessions(groups: readonly ReturnType<typeof groupAccountProject>[], withPins: boolean): AccountSessionList {
   const projects = groups.map(group => group.project)
   const byTurn = (left: AccountListedChat, right: AccountListedChat) => right.lastActiveAt - left.lastActiveAt || left.key.localeCompare(right.key)
-  const front = (id: string): number => id === frontProjectId ? 0 : 1
   // Mixed on the first read: the terminal's list of one project reads neither,
   // and only a mixed search reads all of Recent.
   let working: AccountListedChat[] | undefined
@@ -158,7 +159,7 @@ export function combineAccountSessions(groups: readonly ReturnType<typeof groupA
       return recent
     },
     projects: groups
-      .toSorted((first, second) => front(first.project.id) - front(second.project.id)
+      .toSorted((first, second) => Number(second.works) - Number(first.works)
         || newestFirst(first.latestTurnAt, second.latestTurnAt)
         || newestFirst(first.project.lastUsedAt, second.project.lastUsedAt)
         || first.project.id.localeCompare(second.project.id))
@@ -167,17 +168,16 @@ export function combineAccountSessions(groups: readonly ReturnType<typeof groupA
 }
 
 /** Files the chats of every project of the account feed with the rules of
- *  `groupSessionList`, and orders the projects: `frontProjectId`, the project
- *  of the chat in front, comes first, then the others by the latest turn of
- *  their chats, then the projects with no chat by their last use
- *  (PI-INTERACTION-189). With local pins, Recent shows active chats,
- *  then pinned inactive chats, then the rest. */
+ *  `groupSessionList`, and orders the projects: those with a working chat
+ *  come first, then the others, each part by the latest turn of its chats,
+ *  then the projects with no chat by their last use (PI-INTERACTION-189).
+ *  With local pins, Recent shows active chats, then pinned inactive chats,
+ *  then the rest. */
 export function groupAccountSessions(input: {
   readonly projects: readonly FeedProjectChats[]
-  readonly frontProjectId?: string
   readonly pinned?: Pinned
 }): AccountSessionList {
-  return combineAccountSessions(input.projects.map(project => groupAccountProject(project, input.pinned)), input.frontProjectId, !!input.pinned)
+  return combineAccountSessions(input.projects.map(project => groupAccountProject(project, input.pinned)), !!input.pinned)
 }
 
 function newestFirst(first: number, second: number): number {

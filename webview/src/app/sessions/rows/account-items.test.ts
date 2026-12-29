@@ -39,7 +39,7 @@ for (const size of [30, 300]) {
           assert.equal(next.find(item => item.key === "chat:remote/same")?.row, sibling)
         }
         const selected = accountItems(browser, "same")
-        assert.deepEqual(selected.map(item => item.key), ["chat:remote/busy", "project:local", "chat:local/0", "chat:local/1", "chat:local/2", "chat:local/same", "more:local", "project:remote", "chat:remote/same"])
+        assert.deepEqual(selected.map(item => item.key), ["chat:remote/busy", "project:remote", "chat:remote/same", "project:local", "chat:local/0", "chat:local/1", "chat:local/2", "chat:local/same", "more:local"])
         assert.ok(reads.take().length <= 6)
         assert.equal(selected.find(item => item.key === visible.key), visible)
         setPin(true)
