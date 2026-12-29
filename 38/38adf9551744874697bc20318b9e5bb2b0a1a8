@@ -1,0 +1,52 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 219
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 67,77,79
+src/orchestration/app-service/account/account-project-registry.ts
+  h_4b47e9e4a8b456 175-177,413-417,472,494-502,504-506,508,513-519,524,528-531
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 278-279,283,286
+src/orchestration/app-service/account/account-service.ts
+  h_4b47e9e4a8b456 82-86,160,394,433,460,472,478,492,498,500,512-514,518,522-543,547-550,552,556-561,571,582-583,586,591,594-595,602-605,617,620
+src/orchestration/modules/remote/account-relay-service.ts
+  h_4b47e9e4a8b456 258-263,266-270,275,281,283-287,289-291
+src/protocol/modules/remote/machine-picker.ts
+  h_4b47e9e4a8b456 22-23,39-40
+src/protocol/modules/remote/project-controls.ts
+  h_4b47e9e4a8b456 1-298
+src/protocol/modules/remote/project-creation.ts
+  h_4b47e9e4a8b456 51-52,82-83,178-182
+src/protocol/modules/remote/relay-client.ts
+  h_4b47e9e4a8b456 7,9-10,13,57,98,146,159-173,227,234,293,304-305,309-310,490
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 469-470,472
+tests/unit/orchestration/app-service/account-service-hub-state.test.ts
+  h_4b47e9e4a8b456 37
+tests/unit/orchestration/app-service/account/project-release.test.ts
+  h_4b47e9e4a8b456 88-209,241,266,282,295,297,340
+tests/unit/orchestration/modules/module-service.test.ts
+  h_4b47e9e4a8b456 70
+tests/unit/orchestration/modules/remote/machine-channel.test.ts
+  h_4b47e9e4a8b456 3,132-147,227,230-232,235-244,393-396,398
+tests/unit/orchestration/modules/remote/terminal/terminal-remote.test.ts
+  h_4b47e9e4a8b456 273
+tests/unit/protocol/modules/remote/relay-client-wake.test.ts
+  h_4b47e9e4a8b456 14-110
+webview/src/modules/remote/runtimes.css
+  h_4b47e9e4a8b456 56,69-124
+webview/src/modules/remote/runtimes.tsx
+  h_4b47e9e4a8b456 1,46-48,50,53-54,116-254,317,321-330
+webview/src/modules/remote/sheet.test.ts
+  h_4b47e9e4a8b456 77-84,86,94-119,123-124,128-129,131-134,136-158,162,164,168-170,182-189,206-253,288-292,323-332
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3838adf9551744874697bc20318b9e5bb2b0a1a8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
