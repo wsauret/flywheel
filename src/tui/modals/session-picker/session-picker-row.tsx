@@ -30,7 +30,7 @@ const DATE_COLUMNS = " • Dec 31".length
 const DELETE_PROMPT = "Press ctrl+d again to delete "
 const TITLE_ELLIPSIS = "…"
 const MORE = "›"
-/** Stands along every line of a chat that has a tab (PI-INTERACTION-296). */
+/** Stands beside the first line of a chat that has a tab, so the bars of rows with more lines do not join (PI-INTERACTION-296). */
 const TAB_BAR = "▎"
 
 /** The shade of the chat in front and of the search field: halfway to the highlight, which so stays the strongest. */
@@ -128,7 +128,7 @@ function buildSessionRowLines(input: BuildSessionRowChunksInput): Line[] {
   if (width === 0) return []
   const ground = confirming ? theme.error : selected ? theme.backgroundDrawerSelected : front ? quietBlock(theme) : undefined
   return rowLines(input).map((content, index) => {
-    const card = padChunks(fitChunks([stFg(theme.primary)(input.inTab ? TAB_BAR : " "), ...content], Math.max(0, width - 3)), theme, width - 2)
+    const card = padChunks(fitChunks([stFg(theme.primary)(input.inTab && index === 0 ? TAB_BAR : " "), ...content], Math.max(0, width - 3)), theme, width - 2)
       .map((chunk) => ground && !chunk.bg ? stBg(ground)(confirming ? { ...chunk, fg: theme.background } : chunk) : chunk)
     const cursor = stFg(theme.primary)(selected && index === 0 ? ">" : " ")
     return fitChunks([cursor, ...card, stFg(theme.text)(" ")], width)

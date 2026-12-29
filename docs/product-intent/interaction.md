@@ -816,7 +816,7 @@ The full-height terminal list opens on the right unless the person chose the lef
 
 ## PI-INTERACTION-296: The terminal session list marks sessions with a tab
 
-In the terminal session list, a thin bar at the left edge of a row marks each session that has a tab, in every group and in search results. It stands beside the row's other mark, runs along all lines of the row and moves no text. It appears and goes with the tab.
+In the terminal session list, a thin bar at the left edge of a row's first line marks each session that has a tab, in every group and in search results. It stands beside the row's other mark and moves no text. The row's other lines have no bar, so the bars of rows with several lines stay apart. It appears and goes with the tab.
 
 ## PI-INTERACTION-297: The terminal session list shows an open tab itself
 

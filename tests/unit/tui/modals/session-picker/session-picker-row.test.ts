@@ -154,11 +154,12 @@ describe("SessionPickerRow", () => {
     expect(chunkOf(selected, "5m")?.fg).toEqual(theme.textMuted)
   })
 
-  it("marks a chat with a tab by a bar along every line, beside its mark and without moving its text", async () => {
+  it("marks a chat with a tab by a bar on its first line only, beside its mark and without moving its text", async () => {
     const row = pickerRow(session({ title: "Move the checkout to the new payment service" }), { pinned: true, projectName: "storefront" })
     const lines = await rowLines(row, { inTab: true })
     expect(lines).toHaveLength(3)
-    expect(lines.map((line) => line[1])).toEqual(lines.map(() => expect.objectContaining({ text: "▎", fg: theme.primary })))
+    expect(lines[0]?.[1]).toMatchObject({ text: "▎", fg: theme.primary })
+    expect(lines.slice(1).map((line) => line[1]?.text)).toEqual([" ", " "])
     expect(lines.map((line) => textOf(line).replace("▎", " "))).toEqual(await texts(row))
   })
 
