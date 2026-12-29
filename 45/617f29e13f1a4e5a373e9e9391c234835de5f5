@@ -1,0 +1,116 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 289,775,779,783,791,795,815,839
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 33,35
+src/orchestration/session/conversation-records/transcript-search.ts
+  h_4b47e9e4a8b456 8
+src/protocol/client/format.ts
+  h_4b47e9e4a8b456 243-258
+src/protocol/client/session/row-marks.ts
+  h_4b47e9e4a8b456 1-57
+src/protocol/client/session/session-search.ts
+  h_4b47e9e4a8b456 3-20
+src/tui/components/notices/chat-marks.ts
+  h_4b47e9e4a8b456 3,6-7,21
+src/tui/hooks/overlays/modals/session/create-message-search.ts
+  h_4b47e9e4a8b456 4
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 5,15,120-137,159,441-442
+src/tui/modals/session-picker/picker-helpers.ts
+  h_4b47e9e4a8b456 4,6,65-66,68-70,74-77
+src/tui/modals/session-picker/picker-rows.ts
+  h_4b47e9e4a8b456 4,54,61,72-73,198-211,234,244-246
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 86,116
+src/tui/modals/session-picker/project-facts-pane.tsx
+  h_4b47e9e4a8b456 6-8,60-61,64
+src/tui/modals/session-picker/session-list-column.tsx
+  h_4b47e9e4a8b456 55
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 14,23,100-101,112,116-125,127-143,241-242,245,250,291,320-321,330,346,353,372,382,385,402-405,409
+src/tui/modals/session-picker/session-picker-row.tsx
+  h_4b47e9e4a8b456 3,8-9,11,13-28,31-34,38,46,52,54-58,65,67-68,73,78,80,82-90,97-102,106-107,110-114,116-123,126-127,130-131,133-135,137-140,142-164,166-174,177-182,189-204,208-209,212-216,218-220,222-227,229
+src/tui/modals/session-picker/session-reading-pane.tsx
+  h_4b47e9e4a8b456 4,13,60-70,75-76,115,118
+src/tui/shell/terminal/session-drawer.tsx
+  h_4b47e9e4a8b456 304
+tests/integration/local/terminal-session-list.test.ts
+  h_4b47e9e4a8b456 24,28,31,33,113-115,117,165,187,195,222,228,241,247,257
+tests/unit/protocol/client/format.test.ts
+  h_4b47e9e4a8b456 3,47-53
+tests/unit/protocol/client/session/row-marks.test.ts
+  h_4b47e9e4a8b456 1-23
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-catalog.test.ts
+  h_4b47e9e4a8b456 31,175-176,180,205-206,208,211
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-content-search.test.ts
+  h_4b47e9e4a8b456 26,32-33,79
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-projects.test.ts
+  h_4b47e9e4a8b456 444,449,534,604,611,615,627,635
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal.test.ts
+  h_4b47e9e4a8b456 203,270,377,389,399,402,404,406,408
+tests/unit/tui/modals/session-picker/picker-helpers.test.ts
+  h_4b47e9e4a8b456 3,24-28
+tests/unit/tui/modals/session-picker/picker-rows.test.ts
+  h_4b47e9e4a8b456 6-7,34,48,130-131,151,156-161
+tests/unit/tui/modals/session-picker/session-picker-row.test.ts
+  h_4b47e9e4a8b456 7,57,60-62,65-68,94,96-98,101-104,107,109-119,122-124,126-132,134-135,140,143-154,158-161,165-173,175,178-182,184,188-193,195,198-201,207-212,217-219,221-224,230-231,233,250-251,253-256,271,275
+tests/unit/tui/modals/session-picker/session-picker-scroll.test.tsx
+  h_4b47e9e4a8b456 3,29,45,58,74,132,140,154,180,212,259-275,277,280,282,295-304,354,362,365,367-370
+tests/unit/tui/modals/session-picker/session-picker-text-entry.test.tsx
+  h_4b47e9e4a8b456 20,23,36,79,125,144-146,153-160,167,206
+tests/unit/tui/modals/session-picker/session-preview-pane.test.tsx
+  h_4b47e9e4a8b456 236-237,240,244-245,251-252,254-255
+tests/unit/tui/shell/terminal/session-drawer-layout.test.tsx
+  h_4b47e9e4a8b456 53-54,56-57,59,63,76,103-104,113-115,193,195,201,208
+tests/unit/tui/shell/terminal/session-drawer.test.tsx
+  h_4b47e9e4a8b456 29,36,41,44,50,56,63,65,68,76,112,116-117
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 87,89,94,99
+tests/unit/tui/shell/terminal/terminal-shortcuts.test.ts
+  h_4b47e9e4a8b456 18,22
+webview/src/app/sessions/account-arrival.test.ts
+  h_4b47e9e4a8b456 302,306,311-312,315-320,322-329
+webview/src/app/sessions/preview/session-preview-fixture.tsx
+  h_4b47e9e4a8b456 50-53
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 119,121,131,247-248,293-302,311-312,314,317-318
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 154
+webview/src/app/sessions/rows/account-items.ts
+  h_4b47e9e4a8b456 2,82
+webview/src/app/sessions/rows/session-rows.test.ts
+  h_4b47e9e4a8b456 4,53,55,57,73,76,85
+webview/src/app/sessions/rows/session-rows.ts
+  h_4b47e9e4a8b456 40-41,71
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 54-55,58-66,68,71,77-80,91,95,123-124,143,145,252-257,264-274,303-304
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 7,10-11,16,18,20,25,159,161,190,193,208,212,229,232,253,279,300-306,339,341-344,361,369-370,373,375
+webview/src/app/toolbar/session-mark.tsx
+  h_4b47e9e4a8b456 1-7
+webview/src/app/toolbar/toolbar-budget.test.tsx
+  h_4b47e9e4a8b456 9,17-27
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 157
+webview/src/app/toolbar/toolbar.tsx
+  h_4b47e9e4a8b456 4,8,30-33,41,65-71,128,141,156
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 2-3,231-247
+webview/src/client/session/workspace/session-live-patches.test.ts
+  h_4b47e9e4a8b456 6,83-86,89,95,98
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 40-43,45-46,48-50,54,58,65,69,72,109,119-120,122-125,130-151,153-175,177-178,192-193,218-219,221,278,303,309-310,312,317-318,320-321,324,370
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 236,238,332,342
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "45617f29e13f1a4e5a373e9e9391c234835de5f5",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
