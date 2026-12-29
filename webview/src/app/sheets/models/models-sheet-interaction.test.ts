@@ -152,7 +152,7 @@ test("a blocked role choice gives its reason and the reviewer default clears the
   } finally { mounted.dispose() }
 })
 
-test("Models does not promise a compound change for workflow agents or profile-only roles", async () => {
+test("a workflow agent's Models offers no Both, and Both edits the profile's Workflow Agent", async () => {
   const agent = mountModelsSheet("models", { sessionKind: "workflow-agent" })
   try {
     await agent.ready()
@@ -164,7 +164,19 @@ test("Models does not promise a compound change for workflow agents or profile-o
     await profile.ready()
     profile.click("Both")
     await profile.ready()
-    assert.equal(profile.row("workflow-agent")?.properties["aria-disabled"], true)
+    profile.click("workflow-agent")
+    profile.resolveOptions("new-model")
+    await profile.ready()
+    assert.match(profile.text(), /Applies to this profile/)
+    profile.click("new-model")
+    profile.resolveEfforts(2)
+    await profile.ready()
+    profile.click("High")
+    await profile.ready()
+    assert.deepEqual(profile.mutations().map(({ slot, model, effort, scope }) => ({ slot, model, effort, scope })), [
+      { slot: { kind: "role", roleId: "workflow-agent" }, model: "new-model", effort: "high", scope: { kind: "defaults-and-session", sessionId: "session-a" } },
+    ])
+    assert.match(profile.reports().join(" "), /This profile · workflow-agent/)
   } finally { profile.dispose() }
 })
 

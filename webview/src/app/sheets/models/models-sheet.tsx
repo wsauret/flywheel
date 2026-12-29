@@ -263,16 +263,14 @@ export function ModelsSheet() {
           <Key each={group().rows} by={(row) => row.roleId}>
             {(row, index) => {
               const firstInFamily = () => row().family !== group().rows[index() - 1]?.family && row().family
-              const restricted = () => profileRole(row()) && selected().scope.kind === "defaults-and-session"
               return (
                 <div classList={{ "model-family": !!row().family }}>
                   <Show when={firstInFamily()}>{(family) => <div class="sheet-section">{family()}</div>}</Show>
                   <SheetRow
                     label={row().label}
                     mark={row().mark}
-                    detail={restricted() ? "Choose New sessions to edit this profile default." : row().detail}
+                    detail={row().detail}
                     value={row().value}
-                    disabled={restricted()}
                     working={client.actions.working(seatKey(row()))}
                     onClick={() => openSeat(row())}
                   />
