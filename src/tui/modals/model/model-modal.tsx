@@ -5,7 +5,7 @@ import { OpaqueBox } from "@tui/components/layout/opaque-box"
 import { useTheme } from "@tui/context/theme"
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Index, Show } from "solid-js"
 import { useKeyedListScroll } from "../../components/modal/scroll/use-keyed-list-scroll.js"
 import { displayWidth } from "@tui/terminal/text"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
@@ -112,11 +112,11 @@ export function ModelModal(props: ModelModalProps) {
       <Show when={contextGap()}>
         <Show when={props.state.scopeChoices}>
           <box flexDirection="row" flexWrap="wrap">
-            <For each={props.state.scopeChoices}>{(choice) =>
-              <box selectable={false} onMouseDown={choice.select} backgroundColor={choice.selected ? theme.backgroundElement : undefined}>
-                <text selectable={false} fg={choice.selected ? theme.primary : theme.textMuted}>{` ${choice.label} `}</text>
+            <Index each={props.state.scopeChoices}>{(choice) =>
+              <box selectable={false} onMouseDown={() => choice().select()} backgroundColor={choice().selected ? theme.backgroundElement : undefined}>
+                <text selectable={false} fg={choice().selected ? theme.primary : theme.textMuted}>{` ${choice().label} `}</text>
               </box>
-            }</For>
+            }</Index>
           </box>
         </Show>
         <box height={1} />

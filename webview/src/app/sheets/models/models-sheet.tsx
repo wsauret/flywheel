@@ -82,7 +82,10 @@ export function ModelsSheet() {
       throw cause
     }
   })
-  const visibleTable = () => table.error === undefined && table.latest?.owner === scopeOwner() ? table.latest : undefined
+  // The rows of the previous target stay on screen until those of the new one replace their values in place.
+  // Their profile entries belong to the previous target, so no row opens or resets while they show.
+  const visibleTable = () => table.error === undefined ? table.latest : undefined
+  const held = () => { const shown = visibleTable(); return shown !== undefined && shown.owner !== scopeOwner() }
 
   const failed = (verb: string) => (cause: unknown) => client.report("warning", `Flywheel could not ${verb}: ${describeFailure(cause)}`)
   const isCurrent = (owner: ScopeOwner) => !disposed && scopeOwner() === owner
@@ -138,7 +141,7 @@ export function ModelsSheet() {
       failedFor(owner, "list the models")(cause)
     }
   }
-  const openSeat = (seat: SeatRow) => { void client.actions.run(seatKey(seat), () => readSeat(seat)) }
+  const openSeat = (seat: SeatRow) => { if (!held()) void client.actions.run(seatKey(seat), () => readSeat(seat)) }
 
   // Saves to one seat run in order, from this sheet or the chat model sheet.
   // Each expects the profile entry its seat row showed, so the runtime
@@ -195,7 +198,7 @@ export function ModelsSheet() {
 
   const resetAll = () => {
     const current = table()
-    if (!current) return
+    if (!current || held()) return
     const owner = scopeOwner()
     const resetTarget = target()
     const detail = {
@@ -271,6 +274,7 @@ export function ModelsSheet() {
                     mark={row().mark}
                     detail={row().detail}
                     value={row().value}
+                    valueBusy={held()}
                     working={client.actions.working(seatKey(row()))}
                     onClick={() => openSeat(row())}
                   />
@@ -293,6 +297,7 @@ export function ModelsSheet() {
               label="Apply to"
               options={choices().map(({ scope, label }) => ({ value: scope.kind, label }))}
               value={selected().scope.kind}
+              writing={(kind) => held() && kind === selected().scope.kind}
               onChange={setScopeKind}
             />
           </SettingRow>

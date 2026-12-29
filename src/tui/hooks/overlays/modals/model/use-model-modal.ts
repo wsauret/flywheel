@@ -97,6 +97,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     view: { kind: "assignments" },
     cursor: 0,
     assignments: [],
+    assignmentsScope: "defaults",
     modelOptions: [],
     query: "",
     ...noEdits(),
@@ -209,12 +210,19 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
 
   /** The rows of the open scope: a workflow run's records with its phases,
    *  or the role seats of the defaults or a session. */
-  async function readAssignments(): Promise<Pick<ModelModalStore, "workflow" | "assignments">> {
+  async function readAssignments(): Promise<Pick<ModelModalStore, "workflow" | "assignments" | "assignmentsScope">> {
     const workflowId = state.workflow?.workflowId
-    if (workflowId === undefined) return { workflow: undefined, assignments: await deps.appService.query({ type: "modelAssignments", scope: currentScope(), slots: selectionSlots }) }
+    if (workflowId === undefined) {
+      const scope = currentScope()
+      return { workflow: undefined, assignmentsScope: scope.kind, assignments: await deps.appService.query({ type: "modelAssignments", scope, slots: selectionSlots }) }
+    }
     const settings = await readWorkflowModelSettings(deps.appService, workflowId)
-    return { workflow: { workflowId, phases: settings.phases, declares: settings.declares }, assignments: settings.phases.flatMap(({ rows }) => rows) }
+    return { workflow: { workflowId, phases: settings.phases, declares: settings.declares }, assignmentsScope: "workflow", assignments: settings.phases.flatMap(({ rows }) => rows) }
   }
+
+  /** True while the rows on screen are still those of the previous scope. They stay so that the new ones replace them
+   *  in place (PI-INTERACTION-062), but their profile entries are not the ones an edit in this scope expects. */
+  const rowsHeld = () => state.assignments.length > 0 && state.assignmentsScope !== currentScope().kind
 
   async function reloadAssignments(): Promise<void> {
     const op = beginOperation("loading_assignments")
@@ -228,6 +236,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       normalizeCursor()
     } catch (err) {
       if (!settleOperation(op)) return
+      if (rowsHeld()) setState("assignments", [])
       deps.showToast({ message: `Could not list models: ${errorMessage(err)}`, variant: "error" })
     }
   }
@@ -400,6 +409,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
   async function openModelPicker(slot: ModelSelectionSlot, displayLabel: string, direct = false): Promise<void> {
     setState({
       activeSlot: slot,
+      ...(rowsHeld() ? { assignments: [] } : {}),
       modelOptions: [],
       query: "",
       ...noEdits(),
@@ -420,7 +430,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       const currentIndex = homeOptionIndex(filterModelOptions(options))
       setState({
         modelOptions: options,
-        ...(assignment && !assigned ? { assignments: [...state.assignments, assignment] } : {}),
+        ...(assignment && !assigned ? { assignments: [...state.assignments, assignment], assignmentsScope: currentScope().kind } : {}),
         ...(currentIndex >= 0 ? { cursor: currentIndex } : {}),
       })
     } catch (err) {
@@ -567,6 +577,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
         return
       }
     }
+    if (rowsHeld()) return
     void openModelPicker(item.row.slot, item.row.label)
   }
 
@@ -598,12 +609,11 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     if (scope === state.scope || !choices().some(choice => choice.scope.kind === scope)) return
     setState({
       scope,
-      assignments: [],
       modelOptions: [],
       query: "",
       ...noEdits(),
       view: { kind: "assignments" },
-      cursor: deps.openAvailableModels ? 1 : 0,
+      ...(state.view.kind === "models" && state.activeSlot ? { cursor: indexOfSlot(state.activeSlot) } : {}),
       confirmReset: false,
     })
     catalog.refresh()
@@ -628,6 +638,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       }
       if (evt.ctrl && evt.name === "r" && canResetAssignments(modelModalState())) {
         evt.preventDefault?.()
+        if (rowsHeld()) return true
         if (state.confirmReset) void resetAssignments()
         else setState("confirmReset", true)
         return true
