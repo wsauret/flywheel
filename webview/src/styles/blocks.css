@@ -28,7 +28,7 @@
 }
 /* A queued message dims its words and images only, so its Queued marker
    keeps full contrast. */
-.block.user.pending .user-text, .block.user.pending .user-images { opacity: 0.55; }
+.block.user.pending .user-text, .block.user.pending .image-boxes { opacity: 0.55; }
 /* A message this client sent that the runtime has not shown back yet says so
    under its words: muted while queued, a warning with its cause and the way
    back into the composer when it was not delivered. */
@@ -131,21 +131,6 @@
 .transcript-content { transform: translateX(calc(-1 * var(--fw-s5) * var(--time-drag, 0))); transition: transform var(--fw-motion-slow) var(--fw-ease); }
 .dragging-times .transcript-content { transition: none; }
 .user-text { white-space: pre-wrap; word-break: break-word; color: var(--fw-fg-prose); }
-.user-images {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--fw-s2);
-  min-width: 0;
-}
-.user-images img {
-  display: block;
-  width: auto;
-  height: auto;
-  max-width: min(100%, var(--fw-image-preview-width));
-  max-height: var(--fw-image-preview-height);
-  border-radius: var(--fw-radius);
-}
 
 .marker-dot {
   display: inline-block;

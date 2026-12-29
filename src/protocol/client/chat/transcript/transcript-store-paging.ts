@@ -331,6 +331,8 @@ export function unchangedOwner(view: TranscriptView, index: ReadonlyMap<string, 
   const offset = index.get(blockIdentity(next))
   const prior = offset === undefined ? undefined : view.blocks[offset]
   if (prior?.kind === "tool" && next.kind === "tool") return sameToolBody(prior, next)
+  // The agent takes up a queued message without a change to its images.
+  if (prior?.kind === "userMessage" && next.kind === "userMessage" && prior.pending !== next.pending) return unchangedOwner(view, index, { ...next, pending: prior.pending })
   return prior !== undefined && (prior === next || JSON.stringify(prior) === JSON.stringify(next))
 }
 

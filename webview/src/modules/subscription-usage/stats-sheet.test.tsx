@@ -112,6 +112,27 @@ test("Stats keeps every row in place through a refresh but clears the readings w
   } finally { mounted.dispose(); jest.useRealTimers() }
 })
 
+test("Stats keeps its empty lines through an equal reading and replaces one when its first row arrives", async () => {
+  const fixture = await loadStatsRenderFixture()
+  jest.useFakeTimers()
+  let tools: UsageSessionStats["tools"] = []
+  const mounted = fixture.mountStatsBudget(async sessionId => ({ ...stats(sessionId), models: [], tools }))
+  try {
+    await mounted.settle()
+    const lines = () => mounted.elements().filter(node => /^No (models|tools) recorded$/.test(node.textContent) && node.tag !== undefined)
+    const before = lines()
+    assert.equal(before.length, 2)
+    jest.advanceTimersByTime(5_000)
+    await mounted.settle()
+    assert.deepEqual(lines(), before)
+    tools = stats("session-a").tools
+    jest.advanceTimersByTime(5_000)
+    await mounted.settle()
+    assert.deepEqual(lines(), before.slice(0, 1))
+    assert.equal(mounted.rowText("Calls"), "Calls1")
+  } finally { mounted.dispose(); jest.useRealTimers() }
+})
+
 test("usage refresh keeps the open account and its focused control while reading its new label", async () => {
   const { mountSemanticRows } = await loadSemanticRowsFixture<typeof import("./semantic-rows-fixture.js")>(new URL("semantic-rows-fixture.tsx", import.meta.url))
   const initial: UsageAccountsResult = { kind: "usage.accounts", profileId: "personal", authorityIncarnation: "authority", revision: 1, generation: 1, asOf: 1, sources: [{ sourceId: "account", providerId: "openai_api", label: "Account", active: true, kind: "metered", spendMode: "direct_api", activity: { state: "ledger-unavailable" } }] }

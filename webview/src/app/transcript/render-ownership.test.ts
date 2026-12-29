@@ -150,10 +150,6 @@ describe("mounted render ownership", () => {
         "data:image/png;base64,first", "data:image/jpeg;base64,second",
       ])
       assert.match(mounted.text(), /\[Image #1\]\n\[Image #2\]/)
-      const onLoad = mounted.images()[0]?.properties.onLoad
-      if (typeof onLoad !== "function") throw new TypeError("Missing image load notification")
-      onLoad({})
-      assert.equal(mounted.imageLoads(), 1)
       mounted.dispose()
       mounted.setBlock({ ...block, id: "userMessage:disposed" })
       assert.deepEqual(mounted.hydrationRequests, [block.id])

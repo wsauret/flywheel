@@ -3,7 +3,7 @@
    size before the bytes arrive: never wider than its column, the image, or
    the preview width, and never taller than the height its place allows. */
 .question-image-frame { --question-image-height: var(--fw-image-preview-height); min-width: 0; }
-/* A tool row states only how many images its result holds, so every box takes
+/* A message or a tool row states only how many images it holds, so every box takes
    the one preview size before its bytes arrive. */
 .image-boxes { display: flex; flex-direction: column; gap: var(--fw-s2); min-width: 0; padding: var(--fw-s1) 0; }
 .image-box { flex: none; width: min(100%, var(--fw-image-preview-width)); height: var(--fw-image-preview-height); }
@@ -26,6 +26,8 @@
 .question-image:active > img, .image-box:active > img { opacity: 0.75; }
 .question-image > *, .image-box > * { min-width: 0; min-height: 0; }
 .question-image > img, .image-box > img { display: block; width: 100%; height: 100%; object-fit: contain; }
+/* This box does not know the size of its image, so a small one keeps its own size inside it. */
+.image-box > img { object-fit: scale-down; }
 .question-image-note {
   padding: var(--fw-s1) var(--fw-s2);
   font-size: var(--fw-text-xs);

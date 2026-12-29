@@ -30,7 +30,8 @@ export function DoctorSheet() {
       <Key each={sections()} by="title">{(section) => (
         <section class="doctor-section">
           <h3>{section().title}<Show when={section().attention}><span>{DOCTOR.attention}</span></Show></h3>
-          <Index each={section().findings} fallback={<div>{DOCTOR.empty}</div>}>{(line) => (
+          <Show when={section().findings.length === 0}><div>{DOCTOR.empty}</div></Show>
+          <Index each={section().findings}>{(line) => (
             <div><Index each={line().split("`")}>{(part, index) => index % 2 === 0 ? <>{part()}</> : <code>{part()}</code>}</Index></div>
           )}</Index>
           <Index each={section().details}>{(detail) => <div class="sheet-row-detail">{detail()}</div>}</Index>

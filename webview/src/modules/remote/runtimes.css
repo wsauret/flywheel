@@ -90,8 +90,8 @@
   background: transparent;
 }
 .placement-trigger[aria-expanded="true"],
-.placement-trigger:hover:not(:disabled),
-.placement-group .placement:hover:not(:disabled),
+.placement-trigger:hover:not(:disabled, [aria-disabled="true"]),
+.placement-group .placement:hover:not(:disabled, [aria-disabled="true"]),
 .placement-menu button:hover { background: var(--fw-list-hover); }
 /* A scroll fade masks even a fixed descendant outside the sheet body. */
 .sheet-body:has(.placement-backdrop) { mask-image: none; }

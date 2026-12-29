@@ -65,8 +65,8 @@ export function createHeaderRows({ state, actions }: { readonly state: Accessor<
     writes += 1
     void actions.applySetting({ kind: "change-header", change }).then((outcome) => {
       writes -= 1
-      // The frame paints a saved order shortly after its write settles. Until
-      // then it still shows an order that the moves passed through.
+      // When the read after a write fails, the frame still shows an order that
+      // the moves passed through until the read's retry answers.
       const failed = outcome.kind === "notice" && outcome.severity === "warning"
       if (failed || (writes === 0 && !passing(saved()))) setMoved(undefined)
     })

@@ -129,12 +129,7 @@ button.add-offer {
 }
 .session-row.revealed { overflow: hidden; }
 .session-row[aria-selected="true"] .session-title { font-weight: 600; }
-/* Selection is the strongest row state: a raised card. The row under the
-   pointer or the keyboard is a lighter tint below it, so a hover never
-   outshines the session that is open. */
-.session-row[data-active="true"] {
-  background: var(--fw-bg-raised);
-}
+/* Selection is the strongest row state: a raised card. */
 .session-row[aria-selected="true"] {
   background: var(--fw-list-active-bg);
   color: var(--fw-list-active-fg);

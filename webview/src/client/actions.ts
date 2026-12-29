@@ -56,6 +56,10 @@ export interface ClientActions {
   /** Whether an action under `key`, or any action of the queue `key`, is
    *  running. Reactive, and a reader wakes only when its own answer changes. */
   working(key: string): boolean
+  /** Calls `listener` each time an action ends, before the control that started
+   *  it hears of the end or stops to read working. The page paints what the
+   *  action changed there, so no control closes on the value before it. */
+  onSettled(listener: () => void): () => void
   /** Sends text and files, returning whether the runtime accepted them. Reports a failure once.
    *  Empty text is allowed when files are attached. */
   send(text: string, attachments?: readonly ProtocolChatAttachment[]): Promise<boolean>
@@ -94,8 +98,9 @@ export interface ClientActions {
   jumpToLatest(): void
   searchTranscripts(request: TranscriptSearchRequest): Promise<TranscriptSearchResult>
   searchChats(request: ChatSearchRequest, signal?: AbortSignal): Promise<ChatSearchResult>
-  /** Project files and folders matching `query`, best first, for a mention. */
-  projectFiles(query: string, limit: number): Promise<readonly ProjectFileEntry[]>
+  /** Project files and folders matching `query`, best first, for a mention.
+   *  A failure is reported, and answers its message instead of no files. */
+  projectFiles(query: string, limit: number): Promise<ProjectFilesAnswer>
   /** Answers the identity of the block the transcript landed on, if any. */
   openAround: RuntimeSession["openAround"]
   compact(): void
@@ -152,6 +157,10 @@ export interface ClientActions {
   dispose(): void
 }
 
+type ProjectFilesAnswer =
+  | { readonly kind: "found"; readonly entries: readonly ProjectFileEntry[] }
+  | { readonly kind: "failed"; readonly message: string }
+
 export interface ClientActionDeps {
   readonly session: RuntimeSession
   readonly connection: RuntimeConnection
@@ -192,6 +201,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
   interface Running { readonly queue: string | undefined; readonly work: Promise<unknown> }
   const ledger = new Map<string, Running>()
   const [running, setRunning] = createSignal<ReadonlySet<string>>(new Set())
+  const settledListeners = new Set<() => void>()
   const publish = () => setRunning(new Set([...ledger].flatMap(([key, { queue }]) => (queue === undefined ? [key] : [key, queue]))))
   // Per key, so a start or an end wakes only the readers whose answer
   // changed. The root lives as long as the client that owns the actions.
@@ -215,6 +225,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
   function track<T>(key: string, begun: Promise<T>, queue?: string): Promise<T> {
     const work: Promise<T> = begun.finally(() => {
       if (ledger.get(key)?.work === work) ledger.delete(key)
+      for (const listener of settledListeners) listener()
       publish()
     })
     // Deleted first so a replaced key moves to the end of the start order.
@@ -321,6 +332,10 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     run: perform,
     runInOrder: (queue, key, work, onFailure) => join(key, () => attempt(work, onFailure), queue),
     working: isRunning,
+    onSettled(listener) {
+      settledListeners.add(listener)
+      return () => { settledListeners.delete(listener) }
+    },
     send: (text, attachments) => attempt(() => session.send(text, attachments), (cause) => {
       if (cause instanceof DraftKeptRefusal) deps.report("warning", cause.message)
       else reportFailure(cause)
@@ -387,10 +402,11 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     searchChats: (request, signal) => session.searchChats(request, signal),
     projectFiles: async (query, limit) => {
       try {
-        return (await session.projectFiles({ query, limit })).entries
+        return { kind: "found", entries: (await session.projectFiles({ query, limit })).entries }
       } catch (cause) {
-        deps.report("warning", `Flywheel could not list the project's files: ${describeFailure(cause)}`)
-        return []
+        const message = describeFailure(cause)
+        deps.report("warning", `Flywheel could not list the project's files: ${message}`)
+        return { kind: "failed", message }
       }
     },
     openAround: async (sessionId, id, mode) => {

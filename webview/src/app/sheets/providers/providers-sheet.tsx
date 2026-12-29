@@ -32,6 +32,9 @@ import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/comma
 /** Why an unanswered paid mode is highlighted: it is off, and only the person can turn it on (PI-MODEL-018, PI-MODEL-050). */
 const PAID_USE_PENDING_NOTE = "Off. Flywheel keeps paid use off until you tick this box."
 
+/** The runtime's message about unreadable paid-use settings, cut to fit beside the heading. */
+const PAID_USE_UNREADABLE = "Paid use off: settings unreadable"
+
 interface ManualLogin {
   readonly profile: RuntimeAuthProfileView
   readonly provider: AuthProviderStatus
@@ -72,6 +75,8 @@ export function observeProviderSheetFocus(
   }))
 }
 
+const review = (pending: number) => pending === 0 ? "" : `${pending} paid ${pending === 1 ? "mode needs" : "modes need"} review`
+
 function providerLabel(name: string, group: AuthProviderStatus["group"]): string {
   return group === "web" ? `${name} · Search` : name
 }
@@ -83,9 +88,10 @@ export function ProvidersSheet() {
   const snapshot = createMemo(() => source().snapshot)
   const auth = () => snapshot()?.auth
   const choices = createMemo(() => providerModelChoices(auth()?.providers ?? []))
-  const modelsButton = (providerId: string, accountId?: string) => {
-    const choice = () => choices().find(({ target }) => target.providerId === providerId &&
-      (target.kind === "singleton" ? accountId === undefined : target.accountCorrelationId === accountId))
+  // A component, because a function that reads the row in JSX runs again and makes a new button for each auth view.
+  const ModelsButton = (props: { readonly providerId: string; readonly accountId?: string }) => {
+    const choice = () => choices().find(({ target }) => target.providerId === props.providerId &&
+      (target.kind === "singleton" ? props.accountId === undefined : target.accountCorrelationId === props.accountId))
     return <Show when={choice()}>{current => (
       <button type="button" class="ghost-text" disabled={busy()} onClick={() => {
         const profileId = auth()?.profile.id
@@ -400,6 +406,7 @@ export function ProvidersSheet() {
 
   return (
     <Sheet
+      fill
       place={step() ? "login" : addingServer() ? "server" : "providers"}
       title={step() !== undefined ? `Connect ${step()!.provider.displayName}` : addingServer() ? SERVER_COPY.action : KERNEL_COMMAND_NAMES.auth}
       onClose={() => { cancel(); client.closeSheet() }}
@@ -424,14 +431,10 @@ export function ProvidersSheet() {
             <Show when={state().profile.availableProfiles.length > 1}>
               <SheetRow label="Profile" mark={source().scope.kind === "session" ? "This session" : "New sessions"} value={state().profile.displayName} onClick={() => client.openSheet("profiles", { kind: "pick-profile" })} />
             </Show>
-            <Show when={state().pendingCount > 0}>
-              <div class="sheet-problem">
-                <strong>{state().pendingCount} paid {state().pendingCount === 1 ? "mode needs" : "modes need"} review.</strong>
-                <span>Each stays off until you tick it.</span>
-              </div>
+            {/* What to review, or why paid use cannot be read, comes and goes on the line of the heading, so it never moves a row that the person is about to press. */}
+            <Show when={state().providers.length > 0}>
+              <div class="sheet-section provider-section">Your providers<span class="provider-review" role="status" title={consentUnavailable()}>{consentUnavailable() ? PAID_USE_UNREADABLE : review(state().pendingCount)}</span></div>
             </Show>
-            <Show when={consentUnavailable()}>{(message) => <div class="sheet-problem">{message()}</div>}</Show>
-            <Show when={state().providers.length > 0}><div class="sheet-section">Your providers</div></Show>
             <Show when={state().providers.length + state().add.length > 0} fallback={
               <SheetRow label="Capabilities" detail="No model providers are configured. Turn one on here." onClick={() => client.openSheet("capabilities")} />
             }>
@@ -448,7 +451,7 @@ export function ProvidersSheet() {
                           kind={provider().keyAction ? "account" : provider().accounts.length ? "group" : "provider"} expanded={keyOpen()} onToggle={() => setKeyOpen(open => !open)} />
                         <div class={provider().keyAction ? "account-detail account-card-actions" : "provider-card-actions"} hidden={!!provider().keyAction && !keyOpen()}>
                           <Show when={provider().keyAction}>
-                            {modelsButton(provider().id)}
+                            <ModelsButton providerId={provider().id} />
                             <button class="ghost-text" disabled={busy()} onClick={() => { const found = providerOf(provider().id); if (found) void begin(found) }}>
                               {provider().keyAction}
                             </button>
@@ -463,7 +466,7 @@ export function ProvidersSheet() {
                               }}>{withdrawal()}</button>
                             )}
                           </Show>
-                          <Show when={!provider().keyAction}>{modelsButton(provider().id)}</Show>
+                          <Show when={!provider().keyAction}><ModelsButton providerId={provider().id} /></Show>
                         </div>
                       </div>
                       <Show when={provider().source === "misconfigured" && provider().detail}>{(detail) => <p class="account-note">{detail()}</p>}</Show>
@@ -489,8 +492,10 @@ export function ProvidersSheet() {
                                 <Show when={account().modes.length > 0}>
                                   <div class="account-note">{PAID_USE_CONDITION}</div>
                                   <Key each={account().modes} by={(row) => row.envelopeId}>
-                                    {(mode) => (
-                                      <label class="mode-row" classList={{ pending: mode().pending }}>
+                                    {(mode) => {
+                                      // The answered row keeps the line of its note, so the rows below stay under the pointer.
+                                      const reviewed = createMemo<boolean>(before => before || mode().pending, false)
+                                      return <label class="mode-row" classList={{ pending: mode().pending }}>
                                         <input
                                           type="checkbox"
                                           ref={(element) => registerPaidUseElement(paidUseElementKey(provider().id, account().id, mode().envelopeId), element, () => setExpanded(true))}
@@ -507,14 +512,14 @@ export function ProvidersSheet() {
                                         <span class="mode-text">
                                           <span class="mode-label">{mode().label} <span class="mode-status">{mode().status}{client.actions.working(consentKey(mode().envelopeId)) ? " · Saving…" : ""}</span></span>
                                           <Show when={mode().details.length > 0}><span class="mode-details">{mode().details.join(" · ")}</span></Show>
-                                          <Show when={mode().pending}><span class="mode-details">{PAID_USE_PENDING_NOTE}</span></Show>
+                                          <Show when={reviewed()}><span class="mode-details mode-pending-note" aria-hidden={!mode().pending || undefined}>{PAID_USE_PENDING_NOTE}</span></Show>
                                         </span>
                                       </label>
-                                    )}
+                                    }}
                                   </Key>
                                 </Show>
                                 <div class="account-card-actions">
-                                  {modelsButton(provider().id, account().id)}
+                                  <ModelsButton providerId={provider().id} accountId={account().id} />
                                   <Show when={account().billingUrl && client.actions.canOpenExternal}>
                                     <button class="ghost-text" onClick={() => client.actions.openExternal(account().billingUrl ?? "")}>Billing</button>
                                   </Show>
@@ -584,7 +589,7 @@ function LoginPanel(props: {
   }
   const submitPromptAnswer = (allowEmpty: boolean) => {
     const trimmed = promptAnswer().trim()
-    if (trimmed.length === 0 && !allowEmpty) return
+    if (props.busy || (trimmed.length === 0 && !allowEmpty)) return
     props.onPromptAnswer(trimmed)
     setPromptAnswer("")
   }
@@ -636,7 +641,8 @@ function LoginPanel(props: {
             <p class="login-lead">{current().prompt.message}</p>
             <input class="sheet-input" type="text" aria-label={current().prompt.message} autocomplete="off" spellcheck={false} placeholder={current().prompt.placeholder ?? ""} value={promptAnswer()} onInput={(event) => setPromptAnswer(event.currentTarget.value)} />
             <div class="login-actions">
-              <button class="primary" type="submit" disabled={props.busy || (current().prompt.allowEmpty !== true && promptAnswer().trim().length === 0)}>Continue</button>
+              {/* The step stays while the runtime reads the answer, so the button keeps its focus and refuses a second press. */}
+              <button class="primary" type="submit" aria-disabled={props.busy || (current().prompt.allowEmpty !== true && promptAnswer().trim().length === 0) || undefined} aria-busy={props.busy || undefined}>Continue</button>
             </div>
           </form>
         )}

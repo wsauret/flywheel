@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, onCleanup } from "solid-js"
+import { createResource, createSignal, For, onCleanup, Show } from "solid-js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 import type { RuntimeConfigMutation } from "../../../../../src/protocol/settings/runtime-config-protocol-types.js"
 import { namedTheme, THEME_NAMES } from "../../../../../src/protocol/settings/themes.js"
@@ -39,7 +39,8 @@ export function openTheme(client: ClientContextValue): void {
     return <Sheet title={KERNEL_COMMAND_NAMES.theme} fill onClose={client.closeSheet}
       search={<input class="sheet-search" type="search" aria-label="Search themes" placeholder="Search themes" onInput={event => setQuery(event.currentTarget.value)} />}
     >
-      <For each={matches()} fallback={<div class="sheet-section">No matching themes</div>}>{name =>
+      <Show when={matches().length === 0}><div class="sheet-section">No matching themes</div></Show>
+      <For each={matches()}>{name =>
         <SheetRow label={name} value={settings() && name === current() ? "Current" : undefined}
           detail={name === "system" ? "Use this device's colors." : undefined}
           working={client.actions.working(actionKey("setting", "theme", name))}

@@ -203,6 +203,43 @@ test("the full-size card names the run as its inline card does, lists every phas
   } finally { mounted.dispose() }
 })
 
+test("a phase that folds takes the selection and the focus of its agent, and the next Enter only confirms it", async () => {
+  const settled = (disposition: "running" | "completed"): LoadedWorkflowView => ({ ...VIEW, tree: { ...VIEW.tree, nodes: VIEW.tree.nodes.map(node =>
+    node.id === "map:phase:1" || node.id.endsWith("phase:1") ? { ...node, disposition } : node) } })
+  const mounted = fixture.mountCardScreen(settled("running"))
+  try {
+    mounted.key("ArrowDown")
+    mounted.key("ArrowDown")
+    assert.match(mounted.focusedLine() ?? "", /Item b/)
+    mounted.publish(structuredClone(settled("running")))
+    assert.match(mounted.focusedLine() ?? "", /Item b/, "an equal view moves nothing")
+    mounted.publish(settled("completed"))
+    assert.match(mounted.selected()[0] ?? "", /draft ▸/)
+    assert.match(mounted.focusedLine() ?? "", /draft ▸/)
+    assert.equal(mounted.tabStops(), 1)
+    mounted.key("Enter")
+    assert.match(mounted.selected()[0] ?? "", /draft ▸/, "the key was aimed at the agent")
+    assert.deepEqual(mounted.opened, [])
+    await new Promise(resolve => { setTimeout(resolve, 1) })
+    mounted.key("Enter")
+    assert.match(mounted.selected()[0] ?? "", /draft ▾/)
+    mounted.key("ArrowDown")
+    assert.match(mounted.focusedLine() ?? "", /Item a/, "the keys go on from the phase")
+  } finally { mounted.dispose() }
+})
+
+test("a line that Tab focused stays the one that Enter acts on when another phase starts to run", () => {
+  const mounted = fixture.mountCardScreen(VIEW)
+  try {
+    const line = () => mounted.selected()[0] ?? ""
+    assert.match(line(), /draft/)
+    mounted.focusSelected()
+    mounted.publish({ ...VIEW, tree: { ...VIEW.tree, nodes: VIEW.tree.nodes.map(node => node.id === "map:phase:1" || node.id.endsWith("phase:1") ? { ...node, disposition: "completed" as const } : node) } })
+    assert.match(line(), /draft/)
+    assert.equal(mounted.focusedLine(), line())
+  } finally { mounted.dispose() }
+})
+
 test("the full-size card cancels its workflow only after the person confirms it", async () => {
   const mounted = fixture.mountCardScreen(VIEW)
   try {

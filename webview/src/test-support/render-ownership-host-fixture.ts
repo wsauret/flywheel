@@ -1,3 +1,4 @@
+import { batch } from "solid-js"
 import { createRenderer } from "solid-js/universal"
 
 interface HostProperties {
@@ -5,7 +6,8 @@ interface HostProperties {
 }
 
 interface Node {
-  ownerDocument: typeof document
+  /** The page, except while a ref runs on a node outside it. A browser then answers with the document of the template that Solid cloned, which has no window. */
+  readonly ownerDocument: typeof document
   tag?: string
   parent?: Node
   children: Node[]
@@ -16,6 +18,8 @@ interface Node {
   readonly isConnected: boolean
   readonly previousElementSibling: Node | null
   readonly nextSibling: Node | null
+  readonly previousSibling: Node | null
+  matches(selector: string): boolean
   contains(other: Node | null): boolean
   insertBefore(child: Node, before: Node | null): Node
   before(child: Node): void
@@ -24,6 +28,8 @@ interface Node {
   readonly nodeType: number
   readonly nodeName: string
   nodeValue: string | null
+  /** Edits a text node as a browser does, where a selection keeps its place outside the edited span; lists each edit under `properties.edits`. */
+  replaceData(offset: number, count: number, data: string): void
   readonly textContent: string
   innerHTML: string
   readonly content: Node
@@ -34,7 +40,7 @@ interface Node {
   setAttribute(name: string, value: string): void
   removeAttribute(name: string): void
   isEqualNode(other: Node): boolean
-  append(child: Node): void
+  append(child: Node | string): void
   replaceWith(child: Node): void
   text?: string
   properties: HostProperties
@@ -50,7 +56,7 @@ interface Node {
   /** The layout offset that a test states, which no animation moves. */
   readonly offsetTop: number
   style: { height: string; setProperty(name: string, value: string): void; removeProperty(name: string): string }
-  /** Moves focus here, calls `onFocus`, and sends the document `focusin` when focus was elsewhere, as a browser fires each once; records the options under `properties.focusOptions`. */
+  /** Moves focus here, calls `onFocus`, and sends `focusout` for the control that had it and `focusin` to the document when focus was elsewhere, as a browser fires each once; records the options under `properties.focusOptions`. */
   focus(options?: FocusOptions): void
   /** Leaves focus with nothing, as a browser does; counts each call under `properties.blurs`. */
   blur(): void
@@ -72,7 +78,7 @@ interface Node {
   replaceChildren(): void
   insertAdjacentHTML(position: "beforeend", html: string): void
   /** The `data-*` properties by their camel-cased names, as an element's `dataset` reads them. */
-  readonly dataset: { readonly [name: string]: string }
+  readonly dataset: { [name: string]: string }
   querySelector(selector: string): Node | null
   /** Answers the selectors the transcript and menu controls measure. */
   querySelectorAll(selector: string): Node[]
@@ -94,6 +100,49 @@ export function MemoryElement() {
   // The host assigns this prototype only to element nodes.
 }
 let activeElement: Node | null = null
+interface ChildRecord { readonly target: Node; readonly addedNodes: readonly Node[]; readonly removedNodes: readonly Node[]; readonly nextSibling: Node | null; readonly previousSibling: Node | null }
+class ChildListObserver {
+  private root: Node | undefined
+  private records: ChildRecord[] = []
+  constructor(private readonly callback: (records: readonly ChildRecord[]) => void) {}
+  observe(root: Node) { this.root = root; childListObservers.add(this) }
+  disconnect() { childListObservers.delete(this) }
+  record(record: ChildRecord) {
+    if (!this.root?.contains(record.target)) return
+    if (this.records.push(record) > 1) return
+    queueMicrotask(() => { const records = this.records; this.records = []; if (childListObservers.has(this)) this.callback(records) })
+  }
+}
+const childListObservers = new Set<ChildListObserver>()
+/** Puts a node before `before`, or last, as a browser does: observers hear it. */
+function attach(parent: Node, node: Node, before?: Node | null): void {
+  detach(node)
+  const index = before ? parent.children.indexOf(before) : parent.children.length
+  const record = { target: parent, addedNodes: [node], removedNodes: [], nextSibling: parent.children[index] ?? null, previousSibling: parent.children[index - 1] ?? null }
+  parent.children.splice(index, 0, node)
+  node.parent = parent
+  for (const observer of childListObservers) observer.record(record)
+}
+/** Leaves the focus with nothing. The control that had it hears `focusout` first, then the page. */
+function loseFocus(): void {
+  const target = activeElement
+  if (target === null) return
+  activeElement = null
+  target.dispatch("focusout", { target })
+  document.dispatch("focusout", { target })
+}
+/** Takes a node out of its parent as a browser does: observers hear it, and the focus inside it is lost. */
+function detach(node: Node): void {
+  const parent = node.parent
+  if (parent === undefined) return
+  const index = parent.children.indexOf(node)
+  const record = { target: parent, addedNodes: [], removedNodes: [node], nextSibling: parent.children[index + 1] ?? null, previousSibling: parent.children[index - 1] ?? null }
+  const focused = activeElement !== null && node.contains(activeElement)
+  parent.children.splice(index, 1)
+  node.parent = undefined
+  if (focused) loseFocus()
+  for (const observer of childListObservers) observer.record(record)
+}
 const observers = new Set<{ resize(): void }>()
 /** Tells every connected ResizeObserver that a size it watches changed. */
 export function resizeElements(): void { for (const observer of observers) observer.resize() }
@@ -129,6 +178,7 @@ const document = {
     ? { getContext: () => ({ font: "", measureText: (text: string) => ({ width: [...text].length * 8 }) }) }
     : createNode(tag),
   defaultView: {
+    MutationObserver: ChildListObserver,
     getComputedStyle: () => ({ font: "13px monospace", gap: "6", minWidth: "auto" }),
     ResizeObserver: class {
       constructor(private readonly callback: (entries: readonly { readonly target: Node }[]) => void) {}
@@ -155,11 +205,16 @@ const document = {
   },
 }
 
+let refsRunning = 0
+// SAFETY: only a ref on a node outside the page reads this document.
+// oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: a template's document has no window, which the page's type leaves out
+const templateDocument = Object.defineProperty(Object.create(document), "defaultView", { value: null }) as typeof document
+
 function createNode(tag: string | undefined, text?: string): Node {
   const listeners = new Map<string, Set<(event?: FixtureEvent) => void>>()
   const attributes = new Map<string, string>()
   const created: Node = {
-    ownerDocument: document,
+    get ownerDocument() { return refsRunning > 0 && !created.isConnected ? templateDocument : document },
     get inert() { return this.properties.inert === true },
     set inert(value: boolean) { this.properties.inert = value },
     children: [], properties: {}, scrollTop: 0, scrollHeight: 0, clientHeight: 0, clientWidth: Number.POSITIVE_INFINITY,
@@ -181,11 +236,14 @@ function createNode(tag: string | undefined, text?: string): Node {
       return siblings?.slice(0, siblings.indexOf(created)).findLast(node => node.nodeType === 1) ?? null
     },
     get nextSibling() { return created.parent?.children[created.parent.children.indexOf(created) + 1] ?? null },
-    contains(other) { return other !== null && nodes(created).includes(other) },
+    get previousSibling() { return created.parent?.children[created.parent.children.indexOf(created) - 1] ?? null },
+    matches(selector) { return created.querySelectorAll(selector).includes(created) },
+    contains(other) {
+      for (let node = other ?? undefined; node; node = node.parent) if (node === created) return true
+      return false
+    },
     insertBefore(child, before) {
-      child.remove()
-      child.parent = created
-      created.children.splice(before === null ? created.children.length : created.children.indexOf(before), 0, child)
+      attach(created, child, before)
       return child
     },
     removeChild(child) { child.remove(); return child },
@@ -194,9 +252,13 @@ function createNode(tag: string | undefined, text?: string): Node {
     get nodeType() { return tag === undefined ? 3 : 1 },
     get nodeName() { return tag ?? "#text" },
     get nodeValue() { return typeof created.properties.innerHTML === "string" ? created.properties.innerHTML : created.text ?? null },
-    set nodeValue(value) {
+    set nodeValue(value) { created.replaceData(0, (created.nodeValue ?? "").length, value ?? "") },
+    replaceData(offset, count, data) {
+      const before = created.nodeValue ?? ""
+      const value = before.slice(0, offset) + data + before.slice(offset + count)
+      created.properties.edits = [...(Array.isArray(created.properties.edits) ? created.properties.edits : []), [offset, count, data]]
       if (typeof created.properties.innerHTML === "string") created.properties.innerHTML = value
-      else created.text = value ?? undefined
+      else created.text = value
     },
     get content() { return created },
     get attributes() { return [...attributes].map(([name, value]) => ({ name, value })) },
@@ -221,23 +283,15 @@ function createNode(tag: string | undefined, text?: string): Node {
         && created.children.length === other.children.length
         && created.children.every((child, index) => child.isEqualNode(other.children[index]!))
     },
-    append(child) {
-      child.remove()
-      child.parent = created
-      created.children.push(child)
+    append(added) {
+      attach(created, typeof added === "string" ? createNode(undefined, added) : added)
     },
     replaceWith(child) {
-      const parent = created.parent
-      if (parent === undefined) return
-      child.remove()
-      parent.children.splice(parent.children.indexOf(created), 1, child)
-      created.parent = undefined
-      child.parent = parent
+      if (created.parent === undefined) return
+      attach(created.parent, child, created)
+      detach(created)
     },
-    remove() {
-      if (created.parent) created.parent.children.splice(created.parent.children.indexOf(created), 1)
-      created.parent = undefined
-    },
+    remove() { detach(created) },
     replaceChildren() {
       while (created.lastChild) created.lastChild.remove()
     },
@@ -245,8 +299,7 @@ function createNode(tag: string | undefined, text?: string): Node {
       // Markup stays opaque in this host; the browser owns its parsed element tree.
       const child = createNode(undefined)
       child.properties.innerHTML = html
-      child.parent = created
-      created.children.push(child)
+      attach(created, child)
     },
     classList: {
       remove(name) { created.classList.toggle(name, false) },
@@ -273,6 +326,7 @@ function createNode(tag: string | undefined, text?: string): Node {
       created.properties.focusOptions = options
       created.properties.focused = true
       if (document.activeElement === created) return
+      loseFocus()
       document.activeElement = created
       const handler = created.properties.onFocus
       if (typeof handler === "function") handler({ target: created, currentTarget: created })
@@ -280,11 +334,13 @@ function createNode(tag: string | undefined, text?: string): Node {
     },
     blur() {
       created.properties.blurs = Number(created.properties.blurs ?? 0) + 1
-      if (document.activeElement === created) document.activeElement = null
+      if (document.activeElement === created) loseFocus()
     },
     click() {
+      let stopped = false
+      created.dispatch("click", { target: created, currentTarget: created, preventDefault() {}, stopImmediatePropagation() { stopped = true } })
       const handler = created.properties.onClick
-      if (typeof handler === "function") handler({ target: created, currentTarget: created })
+      if (!stopped && typeof handler === "function") handler({ target: created, currentTarget: created })
     },
     setPointerCapture() {},
     select() { created.properties.textSelected = true },
@@ -295,9 +351,13 @@ function createNode(tag: string | undefined, text?: string): Node {
     scrollTo(options) { created.scrollTop = options.top },
     scrollBy(options) { created.scrollTop += options.top },
     get dataset() {
-      return Object.fromEntries(Object.entries(created.properties).flatMap(([name, value]) => name.startsWith("data-") && value != null
+      const property = (name: string | symbol) => `data-${String(name).replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`
+      return new Proxy<Node["dataset"]>(Object.fromEntries(Object.entries(created.properties).flatMap(([name, value]) => name.startsWith("data-") && value != null
         ? [[name.slice(5).replace(/-(\w)/g, (_match, letter: string) => letter.toUpperCase()), String(value)]]
-        : []))
+        : [])), {
+        set(_values, name, value) { created.properties[property(name)] = value; return true },
+        deleteProperty(_values, name) { return Reflect.deleteProperty(created.properties, property(name)) },
+      })
     },
     querySelector(selector) {
       if (selector === ".disclosure") return nodes(created).find(node => String(node.properties.class).split(" ").includes("disclosure")) ?? null
@@ -307,6 +367,7 @@ function createNode(tag: string | undefined, text?: string): Node {
       if (block) return nodes(created).find(node => node.dataset.findBlock === block[1]) ?? null
       const watch = /^\[data-watch-tool="(.*)"\]$/.exec(selector)
       if (watch !== null) return nodes(created).find(node => node.properties["data-watch-tool"] === watch[1]) ?? null
+      if (selector === 'button[aria-label="Close"]') return nodes(created).find(node => node.tag === "button" && node.properties["aria-label"] === "Close") ?? null
       if (selector === "[data-autofocus]") return nodes(created).find(node => node.properties["data-autofocus"] !== undefined) ?? null
       if (selector === '[data-active="true"]') return nodes(created).find((node) => node.properties["data-active"] === true) ?? null
       const row = /^\.row\[data-block="(.*)"\]$/.exec(selector)
@@ -334,6 +395,8 @@ function createNode(tag: string | undefined, text?: string): Node {
       const classes = selector.split(",").map(value => value.trim().replace(/^\./, ""))
       for (let node: Node | undefined = created; node; node = node.parent) {
         if (selector === "[inert]" && node.properties.inert === true) return node
+        if (selector === "[hidden]" && node.properties.hidden === true) return node
+        if (selector === '[role="dialog"]' && node.properties.role === "dialog") return node
         if (selector === "[aria-expanded]" && node.properties["aria-expanded"] !== undefined) return node
         const own = typeof node.properties.class === "string" ? node.properties.class.split(" ") : []
         if (classes.some(name => own.includes(name))) return node
@@ -362,13 +425,7 @@ function createNode(tag: string | undefined, text?: string): Node {
 /** Holds what a component adds to the page itself, outside its mount. */
 const body = createNode("body")
 
-/** An in-memory host for real Solid component updates, without a browser. The
- *  JSX that `solid-transform.ts` compiles imports these names from this file.
- *  @externalHost */
-export const {
-  createElement, createTextNode, insertNode, insert, spread,
-  setProp, mergeProps, effect, memo, createComponent, use,
-} = createRenderer<Node>({
+const renderer = createRenderer<Node>({
   createElement: (tag) => createNode(tag),
   createTextNode: (text) => createNode(undefined, text),
   replaceText: (node, text) => { node.text = text },
@@ -376,20 +433,27 @@ export const {
     if (name === "innerHTML" && typeof value === "string") node.innerHTML = value
     else node.properties[name] = value
   },
-  insertNode(parent, node, anchor) {
-    if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
-    node.parent = parent
-    const index = anchor ? parent.children.indexOf(anchor) : parent.children.length
-    parent.children.splice(index, 0, node)
-  },
-  removeNode(parent, node) {
-    parent.children.splice(parent.children.indexOf(node), 1)
-    node.parent = undefined
-  },
+  insertNode: attach,
+  removeNode(_parent, node) { detach(node) },
   isTextNode: (node) => node.text !== undefined,
   getParentNode: (node) => node.parent,
   getFirstChild: (node) => node.children[0],
   getNextSibling: (node) => node.parent?.children[node.parent.children.indexOf(node) + 1],
+})
+
+/** An in-memory host for real Solid component updates, without a browser. The
+ *  JSX that `solid-transform.ts` compiles imports these names from this file.
+ *  @externalHost */
+export const {
+  createElement, createTextNode, insertNode, insert, spread,
+  setProp, mergeProps, effect, memo, createComponent,
+} = renderer
+
+/** Runs a ref, as the renderer does. Its effects wait until it returns, as in a page's mount.
+ *  @externalHost */
+export const use: typeof renderer.use = (ref, element, argument) => batch(() => {
+  refsRunning++
+  try { return renderer.use(ref, element, argument) } finally { refsRunning-- }
 })
 
 export function nodes(root: Node): Node[] {
@@ -398,6 +462,16 @@ export function nodes(root: Node): Node[] {
 
 export function textContent(root: Node): string {
   return `${root.text ?? ""}${typeof root.properties.innerHTML === "string" ? root.properties.innerHTML : ""}${root.children.map(textContent).join("")}`
+}
+
+/** Presses a key on a focused control: its own listeners hear the key first, and Enter or Space then clicks it, as in a browser.
+ *  `held` is a repeat of a key that is still down. */
+export function pressKey(node: Pick<Node, "dispatch" | "click">, key: string, held = false): void {
+  let stopped = false
+  const event = { key, repeat: held, target: node, currentTarget: node, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() { stopped = true } }
+  node.dispatch("keydown", event)
+  if (!stopped && (key === "Enter" || key === " ")) node.click()
+  if (!held) node.dispatch("keyup", event)
 }
 
 /** Runs `mount` on a device whose main pointer is `pointer`, for a surface that asks once, as it mounts. */

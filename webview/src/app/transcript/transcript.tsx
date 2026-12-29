@@ -1,16 +1,16 @@
 import { Key } from "@solid-primitives/keyed"
-import { type Accessor, batch, createComponent, createComputed, createEffect, createMemo, createSignal, For, mergeProps, on, onCleanup, onMount, Show, untrack } from "solid-js"
+import { type Accessor, batch, createComponent, createComputed, createEffect, createMemo, createSignal, For, mapArray, mergeProps, on, onCleanup, onMount, Show, untrack } from "solid-js"
 
 import { isActiveActivity, type FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
 import { DEFAULT_WRITE_SYNTAX_THEME_ID } from "../../../../src/protocol/settings/write-syntax-theme.js"
 import { unseenMessageCount } from "../../../../src/protocol/client/chat/transcript/return-to-latest.js"
 import { restoredScrollTop, type ReadingState } from "../../client/reading/reading-state.js"
-import { blockEndTimes, createWebTranscript, rowAtIndex, rowHolding, rowIdentity, rowIndex, runningTimeIds, type PresentedWebBlock } from "../../client/session/residents/tool-runs.js"
+import { blockEndTimes, createWebTranscript, rowAtIndex, rowHolding, rowIdentity, rowIndex, runningTimeIds, type PresentedWebBlock, type TranscriptViewRow } from "../../client/session/residents/tool-runs.js"
 import { createTurnFolds } from "../../client/session/residents/turn-folds.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import { Block, type BlockProps, createToolPresentation, TurnFoldBlock } from "./blocks/blocks.js"
-import { LocalUserMessage } from "./blocks/message/message.js"
+import { localMessage, type LocalMessage } from "./blocks/message/local-message.js"
 import { actionKey } from "../../client/action-key.js"
 import { useClientExtensions } from "../client-extensions.js"
 import { useClient } from "../client-context.js"
@@ -36,6 +36,14 @@ const RESTORE_PAGE_LIMIT = 10
 /** The window the transcript shows: its blocks, the absolute index of the
  *  first, and whether older history exists before it. */
 type PresentedWindow = Pick<ClientViewState, "blocks" | "hasBefore"> & { readonly start: number | null }
+
+/** The key a row renders under. A message that this client sent keeps the row
+ *  of its own copy when the runtime shows it, and when its agent takes it up. */
+function drawnKey(row: TranscriptViewRow | LocalMessage): string {
+  if (row.kind === "local") return `submission:${row.id}`
+  const sent = row.kind === "userMessage" ? row.submissionIds?.[0] : undefined
+  return sent === undefined ? rowIdentity(row) : `submission:${sent}`
+}
 
 /** The id a body query takes, which is the block id rather than its identity. */
 const blockBodyId = (block: FrontendOutputBlock): string => block.kind === "question" ? block.toolUseId : block.id
@@ -107,6 +115,11 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     }) ?? unfoldedView()
   })
   const rows = () => view().rows
+  // What this client sent and the runtime has not shown back yet, in place at
+  // the end. The runtime's own message then takes over the row.
+  const [localSubmissions, setLocalSubmissions] = createSignal<ClientViewState["localSubmissions"]>([])
+  const localMessages = mapArray(localSubmissions, localMessage)
+  const drawnRows = createMemo(() => [...rows(), ...localMessages()])
   // The rows read their inputs from these signals, not from the frame. The
   // frame is one signal rebuilt on every publish, and a turn publishes many
   // times a second, so every row that read it re-ran on every token of a block
@@ -129,6 +142,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     setShown({ blocks: frame.blocks, start: frame.startBlockIndex, hasBefore: frame.hasBefore })
     setShowThinking(frame.settings?.showThinking === true)
     setRecalledSubmissions(frame.recalledSubmissions)
+    setLocalSubmissions(frame.localSubmissions)
     setSessionId(session)
     setBodies(frame.bodies)
     setGroups(frame.groups)
@@ -567,15 +581,6 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     jumpToLatest()
   }))
 
-  /** A message image took its size: the tail stays pinned, or the reader's
-   *  place stays where it was. */
-  const followImage = (): void => {
-    if (untrack(following)) viewport.landAtEnd()
-    else holdReader()
-    rememberReader()
-    lead()?.rebased(viewport.scrollTop)
-  }
-
   /** One block with its fetched body, live text, and fetched children. Runs
    *  render their calls through this too, so a call inside a run is the same
    *  row it would be on its own. */
@@ -600,7 +605,6 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
         canOpenFiles: client.actions.canOpenFiles,
         onOpenFile: (path, executionCwd) => client.actions.openFile(path, executionCwd),
         onHydrate: (blockId) => client.actions.hydrateBody(blockId),
-        onImageLoad: followImage,
         onTerminateBackground: (owner, toolUseId) => client.actions.terminateBackground(owner, toolUseId),
         onDetachBash: (toolUseId) => client.actions.detachBash(toolUseId),
         working: client.actions.working,
@@ -666,30 +670,46 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
               list would dispose and rebuild every row: an expanded tool would
               collapse itself on the next token, and dragging to select text
               would be impossible while a turn streams. */}
-          <Key each={rows()} by={rowIdentity}>
+          <Key each={drawnRows()} by={drawnKey}>
             {(row) => {
               // A row's kind is fixed by its key, so each branch below mounts
-              // once for the row's life and never flips.
+              // once for the row's life and never flips. A local message and
+              // the runtime's row for it are one message.
+              const local = () => {
+                const current = row()
+                return current.kind === "local" ? current : undefined
+              }
               const run = () => {
                 const current = row()
                 return current.kind === "toolGroup" ? current : undefined
               }
               const block = () => {
                 const current = row()
+                if (current.kind === "local") return current.block
                 return current.kind === "toolGroup" || current.kind === "turnFold" ? undefined : current
               }
               const turn = () => {
                 const current = row()
                 return current.kind === "turnFold" ? current : undefined
               }
-              const identity = () => rowIdentity(row())
+              const identity = () => {
+                const current = row()
+                return rowIdentity(current.kind === "local" ? current.block : current)
+              }
               return (
-                <div class="row" data-block={identity()} classList={{ found: landing.markedRow() === identity() }}>
+                <div class="row" data-block={local() ? undefined : identity()} classList={{ found: landing.markedRow() === identity() }}>
                   {landing.excerpt(identity)}
                   <Show when={turn()}>{(fold) => (
                     <TurnFoldBlock fold={fold()} onToggle={() => disclosure.setOpen(sessionId(), fold().id, !fold().open)} />
                   )}</Show>
-                  <Show when={run()} fallback={<Show when={block()}>{(settled) => blockRow(settled)}</Show>}>
+                  <Show when={run()} fallback={<Show when={block()}>{(shownBlock) => createComponent(Block, mergeProps(blockProps(shownBlock), {
+                    get block() { return shownBlock() },
+                    get body() { return local()?.body },
+                    get delivery() {
+                      const message = local()
+                      return message && { notice: message.notice, onEdit: () => client.recallLocal(message.id) }
+                    },
+                  }))}</Show>}>
                     {(settled) => <ToolGroupBlock group={settled()} tailCanGrow={tailCanGrow()} sessionId={sessionId()} disclosure={disclosure} processStatus={processStatus()} row={blockRow} presentation={toolPresentation} onOwnRow={holdCall} />}
                   </Show>
                 </div>
@@ -704,18 +724,6 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
           <Show when={state().atTail}>
             <For each={extensions}>{extension => extension.transcriptEnd?.()}</For>
           </Show>
-
-          {/* What this client sent and the runtime has not shown back yet, in
-              place at the end. The runtime's own message replaces each one.
-              Keyed by identity, so a change of delivery redraws the row in
-              place rather than building it again. */}
-          <Key each={state().localSubmissions} by={(entry) => entry.id}>
-            {(entry) => (
-              <div class="row">
-                <LocalUserMessage entry={entry()} onEdit={() => client.recallLocal(entry().id)} onImageLoad={followImage} sessionId={sessionId()} disclosure={disclosure} />
-              </div>
-            )}
-          </Key>
 
           <Show when={state().sessionId} keyed>
             {(_selectedSessionId) => <ActivityStatus state={state()} />}

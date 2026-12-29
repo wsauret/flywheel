@@ -91,7 +91,8 @@ test("a report form's optional note and nodes survive a send, failure, and retry
     mounted.click("Send report")
     mounted.click("Send report")
     assert.equal(mounted.mutations.length, 1)
-    assert.equal(send.properties.disabled, true)
+    assert.equal(send.properties["aria-disabled"], true)
+    assert.notEqual(send.properties.disabled, true, "the pressed button keeps its focus while it works")
     assert.deepEqual(mounted.mutations[0], {
       type: "bugReport.submit", kind: "manual", error: { name: "", message: "", stack: "" },
       surface: "web", sessionId: "session-one", note: "The menu froze",
@@ -219,12 +220,12 @@ test("the question is the live status, a save in progress says so, and a failed 
     await mounted.settle()
     assert.equal(status(), "Saving your answer…")
     assert.deepEqual(nodes(mounted.root).find(node => node.properties.role === "status")!.properties.classList, { "bug-report-question": true })
-    assert.equal(mounted.button("Send reports").properties.disabled, true)
+    assert.equal(mounted.button("Send reports").properties["aria-disabled"], true)
     saving.resolve({ ok: false, error: "the file is locked" })
     await mounted.settle()
     assert.equal(status(), "Could not save your answer: the file is locked")
     assert.match(mounted.text(), /Send this crash report, and send later/)
-    assert.equal(mounted.button("Send reports").properties.disabled, false)
+    assert.equal(mounted.button("Send reports").properties["aria-disabled"], undefined)
     assert.deepEqual(mounted.mutations.map(mutation => mutation.type), ["bugReport.submit", "bugReport.consent"])
   } finally { mounted.dispose() }
 })

@@ -17,6 +17,7 @@ import type { WebModule } from "../web-module.js"
 import type { HistoryEntryState } from "./screens/screen-stack.js"
 import { App, type AppProps } from "./app.js"
 import { WEB_MODULES } from "../modules.js"
+import type { PanelSettings } from "../client/session-settings.js"
 import type { ModuleId } from "../../../src/protocol/runtime/module-ids.js"
 import { createElement, insert, MemoryElement, nodes, textContent } from "../test-support/render-ownership-host-fixture.js"
 
@@ -27,9 +28,11 @@ interface HeldProject {
   providerSetup: ProviderSetup
   projectRoot: string | undefined
   localSubmissions: readonly LocalChatSubmission[]
+  /** Module views that a test published over the idle ones. */
+  modules: Partial<ReturnType<typeof fakeViewState>["modules"]>
 }
 
-export function createAppReadiness(options: { readonly phone?: boolean; readonly watching?: boolean; readonly account?: AccountHostCapability; readonly initialAccountTarget?: AccountTarget; readonly push?: PushHostCapability; readonly cold?: boolean; readonly settingsUnread?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection } = {}) {
+export function createAppReadiness(options: { readonly phone?: boolean; readonly watching?: boolean; readonly account?: AccountHostCapability; readonly initialAccountTarget?: AccountTarget; readonly push?: PushHostCapability; readonly cold?: boolean; readonly settingsUnread?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection; /** What a settings read answers after a write. */ readonly written?: Partial<PanelSettings> } = {}) {
   const changes = new Set<() => void>()
   const sent: string[] = []
   const uses: string[] = []
@@ -61,9 +64,11 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     providerSetup: options.noProvider ? "none" : "usable",
     projectRoot: options.cold ? undefined : "/workspace",
     localSubmissions: (options.waiting ?? []).map((text, index) => ({ id: `waiting-${index}`, input: { text }, timestamp: index, delivery: { kind: "waiting" } })),
+    modules: {},
   }
   const idle = fakeViewState()
   let theme: string | undefined
+  let written: Partial<PanelSettings> = {}
   let settingsRead = !options.settingsUnread
   const session = fakeRuntimeSession({
     sessionId: options.child ? "chat-1" : options.chat ? "chat" : undefined, rootSessionId: options.chat || options.child ? "chat" : undefined,
@@ -81,7 +86,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
       permission: () => "unsupported", request: async () => "unsupported", show: () => {}, onChange: () => () => {},
       onOpen: (listener) => { noticeOpeners.add(listener); return () => { noticeOpeners.delete(listener) } },
     },
-    modules: options.phone ? { ...idle.modules, remote: { relayUrl: "wss://example.invalid", connection: "connected", devices: [], attachedClients: 1, pairing: null, lastError: null, pushPublicKey: "key", projects: [] } } : idle.modules,
+    get modules() { return { ...idle.modules, ...(options.phone ? { remote: { relayUrl: "wss://example.invalid", connection: "connected" as const, devices: [], attachedClients: 1, pairing: null, lastError: null, pushPublicKey: "key", projects: [] } } : {}), ...held.modules } },
     send: async (text) => { sent.push(text) },
     openNew: async () => { newChats.push("opened") },
     recordCommandUse: async name => { uses.push(name) },
@@ -90,7 +95,12 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
       theme,
       moduleIds: options.moduleIds ?? (options.phone ? WEB_MODULES.filter((module: WebModule) => module.hostPresence).map(module => module.id) : []),
       compactionThreshold: 270_000,
+      ...written,
     }) },
+    refreshSettings: async () => {
+      written = options.written ?? {}
+      for (const listener of changes) listener()
+    },
     memory: (id) => { const memory = memories.get(id) ?? {}; memories.set(id, memory); return memory },
     onChange: (listener) => { changes.add(listener); return () => { changes.delete(listener) } },
   })
@@ -142,6 +152,10 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
       held.providerSetup = providerSetup
       held.projectRoot = projectRoot
       held.localSubmissions = []
+      for (const listener of changes) listener()
+    },
+    views(modules: HeldProject["modules"]) {
+      held.modules = modules
       for (const listener of changes) listener()
     },
     presence(state: "live" | "offline" | "dormant") {

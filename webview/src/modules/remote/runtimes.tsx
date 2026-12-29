@@ -107,7 +107,7 @@ function NewProject(props: { readonly remote: RemoteHostCapability; readonly sna
       <Show when={open()} fallback={<button class="ghost-text new-project-open" onClick={() => setOpen(true)}>New project from repository</button>}>
         <form class="new-project-form" onSubmit={(event) => { event.preventDefault(); void create() }}>
           <input class="pair-input" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck={false} enterkeyhint="go" placeholder="owner/repo or a git URL" aria-label={`Repository to clone on ${props.runtime.label}`} value={repository()} onInput={(event) => setRepository(event.currentTarget.value)} />
-          <button class="secondary" type="submit" disabled={working() || repository().trim().length === 0} aria-busy={working() || undefined}>Clone</button>
+          <button class="secondary" type="submit" disabled={repository().trim().length === 0} aria-disabled={working() || undefined} aria-busy={working() || undefined}>Clone</button>
           <button class="ghost-text" type="button" onClick={() => setOpen(false)}>Cancel</button>
         </form>
       </Show>
@@ -200,7 +200,7 @@ function ProjectActions(props: {
     onCleanup(() => {
       observer.disconnect()
       focusedItem = undefined
-      const target = trigger.isConnected && !trigger.disabled ? trigger : surface.querySelector<HTMLButtonElement>("button:enabled")
+      const target = trigger.isConnected ? trigger : surface.querySelector<HTMLButtonElement>("button:enabled")
       target?.focus({ preventScroll: true })
     })
   }))
@@ -239,7 +239,8 @@ function ProjectActions(props: {
   }
   return <Show when={choices().length}>
     <button class="placement-trigger" ref={element => { trigger = element }} aria-label={`Actions for ${label()}`} aria-haspopup="menu" aria-expanded={expanded()}
-      disabled={props.busy} aria-busy={props.busy || undefined} onClick={() => {
+      aria-disabled={props.busy || undefined} aria-busy={props.busy || undefined} onClick={() => {
+        if (props.busy) return
         if (expanded()) return close()
         props.onMenuOpen()
         setExpanded(true)
@@ -321,7 +322,7 @@ function RuntimeList(props: { readonly onAdd?: ((runtime: string, offers: Projec
                     return (
                       <div class="placement-row">
                         <div class="placement-group" classList={{ selected: selected(), dormant: placement().state === "dormant" }}>
-                          <button class="placement" disabled={busy()} onClick={() => { void open(runtime(), placement()) }}>
+                          <button class="placement" aria-disabled={busy() || undefined} onClick={() => { if (!busy()) void open(runtime(), placement()) }}>
                             <span class="placement-name">{placement().projectLabel}</span>
                             <span class="placement-detail" role="status" classList={{ warn: detail().warn, plain: placement().state === "dormant" || !!control() }}>{detail().text}</span>
                             <span class="placement-version">{placement().state === "live" ? placement().version : "asleep"}</span>
@@ -332,7 +333,7 @@ function RuntimeList(props: { readonly onAdd?: ((runtime: string, offers: Projec
                         </div>
                         <Show when={props.remote.projects?.openInOtherLane && placement().state === "dormant" && control()?.destination}>
                           {(destination) => (
-                            <button class="secondary placement-action" disabled={busy()} aria-busy={busy() || undefined} onClick={() => { void open(runtime(), placement(), props.remote.projects?.openInOtherLane) }}>
+                            <button class="secondary placement-action" aria-disabled={busy() || undefined} aria-busy={busy() || undefined} onClick={() => { if (!busy()) void open(runtime(), placement(), props.remote.projects?.openInOtherLane) }}>
                               {destination().lane === "dev" ? "Open in Dev" : "Open in Installed"}
                             </button>
                           )}
@@ -374,7 +375,7 @@ function PairPanel(props: { readonly remote: RemoteHostCapability; readonly snap
     return current.status === "failed" ? current.message : undefined
   }
   const pair = async (text: string) => {
-    if (text.trim().length === 0 || controller.signal.aborted) return
+    if (text.trim().length === 0 || pairing().status === "pairing" || controller.signal.aborted) return
     try {
       await props.remote.pair(text.trim())
       if (controller.signal.aborted) return
@@ -385,6 +386,7 @@ function PairPanel(props: { readonly remote: RemoteHostCapability; readonly snap
     }
   }
   const scan = async () => {
+    if (pairing().status === "pairing") return
     const read = await props.remote.scan?.()
     if (read !== undefined) await pair(read)
   }
@@ -399,11 +401,11 @@ function PairPanel(props: { readonly remote: RemoteHostCapability; readonly snap
       </div>
       <div class="pair-actions">
         <Show when={props.remote.scan}>
-          <button class="primary" disabled={pairing().status === "pairing"} onClick={() => { void scan() }}>Scan a code</button>
+          <button class="primary" aria-disabled={pairing().status === "pairing" || undefined} onClick={() => { void scan() }}>Scan a code</button>
         </Show>
         <form class="pair-form" onSubmit={(event) => { event.preventDefault(); void pair(code()) }}>
           <input class="pair-input" type="text" inputmode="url" autocomplete="off" placeholder="or paste the link from the code" aria-label="Pairing link" value={code()} onInput={(event) => setCode(event.currentTarget.value)} />
-          <button class="secondary" type="submit" disabled={pairing().status === "pairing" || code().trim().length === 0}>Pair</button>
+          <button class="secondary" type="submit" aria-disabled={code().trim().length === 0 || pairing().status === "pairing" || undefined}>Pair</button>
         </form>
       </div>
       <Show when={pairing().status === "pairing"}><p class="pair-status">Pairing with the machine...</p></Show>

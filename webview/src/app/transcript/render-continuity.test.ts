@@ -16,6 +16,7 @@ import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../src/pro
 import { createElement, createTextNode, MemoryElement, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
 import { patchMarkdownChildren } from "./blocks/text/markdown-dom.js"
 import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
+import type { LocalChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import type { ComposerCheckpoint } from "../../client/input/input-reload-checkpoint.js"
 
 test("a personal command stays outside folded work and patches its output, controls and time in place", () => {
@@ -345,6 +346,34 @@ test("Markdown retains its parsed nodes across equal publications and live text 
   } finally { mounted.dispose() }
 })
 
+test("growing tool and person shell output keeps its text node and edits only what is new", async () => {
+  const tool: FrontendToolEntry = { kind: "tool", id: "tool", timestamp: 1, name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "build" }, status: "streaming", content: "alpha" }
+  const shell: FrontendToolEntry = { ...tool, id: "shell", personShell: { shell: "Bash" } }
+  const mounted = mountToolGroup([tool, shell])
+  try {
+    const click = (label: string) => {
+      const control = mounted.elements().find(node => node.properties["aria-expanded"] === false && String(node.textContent).includes(label))
+      const press = control?.properties.onClick
+      if (typeof press === "function") press({ currentTarget: control, target: control, stopPropagation() {} })
+    }
+    const publish = (content: string) => mounted.publish({ streamingToolText: { tool: { content }, shell: { content } } })
+    publish("alpha")
+    click("Bash")
+    const outputs = () => mounted.elements().filter(node => node.tag === "pre" && /person-shell-output|^code$/.test(String(node.properties.class)))
+    const texts = outputs().map(node => node.children[0])
+    assert.equal(texts.length, 2)
+    assert.ok(texts.every(node => node !== undefined))
+    publish("alpha beta")
+    assert.deepEqual(outputs().map(node => node.children[0]), texts)
+    for (const text of texts) {
+      assert.match(String(text?.nodeValue), /alpha beta/)
+      const edits = text?.properties.edits
+      assert.ok(Array.isArray(edits))
+      assert.deepEqual(edits.at(-1), [String(text?.nodeValue).indexOf(" beta"), 0, " beta"])
+    }
+  } finally { mounted.dispose() }
+})
+
 test("Markdown retains nested elements and text while patching hand-built DOM trees", () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, "Element")
   Object.defineProperty(globalThis, "Element", { configurable: true, value: MemoryElement })
@@ -379,6 +408,7 @@ test("Markdown retains nested elements and text while patching hand-built DOM tr
     publish(tree("first grows", "const a = 1"))
     assert.ok(nodes(root).every((node, index) => node === retained[index]), "growth retains every existing node")
     assert.equal(textContent(text), "first grows")
+    assert.deepEqual(text.properties.edits, [[5, 0, " grows"]], "a selection in the words that stay keeps its place")
     assert.equal(inline.getAttribute("class"), "new")
     assert.equal(inline.hasAttribute("title"), false)
     publish(tree("first grows", "const a = 2"))
@@ -386,6 +416,7 @@ test("Markdown retains nested elements and text while patching hand-built DOM tr
     assert.equal(pre.children[0], code)
     assert.equal(code.children[0], codeText)
     assert.equal(textContent(codeText), "const a = 2")
+    assert.deepEqual(codeText.properties.edits, [[10, 1, "2"]])
     const settled = nodes(root)
     publish(tree("first grows", "const a = 2"))
     assert.ok(nodes(root).every((node, index) => node === settled[index]), "equal multi-paragraph publications preserve every node")
@@ -529,5 +560,56 @@ test("a live workflow card keeps its plan bar, phase rows, and cells while the r
     }))
     publish?.({ detail: undefined, view: { ...long, tree: { nodes: [...long.tree.nodes, ...later] } }, live: [] })
     assert.equal(textContent(next), "○Next: probe, check, review, gates, report, build, publish, verify, cleanup")
+  } finally { mounted.dispose() }
+})
+
+test("a sent message keeps its row, pictures, open viewer and shown text when the runtime's own row replaces it", () => {
+  const image = { mediaType: "image/png", data: "sent" }
+  const entry: LocalChatSubmission = { id: "sent-1", input: { text: "Look at this", attachments: [{ ...image, marker: "[Image #1]", name: "shot.png" }] }, timestamp: 1, delivery: { kind: "sending" } }
+  const row: Extract<FrontendOutputBlock, { kind: "userMessage" }> = { kind: "userMessage", id: "queued-1", content: "Look at this", timestamp: 1, pending: true, injected: false, submissionIds: ["sent-1"], imageCount: 1 }
+  const mounted = mountToolGroup([])
+  const all = (match: (node: ReturnType<typeof mounted.elements>[number]) => boolean) => mounted.elements().filter(match)
+  const pictures = () => all(node => node.tag === "img" && String(node.properties.src).endsWith("base64,sent"))
+  try {
+    mounted.publish({ localSubmissions: [entry] })
+    const message = all(node => node.properties.class === "block user")[0]
+    const words = all(node => node.properties.class === "user-text")[0]
+    const preview = all(node => node.properties["aria-label"] === "View Image #1")[0]
+    assert.ok(message && words && preview)
+    words.scrollHeight = 400
+    mounted.resize()
+    const more = all(node => node.tag === "button" && node.textContent === "Show more")[0]
+    assert.ok(more)
+    more.click()
+    preview.click()
+    const held = [message, words, preview, more, ...pictures(), ...all(node => node.tag === "dialog")]
+    assert.equal(held.length, 7, "the preview, the viewer and its picture show")
+    const steps: Parameters<typeof mounted.publish>[0][] = [
+      { blocks: [row], localSubmissions: [] },
+      { blocks: [{ ...row }], bodies: { "queued-1": { blockId: "userMessage:queued-1", images: [image] } } },
+      { blocks: [{ ...row, id: "settled-1", pending: false }], bodies: {} },
+    ]
+    for (const step of steps) {
+      mounted.publish(step)
+      assert.ok(held.every(node => mounted.elements().includes(node)))
+      assert.equal(more.textContent, "Show less")
+      assert.equal(all(node => node.properties.class === "block user").length, 1)
+    }
+    assert.deepEqual(mounted.rows().map(({ id }) => id), ["userMessage:settled-1"])
+    assert.doesNotMatch(mounted.text(), /Queued/)
+    assert.deepEqual(mounted.hydrationRequests, [], "the client already holds what it sent")
+  } finally { mounted.dispose() }
+})
+
+test("a message that this client did not send reserves the place of its pictures", () => {
+  const mounted = mountToolGroup([{ kind: "userMessage", id: "other", content: "Two", timestamp: 1, pending: false, injected: false, submissionIds: ["elsewhere"], imageCount: 2 }])
+  try {
+    const boxes = () => mounted.elements().filter(node => node.properties.class === "image-box")
+    const before = boxes()
+    assert.equal(before.length, 2)
+    assert.deepEqual(mounted.hydrationRequests, ["other"])
+    mounted.publish({ bodies: { other: { blockId: "userMessage:other", images: [{ mediaType: "image/png", data: "one" }, { mediaType: "image/png", data: "two" }] } } })
+    assert.deepEqual(boxes(), before)
+    assert.deepEqual(mounted.elements().filter(node => node.tag === "img").map(node => node.properties.src), ["data:image/png;base64,one", "data:image/png;base64,two"])
   } finally { mounted.dispose() }
 })

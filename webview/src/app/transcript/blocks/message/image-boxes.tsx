@@ -4,8 +4,8 @@ import type { HydratedOutputBlockBody } from "../../../../../../src/protocol/tra
 import { ImageViewer } from "./image-viewer.js"
 import "../../../../styles/question-image.css"
 
-/** The previews of the images of an opened tool row, in result order. The row
- *  states only their count, so each box has one fixed size, and nothing moves
+/** The previews of the images of a message or of an opened tool row, in order.
+ *  The row states only their count, so each box has one fixed size, and nothing moves
  *  when the bytes arrive (PI-INTERACTION-062). Activating a box opens its
  *  saved image in the viewer. An image that the fetched body does not hold
  *  keeps its box, which says so. `names` holds one line for each image, which

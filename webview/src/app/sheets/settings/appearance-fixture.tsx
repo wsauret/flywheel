@@ -38,6 +38,13 @@ export function mountAppearance(account = false) {
       text: () => textContent(root),
       publish: (theme: string, fontTipDismissed = false) => publish({ ...state(), settings: fakePanelSettings({ theme, fontTipDismissed }) }),
       confirm: () => { answer = true },
+      search(query: string) {
+        const input = nodes(root).find(node => node.properties.class === "sheet-search")?.properties.onInput
+        if (typeof input !== "function") throw new TypeError("No search field")
+        input({ currentTarget: { value: query } })
+      },
+      /** The line that a search without a match shows. */
+      noMatch: () => nodes(root).find(node => node.tag === "div" && textContent(node) === "No matching themes" && node.properties.class === "sheet-section"),
       open: (id: "theme" | "font", argument?: string) => client.openSurface(id, { argument }),
       click(label: string) {
         const click = row(label)?.properties.onClick

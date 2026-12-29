@@ -59,7 +59,7 @@ export function mountAgentView(view: LoadedWorkflowView, initialLeaf: string, bl
     insert(root, createComponent(ClientContext.Provider, { value: client, get children() { return <>
       <AgentHeader host={host} place={place}
         reading={reading} model={model} back={() => {}} move={direction => moves.push(direction)} history={sessionId => histories.push(sessionId)} />
-      {blocks.flatMap(block => block.kind === "userMessage" ? [<UserMessage block={block} sessionId={id()} disclosure={disclosure} onHydrate={() => {}} onImageLoad={() => {}} initialMessageLabel={model() ? workflowBriefLine(model()!, block) : "Request"} />] : [])}
+      {blocks.flatMap(block => block.kind === "userMessage" ? [<UserMessage block={block} sessionId={id()} disclosure={disclosure} onHydrate={() => {}} initialMessageLabel={model() ? workflowBriefLine(model()!, block) : "Request"} />] : [])}
       <PersistentPane active={true} takeover={undefined}><div class="composer-slot"><Composer register={() => {}} input={input} /></div></PersistentPane>
     </> } }))
     const classed = (name: string) => nodes(root).filter(node => typeof node.properties.class === "string" && node.properties.class.split(" ").includes(name))

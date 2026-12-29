@@ -329,6 +329,54 @@ test("the attached chat stays findable while the machine list loads", () => {
   } finally { mounted.dispose() }
 })
 
+for (const named of [true, false]) {
+  test(`attaching a project that the feed ${named ? "still reads" : "has not named"} keeps every row, its focus and its place`, async () => {
+    const host = accountHost()
+    const mounted = fixture.mountAppReadiness({ phone: true, cold: true, sessionCount: 2, account: host.account })
+    try {
+      const rows = () => mounted.elements().filter(node => String(node.properties.class).split(" ").includes("session-row"))
+      const keys = () => rows().map(node => node.properties["data-row-key"])
+      const row = (key: string) => rows().find(node => node.properties["data-row-key"] === key)
+      const heading = () => mounted.elements().find(node => node.properties.class === "session-project-name" && node.textContent === "other")
+      const reading = { chats: { kind: "reading" } } as const
+      if (named) host.publish({ kind: "project", project: feedProject("project", [], reading) })
+      host.publish(
+        { kind: "project", project: feedProject("other", [], reading) },
+        { kind: "chat", project: "other", chat: feedChat("away") },
+        { kind: "project", project: feedProject("other", []) },
+      )
+      const away = row("chat:other/away")
+      const title = heading()
+      assert.ok(away && title)
+      away.focus()
+
+      mounted.publish("usable", "/workspace")
+      await Bun.sleep(25)
+      assert.deepEqual(keys().toSorted(), ["chat:other/away", "chat:project/chat", "chat:project/chat-1"])
+      const own = [row("chat:project/chat"), row("chat:project/chat-1")]
+      assert.ok(row("chat:other/away") === away && heading() === title, "another project's rows stay")
+      assert.ok(away.ownerDocument.activeElement === away)
+      assert.doesNotMatch(mounted.text(), /Reading sessions/)
+      if (named) {
+        assert.match(mounted.textOf(find(mounted, "session-list")!), /project.*Chat.*other.*away/)
+      }
+
+      host.publish(
+        ...named ? [] : [{ kind: "project" as const, project: feedProject("project", [], reading) }],
+        { kind: "chat", project: "project", chat: feedChat("chat", { title: "Renamed", lastActiveAt: 9 }) },
+        { kind: "chat", project: "project", chat: feedChat("chat-1", { lastActiveAt: 8 }) },
+        { kind: "project", project: feedProject("project", []) }, { kind: "ready" },
+      )
+      await Bun.sleep(1)
+      assert.deepEqual(keys(), ["chat:project/chat", "chat:project/chat-1", "chat:other/away"])
+      assert.ok([away, ...own].every(node => node && mounted.elements().includes(node)), "the listed chats patch their rows")
+      assert.ok(heading() === title)
+      assert.match(mounted.textOf(own[0]!), /Renamed/)
+      assert.ok(away.ownerDocument.activeElement === away)
+    } finally { mounted.dispose() }
+  })
+}
+
 test("a cold phone consumes the search on its list when the destination becomes ready", async () => {
   const host = accountHost()
   const mounted = fixture.mountAppReadiness({ phone: true, cold: true, account: host.account, initialAccountTarget: { kind: "search", query: "target" } })

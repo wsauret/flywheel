@@ -1,8 +1,8 @@
-import { createEffect, createMemo, createRenderEffect, createSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
 
 import { diffFileAnnotation, diffPreviewTruncated, fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, unlistedFilesText, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { renderCode } from "./markdown.js"
-import { patchMarkdownChildren } from "./markdown-dom.js"
+import { patchMarkup } from "./markdown-dom.js"
 import { observeVisibility, previewClick } from "./tool-output.js"
 import { writeSyntaxPresentation } from "./write-syntax.js"
 import type { WriteSyntaxThemeId } from "../../../../../../src/protocol/settings/write-syntax-theme.js"
@@ -281,13 +281,7 @@ function DiffFile(props: FileDiffProps & {
           <Show when={annotation()}>{label => <span class="diff-file-action">{label()}</span>}</Show>
           <Show when={file().movePath}>{(movePath) => <><span class="diff-file-move">to</span><span class="diff-file-path">{movePath()}</span></>}</Show>
         </header></Show>
-        <div class="diff" onClick={previewClick(canExpand, toggle)} ref={element => {
-          const template = element.ownerDocument.createElement("template")
-          createRenderEffect(() => {
-            template.innerHTML = html()
-            patchMarkdownChildren(element, [...template.content.childNodes])
-          })
-        }} />
+        <div class="diff" onClick={previewClick(canExpand, toggle)} innerHTML={untrack(html)} ref={element => patchMarkup(element, html)} />
         <Show when={file().sourceOmittedLines > 0}>
           <div class="omitted">{file().sourceOmittedLines} lines not retained</div>
         </Show>
