@@ -1,10 +1,12 @@
 /* The session list, wherever it appears. */
 
-/* The list has three tiers, and its type steps down with them. A question
-   that waits on the person is a warm card of its own. The other sessions that
-   need the person, and the sessions that work, share one lifted card for each
-   run of rows. Every other session is flat. These are the sizes of the rail
-   and of a sheet under a pointer; a finger gets the larger set at the end. */
+/* The list has three tiers. A question that waits on the person is a warm
+   card of its own, with the one title that is larger and heavier. The other
+   sessions that need the person, and the sessions that work, share one lifted
+   card for each run of rows. Every other session is flat, and its title is
+   the same as on a lifted card: the card's ground is the distinction. These
+   are the sizes of the rail and of a sheet under a pointer; a finger gets the
+   larger set at the end. */
 .session-list {
   min-width: 0;
   /* The height of one line of a question, which places its mark. */
@@ -206,8 +208,6 @@ button.add-offer {
 .session-row[data-tier="card"] {
   --session-fill: var(--session-card);
   border-radius: 0;
-  color: color-mix(in srgb, var(--fw-fg-prose) 50%, var(--fw-fg-strong));
-  font-size: var(--fw-text);
 }
 .session-row[data-tier="card"]:not(.session-row[data-tier="card"] + .session-row) { border-start-start-radius: var(--session-card-radius); border-start-end-radius: var(--session-card-radius); }
 .session-row[data-tier="card"]:not(:has(+ .session-row[data-tier="card"])) { border-end-start-radius: var(--session-card-radius); border-end-end-radius: var(--session-card-radius); }
@@ -333,7 +333,6 @@ button.add-offer {
   letter-spacing: -0.01em;
 }
 .session-row[data-tier] .session-title { grid-area: 1 / 1 / 2 / 3; }
-.session-row[data-tier="card"] .session-title { font-weight: 500; }
 .session-row[data-tier="ask"] .session-title { font-weight: 600; letter-spacing: -0.018em; line-height: 1.3; }
 
 .session-when {
@@ -512,10 +511,9 @@ button.add-offer {
     --session-mark-box: 16px;
     --session-mark-gap: var(--fw-s2);
   }
-  /* The tiers' type, one step larger each: the title of a question, of a row
-     on a card, and of a flat row, then the labels and the meta text. */
+  /* The type, from the titles of rows to the title of a question, then the
+     labels and the meta text. */
   .session-row, .session-list .session-group-label, .session-project-name, .session-answer { font-size: var(--fw-text); }
-  .session-row[data-tier="card"] { font-size: var(--fw-text-md); }
   .session-row[data-tier="ask"] { font-size: var(--fw-text-lg); }
   .session-when, .session-step, .session-found-snippet, .session-found-excerpt, .session-project-tag, .session-project-state, .session-project-all, .session-project-note, .session-more, .add-offer-words { font-size: var(--fw-text-sm); }
   .session-row[data-tier="ask"] .session-step { font-size: var(--fw-text); }

@@ -21,9 +21,7 @@
   --fw-text-sm: 12px;
   --fw-text: 13px;
   --fw-text-lg: 15px;
-  /* The step between the body and the large size, for a title one tier
-     below the strongest, and the size of a screen's own title. */
-  --fw-text-md: 14px;
+  /* The size of a screen's own title. */
   --fw-text-display: 20px;
   /* Text a person types into a field: the body size, which a touch device
      floors below. */
