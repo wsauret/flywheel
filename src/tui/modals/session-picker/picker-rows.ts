@@ -1,7 +1,7 @@
 import { SESSION_LIST_PREVIEWS } from "../../../protocol/settings/setting-catalog.js"
 import type { FeedProjectChats } from "../../../protocol/client/session/account-feed-reader.js"
 import type { AccountListedChat, AccountSessionList, SessionListGroup } from "../../../protocol/client/session/session-list-groups.js"
-import { sessionTitleMatcher } from "../../../protocol/client/session/session-title-match.js"
+import { sessionTitleMatcher } from "../../../protocol/client/session/session-search.js"
 import { FLYWHEEL_ON_ANOTHER_SYSTEM } from "../../../protocol/client/runtime/copy/runtime-fault-copy.js"
 import { holderName, waitingChatsLabel } from "../../../protocol/client/projects/project-data-copy.js"
 import type { KnownProjectState } from "../../../protocol/rpc/account-feed.js"
@@ -51,14 +51,14 @@ export function chatRowId(project: string, sessionId: string): string {
 
 /** The rows of the list. One project shows Needs you, Working, and Recent.
  *  Several show Needs you and Working over all of them and then one group for
- *  each (PI-INTERACTION-184). A filter shows its matches with no headings. */
+ *  each (PI-INTERACTION-184). A filter keeps the headings of its matches. */
 export function pickerRowsFor(input: PickerRowsInput): PickerRows {
   const { list, catalogOf } = input
   const several = list.projects.length > 1
   const catalogs = new Map(list.projects.map(({ project }) => [project.id, catalogOf(project.id)]))
   const names = new Map(list.projects.map(({ project, path }) => [project.id, path ?? project.label]))
   const nameOf = ({ project }: AccountListedChat): Pick<PickerSessionRow, "projectName"> => ({ projectName: names.get(project.id) ?? project.label })
-  const rowOf = (entry: AccountListedChat, shown: Pick<PickerSessionRow, "projectName" | "namesWork"> = {}): PickerSessionRow => {
+  const rowOf = (entry: AccountListedChat, shown: Pick<PickerSessionRow, "projectName"> = {}): PickerSessionRow => {
     const { row: chat, project, group, lastActiveAt, stopped } = entry
     const catalog = catalogs.get(project.id)?.rows.get(chat.id)
     return { kind: "session", id: chatRowId(project.id, chat.id), chat, project, group, lastActiveAt, pinned: entry.pinned ?? false, ...(stopped ? { stopped } : {}), ...(catalog ? { catalog } : {}), ...shown }
@@ -69,8 +69,8 @@ export function pickerRowsFor(input: PickerRowsInput): PickerRows {
 
   const query = input.query.trim()
   if (query) {
-    const named = (entry: AccountListedChat) => rowOf(entry, several ? { ...nameOf(entry), namesWork: true } : {})
-    const chats = [...list.needsYou, ...list.projects.flatMap(({ working, recent }) => [...working, ...recent])].map(named)
+    const named = (entry: AccountListedChat) => rowOf(entry, several ? nameOf(entry) : {})
+    const chats = [...list.needsYou, ...list.working, ...list.recent].map(named)
     return matchingRows([...chats, ...list.projects.flatMap(({ project }) => corruptOf(project))], query, !input.scoped)
   }
   const { rows, beyond } = several ? projectRows(input, rowOf, nameOf, corruptOf) : { rows: oneProjectRows(list, rowOf, corruptOf), beyond: NONE_BEYOND }
@@ -195,7 +195,20 @@ function matchingRows(candidates: readonly (PickerSessionRow | PickerCorruptRow)
     return [title, shortTitle, id]
   }
   const rows = candidates.filter((row) => exactId ? idOf(row) === exactId : matches(fieldsOf(row)))
-  return { rows, beyond: NONE_BEYOND, totalMatches: rows.length, capped: globalSearch && rows.filter(isCappedRow).length > MAX_RENDERED_ROWS, effectiveHighlightQuery: exactId ? "" : query }
+  const capped = globalSearch && rows.filter(isCappedRow).length > MAX_RENDERED_ROWS
+  // A capped search adds headings only after it knows which matches stay.
+  return { rows: capped ? rows : groupedMatches(rows), beyond: NONE_BEYOND, totalMatches: rows.length, capped, effectiveHighlightQuery: exactId ? "" : query }
+}
+
+function groupedMatches(rows: readonly (PickerSessionRow | PickerCorruptRow)[]): PickerRow[] {
+  let group: string | undefined
+  return rows.flatMap((row): PickerRow[] => {
+    const own = row.kind === "session" ? row.group : "Unreadable"
+    if (own === group) return [row]
+    const first = group === undefined
+    group = own
+    return [...(first ? [] : [spacer(own)]), { kind: "header", id: `header:${own}`, label: own }, row]
+  })
 }
 
 /** The rows that the list draws: without the chats past the limit of their
@@ -218,7 +231,7 @@ export function isSelectablePickerRow(row: PickerRow | undefined): row is Select
 /** Whether the 200-row cap counts a row. Every chat that waits on the
  *  person stays outside the cap, so each one the count names is reachable
  *  (PI-INTERACTION-184). */
-function isCappedRow(row: PickerRow): row is SelectablePickerRow {
+function isCappedRow(row: PickerRow): boolean {
   return isSelectablePickerRow(row) && !(row.kind === "session" && row.group === "Needs you")
 }
 
@@ -228,5 +241,7 @@ function capSelectableRows(rows: readonly PickerRow[], maxRows: number, selected
   const retained = selectables.findIndex((row) => row.id === selected)
   const reserved = retained >= maxRows ? selectables[retained] : undefined
   let remaining = maxRows - (reserved ? 1 : 0)
-  return rows.filter((row) => !isCappedRow(row) || row === reserved || remaining-- > 0)
+  const shown = rows.filter((row) => row.kind === "session" || row.kind === "corrupt")
+    .filter((row) => !isCappedRow(row) || row === reserved || remaining-- > 0)
+  return groupedMatches(shown)
 }

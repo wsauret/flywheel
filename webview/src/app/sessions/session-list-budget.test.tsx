@@ -51,46 +51,33 @@ function trayLabel(button: Parameters<typeof nodes>[0]): string | undefined {
   return label === undefined ? undefined : textContent(label)
 }
 
-test("a waiting row shows counts only once its totals arrive and never adds a question badge", async () => {
-  const fixture = await loadBudgetRenderFixture()
-  const mounted = fixture.mountSessionListBudget()
+test("a waiting row keeps its question mark without counts as totals arrive", async () => {
+  const mounted = (await loadBudgetRenderFixture()).mountSessionListBudget()
   try {
     const stable = mounted.stableControl()
-    assert.equal(mounted.meta()?.properties["aria-busy"], true)
-    assert.equal(mounted.metaText(), "")
-    assert.equal(mounted.badge(), undefined)
-    mounted.setUpdating()
-    assert.equal(mounted.meta()?.properties["aria-busy"], true)
-    assert.equal(mounted.metaText(), "+1~2-3")
-    assert.equal(mounted.badge(), undefined)
-    mounted.setReady()
-    assert.equal(mounted.meta()?.properties["aria-busy"], undefined)
-    assert.equal(mounted.metaText(), "+1~2-3")
-    assert.equal(mounted.stableControl(), stable)
-    for (const [diffStats, expected] of [
-      [{ added: 1, modified: 0, removed: 0 }, "+1"],
-      [{ added: 0, modified: 2, removed: 0 }, "~2"],
-      [{ added: 0, modified: 0, removed: 3 }, "-3"],
-      [{ added: 0, modified: 0, removed: 0 }, ""],
-    ] as const) {
-      mounted.setReady(diffStats)
-      assert.equal(mounted.metaText(), expected)
+    const mark = mounted.mark()
+    assert.ok(mark)
+    assert.equal(mark.textContent, "?")
+    for (const publish of [mounted.setUpdating, mounted.setReady]) {
+      publish()
+      assert.equal(mounted.mark(), mark)
+      assert.equal(mark.properties["aria-label"], "Waits for your answer")
+      assert.doesNotMatch(mounted.text(), /\+1|~2|-3/)
+      assert.equal(mounted.stableControl(), stable)
     }
-  } finally {
-    mounted.dispose()
-  }
+  } finally { mounted.dispose() }
 })
 
-test("a working row updates one step in place from tool to prose to a waiting question", async () => {
+test("a working row adds a line only for a question and updates it in place", async () => {
   const mounted = (await loadBudgetRenderFixture()).mountSessionListBudget()
   try {
     mounted.setNeed({ working: true, step: "Run tests" })
     const line = mounted.elements().find(node => node.properties.class === "session-step")
     assert.ok(line)
-    assert.equal(line.textContent, "Run tests")
-    mounted.setNeed({ working: true, step: "Tests passed" })
-    assert.ok(line.isConnected)
-    assert.equal(line.textContent, "Tests passed")
+    assert.equal(line.textContent, "")
+    assert.equal(line.properties.hidden, true)
+    mounted.setNeed({ awaitingAnswer: true, step: "Run tests?" })
+    assert.equal(line.textContent, "Run tests?")
     mounted.setNeed({ awaitingAnswer: true, step: "Publish now?" })
     assert.ok(line.isConnected)
     assert.equal(line.textContent, "Publish now?")
@@ -101,13 +88,11 @@ test("a working row updates one step in place from tool to prose to a waiting qu
     assert.equal(line.textContent, "")
     assert.equal(line.properties.hidden, true)
     mounted.setNeed({ working: true })
-    assert.equal(line.properties.hidden, false, "reserve space before the first step")
-    mounted.setNeed({ working: true, step: "Restart" })
-    assert.equal(line.textContent, "Restart")
+    assert.equal(line.properties.hidden, true)
   } finally { mounted.dispose() }
 })
 
-test("a catalog prefix updates only the working line without revisiting other sessions", async () => {
+test("a catalog prefix updates the summary without changing the row or revisiting other sessions", async () => {
   const fixture = await loadBudgetRenderFixture()
   for (const size of [3, 100]) {
     const base = selectionConnection()
@@ -135,7 +120,8 @@ test("a catalog prefix updates only the working line without revisiting other se
           payload: { kind: "session.updated", row: { ...structuredClone(chat), step } },
         } })
         assert.equal(mounted.row(chat.id), row)
-        assert.ok(row?.textContent.includes(step))
+        assert.equal(mounted.listed()[0]?.step, step)
+        assert.ok(row && !row.textContent.includes(step))
         assert.equal(mounted.reads(), reads)
         assert.equal(mounted.frames().length, 0)
       }
@@ -154,9 +140,9 @@ test("the list reveals its selected row on first show, not on updates or later s
     delete row.properties.scrolledIntoView
     mounted.setReady()
     assert.equal(row.properties.scrolledIntoView, undefined)
-    // An interrupted chat blocks nothing on the person, so its row carries no badge.
+    // An interrupted chat blocks nothing on the person, so its row carries no mark.
     mounted.setNeed({ awaitingAnswer: false, admittedActions: ["chat.resume"] })
-    assert.equal(mounted.badge(), undefined)
+    assert.equal(mounted.mark()?.properties["aria-hidden"], true)
   } finally { mounted.dispose() }
 })
 
@@ -263,16 +249,29 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
     assert.match(mounted.rowText("done"), /The fix is in place/)
     assert.match(mounted.rowText("done"), /3h/)
     assert.doesNotMatch(mounted.rowText("done"), /done tab/)
-    assert.deepEqual(mounted.badges("done"), [])
-    assert.match(mounted.rowText("failed"), /the provider is overloaded/)
-    assert.deepEqual(mounted.badges("failed").map(textContent), ["error"])
+    const done = mounted.mark("done")
+    assert.ok(done)
+    assert.equal(done.textContent, "✓")
+    assert.match(mounted.rowText("failed"), /The provider is overloaded/)
+    assert.equal(mounted.mark("failed")?.textContent, "!")
+    assert.equal(mounted.unreadMark("failed")?.properties["aria-hidden"], true)
     // A working chat with unread messages keeps its place under Working.
     const unreadMark = mounted.unreadMark("busy")
     assert.ok(unreadMark)
     assert.equal(unreadMark.properties["aria-label"], "Unread")
     assert.equal(unreadMark.properties.title, "New messages you have not read")
     assert.equal(textContent(unreadMark), "")
-    assert.equal(mounted.unreadMark("done")?.properties["aria-label"], "Unread")
+    assert.equal(unreadMark.properties["aria-hidden"], undefined)
+    assert.equal(mounted.unreadMark("done")?.properties["aria-hidden"], true)
+
+    // A live error replaces the spinner, not the unread dot or the Working group.
+    const notice = { id: "error", scope: "session", presentation: "transcript.unavailable", severity: "error", title: "Error", message: "Failed", startedAt: now, updatedAt: now } as const
+    mounted.setListed(mounted.listed().map(listedRow => listedRow.id === "busy" ? { ...listedRow, notices: [notice] } : listedRow))
+    assert.deepEqual(mounted.headings(), ["Needs you", "Working"])
+    assert.equal(mounted.unreadMark("busy"), unreadMark)
+    assert.equal(unreadMark.properties["aria-hidden"], undefined)
+    assert.equal(mounted.mark("busy")?.textContent, "!")
+    assert.equal(mounted.mark("busy")?.properties["aria-label"], "Error")
 
     // The marks that apply to each row: a question is answered, not read.
     assert.ok(mounted.action("done", "Mark read"))
@@ -301,7 +300,8 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
     assert.equal(mounted.row("done"), row, "reading a chat must not replace its row")
     assert.deepEqual(mounted.rowOrder(), ["asked", "busy", "done", "failed"])
     assert.doesNotMatch(mounted.rowText("done"), /The fix is in place|done tab/)
-    assert.deepEqual(mounted.badges("done"), [])
+    assert.equal(mounted.mark("done"), done)
+    assert.equal(done.textContent, "")
     // One mark button changes its words, so a focused button stays focused.
     assert.equal(mounted.action("done", "Mark unread"), markButton)
     assert.equal(trayLabel(markButton), "Mark unread")

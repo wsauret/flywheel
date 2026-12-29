@@ -1,7 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-/** Regression: the picker result is rebuilt on every clock tick (time-ago
- *  labels) and catalog refresh. Those data refreshes must never re-pin a
+/** Clock ticks and catalog refreshes must never re-pin a
  *  user-owned wheel-scroll position back to the cursor; only a cursor move,
  *  a filter edit, or a viewport resize may sync the scroll. */
 
@@ -27,7 +26,7 @@ function sessionRow(index: number): PickerSessionRow {
 }
 
 function resultOf(rows: readonly PickerRow[]) {
-  return { rows, totalMatches: rows.length, capped: false, effectiveHighlightQuery: "", timeAgoWidth: 3, searchingMessages: false }
+  return { rows, totalMatches: rows.length, capped: false, effectiveHighlightQuery: "", searchingMessages: false }
 }
 
 const HEIGHT = 14
@@ -43,6 +42,7 @@ async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, n
   const [cursor, setCursor] = createSignal(initialCursor)
   const [filterQuery] = createSignal("")
   const [width, setWidth] = createSignal(rowWidth)
+  const [now, setNow] = createSignal(Date.parse("2026-01-01T00:10:00.000Z"))
   const [height, setHeight] = createSignal(initialHeight)
 
   function Picker() {
@@ -55,7 +55,7 @@ async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, n
       theme={theme}
       height={height()}
       rowWidth={width()}
-      now={Date.parse("2026-01-01T00:10:00.000Z")}
+      now={now()}
       filterQuery={filterQuery()}
       inputPresentation={{ value: filterQuery(), cursor: filterQuery().length, selection: null, preferredVisualColumn: null }}
       inputPlaceholder="Search"
@@ -63,7 +63,6 @@ async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, n
       renamePresentation={() => ({ value: "", cursor: 0, selection: null, preferredVisualColumn: null })}
       onRowClick={() => {}}
       onClose={() => {}}
-      factsBeside
     />
   }
 
@@ -72,7 +71,7 @@ async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, n
     { width: 70, height: HEIGHT },
   )
   await rendered.flush()
-  return { rendered, rows, setResult, setCursor, setHeight, setWidth }
+  return { rendered, rows, setResult, setCursor, setHeight, setWidth, setNow }
 }
 
 describe("session picker scroll ownership", () => {
@@ -130,7 +129,7 @@ describe("session picker scroll ownership", () => {
     }
   })
 
-  // The footer takes 3 lines at this list width, so a height of 8 leaves a
+  // The footer takes 4 lines at this list width, so a height of 9 leaves a
   // viewport of 2 lines: the Recent header and its first row, not the spacer.
   it("reveals a group header with its row only while the row stays in view", async () => {
     const rows: PickerRow[] = [
@@ -138,7 +137,7 @@ describe("session picker scroll ownership", () => {
       { kind: "header", id: "spacer:Recent", label: "" }, { kind: "header", id: "header:Recent", label: "Recent" },
       ...Array.from({ length: 10 }, (_, index) => sessionRow(index)),
     ]
-    const { rendered } = await renderPicker(rows, 4, () => 0, 8)
+    const { rendered } = await renderPicker(rows, 4, () => 0, 9)
     try {
       await rendered.flush()
       const frame = rendered.captureCharFrame()
@@ -152,7 +151,7 @@ describe("session picker scroll ownership", () => {
   // A narrower terminal or the rename fields shrink the viewport with no
   // cursor move; the selected row on the last visible line stays in view.
   it("keeps the selected row in view when the viewport shrinks under it", async () => {
-    const { rendered, setHeight } = await renderPicker(undefined, 7, () => 0)
+    const { rendered, setHeight } = await renderPicker(undefined, 7, () => 0, HEIGHT, 64)
     try {
       expect(rendered.captureCharFrame()).toContain(">   session-07")
       expect(rendered.captureCharFrame()).toContain("session-00")
@@ -178,7 +177,7 @@ describe("session picker scroll ownership", () => {
       const scrolled = rendered.captureCharFrame()
       expect(scrolled).not.toContain("session-00")
 
-      // A data refresh (clock tick / catalog patch) rebuilds every row object.
+      // A catalog refresh rebuilds every row object.
       setResult(resultOf(rows.map((row) => ({ ...row, chat: { ...row.chat } }))))
       await rendered.flush()
       expect(rendered.captureCharFrame()).toBe(scrolled)
@@ -210,7 +209,7 @@ describe("session picker scroll ownership", () => {
       setWidth(38)
       await rendered.flush()
       const narrow = rendered.captureCharFrame().split("\n").map(line => line.trim())
-      expect(narrow[3]).toBe("Webhook configuration was updated…")
+      expect(narrow[3]).toBe("Webhook configuration was updat…")
       expect(narrow[4]).toContain("session-01")
       setCursor(7)
       await rendered.flush()
@@ -257,13 +256,30 @@ describe("session picker scroll ownership", () => {
     }
   })
 
+  it("rewraps a relative time row when its date needs more room", async () => {
+    const row = sessionRow(0)
+    const title = "Can't open algodb project in dev lane"
+    const lastActiveAt = new Date(2026, 0, 1, 0, 5).getTime()
+    const { rendered, setNow } = await renderPicker([{ ...row, lastActiveAt, chat: { ...row.chat, title, unread: true } }], 0, undefined, HEIGHT, 50)
+    try {
+      setNow(lastActiveAt + 14 * 3_600_000)
+      await rendered.flush()
+      expect(rendered.captureCharFrame()).toContain(title + "  • 14h")
+      setNow(lastActiveAt + 7 * 86_400_000)
+      await rendered.flush()
+      expect(rendered.captureCharFrame()).toMatch(/project in dev +• Jan 1 *\n +lane/)
+    } finally {
+      rendered.renderer.destroy()
+    }
+  })
+
   // The controller answers each move of the cursor with a new list of the same row objects.
-  it.each([20, 180])("measures no title of %i when the cursor moves, only the changed title when a chat changes, and draws nothing at rest", async (count) => {
+  it.each([20, 180])("measures only changed titles among %i, updates only visible times, and draws nothing at rest", async (count) => {
     const rows = Array.from({ length: count }, (_, index): PickerSessionRow => {
       const row = sessionRow(index)
-      return { ...row, chat: { ...row.chat, title: `A title of row ${index} that goes on in a second line of the list`, working: index === 3 } }
+      return { ...row, lastActiveAt: Date.parse("2026-01-01T00:05:00.000Z"), chat: { ...row.chat, title: `A title of row ${index} that goes on in a second line of the list`, working: index === 3 } }
     })
-    const { rendered, setResult, setCursor } = await renderPicker(rows, 0, undefined, HEIGHT, 50)
+    const { rendered, setResult, setCursor, setNow } = await renderPicker(rows, 0, undefined, HEIGHT, 50)
     using segment = spyOn(Intl.Segmenter.prototype, "segment")
     const measured = async (change: () => void): Promise<number> => {
       segment.mockClear()
@@ -276,6 +292,16 @@ describe("session picker scroll ownership", () => {
       expect(box?.getChildren().length).toBeLessThan(HEIGHT)
       expect(await measured(() => { setResult(resultOf([...rows])); setCursor(1) })).toBe(0)
       expect(rendered.captureCharFrame()).toContain(">   A title of row 1 that")
+      let timeReads = 0
+      const timed = rows.map((row) => ({ ...row, get lastActiveAt() { timeReads++; return row.lastActiveAt } }))
+      setResult(resultOf(timed))
+      await rendered.flush()
+      expect(rendered.captureCharFrame()).toContain("5m")
+      timeReads = 0
+      setNow((now) => now + 60_000)
+      await rendered.flush()
+      expect(rendered.captureCharFrame()).toContain("6m")
+      expect(timeReads).toBeLessThan(HEIGHT)
       // A change of the feed makes every row again, and one title differs.
       const renamed = "A new title of row 7 that goes on in a second line of the list"
       const changes = await measured(() => { setResult(resultOf(rows.map((row, index) => ({ ...row, chat: { ...row.chat, ...(index === 7 ? { title: renamed } : {}) } })))) })
@@ -325,7 +351,7 @@ describe("session picker scroll ownership", () => {
       const frame = rendered.captureCharFrame()
       expect(frame).toContain(">   session-20")
       expect(frame).toContain("Could not open: no folder")
-      expect(frame).toContain("broken  could not open")
+      expect(frame).toMatch(/broken +Could not open +\+/)
     } finally {
       rendered.renderer.destroy()
     }
@@ -333,15 +359,15 @@ describe("session picker scroll ownership", () => {
 
   // The list of a 120-column terminal is about 55 columns wide.
   it("keeps New and the full state beside a short project name or below a long one", async () => {
-    const state = "open in the installed Flywheel"
+    const state = "Open in the installed Flywheel"
     const at = async (label: string, path?: string) => {
       const { rendered } = await renderPicker([{ kind: "new", id: "header", project: feedProject(label, []), state, ...(path === undefined ? {} : { path }) }, sessionRow(0)], 1, undefined, HEIGHT, 55)
-      try { return rendered.captureCharFrame().split("\n").filter((line) => line.includes(state) || line.includes("+ New")).map((line) => line.trim().replace(/ +/g, " ")) } finally { rendered.renderer.destroy() }
+      try { return rendered.captureCharFrame().split("\n").filter((line) => line.includes(state) || line.trimEnd().endsWith("+")).map((line) => line.trim().replace(/ +/g, " ")) } finally { rendered.renderer.destroy() }
     }
-    expect(await at("data")).toEqual([`data ${state} + New`])
-    expect(await at("app", "…/client/app")).toEqual([`…/client/app ${state} + New`])
-    expect(await at("flywheel", "…/Documents/Backup/flywheel")).toEqual(["…/Documents/Backup/flywheel + New", state])
-    expect(await at("customer-entity-resolution-pipeline-experiments")).toEqual([expect.stringMatching(/^customer-.*….*experiments \+ New$/), state])
+    expect(await at("data")).toEqual([`data ${state} +`])
+    expect(await at("app", "…/client/app")).toEqual([`…/client/app ${state} +`])
+    expect(await at("flywheel", "…/Documents/Backup/flywheel")).toEqual(["…/Documents/Backup/flywheel +", state])
+    expect(await at("customer-entity-resolution-pipeline-integration-experiments")).toEqual([expect.stringMatching(/^customer-.*….*experiments \+$/), state])
   })
 
   it("counts only title matches in the capped footer, and says it searches until the messages answer", async () => {

@@ -116,8 +116,9 @@ test("the pointer tray watches detail only while open and swaps Interrupt for ad
 
 test("a hold yields to swipes and scrolling, consumes its release, and opens the same sheet as right click", () => {
   jest.useFakeTimers()
-  const mounted = mountPreview(readyCatalogRow("away", "away"))
+  const mounted = mountPreview(readyCatalogRow("away", "away", { diffStats: { added: 5, modified: 1, removed: 7 } }))
   try {
+    assert.doesNotMatch(mounted.row().textContent, /\+5|~1|-7/)
     for (const [x, y] of [[-30, 0], [0, 40]] as const) {
       mounted.gesture("touchstart")
       mounted.gesture("touchmove", x, y)
@@ -127,7 +128,7 @@ test("a hold yields to swipes and scrolling, consumes its release, and opens the
     }
     mounted.gesture("touchstart")
     jest.advanceTimersByTime(500)
-    assert.ok(mounted.sheet())
+    assert.match(mounted.sheet()?.textContent ?? "", /\+5~1-7/)
     assert.equal(mounted.gesture("touchend"), true)
     assert.deepEqual(mounted.selected, [])
     clickIn(mounted)("Close")
@@ -243,7 +244,8 @@ for (const surface of ["rail", "screen", "sheet"] as const) {
       assert.match(mounted.text(), /unusedUnavailable/)
       assert.doesNotMatch(mounted.text(), /private\/path/)
       assert.equal(mounted.elements().some(node => node.properties["aria-label"] === "Remove local from list"), false)
-      assert.match(mounted.text(), /Working.*Elsewhere.*remote.*Checking updates.*\+14/)
+      assert.match(mounted.text(), /Working.*Elsewhere.*remote/)
+      assert.doesNotMatch(mounted.text(), /Checking updates|\+14|~1/)
       const row = () => mounted.elements().find(node => node.properties.role === "option" && node.textContent.includes("Elsewhere"))
       const first = row()
       assert.ok(first)
@@ -288,7 +290,16 @@ for (const surface of ["rail", "screen", "sheet"] as const) {
       await Promise.resolve()
       assert.deepEqual(mounted.opened.pop(), ["remote", { kind: "session", sessionId: "front" }])
       click("Preview Elsewhere")
-      assert.match(mounted.sheet()?.textContent ?? "", /remote.*\+14/)
+      assert.match(mounted.sheet()?.textContent ?? "", /remote.*\+14~1.*Checking updates/)
+      for (const [diffStats, expected] of [
+        [{ added: 1, modified: 0, removed: 0 }, "+1"],
+        [{ added: 0, modified: 2, removed: 0 }, "~2"],
+        [{ added: 0, modified: 0, removed: 3 }, "-3"],
+        [{ added: 0, modified: 0, removed: 0 }, ""],
+      ] as const) {
+        mounted.setProjects([local, feedProject("remote", [{ ...other, working: true, diffStats }, ...rest]), empty])
+        assert.equal(mounted.elements().find(node => node.properties.class === "peek-stats")?.textContent, expected)
+      }
       assert.deepEqual(mounted.listeners(), [0, false, false])
       assert.deepEqual(mounted.reads, [])
       const live = mounted.elements().find(node => node.tag === "button" && node.textContent === "Live preview")
@@ -297,10 +308,14 @@ for (const surface of ["rail", "screen", "sheet"] as const) {
       await Promise.resolve()
       assert.deepEqual(mounted.opened.pop(), ["remote", { kind: "session", sessionId: "front", action: "preview" }])
       click("Close")
+      const mark = mounted.elements().find(node => node.properties.class === "session-mark" && first.contains(node))
+      assert.ok(mark)
       click("Pin Elsewhere")
+      assert.equal(mark.properties["aria-label"], "Working")
       const renamed = { ...feedProject("remote", [...rest, other]), label: "Renamed", colorSlot: 1 }
       mounted.setProjects([empty, local, renamed])
-      assert.ok(row() === first)
+      assert.ok(row() === first && first.contains(mark))
+      assert.equal(mark.textContent, "★")
       assert.doesNotMatch(mounted.text(), /Working/)
       assert.equal(mounted.elements().filter(node => node.properties["aria-label"] === "Pinned").length, 1)
       const enter = first.properties.onPointerEnter

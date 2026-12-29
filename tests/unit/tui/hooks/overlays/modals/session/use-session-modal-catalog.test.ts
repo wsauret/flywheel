@@ -28,7 +28,7 @@ describe("useSessionModal catalog lifecycle", () => {
       } finally { dispose() }
     })
   })
-  it("files a chat under Working by the status its dot reads, and files no row again for a status change that keeps every group", () => {
+  it("files a chat under Working by the status its spinner reads, and files no row again for a status change that keeps every group", () => {
     createRoot((dispose) => {
       try {
         const [statuses, setStatuses] = createSignal<ReadonlyMap<string, StatusView>>(new Map([["busy", statusView("thinking")]]))
@@ -172,12 +172,12 @@ describe("useSessionModal catalog lifecycle", () => {
         readCatalog.mockClear()
         // An edit filters the catalog that the open picker holds.
         modals.paste("Al")
-        expect(rowLabels(hook)).toEqual(["recent"])
-        expect(hook.modalCursor()).toBe(0)
+        expect(rowLabels(hook)).toEqual(["Recent", "recent"])
+        expect(hook.modalCursor()).toBe(1)
         modals.input({ name: "p", raw: "p" })
         expect(readCatalog).not.toHaveBeenCalled()
         expect(hook.filterQuery()).toBe("Alp")
-        expect(rowLabels(hook)).toEqual(["recent"])
+        expect(rowLabels(hook)).toEqual(["Recent", "recent"])
         hook.openSessionsModal()
         expect(hook.filterQuery()).toBe("")
         expect(hook.modalCursor()).toBe(2)
@@ -202,13 +202,13 @@ describe("useSessionModal catalog lifecycle", () => {
         expect(hook.sessionModalResult().rows.filter((row) => row.kind === "session")).toHaveLength(250)
         expect(hook.modalCursor()).toBe(250)
         hook.handleSessionFilter("Needle")
-        expect(rowLabels(hook)).toEqual(["session-249"])
-        expect(hook.modalCursor()).toBe(0)
+        expect(rowLabels(hook)).toEqual(["Recent", "session-249"])
+        expect(hook.modalCursor()).toBe(1)
         hook.handleSessionFilter("ta nee")
-        expect(rowLabels(hook)).toEqual(["session-249"])
+        expect(rowLabels(hook)).toEqual(["Recent", "session-249"])
         hook.handleSessionFilter("task")
         expect(hook.sessionModalResult().totalMatches).toBe(250)
-        expect(hook.sessionModalResult().rows).toHaveLength(200)
+        expect(hook.sessionModalResult().rows.filter((row) => row.kind === "session")).toHaveLength(200)
       } finally {
         dispose()
       }

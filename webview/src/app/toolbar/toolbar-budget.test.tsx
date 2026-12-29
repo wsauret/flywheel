@@ -6,7 +6,7 @@ import { buildMemoryHostFixture } from "../../test-support/budget-render-test-lo
 
 const fixture: typeof import("./toolbar-fixture.js") = await buildMemoryHostFixture(new URL("toolbar-fixture.tsx", import.meta.url))
 
-test("every header layout carries the session's live worktree branch and accessible branch label", async () => {
+test("every header layout keeps the title in place through live mark and branch updates", async () => {
   for (const layout of ["wide", "folded", "phone", "narrow"] as const) {
     const mounted = fixture.mountToolbarBudget(layout)
     try {
@@ -14,6 +14,17 @@ test("every header layout carries the session's live worktree branch and accessi
         const label = mounted.stableControl()?.properties.title
         assert.match(String(label), layout === "folded" ? /^Show the session list \((⌘B|Ctrl\+B)\)$/ : /^Hide the session list \((⌘B|Ctrl\+B)\)$/)
       }
+      const title = mounted.titleText()
+      const mark = mounted.mark()
+      assert.ok(mark && title)
+      assert.equal(mark.properties["aria-hidden"], true)
+      const session = { ...fixture.stoppedSession(0), lifecycleState: "active" as const, active: true, working: true }
+      mounted.setFrame({ sessions: [session] })
+      assert.equal(mark.properties["aria-label"], "Working")
+      mounted.setFrame({ sessions: [{ ...session, awaitingAnswer: true }] })
+      assert.equal(mounted.mark(), mark)
+      assert.equal(mark.textContent, "?")
+      assert.equal(mounted.titleText(), title)
       const directories = { "/scratch/project": { branch: "main" }, "/linked/package": { branch: "feature", worktreeRoot: "/linked" } }
       mounted.setLocation("/linked/package", { directories })
       if (layout === "phone" || layout === "narrow") {

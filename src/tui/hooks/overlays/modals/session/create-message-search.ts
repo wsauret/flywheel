@@ -1,7 +1,7 @@
 import { createMemo, createSignal } from "solid-js"
 
 import type { FeedProjectChats } from "../../../../../protocol/client/session/account-feed-reader.js"
-import { contentResults, createContentSearch, type ContentAnswer, type ContentResults, type ContentSearch } from "../../../../../protocol/client/session/chat-content-search.js"
+import { contentResults, createContentSearch, type ContentAnswer, type ContentResults, type ContentSearch } from "../../../../../protocol/client/session/session-search.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 
 interface MessageSearchDeps {

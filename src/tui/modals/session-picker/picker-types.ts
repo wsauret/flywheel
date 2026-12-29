@@ -53,9 +53,6 @@ export interface PickerSessionRow extends ChatRow {
   /** The stop of a chat that stopped for the person unread, which the row
    *  shows under its title (PI-INTERACTION-186). */
   readonly stopped?: Pick<NonNullable<AccountFeedChat["stopped"]>, "ending" | "firstLine">
-  /** Whether `working` stands in the time column of a chat whose agent works,
-   *  as in a search over several projects, which has no headings. */
-  readonly namesWork?: true
 }
 
 /** A chat that the search found by words in its messages rather than by its
@@ -86,12 +83,11 @@ export type PickerCommandRow =
 
 /** The rows the session picker shows for the current filter. */
 export interface SessionPickerResult {
-  readonly projectView?: { readonly name: string; readonly colorSlot?: number | undefined; readonly backArrow: "left" | "right"; backToProjects(): void }
+  readonly projectView?: { readonly name: string; readonly count: number; readonly colorSlot?: number | undefined; readonly backArrow: "left" | "right"; backToProjects(): void }
   readonly rows: readonly PickerRow[]
   readonly totalMatches: number
   readonly capped: boolean
   readonly effectiveHighlightQuery: string
-  readonly timeAgoWidth: number
   /** True while the filter's search of the chats' messages has not answered yet. */
   readonly searchingMessages: boolean
 }
@@ -117,7 +113,7 @@ export interface DrawnSessionList {
   sessionModalActions: Accessor<readonly SessionListKey[]>
   /** The identity of the row of the chat in front. */
   frontRow: Accessor<string | undefined>
-  /** The minute clock the picker rows were built against; row time labels must render from it. */
+  /** The minute clock for row and preview time labels. */
   pickerNow: Accessor<number>
   /** The identity of the row whose delete waits on a second press. */
   modalConfirmDelete: Accessor<string | undefined>

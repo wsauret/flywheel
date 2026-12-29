@@ -37,10 +37,8 @@ export interface SessionListActions extends SessionRowActions {
 export interface SessionRow {
   readonly session: SessionSummary
   readonly group: SessionListGroup
-  /** What a row signals: a question that blocks the session on the person,
-   *  or a stop the person has not read, which file it under Needs you, or an
-   *  error it reports, which leaves it in its place by work and recency. */
-  readonly need: "question" | "stopped" | "error" | undefined
+  /** A live error from the account feed, whose summaries omit notices. */
+  readonly error?: boolean | undefined
   /** The stop of a row filed under Needs you as stopped. */
   readonly stopped: StoppedChat | undefined
   /** The chat holds messages the person has not read while its agent works
@@ -70,15 +68,8 @@ export function layoutSessionRows(sessions: readonly SessionSummary[], needsYou:
     const unread = needsYou.unread.has(session.id)
     const prior = held.get(session.id)
     const same = prior?.session === session && prior.heading === heading && prior.group === entry.group && prior.lastActiveAt === lastActiveAt && sameStop(prior.stopped, stopped) && prior.unread === unread
-    return same ? prior : { session, heading, group: entry.group, need: needOf(session, stopped), stopped, unread, lastActiveAt }
+    return same ? prior : { session, heading, group: entry.group, stopped, unread, lastActiveAt }
   })
-}
-
-function needOf(session: SessionSummary, stopped: StoppedChat | undefined): SessionRow["need"] {
-  if (session.awaitingAnswer) return "question"
-  if (stopped !== undefined) return "stopped"
-  if (session.notices?.some((notice) => notice.severity === "error")) return "error"
-  return undefined
 }
 
 /** Each patch carries the whole set as new objects, so a stop is the same

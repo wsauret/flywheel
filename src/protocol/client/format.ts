@@ -240,6 +240,22 @@ export function sessionStatusMark(source: RuntimeSessionDetailView["source"] | u
 
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
+/** A session's last activity in epoch milliseconds, shown relative to the
+ *  reader's clock. After a week the local date fits in six columns. */
+export function formatTimeAgo(then: number, now = Date.now()): string {
+  if (Number.isNaN(then)) return ""
+  const seconds = Math.max(0, Math.round((now - then) / 1000))
+  if (seconds < 60) return "now"
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `${hours}h`
+  const days = Math.round(hours / 24)
+  if (days < 7) return `${days}d`
+  const date = new Date(then)
+  return `${SHORT_MONTHS[date.getMonth()]} ${date.getDate()}`
+}
+
 /** A moment as a date and a 24-hour clock time in the reader's zone, such as
  *  `Sep 6, 17:21`, with the year only when it is not this year. Seconds are
  *  noise on anything a person reads back later, and a 12-hour clock needs a

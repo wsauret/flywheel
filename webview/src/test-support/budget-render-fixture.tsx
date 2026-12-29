@@ -233,15 +233,10 @@ export function mountSessionListBudget() {
       show() { setShown(true) },
       selectedRow: () => nodes(root).find((node) => node.properties["aria-selected"] === true),
       setNeed(overrides: Partial<SessionSummary>) { setSessions([summary(overrides)]) },
-      badge: () => withClass(root, "session-badge"),
+      mark: () => withClass(root, "session-mark"),
       setUpdating() { setSessions([summary({ ...metadata, totalsLoading: false, totalsUpdating: true, totalCost: 1.25 })]) },
-      setReady(diffStats = metadata.diffStats) { setSessions([summary({ ...metadata, diffStats, totalsLoading: false, totalCost: 1.25 })]) },
+      setReady() { setSessions([summary({ ...metadata, totalsLoading: false, totalCost: 1.25 })]) },
       text: () => textContent(root),
-      meta: () => withClass(root, "session-meta"),
-      metaText: () => {
-        const meta = withClass(root, "session-meta")
-        return meta === undefined ? "" : textContent(meta)
-      },
       stableControl: () => nodes(root).find((node) => node.tag === "button"),
     }
   })
@@ -334,6 +329,7 @@ export function mountSessionListUnread(sessions: readonly SessionSummary[]) {
       /** How many intervals run. */
       clocks: () => ticks.size,
       reads: () => reads,
+      listed,
       setListed,
       setWaiting: (waitingSessions: WaitingSessionsView["sessions"]) => setWaiting({ sessions: waitingSessions }),
       setUnread: (view: UnreadChatsView) => setUnread({ stopped: view.stopped.map((chat) => ({ ...chat })), unread: [...view.unread], turns: { ...view.turns } }),
@@ -343,7 +339,7 @@ export function mountSessionListUnread(sessions: readonly SessionSummary[]) {
       headings: () => nodes(root).filter((node) => node.properties.class === "session-group-label").map(textContent),
       rowText: (id: string) => { const found = row(id); return found === undefined ? "" : textContent(found) },
       unreadMark: (id: string) => { const found = row(id); return found && withClass(found, "session-unread") },
-      badges: (id: string) => { const found = row(id); return found === undefined ? [] : nodes(found).filter((node) => String(node.properties.class).startsWith("session-badge")) },
+      mark: (id: string) => { const found = row(id); return found && withClass(found, "session-mark") },
       action: (id: string, label: string) => { const found = row(id); return found === undefined ? undefined : nodes(found).find((node) => node.tag === "button" && node.properties.title === label) },
     }
   })

@@ -3,57 +3,32 @@ import { createComputed, createEffect, createMemo, createSignal, For, on, onClea
 
 import type { SessionCatalogError } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { NeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
-import type { StoppedChat } from "../../../../src/protocol/session/unread-protocol-types.js"
 import type { ListedTurns } from "../../../../src/protocol/client/session/session-list-groups.js"
-import { contentSearchable, contentResults, createContentSearch, type ContentAnswer } from "../../../../src/protocol/client/session/chat-content-search.js"
+import { contentSearchable, contentResults, createContentSearch, sessionTitleMatcher, type ContentAnswer } from "../../../../src/protocol/client/session/session-search.js"
 import { excerptRepeatsSnippet, snippetParts } from "../../../../src/protocol/transcript/search-snippet.js"
-import { sessionTitleMatcher } from "../../../../src/protocol/client/session/session-title-match.js"
 import type { FoundChat } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
-import { formatTimeAgo } from "../../client/format/format-time.js"
-import type { SessionSummary } from "../../client/session/view-state.js"
+import { formatTimeAgo } from "../../../../src/protocol/client/format.js"
+import { sessionMark, type MarkSource, type SessionSummary } from "../../client/session/view-state.js"
 import { useClient } from "../client-context.js"
 import { accountItems } from "./rows/account-items.js"
 import { ProjectHeading, projectColor, type SessionBrowser } from "./session-browser.js"
 import type { FeedProjectChats } from "../../../../src/protocol/client/session/account-feed-reader.js"
-import { RunButton, SessionButtons, SessionDiff } from "./preview/session-preview.js"
+import { RunButton, SessionButtons } from "./preview/session-preview.js"
 import { Icon, ICONS } from "../controls/icons.js"
+import { showsUnread, stopWords } from "../../../../src/protocol/client/session/row-marks.js"
 import { bindRowSwipe, type Tray } from "./rows/row-swipe.js"
+import { SessionMark } from "../toolbar/session-mark.js"
 import { layoutSessionRows, type SessionRow as Row, type SessionListActions } from "./rows/session-rows.js"
 import "../../styles/session-list.css"
 
 /** The session list, as the rail, the phone's own screen, and the sessions
- *  sheet all draw it. Each row shows the session title, state, changes, and age.
+ *  sheet all draw it. Each row shows the session title, state, and age.
  *
  *  A row is a face over a tray. The face carries everything a person reads;
  *  the tray behind it holds the row's actions. A pointer that can hover sees
  *  the tray laid over the row's end on hover, as before. A finger slides the
  *  face aside to reveal it, the way a mail row opens, and one row is open at a
  *  time: the next touch anywhere else closes it. */
-
-/** What a stop on an error says in the row's description line. */
-const ENDING_WORDS = {
-  local_persistence_error: "Stopped: this session could not be saved",
-  context_overflow: "Stopped: the conversation is too long for the model",
-  output_overflow: "Stopped: the answer was too long for the model",
-  api_error: "Stopped: the provider returned an error",
-  model_unavailable: "Stopped: the model is not available",
-  transient_disconnect: "Stopped: the connection to the provider dropped",
-  stream_stalled: "Stopped: the provider stopped answering",
-  api_overloaded: "Stopped: the provider is overloaded",
-} as const satisfies { readonly [Kind in Extract<StoppedChat["ending"], { kind: "failed" }>["failure"]]: string }
-
-function stoppedOnError(stopped: StoppedChat): boolean {
-  return stopped.ending.kind !== "completed"
-}
-
-/** The description line of a stopped row: the first line of the final
- *  message, or what the error was. */
-function stopLine(stopped: StoppedChat): string | undefined {
-  const ending = stopped.ending
-  if (ending.kind === "failed") return ENDING_WORDS[ending.failure]
-  if (ending.kind === "refused") return "Stopped: the provider refused the conversation"
-  return stopped.firstLine
-}
 
 /** The same account view and local message index back all three list frames. */
 export function BrowserList(props: { browser: SessionBrowser; actions: SessionListActions; shown?: boolean }) {
@@ -181,9 +156,9 @@ export function SessionList(props: {
   const revealOf = (id: string): number => (tray()?.id === id ? tray()?.reveal ?? 0 : 0)
   const draggingOf = (id: string): boolean => tray()?.id === id && tray()?.dragging === true
 
-  const unread = createMemo(() => new Set([...props.needsYou.unread, ...props.needsYou.rows.filter(row => row.kind === "stopped").map(row => row.sessionId)]))
+  const stops = createMemo(() => new Map(props.needsYou.rows.flatMap(row => row.kind === "stopped" ? [[row.sessionId, row.stopped] as const] : [])))
   return (
-    <div class="session-list" data-account={browser?.account ? true : undefined} ref={(root) => { listRoot = root; onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
+    <div class="session-list" data-behind={props.shown === false || undefined} ref={(root) => { listRoot = root; onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
       <Show when={opening()}>{name => <div class="session-opening" role="status"><div>Opening {name()}...</div></div>}</Show>
       <Show when={layout().length === 0 && found().length === 0 && (props.errors.length === 0 || browser?.scope())}>
         <div class="session-list-empty">{browser?.loading() ? "Loading projects..." : searchingMessages() ? "Searching messages..." : (props.filter?.trim().length ?? 0) > 0 ? "No sessions match." : "No sessions yet."}</div>
@@ -212,10 +187,10 @@ export function SessionList(props: {
         const key = first.key
         return <>
           <Show when={row().heading}>{label => <div class="session-group-label">{label()}</div>}</Show>
-          <RowFrame now={now} lastActiveAt={row().lastActiveAt} session={row().session}
+          <RowFrame now={now} lastActiveAt={row().lastActiveAt} row={row()}
             selected={local() && row().session.id === selected()} shown={props.shown !== false} revealSelected={revealSelected}
             reveal={revealOf(key)} dragging={draggingOf(key)} actions={actions()} dismissTray={dismissTray}
-            unread={row().unread || !!row().stopped} onOpen={() => actions().onSelect(row().session.id)}
+            unread={row().unread} onOpen={() => actions().onSelect(row().session.id)}
             foreign={!local()} resumable={item().resumable} projectId={id} rowKey={key}>
             <SessionBody row={row()} project={item().named ? project() : undefined} />
           </RowFrame>
@@ -230,11 +205,11 @@ export function SessionList(props: {
             <Show when={row().heading}>{(label) => <div class="session-group-label">{label()}</div>}</Show>
             <RowFrame
               now={now} lastActiveAt={row().lastActiveAt}
-              session={row().session} selected={row().session.id === props.selected}
+              row={row()} selected={row().session.id === props.selected}
               shown={props.shown !== false} revealSelected={revealSelected}
               active={props.active === index()} onActive={() => props.onActive?.(index())}
               reveal={revealOf(row().session.id)} dragging={draggingOf(row().session.id)}
-              actions={props.actions} dismissTray={dismissTray} unread={row().unread || row().need === "stopped"}
+              actions={props.actions} dismissTray={dismissTray} unread={row().unread}
               onOpen={() => props.actions.onSelect(row().session.id)}
             >
               <SessionBody row={row()} />
@@ -251,10 +226,10 @@ export function SessionList(props: {
         {(entry) => (
           <RowFrame
             now={now} lastActiveAt={entry().chat.lastActivityAt}
-            session={entry().session} selected={entry().session.id === props.selected}
+            row={{ session: entry().session, stopped: stops().get(entry().session.id) }} selected={entry().session.id === props.selected}
             shown={props.shown !== false} found
             reveal={revealOf(entry().session.id)} dragging={draggingOf(entry().session.id)}
-            actions={props.actions} dismissTray={dismissTray} unread={unread().has(entry().session.id)}
+            actions={props.actions} dismissTray={dismissTray} unread={props.needsYou.unread.has(entry().session.id)}
             onOpen={() => props.actions.onOpenAt?.(entry().chat.sessionId, entry().chat.entryId)}
           >
             <FoundBody chat={entry().chat} />
@@ -275,7 +250,7 @@ export function SessionList(props: {
               style={{ "--session-reveal": `${revealOf(error().sessionId)}px` }}
             >
               <div class="session-row-body">
-                <span class="session-dot" />
+                <SessionMark mark={undefined} />
                 <span class="session-title">{error().sessionId}</span>
               </div>
               <span class="session-row-actions">
@@ -301,13 +276,13 @@ export function SessionList(props: {
 }
 
 function RowFrame(props: {
+  readonly row: MarkSource
   readonly foreign?: boolean
   readonly resumable?: boolean | undefined
   readonly rowKey?: string
   readonly projectId?: string
   readonly now: () => number
   readonly lastActiveAt: number | undefined
-  readonly session: SessionSummary
   readonly selected: boolean
   readonly shown: boolean
   readonly revealSelected?: (row: HTMLElement) => void
@@ -322,8 +297,13 @@ function RowFrame(props: {
   readonly onOpen: () => void
   readonly children: JSX.Element
 }) {
-  const session = () => props.session
-  const when = () => props.lastActiveAt === undefined ? session().lastUpdated : new Date(props.lastActiveAt).toISOString()
+  const session = () => props.row.session
+  const when = () => props.lastActiveAt ?? Date.parse(session().lastUpdated)
+  const mark = createMemo(() => {
+    const row = props.row
+    return sessionMark(row, props.actions.pinned?.(row.session.id))
+  })
+  const dot = () => showsUnread(props.unread, mark())
   const [hovered, setHovered] = createSignal(false)
   const [focused, setFocused] = createSignal(false)
   const open = () => props.reveal > 0 ? props.dismissTray() : props.onOpen()
@@ -356,10 +336,12 @@ function RowFrame(props: {
       onKeyDown={event => { if (event.target === event.currentTarget && event.key === "Enter") { event.preventDefault(); open() } }}
     >
       <div class="session-row-body">
-        <span class="session-dot" classList={{ open: session().active, live: session().working, waiting: session().awaitingAnswer === true }} />
+        <SessionMark mark={mark()} />
         <span class="session-title">{session().title}</span>
-        <span class="session-unread" role="img" aria-label="Unread" aria-hidden={!props.unread || undefined} title={props.unread ? "New messages you have not read" : undefined} />
-        <span class="session-when"><Show when={props.actions.pinned?.(session().id)}><span class="session-pin" role="img" aria-label="Pinned"><Icon path={ICONS.pin} size={12} /></span></Show>{formatTimeAgo(when(), props.now())}</span>
+        <span class="session-when">
+          <span class="session-unread" role="img" aria-label="Unread" aria-hidden={!dot() || undefined} title={dot() ? "New messages you have not read" : undefined} />
+          {formatTimeAgo(when(), props.now())}
+        </span>
         {props.children}
       </div>
       <span class="session-row-actions">
@@ -376,34 +358,21 @@ function RowFrame(props: {
             <span class="row-action-label">Preview</span>
           </button>
         </Show>
-        <SessionButtons session={session()} unread={props.unread} actions={props.actions} dismiss={props.dismissTray} />
+        <SessionButtons session={session()} unread={props.unread || !!props.row.stopped} actions={props.actions} dismiss={props.dismissTray} />
       </span>
     </div>
   )
 }
 
 function SessionBody(props: { row: Row; project?: FeedProjectChats | undefined }) {
-  const session = () => props.row.session
-  const stopped = () => props.row.stopped
   const line = () => {
-    const stop = stopped()
-    return stop ? stopLine(stop) : session().step
+    const { session, stopped } = props.row
+    return stopped ? stopWords(stopped) : session.awaitingAnswer ? session.step : undefined
   }
-  const errored = () => { const stop = stopped(); return props.row.need === "error" || (stop !== undefined && stoppedOnError(stop)) }
   return (
-    <span class="session-meta" aria-busy={session().totalsLoading || session().totalsUpdating || undefined}>
+    <span class="session-meta">
       <Show when={props.project}>{project => <span class="session-project-tag" style={projectColor(project().colorSlot)} title={project().label}>{project().label}</span>}</Show>
-      <span
-        class="session-step"
-        hidden={!session().working && !session().awaitingAnswer && !line()}
-        classList={{ "step-question": session().awaitingAnswer === true }}
-      >
-        {line()}
-      </span>
-      <Show when={errored()}>
-        <span class="session-badge error" title={stopped() ? "This session stopped on an error" : "This session reports an error"}>error</span>
-      </Show>
-      <SessionDiff session={session()} />
+      <span class="session-step" hidden={!line()}>{line()}</span>
     </span>
   )
 }

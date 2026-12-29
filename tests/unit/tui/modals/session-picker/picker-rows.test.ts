@@ -3,7 +3,8 @@ import { describe, expect, it } from "bun:test"
 import { groupAccountSessions } from "../../../../../src/protocol/client/session/session-list-groups.js"
 import type { FeedProjectChats } from "../../../../../src/protocol/client/session/account-feed-reader.js"
 import type { AccountFeedChat, KnownProjectState } from "../../../../../src/protocol/rpc/account-feed.js"
-import { commandRowText, pickerRowTime } from "../../../../../src/tui/modals/session-picker/picker-helpers.js"
+import { formatTimeAgo } from "../../../../../src/protocol/client/format.js"
+import { commandRowText } from "../../../../../src/tui/modals/session-picker/picker-helpers.js"
 import { chatRowId, firstHiddenChat, pickerRowsFor, shownPickerRows, type PickerRowsInput } from "../../../../../src/tui/modals/session-picker/picker-rows.js"
 import type { PickerRow } from "../../../../../src/tui/modals/session-picker/picker-types.js"
 import { feedChat, feedProject } from "../../../../helpers/feed-projects.js"
@@ -30,7 +31,7 @@ function lines(rows: readonly PickerRow[]): string[] {
       case "note": return `  ${row.text}`
       case "corrupt": return `  ! ${row.sessionId}`
       case "session":
-      case "found": return `  ${row.chat.id} [${[row.projectName, pickerRowTime(row, NOW)].filter(Boolean).join("  ")}]`
+      case "found": return `  ${row.chat.id} [${[row.projectName, formatTimeAgo(row.lastActiveAt, NOW)].filter(Boolean).join("  ")}]`
       default: return `  ${commandRowText(row)}`
     }
   })
@@ -44,7 +45,7 @@ describe("the rows of one project", () => {
     ])])
     expect(lines(rows)).toEqual([
       "Needs you", "  waiting-new [2h]", "  waiting-old [1d]", "  stopped [3h]", "",
-      "Working", "  working [1d]", "",
+      "Working", "  working [2d]", "",
       "Recent", "  today [1h]", ...Array.from({ length: 7 }, (_, index) => `  old-${index} [2d]`),
     ])
   })
@@ -126,9 +127,8 @@ describe("the rows of several projects", () => {
     expect(lines(rowsOf(asking).rows).slice(0, 3)).toEqual(["Needs you", "  same […/client/app  1h]", "  same […/server/app  2h]"])
     const working = copies.map((copy) => ({ ...copy, listed: copy.listed.map((listed) => ({ ...listed, working: true })) }))
     expect(lines(rowsOf(working).rows).slice(0, 3)).toEqual(["Working", "  same […/client/app  1h]", "  same […/server/app  2h]"])
-    expect(lines(rowsOf(copies, { query: "same" }).rows)).toEqual(["  same […/client/app  1h]", "  same […/server/app  2h]"])
-    // Search has no headings, so a row says that its chat works.
-    expect(lines(rowsOf(working, { query: "same" }).rows)).toEqual(["  same […/client/app  working]", "  same […/server/app  working]"])
+    expect(lines(rowsOf(copies, { query: "same" }).rows)).toEqual(["Recent", "  same […/client/app  1h]", "  same […/server/app  2h]"])
+    expect(lines(rowsOf(working, { query: "same" }).rows)).toEqual(["Working", "  same […/client/app  1h]", "  same […/server/app  2h]"])
   })
 
   it("ends a group with the unreadable sessions of its connected project, and gives its chats their catalog rows", () => {
@@ -148,12 +148,16 @@ describe("the rows of several projects", () => {
     expect(firstHiddenChat(first, "many")).toBe(chatRowId("many", "c5"))
   })
 
-  it("matches titles, short titles and ids of every project at once, past the limit, with no headings and each project named", () => {
+  it("matches titles, short titles and ids of every project at once, past the limit, with group headings and each project named", () => {
     const projects = [
       feedProject("a", [...Array.from({ length: 8 }, (_, index) => chat(`a${index}`, 1 + index)), chat("a-old", 90, { title: "Kafka lag" })]),
       feedProject("b", [chat("b1", 1, { title: "Other", shortTitle: "Kafka" }), chat("kafka-id", 2, { title: "Named by id" }), chat("asks", 3, { title: "Kafka?", question: { openedAt: 1 } })]),
     ]
-    expect(lines(rowsOf(projects, { query: "kaf", frontProject: "a" }).rows)).toEqual(["  asks [b  3h]", "  a-old [a  3d]", "  b1 [b  1h]", "  kafka-id [b  2h]"])
-    expect(lines(rowsOf([projects[0]!], { query: "kaf" }).rows)).toEqual(["  a-old [3d]"])
+    expect(lines(rowsOf(projects, { query: "kaf", frontProject: "a" }).rows)).toEqual(["Needs you", "  asks [b  3h]", "", "Recent", "  b1 [b  1h]", "  kafka-id [b  2h]", "  a-old [a  4d]"])
+    expect(lines(rowsOf([projects[0]!], { query: "kaf" }).rows)).toEqual(["Recent", "  a-old [4d]"])
+    const busy = feedProject("busy", Array.from({ length: 200 }, (_, index) => chat(`busy-${index}`, 1, { title: "Kafka", working: true })))
+    const capped = rowsOf([...projects, busy], { query: "kaf" })
+    expect(lines(shownPickerRows(capped, undefined))).not.toContain("Recent")
+    expect(lines(shownPickerRows(capped, chatRowId("a", "a-old"))).slice(-2)).toEqual(["Recent", "  a-old [a  4d]"])
   })
 })

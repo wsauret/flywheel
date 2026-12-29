@@ -30,9 +30,9 @@ The phone, desktop web, and editor offer every interactive command, setting, act
 
 On the phone a session sits one screen above the session list, and its header names the session and the project. A back control, a sideways swipe from anywhere on the screen, and the browser's back and forward move between them. Back follows the session hierarchy, regardless of visit order: a child session returns to its immediate parent, and a top-level session returns to the session list. Text selection has generous grab targets and takes priority over swipe navigation and transcript touch scrolling until the user clears it.
 
-## PI-REMOTE-026: Session rows show each session's state and changes
+## PI-REMOTE-026: The phone shows session changes in the preview
 
-The session header and rows show the session title once, shortened only to fit. Rows show closed, idle or running as terminal tabs do. Outside search, a web row has at most two lines. The second names the project in mixed lists, shows the working session's intent or waiting question, never raw shell text, and gives nonzero change counts. When space is short, counts give way to the text and remain in the preview. An empty second line disappears on a resting row. Swipe controls fit the row.
+The phone header uses the list's marks without moving the title. Both show the title once, shortened only to fit. Outside search, sessions under a project show one line. Needs you and Working add the project below the title with any question or stop message, never raw shell text. A long press shows changed line counts in the preview, not the list. Single-line rows and View all are 36 pixels tall, two-line rows about 56. Swipe controls fit the row. Heading controls keep 44-pixel targets. Desktop spacing stays unchanged.
 
 ## PI-REMOTE-041: Session row controls include a preview
 

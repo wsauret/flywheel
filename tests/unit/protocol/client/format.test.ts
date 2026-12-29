@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { chatScopeChoices, formatAutoDeleteSessionDays, formatClock, formatDateTime, formatMoment, parseAutoDeleteSessionDays, projectNameOf, settingScopeMark } from "../../../../src/protocol/client/format.js"
+import { chatScopeChoices, formatAutoDeleteSessionDays, formatClock, formatDateTime, formatMoment, formatTimeAgo, parseAutoDeleteSessionDays, projectNameOf, settingScopeMark } from "../../../../src/protocol/client/format.js"
 
 test("the active profile mark follows the selected chat scope, not the profile name", () => {
   expect(chatScopeChoices(undefined)).toEqual([{ scope: { kind: "defaults" }, label: "New sessions" }])
@@ -42,6 +42,13 @@ describe("parseAutoDeleteSessionDays", () => {
       expect(parseAutoDeleteSessionDays(draft)).toEqual({ problem: "Enter a whole number of days, or Off." })
     }
   })
+})
+
+test("session times use compact durations, then the local calendar date at a week", () => {
+  const now = new Date(2026, 11, 10, 12).getTime()
+  const minutesAgo = (minutes: number) => formatTimeAgo(now - minutes * 60_000, now)
+  expect([-1, 0, 4, 60 * 14, 60 * 48, 60 * 24 * 7].map(minutesAgo)).toEqual(["now", "now", "4m", "14h", "2d", "Dec 3"])
+  expect(formatTimeAgo(Number.NaN, now)).toBe("")
 })
 
 describe("formatDateTime", () => {

@@ -21,16 +21,16 @@ const isOpen = (screen: string): boolean => screen.includes("esc close")
 const isRenaming = (screen: string): boolean => screen.includes("Terminal tab title")
 /** Whether the list stands in its place, after its slide. */
 const hasArrived = (screen: string): boolean => isOpen(screen) && screen.split("\n").some((line) => line.indexOf("Search") === TERMINAL_COLUMNS - LIST_COLUMNS + 3)
-/** The rows of the list without its footer and its blank lines, each with the lines that go on under its title. */
+/** The visible lines of the list without its footer and its blank lines. */
 const listRows = (screen: string): string[] => screen.split("\n").map((line) => line.slice(TERMINAL_COLUMNS - LIST_COLUMNS).trimEnd())
   // The chat border can reach one column into the capture on the last frame of the slide.
   .filter((line) => line !== "" && line !== "─" && !/ctrl\+|enter |esc close/.test(line))
-  .join("\n").replace(/\n {4}(?!Chat )/g, " ").split("\n")
+const workingChat = /Working\n[ >]*[⠖⠲⠴⠦] Chat busy +(?:• )?(?:now|\d+m)\n    beta$/m
 const chatsOf = (screen: string, project: Name): string[] => {
   const rows = listRows(screen)
-  const from = rows.findIndex((row) => new RegExp(`^[ >] ${project}\\b`).test(row) && row.endsWith("+ New"))
+  const from = rows.findIndex((row) => new RegExp(`^[ >] ${project}\\b`).test(row) && row.endsWith("+"))
   if (from < 0) return []
-  const until = rows.findIndex((row, index) => index > from && row.endsWith("+ New"))
+  const until = rows.findIndex((row, index) => index > from && row.endsWith("+"))
   return rows.slice(from + 1, until < 0 ? undefined : until).map((row) => row.trim())
 }
 
@@ -110,11 +110,11 @@ describe.skipIf(process.platform === "win32")("the Sessions list of a terminal w
 
   test("shows a working chat above the projects, then the chats by project, with the one in front first, and a project that is asleep", async () => {
     await openList()
-    const screen = await pane.until("gamma asleep", (shown) => /gamma +asleep/.test(shown) && chatsOf(shown, "beta").length === 1 && chatsOf(shown, "gamma").length === 2)
-    expect(listRows(screen).find((row) => row.endsWith("+ New"))?.trim()).toMatch(/^alpha +Color +\+ New$/)
-    expect(listRows(screen).slice(1, 3).join("\n")).toMatch(/^ *Working\n[ >]*[⠖⠲⠴⠦] Chat busy .*beta · \d+m$/)
+    const screen = await pane.until("gamma asleep", (shown) => /gamma +Asleep/.test(shown) && chatsOf(shown, "beta").length === 1 && chatsOf(shown, "gamma").length === 2)
+    expect(listRows(screen).find((row) => row.endsWith("+"))?.trim()).toMatch(/^alpha +\+$/)
+    expect(listRows(screen).slice(1, 4).join("\n")).toMatch(workingChat)
     expect(chatsOf(screen, "beta")[0]).toContain("Chat beta ")
-    expect(chatsOf(screen, "gamma").map((row) => row.replace(/ +\d+\w+$/, ""))).toEqual(["Chat spare", "Chat gamma"])
+    expect(chatsOf(screen, "gamma").map((row) => row.replace(/ +(?:now|\d+m)$/, ""))).toEqual(["Chat spare", "Chat gamma"])
     expect(home.executorOf("gamma")).toBeUndefined()
     // The preview says what is known, and reads nothing.
     await select("Chat gamma")
@@ -162,7 +162,7 @@ describe.skipIf(process.platform === "win32")("the Sessions list of a terminal w
     await openList()
     pane.type("busy")
     // The title of the working chat matches at once; its project has no tab.
-    await pane.until("the title match", (screen) => listRows(screen).some((row) => /Chat busy .*beta · working$/.test(row)))
+    await pane.until("the title match", (screen) => workingChat.test(listRows(screen).join("\n")))
     for (let typed = 0; typed < 4; typed++) pane.keys("BSpace")
     pane.type("row")
     await pane.until("the projects with a tab", (screen) => screen.includes("In messages · gamma") && screen.includes("Search messages in beta too"))
@@ -184,7 +184,7 @@ describe.skipIf(process.platform === "win32")("the Sessions list of a terminal w
     await pane.until("the count", (screen) => screen.includes("1 needs you"))
     expect(pane.pages()).toEqual(["Flywheel has a question;beta: Chat beta"])
     const list = await openList()
-    expect(listRows(list).slice(1, 3).join("\n")).toMatch(/Needs you\n.*\? Chat beta .*beta · 1m/)
+    expect(listRows(list).slice(1, 4).join("\n")).toMatch(/Needs you\n[ >]*\? Chat beta +now\n    beta\b/)
     await closeList()
   }, 60_000)
 
@@ -192,7 +192,7 @@ describe.skipIf(process.platform === "win32")("the Sessions list of a terminal w
     const rowsNow = async () => {
       const screen = await openList()
       await closeList()
-      return listRows(screen).map((row) => row.replace(/[⠖⠲⠴⠦]/g, "spinner").replace(/ +\d+\w+$/, ""))
+      return listRows(screen).map((row) => row.replace(/[⠖⠲⠴⠦]/g, "spinner").replace(/ +(?:now|\d+m)$/, ""))
     }
     const before = await rowsNow()
     await pane.submit("/help")
@@ -219,13 +219,13 @@ describe.skipIf(process.platform === "win32")("the Sessions list of a terminal w
     const release = await claimOnceReleased("gamma")
     try {
       await openList()
-      await pane.until("the holder", (screen) => /gamma +open in a headless run/.test(screen))
+      await pane.until("the holder", (screen) => /gamma +Open in a headless run/.test(screen))
       await select("Chat gamma renamed")
       pane.keys("Enter")
       const refused = await pane.until("who has it", (screen) => screen.includes("gamma is open in a headless run."))
       expect(isOpen(refused)).toBe(true)
     } finally { release() }
-    await pane.until("gamma asleep", (screen) => /gamma +asleep/.test(screen))
+    await pane.until("gamma asleep", (screen) => /gamma +Asleep/.test(screen))
 
     const store = path.join(home.rootOf("gamma"), ".flywheel", "flywheel.sqlite")
     const files = [store, `${store}-wal`, `${store}-shm`].filter((file) => fs.existsSync(file))
@@ -238,13 +238,13 @@ describe.skipIf(process.platform === "win32")("the Sessions list of a terminal w
     await pane.until("the reason", (screen) => !isOpen(screen) && screen.includes("Flywheel cannot open this project: project state is unavailable"))
     await nextTab()
     await openList()
-    const why = await pane.until("why", (screen) => /gamma +could not open/.test(screen) && screen.includes("Could not open:"))
+    const why = await pane.until("why", (screen) => /gamma +Could not open/.test(screen) && screen.includes("Could not open:"))
     expect(chatsOf(why, "gamma").some((row) => row.includes("Chat gamma renamed"))).toBe(true)
 
     await select("> gamma ")
     for (const file of files) fs.renameSync(`${file}.kept`, file)
     // The service tries the project's saved work again, and a project that is open cannot be removed.
-    await pane.until("gamma asleep again", (screen) => /gamma +asleep/.test(screen) && screen.includes("ctrl+d remove project"))
+    await pane.until("gamma asleep again", (screen) => /gamma +Asleep/.test(screen) && screen.includes("ctrl+d remove project"))
     pane.keys("C-d")
     await pane.until("gamma gone", (screen) => screen.includes("Removed gamma from the list.") && !listRows(screen).some((row) => /^[ >] gamma\b/.test(row)))
     const other = home.open({ project: "gamma", env })
@@ -254,7 +254,7 @@ describe.skipIf(process.platform === "win32")("the Sessions list of a terminal w
     await select("Chat gamma renamed")
     await pane.until("the messages", (screen) => screen.includes("gamma row 60"))
     other.close()
-    const asleep = await pane.until("gamma asleep under the open list", (screen) => /gamma +asleep/.test(screen) && home.executorOf("gamma") === undefined)
+    const asleep = await pane.until("gamma asleep under the open list", (screen) => /gamma +Asleep/.test(screen) && home.executorOf("gamma") === undefined)
     expect(isOpen(asleep)).toBe(true)
   }, 120_000)
 })

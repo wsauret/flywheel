@@ -200,7 +200,7 @@ describe("useSessionModal", () => {
       }
 
       expect(hook.filterQuery()).toBe("dim_land")
-      expect(rowLabels(hook)).toEqual(["chat-1"])
+      expect(rowLabels(hook)).toEqual(["Recent", "chat-1"])
       expect(hook.modalConfirmDelete()).toBeUndefined()
       expect(hook.renameState()).toBeUndefined()
       expect(appService.dispatch).not.toHaveBeenCalled()
@@ -267,7 +267,7 @@ describe("useSessionModal", () => {
       }
 
       for (const text of ["a", "l", "p", "h"]) key(text)
-      expect(rowLabels(hook)).toEqual(["alpha"])
+      expect(rowLabels(hook)).toEqual(["Recent", "alpha"])
       key("\x7f")
       expect(hook.filterQuery()).toBe("alp")
       key("\x08")
@@ -374,7 +374,7 @@ describe("useSessionModal", () => {
         hook.openSessionsModal()
         hook.handleSessionFilter("  beta-id  ")
 
-        expect(rowLabels(hook)).toEqual(["beta-id"])
+        expect(rowLabels(hook)).toEqual(["Recent", "beta-id"])
         expect(hook.sessionModalResult().effectiveHighlightQuery).toBe("")
         hook.activateRow(firstSessionRow(hook))
         await Promise.resolve()
@@ -386,7 +386,7 @@ describe("useSessionModal", () => {
     })
   })
 
-  it("matches sessions whose title, short title, or id has a word that each typed word starts, and hides date headers", () => {
+  it("matches sessions whose title, short title, or id has a word that each typed word starts, and keeps group headings", () => {
     createRoot((dispose) => {
       const { hook } = createModal({ sessions: [
         session({ id: "0a1b2c3d4e5f", title: "Delay subagent spawn", lastUpdated: "2026-05-22T00:03:00.000Z" }),
@@ -396,17 +396,16 @@ describe("useSessionModal", () => {
 
       hook.openSessionsModal()
       hook.handleSessionFilter("lead agent")
-      expect(rowLabels(hook)).toEqual(["9f8e7d6c5b4a"])
+      expect(rowLabels(hook)).toEqual(["Recent", "9f8e7d6c5b4a"])
       expect(hook.sessionModalResult().effectiveHighlightQuery).toBe("lead agent")
       hook.handleSessionFilter("a")
-      expect(rowLabels(hook)).toEqual(["9f8e7d6c5b4a"])
+      expect(rowLabels(hook)).toEqual(["Recent", "9f8e7d6c5b4a"])
       hook.handleSessionFilter("kaf")
-      expect(rowLabels(hook)).toEqual(["1234abcd5678"])
+      expect(rowLabels(hook)).toEqual(["Recent", "1234abcd5678"])
       hook.handleSessionFilter("0a1b")
-      expect(rowLabels(hook)).toEqual(["0a1b2c3d4e5f"])
+      expect(rowLabels(hook)).toEqual(["Recent", "0a1b2c3d4e5f"])
       hook.handleSessionFilter("s")
-      expect(rowLabels(hook)).toEqual(["0a1b2c3d4e5f"])
-      expect(hook.sessionModalResult().rows.every((row) => row.kind === "session")).toBe(true)
+      expect(rowLabels(hook)).toEqual(["Recent", "0a1b2c3d4e5f"])
       dispose()
     })
   })

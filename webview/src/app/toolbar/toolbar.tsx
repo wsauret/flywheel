@@ -1,10 +1,11 @@
 import { modKeyLabel } from "../controls/mod-key.js"
 import { createMemo, createSignal, Show } from "solid-js"
 
-import { sessionLocationOf, summaryOf } from "../../client/session/view-state.js"
+import { sessionLocationOf, sessionMark, summaryOf } from "../../client/session/view-state.js"
 import { actionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
 import { Icon, ICONS } from "../controls/icons.js"
+import { SessionMark } from "./session-mark.js"
 import { ComposerStatus } from "./composer-status.js"
 import { HeaderReadings } from "./readings/header-readings.js"
 import { describeUpdateStatus } from "../../../../src/protocol/client/runtime/copy/update-status-copy.js"
@@ -26,6 +27,10 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
   // The tab counts every question. The header omits the one already in view.
   const needsYou = createMemo(() => state().needsYou)
   const viewedSessionId = createMemo(() => state().sessionId)
+  const need = createMemo(() => {
+    const id = viewedSessionId()
+    return needsYou().rows.find(row => row.sessionId === id)
+  })
   const otherCount = createMemo(() => {
     const viewed = viewedSessionId()
     const account = client.account
@@ -33,8 +38,7 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
       const front = account.projects().find(project => project.id === account.host.projectId)
       return account.needsYou() - (viewed && front?.needing.get(viewed)?.question ? 1 : 0)
     }
-    const { rows, count } = needsYou()
-    return rows.some(row => row.kind === "question" && row.sessionId === viewed) ? count - 1 : count
+    return needsYou().count - (need()?.kind === "question" ? 1 : 0)
   })
   const location = createMemo(() => sessionLocationOf(state(), client.stack?.placement()?.project))
   const locationLine = () => (
@@ -58,8 +62,13 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
     const sessionId = state().sessionId
     return (sessionId !== undefined && client.actions.sessionWorking(sessionId)) || undefined
   }
-  // The same three states the session rows show, for the chat in view.
-  const dot = () => <span class="session-dot" classList={{ open: current()?.active === true, live: current()?.working === true, waiting: current()?.awaitingAnswer === true }} />
+  const mark = createMemo(() => {
+    const chat = current()
+    if (!chat) return
+    const row = need()
+    const account = client.account
+    return sessionMark({ session: chat, stopped: row?.kind === "stopped" ? row.stopped : undefined }, account?.pinned(account.host.projectId, chat.id))
+  })
   const heading = () => (
     <span class="toolbar-title-text" title={title()}>
       {title()}
@@ -116,7 +125,7 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
         when={!props.wide}
         fallback={
           <span class="toolbar-title" aria-busy={acting()}>
-            {dot()}
+            <SessionMark mark={mark()} />
             {heading()}
             <span class="toolbar-location" title={location().directory}>{locationLine()}</span>
           </span>
@@ -129,7 +138,7 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
               {/* On a narrow container the header is the way to the session list.
                   The trigger reads as the title, so the list is where the title is. */}
               <button class="toolbar-sessions" aria-haspopup="dialog" onClick={() => client.openSheet("sessions")}>
-                {dot()}
+                <SessionMark mark={mark()} />
                 <span class="toolbar-title" aria-busy={acting()}>{heading()}</span>
                 <span class="toolbar-location" title={location().directory}>{locationLine()}</span>
                 <Icon path={ICONS.chevronDown} />
@@ -144,7 +153,7 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
         >
           <span class="toolbar-heading">
             <span class="toolbar-title" aria-busy={acting()}>
-              {dot()}
+              <SessionMark mark={mark()} />
               {heading()}
             </span>
             <span class="toolbar-subtitle" title={location().directory}>{locationLine()}</span>

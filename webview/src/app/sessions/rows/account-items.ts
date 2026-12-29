@@ -1,5 +1,5 @@
 import { createMemo, mapArray } from "solid-js"
-import { sessionTitleMatcher } from "../../../../../src/protocol/client/session/session-title-match.js"
+import { sessionTitleMatcher } from "../../../../../src/protocol/client/session/session-search.js"
 import type { AccountFeedChat } from "../../../../../src/protocol/rpc/account-feed.js"
 import type { FeedProjectChats } from "../../../../../src/protocol/client/session/account-feed-reader.js"
 import { combineAccountSessions, groupAccountProject, type AccountListedChat } from "../../../../../src/protocol/client/session/session-list-groups.js"
@@ -79,7 +79,7 @@ export function accountItems(browser: ItemSource, selected: string | undefined):
     const held = groups.rows.get(chat)
     const row: SessionRow = held && held.heading === heading ? held : {
       session: feedSummary(chat), group, heading, stopped, lastActiveAt, unread: chat.unread,
-      need: chat.question ? "question" : chat.error ? "error" : stopped ? "stopped" : undefined,
+      error: chat.error,
     }
     const item = { key: `chat:${entry.key}`, kind: "chat" as const, project, row, named, resumable: chat.resumable === true }
     groups.rows.set(chat, row)

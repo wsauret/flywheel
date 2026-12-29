@@ -84,19 +84,19 @@ describe("a terminal with two projects", () => {
       expect(t.projects.places.frontProject()).toBe(ALPHA)
       t.mockInput.pressKey("e", { ctrl: true, shift: true })
     } else {
-      const heading = lines().findIndex((line) => line.slice(70).includes("beta") && line.includes("+ New"))
+      const heading = lines().findIndex((line) => line.slice(70).includes("beta") && line.trimEnd().endsWith("+"))
       expect(heading, t.screen()).toBeGreaterThan(1)
-      await t.mockMouse.click(73, heading)
+      await t.mockMouse.click(80, heading)
       await waitUntil(t, "> beta")
       expect(t.screen()).toContain("ctrl+shift+e new in beta")
       if (via === "scoped") {
         await click(t, "View all 7")
-        await waitUntil(t, "Back to projects")
+        await waitUntil(t, "← beta  7 sessions")
         await t.mockInput.typeText("z")
         await waitUntil(t, "No sessions match")
       }
       const line = via === "scoped" ? 1 : heading
-      await t.mockMouse.click(lines()[line]!.lastIndexOf("+ New"), line)
+      await t.mockMouse.click(lines()[line]!.lastIndexOf("+"), line)
     }
     await waitUntil(t, "New session")
     expect(t.projects.places.front()).toEqual({ project: BETA, target: { kind: "session", sessionId: "fresh" } })

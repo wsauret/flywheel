@@ -1,17 +1,9 @@
 import { waitingChatsLabel } from "../../../protocol/client/projects/project-data-copy.js"
-import { fg as stFg, type RGBA, type TextChunk } from "@opentui/core"
 import type { SessionCatalogRow } from "../../../protocol/runtime/app-service-types.js"
 import type { AccountFeedChat } from "../../../protocol/rpc/account-feed.js"
-import type { ChatTurnEnding } from "../../../protocol/session/chat-settlement-protocol-types.js"
+import { rowMark, type RowMark } from "../../../protocol/client/session/row-marks.js"
 import { displayWidth, graphemes, truncateToWidth } from "../../terminal/text.js"
-import type { PickerChatRow, PickerCommandRow, PickerSessionRow } from "./picker-types.js"
-
-export interface DiffStatChunkColors {
-  readonly success: RGBA
-  readonly warning: RGBA
-  readonly error: RGBA
-  readonly muted: RGBA
-}
+import type { PickerChatRow, PickerCommandRow } from "./picker-types.js"
 
 export function formatCompactTimeAgo(nowMs: number, thenMs: number): string {
   const elapsedMs = Math.max(0, nowMs - thenMs)
@@ -70,35 +62,19 @@ export function parseSessionIdQuery(query: string, knownIds: ReadonlySet<string>
   return knownIds.has(trimmed) ? trimmed : null
 }
 
-export function timeAgoColumnWidth(labels: readonly string[]): number {
-  let width = 0
-  for (const label of labels) width = Math.max(width, label.length)
-  return width
-}
-
-/** Nonzero line counts in display order, shared by measurement and painting. */
-export function diffLabels(diff: NonNullable<SessionCatalogRow["diffStats"]>, format: (count: number) => string = String) {
+/** Nonzero line counts in the session preview, in display order. */
+export function diffLabels(diff: NonNullable<SessionCatalogRow["diffStats"]>) {
   return [
-    ...(diff.added ? [{ text: "+" + format(diff.added), tone: "success" as const }] : []),
-    ...(diff.modified ? [{ text: "~" + format(diff.modified), tone: "warning" as const }] : []),
-    ...(diff.removed ? [{ text: "-" + format(diff.removed), tone: "error" as const }] : []),
+    ...(diff.added ? [{ text: "+" + diff.added, tone: "success" as const }] : []),
+    ...(diff.modified ? [{ text: "~" + diff.modified, tone: "warning" as const }] : []),
+    ...(diff.removed ? [{ text: "-" + diff.removed, tone: "error" as const }] : []),
   ]
 }
 
-export function buildDiffStatChunks(
-  diffStats: SessionCatalogRow["diffStats"],
-  colors: DiffStatChunkColors,
-  format: (count: number) => string = String,
-): TextChunk[] {
-  if (!diffStats) return []
-  return diffLabels(diffStats, format).flatMap(({ text, tone }, index) =>
-    [...(index ? [stFg(colors.muted)(" ")] : []), stFg(colors[tone])(text)])
-}
-
-/** What the time column says of a chat: how long ago it was last active, or
- *  that its agent works, where no heading says so. */
-export function pickerRowTime(row: PickerChatRow, nowMs: number): string {
-  return row.kind === "session" && row.namesWork && row.chat.working ? "working" : formatCompactTimeAgo(nowMs, row.lastActiveAt)
+/** The mark of a row by the rule that every client shares. */
+export function pickerRowMark(row: PickerChatRow): RowMark | undefined {
+  const { chat } = row
+  return rowMark({ question: chat.question !== undefined, stopped: chat.stopped, error: chat.error === true, working: chat.working, pinned: row.pinned === true })
 }
 
 /** A chat's name in a row and in a toast: its title, or its id when untitled. */
@@ -114,27 +90,4 @@ export function chatDiffStats({ chat, catalog }: Pick<PickerChatRow, "chat" | "c
 /** What a chat used, as `chatDiffStats` takes it. */
 export function chatUsage({ chat, catalog }: Pick<PickerChatRow, "chat" | "catalog">): AccountFeedChat["usage"] {
   return catalog === undefined || catalog.totalsLoading ? chat.usage : catalog
-}
-
-type TurnFailureKind = Extract<ChatTurnEnding, { readonly kind: "failed" }>["failure"]
-
-/** The words for each way a run fails, as the person reads them. */
-const FAILURE_WORDS = {
-  local_persistence_error: "Could not save the session",
-  context_overflow: "The conversation is too long for the model",
-  output_overflow: "The answer was longer than the model allows",
-  api_error: "The model provider returned an error",
-  model_unavailable: "The model is not available",
-  transient_disconnect: "The connection to the model provider dropped",
-  stream_stalled: "The model stopped responding",
-  api_overloaded: "The model provider is overloaded",
-} as const satisfies { readonly [kind in TurnFailureKind]: string }
-
-/** What a stopped chat stopped with: the first line of its final message,
- *  or the words for its error. None for a final message with no text. */
-export function stopDetail(stopped: NonNullable<PickerSessionRow["stopped"]>): string | undefined {
-  const { ending } = stopped
-  if (ending.kind === "failed") return FAILURE_WORDS[ending.failure]
-  if (ending.kind === "refused") return "The model provider refused the conversation"
-  return stopped.firstLine || undefined
 }

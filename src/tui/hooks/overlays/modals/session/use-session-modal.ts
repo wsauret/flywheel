@@ -2,7 +2,7 @@ import { batch, createMemo, createSignal, onCleanup } from "solid-js"
 import { errorMessage as extractErrorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { isSessionId } from "../../../../../infra/substrate/session-id.js"
 import type { FeedProjectChats } from "../../../../../protocol/client/session/account-feed-reader.js"
-import { contentSearchable } from "../../../../../protocol/client/session/chat-content-search.js"
+import { contentSearchable } from "../../../../../protocol/client/session/session-search.js"
 import { groupAccountSessions, type AccountSessionList } from "../../../../../protocol/client/session/session-list-groups.js"
 import { dispatchInterrupt, isInterruptible, offeredSessionControls, resumeNotice } from "../../../../../protocol/client/work/session-controls.js"
 import type { AccountFeedChat } from "../../../../../protocol/rpc/account-feed.js"
@@ -10,10 +10,9 @@ import { effectiveSessionShortTitle, fitSessionTabTitle, isActiveActivity, type 
 import type { ModalHandle } from "../../../../components/modal-stack.js"
 import { createListModalKeys, type ListModalKeyEvent } from "../../../../components/modal/select/modal-list-keys.js"
 import { firstSelectableRow, matchAction } from "../../../../components/modal/select/modal-select-helpers.js"
-import { listedChatMark } from "../../../../components/notices/chat-marks.js"
 import { commandNotice } from "../../../../context/toast.js"
 import { chooseProjectColor } from "../../../../modals/session-picker/project-color-picker.js"
-import { chatName, pickerRowTime, timeAgoColumnWidth } from "../../../../modals/session-picker/picker-helpers.js"
+import { chatName } from "../../../../modals/session-picker/picker-helpers.js"
 import { chatRowId, firstHiddenChat, heldProjectAdvice, isSelectablePickerRow, pickerRowsFor, shownPickerRows, type ConnectedCatalog, type PickerRows } from "../../../../modals/session-picker/picker-rows.js"
 import type { PickerChatRow, PickerCorruptRow, PickerFoundRow, PickerRow, SelectablePickerRow, SessionPickerResult, SessionRenameState } from "../../../../modals/session-picker/picker-types.js"
 import { copyNotice } from "../../../../terminal/clipboard.js"
@@ -54,8 +53,6 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   // captures it, so a late completion can only touch its own list.
   let entry: ModalHandle | undefined
 
-  // Minute-quantized clock: rows need `now` only for the time-ago column
-  // width, which moves at minute granularity.
   const nowMinute = createMemo(() => Math.floor(deps.now() / 60_000) * 60_000)
   const isOpen = createMemo(() => deps.modal.stack.some((modal) => modal.element === LIST_ENTRY))
   const frontRow = createMemo(() => {
@@ -120,18 +117,24 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     deps.toastAbout(project)({ message: `Message search failed: ${extractErrorMessage(cause)}`, variant: "warning" })
   }
   const searching = () => messages().results().some((result) => result.searching)
-  const foundRows = createMemo((): readonly PickerRow[] => messages().results().flatMap(({ project, chats }): readonly PickerRow[] => {
-    if (chats.length === 0) return []
-    const path = paths().get(project.id)
-    const byId = new Map(project.listed.map((chat) => [chat.id, chat]))
-    const found = chats.flatMap((hit): readonly PickerFoundRow[] => {
-      const chat = byId.get(hit.sessionId)
-      const catalog = catalogs().get(project.id)?.rows.get(hit.sessionId)
-      return chat ? [{ kind: "found", id: chatRowId(project.id, chat.id), chat, project, pinned: pins.pinned(project.id, chat.id), found: hit, lastActiveAt: hit.lastActivityAt ?? chat.lastActiveAt, ...(catalog ? { catalog } : {}) }] : []
-    })
-    const label = several() ? `In messages · ${project.label}` : "In messages"
-    return found.length === 0 ? [] : [{ kind: "header", id: `header:messages:${project.id}`, label, ...(several() ? { messageProject: project } : {}), ...(path === undefined ? {} : { path }) }, ...found]
-  }))
+  const foundRows = createMemo((): readonly PickerRow[] => {
+    const rows: PickerRow[] = []
+    for (const { project, chats } of messages().results()) {
+      if (chats.length === 0) continue
+      const byId = new Map(project.listed.map((chat) => [chat.id, chat]))
+      const found = chats.flatMap((hit): readonly PickerFoundRow[] => {
+        const chat = byId.get(hit.sessionId)
+        const catalog = catalogs().get(project.id)?.rows.get(hit.sessionId)
+        return chat ? [{ kind: "found", id: chatRowId(project.id, chat.id), chat, project, pinned: pins.pinned(project.id, chat.id), found: hit, lastActiveAt: hit.lastActivityAt ?? chat.lastActiveAt, ...(catalog ? { catalog } : {}) }] : []
+      })
+      if (found.length === 0) continue
+      if (rows.length > 0 || titleRows().rows.length > 0) rows.push({ kind: "header", id: `spacer:messages:${project.id}`, label: "" })
+      const path = paths().get(project.id)
+      const label = several() ? `In messages · ${project.label}` : "In messages"
+      rows.push({ kind: "header", id: `header:messages:${project.id}`, label, ...(several() ? { messageProject: project } : {}), ...(path === undefined ? {} : { path }) }, ...found)
+    }
+    return rows
+  })
   // The end of a list of several projects says that a search runs, and then
   // offers to search the projects that it left out. So the cursor waits for
   // the first chat that is found. A session id is opened, not searched for,
@@ -152,9 +155,8 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     const { totalMatches, capped, effectiveHighlightQuery } = titles
     const visible = titles.beyond.size > 0 || capped ? shownPickerRows(titles, selection.key()) : titles.rows
     const rows = [...visible, ...foundRows(), ...searchRows()]
-    const times = rows.flatMap((row) => row.kind === "session" || row.kind === "found" ? [pickerRowTime(row, nowMinute())] : [])
     const focused = scope()
-    return { rows, ...(focused ? { projectView: { name: focused.name, colorSlot: projectAt(focused.id)?.colorSlot, backArrow: deps.keys.closingArrow(), backToProjects } } : {}), totalMatches, capped, effectiveHighlightQuery, timeAgoWidth: timeAgoColumnWidth(times), searchingMessages: searching() }
+    return { rows, ...(focused ? { projectView: { name: focused.name, count: projectAt(focused.id)?.listedCount ?? 0, colorSlot: projectAt(focused.id)?.colorSlot, backArrow: deps.keys.closingArrow(), backToProjects } } : {}), totalMatches, capped, effectiveHighlightQuery, searchingMessages: searching() }
   })
   const modalCursor = createMemo((): number => {
     const selected = selection.key()
@@ -436,9 +438,8 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
    *  a question needs its answer, so it offers neither. Only the runtime
    *  knows when there is nothing to mark unread. */
   function markActionFor(project: FeedProjectChats, chat: AccountFeedChat): SessionModalAction | undefined {
-    const mark = listedChatMark(chat)
-    if (mark === "question") return undefined
-    const read = mark !== undefined
+    if (chat.question !== undefined) return undefined
+    const read = chat.stopped !== undefined || chat.unread
     return {
       ...(read ? SESSION_ROW_KEYS.markRead : SESSION_ROW_KEYS.markUnread),
       onTrigger: () => { void act(project, { type: read ? "chat.mark_read" : "chat.mark_unread", sessionId: chat.id }, `Mark ${read ? "read" : "unread"} failed for ${chatName(chat)}`) },

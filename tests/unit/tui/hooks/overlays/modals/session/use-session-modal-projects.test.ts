@@ -441,12 +441,12 @@ describe("the Sessions list of several projects", () => {
       expect(t.labels()).toContain("b/c299")
       expect(t.clients).not.toContain(many.id)
       t.hook.handleSessionFilter("c")
-      expect(t.labels()).toHaveLength(300)
+      expect(t.labels().filter((label) => label.startsWith("b/"))).toHaveLength(300)
       t.clients.length = 0
       t.hook.handleSessionFilter("needle")
       await settle()
       expect(t.clients).toEqual([many.id])
-      expect(t.labels()).toEqual(["b/c299", "In messages", "b/c280"])
+      expect(t.labels()).toEqual(["Recent", "b/c299", "", "In messages", "b/c280"])
       pressCtrl(t.modals, "p")
       expect(t.keys()).toContain("ctrl+p unpin")
       t.hook.handleSessionFilter("")
@@ -531,7 +531,7 @@ describe("the search over several projects", () => {
       expect(t.clients).not.toContain("c")
       late.resolve({ chats: [hit("a1")] })
       await settle()
-      expect(t.labels()).toEqual(["In messages · a", "a/a1", "In messages · b", "b/b2", "b/b1", "Search messages in c too"])
+      expect(t.labels()).toEqual(["In messages · a", "a/a1", "", "In messages · b", "b/b2", "b/b1", "Search messages in c too"])
       expect(t.selected()).toBe("a/a1")
       t.select("b/b1")
       t.enter()
@@ -601,18 +601,18 @@ describe("the search over several projects", () => {
       await settle()
       await answer("a", "kafka", "a1")
       await answer("c", "kafka", "c1")
-      const shown = ["In messages · a", "a/a1", "In messages · c", "c/c1"]
+      const shown = ["In messages · a", "a/a1", "", "In messages · c", "c/c1"]
       expect(t.labels()).toEqual([...shown, "Search messages in b too"])
       t.select("Search messages in b too")
       t.enter()
       await settle()
       expect(t.labels()).toEqual([...shown, "Searching messages…"])
       await answer("b", "kafka", "b1")
-      expect(t.labels()).toEqual([...shown, "In messages · b", "b/b1"])
+      expect(t.labels()).toEqual([...shown, "", "In messages · b", "b/b1"])
 
       t.hook.handleSessionFilter("launch")
       expect(t.labels().at(-1)).toBe("Searching messages…")
-      expect(t.labels().slice(0, 3).sort()).toEqual(["a/a-launch", "b/b-launch", "c/c-launch"])
+      expect(t.labels().slice(1, 4).sort()).toEqual(["a/a-launch", "b/b-launch", "c/c-launch"])
     })
   })
 
@@ -624,7 +624,7 @@ describe("the search over several projects", () => {
       await answer("a", "kafka", "a1")
       await answer("b", "kafka", "b1")
       await answer("c", "kafka")
-      const older = ["In messages · a", "a/a1", "In messages · b", "b/b1"]
+      const older = ["In messages · a", "a/a1", "", "In messages · b", "b/b1"]
       t.hook.handleSessionFilter("kafka lag")
       await settle()
       const newer = { a: ["a1", "a2"], b: ["b2"] } as const
@@ -632,7 +632,7 @@ describe("the search over several projects", () => {
       await answer(first, "kafka lag", ...newer[first])
       expect(t.labels()).toEqual([...older, "Searching messages…"])
       await answer(second, "kafka lag", ...newer[second])
-      expect(t.labels()).toEqual(["In messages · a", "a/a1", "a/a2", "In messages · b", "b/b2", "In messages · c", "c/c1"])
+      expect(t.labels()).toEqual(["In messages · a", "a/a1", "a/a2", "", "In messages · b", "b/b2", "", "In messages · c", "c/c1"])
     })
   })
 

@@ -5,7 +5,7 @@ import { buildFtsMatch, countTranscriptIndex, rankConversationsByBestMessage, se
 import { transcriptSnippet } from "../../../protocol/transcript/search-snippet.js"
 import type { ChatSearchRequest, ChatSearchResult, FoundChat, TranscriptSearchHit, TranscriptSearchRequest, TranscriptSearchResult } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { Session } from "../metadata/schemas.js"
-import { contentSearchable } from "../../../protocol/client/session/chat-content-search.js"
+import { contentSearchable } from "../../../protocol/client/session/session-search.js"
 import { describeChats } from "./chat-descriptions.js"
 
 /** Transcript search for people, over the same index the agent's recall tool

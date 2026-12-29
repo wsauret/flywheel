@@ -17,10 +17,10 @@ const presentation: TextEditorPresentation = {
   preferredVisualColumn: null,
 }
 
-const EMPTY_RESULT: SessionPickerResult = { rows: [], totalMatches: 0, capped: false, effectiveHighlightQuery: "", timeAgoWidth: 0, searchingMessages: false }
+const EMPTY_RESULT: SessionPickerResult = { rows: [], totalMatches: 0, capped: false, effectiveHighlightQuery: "", searchingMessages: false }
 
 /** Renders the picker list and returns its character frame. */
-async function renderPickerFrame(field: { result: SessionPickerResult; filterQuery: string; inputPresentation: TextEditorPresentation; renaming?: boolean; actions?: readonly SessionModalAction[]; rowWidth?: number; height?: number }): Promise<string> {
+async function renderPickerFrame(field: { result: SessionPickerResult; filterQuery: string; inputPresentation: TextEditorPresentation; renaming?: boolean; actions?: readonly SessionModalAction[]; cursor?: number; rowWidth?: number; height?: number }): Promise<string> {
   const rowWidth = field.rowWidth ?? 90
   const height = field.height ?? 10
   const [{ SessionPickerList }, { ThemeProvider, useTheme }, { TickPoolProvider }] = await Promise.all([
@@ -33,7 +33,7 @@ async function renderPickerFrame(field: { result: SessionPickerResult; filterQue
     const { theme } = useTheme()
     return <SessionPickerList
       {...field}
-      cursor={0}
+      cursor={field.cursor ?? 0}
       navigationRevision={0}
       actions={field.actions ?? []}
       theme={theme}
@@ -45,7 +45,6 @@ async function renderPickerFrame(field: { result: SessionPickerResult; filterQue
       renamePresentation={() => presentation}
       onRowClick={() => {}}
       onClose={() => {}}
-      factsBeside
     />
   }
 
@@ -77,7 +76,7 @@ async function columnFrame(field: { result: SessionPickerResult; filterQuery: st
   }
   const rows = above ? rowsAboveChat(list, width, height) : height
   const rendered = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
-    <SessionListColumn list={list} width={width} height={rows} factsBeside={above} />
+    <SessionListColumn list={list} width={width} height={rows} />
   </TickPoolProvider></ThemeProvider>, { width, height: rows })
   try {
     await rendered.flush()
@@ -123,7 +122,7 @@ describe("session picker text entry", () => {
       const { hook } = createModal({ sessions })
       hook.openSessionsModal()
       hook.handleSessionFilter("chat")
-      const typed = { result: hook.sessionModalResult(), filterQuery: hook.filterQuery(), inputPresentation: hook.inputPresentation(), actions: hook.sessionModalActions() }
+      const typed = { cursor: hook.modalCursor(), result: hook.sessionModalResult(), filterQuery: hook.filterQuery(), inputPresentation: hook.inputPresentation(), actions: hook.sessionModalActions() }
       dispose()
       return typed
     })
@@ -142,13 +141,21 @@ describe("session picker text entry", () => {
   })
 
   it.each([
-    { width: 149, visible: 10, footer: [SHORT_HINTS.join(" · ")] },
-    { width: 71, visible: 8, footer: ["enter open · ctrl+e rename · ctrl+t unread · ctrl+y copy id", "ctrl+r resume · ctrl+x close session · ctrl+p pin · ctrl+d delete", "esc close"] },
-    { width: 44, visible: 7, footer: ["enter open · ctrl+e rename", "ctrl+t unread · ctrl+y copy id", "ctrl+r resume · ctrl+x close session", "ctrl+p pin · ctrl+d delete · esc close"] },
+    { width: 149, visible: 8, footer: [SHORT_HINTS.join(" · ")] },
+    { width: 71, visible: 7, footer: ["enter open · ctrl+e rename · ctrl+t unread · ctrl+y copy id", "ctrl+r resume · ctrl+x close session · ctrl+p pin · ctrl+d delete", "esc close"] },
+    { width: 44, visible: 5, footer: ["enter open · ctrl+e rename", "ctrl+t unread · ctrl+y copy id", "ctrl+r resume · ctrl+x close session", "ctrl+p pin · ctrl+d delete · esc close"] },
   ])("reserves room for all footer actions at $width columns", async ({ width, footer, visible }) => {
     const lines = (await renderPickerFrame({ ...activeChatField(20), rowWidth: width, height: 14 })).trimEnd().split("\n").map((line) => line.trim())
     expect(lines.filter((line) => /Chat \d+/.test(line))).toHaveLength(visible)
     expect(lines.slice(-footer.length)).toEqual([...footer])
+  })
+
+  it("keeps the back and close hints visible with all chat actions in a project", async () => {
+    const field = activeChatField()
+    const projectView = { name: "data", count: 1, backArrow: "left" as const, backToProjects() {} }
+    const { frame } = await columnFrame({ ...field, filterQuery: "", result: { ...field.result, projectView } }, { width: 46, height: 24, above: true })
+    expect(frame).toContain("← back to projects")
+    expect(frame).toContain("esc close")
   })
 
   // A row with fewer actions keeps the footer height, so the list does not
@@ -157,7 +164,7 @@ describe("session picker text entry", () => {
     const fewer = activeChatField(20, false)
     expect(fewer.actions.map((action) => action.label)).not.toContain("resume")
     const lines = (await renderPickerFrame({ ...fewer, rowWidth: 40, height: 14 })).split("\n")
-    expect(lines.filter((line) => /Chat \d+/.test(line))).toHaveLength(6)
+    expect(lines.filter((line) => /Chat \d+/.test(line))).toHaveLength(5)
   })
 
   // A project's own rows name what Enter does there, each hint whole.
@@ -196,7 +203,7 @@ describe("session picker text entry", () => {
     const project = feedProject("data", [])
     const note = (text: string): PickerRow => ({ kind: "note", id: text, text, failed: false })
     const states: readonly { readonly rows: readonly PickerRow[]; readonly shows: readonly string[] }[] = [
-      { rows: [{ kind: "search", id: "search", projects: [project] }], shows: ['No sessions match "kafka"', "> Search messages in data too", "enter search more projects · esc close"] },
+      { rows: [{ kind: "search", id: "search", projects: [project] }], shows: ['No sessions match "kafka"', ">   Search messages in data too", "enter search more projects · esc close"] },
       { rows: [note("Searching messages…")], shows: ["Searching messages…", "esc close"] },
     ]
     for (const { rows, shows } of states) {

@@ -37,43 +37,39 @@
   margin-top: var(--fw-s2);
   padding: 0 var(--fw-s1) 0 var(--fw-s3);
 }
-.session-project-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-project-name { flex: 0 1 auto; min-width: 0; margin-inline-end: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The name chooses the color. A tint under the pointer or the finger says so,
+   on a box that is wider than the letters and leaves them on the edge of the
+   list. No line marks it. */
 button.session-project-name {
-  align-self: stretch; padding: 0; border: 0; background: transparent; text-align: left;
-  text-decoration: underline dotted; text-underline-offset: 0.25em;
+  align-self: stretch; min-width: 44px; margin-inline-start: calc(-1 * var(--fw-s2)); padding: 0 var(--fw-s2);
+  border: 0; border-radius: var(--fw-radius-lg); background: transparent; text-align: left;
 }
-button.session-project-name:hover { text-decoration-style: solid; }
-.session-list[data-account] .session-group-label, .session-project-name { color: var(--fw-fg); font-size: var(--fw-text-sm); font-weight: 600; }
+/* A finger gets the shared press tint. A hover would stay on after its tap. */
+@media (hover: hover) { button.session-project-name:hover { background: var(--fw-bg-raised-strong); } }
+.session-list .session-group-label, .session-project-name { color: var(--fw-fg); font-size: var(--fw-text-sm); font-weight: 600; }
 .session-project-state { flex: 0 0 auto; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }
 .session-project-note { padding: 0 var(--fw-s3) var(--fw-s1); color: var(--fw-fg-muted); font-size: var(--fw-text-xs); line-height: var(--fw-leading-tight); overflow-wrap: anywhere; }
 
-/* Its text sits on the row titles' edge: row inset, dot, gap. */
+/* Its text sits on the row titles' edge: row inset, mark, gap. */
 .session-more {
   display: flex; align-items: center; gap: var(--fw-s1);
   width: calc(100% - 2 * var(--fw-s1)); min-height: 26px;
-  margin-inline: var(--fw-s1); padding: 0 var(--fw-s2) 0 calc(6px + 2 * var(--fw-s2));
+  margin-inline: var(--fw-s1); padding: 0 var(--fw-s2) 0 calc(var(--session-mark) + 2 * var(--fw-s2));
   border: 0; border-radius: var(--fw-radius-lg);
   background: transparent; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-weight: 500; text-align: left;
 }
 .session-more:hover { color: var(--fw-fg); background: var(--fw-bg-raised); }
 
-/* A row that names its project keeps two lines on every width: the project,
-   then the step, then the counts. Counts that would leave the step under 6rem
-   wrap out of sight whole, so no number is ever cut. */
-.session-meta:has(> .session-project-tag) { flex-wrap: wrap; height: 1lh; overflow: hidden; font-size: var(--fw-text-xs); }
 .session-project-tag {
-  flex: 0 1 auto; max-width: 40%; min-width: 0; margin-right: auto;
+  flex: none; max-width: 40%;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--fw-fg); font-size: var(--fw-text-xs);
 }
-.session-project-tag ~ .session-step { flex: 1 1 min(6rem, 50%); }
-.session-meta:has(> .session-project-tag):has(.session-badge) .session-project-tag { max-width: calc(50% - 4rem); }
-
-.session-pin { flex: none; display: inline-grid; place-items: center; }
+.session-project-tag:has(~ .session-step:is(:empty, [hidden])) { max-width: 100%; }
 
 /* Muted text needs extra contrast on the raised selection in the rail. */
-.session-row[data-row-key][aria-selected="true"] .session-diff-del { color: color-mix(in srgb, var(--fw-fg) 55%, var(--fw-error)); }
-.session-row[data-row-key][aria-selected="true"] :is(.session-step:not(.step-question), .session-when) { color: color-mix(in srgb, var(--fw-fg) 55%, var(--fw-fg-muted)); }
+.session-row[data-row-key][aria-selected="true"] :is(.session-step, .session-when) { color: color-mix(in srgb, var(--fw-fg) 55%, var(--fw-fg-muted)); }
 
 /* A row is a face over a tray. The face carries everything a person reads and
    slides aside by --session-reveal to show the tray of actions behind it. Only
@@ -110,7 +106,7 @@ button.session-project-name:hover { text-decoration-style: solid; }
 
 .session-row-body {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-content: center;
   column-gap: var(--fw-s2);
   align-items: center;
@@ -120,38 +116,66 @@ button.session-project-name:hover { text-decoration-style: solid; }
 }
 .session-row.revealed .session-row-body { transform: translateX(calc(-1 * var(--session-reveal))); }
 
+/* It touches the time and is smaller than a mark, so both read as one: new
+   messages, 4m ago. Its room stays when it is hidden. */
 .session-unread {
-  width: 7px;
-  height: 7px;
-  background: var(--fw-info);
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--fw-teal);
   border-radius: var(--fw-radius-pill);
 }
 .session-unread[aria-hidden="true"] { visibility: hidden; }
 
-/* A column the width of a dot, always present, so titles line up whatever a
-   session is doing. Three states, the terminal's own vocabulary: a hollow ring
-   is closed, a solid muted dot is open and resting, and a green dot is open
-   and working, by the rule the terminal's tab spinner uses. A chat waiting on
-   the person is the warning colour, because it is.
-
-   Only the chat header's dot breathes. A running animation is a compositor
-   layer of its own, and a phone detaches an offscreen layer's backing store
-   and rebuilds it as the row scrolls into view, so a list with a breathing
-   dot on every working row paused once per working row. A row's dot is a
-   still green. */
-.session-dot {
-  width: 6px;
-  height: 6px;
-  flex: 0 0 auto;
-  border-radius: var(--fw-radius-pill);
-  box-shadow: inset 0 0 0 1px var(--fw-fg-muted);
-  background: transparent;
-  opacity: 0.7;
+/* The one mark of a row, in a column of its own, always present, so titles
+   line up whatever a session is doing. The marks and their order are the
+   terminal's: what the session needs, then that it works, then the pin, else
+   nothing. The column starts where a heading starts. */
+.session-list, .toolbar-chat { --session-mark: 10px; --session-mark-dot: 3px; }
+.session-mark {
+  flex: none;
+  width: var(--session-mark);
+  height: 1lh;
+  display: grid;
+  place-items: center;
+  justify-content: center;
+  font-size: var(--fw-text-sm);
+  font-weight: 700;
+  line-height: 1;
+  user-select: none;
 }
-.session-dot.open { box-shadow: none; background: var(--fw-fg-muted); }
-.session-dot.live { background: var(--fw-success); opacity: 1; }
-.session-dot.waiting { background: var(--fw-warning); opacity: 1; }
-.toolbar .session-dot.live { animation: breathe 1.4s ease-in-out infinite; }
+.session-mark[data-mark="question"] { color: var(--fw-warning); }
+.session-mark[data-mark="stopped"] { color: var(--fw-info); }
+.session-mark[data-mark="failed"] { color: var(--fw-error); }
+.session-mark[data-mark="working"] { color: var(--fw-success); }
+.session-mark[data-mark="pinned"] { color: var(--fw-warning); font-weight: 400; }
+
+/* The terminal's spinner, drawn because a phone's fonts have no such glyph of
+   this size: four dots, of which one is out, and the gap goes round. The
+   steps have the terminal's pace.
+
+   It animates a background size, never an opacity or a transform. Those make
+   each row a compositor layer, and a phone drops the store of a layer that is
+   out of view and rebuilds it as the row scrolls in, which paused a list once
+   for each working row. A background paints with its row, and its box never
+   changes, so nothing moves. */
+.session-mark[data-mark="working"]::before {
+  content: "";
+  --lit: var(--session-mark-dot) var(--session-mark-dot);
+  --dot: radial-gradient(circle closest-side, currentColor 88%, transparent);
+  width: calc(2.5 * var(--session-mark-dot));
+  height: calc(2.5 * var(--session-mark-dot));
+  background: var(--dot) 0 0 / var(--lit) no-repeat, var(--dot) 100% 0 / var(--lit) no-repeat, var(--dot) 100% 100% / 0 0 no-repeat, var(--dot) 0 100% / var(--lit) no-repeat;
+  animation: session-working 500ms step-end infinite;
+}
+@keyframes session-working {
+  0% { background-size: var(--lit), var(--lit), 0 0, var(--lit); }
+  25% { background-size: var(--lit), var(--lit), var(--lit), 0 0; }
+  50% { background-size: 0 0, var(--lit), var(--lit), var(--lit); }
+  75% { background-size: var(--lit), 0 0, var(--lit), var(--lit); }
+}
+/* Behind the chat screen nothing sees it move. */
+.session-list[data-behind] .session-mark::before { animation: none; }
 
 .session-title {
   grid-column: 2;
@@ -165,8 +189,8 @@ button.session-project-name:hover { text-decoration-style: solid; }
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 3px;
-  min-width: 2.6em;
+  gap: 5px;
+  min-width: calc(2.6em + 11px);
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-xs);
   font-variant-numeric: tabular-nums;
@@ -188,27 +212,13 @@ button.session-project-name:hover { text-decoration-style: solid; }
   min-width: 0;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   gap: var(--fw-s2);
-  font-variant-numeric: tabular-nums;
 }
 
-/* Reserve a working session's line before its first step arrives. */
-.session-step { flex: 1; height: 1lh; }
-.session-step.step-question { color: color-mix(in srgb, var(--fw-warning) 45%, var(--fw-fg)); }
+/* A session with nothing to add is one line, with no gap under it. */
+.session-meta:not(:has(> :not([hidden]))) { display: none; }
 
-.session-badge {
-  flex: 0 0 auto;
-  padding: 0 6px;
-  border-radius: var(--fw-radius-pill);
-  font-size: var(--fw-text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-.session-badge.error { color: color-mix(in srgb, var(--fw-error) 40%, var(--fw-fg)); background: color-mix(in srgb, var(--fw-error) 10%, transparent); }
-
-/* The lines a session changed, in the terminal picker's own order and
-   colours: added, changed, removed. */
+/* Only previews show the lines added, changed, and removed. */
 .session-diff {
   flex: 0 0 auto;
   display: inline-flex;
@@ -265,8 +275,8 @@ button.session-project-name:hover { text-decoration-style: solid; }
 @media not all and (hover: hover) and (pointer: fine) {
   /* Pin replaces Copy ID only on the account tray, never in a preview. */
   .session-row-actions .pin-action ~ .copy-action { display: none; }
+  .session-row-body, .session-more { min-height: 36px; }
   .session-row:has(.preview-action) .session-row-body {
-    min-height: 44px;
     /* Reveal the tray over the end of the row, not over its name. */
     transform: none;
     clip-path: inset(0 var(--session-reveal) 0 0);
@@ -290,28 +300,28 @@ button.session-project-name:hover { text-decoration-style: solid; }
 }
 
 /* A finger needs more room than a pointer: taller rows, a larger name, and a
-   dot that reads at arm's length. */
+   mark that reads at arm's length. */
 @media (pointer: coarse) {
   .session-project { min-height: 44px; padding: 0 var(--fw-s2) 0 var(--fw-s4); }
   .session-project .ghost, .ghost.session-new { width: 44px; height: 44px; }
   /* The taller target must not make the header taller. */
   .screen-sessions .toolbar > .session-new { margin-block: calc(-1 * var(--fw-s1)); }
-  .session-list[data-account] .session-group-label, .session-project-name { font-size: var(--fw-text); }
-  .session-project-state, .session-project-tag, .session-more, .session-meta:has(> .session-project-tag) { font-size: var(--fw-text-sm); }
+  .session-list .session-group-label, .session-project-name { font-size: var(--fw-text); }
+  .session-project-state, .session-project-tag, .session-more { font-size: var(--fw-text-sm); }
   .session-project-note { padding: 0 var(--fw-s4) var(--fw-s2); font-size: var(--fw-text-sm); }
-  .session-more { min-height: 44px; padding: 0 var(--fw-s3) 0 calc(8px + var(--fw-s2) + var(--fw-s3)); }
+  .session-more { padding: 0 var(--fw-s3) 0 calc(var(--session-mark) + var(--fw-s2) + var(--fw-s3)); }
   .sheet-footer .peek-open, .sheet-footer .peek-run { min-height: 44px; }
   .session-group-label { padding: var(--fw-s3) var(--fw-s4) var(--fw-s1); }
   .session-list-empty { padding: var(--fw-s4) var(--fw-s3); }
   .session-row-body {
-    min-height: 44px;
-    row-gap: 2px;
-    padding: 9px var(--fw-s3);
+    row-gap: 0;
+    padding: 5px var(--fw-s3);
   }
-  .session-dot { width: 8px; height: 8px; }
+  .session-list, .toolbar-chat { --session-mark: 12px; --session-mark-dot: 4px; }
+  .session-mark { font-size: var(--fw-text); }
   .session-title { font-size: var(--fw-text-lg); }
   .session-step, .session-found-snippet, .session-found-excerpt, .session-when { font-size: var(--fw-text-sm); }
-  .session-diff, .session-badge { font-size: var(--fw-text-xs); }
+  .session-diff { font-size: var(--fw-text-xs); }
 }
 
 /* A pointer that can hover never swipes. Actions overlay the row's right end
@@ -357,6 +367,7 @@ button.session-project-name:hover { text-decoration-style: solid; }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .session-mark[data-mark="working"]::before { animation: none; }
   .session-row-body, .session-row-actions { transition: none; }
 }
 

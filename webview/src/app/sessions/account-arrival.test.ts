@@ -299,23 +299,34 @@ test("pins persist across list mounts but never cross a project or machine with 
   const storage = new Map<string, string>()
   for (const [machineId, action] of [["one", "pin"], ["two", "absent"], ["one", "unpin"], ["one", "absent"]] as const) {
     const host = accountHost()
-    const mounted = fixture.mountAppReadiness({ phone: true, account: { ...host.account, machineId }, storage })
+    const mounted = fixture.mountAppReadiness({ phone: true, chat: true, account: { ...host.account, machineId }, storage })
     try {
       for (const id of ["project", "other"]) host.publish(
         { kind: "project", project: feedProject(id, [], { chats: { kind: "reading" } }) },
-        { kind: "chat", project: id, chat: feedChat("same", { title: `${id} work` }) },
+        { kind: "chat", project: id, chat: feedChat("chat", { title: `${id} work` }) },
         { kind: "project", project: feedProject(id, []) },
       )
       const button = (label: string) => mounted.elements().find(node => node.properties["aria-label"] === label)
       assert.ok(button("Pin project work"))
-      const control = button(action === "unpin" ? "Unpin other work" : "Pin other work")
+      const other = action === "unpin" ? "Unpin other work" : "Pin other work"
+      const control = button(other)
       assert.ok(control)
       if (action === "absent") continue
-      const click = control.properties.onClick
-      assert.equal(typeof click, "function")
-      if (typeof click === "function") click({ stopPropagation() {} })
+      const toggle = (label: string) => {
+        const click = button(label)?.properties.onClick
+        assert.ok(typeof click === "function")
+        click({ stopPropagation() {} })
+      }
+      toggle(other)
       assert.ok(control === button(action === "unpin" ? "Pin other work" : "Unpin other work"))
-      assert.ok(button("Pin project work"))
+      const toolbar = find(mounted, "toolbar-chat")
+      const mark = mounted.elements().find(node => node.properties.class === "session-mark" && toolbar?.contains(node))
+      assert.ok(mark)
+      assert.equal(mark.textContent, "")
+      toggle("Pin project work")
+      assert.equal(mark.textContent, "★")
+      toggle("Unpin project work")
+      assert.equal(mark.textContent, "")
     } finally { mounted.dispose() }
   }
 })

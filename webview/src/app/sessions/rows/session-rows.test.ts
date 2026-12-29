@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import type { SessionSummary } from "../../../client/session/view-state.js"
+import { sessionMark, type SessionSummary } from "../../../client/session/view-state.js"
 import { selectNeedsYou } from "../../../../../src/protocol/client/session/needs-you.js"
 import type { StoppedChat, UnreadChatsView } from "../../../../../src/protocol/session/unread-protocol-types.js"
 import { layoutSessionRows, type SessionRow } from "./session-rows.js"
@@ -50,11 +50,11 @@ describe("session row layout", () => {
       summary("interrupted", 3 * HOUR, { admittedActions: ["chat.resume"] }),
       summary("error", 1 * HOUR, { notices: [{ id: "error", scope: "session", presentation: "transcript.unavailable", severity: "error", title: "Error", message: "Failed", startedAt: 1, updatedAt: 1 }] }),
     ], true, [])
-    assert.deepEqual(rows.map((row) => [row.session.id, row.heading, row.need]), [
+    assert.deepEqual(rows.map((row) => [row.session.id, row.heading, sessionMark(row)]), [
       ["question", "Needs you", "question"],
-      ["working", "Working", undefined],
+      ["working", "Working", "working"],
       ["today", "Recent", undefined],
-      ["error", undefined, "error"],
+      ["error", undefined, "failed"],
       ["warning", undefined, undefined],
       ["interrupted", undefined, undefined],
       ["old", undefined, undefined],
@@ -70,10 +70,10 @@ describe("session row layout", () => {
     ]
     const unread = { stopped: [stop("stopped-new", 1 * HOUR), stop("stopped-old", 2 * HOUR, { ending: { kind: "failed", failure: "api_error" } })], unread: [], turns: {} }
     const rows = layout(sessions, true, [], unread)
-    assert.deepEqual(rows.map((row) => [row.session.id, row.heading, row.need]), [
+    assert.deepEqual(rows.map((row) => [row.session.id, row.heading, sessionMark(row)]), [
       ["question", "Needs you", "question"],
       ["stopped-new", undefined, "stopped"],
-      ["stopped-old", undefined, "stopped"],
+      ["stopped-old", undefined, "failed"],
       ["recent", "Recent", undefined],
     ])
     assert.equal(rows[1]?.stopped?.firstLine, "stopped-new is done")
@@ -82,7 +82,7 @@ describe("session row layout", () => {
     assert.equal(republished[1], rows[1])
     assert.equal(republished[2], rows[2])
     const read = layout(sessions, true, republished, { stopped: [], unread: [], turns: {} })
-    assert.deepEqual(read.filter(row => row.session.id.startsWith("stopped-")).map(row => [row.group, row.need]), [["Recent", undefined], ["Recent", undefined]])
+    assert.deepEqual(read.filter(row => row.session.id.startsWith("stopped-")).map(row => [row.group, sessionMark(row)]), [["Recent", undefined], ["Recent", undefined]])
     const filtered = layout(sessions.slice(-1), true, rows)
     assert.deepEqual(filtered.map(row => row.heading), ["Recent"])
   })

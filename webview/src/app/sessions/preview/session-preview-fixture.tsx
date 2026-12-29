@@ -47,7 +47,10 @@ export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail
     const [shown, setShown] = createSignal(true)
     const [sheet, setSheet] = createSignal<Component>()
     const [origin, setOrigin] = createSignal(fromSheet)
-    const [sessions, setSessions] = createSignal(["front", row.id].map((id) => fakeSessionSummary({ id, title: id, shortTitle: `Tab ${id}`, kind: "chat" })))
+    const [sessions, setSessions] = createSignal(["front", row.id].map((id) => fakeSessionSummary({
+      id, title: id, shortTitle: `Tab ${id}`, kind: "chat",
+      ...(id === row.id && row.diffStats ? { diffStats: row.diffStats } : {}),
+    })))
     const view = fakeViewState({
       sessionId: "front",
       ...(attached ? { stage: "ready" as const, projectRoot: "/scratch/local" } : {}),

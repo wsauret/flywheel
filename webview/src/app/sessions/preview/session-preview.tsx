@@ -151,7 +151,7 @@ export function SessionButtons(props: { session: SessionSummary; unread: boolean
   </>
 }
 
-export function SessionDiff(props: { session: SessionSummary }) {
+function SessionDiff(props: { session: SessionSummary }) {
   const diff = () => props.session.diffStats
   const hasDiff = () => { const stats = diff(); return stats !== undefined && (stats.added > 0 || stats.removed > 0 || stats.modified > 0) }
   return (

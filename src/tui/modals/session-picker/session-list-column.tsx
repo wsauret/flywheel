@@ -26,8 +26,6 @@ export function SessionListColumn(props: {
   readonly list: DrawnSessionList
   readonly width: number
   readonly height: number
-  /** Whether a chat's facts stand beside its title when both fit, as in a list over the whole width. */
-  readonly factsBeside: boolean
 }): JSX.Element {
   const { theme } = useTheme()
   return (
@@ -42,7 +40,6 @@ export function SessionListColumn(props: {
           theme={theme}
           height={props.height - TOP_ROWS}
           rowWidth={props.width}
-          factsBeside={props.factsBeside}
           frontRow={props.list.frontRow()}
           now={props.list.pickerNow()}
           confirmDeleteRow={props.list.modalConfirmDelete()}
@@ -55,7 +52,7 @@ export function SessionListColumn(props: {
           onClose={props.list.closeSessionsModal}
           filterQuery={props.list.filterQuery()}
           inputPresentation={props.list.inputPresentation()}
-          inputPlaceholder="Search"
+          inputPlaceholder={props.list.sessionModalResult().projectView ? "Search this project" : "Search sessions"}
           renaming={props.list.renameState() !== undefined}
           renameField={props.list.renameState()?.field}
           renamePresentation={props.list.renamePresentation}

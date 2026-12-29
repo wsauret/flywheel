@@ -23,14 +23,14 @@ describe("useSessionModal search by what was said", () => {
         expect(chatSearch).toHaveBeenCalledWith({ type: "chatSearch", request: { query: "", exclude: [] } })
 
         type(modals, "kafka")
-        expect(rowLabels(hook)).toEqual(["alpha"])
+        expect(rowLabels(hook)).toEqual(["Recent", "alpha"])
         expect(chatSearch).toHaveBeenCalledTimes(1)
         await pause()
 
         expect(chatSearch).toHaveBeenCalledTimes(2)
         expect(chatSearch).toHaveBeenLastCalledWith({ type: "chatSearch", request: { query: "kafka", exclude: ["alpha"] } })
-        expect(rowLabels(hook)).toEqual(["alpha", "In messages", "found:beta", "found:gamma"])
-        expect(hook.modalCursor()).toBe(0)
+        expect(rowLabels(hook)).toEqual(["Recent", "alpha", "", "In messages", "found:beta", "found:gamma"])
+        expect(hook.modalCursor()).toBe(1)
 
         modals.input({ name: "down" })
         expect(hook.sessionModalResult().rows[hook.modalCursor()]?.kind).toBe("found")
@@ -76,7 +76,7 @@ describe("useSessionModal search by what was said", () => {
       answers.get("kaf")?.resolve({ chats: [found("beta")] })
       await pause()
 
-      expect(rowLabels(hook)).toEqual(["alpha", "In messages", "found:gamma"])
+      expect(rowLabels(hook)).toEqual(["Recent", "alpha", "", "In messages", "found:gamma"])
       dispose()
     })
   })

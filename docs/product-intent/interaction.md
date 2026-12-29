@@ -286,7 +286,7 @@ Terminal spinners stay vertically centered beside the text throughout each rotat
 
 A session appears active in tab and session indicators while Flywheel owes work for it, including while its parent agent waits for running background commands, subagents, or workflows. It appears idle only after Flywheel yields the turn to the user.
 
-In the terminal session picker, a question or stop mark comes first. Otherwise, a working session shows its tab spinner and an open session waiting for work shows a muted dot. A closed session shows a yellow star if pinned and no mark otherwise. Nothing suggests that a closed session cannot open.
+Terminal and web lists reserve one space before aligned titles. The first matching mark wins: ? for a question, ✓ for an unread answer, ! for an error, a moving spinner for work, then a yellow star for a pin. Otherwise the space stays empty, even for open sessions.
 
 ## PI-INTERACTION-105: A session's prompt shows its activity in every view
 
@@ -772,15 +772,15 @@ On a web pane wide enough to keep the transcript column beside it, Background an
 
 ## PI-INTERACTION-057: The web session list leads with what needs the person
 
-The web session list shows Needs you, then Working, then Recent. Needs you holds every session with a question that waits for the person's answer, then every session that stopped and that the person has not read, closed sessions included. An interrupted or crashed turn keeps a session in its place by work and recency. Needs you lists its newest first within each kind, and a row shows its state and only its line counts that are not zero. When the list first shows, the open session's row is in view.
+The web list shows Needs you, then Working, then Recent. Needs you and Working use bold headings in the text color. Needs you lists unanswered questions before unread stops, newest first within each kind, including closed sessions. Interrupted or crashed turns keep their place by work and recency. The open session is in view when the list opens. As in the terminal, the time sits at the right of the title line and reads now, 4m, 14h, 2d or Dec 3, for example. Outside Needs you, a dot directly before the time marks unread messages.
 
 ## PI-INTERACTION-289: One web session list covers the machine
 
-On a paired phone or in a local browser with access to the machine, one list shows sessions across its projects. Needs you and Working name the project on each row. Recent groups sessions by project. Each project offers New and, when more sessions exist, View all. The browser remembers pins by machine, project, and session. Opening the list starts no project. Choosing a session or starting one opens only its project. The editor and a browser with access to one project keep that project's list.
+On a paired phone or in a local browser with machine access, one list covers all projects. Needs you and Working name the project below each title. Recent groups sessions by project. Each project offers + to start a session, × for removal when available and View all when more sessions exist. The browser remembers pins by machine, project and session. Opening the list starts no project. Choosing or starting a session opens only its project. The editor and a browser with access to one project keep that project's list.
 
 ## PI-INTERACTION-184: The terminal session picker leads with sessions that need an answer
 
-The terminal session picker shows Needs you, then Working. Needs you lists sessions waiting for an answer, then sessions that stopped unread, closed sessions included. Working lists the remaining sessions whose agents are working. With several projects, both groups name the project on each row. Each project follows with a preview of Recent and a new session action. Each row carries the mark that a tab in that state carries. While a session other than the one in front needs the person, the terminal shows how many do.
+The terminal session picker shows Needs you, then Working, with bold headings in the text color. Needs you lists unanswered questions before unread stops, including closed sessions. Working lists the remaining sessions whose agents are working. Both groups name the project below each title only when the list covers several projects. In either view, Needs you shows the question or stop message when available. Each project follows with a preview of Recent. Search keeps the Needs you, Working and Recent headings. While a session other than the one in front needs the person, the terminal shows how many do.
 
 ## PI-INTERACTION-288: Each project preview keeps every active session in Recent
 
@@ -788,11 +788,11 @@ In the terminal drawer overview, each project shows every active session in Rece
 
 ## PI-INTERACTION-287: New session follows the selected project in the terminal drawer
 
-Each project heading has a New action. Clicking New or pressing Enter on the heading starts a session there. The heading also offers removal when the project can leave the list. In a project view, New stays opposite Back to projects, even with no search results. In the drawer, the new session shortcut, Ctrl+N by default, uses the highlighted project. The footer names it. With no clear project, the shortcut does nothing. Outside the drawer it uses the project in front.
+Clicking + or pressing Enter on a project heading starts a session there. The heading offers × when the project can leave the list. Asleep identifies a sleeping project. In a project view, + stays opposite the back arrow, even with no search results. In the drawer, the new session shortcut, Ctrl+N by default, uses the highlighted project. The footer names it. With no clear project, the shortcut does nothing. Outside the drawer it uses the project in front.
 
 ## PI-INTERACTION-286: View all opens one project in the terminal drawer
 
-View all shows the project's session count and opens every session of that project in the same list, with the first hidden session selected. The project name and Back to projects stay above the list. Search checks titles, IDs, and messages only in that project. Back to projects returns to the selected View all row at the previous scroll position. With an empty search, the arrow toward the session does the same. Escape and the drawer shortcut close the drawer from either view, even during a search.
+View all aligns with session titles and shows the project's session count. It opens all sessions in that project and selects the first hidden session. A back arrow, project name, session count and + stay above the list. Search checks titles, IDs and messages only in that project. The back arrow returns to the selected View all row at the previous scroll position. With an empty search, the arrow key toward the session does the same. Escape and the drawer shortcut close either view, even during a search.
 
 ## PI-INTERACTION-196: The terminal tells its terminal program what needs the person
 
@@ -812,7 +812,7 @@ A session with agent messages that the person has not read shows an unread mark 
 
 ## PI-INTERACTION-282: The terminal session list stands beside the session that it shows
 
-The full-height terminal session list opens on the right unless the person chose the left. Each session shows its full title above changed line counts and time. In a mixed list, Needs you and Working rows name their project. Selection highlights every title line, leaving details on the drawer background. Muted counts for additions, changes, and removals brighten on selection. A read-only preview beside the list shows the selected session's project, title, and statistics without opening tabs, marking sessions read, or starting projects. Enter opens the session. Escape closes the list. Narrow terminals show the list above the session.
+The full-height terminal list opens on the right unless the person chose the left. Titles wrap in full. The highlight covers the whole row, with > in the first column. The session in front has a bold title and a quieter background when another row has the highlight. A read-only preview beside the list shows the selection's project, title, statistics and changed line counts without opening tabs, marking sessions read or starting projects. The list omits line counts. Enter opens the session. Escape closes the list. Narrow terminals show the list above the session.
 
 ## PI-INTERACTION-283: One key returns to the last session, one goes to the next that waits
 
@@ -836,7 +836,7 @@ The terminal, browser and paired phone show each project's color on its session 
 
 ## PI-INTERACTION-292: Choose a project color from its heading
 
-Each machine assigns twelve presets in order, starting with the most recently used projects. It takes the first free color. When all are in use, it reuses the color whose most recent use was longest ago. The person can choose another preset from the project's heading without opening the project. The choice updates across clients on that machine. The color stays through a rename, a change of order or a restart.
+Each machine assigns twelve presets in order, starting with the most recently used projects. It takes the first free color. When all are in use, it reuses the color whose most recent use was longest ago. The project name in the heading is bold, in color and without an underline. Selecting the name opens the color choices without opening the project. Ctrl+K does the same in the terminal. The choice updates across clients on that machine. The color stays through a rename, a change of order or a restart.
 
 ## PI-INTERACTION-290: Remove an unused project from the list
 

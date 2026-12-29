@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { useTheme } from "@tui/context/theme"
-import { createMemo, Match, Show, Switch, type Accessor, type JSX } from "solid-js"
+import { createMemo, For, Index, Match, Show, Switch, type Accessor, type JSX } from "solid-js"
 import type { DiffColorMode } from "../../../orchestration/config/schema/schema.js"
 import { formatCostSplit } from "../../../protocol/client/format.js"
 import type { AccountFeedChat } from "../../../protocol/rpc/account-feed.js"
@@ -10,7 +10,7 @@ import { TranscriptPlaceProvider } from "../../context/navigation.js"
 import { BOLD } from "../../terminal/text-attributes.js"
 import { HINT_SEPARATOR, wrapHintRows, wrapHints } from "../../terminal/hint-lines.js"
 import { displayWidth, wrapToWidth } from "../../terminal/text.js"
-import { chatName, chatUsage, commandRowText } from "./picker-helpers.js"
+import { chatDiffStats, chatName, chatUsage, commandRowText, diffLabels } from "./picker-helpers.js"
 import { projectFailure, projectStateWords } from "./picker-rows.js"
 import type { PickerCorruptRow, PickerRow, PreviewedSessionList } from "./picker-types.js"
 import { ProjectFactsPane } from "./project-facts-pane.js"
@@ -57,12 +57,23 @@ export function SessionReadingPane(props: SessionReadingPaneProps): JSX.Element 
   })
   const textWidth = () => Math.max(1, props.width - FRAME_INSET)
   const title = createMemo(() => wrapToWidth(rowTitle(props.row), textWidth()))
+  /** The lines that the chat changed, which the list leaves out. */
+  const counts = createMemo(() => {
+    const row = chat()
+    const diff = row && chatDiffStats(row)
+    return diff ? diffLabels(diff) : []
+  })
+  const countsText = () => counts().map(({ text }) => text).join(" ")
+  const FactLine = (line: { readonly text: string }) => {
+    const split = () => countsText() !== "" && line.text.endsWith(countsText()) ? line.text.length - countsText().length : line.text.length
+    return <>{line.text.slice(0, split())}<For each={split() < line.text.length ? counts() : []}>{({ text, tone }, index) => <>{index() ? " " : ""}<span style={{ fg: theme[tone] }}>{text}</span></>}</For></>
+  }
   const facts = createMemo(() => {
     const row = chat()
     if (row === undefined) return ""
     const usage = chatUsage(row)
-    if (usage) return usageReadings(usage)
-    return row.catalog ? "" : projectStateWords(row.project.state) ?? ""
+    const readings = usage ? usageReadings(usage) : row.catalog ? "" : projectStateWords(row.project.state) ?? ""
+    return [readings, countsText()].filter(Boolean).join(HINT_SEPARATOR)
   })
   /** The readings and the keys, each whole: one that does not fit goes on in the next line (PI-INTERACTION-192). */
   const factLines = createMemo(() => props.compact && facts() === "" ? [] : wrapHintRows([facts()], textWidth()))
@@ -101,10 +112,10 @@ export function SessionReadingPane(props: SessionReadingPaneProps): JSX.Element 
         title={` ${place()} `} paddingLeft={2} paddingRight={2}>
         <text fg={theme.text} attributes={BOLD} wrapMode="none" overflow="hidden">{title().join("\n")}</text>
         <Show when={oneLine()} fallback={<>
-          <Show when={factLines().length > 0}><text flexShrink={0} height={factLines().length} fg={theme.textMuted} wrapMode="none" overflow="hidden">{factLines().join("\n")}</text></Show>
+          <Show when={factLines().length > 0}><text flexShrink={0} height={factLines().length} fg={theme.textMuted} wrapMode="none" overflow="hidden"><Index each={factLines()}>{(line, index) => <>{index ? "\n" : ""}<FactLine text={line()} /></>}</Index></text></Show>
           <text flexShrink={0} height={keyLines().length} fg={theme.primary} wrapMode="none" overflow="hidden">{keyLines().join("\n")}</text>
         </>}>
-          <text fg={theme.textMuted} wrapMode="none" overflow="hidden"><span style={{ fg: theme.primary }}>{keys()}</span>{facts() && HINT_SEPARATOR + facts()}</text>
+          <text fg={theme.textMuted} wrapMode="none" overflow="hidden"><span style={{ fg: theme.primary }}>{keys()}</span>{facts() && HINT_SEPARATOR}<FactLine text={facts()} /></text>
         </Show>
       </box>
     </box>

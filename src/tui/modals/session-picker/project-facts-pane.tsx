@@ -3,7 +3,9 @@
 import { useTheme } from "@tui/context/theme"
 import { createMemo, Index, type JSX } from "solid-js"
 import { truncateToWidth, useWrappedLineCount } from "../../terminal/text.js"
-import { chatName, formatCompactTimeAgo, stopDetail } from "./picker-helpers.js"
+import { formatTimeAgo } from "../../../protocol/client/format.js"
+import { stopWords } from "../../../protocol/client/session/row-marks.js"
+import { chatName } from "./picker-helpers.js"
 import { heldProjectEnterFact, projectFailure, projectStateWords } from "./picker-rows.js"
 import { waitingChatsFacts } from "./waiting-chats.js"
 import type { PickerChatRow, PickerCommandRow } from "./picker-types.js"
@@ -55,10 +57,11 @@ function rowFacts(row: FactsRow, now: number): readonly Fact[] {
   const why: readonly Fact[] = failure === undefined ? [] : [{ text: failure, color: "error", long: true }]
   if (row.kind !== "session" && row.kind !== "found") return [enter, ...why]
   const { chat } = row
-  const stopped = chat.stopped && stopDetail(chat.stopped)
+  const time = formatTimeAgo(row.lastActiveAt, now)
+  const stopped = chat.stopped && stopWords(chat.stopped)
   return [
     { text: chatName(chat), color: "text" },
-    { text: `Last active ${formatCompactTimeAgo(now, chat.lastActiveAt)} ago`, color: "text" },
+    { text: `Last active ${time}${/^\d/.test(time) ? " ago" : ""}`, color: "text" },
     enter,
     ...why,
     ...(chat.question ? [{ text: `Waits for your answer${chat.question.line ? `: ${chat.question.line}` : ""}`, color: "text", long: true } as const] : []),

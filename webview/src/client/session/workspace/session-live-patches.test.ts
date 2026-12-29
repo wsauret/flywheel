@@ -3,7 +3,7 @@ import { test } from "node:test"
 import type { FrontendEvent, SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import { createRuntimeSession } from "../session.js"
-import { createViewProjection } from "../view-state.js"
+import { createViewProjection, sessionMark } from "../view-state.js"
 import { layoutSessionRows } from "../../../app/sessions/rows/session-rows.js"
 import { fakeConnection, settle } from "../../../test-support/session-connection-fixture.js"
 import { statusView } from "../../../../../tests/helpers/runtime-views.js"
@@ -80,19 +80,22 @@ test("closed chats that wait on a question or stopped unread are in Needs you, f
   await settle()
   await settle()
   const project = createViewProjection()
-  const rows = () => { const frame = project(session); return layoutSessionRows(frame.sessions, frame.needsYou, frame.turns, true, []).map((row) => [row.session.id, row.group, row.need ?? (row.unread ? "unread" : "")]) }
+  const rows = () => {
+    const frame = project(session)
+    return layoutSessionRows(frame.sessions, frame.needsYou, frame.turns, true, []).map(row => [row.session.id, row.group, sessionMark(row), row.unread])
+  }
   // A session in the set that the catalog does not list, such as a deleted
   // one or a subagent, shows nowhere.
-  assert.deepEqual(rows(), [["closed", "Needs you", "question"], ["done", "Needs you", "stopped"], ["live", "Working", "unread"]])
+  assert.deepEqual(rows(), [["closed", "Needs you", "question", false], ["done", "Needs you", "stopped", false], ["live", "Working", "working", true]])
   assert.equal(project(session).needsYou.count, 2)
   assert.equal(session.pendingQuestions.has("closed"), false)
   // A patch carries the whole set, so the list adopts it without a read.
   for (const listener of listeners) listener({ type: "patch", patch: { cursor: { scope: "workspace", domain: "waitingSessions" }, position: 1, prevPosition: 0, payload: { kind: "waitingSessions.changed", sessions: [] } } })
   await settle()
-  assert.deepEqual(rows(), [["done", "Needs you", "stopped"], ["live", "Working", "unread"], ["closed", "Recent", ""]])
+  assert.deepEqual(rows(), [["done", "Needs you", "stopped", false], ["live", "Working", "working", true], ["closed", "Recent", undefined, false]])
   for (const listener of listeners) listener({ type: "patch", patch: { cursor: { scope: "workspace", domain: "unreadChats" }, position: 1, prevPosition: 0, payload: { kind: "unreadChats.changed", places: { stopped: [], unread: [] }, turns: {}, newStops: [] } } })
   await settle()
-  assert.deepEqual(rows(), [["live", "Working", ""], ["closed", "Recent", ""], ["done", "Recent", ""]])
+  assert.deepEqual(rows(), [["live", "Working", "working", false], ["closed", "Recent", undefined, false], ["done", "Recent", undefined, false]])
   assert.equal(project(session).needsYou.count, 0)
   assert.equal(session.unreadChats?.stopped.length, 0)
   assert.equal(reads.get("waitingSessionsSnapshot"), 1)

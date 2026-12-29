@@ -1,10 +1,8 @@
 import { describe, expect, it } from "bun:test"
-import { RGBA } from "@opentui/core"
 import {
-  buildDiffStatChunks,
+  diffLabels,
   formatCompactTimeAgo,
   parseSessionIdQuery,
-  timeAgoColumnWidth,
 } from "../../../../../src/tui/modals/session-picker/picker-helpers.js"
 
 describe("picker helpers", () => {
@@ -23,20 +21,10 @@ describe("picker helpers", () => {
     expect(parseSessionIdQuery("session-999", knownIds)).toBeNull()
   })
 
-  it("returns the widest compact time label length", () => {
-    expect(timeAgoColumnWidth(["1m", "12mo", "5mo"])).toBe(4)
-  })
-
-  it("omits counts for missing and all-zero diffs", () => {
-    const colors = {
-      success: RGBA.fromHex("#00ff00"),
-      warning: RGBA.fromHex("#ffff00"),
-      error: RGBA.fromHex("#ff0000"),
-      muted: RGBA.fromHex("#888888"),
-    }
-
-    const zeroed = buildDiffStatChunks(undefined, colors)
-    expect(zeroed).toEqual([])
-    expect(buildDiffStatChunks({ added: 0, modified: 0, removed: 0 }, colors)).toEqual(zeroed)
+  it("omits zero counts from preview readings", () => {
+    expect(diffLabels({ added: 0, modified: 0, removed: 0 })).toEqual([])
+    expect(diffLabels({ added: 1, modified: 2, removed: 3 })).toEqual([
+      { text: "+1", tone: "success" }, { text: "~2", tone: "warning" }, { text: "-3", tone: "error" },
+    ])
   })
 })

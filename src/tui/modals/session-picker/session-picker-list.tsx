@@ -11,23 +11,21 @@ import { wrapHintRows, wrapHints } from "@tui/terminal/hint-lines.js"
 import { createMemo, createSignal, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { useListSelectionReveal } from "../../components/modal/scroll/use-list-selection-reveal.js"
 import { Key } from "@solid-primitives/keyed"
-import { NEW_SESSION_LABEL, measurePickerRow, SessionPickerRow, type PickerRowLayout, type MeasuredPickerRow } from "./session-picker-row.js"
+import { LIST_MARGIN, quietBlock, measurePickerRow, SessionPickerRow, type PickerRowLayout, type MeasuredPickerRow } from "./session-picker-row.js"
 import type { DrawnSessionList, PickerRow, SelectablePickerRow, SessionPickerResult } from "./picker-types.js"
 import { mayHaveEnded } from "./waiting-chats.js"
-import { listedChatMark } from "../../components/notices/chat-marks.js"
 import { projectNameToWidth } from "./picker-helpers.js"
 import { isSelectablePickerRow } from "./picker-rows.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { SESSION_CONTROL_COPY } from "../../components/modal/modal-copy.js"
 import { ControlledTextField } from "../../components/controls/controlled-text-field.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
+import { formatTimeAgo } from "../../../protocol/client/format.js"
 import { TAB_TITLE_LABEL } from "../../../protocol/runtime/app-service-types.js"
 import { SESSION_LIST_KEYS, SESSION_ROW_KEYS, type SessionListKey } from "../../terminal/keymap/session-list-keys.js"
 
 /** The closing mark at the end of the search field's line, with a space before it. */
 const CLOSE_COLUMNS = 2
-/** The columns before the text of the search field and the footer, as before a status dot. */
-const LIST_MARGIN = 2
 
 interface SessionPickerListProps {
   result: SessionPickerResult
@@ -39,8 +37,6 @@ interface SessionPickerListProps {
   /** Total pane height; the scroll viewport subtracts the search/footer chrome. */
   height: number
   rowWidth: number
-  /** Whether a chat's facts stand beside its title when both fit in the line. */
-  factsBeside: boolean
   /** The identity of the row of the chat in front. */
   frontRow?: string
   now: number
@@ -101,7 +97,8 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
     if (props.renaming) return SESSION_CONTROL_COPY
     const selected = props.result.rows[props.cursor]
     const enter = selected && enterKey(selected)
-    return hintRows([...(enter ? [enter] : []), ...props.actions, SESSION_LIST_KEYS.close], width)
+    const back = props.result.projectView && !props.filterQuery ? [backHint(props.result.projectView.backArrow)] : []
+    return hintRows([...(enter ? [enter] : []), ...props.actions, ...back, SESSION_LIST_KEYS.close], width)
   })
 
   const fieldWidth = () => Math.max(1, footerWidth(props.rowWidth) - CLOSE_COLUMNS)
@@ -112,16 +109,38 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
   const viewportHeight = () => listHeight() - (onlySearch() ? 1 : 0)
 
   const rowLayout = createMemo((): PickerRowLayout => ({
-    rowWidth: props.rowWidth, factsBeside: props.factsBeside, now: props.now, timeAgoWidth: props.result.timeAgoWidth,
+    rowWidth: props.rowWidth,
     ...(props.frontRow === undefined ? {} : { frontRow: props.frontRow }),
   }), undefined, { equals: sameLayout })
 
-  /** A catalog refresh can replace all rows. Reuse measures for unchanged titles. */
-  const measuredRows = createMemo<readonly MeasuredPickerRow[]>((before) => {
+  const datedLayout = createMemo(() => ({ ...rowLayout(), dated: true }))
+  // Only the oldest relative time can be first to need a date. Until then
+  // a minute tick updates visible times without measuring the catalog.
+  const measurements = createMemo<{
+    rows: readonly PickerRow[]
+    layout: PickerRowLayout
+    oldest: number
+    measured: readonly MeasuredPickerRow[]
+  }>((before) => {
+    const rows = props.result.rows
     const layout = rowLayout()
-    const held = new Map(before.map((measured) => [measured.row.id, measured]))
-    return props.result.rows.map((row) => measurePickerRow(row, layout, held.get(row.id)))
-  }, [])
+    const dated = datedLayout()
+    const now = props.now
+    const usesDate = (time: number) => formatTimeAgo(time, now).length > 3
+    if (before?.rows === rows && before.layout === layout && !usesDate(before.oldest)) return before
+    const held = new Map(before?.measured.map((measured) => [measured.row.id, measured]))
+    let oldest = Infinity
+    const measured = rows.map((row) => {
+      if (row.kind === "session" || row.kind === "found") {
+        const time = row.lastActiveAt
+        if (usesDate(time)) return measurePickerRow(row, dated, held.get(row.id))
+        if (time < oldest) oldest = time
+      }
+      return measurePickerRow(row, layout, held.get(row.id))
+    })
+    return { rows, layout, oldest, measured }
+  })
+  const measuredRows = () => measurements().measured
 
   // Each line already needs a key for scroll anchoring. Index its row at the
   // same time so even a jump to the end only mounts the visible rows.
@@ -219,15 +238,16 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
       <box paddingLeft={LIST_MARGIN} paddingRight={LIST_MARGIN} paddingBottom={1} flexDirection="column">
         <Show when={props.result.projectView}>{(view) => (
           <box height={1} width={fieldWidth()} flexDirection="row">
-            <text flexGrow={1} selectable={false} fg={props.theme.primary} wrapMode="none" overflow="hidden" onMouseDown={() => view().backToProjects()}>
-              <b>{props.filterQuery || props.renaming ? "  " : view().backArrow === "left" ? "← " : "→ "}Back to projects</b>{" · "}<span style={{ fg: projectColor(props.theme, view().colorSlot) ?? props.theme.primary }}>{projectNameToWidth(view().name, Math.max(1, fieldWidth() - displayWidth("← Back to projects · ") - NEW_SESSION_LABEL.length - 1))}</span>
+            <text flexGrow={1} selectable={false} fg={props.theme.text} wrapMode="none" overflow="hidden" onMouseDown={() => view().backToProjects()}>
+              {view().backArrow === "left" ? "← " : "→ "}<b><span style={{ fg: projectColor(props.theme, view().colorSlot) ?? props.theme.text }}>{projectNameToWidth(view().name, Math.max(1, fieldWidth() - 22))}</span></b><span style={{ fg: props.theme.textMuted }}>{`  ${view().count} session${view().count === 1 ? "" : "s"}`}</span>
             </text>
             <Show when={props.newSession}>{(target) => (
-              <text flexShrink={0} selectable={false} fg={props.theme.primary} attributes={BOLD} onMouseDown={() => target().start()}>{NEW_SESSION_LABEL}</text>
+              <text flexShrink={0} selectable={false} fg={props.theme.text} attributes={BOLD} onMouseDown={() => target().start()}>{" + "}</text>
             )}</Show>
           </box>
         )}</Show>
         <Show when={props.renaming}><text fg={props.theme.textMuted}>Title</text></Show>
+        <Show when={!props.renaming}><box position="absolute" top={props.result.projectView ? 1 : 0} left={1} width={props.rowWidth - 2 - (props.result.projectView ? 0 : 3)} height={1} backgroundColor={quietBlock(props.theme)} /></Show>
         <ControlledTextField
           presentation={props.renaming ? props.renamePresentation("title") : props.inputPresentation}
           focused={!props.renaming || props.renameField === "title"}
@@ -268,6 +288,7 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
             {(measured, index) => (
               <PickerListRow
                 measured={measured()}
+                now={props.now}
                 rowIndex={visible().first + index()}
                 cursor={props.cursor}
                 theme={props.theme}
@@ -296,8 +317,8 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
 }
 
 function sameLayout(before: PickerRowLayout | undefined, after: PickerRowLayout): boolean {
-  return before !== undefined && before.rowWidth === after.rowWidth && before.factsBeside === after.factsBeside
-    && before.frontRow === after.frontRow && before.now === after.now && before.timeAgoWidth === after.timeAgoWidth
+  return before !== undefined && before.rowWidth === after.rowWidth
+    && before.frontRow === after.frontRow
 }
 
 function isSelectable(measured: MeasuredPickerRow): measured is MeasuredPickerRow<SelectablePickerRow> {
@@ -306,6 +327,7 @@ function isSelectable(measured: MeasuredPickerRow): measured is MeasuredPickerRo
 
 function PickerListRow(props: {
   measured: MeasuredPickerRow
+  now: number
   rowIndex: number
   cursor: number
   theme: TuiTheme
@@ -321,23 +343,14 @@ function PickerListRow(props: {
     <Show when={selectable()} fallback={<TextRow row={props.measured.row} width={props.measured.layout.rowWidth} theme={props.theme} />}>
       {(measured) => {
         const row = () => measured().row
-        const chat = () => {
-          const current = row()
-          return current.kind === "session" || current.kind === "found" ? current.chat : undefined
-        }
-        const spinner = useSpinnerFrame(() => chat()?.working === true)
-        const mark = () => {
-          const current = chat()
-          return current && listedChatMark(current)
-        }
+        const spinner = useSpinnerFrame(() => measured().chat?.mark === "working")
         return (
           <SessionPickerRow
             measured={measured()}
             rowIndex={props.rowIndex}
             theme={props.theme}
             selected={selected()}
-            isWorking={chat()?.working ?? false}
-            mark={mark()}
+            now={props.now}
             spinner={spinner()}
             confirming={props.confirmDeleteRow === row().id}
             deleting={props.deletingRows?.has(row().id) ?? false}
@@ -356,7 +369,7 @@ function TextRow(props: { row: PickerRow; width: number; theme: TuiTheme }): JSX
   return (
     <box paddingRight={1} flexDirection="row">
       <Show when={heading()}>{(shown) => <>
-        <text flexShrink={0} fg={props.theme.textMuted} attributes={BOLD} overflow="hidden" wrapMode="none">{shown().label}<span style={{ fg: projectColor(props.theme, shown().slot) ?? props.theme.textMuted }}>{shown().project}</span></text>
+        <text flexShrink={0} fg={props.theme.text} attributes={BOLD} overflow="hidden" wrapMode="none">{shown().label}<span style={{ fg: projectColor(props.theme, shown().slot) ?? props.theme.text }}>{shown().project}</span></text>
         <Show when={shown().detail}><text fg={props.theme.textMuted} overflow="hidden" wrapMode="none">{shown().detail}</text></Show>
       </>}</Show>
       <Show when={note()}>{(row) => <text fg={row().failed ? props.theme.error : props.theme.textMuted} overflow="hidden" wrapMode="none">{truncateToWidth(`  ${row().text.replace(/\s+/g, " ")}`, Math.max(0, props.width - 1), "…")}</text>}</Show>
@@ -366,10 +379,10 @@ function TextRow(props: { row: PickerRow; width: number; theme: TuiTheme }): JSX
 
 /** A group heading, with the distinguishing path for message matches. */
 function headingToWidth(row: Extract<PickerRow, { readonly kind: "header" }>, width: number) {
-  const label = truncateToWidth(` ${row.label}`, width, "…")
+  const label = truncateToWidth(`  ${row.label}`, width, "…")
   const room = width - displayWidth(label) - 2
   const path = row.path === undefined || room <= 0 ? "" : `  ${projectNameToWidth(row.path, room)}`
-  const split = row.messageProject ? 1 + row.label.length - row.messageProject.label.length : label.length
+  const split = row.messageProject ? 2 + row.label.length - row.messageProject.label.length : label.length
   return { label: label.slice(0, split), project: label.slice(split), slot: row.messageProject?.colorSlot, detail: path }
 }
 
@@ -386,10 +399,14 @@ function enterKey(row: PickerRow): SessionListKey | undefined {
   }
 }
 
+function backHint(direction: "left" | "right"): SessionListKey {
+  return { key: direction === "left" ? "←" : "→", label: "back to projects" }
+}
+
 /** The widest chat actions in footer order. Project heading actions fit in fewer rows. */
 const WIDEST_HINTS: readonly SessionListKey[] = [
   SESSION_LIST_KEYS.open, SESSION_ROW_KEYS.rename, SESSION_ROW_KEYS.markUnread, SESSION_ROW_KEYS.copyId,
-  SESSION_ROW_KEYS.interrupt, SESSION_ROW_KEYS.closeChat, SESSION_ROW_KEYS.unpin, SESSION_ROW_KEYS.delete, SESSION_LIST_KEYS.close,
+  SESSION_ROW_KEYS.interrupt, SESSION_ROW_KEYS.closeChat, SESSION_ROW_KEYS.unpin, SESSION_ROW_KEYS.delete, backHint("left"), SESSION_LIST_KEYS.close,
 ]
 
 function footerLines(width: number): number {

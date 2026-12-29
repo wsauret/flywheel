@@ -1,5 +1,6 @@
 import type { PendingQuestionView, WaitingSessionsView } from "../../../../src/protocol/session/question-protocol-types.js"
-import type { UnreadChatsView } from "../../../../src/protocol/session/unread-protocol-types.js"
+import { rowMark } from "../../../../src/protocol/client/session/row-marks.js"
+import type { StoppedChat, UnreadChatsView } from "../../../../src/protocol/session/unread-protocol-types.js"
 import type { ListedTurns } from "../../../../src/protocol/client/session/session-list-groups.js"
 import { selectNeedsYou, type NeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
 import type { BuiltInCommandDescriptor, OffCommandDescriptor } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
@@ -225,6 +226,23 @@ export interface SessionSummary {
    *  session once its detail was read (a listing row admits no Resume). */
   readonly admittedActions?: SessionRow["admittedActions"]
   readonly workflowMembership?: Extract<SessionRow, { kind: "workflow-agent" }>["workflowMembership"]
+}
+
+export interface MarkSource {
+  readonly session: SessionSummary
+  readonly stopped: StoppedChat | undefined
+  readonly error?: boolean | undefined
+}
+
+/** Account rows supply the feed error. A catalog session carries its notices. */
+export function sessionMark({ session, stopped, error }: MarkSource, pinned = false) {
+  return rowMark({
+    question: session.awaitingAnswer === true,
+    stopped,
+    error: error ?? session.notices?.some(notice => notice.severity === "error") ?? false,
+    working: session.working,
+    pinned,
+  })
 }
 
 /** The one read for a session by id: a listed session from the catalog, else

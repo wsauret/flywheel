@@ -233,20 +233,26 @@ describe("SessionPreviewPane", () => {
 
   it("shows what the feed knows of a chat whose project a read would start, and what Enter does there, and reads nothing", async () => {
     const Pane = await readingPane()
-    const chat = feedChat("zone", { title: "Zone pick", lastActiveAt: 0, question: { openedAt: 1, line: "Which zone?" } })
+    const lastActiveAt = new Date(2026, 11, 8, 12).getTime()
+    const chat = feedChat("zone", { title: "Zone pick", lastActiveAt, question: { openedAt: lastActiveAt, line: "Which zone?" } })
     const at = (state: KnownProjectState): PickerRow[] => {
       const data = feedProject("data", [chat], { state })
-      return [{ kind: "session", id: "zone", group: "Needs you", lastActiveAt: 0, chat, project: data }, { kind: "new", id: "new", project: data }]
+      return [{ kind: "session", id: "zone", group: "Needs you", lastActiveAt, chat, project: data }, { kind: "new", id: "new", project: data }]
     }
     const [rows, setRows] = createSignal(at({ kind: "asleep" }))
     const [cursor, setCursor] = createSignal(0)
-    const rendered = await testRender(() => <Pane row={rows()[cursor()]!} frontProject="a" now={2 * 60 * 60_000} width={124} height={40} />, { width: 124, height: 40 })
+    const [now, setNow] = createSignal(lastActiveAt)
+    const rendered = await testRender(() => <Pane row={rows()[cursor()]!} frontProject="a" now={now()} width={124} height={40} />, { width: 124, height: 40 })
     const pane = async () => {
       await rendered.flush()
       return factLines(rendered.captureCharFrame())
     }
     try {
+      expect(await pane()).toContain("Last active now")
+      setNow(lastActiveAt + 100 * 60_000)
       expect(await pane()).toEqual(["data · asleep", "/work/data", "Zone pick", "Last active 2h ago", "Opening this session starts data.", "Waits for your answer: Which zone?"])
+      setNow(new Date(2026, 11, 28, 12).getTime())
+      expect(await pane()).toContain("Last active Dec 8")
       setCursor(1)
       expect(await pane()).toEqual(["data · asleep", "/work/data", "Starts a session in data."])
       setRows(at({ kind: "failed", error: "The folder /work/data is gone. Restore it, or remove the project from the list with ctrl+d." }))

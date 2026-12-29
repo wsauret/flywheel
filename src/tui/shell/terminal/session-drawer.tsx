@@ -301,7 +301,7 @@ export function createSessionDrawer(deps: {
     return (
       <box position="absolute" top={0} left={side() === "left" ? props.shown - columns() : dimensions().width - props.shown} width={columns()} height={listRows(props.ui)} zIndex={DRAWER_Z_INDEX}
         onMouseDown={(event) => { event.stopPropagation() }} onMouseUp={(event) => { event.stopPropagation() }}>
-        <SessionListColumn list={props.ui.drawn} width={columns()} height={listRows(props.ui)} factsBeside={!beside()} />
+        <SessionListColumn list={props.ui.drawn} width={columns()} height={listRows(props.ui)} />
       </box>
     )
   }
