@@ -1,0 +1,22 @@
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 43
+webview/src/app/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 32,67,88,123,125
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 31,164
+webview/src/app/theme-continuity.test.ts
+  h_4b47e9e4a8b456 1-34
+webview/src/client/reading/shown-theme.ts
+  h_4b47e9e4a8b456 1-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e12690c8951d2169f5df4f1538ba25443522f211",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
