@@ -738,6 +738,8 @@ On macOS and Linux, an agent's shell commands on the project's computer find the
 
 Flywheel includes agent-browser and its matching guides on every supported platform. An agent's shell on the project's computer uses the bundled command when the person has not installed one. On a cloud machine, the project's setup script installs the command. Driving a web page requires a compatible browser where the command runs.
 
+Several agents can work at the same time in tabs of one browser that the person signed in to. An agent can act on two pages in one step and get one picture of both at the same drawn size, with the differences in computed style.
+
 ## PI-AGENT-053: Agent searches stop when they grow too broad
 
 An agent's search and list tool calls stop after 30 processor seconds, or 120 seconds waiting on reads, and tell the agent to narrow the search. On macOS and Linux, an agent's shell runs of grep, egrep, fgrep, rg, find, fd, and du get the same processor limit and advice, except find or fd running a per-result command. Searches other than du never report or delete anything inside artifact directories, such as installed dependencies, the Git folder, and Flywheel's state folder, or inside ignored directories, unless the call names one. Otherwise these programs keep their arguments, matching, and output.

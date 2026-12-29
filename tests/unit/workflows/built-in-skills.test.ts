@@ -100,7 +100,7 @@ describe("bundled skill packages", () => {
   // Replacement ledger for vercel-labs/agent-browser v0.45.0, skills/agent-browser/SKILL.md
   // SHA-256 7d46deeb0101e84f8d70fd2e5cd18e3b6017edfb973607ff23e95e22c92ce73e.
   // Upstream lines 3-5 become the change notice and trigger, 12 becomes the host instructions
-  // (including Unix socket path recovery, the Windows cold-start wait and managed shell lifetime),
+  // (including Unix socket path recovery, the Windows cold-start wait and managed shell lifetime, and the reference for two pages),
   // and 47 (the list of other agents) is omitted. Hash the remaining upstream lines
   // separately so a host instruction change cannot hide unrelated drift.
   it("keeps the browser discovery guide in sync with the pinned CLI and replacement ledger", () => {
@@ -109,10 +109,10 @@ describe("bundled skill packages", () => {
     if (source?.kind !== "filesystem") throw new Error("agent-browser loads from its bundle directory");
     const guide = readFileSync(join(source.canonicalDir, "SKILL.md"), "utf8");
     const lines = guide.split("\n");
-    lines.splice(10, 17); // Host instructions, lines 11-27.
+    lines.splice(10, 19); // Host instructions, lines 11-29.
     lines.splice(2, 2); // Change notice and trigger, lines 3-4.
     expect(hashContent(lines.join("\n")).sha256).toBe("9e71ab178fcdcaeb0ff921938459985714b5a04fd927c71a17392109ecd7a881");
-    expect(hashContent(guide).sha256).toBe("767fa70b18ba0cca984343180b83b80ecf0eaad8373f9a8ab616bcb759a70ad1");
+    expect(hashContent(guide).sha256).toBe("f0fef4f1175ff2c1dd96cac866ac79ce3bf29afea49031e2a16056c30f3a2d25");
   });
 
   it("advertises a distinct concise trigger for each installed body", () => {

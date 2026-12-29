@@ -26,6 +26,8 @@ Wait-Process -Id (agent-browser --session NAME session info --json | ConvertFrom
 
 Check the managed command's output for a successful open before using the same session in other calls. Do not repeat an uncertain navigation without checking the page first. Close the session before waiting for the managed command to finish.
 
+Before you compare two pages, or share one signed-in browser between agents, read `references/two-pages.md` with the skill tool's resource action. It has a ready script for a side-by-side picture, so do not write a browser driver.
+
 ## Start here
 
 This file is a discovery stub, not the usage guide. Before running any `agent-browser` command, load the actual workflow content from the CLI:

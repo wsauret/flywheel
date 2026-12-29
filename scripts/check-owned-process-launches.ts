@@ -40,6 +40,12 @@ export interface OwnedProcessViolation {
  *  vendored harnesses) may launch processes on its own terms. */
 const PRODUCTION_ROOTS = ["src", "bin/flywheel", "scripts/dev.ts", "scripts/source-cli.ts", "scripts/project-executor.ts"] as const;
 
+/** Programs of skill packages under `src`. Flywheel ships their text and never loads them: an agent runs one in its
+ *  shell, whose owned process holds everything that the program starts. They still answer the console rule. */
+const SKILL_PROGRAMS: ReadonlySet<string> = new Set([
+  "src/orchestration/modules/bash/definitions/skills/agent-browser/scripts/side-by-side.ts",
+]);
+
 /** Roots the console rule covers, which is everything this repository runs.
  *  Ownership is a production concern, but a console window is not: Windows
  *  gives a fresh one to any console program started by a process that holds
@@ -116,9 +122,10 @@ const JSX_SOURCE = /\.[jt]sx$/;
 
 export async function findOwnedProcessLaunchViolations(repoRoot: string): Promise<OwnedProcessViolation[]> {
   const violations: OwnedProcessViolation[] = [];
-  const production = new Set(listFilesUnder(repoRoot, PRODUCTION_ROOTS));
+  const relative = (file: string): string => path.relative(repoRoot, file).split(path.sep).join("/");
+  const production = new Set(listFilesUnder(repoRoot, PRODUCTION_ROOTS).filter((file) => !SKILL_PROGRAMS.has(relative(file))));
   for (const file of production) {
-    const relFile = path.relative(repoRoot, file).split(path.sep).join("/");
+    const relFile = relative(file);
     const text = fs.readFileSync(file, "utf8");
     if (EXECUTABLE_SOURCE.test(relFile)) await collectSourceViolations(violations, relFile, text);
     else collectShellViolations(violations, relFile, text);
@@ -126,7 +133,7 @@ export async function findOwnedProcessLaunchViolations(repoRoot: string): Promis
   // Everything else this repository runs is read for the console rule alone.
   for (const file of listFilesUnder(repoRoot, CONSOLE_ROOTS)) {
     if (production.has(file)) continue;
-    const relFile = path.relative(repoRoot, file).split(path.sep).join("/");
+    const relFile = relative(file);
     if (!EXECUTABLE_SOURCE.test(relFile) || CONSOLE_RULE_EXEMPT.has(relFile)) continue;
     await collectConsoleOnlyViolations(violations, relFile, fs.readFileSync(file, "utf8"));
   }

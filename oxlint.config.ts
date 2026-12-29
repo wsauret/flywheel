@@ -285,8 +285,9 @@ export default defineConfig({
     },
     {
       // A command-line verb writes to the terminal, in the composition root
-      // and in a module's `cli/` home alike (ARCH-STRUCTURE-022).
-      files: ["src/cli/**/*.{ts,tsx}", "src/orchestration/modules/*/cli/**/*.{ts,tsx}", "scripts/**/*.{ts,tsx}", "bench/**/*.{ts,tsx}", "tests/unit/cli/**/*.{ts,tsx}", "tests/unit/orchestration/modules/*/cli/**/*.{ts,tsx}", "tests/release/**/*.{ts,tsx}", "vscode/scripts/**/*.{ts,tsx}", "webview/preview/**/*.{ts,tsx}"],
+      // and in a module's `cli/` home alike (ARCH-STRUCTURE-022). So does a
+      // program of a skill, which an agent runs in its shell.
+      files: ["src/**/skills/*/scripts/**/*.ts", "src/cli/**/*.{ts,tsx}", "src/orchestration/modules/*/cli/**/*.{ts,tsx}", "scripts/**/*.{ts,tsx}", "bench/**/*.{ts,tsx}", "tests/unit/cli/**/*.{ts,tsx}", "tests/unit/orchestration/modules/*/cli/**/*.{ts,tsx}", "tests/release/**/*.{ts,tsx}", "vscode/scripts/**/*.{ts,tsx}", "webview/preview/**/*.{ts,tsx}"],
       rules: {
         "no-console": "off",
       },

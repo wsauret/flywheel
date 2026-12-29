@@ -25,6 +25,8 @@ const DIRECT_OUTPUT_FILE_ALLOWLIST = new Set([
   // The program of a cloud machine has no terminal. What it prints while an
   // image is built is the build log that the setup's agent reads.
   "src/orchestration/modules/cloud-agents/tool-host/server.ts",
+  // A program of a skill. An agent runs it in its shell and reads its output.
+  "src/orchestration/modules/bash/definitions/skills/agent-browser/scripts/side-by-side.ts",
 ]);
 
 /** The supervisor of one owned command hands the launcher's own stream handles
