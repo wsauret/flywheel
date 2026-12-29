@@ -1,0 +1,166 @@
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 97,101-102
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 416
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 833-840
+src/cli/account-service/runtime-launch.ts
+  h_4b47e9e4a8b456 166-172
+src/infra/projects/project-color.ts
+  h_4b47e9e4a8b456 1-20
+src/infra/projects/project-records.ts
+  h_4b47e9e4a8b456 39,91-92,331-332,347,460-503,507-521,776,786
+src/orchestration/app-service/account/account-project-registry.ts
+  h_4b47e9e4a8b456 10-11,53,112-113,274-287,315-324,349-350,401-403,409-415
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 523
+src/orchestration/app-service/account/account-web-addresses.ts
+  h_4b47e9e4a8b456 72,118
+src/orchestration/app-service/account/connections/account-feed.ts
+  h_4b47e9e4a8b456 158,178-182
+src/orchestration/app-service/account/connections/web-socket-server.ts
+  h_4b47e9e4a8b456 204
+src/orchestration/app-service/account/known/project-states.ts
+  h_4b47e9e4a8b456 20,48-49,55,73-74,83
+src/orchestration/app-service/account/project-management/project-acts.ts
+  h_4b47e9e4a8b456 41,233-235
+src/orchestration/app-service/account/projects/account-module-services.ts
+  h_4b47e9e4a8b456 91
+src/orchestration/app-service/account/web-serving/browser-sessions.ts
+  h_4b47e9e4a8b456 6-7,21,39,78-87
+src/orchestration/modules/remote/account-relay-service.ts
+  h_4b47e9e4a8b456 255,264-272,350
+src/protocol/modules/remote/project-creation.ts
+  h_4b47e9e4a8b456 4,20,57,78-79,84,169-176,209
+src/protocol/modules/remote/relay-client.ts
+  h_4b47e9e4a8b456 9,51-52,163-168,563,579,582-585,615
+src/protocol/rpc/account-feed.ts
+  h_4b47e9e4a8b456 3,40
+src/protocol/runtime/project-acts.ts
+  h_4b47e9e4a8b456 3,22,31
+src/protocol/settings/project-colors.ts
+  h_4b47e9e4a8b456 1-65
+src/tui/components/chrome/cell-column.tsx
+  h_4b47e9e4a8b456 12,54,60-65
+src/tui/components/chrome/tabs-bar.tsx
+  h_4b47e9e4a8b456 3,7,19-20,85,117-118,123-126,130,133,136,142-145,197-200,297
+src/tui/context/theme/name-colors.ts
+  h_4b47e9e4a8b456 2
+src/tui/context/theme/project-color.ts
+  h_4b47e9e4a8b456 1-24
+src/tui/context/theme/readable-theme.ts
+  h_4b47e9e4a8b456 3
+src/tui/context/theme/system-theme.ts
+  h_4b47e9e4a8b456 3-4
+src/tui/hooks/overlays/modals/session/use-session-modal-types.ts
+  h_4b47e9e4a8b456 33
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 15,83,133,157,455-464,487-490
+src/tui/modals/session-picker/picker-helpers.ts
+  h_4b47e9e4a8b456 51-55,57-59,61-63
+src/tui/modals/session-picker/picker-rows.ts
+  h_4b47e9e4a8b456 23,109,118-119
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 22-23,82,89
+src/tui/modals/session-picker/project-color-picker.tsx
+  h_4b47e9e4a8b456 1-39
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 5,223,359,372-373,389
+src/tui/modals/session-picker/session-picker-row.tsx
+  h_4b47e9e4a8b456 4,12,18-19,50,87-88,106,147-152,179-181,184-186,189,229,232,278-281,311-321
+src/tui/shell/terminal/terminal-chats.ts
+  h_4b47e9e4a8b456 26-27,133
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 76-81,240
+src/tui/terminal/keymap/session-list-keys.ts
+  h_4b47e9e4a8b456 23
+tests/helpers/module-kernel.ts
+  h_4b47e9e4a8b456 26
+tests/unit/infra/fixtures/project-color-peer.ts
+  h_4b47e9e4a8b456 1-14
+tests/unit/infra/projects/project-records.test.ts
+  h_4b47e9e4a8b456 4-5,9,170-171,185-205,244-249
+tests/unit/orchestration/app-service/account-service-hub-state.test.ts
+  h_4b47e9e4a8b456 54,119,124,154,164-166,203
+tests/unit/orchestration/app-service/account/account-project-registry.test.ts
+  h_4b47e9e4a8b456 16,87-88,105-181,228-229,231-233,310,314,329,415,427-428
+tests/unit/orchestration/app-service/account/connections/account-feed.test.ts
+  h_4b47e9e4a8b456 86-89,185,203-206
+tests/unit/orchestration/app-service/account/known/project-states.test.ts
+  h_4b47e9e4a8b456 26
+tests/unit/orchestration/app-service/account/project-management/project-acts.test.ts
+  h_4b47e9e4a8b456 101-111
+tests/unit/orchestration/app-service/web-socket-rpc.test.ts
+  h_4b47e9e4a8b456 68
+tests/unit/orchestration/modules/remote/machine-channel.test.ts
+  h_4b47e9e4a8b456 1,65,68,136-145,188-189
+tests/unit/protocol/runtime/account-attach.test.ts
+  h_4b47e9e4a8b456 248,251-253
+tests/unit/tui/components/chrome/tabs-bar.test.ts
+  h_4b47e9e4a8b456 98-100,105-131
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 55
+tests/unit/tui/context/theme/theme-contrast.test.ts
+  h_4b47e9e4a8b456 2-3,7,9,62-82,92,198
+tests/unit/tui/context/theme/theme-resolution.test.ts
+  h_4b47e9e4a8b456 9
+tests/unit/tui/modals/session-picker/session-picker-row.test.ts
+  h_4b47e9e4a8b456 2,108-120,248-249,253-259,261-265
+tests/unit/tui/modals/session-picker/session-picker-text-entry.test.tsx
+  h_4b47e9e4a8b456 172,174-175
+tests/unit/tui/shell/terminal/_terminal-shell-fixtures.tsx
+  h_4b47e9e4a8b456 206
+tests/unit/tui/shell/terminal/session-drawer-layout.test.tsx
+  h_4b47e9e4a8b456 2,6,70-120
+tests/unit/tui/shell/terminal/terminal-chats.test.ts
+  h_4b47e9e4a8b456 24
+webview/local/account.ts
+  h_4b47e9e4a8b456 123-125
+webview/local/theme.css
+  h_4b47e9e4a8b456 11
+webview/phone/relay-host.test.ts
+  h_4b47e9e4a8b456 62,72,99-101,140-141
+webview/phone/relay-host.ts
+  h_4b47e9e4a8b456 182-185
+webview/src/app/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 198-199
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 163,610
+webview/src/app/sessions/account-arrival.test.ts
+  h_4b47e9e4a8b456 49-53
+webview/src/app/sessions/preview/session-preview-fixture.tsx
+  h_4b47e9e4a8b456 65,87,128
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 240-241,253-274,277-278,301-302,326-337,363-364
+webview/src/app/sessions/session-browser.tsx
+  h_4b47e9e4a8b456 2-3,17-23,49,109-129,131-132,135,140-143,149,179-180,184,198,201-206
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 16-17,104,220,246-248,385,395
+webview/src/app/sessions/sessions-sheet.tsx
+  h_4b47e9e4a8b456 28
+webview/src/app/sheets/settings/appearance-fixture.tsx
+  h_4b47e9e4a8b456 9,14
+webview/src/app/sheets/settings/appearance.test.ts
+  h_4b47e9e4a8b456 10-22,68-75,77,90-136
+webview/src/app/sheets/settings/theme-style.ts
+  h_4b47e9e4a8b456 1-2,28-48,59,73-74,76,82,111-112,114-132
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 37
+webview/src/host.ts
+  h_4b47e9e4a8b456 132-133
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 41-45
+webview/src/styles/tokens.css
+  h_4b47e9e4a8b456 102-103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e1134f1944fde9fefb2ca65f35e97424df303d95",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
