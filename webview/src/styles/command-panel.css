@@ -56,9 +56,12 @@
 .panel-row[data-active="true"] { background: var(--fw-list-active-bg); color: var(--fw-list-active-fg); }
 
 .panel-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.panel-copy .panel-label { white-space: normal; }
+/* A name on its own line lets the eye run down the names alone. The Commands
+   sheet gives its rows the same shape. */
+.panel-copy { display: flex; flex-direction: column; gap: 1px; }
+.panel-copy .panel-label { white-space: normal; font-weight: 500; }
 .panel-description { font-size: var(--fw-text-xs); }
-.panel-description, .panel-label-suffix { color: var(--fw-fg-muted); }
+.panel-description, .panel-label-suffix { color: var(--fw-fg-muted); font-weight: 400; }
 .panel-row[data-active="true"] :is(.panel-label-suffix, .panel-description) { color: inherit; opacity: 0.85; }
 
 .panel-control { flex: none; min-width: 0; max-width: 50%; display: inline-flex; align-items: center; justify-content: flex-end; }
