@@ -11,6 +11,7 @@
 import { mayHaveSurvivingDescendant } from "../../../../../infra/process/container/container-mark.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import { bunContainerProbe, processStart, type ContainerProbe } from "../../../../../infra/process/container/process-container.js";
+import type { RuntimePlatform } from "../bash-script.js";
 import type { RepositoryState } from "./bash-copy-repository-state.js";
 import { discardPrivateCopy } from "./bash-private-copy-home.js";
 import { createPrivateCopyJobs, type PrivateCopyJobs, type SpawnWorker } from "./bash-private-copy-jobs.js";
@@ -96,15 +97,15 @@ export interface PrivateCopyPool {
   close(): Promise<void>;
 }
 
-/** Creates the pool of one session runner generation. `now`, `probe`, and `spawn` are seams for tests. */
-export function createPrivateCopyPool({ now = Date.now, probe = bunContainerProbe, spawn }: { readonly now?: () => number; readonly probe?: ContainerProbe; readonly spawn?: SpawnWorker } = {}): PrivateCopyPool {
+/** Creates the pool of one session runner generation. `now`, `probe`, `spawn`, and `platform` are seams for tests. */
+export function createPrivateCopyPool({ now = Date.now, probe = bunContainerProbe, spawn, platform = process.platform }: { readonly now?: () => number; readonly probe?: ContainerProbe; readonly spawn?: SpawnWorker; readonly platform?: RuntimePlatform } = {}): PrivateCopyPool {
   const idle = new Map<string, ReusableCopy>();
   const jobs = createPrivateCopyJobs(spawn);
   const landings = new Set<Promise<unknown>>();
   const removals = new Set<Promise<void>>();
   let closed = false;
   const discard = (copy: Pick<ReusableCopy, "home">): Promise<void> => {
-    const removal = discardPrivateCopy(copy.home);
+    const removal = discardPrivateCopy(copy.home, platform);
     removals.add(removal);
     void removal.then(() => removals.delete(removal));
     return removal;

@@ -3,7 +3,7 @@ import { watch as watchDirectory, type FSWatcher } from "node:fs"
 import { basename } from "node:path"
 import { canonicalPathWithMissingTail } from "../../../infra/platform/files/canonical-path.js"
 import type { ReplacementBlocker } from "../executor/replacement-blockers.js"
-import { createReplacementOwner, type ReplacementOwner } from "./replacement-owner.js"
+import { accountBlockers, createReplacementOwner, type ReplacementOwner } from "./replacement-owner.js"
 import { createServiceRestart } from "./service-restart.js"
 import { createServiceFont } from "./installation/service-font.js"
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
@@ -31,6 +31,7 @@ import { createAccountService } from "./account-service.js"
 import { claimSettledProject } from "../place/settle-project-place.js"
 import { findLeftProjects } from "./projects/left-projects.js"
 import { createProjectWakes } from "./projects/project-wakes.js"
+import { createFileEventServiceWatch } from "./file-event-service-watch.js"
 import type { ServeHolds } from "./serve-lifetime.js"
 import type { ListedChats, ListedChatsOptions } from "../projections/catalog/listed-chats.js"
 import { createAccountSocketRouter } from "./connections/account-socket-router.js"
@@ -46,7 +47,7 @@ import { webSocketServerLayer } from "./connections/web-socket-server.js"
 import { createControlUiAssets, type ControlUiAssets } from "./web-serving/control-ui-assets.js"
 import { serveControlUiStatic } from "./web-serving/control-ui-static.js"
 import type { AccountHubOptions, Hub } from "./web-serving/hub.js"
-import { startAccountWebAddresses, type AccountWebAddresses, type ProjectBrowserState } from "./account-web-addresses.js"
+import { startAccountWebAddresses, type AccountWebAddresses, type ProjectBrowserState } from "./web-serving/account-web-addresses.js"
 import { createAccountFeed } from "./connections/account-feed.js"
 import { createProjectManagement } from "./project-management/project-management.js"
 import { createProjectStates } from "./known/project-states.js"
@@ -202,9 +203,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
   // The account module services start only once admission opens. Every open
   // project hands this one report of them to its own modules.
   const accountModules = createAccountModules()
-  // The one replacement state for the account. Its blockers are read from
-  // every project slot: a project still opening is itself a blocker, an open
-  // one answers from its composition, and a closing or failed one holds nothing.
+  // The one replacement state for the account.
   const replacement = createReplacementOwner({ blockers: () => blockers(), retire: options.retire })
   // A person's restart from a web client moves the service through the same
   // owner as the terminal's restart.
@@ -221,17 +220,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     ? { lane: "installed", userDataRoot: options.userDataRoot }
     : options.source?.snapshot === undefined ? undefined : { lane: "dev", snapshot: options.source.snapshot }
   const buildProof = fallbackBuild === undefined ? undefined : createBuildFallback({ build: fallbackBuild, request: (trigger) => replacement.request(trigger) })
-  const blockers = async (): Promise<readonly ReplacementBlocker[]> => {
-    const reports = await Promise.all([...projects.slots()].map(async ([id, slot]): Promise<readonly ReplacementBlocker[]> => {
-      if (slot.state === "opening") {
-        const { root, label } = options.registry.entry(id)
-        return [{ projectRoot: root, projectLabel: label, reason: "opening" }]
-      }
-      if (slot.state === "open") return slot.runtime.composition.blockers()
-      return []
-    }))
-    return reports.flat()
-  }
+  const blockers = () => accountBlockers(projects.slots(), options.registry)
   const awakeForPhone = (id: ProjectId): boolean => accountModules.services().some((service) => service.phoneKeepAwake?.held(id) === true)
   // Every client that attaches uses the project, also one that was open
   // already, so the last use never waits for the next open. A reconnect counts
@@ -651,12 +640,21 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         }
       },
     })
+    // The file-event service belongs to the machine, so the account checks it
+    // once for every project (PI-INTERACTION-303).
+    const fileEventService = createFileEventServiceWatch({
+      run,
+      openProjects: () => [...projects.slots().values()].flatMap((slot) => slot.state === "open" ? [slot.runtime.composition.notify] : []),
+    })
     // A project holds the serve from the moment its open is accepted until its
     // slot is gone; a failed open that kept no runtime holds nothing. Every slot
     // change can move the account's blockers, so the owner is told.
     const heldProjects = new Set<ProjectId>()
     projects.watch((id, slot) => {
-      if (slot?.state === "open") slot.runtime.restorePhoneHold?.()
+      if (slot?.state === "open") {
+        slot.runtime.restorePhoneHold?.()
+        fileEventService.projectOpened(slot.runtime.composition.notify)
+      }
       if (slot === undefined || (slot.state === "failed" && slot.runtime === undefined)) heldProjects.delete(id)
       else heldProjects.add(id)
       options.holds?.setProjectCount(heldProjects.size)
@@ -703,6 +701,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         // The first check waits for the coordinator's own deferral, so neither
         // a first attach nor a first frame waits on it.
         updates.start(accountConfigOwner)
+        fileEventService.start()
       },
       blockers,
       replacement,
@@ -731,6 +730,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         try {
           projects.closeAdmission()
           accountRootWatcher?.close()
+          await fileEventService.dispose()
           // A clone in progress stops with the service; its folder goes with it.
           await projectClone.dispose()
           await accountModuleReconciliation.settled()

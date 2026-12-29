@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 
 import type { ProjectId } from "../../../../src/infra/projects/project-records.js"
 import type { AccountService, ProjectSlot } from "../../../../src/orchestration/app-service/account/account-service.js"
-import { startAccountWebAddresses, type ProjectBrowserState } from "../../../../src/orchestration/app-service/account/account-web-addresses.js"
+import { startAccountWebAddresses, type ProjectBrowserState } from "../../../../src/orchestration/app-service/account/web-serving/account-web-addresses.js"
 import { createProjectStates } from "../../../../src/orchestration/app-service/account/known/project-states.js"
 import type { ControlUiAssetState } from "../../../../src/orchestration/app-service/account/web-serving/control-ui-assets.js"
 import { createAccountHubHandler, type AccountHubOptions, type AccountHubProject } from "../../../../src/orchestration/app-service/account/web-serving/hub.js"

@@ -2,6 +2,9 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { SourceChange } from "../../../infra/update/distribution/source-snapshot.js"
 import type { BuildFallbackTrigger } from "../../update/build-fallback.js"
+import type { ProjectId } from "../../../infra/projects/project-records.js"
+import type { AccountProjectRegistry } from "./account-project-registry.js"
+import type { ProjectSlot } from "./account-service.js"
 import { delaysReplacement, sameBlockers, type ReplacementBlocker, type ReplacementState } from "../executor/replacement-blockers.js"
 
 const log = Log.create({ service: "replacement-owner" })
@@ -48,6 +51,23 @@ export interface ReplacementOwner {
   refresh(): void
   subscribe(listener: (state: ReplacementState) => void): () => void
   dispose(): void
+}
+
+/** Every blocker of the account, read from every project slot: a project still opening is itself a blocker, an open one
+ *  answers from its composition, and a closing or failed one holds nothing. */
+export async function accountBlockers(
+  slots: ReadonlyMap<ProjectId, ProjectSlot<{ readonly composition: { readonly blockers: () => Promise<readonly ReplacementBlocker[]> } }>>,
+  registry: Pick<AccountProjectRegistry, "entry">,
+): Promise<readonly ReplacementBlocker[]> {
+  const reports = await Promise.all([...slots].map(async ([id, slot]): Promise<readonly ReplacementBlocker[]> => {
+    if (slot.state === "opening") {
+      const { root, label } = registry.entry(id)
+      return [{ projectRoot: root, projectLabel: label, reason: "opening" }]
+    }
+    if (slot.state === "open") return slot.runtime.composition.blockers()
+    return []
+  }))
+  return reports.flat()
 }
 
 export function createReplacementOwner(deps: ReplacementOwnerDeps): ReplacementOwner {

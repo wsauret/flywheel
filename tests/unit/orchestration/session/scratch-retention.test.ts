@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ensureSessionDir, resolveSessionDir, PRIVATE_COPY_RECORD } from "../../../../src/infra/platform/files/paths";
@@ -6,7 +6,8 @@ import type { OwnedCommandRunner } from "../../../../src/infra/owned-command";
 import { mutationGitDirectoryName, mutationGitRuntimeExists, prepareMutationGitEnvironment } from "../../../../src/orchestration/agent-runtime/tools/bash/git/bash-git-wrapper";
 import { sweepIdleScratch } from "../../../../src/orchestration/session/persistence/storage/session-artifacts";
 import { temporaryDirectories } from "../../../helpers/directories";
-import { projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
+import type { ContainedDirectory } from "../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
+import { openExistingStateDirectory, projectStateDir } from "../../../../src/infra/platform/files/project-state-directory.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** The sweep's retention contract: an entry over 100 MiB that nobody wrote to
@@ -103,6 +104,69 @@ describe("the idle scratch sweep", () => {
 
     expect(fs.existsSync(path.join(scratch, "mutations", "unfinished"))).toBe(false);
     expect(fs.existsSync(recorded)).toBe(true);
+  });
+
+  it("removes what an interrupted deletion left in the ignored folder after an hour, also while other copies are deleted there", async () => {
+    const projectRoot = temporaryDirectory("flywheel-scratch-retention-");
+    const scratch = scratchOf(projectRoot, "session-interrupted");
+    const ignored = path.join(scratch, "mutations", ".ubd");
+    plantFile(path.join(ignored, "interrupted", "tree", "a.ts"), 128);
+    const recorded = plantFile(path.join(scratch, "mutations", "recorded", PRIVATE_COPY_RECORD), 64);
+    const { runGit } = recordingGit();
+    const sweep = (after: number) => sweepIdleScratch({ stateDir: projectStateDir(projectRoot), now: Date.now() + after, signal: new AbortController().signal, runGit, mutationGit });
+    const hour = 60 * 60 * 1000;
+
+    expect((await sweep(hour / 6)).removedEntries).toBe(0);
+    // Another deletion renamed its copy into the folder a moment before the sweep.
+    const running = path.join(ignored, "running");
+    fs.mkdirSync(running);
+    const recent = new Date(Date.now() + 2 * hour);
+    for (const written of [running, ignored]) fs.utimesSync(written, recent, recent);
+    expect((await sweep(2 * hour)).removedEntries).toBe(1);
+    expect(fs.readdirSync(ignored)).toEqual(["running"]);
+
+    // The folder itself goes once no deletion uses it.
+    await sweep(4 * hour);
+    expect(fs.existsSync(ignored)).toBe(false);
+    expect(fs.existsSync(recorded)).toBe(true);
+  });
+
+  it.each([["darwin", ["mutations/.ubd/unfinished"]], ["linux", ["mutations/unfinished"]]] as const)("deletes a copy that no discard finished where %s sends the fewest file events", async (platform, expected) => {
+    const projectRoot = temporaryDirectory("flywheel-scratch-retention-");
+    const scratch = scratchOf(projectRoot, "session-unfinished");
+    plantFile(path.join(scratch, "mutations", "unfinished", "tree", "a.ts"), 128);
+    const probe = openExistingStateDirectory(projectStateDir(projectRoot));
+    if (!probe) throw new Error("The planted project has no state directory");
+    const removed: string[] = [];
+    const directoryType: ContainedDirectory = Object.getPrototypeOf(probe);
+    const removeTree = directoryType.removeTree;
+    using _removals = spyOn(directoryType, "removeTree").mockImplementation(function (this: ContainedDirectory, name: string) {
+      removed.push(path.relative(fs.realpathSync(scratch), path.join(this.canonicalPath(), name)).split(path.sep).join("/"));
+      removeTree.call(this, name);
+    });
+    probe.close();
+    const { runGit } = recordingGit();
+
+    await sweepIdleScratch({ stateDir: projectStateDir(projectRoot), now: Date.now() + 2 * 60 * 60 * 1000, signal: new AbortController().signal, runGit, mutationGit, platform });
+
+    expect(removed).toEqual([...expected]);
+    expect(fs.existsSync(path.join(scratch, "mutations", "unfinished"))).toBe(false);
+  });
+
+  it("removes a link in place of the ignored folder without following it, and still sweeps the other copies", async () => {
+    const projectRoot = temporaryDirectory("flywheel-scratch-retention-");
+    const mutations = path.join(scratchOf(projectRoot, "session-linked"), "mutations");
+    plantFile(path.join(mutations, "unfinished", "tree", "a.ts"), 128);
+    const kept = plantFile(path.join(temporaryDirectory("flywheel-scratch-outside-"), "copy", "a.ts"), 128);
+    fs.symlinkSync(path.dirname(path.dirname(kept)), path.join(mutations, ".ubd"), "junction");
+    const { runGit } = recordingGit();
+
+    await sweepIdleScratch({ stateDir: projectStateDir(projectRoot), now: Date.now() + 2 * 60 * 60 * 1000, signal: new AbortController().signal, runGit, mutationGit });
+
+    expect(fs.existsSync(path.join(mutations, "unfinished"))).toBe(false);
+    // macOS may have made a real, empty folder in its place.
+    expect(fs.lstatSync(path.join(mutations, ".ubd"), { throwIfNoEntry: false })?.isSymbolicLink() ?? false).toBe(false);
+    expect(fs.existsSync(kept)).toBe(true);
   });
 
   it("removes each idle Git shim folder whatever its size, and keeps a fresh one and the current runtime's", async () => {

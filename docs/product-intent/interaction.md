@@ -494,6 +494,10 @@ A dropped connection to the runtime that recovers is invisible: nothing is annou
 
 When the background service stops within a minute of serving, more than once in a row, every client that is attached to it or that starts it shows one warning while it serves again. The warning names the last cause and says that Flywheel starts the service again and that open sessions continue when it starts. The warning adds no control, asks nothing, and never blocks input, and it disappears on its own once the service has served for a minute. One such stop that recovers shows nothing.
 
+## PI-INTERACTION-303: A broken macOS file-event service shows a warning
+
+On macOS, when the system's file-event service holds more than 1 GB of memory, Flywheel shows one warning that names the problem and the command that restarts the service. The warning clears when the service recovers.
+
 ## PI-INTERACTION-117: Failed session restores are explained
 
 When Flywheel cannot restore a project's sessions after its process stops, every client says so until a later restore succeeds. The message gives the cause in plain words when one is known, such as commands that did not stop or history that could not be repaired.

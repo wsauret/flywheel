@@ -481,7 +481,8 @@ describe("reusing a private copy", () => {
   // Windows has no POSIX write permission, and root removes entries whatever the mode, so neither makes the refresh fail this way.
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("takes a new copy at the new home when the refresh fails", async () => {
     const fixture = project();
-    const pool = createPrivateCopyPool({ probe: noSurvivor });
+    // A deletion in place on every host, so the cleanup below finds the stuck directory where it was made.
+    const pool = createPrivateCopyPool({ probe: noSurvivor, platform: "linux" });
     const first = await fixture.take(pool);
     // A directory the command left without write permission cannot be emptied, so the mirror fails.
     const stuck = path.join(first.copyRoot, "stuck");
