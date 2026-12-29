@@ -1,0 +1,220 @@
+tests/unit/orchestration/app-service/account-service-hub-state.test.ts
+  h_4b47e9e4a8b456 127-128,139-149,161-162,164,168,180-189,203-205
+tests/unit/orchestration/app-service/hub-page.test.ts
+  h_4b47e9e4a8b456 9,32-37,50-54,61,84-86,116-141
+src/orchestration/app-service/account/connections/account-socket-router.ts
+  h_4b47e9e4a8b456 4-5,43-54,107,215,223-225
+src/orchestration/app-service/background/project-discovery.ts
+  h_4b47e9e4a8b456 1-103
+tests/unit/orchestration/app-service/account/project-management/project-picker.test.ts
+  h_4b47e9e4a8b456 1-278
+webview/src/app/sessions/sessions-sheet.tsx
+  h_4b47e9e4a8b456 28-30
+src/protocol/client/projects/add-project.ts
+  h_4b47e9e4a8b456 1-79
+tests/unit/orchestration/app-service/account/connections/bun-socket-rpc.test.ts
+  h_4b47e9e4a8b456 150
+src/protocol/client/session/account-feed-reader.ts
+  h_4b47e9e4a8b456 36-37,83,141-143,147,155-156,169,171,196
+src/protocol/client/projects/account-projects-reader.ts
+  h_4b47e9e4a8b456 1,10
+src/protocol/runtime/project-offers.ts
+  h_4b47e9e4a8b456 1-43
+src/orchestration/modules/remote/account-relay-service.ts
+  h_4b47e9e4a8b456 8,15,113,126,171,305,352-370
+src/tui/hooks/overlays/modals/projects/use-projects-modal-types.ts
+  h_4b47e9e4a8b456 17-18
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 105-106
+src/tui/modals/session-picker/picker-helpers.ts
+  h_4b47e9e4a8b456 1,53-55
+tests/unit/tui/shell/terminal/session-drawer.test.tsx
+  h_4b47e9e4a8b456 2,4,16-87,89-90,105,384-385
+tests/unit/tui/hooks/overlays/modals/session/_session-project-list.ts
+  h_4b47e9e4a8b456 89-91
+src/orchestration/app-service/account/connections/project-of-client.ts
+  h_4b47e9e4a8b456 5,34-41
+webview/src/app/sessions/rows/add-project.tsx
+  h_4b47e9e4a8b456 1-103
+  h_4b47e9e4a8b456 104-106
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 54-91,316-318
+webview/src/client/input/input-reload.test.ts
+  h_4b47e9e4a8b456 525-540
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-content-search.test.ts
+  h_4b47e9e4a8b456 12-43
+src/tui/shell/terminal/session-drawer.tsx
+  h_4b47e9e4a8b456 76,101-104,119
+src/orchestration/app-service/account/connections/web-socket-server.ts
+  h_4b47e9e4a8b456 204
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 58-59,65
+src/tui/modals/session-picker/session-picker-row.tsx
+  h_4b47e9e4a8b456 9,48,98-103,145-157
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 9,20,26,61-62,72-73,88-93,107-108,115-116,133,161,193,210,257-259,261,286,291,322-330,363,366-369,389-390,398,422-424,429-436
+src/tui/hooks/overlays/modals/projects/use-projects-modal.ts
+  h_4b47e9e4a8b456 300-305,321
+webview/phone/relay-host.test.ts
+  h_4b47e9e4a8b456 170-221
+tests/unit/tui/hooks/_session-modal-fixtures.ts
+  h_4b47e9e4a8b456 106,137
+src/orchestration/app-service/account/account-service.ts
+  h_4b47e9e4a8b456 19-30,227,467
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 55-56,65
+tests/unit/orchestration/app-service/account/connections/account-socket-router.test.ts
+  h_4b47e9e4a8b456 25,575-578,599-600,615-616,622
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 471-472,474
+tests/unit/orchestration/app-service/background/worker-background-client.test.ts
+  h_4b47e9e4a8b456 61
+tests/unit/tui/shell/terminal/session-drawer-layout.test.tsx
+  h_4b47e9e4a8b456 4,7-8,17-113,169-209
+tests/unit/orchestration/modules/remote/machine-channel.test.ts
+  h_4b47e9e4a8b456 13,81-96,123-138
+webview/local/main.tsx
+  h_4b47e9e4a8b456 7,18-33
+webview/src/client/session/account/account-sessions.ts
+  h_4b47e9e4a8b456 1,13,16-19,25,29
+src/orchestration/app-service/background/runtime-background-worker.ts
+  h_4b47e9e4a8b456 34,187
+tests/unit/protocol/client/projects/add-project.test.ts
+  h_4b47e9e4a8b456 1-17
+src/tui/modals/session-picker/project-facts-pane.tsx
+  h_4b47e9e4a8b456 6,12,32,55-57,76-94
+src/tui/hooks/overlays/modals/session/create-add-project.ts
+  h_4b47e9e4a8b456 1-193
+tests/unit/orchestration/app-service/account-service-lifecycle.test.ts
+  h_4b47e9e4a8b456 249
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 5,623-635,647
+webview/src/host.ts
+  h_4b47e9e4a8b456 9,77-80,137-138
+webview/src/modules/remote/runtimes.tsx
+  h_4b47e9e4a8b456 4-5,259,344-347,418-422,425,430,435-439
+webview/src/app/sessions/account-arrival.test.ts
+  h_4b47e9e4a8b456 37-199,222-256
+  h_4b47e9e4a8b456 200-221
+src/cli/account-service/runtime-attach.ts
+  h_4b47e9e4a8b456 15,239
+src/tui/terminal/keymap/projects-view-keys.ts
+  h_4b47e9e4a8b456 1,9
+docs/guide.md
+  h_4b47e9e4a8b456 56-66
+src/tui/modals/projects/projects-modal.tsx
+  h_4b47e9e4a8b456 37,39,46-47,50,61,64
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 16,19,23-24,97-106,164-178,180-183,187-188,190-194,197,199-200,204,224,238,318,351-377,380-382,538,550-551,554,562-565,575-579,598,632,655-659,673,675-679,682,698
+webview/phone/relay-host.ts
+  h_4b47e9e4a8b456 74-75,84,110-115,130,133,159,168,180
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 119
+src/tui/terminal/keymap/session-list-keys.ts
+  h_4b47e9e4a8b456 27-34,42-43
+src/orchestration/app-service/account/account-web-addresses.ts
+  h_4b47e9e4a8b456 75,103,120
+src/orchestration/modules/remote/module.ts
+  h_4b47e9e4a8b456 34
+webview/local/gate.tsx
+  h_4b47e9e4a8b456 4-22
+  h_4b47e9e4a8b456 23-24
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-projects.test.ts
+  h_4b47e9e4a8b456 377
+webview/src/app/sessions/session-rail.tsx
+  h_4b47e9e4a8b456 37
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 44,58,496,498,502,526,607,612
+src/orchestration/app-service/account/web-serving/browser-sessions.ts
+  h_4b47e9e4a8b456 9,24-39,57,86
+webview/src/app/sessions/session-actions.ts
+  h_4b47e9e4a8b456 143-145,152-156
+  h_4b47e9e4a8b456 146,148,150,157-159,164
+src/tui/modals/session-picker/session-reading-pane.tsx
+  h_4b47e9e4a8b456 16,90,136-138,154-156
+src/tui/modals/session-picker/picker-rows.ts
+  h_4b47e9e4a8b456 10,227-232
+webview/src/client/input/input-reload.ts
+  h_4b47e9e4a8b456 19,32,52-53,59
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 779,843-855,959
+src/orchestration/app-service/account/project-management/project-picker.ts
+  h_4b47e9e4a8b456 1-224
+src/orchestration/app-service/account/web-serving/hub.page.js
+  h_4b47e9e4a8b456 13-14,60-61,66-113,120,144-145,150-151,181
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 9,29-41,49-50,95,100-102,106-109
+webview/src/app/controls/icons.tsx
+  h_4b47e9e4a8b456 59
+src/tui/modals/session-picker/session-list-column.tsx
+  h_4b47e9e4a8b456 6-7,19-22,53-56,62
+tests/unit/webview/local-route.test.ts
+  h_4b47e9e4a8b456 88-92,107,227-238
+webview/src/app/client-context.ts
+  h_4b47e9e4a8b456 72
+tests/unit/tui/shell/terminal/terminal-projects-view.test.tsx
+  h_4b47e9e4a8b456 3,35-60
+webview/src/app/sessions/sessions-screen.tsx
+  h_4b47e9e4a8b456 37
+webview/local/account.ts
+  h_4b47e9e4a8b456 3-4,10-21,31-38,93,96,126,138
+src/protocol/runtime/account-attach.ts
+  h_4b47e9e4a8b456 3,87-88,114,228-231,472-475
+webview/src/app/sessions/preview/session-preview-fixture.tsx
+  h_4b47e9e4a8b456 77
+src/cli/account-service/account-module-request.ts
+  h_4b47e9e4a8b456 1-24
+webview/src/modules/remote/sheet.test.ts
+  h_4b47e9e4a8b456 33-56
+tests/unit/orchestration/app-service/web-socket-rpc.test.ts
+  h_4b47e9e4a8b456 69
+src/orchestration/app-service/account/web-serving/hub.ts
+  h_4b47e9e4a8b456 3,8-10,44,47-49,93,114-116,138,165-167,170,214-216,272-275,277,297-308,310-314
+src/tui/shell/terminal/terminal-projects-view.tsx
+  h_4b47e9e4a8b456 19,31
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 63,79
+tests/unit/orchestration/app-service/web-hub.test.ts
+  h_4b47e9e4a8b456 23,31-32,94,102,182-185,187-194
+tests/unit/orchestration/app-service/runtime-worker-imports.test.ts
+  h_4b47e9e4a8b456 32-39
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 13,37-54,168,186
+src/orchestration/app-service/background/worker-background-client.ts
+  h_4b47e9e4a8b456 13,60-61,158
+src/tui/modals/projects/projects-modal-types.ts
+  h_4b47e9e4a8b456 31
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 335,337-341
+docs/privacy.md
+  h_4b47e9e4a8b456 89-90
+webview/src/index.ts
+  h_4b47e9e4a8b456 257
+docs/product-intent/local-access.md
+  h_4b47e9e4a8b456 31
+src/protocol/modules/remote/project-creation.ts
+  h_4b47e9e4a8b456 5,69-70,104,109-110,210-229
+src/tui/hooks/overlays/modals/session/use-session-modal-types.ts
+  h_4b47e9e4a8b456 5,19,81-82
+webview/src/modules/remote/semantic-rows-fixture.tsx
+  h_4b47e9e4a8b456 7,13,18,34
+src/protocol/modules/remote/relay-client.ts
+  h_4b47e9e4a8b456 4,10,42,51-53,104,487-505
+src/orchestration/app-service/account/projects/account-module-services.ts
+  h_4b47e9e4a8b456 9,91-92
+webview/src/modules/remote/runtimes.css
+  h_4b47e9e4a8b456 132
+webview/src/app/sessions/session-browser.tsx
+  h_4b47e9e4a8b456 3,54-59,61,66,69,73,75-76,78-79,81-88,92-93,95,119,156-158,166,179,181,193-206,209-211,214
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c3a1828e1974b8d39d823fdd0c32e2d85143786f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
