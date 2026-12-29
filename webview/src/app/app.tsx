@@ -28,6 +28,7 @@ import { ConversationBody } from "./composer/conversation-body.js"
 import { RuntimeFaultNotice } from "./toolbar/composer-status.js"
 import { FindBar } from "./transcript/reading/find-bar.js"
 import { FindProvider } from "./transcript/reading/find-target.js"
+import { createShownTheme } from "../client/reading/shown-theme.js"
 import { createThemeStyle } from "./sheets/settings/theme-style.js"
 import { ConfirmDialog, PromptDialog, Toasts, type Toast } from "./dialogs/dialogs.js"
 import { PersistentPane } from "./screens/persistent-pane.js"
@@ -160,7 +161,7 @@ export function App(props: AppProps) {
   const [state, setState] = createSignal(projectFrame(props.session))
   const accountHost = props.host.capabilities.account
   const account = accountHost && createAccountSessions(accountHost, props.host.initialAccountTarget)
-  const themeStyle = createThemeStyle(() => state().settings?.theme, !!account)
+  const themeStyle = createThemeStyle(createShownTheme(() => state().settings), !!account)
   const onThemeBackground = props.host.onThemeBackground
   if (onThemeBackground) {
     const background = createMemo(() => themeStyle()?.["--fw-bg"])

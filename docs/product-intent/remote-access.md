@@ -40,7 +40,7 @@ On a touch screen, swiping a row left reveals its controls, on one row at a time
 
 ## PI-REMOTE-042: The phone app wears the chosen theme edge to edge
 
-On the phone, the chosen theme colors the whole screen that the page draws: the installed app's status bar area, the header, and the space around the soft keyboard. A theme change while the app is open recolors them at once. The status bar area never covers the header's text. The keyboard and the browser's bar above it keep the appearance that the phone's system settings give them.
+On the phone, the chosen theme colors the whole screen that the page draws: the installed app's status bar area, the header, and the space around the soft keyboard. A theme change while the app is open recolors them at once. The app keeps the chosen theme while it opens another project or loads again. The status bar area never covers the header's text. The keyboard and the browser's bar above it keep the appearance that the phone's system settings give them.
 
 ## PI-REMOTE-006: A user can host their own relay
 

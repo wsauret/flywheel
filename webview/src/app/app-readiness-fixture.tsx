@@ -29,7 +29,7 @@ interface HeldProject {
   localSubmissions: readonly LocalChatSubmission[]
 }
 
-export function createAppReadiness(options: { readonly phone?: boolean; readonly watching?: boolean; readonly account?: AccountHostCapability; readonly initialAccountTarget?: AccountTarget; readonly push?: PushHostCapability; readonly cold?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection } = {}) {
+export function createAppReadiness(options: { readonly phone?: boolean; readonly watching?: boolean; readonly account?: AccountHostCapability; readonly initialAccountTarget?: AccountTarget; readonly push?: PushHostCapability; readonly cold?: boolean; readonly settingsUnread?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection } = {}) {
   const changes = new Set<() => void>()
   const sent: string[] = []
   const uses: string[] = []
@@ -64,6 +64,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   }
   const idle = fakeViewState()
   let theme: string | undefined
+  let settingsRead = !options.settingsUnread
   const session = fakeRuntimeSession({
     sessionId: options.child ? "chat-1" : options.chat ? "chat" : undefined, rootSessionId: options.chat || options.child ? "chat" : undefined,
     get projectRoot() { return held.projectRoot },
@@ -84,7 +85,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     send: async (text) => { sent.push(text) },
     openNew: async () => { newChats.push("opened") },
     recordCommandUse: async name => { uses.push(name) },
-    get settings() { return this.panelSettings },
+    get settings() { return settingsRead ? this.panelSettings : undefined },
     get panelSettings() { return fakePanelSettings({
       theme,
       moduleIds: options.moduleIds ?? (options.phone ? WEB_MODULES.filter((module: WebModule) => module.hostPresence).map(module => module.id) : []),
@@ -119,8 +120,9 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     themeBackgrounds,
     needsYou,
     newChats,
-    theme(name: string) {
+    theme(name: string | undefined) {
       theme = name
+      settingsRead = true
       for (const listener of changes) listener()
     },
     capture: () => capture(),
