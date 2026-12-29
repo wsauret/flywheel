@@ -1,0 +1,28 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 263
+scripts/claude-plugin-host.ts
+  h_4b47e9e4a8b456 10,50
+src/agent-skills/implementation/SKILL.md
+  h_4b47e9e4a8b456 51
+src/orchestration/modules/subagents/execution/prompts.ts
+  h_4b47e9e4a8b456 71-74,91
+src/orchestration/modules/subagents/tool.ts
+  h_4b47e9e4a8b456 101
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 139
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 840,887
+tests/unit/orchestration/agent-runtime/subagent/prompts.test.ts
+  h_4b47e9e4a8b456 3,64-65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fbb14abdbc6702b080241556e0c15664987c270c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
