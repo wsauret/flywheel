@@ -50,8 +50,8 @@ export function chatRowId(project: string, sessionId: string): string {
 }
 
 /** The rows of the list. One project shows Needs you, Working, and Recent.
- *  Several show Needs you over all of them and then one group for each
- *  (PI-INTERACTION-184). A filter shows its matches with no headings. */
+ *  Several show Needs you and Working over all of them and then one group for
+ *  each (PI-INTERACTION-184). A filter shows its matches with no headings. */
 export function pickerRowsFor(input: PickerRowsInput): PickerRows {
   const { list, catalogOf } = input
   const several = list.projects.length > 1
@@ -77,7 +77,7 @@ export function pickerRowsFor(input: PickerRowsInput): PickerRows {
   return { rows, beyond, totalMatches: rows.filter(isSelectablePickerRow).length, capped: false, effectiveHighlightQuery: "" }
 }
 
-type RowOf = (entry: AccountListedChat, shown?: Pick<PickerSessionRow, "projectName" | "namesWork">) => PickerSessionRow
+type RowOf = (entry: AccountListedChat, shown?: Pick<PickerSessionRow, "projectName">) => PickerSessionRow
 type NameOf = (entry: AccountListedChat) => Pick<PickerSessionRow, "projectName">
 type CorruptOf = (project: FeedProjectChats) => PickerCorruptRow[]
 
@@ -109,8 +109,12 @@ function waitingRows(project: FeedProjectChats): PickerRow[] {
 function projectRows({ list, front, removalFor, colorFor, previewSize = SESSION_LIST_PREVIEWS[0] }: PickerRowsInput, rowOf: RowOf, nameOf: NameOf, corruptOf: CorruptOf): Pick<PickerRows, "rows" | "beyond"> {
   const rows: PickerRow[] = []
   const beyond = new Set<string>()
-  if (list.needsYou.length > 0) rows.push({ kind: "header", id: "header:Needs you", label: "Needs you" }, ...list.needsYou.map((entry) => rowOf(entry, nameOf(entry))))
-  for (const { project, path, working, recent } of list.projects) {
+  for (const [label, entries] of [["Needs you", list.needsYou], ["Working", list.working]] as const) {
+    if (entries.length === 0) continue
+    if (rows.length > 0) rows.push(spacer(label))
+    rows.push({ kind: "header", id: `header:${label}`, label }, ...entries.map((entry) => rowOf(entry, nameOf(entry))))
+  }
+  for (const { project, path, recent } of list.projects) {
     const { id: projectId, state, chats, listed } = project
     if (rows.length > 0) rows.push(spacer(projectId))
     const words = projectStateWords(state)
@@ -120,10 +124,9 @@ function projectRows({ list, front, removalFor, colorFor, previewSize = SESSION_
     const failure = projectFailure(project)
     if (failure !== undefined) rows.push({ kind: "note", id: `failure:${projectId}`, text: failure, failed: true })
     else if (chats.kind === "reading" && listed.length === 0) rows.push({ kind: "note", id: `reading:${projectId}`, text: "Reading sessions…", failed: false })
-    for (const entry of working) rows.push(rowOf(entry, { namesWork: true }))
     let hasMore = false
     for (const [index, entry] of recent.entries()) {
-      const row = rowOf(entry, { namesWork: true })
+      const row = rowOf(entry)
       rows.push(row)
       if (index >= previewSize && !row.chat.active && row.id !== front) {
         beyond.add(row.id)

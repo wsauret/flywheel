@@ -54,7 +54,7 @@ export interface PickerSessionRow extends ChatRow {
    *  shows under its title (PI-INTERACTION-186). */
   readonly stopped?: Pick<NonNullable<AccountFeedChat["stopped"]>, "ending" | "firstLine">
   /** Whether `working` stands in the time column of a chat whose agent works,
-   *  as in a project's group, which has no Working heading. */
+   *  as in a search over several projects, which has no headings. */
   readonly namesWork?: true
 }
 

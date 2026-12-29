@@ -106,7 +106,7 @@ describe("the Sessions list of several projects", () => {
       pressCtrl(t.modals, "p")
       expect(t.keys()).toContain("ctrl+p unpin")
       expect(t.selected()).toBe("b/old")
-      expect(t.labels()).toEqual(["a", "a/new", "a/old", "", "b", "b/working", "b/active", "b/middle", "b/old", "b/new"])
+      expect(t.labels()).toEqual(["Working", "b/working", "", "a", "a/new", "a/old", "", "b", "b/active", "b/middle", "b/old", "b/new"])
       expect(t.calls).toEqual([])
     })
     await withList({ userDataRoot, projects: [other, { ...group(true), root: "/work/moved-b" }] }, (t) => {
@@ -127,6 +127,11 @@ describe("the Sessions list of several projects", () => {
     await withList({ projects: [beta, alpha], connected: ["a"], front: { project: "a", sessionId: "a2" } }, async (t) => {
       t.hook.openSessionsModal()
       expect(t.labels()).toEqual(["a", "a/a1", "a/a2", "", "b", "b/b1", "b/b2"])
+      expect(t.selected()).toBe("a/a2")
+      // The chat in front stays selected where Working takes it out of its project's group.
+      t.hook.closeSessionsModal()
+      t.setProjects([feedProject("b", [feedChat("b-busy", { working: true, lastActiveAt: 2_000 }), ...chats("b1", "b2")]), { ...alpha, listed: alpha.listed.map((chat) => chat.id === "a2" ? { ...chat, working: true } : chat) }])
+      t.hook.openSessionsModal()
       expect(t.selected()).toBe("a/a2")
       t.select("b/b2")
       t.enter()
@@ -373,12 +378,12 @@ describe("the Sessions list of several projects", () => {
     })
   })
 
-  it("starts in the highlighted project from Needs you, a heading, View all, and search but not a global miss", async () => {
-    const many = feedProject("b", [...chats("one", "two", "three", "four", "five", "six"), feedChat("ask", { question: { openedAt: 1 } })])
+  it("starts in the highlighted project from Needs you, Working, a heading, View all, and search but not a global miss", async () => {
+    const many = feedProject("b", [...chats("one", "two", "three", "four", "five", "six"), feedChat("ask", { question: { openedAt: 1 } }), feedChat("busy", { working: true })])
     await withList({ projects: [alpha, many], connected: [alpha.id, many.id],
       search: { [many.id]: async () => ({ chats: [{ sessionId: "six", entryId: "id", snippet: "[match]" }] }) },
     }, async (t) => {
-      for (const [query, label] of [["", "b/ask"], ["", "b"], ["", "View all 7"], ["one", "b/one"], ["match", "b/six"]] as const) {
+      for (const [query, label] of [["", "b/ask"], ["", "b/busy"], ["", "b"], ["", "View all 8"], ["one", "b/one"], ["match", "b/six"]] as const) {
         t.hook.openSessionsModal()
         t.hook.handleSessionFilter(query)
         await settle()
@@ -391,7 +396,7 @@ describe("the Sessions list of several projects", () => {
       pressCtrl(t.modals, "n")
       expect(t.calls).toEqual([])
       t.hook.handleSessionFilter("")
-      t.select("View all 7")
+      t.select("View all 8")
       t.enter()
       t.hook.handleSessionFilter("0a1b2c3d4e5f")
       pressCtrl(t.modals, "n")
@@ -408,7 +413,7 @@ describe("the Sessions list of several projects", () => {
     const other = feedProject("a", [])
     await withList({ userDataRoot: directory("drawer-size-"), projects: [other, project(6)] }, (t) => {
       t.hook.openSessionsModal()
-      expect(t.labels().slice(-8)).toEqual(["b/busy", "b/a", "b/b", "b/c", "b/d", "b/e", "b/f", "View all 10"])
+      expect(t.labels().slice(-8)).toEqual(["b", "b/a", "b/b", "b/c", "b/d", "b/e", "b/f", "View all 10"])
       t.select("View all 10")
       t.enter()
       expect(t.selected()).toBe("b/new")
@@ -416,7 +421,7 @@ describe("the Sessions list of several projects", () => {
       pressCtrl(t.modals, "p")
       t.modals.input({ name: "left" })
       t.setProjects([other, project(4)])
-      expect(t.labels().slice(-7)).toEqual(["b/busy", "b/a", "b/b", "b/c", "b/d", "b/old", "View all 8"])
+      expect(t.labels().slice(-7)).toEqual(["b", "b/a", "b/b", "b/c", "b/d", "b/old", "View all 8"])
     })
   })
 
@@ -477,10 +482,10 @@ describe("the Sessions list of several projects", () => {
       t.hook.openSessionsModal()
       t.select("b/same")
       expect(place()).toEqual(["b/same", 6])
-      t.setProjects(of({ ...same, working: true }))
-      expect(place()).toEqual(["b/same", 5])
-      t.setProjects(of({ ...same, question: { openedAt: 9 } }))
-      expect(place()).toEqual(["b/same", 1])
+      for (const [change, index] of [[{ working: true }, 1], [{}, 6], [{ question: { openedAt: 9 } }, 1]] as const) {
+        t.setProjects(of({ ...same, ...change }))
+        expect(place()).toEqual(["b/same", index])
+      }
       // A project whose folder got another name is still the same project.
       t.setProjects(of(same).map((project) => ({ ...project, root: `/work/renamed-${project.id}` })))
       expect(place()).toEqual(["b/same", 6])

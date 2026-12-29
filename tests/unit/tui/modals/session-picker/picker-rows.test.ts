@@ -51,14 +51,28 @@ describe("the rows of one project", () => {
 })
 
 describe("the rows of several projects", () => {
-  it("shows Needs you over all projects, then a group for each project with its working chats, its newest, and View all", () => {
+  it("shows Needs you and then Working over all projects, each row with its project, then a group for each project with its newest and View all", () => {
     const flywheel = feedProject("flywheel-dev", [chat("audit", 1), chat("slow", 3, { working: true, unread: true }), ...Array.from({ length: 6 }, (_, index) => chat(`old-${index}`, 10 + index))], { state: { kind: "open" } })
-    const data = feedProject("data", [chat("zone", 2, { question: { openedAt: NOW - 2 * HOUR } }), chat("done", 5, stopped(4)), chat("rules", 72)])
+    const data = feedProject("data", [chat("zone", 2, { question: { openedAt: NOW - 2 * HOUR } }), chat("done", 5, stopped(4)), chat("rules", 72), chat("long", 6, { working: true }), chat("new", 1, { working: true })])
     expect(lines(shownPickerRows(rowsOf([data, flywheel], { frontProject: "data" }), undefined))).toEqual([
       "Needs you", "  zone [data  2h]", "  done [data  4h]", "",
+      "Working", "  new [data  1h]", "  slow [flywheel-dev  3h]", "  long [data  6h]", "",
       "data  asleep", "  rules [3d]", "",
-      "flywheel-dev", "  slow [working]", "  audit [1h]", "  old-0 [10h]", "  old-1 [11h]", "  old-2 [12h]", "  old-3 [13h]", "  View all 8",
+      "flywheel-dev", "  audit [1h]", "  old-0 [10h]", "  old-1 [11h]", "  old-2 [12h]", "  old-3 [13h]", "  View all 8",
     ])
+  })
+
+  it("keeps the heading of a project whose chats all work, counts them under View all, and lists them in the view of that project", () => {
+    const busy = feedProject("busy", [chat("one", 1, { working: true }), chat("two", 2, { working: true })])
+    const part = feedProject("part", [chat("three", 3, { working: true }), ...Array.from({ length: 6 }, (_, index) => chat(`old-${index}`, 10 + index))])
+    const overview = rowsOf([busy, part], { front: chatRowId("busy", "two") })
+    expect(lines(shownPickerRows(overview, undefined))).toEqual([
+      "Working", "  one [busy  1h]", "  two [busy  2h]", "  three [part  3h]", "",
+      "busy  asleep", "",
+      "part  asleep", "  old-0 [10h]", "  old-1 [11h]", "  old-2 [12h]", "  old-3 [13h]", "  old-4 [14h]", "  View all 7",
+    ])
+    expect(firstHiddenChat(overview, "part")).toBe(chatRowId("part", "old-5"))
+    expect(lines(rowsOf([part], { scoped: true }).rows).slice(0, 5)).toEqual(["Working", "  three [3h]", "", "Recent", "  old-0 [10h]"])
   })
 
   it("says the state of each project, and why one has no whole list, and keeps its known chats", () => {
@@ -110,7 +124,11 @@ describe("the rows of several projects", () => {
     // Where no heading names the project, the row does, by the same path.
     const asking = copies.map((copy) => ({ ...copy, listed: copy.listed.map((listed) => ({ ...listed, question: { openedAt: 1 } })) }))
     expect(lines(rowsOf(asking).rows).slice(0, 3)).toEqual(["Needs you", "  same […/client/app  1h]", "  same […/server/app  2h]"])
+    const working = copies.map((copy) => ({ ...copy, listed: copy.listed.map((listed) => ({ ...listed, working: true })) }))
+    expect(lines(rowsOf(working).rows).slice(0, 3)).toEqual(["Working", "  same […/client/app  1h]", "  same […/server/app  2h]"])
     expect(lines(rowsOf(copies, { query: "same" }).rows)).toEqual(["  same […/client/app  1h]", "  same […/server/app  2h]"])
+    // Search has no headings, so a row says that its chat works.
+    expect(lines(rowsOf(working, { query: "same" }).rows)).toEqual(["  same […/client/app  working]", "  same […/server/app  working]"])
   })
 
   it("ends a group with the unreadable sessions of its connected project, and gives its chats their catalog rows", () => {

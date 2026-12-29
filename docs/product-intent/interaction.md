@@ -780,7 +780,7 @@ On a paired phone or in a local browser with access to the machine, one list sho
 
 ## PI-INTERACTION-184: The terminal session picker leads with sessions that need an answer
 
-The terminal session picker shows Needs you, then one group for each project. Needs you holds every session of every project with a question that waits for the person's answer, then every session that stopped unread, closed sessions included. Its rows name their project. Each project shows Working, a preview of Recent, and a new session action. Each row carries the mark that a tab in that state carries. While a session other than the one in front needs the person, the terminal shows how many do.
+The terminal session picker shows Needs you, then Working. Needs you lists sessions waiting for an answer, then sessions that stopped unread, closed sessions included. Working lists the remaining sessions whose agents are working. With several projects, both groups name the project on each row. Each project follows with a preview of Recent and a new session action. Each row carries the mark that a tab in that state carries. While a session other than the one in front needs the person, the terminal shows how many do.
 
 ## PI-INTERACTION-288: Each project preview keeps every active session in Recent
 
@@ -812,7 +812,7 @@ A session with agent messages that the person has not read shows an unread mark 
 
 ## PI-INTERACTION-282: The terminal session list stands beside the session that it shows
 
-The full-height terminal session list opens on the right unless the person chose the left. Each session shows its full title above changed line counts, its project under Needs you, and its time. Selection highlights every title line, leaving the details below on the drawer background. Muted counts for additions, changes, and removals brighten on selection. A read-only preview beside the list names the selected session's project, title, and statistics. Enter opens that session. Escape closes the list. The preview opens no tab, marks nothing read, and starts no project. A narrow terminal shows the list above the session.
+The full-height terminal session list opens on the right unless the person chose the left. Each session shows its full title above changed line counts and time. In a mixed list, Needs you and Working rows name their project. Selection highlights every title line, leaving details on the drawer background. Muted counts for additions, changes, and removals brighten on selection. A read-only preview beside the list shows the selected session's project, title, and statistics without opening tabs, marking sessions read, or starting projects. Enter opens the session. Escape closes the list. Narrow terminals show the list above the session.
 
 ## PI-INTERACTION-283: One key returns to the last session, one goes to the next that waits
 

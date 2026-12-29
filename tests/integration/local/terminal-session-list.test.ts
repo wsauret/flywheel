@@ -108,11 +108,12 @@ describe.skipIf(process.platform === "win32")("the Sessions list of a terminal w
 
   afterAll(async () => { await home.close() }, 60_000)
 
-  test("groups the chats by project, with the one in front first, a working chat, and a project that is asleep", async () => {
+  test("shows a working chat above the projects, then the chats by project, with the one in front first, and a project that is asleep", async () => {
     await openList()
-    const screen = await pane.until("gamma asleep", (shown) => /gamma +asleep/.test(shown) && chatsOf(shown, "beta").length === 2 && chatsOf(shown, "gamma").length === 2)
-    expect(listRows(screen).find((row) => row.endsWith("+ New"))?.trim()).toMatch(/^alpha +\+ New$/)
-    expect(chatsOf(screen, "beta")[0]).toMatch(/^[⠖⠲⠴⠦] Chat busy +working$/)
+    const screen = await pane.until("gamma asleep", (shown) => /gamma +asleep/.test(shown) && chatsOf(shown, "beta").length === 1 && chatsOf(shown, "gamma").length === 2)
+    expect(listRows(screen).find((row) => row.endsWith("+ New"))?.trim()).toMatch(/^alpha +Color +\+ New$/)
+    expect(listRows(screen).slice(1, 3).join("\n")).toMatch(/^ *Working\n[ >]*[⠖⠲⠴⠦] Chat busy .*beta · \d+m$/)
+    expect(chatsOf(screen, "beta")[0]).toContain("Chat beta ")
     expect(chatsOf(screen, "gamma").map((row) => row.replace(/ +\d+\w+$/, ""))).toEqual(["Chat spare", "Chat gamma"])
     expect(home.executorOf("gamma")).toBeUndefined()
     // The preview says what is known, and reads nothing.

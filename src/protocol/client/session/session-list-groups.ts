@@ -143,7 +143,8 @@ export function combineAccountSessions(groups: readonly ReturnType<typeof groupA
   const projects = groups.map(group => group.project)
   const byTurn = (left: AccountListedChat, right: AccountListedChat) => right.lastActiveAt - left.lastActiveAt || left.key.localeCompare(right.key)
   const front = (id: string): number => id === frontProjectId ? 0 : 1
-  // The terminal never mixes Working, and only a mixed search needs all of Recent.
+  // Mixed on the first read: the terminal's list of one project reads neither,
+  // and only a mixed search reads all of Recent.
   let working: AccountListedChat[] | undefined
   let recent: AccountListedChat[] | undefined
   return {
