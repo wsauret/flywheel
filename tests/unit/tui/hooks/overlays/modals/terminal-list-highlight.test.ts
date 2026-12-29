@@ -517,13 +517,13 @@ describe.each(["key", "press"])("Cloud agents, by %s", (by) => {
     const t = await cloudAgents([".a", ".b"])
     await t.goTo("Upload .b")
     await t.rereadFiles(".a")
-    expect(t.highlighted()).toBe("Region")
+    expect(t.highlighted()).toBe("Projects")
     const act = () => by === "key" ? t.key("return") : t.click("Upload .a")
     await act()
     expect(t.text()).toContain("Upload .a Off")
-    expect(t.text()).not.toContain("r-2")
+    expect(t.text()).toContain("[Each project you open]")
     await act()
-    expect(t.text()).toContain(by === "key" ? "r-2" : "Upload .a On")
+    expect(t.text()).toContain(by === "key" ? "[This project]" : "Upload .a On")
   })
 
   // The list of regions is read once for an opening, so one region cannot arrive or leave while it shows.

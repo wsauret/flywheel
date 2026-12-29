@@ -83,14 +83,14 @@ function appService(profileDir: string, subscriptionUsage: ReturnType<typeof cre
   })
 }
 describe("subscription usage current query", () => {
-  test("keeps durable data pending until the current generation polls and honors query freshness", async () => {
+  test("answers the last saved reading, marked as being checked, until the current generation polls", async () => {
     const profileDir = mkdtempSync(join(realpathSync(tmpdir()), "flywheel-current-freshness-"))
     roots.push(profileDir)
     writeFileSync(join(profileDir, "auth.json"), JSON.stringify({
       [provider.id]: [{ id: "account", identity: "test-identity", lineageId: "11111111-1111-4111-8111-111111111111", credential: { type: "oauth", access: "access", refresh: "refresh", expires: 9_999_999_999 } }],
     }))
     let now = 10_000
-    const providerRegistry = registry([provider], new Map([[provider.id, async () => ({ kind: "success" as const, report: report(now, 0.5) })]]))
+    const providerRegistry = registry([provider], new Map([[provider.id, async () => ({ kind: "success" as const, report: { ...report(now, 0.5), resetCredits: { availableCount: 1, credits: [{ id: "credit", resetType: "codex_rate_limits", status: "available", expiresAtMs: null }] } } })]]))
     const authority = trackStore(createUsageAuthority({ profileDir, profileId: "default", now: () => now }))
     const subscriptionUsage = createSubscriptionUsageService({
       profile: () => ({ id: "default", directory: profileDir }), registry: () => providerRegistry, thresholds: () => [], now: () => now,
@@ -100,12 +100,28 @@ describe("subscription usage current query", () => {
     const pool = createSubscriptionUsageServicePool({ create: () => subscriptionUsage })
     await pool.acquire({ id: "default", directory: profileDir })
 
-    expect((await service.query({ type: "usage.accounts", scope: { kind: "defaults" } })).sources.find((source) => source.kind === "subscription")?.observation.state).toBe("pending")
+    const account = async (freshnessMs?: number) => {
+      const { sources } = await service.query({ type: "usage.accounts", scope: { kind: "defaults" }, ...(freshnessMs === undefined ? {} : { freshnessMs }) })
+      const source = sources.find(({ kind }) => kind === "subscription")
+      if (source?.kind !== "subscription") throw new Error("Expected a subscription")
+      return source
+    }
+    // Nothing was saved yet, so the reading is not known.
+    expect((await account()).observation).toEqual({ state: "pending" })
     await subscriptionUsage.check({ forceRefresh: true })
+    const checked = await account()
+    expect(checked).toMatchObject({ observation: { state: "supported" }, bankedResets: { availableCount: 1 } })
+    if (checked.observation.state !== "supported") throw new Error("Expected a checked reading")
+    expect(checked.observation).not.toHaveProperty("checking")
     await subscriptionUsage.refresh()
-    expect((await service.query({ type: "usage.accounts", scope: { kind: "defaults" }, freshnessMs: 1_000 })).sources.find((source) => source.kind === "subscription")?.observation.state).toBe("pending")
+    expect(await account(1_000)).toEqual({ ...checked, observation: { ...checked.observation, checking: true } })
     now += 1
-    expect((await service.query({ type: "usage.accounts", scope: { kind: "defaults" }, freshnessMs: 0 })).sources.find((source) => source.kind === "subscription")?.observation.state).toBe("stale")
+    const old = await account(0)
+    expect(old).toMatchObject({ observation: { state: "stale", checking: true }, bankedResets: checked.bankedResets })
+    // The person saw a reading that nobody has checked for these accounts yet.
+    const { incarnation, revision } = await subscriptionUsage.authority.call("metadata")
+    expect(await service.dispatch({ type: "usage.apply_reset", scope: { kind: "defaults" }, sourceId: old.sourceId, authorityIncarnation: incarnation, revision, redeemRequestId: "request" })).toEqual({ kind: "stale" })
+    expect((await account()).observation).not.toHaveProperty("checking")
 
     const finishRemoval = await pool.closeProfile("default")
     finishRemoval()

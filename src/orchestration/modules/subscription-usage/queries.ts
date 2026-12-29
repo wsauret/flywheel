@@ -1,3 +1,4 @@
+import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { AccessProviderDefinition } from "../../../infra/providers/llm/access/access-provider.js"
 import type { UsageQuotaAccounting } from "../../../infra/providers/llm/usage/usage-authority.js"
 import type { UsageAuthorityMetadata } from "../../../infra/providers/llm/usage/usage-authority-host.js"
@@ -5,11 +6,17 @@ import { localMonthBounds } from "../../../infra/providers/llm/usage/usage-autho
 import type { SubscriptionUsageService } from "../../auth/provider-observations/subscription-usage-service.js"
 import type { SubscriptionUsageServiceLease } from "../../auth/provider-observations/subscription-usage-service-pool.js"
 import type { RuntimeAuthStatusScope } from "../../../protocol/auth/auth-status-protocol-types.js"
-import type { UsageAccountsResult, UsageHistoryRange, UsageHistoryResult, UsageMutationResult, UsageProtocolMetadata, UsageSpendResult } from "../../../protocol/modules/subscription-usage.js"
+import { USAGE_LEDGER_UNAVAILABLE, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageMutationResult, type UsageProtocolMetadata, type UsageSpendResult } from "../../../protocol/modules/subscription-usage.js"
 import { subscriptionSpendAccountCorrelationId } from "../../../protocol/auth/subscription-spend-consent-protocol-types.js"
-import { projectUsageAccounts, projectUsageHistory, projectUsageSpend, type CurrentUsageAccount, type CurrentUsageObservationSet, type MeteredUsageSource, type UsageHistoryObservation } from "./usage-projection.js"
+import { holdLedgerParts, projectUsageAccounts, projectUsageHistory, projectUsageSpend, type CurrentUsageAccount, type CurrentUsageObservationSet, type MeteredUsageSource, type UsageHistoryObservation } from "./usage-projection.js"
 import { historyAccount } from "./usage-history.js"
 import type { RuntimeConfigProjection } from "../../app-service/projections/runtime-config-projection.js"
+
+/** What the accounts last got while the ledger answered, for the time in which it does not open. */
+interface LastLedgerParts {
+  readonly current: CurrentUsageObservationSet
+  readonly answer: UsageAccountsResult
+}
 
 export interface UnifiedUsageDeps {
   readonly subscriptionUsage?: {
@@ -32,6 +39,8 @@ export interface UnifiedUsageDeps {
 export function createUnifiedUsage(deps: UnifiedUsageDeps) {
   const usageNow = deps.now ?? Date.now
   const usageAuthority = deps.subscriptionUsage
+  /** A service that ends takes its parts with it. */
+  const lastParts = new WeakMap<SubscriptionUsageService, LastLedgerParts>()
 
   async function withUsage<T>(scope: RuntimeAuthStatusScope, operation: (service: SubscriptionUsageService, profile: SubscriptionUsageServiceLease["profile"]) => Promise<T> | T): Promise<T> {
     if (!usageAuthority) throw new Error("Subscription usage is unavailable")
@@ -54,9 +63,18 @@ export function createUnifiedUsage(deps: UnifiedUsageDeps) {
     return service.authority.call("metadata").catch(() => undefined)
   }
 
+  /** The same for an answer that is nothing without the ledger. It rejects, so a client keeps what it read before. */
+  async function requiredAuthority(service: SubscriptionUsageService): Promise<UsageAuthorityMetadata> {
+    try {
+      return await service.authority.call("metadata")
+    } catch (cause) {
+      throw new Error(`Usage ledger unavailable: ${errorMessage(cause)}`, { cause })
+    }
+  }
+
   function protocolMetadata(service: SubscriptionUsageService, stated: UsageAuthorityMetadata | undefined, asOf: number, fallbackProfileId: string, generation = usageGeneration(service)): UsageProtocolMetadata {
     const profileId = service.snapshot()?.profileId ?? generation?.profileId ?? fallbackProfileId
-    return { profileId, authorityIncarnation: stated?.incarnation ?? "unavailable", revision: stated?.revision ?? 0, generation: generation?.generation ?? 0, asOf }
+    return { profileId, authorityIncarnation: stated?.incarnation ?? USAGE_LEDGER_UNAVAILABLE, revision: stated?.revision ?? 0, generation: generation?.generation ?? 0, asOf }
   }
 
   async function usageMetadata(service: SubscriptionUsageService, asOf: number, fallbackProfileId: string): Promise<UsageProtocolMetadata> {
@@ -72,10 +90,11 @@ export function createUnifiedUsage(deps: UnifiedUsageDeps) {
       ? currentPublished.accounts
       : await Promise.all(generation?.accounts.map(async (account) => {
           const snapshot = stated && account.identity !== undefined ? await service.authority.call("current", { providerId: account.providerId, instanceId: account.instanceId, identity: account.identity }) : undefined
-          return snapshot !== undefined && asOf - snapshot.observedAtMs > freshnessMs
-            ? { kind: "stale" as const, account, snapshot }
-            : { kind: "pending" as const, account }
+          if (snapshot === undefined) return { kind: "pending" as const, account }
+          return { kind: asOf - snapshot.observedAtMs > freshnessMs ? "stale" as const : "supported" as const, account, snapshot }
         }) ?? [])
+    // No check has answered for these accounts yet, so the last reading of each stands in for its answer.
+    const checking = currentPublished === undefined ? { checking: true as const } : {}
     return {
       ...protocolMetadata(service, stated, currentPublished?.checkedAtMs ?? asOf, profileId, generation),
       accounts: accounts.map((entry): CurrentUsageAccount => {
@@ -83,19 +102,21 @@ export function createUnifiedUsage(deps: UnifiedUsageDeps) {
         switch (entry.kind) {
           case "supported": {
             const snapshot = entry.snapshot
-            return { ...account, state: "supported", ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }), ...(snapshot.tier === undefined ? {} : { tier: snapshot.tier }), providerStatus: snapshot.providerStatus, observedAtMs: snapshot.observedAtMs, readerGeneration: snapshot.readerGeneration, metrics: snapshot.metrics, spendSources: snapshot.spendSources, ...(snapshot.resetCredits === undefined ? {} : { resetCredits: snapshot.resetCredits }) }
+            return { ...account, state: "supported", ...checking, ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }), ...(snapshot.tier === undefined ? {} : { tier: snapshot.tier }), providerStatus: snapshot.providerStatus, observedAtMs: snapshot.observedAtMs, readerGeneration: snapshot.readerGeneration, metrics: snapshot.metrics, spendSources: snapshot.spendSources, ...(snapshot.resetCredits === undefined ? {} : { resetCredits: snapshot.resetCredits }) }
           }
           case "stale": {
             const snapshot = entry.snapshot
-            return { ...account, state: "stale", ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }), ...(snapshot.tier === undefined ? {} : { tier: snapshot.tier }), providerStatus: snapshot.providerStatus, observedAtMs: snapshot.observedAtMs, readerGeneration: snapshot.readerGeneration, metrics: snapshot.metrics, spendSources: snapshot.spendSources, ...("message" in entry && typeof entry.message === "string" ? { message: entry.message } : {}) }
+            return { ...account, state: "stale", ...checking, ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }), ...(snapshot.tier === undefined ? {} : { tier: snapshot.tier }), providerStatus: snapshot.providerStatus, observedAtMs: snapshot.observedAtMs, readerGeneration: snapshot.readerGeneration, metrics: snapshot.metrics, spendSources: snapshot.spendSources, ...(snapshot.resetCredits === undefined ? {} : { resetCredits: snapshot.resetCredits }), ...("message" in entry && typeof entry.message === "string" ? { message: entry.message } : {}) }
           }
           case "failure": {
             const snapshot = entry.snapshot
             if (snapshot === undefined) return { ...account, state: "failure", observation: "absent", message: entry.message }
             return { ...account, state: "failure", observation: "retained", ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }), ...(snapshot.tier === undefined ? {} : { tier: snapshot.tier }), providerStatus: snapshot.providerStatus, observedAtMs: snapshot.observedAtMs, readerGeneration: snapshot.readerGeneration, metrics: snapshot.metrics, spendSources: snapshot.spendSources, message: entry.message }
           }
-          case "pending":
-            return { ...account, state: "pending" }
+          case "pending": {
+            const last = stated ? undefined : lastParts.get(service)?.current.accounts.find((kept) => kept.providerId === account.providerId && kept.instanceId === account.instanceId && kept.identity === account.identity)
+            return last !== undefined && "metrics" in last ? { ...last, ...account, ...checking } : { ...account, state: "pending" }
+          }
           case "unsupported":
             return { ...account, state: "unsupported", ...("message" in entry && typeof entry.message === "string" ? { message: entry.message } : {}) }
           case "identity-unavailable":
@@ -108,11 +129,11 @@ export function createUnifiedUsage(deps: UnifiedUsageDeps) {
     }
   }
 
-  async function historyUsageResult(service: SubscriptionUsageService, stated: UsageAuthorityMetadata | undefined, range: UsageHistoryRange, asOf: number): Promise<UsageHistoryObservation> {
+  async function historyUsageResult(service: SubscriptionUsageService, range: UsageHistoryRange, asOf: number): Promise<UsageHistoryObservation> {
     const generation = usageGeneration(service)
     const monthStart = localMonthBounds(asOf).startMs
     const requestedStart = range === "24h" ? asOf - 24 * 60 * 60_000 : range === "7d" ? asOf - 7 * 24 * 60 * 60_000 : range === "Month" ? monthStart : 0
-    const histories = await Promise.all(generation?.accounts.map(async (account) => ({ account, entries: stated && account.identity !== undefined ? await service.authority.call("history", { providerId: account.providerId, instanceId: account.instanceId, identity: account.identity }, { startMs: requestedStart, endMs: asOf }) : [] })) ?? [])
+    const histories = await Promise.all(generation?.accounts.map(async (account) => ({ account, entries: account.identity !== undefined ? await service.authority.call("history", { providerId: account.providerId, instanceId: account.instanceId, identity: account.identity }, { startMs: requestedStart, endMs: asOf }) : [] })) ?? [])
     const startMs = range === "All" ? Math.min(asOf, ...histories.flatMap(({ entries }) => entries.map((entry) => entry.hourStartMs))) : requestedStart
     const accounts = histories.map(({ account, entries }) => historyAccount(account, entries, startMs, asOf))
     return { range, startMs, endMs: asOf, accounts }
@@ -132,7 +153,7 @@ export function createUnifiedUsage(deps: UnifiedUsageDeps) {
   }
 
   async function unifiedUsageSpend(service: SubscriptionUsageService, profile: SubscriptionUsageServiceLease["profile"], range: UsageHistoryRange = "Month", asOf = usageNow(), observed?: CurrentUsageObservationSet): Promise<UsageSpendResult> {
-    const stated = await service.authority.call("metadata")
+    const stated = await requiredAuthority(service)
     const monthStart = localMonthBounds(asOf).startMs
     const startMs = range === "24h" ? asOf - 24 * 60 * 60_000 : range === "7d" ? asOf - 7 * 24 * 60 * 60_000 : range === "Month" ? monthStart : Math.min(asOf, Date.parse(stated.trackingStart))
     const entries = startMs === asOf
@@ -165,17 +186,23 @@ export function createUnifiedUsage(deps: UnifiedUsageDeps) {
     }))
     const projectedCurrent = captured === undefined ? current : { ...current, asOf: captured.asOf }
     const activity = stated ? await unifiedUsageSpend(service, profile, "Month", asOf, projectedCurrent) : undefined
-    return projectUsageAccounts({ current: projectedCurrent, metered: deps.meteredUsageSources?.(profile) ?? [], quotaBySource, providerDisplayName, metricDetail, allowanceCaps, activity })
+    const answer = projectUsageAccounts({ current: projectedCurrent, metered: deps.meteredUsageSources?.(profile) ?? [], quotaBySource, providerDisplayName, metricDetail, allowanceCaps, activity })
+    if (stated) {
+      lastParts.set(service, { current: projectedCurrent, answer })
+      return answer
+    }
+    const last = lastParts.get(service)
+    return last === undefined ? answer : holdLedgerParts(answer, last.answer)
   }
 
   async function unifiedUsageHistory(service: SubscriptionUsageService, profile: SubscriptionUsageServiceLease["profile"], range: UsageHistoryRange, asOf = usageNow()): Promise<UsageHistoryResult> {
-    const stated = await statedAuthority(service)
+    const stated = await requiredAuthority(service)
     const metadata = protocolMetadata(service, stated, asOf, profile.id)
     if (metadata.profileId !== profile.id) throw new Error("Usage authority does not match the resolved profile")
-    const observed = await historyUsageResult(service, stated, range, asOf)
+    const observed = await historyUsageResult(service, range, asOf)
     // The All range reaches back to the ledger's first entry as well as the first sample, so spend and samples share one axis.
-    const history = stated && range === "All" ? { ...observed, startMs: Math.min(observed.startMs, Date.parse(stated.trackingStart)) } : observed
-    return projectUsageHistory({ metadata, history, spend: stated && history.startMs < asOf ? await service.authority.call("hourlySpend", { startMs: history.startMs, endMs: asOf }) : undefined, current: await currentUsageResult(service, stated, USAGE_CURRENT_FRESHNESS_MS, asOf, profile.id), metered: deps.meteredUsageSources?.(profile) ?? [], providerDisplayName, metricDetail })
+    const history = range === "All" ? { ...observed, startMs: Math.min(observed.startMs, Date.parse(stated.trackingStart)) } : observed
+    return projectUsageHistory({ metadata, history, spend: history.startMs < asOf ? await service.authority.call("hourlySpend", { startMs: history.startMs, endMs: asOf }) : undefined, current: await currentUsageResult(service, stated, USAGE_CURRENT_FRESHNESS_MS, asOf, profile.id), metered: deps.meteredUsageSources?.(profile) ?? [], providerDisplayName, metricDetail })
   }
 
   async function openUnifiedUsage(scope: RuntimeAuthStatusScope, freshnessMs = 15 * 60_000, forceRefresh = false): Promise<UsageMutationResult> {

@@ -11,7 +11,7 @@ import type { SubscriptionUsageService } from "../../../../../src/orchestration/
 import { createUsageAuthority, type UsageAuthority } from "../../../../../src/infra/providers/llm/usage/usage-authority.js"
 import type { UsageEntry } from "../../../../../src/infra/providers/llm/usage/usage-entry.js"
 import { createInertSubscriptionUsageService } from "../../../../helpers/subscription-usage-service-fixture.js"
-import { projectUsageAccounts } from "../../../../../src/orchestration/modules/subscription-usage/usage-projection.js"
+import { projectUsageAccounts, type MeteredUsageSource } from "../../../../../src/orchestration/modules/subscription-usage/usage-projection.js"
 import { fakeManager, fakeProjections, fakeSessionStore, runtimeSupervisor } from "../../app-service/app-service-doubles.js"
 
 const roots: string[] = []
@@ -36,7 +36,9 @@ function usageService(authority: UsageAuthority, profileId = "default", onCheck:
   return createInertSubscriptionUsageService({ generation, authority, onCheck })
 }
 
-function serviceFor(authority: UsageAuthority, onCheck: () => void = () => {}, incomplete = false, service?: SubscriptionUsageService) {
+const meteredKey: MeteredUsageSource = { kind: "metered", sourceId: "00000000-0000-4000-8000-000000000010", providerId: "openai_api", label: "OpenAI", spendMode: "direct_api" }
+
+function serviceFor(authority: UsageAuthority, onCheck: () => void = () => {}, incomplete = false, service?: SubscriptionUsageService, metered: () => readonly MeteredUsageSource[] = () => [meteredKey]) {
   const store = fakeSessionStore(new Map())
   const manager = fakeManager()
   const usage = service ?? usageService(authority, "default", onCheck)
@@ -50,7 +52,7 @@ function serviceFor(authority: UsageAuthority, onCheck: () => void = () => {}, i
       acquireScope: async () => ({ profile: { id: "default", directory: authority.dbFile }, service: usage, release: async () => {} }),
       subscribePublications: () => () => {},
     },
-    meteredUsageSources: () => [{ kind: "metered", sourceId: "00000000-0000-4000-8000-000000000010", providerId: "openai_api", label: "OpenAI", spendMode: "direct_api" }],
+    meteredUsageSources: metered,
     usageProviderDisplayName: (providerId: string) => providerId === "chatgpt" ? "ChatGPT" : "OpenAI",
     usageIncomplete: async () => incomplete,
   } satisfies FlywheelAppServiceDeps
@@ -169,6 +171,80 @@ describe("unified Usage protocol", () => {
     expect(checks).toBe(1)
     expect((await service.query({ type: "usage.accounts", scope: { kind: "defaults" } })).sources.map((source) => source.label)).toContain("New Account")
     authority.dispose()
+  })
+
+  test("a ledger that does not open keeps the last account parts beside its state, and History and Spend say why", async () => {
+    const root = mkdtempSync(join(tmpdir(), "usage-protocol-")); roots.push(root)
+    const authority = createUsageAuthority({ profileDir: root, profileId: "default", now: () => new Date(2025, 1, 1).getTime() })
+    const base = usageService(authority)
+    const asOf = new Date(2025, 1, 20, 12).getTime()
+    let down = true
+    const resets: unknown[] = []
+    const service = serviceFor(authority, () => {}, false, {
+      ...base,
+      authority: { ...base.authority, call: async (...asked) => { if (down) throw new Error("file is not a database"); return base.authority.call(...asked) } },
+      applyReset: async (input) => { resets.push(input); return { kind: "uncertain" } },
+    })
+    const accounts = () => service.query({ type: "usage.accounts", scope: { kind: "defaults" }, asOf })
+    try {
+      const first = await accounts()
+      expect(first).toMatchObject({ authorityIncarnation: "unavailable" })
+      expect(first).not.toHaveProperty("ledgerHeldFrom")
+      for (const source of first.sources) expect(source.activity).toEqual({ state: "ledger-unavailable" })
+      for (const query of [{ type: "usage.history", range: "24h" }, { type: "usage.spend" }] as const) {
+        await expect(service.query({ ...query, scope: { kind: "defaults" } })).rejects.toThrow("Usage ledger unavailable: file is not a database")
+      }
+
+      down = false
+      authority.append(entry({ occurredAt: new Date(2025, 1, 10).toISOString() }))
+      const read = await accounts()
+      expect(read.sources.find(({ kind }) => kind === "metered")?.activity).toMatchObject({ state: "available", attempts: 1 })
+      down = true
+      const held = await accounts()
+      expect(held).toMatchObject({ authorityIncarnation: "unavailable", ledgerHeldFrom: read.asOf, sources: read.sources })
+      expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("usage.accounts"), { onExcessProperty: "error" })(held)).toEqual(held)
+      const [source] = held.sources
+      if (source === undefined) throw new Error("Expected an account")
+      expect(await service.dispatch({ type: "usage.apply_reset", scope: { kind: "defaults" }, sourceId: source.sourceId, authorityIncarnation: held.authorityIncarnation, revision: held.revision, redeemRequestId: "request" })).toEqual({ kind: "stale" })
+      expect(resets).toEqual([])
+
+      down = false
+      const again = await accounts()
+      expect(again).not.toHaveProperty("ledgerHeldFrom")
+      expect(again.authorityIncarnation).toBe(read.authorityIncarnation)
+    } finally { authority.dispose() }
+  })
+
+  test("a ledger that does not open states nothing for a source that its last answer did not cover", async () => {
+    const root = mkdtempSync(join(tmpdir(), "usage-protocol-")); roots.push(root)
+    const authority = createUsageAuthority({ profileDir: root, profileId: "default", now: () => new Date(2025, 1, 1).getTime() })
+    const base = usageService(authority)
+    const initial = base.generation()
+    if (initial === undefined) throw new Error("Usage generation missing")
+    const account = (name: string, identity = `subject-${name}`) => ({ providerId: "chatgpt", instanceId: `account-${name}`, identity, label: name })
+    let accounts = [account("kept"), account("reconnected")]
+    let metered = [meteredKey]
+    let down = false
+    const service = serviceFor(authority, () => {}, false, {
+      ...base,
+      generation: () => ({ ...initial, accounts }),
+      authority: { ...base.authority, call: async (...asked) => { if (down) throw new Error("file is not a database"); return base.authority.call(...asked) } },
+    }, () => metered)
+    const read = async () => {
+      const { sources } = await service.query({ type: "usage.accounts", scope: { kind: "defaults" }, asOf: new Date(2025, 1, 20, 12).getTime() })
+      return Object.fromEntries(sources.map((source) => [source.label, { activity: source.activity.state, ...(source.kind === "subscription" ? { quota: source.quotaAccounting.state } : {}) }]))
+    }
+    const covered = { activity: "available", quota: "window-unavailable" } as const
+    const uncovered = { activity: "ledger-unavailable", quota: "ledger-unavailable" } as const
+    try {
+      expect(await read()).toEqual({ kept: covered, reconnected: covered, OpenAI: { activity: "available" } })
+      accounts = [account("kept"), account("reconnected", "another-subject"), account("added")]
+      metered = [meteredKey, { ...meteredKey, sourceId: "00000000-0000-4000-8000-000000000011", label: "Added key" }]
+      down = true
+      expect(await read()).toEqual({ kept: covered, reconnected: uncovered, added: uncovered, OpenAI: { activity: "available" }, "Added key": { activity: "ledger-unavailable" } })
+      down = false
+      expect(await read()).toEqual({ kept: covered, reconnected: covered, added: covered, OpenAI: { activity: "available" }, "Added key": { activity: "available" } })
+    } finally { authority.dispose() }
   })
 
   test("rejects unsafe usage protocol integers and invalid quota windows", () => {
