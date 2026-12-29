@@ -11,7 +11,7 @@ import type { ModuleDomainIntakes } from "./hooks/state/domains/create-module-do
 import type { ShellServices, ShellSignals } from "./hooks/state/shell-state.js"
 import type { AgentGroupBlockProps } from "./transcript/output-blocks/agents/agent-group-block.js"
 import type { BackgroundWorkTarget } from "../protocol/session/background-index-protocol-types.js"
-import type { WorkflowModelsTarget } from "./hooks/overlays/modals/model/use-model-modal.js"
+import type { WorkflowModelsTarget } from "./hooks/overlays/modals/model/model-readings.js"
 /** The shell lends modules its ordinary child-body and navigation capabilities. */
 export interface TuiModuleClientHost {
   readonly domains: ModuleDomainIntakes

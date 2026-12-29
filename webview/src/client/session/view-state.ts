@@ -19,12 +19,12 @@ import type { GitView } from "../../../../src/protocol/git/git-protocol-types.js
 import type { UpdateStatusView } from "../../../../src/protocol/runtime/update-protocol-types.js"
 import { isWorkingStatus, type StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
 import type { BackgroundIndexState } from "../../../../src/protocol/client/work/background-index.js"
-import type { PanelSettings, WorkspaceSettings } from "../session-settings.js"
+import type { WorkspaceSettings } from "../session-settings.js"
 import type { DesktopPermission } from "../notifications/desktop-notifier.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import type { ProviderSummary } from "../../../../src/protocol/client/providers/provider-summary.js"
 import type { ModuleDomainViews } from "../domains/module-domain-views.js"
-import type { ActiveModel } from "./residents/active-model.js"
+import type { ShownReadings } from "./residents/shown-readings.js"
 import type { SessionNoticeSummary, SessionState } from "./session-state.js"
 
 /** One frame of everything the client renders.
@@ -34,15 +34,13 @@ import type { SessionNoticeSummary, SessionState } from "./session-state.js"
  *  read: built whole on each signal, so the view never holds a second opinion
  *  about what is current, and cheap enough to rebuild per paint because every
  *  field is a reference into state the reconciler already holds. */
-export interface ClientViewState {
+export interface ClientViewState extends ShownReadings {
   /** What the surface should be showing. Decided here, because this is the side
    *  that knows whether a runtime answered and whether a provider works; a view
    *  that inferred it from missing data would guess wrong while a read was
    *  still in flight and flash a setup screen at everyone. */
   readonly stage: "starting" | "needs_provider" | "ready"
   readonly providers: readonly ProviderSummary[]
-  /** The auth snapshot behind the providers summary, absent until the first read. */
-  readonly authStatus?: RuntimeAuthStatusSnapshotResult
   /** The effective default for new chats. Never use it as a pending chat's profile. */
   readonly defaultAuthStatus?: RuntimeAuthStatusSnapshotResult
   /** The built-in commands the runtime publishes, in publication order. */
@@ -52,8 +50,6 @@ export interface ClientViewState {
   /** The workspace's settings, absent until the first read lands. A surface
    *  that needs no login reads these, so it stays as it is while a chat opens. */
   readonly settings?: WorkspaceSettings
-  /** The command panel's settings rows, absent until the login of the shown chat is read. */
-  readonly panelSettings?: PanelSettings
   /** Whether this browser lets the page show desktop notifications. */
   readonly desktopPermission: DesktopPermission
   /** The runtime's update view (ARCH-PROTOCOL-043): its status, including a waiting
@@ -174,9 +170,6 @@ export interface ClientViewState {
   readonly git: GitView
   /** The open session's branch, when its execution directory is on one. */
   readonly branch?: string
-  /** The model, effort, and speed the composer names: the running agent's in a workflow, or
-   *  the chat's. Absent until the runtime has resolved a seat. */
-  readonly activeModel?: ActiveModel
 }
 
 interface PaneOpening {
@@ -396,7 +389,10 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
   return {
     stage,
     providers: session.providers,
-    ...(session.authStatus === undefined ? {} : { authStatus: session.authStatus }),
+    authStatus: session.authStatus,
+    seat: session.seat,
+    seatEfforts: session.seatEfforts,
+    panelSettings: session.panelSettings,
     ...(session.defaultAuthStatus === undefined ? {} : { defaultAuthStatus: session.defaultAuthStatus }),
     builtInCommands: session.commands.builtInCommands,
     offCommands: session.commands.offCommands,
@@ -404,7 +400,6 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     groups: transcript?.view.groups ?? {},
     ...(session.budget === undefined ? {} : { budget: session.budget }),
     ...(session.settings === undefined ? {} : { settings: session.settings }),
-    ...(session.panelSettings === undefined ? {} : { panelSettings: session.panelSettings }),
     desktopPermission: session.desktopNotifier.permission(),
     ...(session.update === undefined ? {} : { update: session.update }),
     ...(session.gitAiAttribution === undefined ? {} : { gitAiAttribution: session.gitAiAttribution }),
@@ -456,7 +451,6 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     ...(session.runtimeBuildId === undefined ? {} : { runtimeBuildId: session.runtimeBuildId }),
     git: session.git,
     ...(branch === undefined ? {} : { branch }),
-    ...(session.activeModel === undefined ? {} : { activeModel: session.activeModel }),
   }
 }
 

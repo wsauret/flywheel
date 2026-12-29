@@ -16,7 +16,7 @@ import type { RuntimeConfigView } from "../../../../../src/protocol/settings/run
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { twoColorPng } from "../../../../helpers/image.js"
 import { catalogRow } from "../../../../helpers/session-catalog.js"
-import { detailView } from "../../../../helpers/runtime-views.js"
+import { detailView, tailWindow } from "../../../../helpers/runtime-views.js"
 import { viewerSurface } from "../../child-viewer/_child-session-viewer-fixtures.js"
 import { configValues } from "../../modals/settings/_settings-modal-fixtures.js"
 import { accountFeed, ALPHA, BETA, GAMMA, IDLE, NOTIFICATIONS, NO_PROVIDER, betaDraft, chatLine, click, discards, feedLine, focusedPrompts, handed, opens, presence, terminals, waitUntil, whole } from "./_terminal-shell-fixtures.js"
@@ -549,5 +549,25 @@ describe("the account feed of a terminal", () => {
     await t.send(feedLine(GAMMA, { ...open, attended: true }))
     expect(await t.send(chatLine(GAMMA, "Review", { question: { openedAt: 2 } }))).toEqual([...pages])
     expect(t.status()).toContain(status)
+  })
+})
+
+describe("the card of a new chat", () => {
+  it("keeps every line while the auth of the next chat is read", async () => {
+    const profiles = [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }]
+    const t = await terminal(({ alpha }) => {
+      alpha.setSessions([catalogRow("same", "First empty"), catalogRow("second", "Second empty")])
+      alpha.queries.outputWindow = () => tailWindow([])
+      alpha.setAuth({ ...NO_PROVIDER, profile: { id: "work", displayName: "Work", source: "sticky", availableProfiles: profiles } })
+    }, { ...handed, tabs: [{ project: ALPHA, sessionId: "same", title: "First empty" }, { project: ALPHA, sessionId: "second", title: "Second empty" }] })
+    await waitUntil(t, "profile:")
+    // The card is indented. The frame of the draft, which can differ between chats, is not.
+    const card = () => t.screen().split("\n").filter((line) => /^ {4,}[│╭╰]/.test(line)).join("\n")
+    const before = card()
+    expect(before).toMatch(/model: +none/)
+    t.alpha.queries.authStatusSnapshot = () => new Promise<never>(() => {})
+    await click(t, "Second empty")
+    await t.settle()
+    expect(card()).toBe(before)
   })
 })

@@ -7,10 +7,11 @@ import { changePromptSections, PROMPT_SECTION_SWITCHES, promptSectionsOff, type 
 import type { SettingCatalogRow } from "../../../../../protocol/settings/setting-catalog.js"
 import type { ModalContext, ModalHandle } from "../../../../components/modal-stack.js"
 import { createModalScrollController } from "../../../../components/modal/scroll/modal-scroll-controller.js"
+import { offersRetry } from "../../../../components/modal/reading-retry.js"
 import { createListModalKeys } from "../../../../components/modal/select/modal-list-keys.js"
-import { InstructionsModal } from "../../../../modals/settings/instructions-modal.js"
+import { INSTRUCTIONS_RETRY_KEY, InstructionsModal } from "../../../../modals/settings/instructions-modal.js"
 import type { SettingsRow } from "../../../../modals/settings/settings-modal-types.js"
-import { useInstructionTexts, type InstructionTextsClient } from "../../../../modals/settings/use-instruction-texts.js"
+import { useInstructionTexts, type InstructionTextsClient } from "./use-instruction-texts.js"
 import type { SettingsStore } from "../../../state/create-settings-store.js"
 
 interface InstructionSwitches {
@@ -64,10 +65,18 @@ export function createInstructionSwitches(input: {
   function open(first: PromptSectionSwitch): void {
     const [selected, setSelected] = createSignal(first)
     const textScroll = createModalScrollController()
+    // The view owns its reading, so a closed view reads nothing.
+    let texts: ReturnType<typeof useInstructionTexts> | undefined
+    function retry(): boolean {
+      if (texts === undefined || !offersRetry(texts.held())) return false
+      void texts.refresh()
+      return true
+    }
     function act(key: string): boolean {
       switch (key) {
         case "space": toggle(selected()); return true
         case "a": turnAllOn(); return true
+        case INSTRUCTIONS_RETRY_KEY: return retry()
         case "left": handle.close(); return true
         case "pageup": textScroll.pageBy(-1); return true
         case "pagedown": textScroll.pageBy(1); return true
@@ -75,8 +84,9 @@ export function createInstructionSwitches(input: {
       }
     }
     const handle: ModalHandle = modal.push(() => {
-      const texts = useInstructionTexts(client, chatId, saved)
-      return <InstructionsModal selected={selected()} disabled={saved()} saving={saving} texts={texts()} textScroll={textScroll}
+      const reading = useInstructionTexts(client, chatId, saved)
+      texts = reading
+      return <InstructionsModal selected={selected()} disabled={saved()} saving={saving} texts={reading.held()} onRetry={retry} textScroll={textScroll}
         onSelect={setSelected} onToggle={toggle} onAllOn={turnAllOn} onBack={() => handle.close()} onClose={() => modal.clear()} />
     }, {
       onKey: createListModalKeys({

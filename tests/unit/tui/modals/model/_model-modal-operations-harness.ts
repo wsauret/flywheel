@@ -18,6 +18,7 @@ export interface Harness {
   overlay: OverlayLayers
   modal: ModalContext
   modelModal: ReturnType<typeof useModelModal>
+  /** The reads of the list, in order. */
   assignmentCalls: Array<PromiseWithResolvers<readonly ModelAssignmentRow[]>>
   optionCalls: Array<PromiseWithResolvers<readonly ModelOptionRow[]>>
   /** The slot of each model options query, in order. */
@@ -67,6 +68,9 @@ export async function withHarness(run: (harness: Harness) => Promise<void>): Pro
         modelAssignments: (query) => {
           scopes.push(query.scope)
           slots.push([...query.slots])
+          // A picker reads its own seat beside its models. The tests script the list and the models.
+          const [seat, ...others] = query.slots
+          if (seat && others.length === 0) return Promise.resolve([fakeRow(seat.roleId, "Session Chat")])
           const call = Promise.withResolvers<readonly ModelAssignmentRow[]>()
           assignmentCalls.push(call)
           return call.promise

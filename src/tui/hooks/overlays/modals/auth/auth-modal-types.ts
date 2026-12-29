@@ -1,5 +1,7 @@
 import type { Accessor, JSX } from "solid-js"
 import type { RuntimeAuthProfileView, RuntimeAuthStatusScope, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
+import type { Held } from "../../../../../protocol/client/runtime/reading/reading.js"
+import type { HeldReading } from "../../../state/domains/create-reading.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import type { ExternalUrlOpener } from "../../../../../infra/substrate/output/notify/open-external-url.js"
 import type { ModalContext } from "../../../../components/modal-stack.js"
@@ -18,7 +20,9 @@ export type SubscriptionAccountTarget = Omit<Extract<ProviderModelTarget, { kind
 /** What the auth modal needs. Every credential write it starts is a runtime
  *  mutation on `appService`, so the runtime that serves the session owns it. */
 export interface AuthModalDeps {
-  auth: Accessor<RuntimeAuthView | undefined>
+  auth: Accessor<Held<RuntimeAuthView>>
+  /** Reads the auth again, for Retry. */
+  refreshAuth: () => void
   authProfileSelection?: AuthProfileSelection
   openProfileSwitcher?: () => void
   modal: ModalContext
@@ -78,9 +82,12 @@ export interface AuthModalHook {
   apiKeyDraft: Accessor<string>
   authInputPresentation: Accessor<TextEditorPresentation>
   profile: Accessor<RuntimeAuthProfileView | undefined>
+  /** The auth that the modal draws, which its frame marks while it stands in, and Retry for a failed one. */
+  auth: Accessor<Held<RuntimeAuthView>>
+  retryAuth: () => void
   openAuthModal: () => void
   /** Push over Models when nested, otherwise open from the settings tree. */
-  openAvailableModels: (nested?: boolean, defaults?: AuthModalDeps["auth"]) => void
+  openAvailableModels: (nested?: boolean, defaults?: HeldReading<RuntimeAuthView>) => void
   /** Opens a current project-wide login episode; returns false when it is no longer asking. */
   openLoginQuestion: (questionId: string, onUndelivered?: () => void) => boolean
   answerLoginQuestion: (login: boolean) => void

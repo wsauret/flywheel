@@ -80,7 +80,7 @@ test("scoped auth admits only the selected cursor, including invalidations", () 
       expect(h.queries).toEqual([])
       h.invalidate({ scope: "session", domain: "auth", sessionId: "selected" })
       expect(h.queries).toEqual([{ type: "authStatusSnapshot", scope: { kind: "session", sessionId: "selected" } }])
-      expect(cache.view()).toBeUndefined()
+      expect(cache.view()).toEqual({ kind: "reading" })
     } finally {
       dispose()
     }

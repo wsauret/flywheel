@@ -17,6 +17,8 @@ interface SettingsModalControllerDeps {
   /** True while a pending durable write owns the modal. Keys and activations
    *  are ignored until it settles. */
   blocked: Accessor<boolean>
+  /** Runs Retry when the key asks for it, and says whether it did. */
+  retry?: (event: ListModalKeyEvent) => boolean
   onError?: (message: string) => void
 }
 
@@ -48,7 +50,7 @@ type ActiveView =
   | { kind: "edit-action"; rowId: string; optionId: string }
   | { kind: "multiselect"; rowId: string }
   | { kind: "single-select"; rowId: string }
-  | { kind: "confirmation"; label?: string; message?: string; actionLabel?: string; onConfirm: () => void; details?: () => SettingsSelectionConfirmation; select?: (id: string) => void }
+  | { kind: "confirmation"; waiting?: Accessor<boolean>; label?: string; message?: string; actionLabel?: string; onConfirm: () => void; details?: () => SettingsSelectionConfirmation; select?: (id: string) => void }
   | { kind: "edit-choice"; rowId: string; label: string; edit: SettingsEditSpec }
 
 const EMPTY_RESULT: FilteredResult<string> = { rows: [], totalMatches: 0, capped: false }
@@ -233,7 +235,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     const row = visibleRows()[index]
     if (!row) return
     setCursor(index)
-    if (refusalReason(row)) return
+    if (row.waiting?.() || refusalReason(row)) return
     switch (row.kind) {
       case "cycle":
       case "action": row.onActivate(); return
@@ -266,6 +268,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
   function selectOption(rowIndex: number): void {
     if (interactionBlocked()) return
     const owner = singleSelectRow()
+    if (owner?.waiting?.()) return
     if (owner && refusalReason(owner)) { returnToList(); return }
     const resultRow = singleSelectResult().rows[rowIndex]
     if (!owner || resultRow?.kind !== "option") return
@@ -333,7 +336,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
       if ((name === "left" || name === "right") && row?.kind === "cycle" && row.onStep !== undefined) {
         if (refusalReason(row)) return false
         event.preventDefault?.()
-        row.onStep(name === "left" ? -1 : 1)
+        if (!row.waiting?.()) row.onStep(name === "left" ? -1 : 1)
         return true
       }
       return false
@@ -425,7 +428,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
       const option = owner?.options().find((candidate) => candidate.id === resultRow.option.value)
       if (option?.kind !== "choice") return false
       event.preventDefault?.()
-      hotkey.run(option.id)
+      if (!owner?.waiting?.()) hotkey.run(option.id)
       return true
     },
     textInput: (event) => {
@@ -464,13 +467,14 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     event.preventDefault?.()
     if (confirmationChoice() === "cancel") { returnToList(); return }
     const current = active()
-    if (current.kind !== "confirmation") return
+    if (current.kind !== "confirmation" || current.waiting?.()) return
     current.onConfirm()
   }
 
 
   function handleKey(event: ListModalKeyEvent): void {
     if (interactionBlocked()) return
+    if (deps.retry?.(event)) { event.preventDefault?.(); return }
     const current = active()
     if (current.kind === "list") listKeys(event)
     else if (current.kind === "edit-row" || current.kind === "edit-action" || current.kind === "edit-choice") runDraftEditor(event)

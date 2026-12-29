@@ -1,3 +1,4 @@
+import { currentOf } from "../../../../../src/protocol/client/runtime/reading/reading.js"
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
@@ -27,7 +28,7 @@ type DeletionConfirmation = { id: string; displayName: string } & (
 export function ProfilesSheet() {
   const client = useClient()
   const sessionId = createMemo(() => client.state().sessionId)
-  const profile = (): RuntimeAuthProfileView | undefined => client.state().authStatus?.auth.profile
+  const profile = (): RuntimeAuthProfileView | undefined => currentOf(client.state().authStatus)?.value.auth.profile
   const defaults = () => sessionId() === undefined ? profile() : client.state().defaultAuthStatus?.auth.profile
   const switching = () => client.sheetFocus()?.kind === "pick-profile" || client.sheetFocus()?.kind === "switch-profile"
   const locked = () => defaults()?.source === "environment" || profile()?.source === "environment"

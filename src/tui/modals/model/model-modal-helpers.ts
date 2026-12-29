@@ -1,7 +1,8 @@
 import { workflowModelPhaseHeading, workflowModelRowLabel, type WorkflowModelSettings } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
-import type { ModelAssignmentRow } from "../../../protocol/auth/model-assignment-protocol-types.js"
+import type { ModelAssignmentRow, ModelOptionRow } from "../../../protocol/auth/model-assignment-protocol-types.js"
 import { DEFAULT_ROLES, parentRoleId, ROLE_GROUP_ORDER } from "../../../orchestration/config/roles.js"
 import type { ModelAssignmentContent, ModelAssignmentItem, ModelModalState } from "./model-modal-types.js"
+import { offersRetry } from "../../components/modal/reading-retry.js"
 import { flattenModalDisclosureTree, type ModalDisclosureNode } from "./modal-disclosure.js"
 
 export function buildModelModalItems(
@@ -22,9 +23,10 @@ export function buildModelModalItems(
   return assignmentItems
 }
 
-/** A workflow can reset only the choices made for this run. */
+/** Whether Ctrl+R means Reset: not while it reads a failed list again. A workflow can reset only the choices made for
+ *  this run. */
 export function canResetAssignments(state: ModelModalState): boolean {
-  return state.view.kind === "assignments" && (state.scope !== "workflow"
+  return state.view.kind === "assignments" && !offersRetry(state.reading) && (state.scope !== "workflow"
     || state.assignmentItems.some(item => item.kind === "assignment" && item.row.modelSource === "explicit"))
 }
 
@@ -118,4 +120,9 @@ export function isSelectableItem(
   item: ModelAssignmentItem | undefined,
 ): item is Extract<ModelAssignmentItem, { kind: "assignment" | "available" }> {
   return item?.kind === "assignment" || item?.kind === "available"
+}
+
+/** What identifies one model of the picker while its list changes. */
+export function modelOptionKey(option: ModelOptionRow): string {
+  return `model:${option.model ?? "inherit"}`
 }

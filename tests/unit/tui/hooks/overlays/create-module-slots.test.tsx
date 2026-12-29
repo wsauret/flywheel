@@ -1,5 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
+import { READING } from "../../../../../src/protocol/client/runtime/reading/reading.js"
+import { currentHeld } from "../../../../helpers/current-held.js"
 import { describe, expect, it, mock } from "bun:test"
 import { testRender } from "@opentui/solid"
 import { createRoot, createSignal, onCleanup } from "solid-js"
@@ -49,7 +51,7 @@ function fakeAppService() {
 const NAVIGATE: TuiNavigation = { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }
 const CLIPBOARD = { copy: async (_text: string) => "clipboard" as const }
 /** The controller host values no surface under test reads. */
-const HOST = { auth: () => undefined, contextTokens: () => 0, projectRoot: () => "/scratch/project", runtimeOpensBrowser: true, appVersion: "0.0.0-test", settings: { configBoolean: () => undefined, updateConfigBoolean: async () => ({ ok: true } as const) } }
+const HOST = { auth: () => READING, contextTokens: () => 0, projectRoot: () => "/scratch/project", runtimeOpensBrowser: true, appVersion: "0.0.0-test", settings: { configBoolean: () => undefined, updateConfigBoolean: async () => ({ ok: true } as const) } }
 const CLIENT: Pick<AttachedRuntimeClient, "dispatch" | "query" | "onLane"> = { onLane: fakeLanes().onLane, query: async () => { throw new Error("no query in this test") }, dispatch: async () => { throw new Error("no mutation is dispatched in this test") } }
 
 const SURFACE: TuiComponentSurface = {
@@ -388,7 +390,7 @@ describe("module status scope ownership", () => {
     const service = fakeAppService()
     const built = createRoot((dispose) => ({ dispose, slots: createModuleSlots({ ...HOST, answering: () => true,
       modules: [module], intakes: createModuleDomainIntakes({ appService: service, hydration: service }), foregroundId: sessionId, enabled,
-      auth: () => ({ providers: [], warnings: [], profile: { id: profileId(), displayName: profileId(), source: "default", availableProfiles: [] }, subscriptionSpendConsent: { kind: "unavailable", profileId: profileId(), message: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can." } }),
+      auth: () => currentHeld({ providers: [], warnings: [], profile: { id: profileId(), displayName: profileId(), source: "default", availableProfiles: [] }, subscriptionSpendConsent: { kind: "unavailable", profileId: profileId(), message: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can." } }),
       modal: createModalStack(), client: CLIENT, clipboard: CLIPBOARD, navigate: NAVIGATE, showToast: (toast) => { const input = typeof toast === "function" ? toast() : toast; if (input !== null) toasts.push(input.message) },
     }) }))
     const tick = () => new Promise((resolve) => setTimeout(resolve, 0))

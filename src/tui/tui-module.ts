@@ -11,6 +11,7 @@ import type { ModalScrollController } from "./components/modal/scroll/modal-scro
 import type { ToastInput } from "./context/toast.js"
 import type { OpenSettingsDestination } from "./modals/settings/settings-destination.js"
 import type { Clipboard } from "./terminal/clipboard.js"
+import type { Held } from "../protocol/client/runtime/reading/reading.js"
 import type { SettingsStore } from "./hooks/state/create-settings-store.js"
 
 /** The terminal client's module contract. A module contributes its presence
@@ -101,7 +102,8 @@ export interface TuiControllerHost {
   readonly foregroundId: Accessor<string | undefined>
   /** The context reading that the header has for the foreground chat, in tokens. 0 while it has none. */
   readonly contextTokens: Accessor<number>
-  readonly auth: Accessor<RuntimeAuthView | undefined>
+  /** The auth of the chat in front. Draw it with `shownOf`, and take a decision or a write from `currentOf`. */
+  readonly auth: Accessor<Held<RuntimeAuthView>>
   readonly read: DomainReader
   readonly projectRoot: Accessor<string>
   readonly showToast: (toast: ToastInput) => void

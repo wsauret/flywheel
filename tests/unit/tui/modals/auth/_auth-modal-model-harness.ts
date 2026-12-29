@@ -1,3 +1,5 @@
+import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
+import { currentHeld } from "../../../../helpers/current-held.js"
 import { LOCAL_SIGN_IN } from "./auth-modal-test-harness.js"
 import { mock } from "bun:test"
 import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"
@@ -15,7 +17,7 @@ export async function settle(): Promise<void> {
   for (let i = 0; i < 20; i++) await Promise.resolve()
 }
 
-export function createModal(authOverride?: AuthModalDeps["auth"]) {
+export function createModal(authOverride?: () => RuntimeAuthView | undefined) {
   const modals = createModalStack()
   let nextProviderModelErrorMessage: string | undefined
   let nextAutoEnableErrorMessage: string | undefined
@@ -98,13 +100,14 @@ export function createModal(authOverride?: AuthModalDeps["auth"]) {
   })
   const dispatchRuntime = recordedDispatch((request) => { if (request.type !== "auth.catalog.refresh") dispatch(request) }, answers)
   const modal = useAuthModal({
-    auth: authOverride ?? (() => ({
+    refreshAuth: () => {},
+    auth: () => currentHeld<RuntimeAuthView>(authOverride ? authOverride() : {
       eligibilityRevision: 7,
       providers: [{ providerId: "anthropic_api", kind: "singleton", source: "stored_key", expired: false, modelCapable: true, loginMethod: "api-key", statusRank: 10, group: "model", displayName: "Anthropic API Key", accounts: [] }],
       warnings: [],
       profile: { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] },
       subscriptionSpendConsent: { kind: "available", profileId: "default", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] },
-    })),
+    }),
     modal: modals,
     renderModal: () => "mock-auth-modal",
     showToast: mock(() => {}),

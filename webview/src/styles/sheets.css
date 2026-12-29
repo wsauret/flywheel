@@ -79,12 +79,28 @@
 .sheet-fill { height: var(--sheet-height); }
 
 .sheet-header {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--fw-s2);
   padding: var(--fw-s3) var(--fw-s3) var(--fw-s2) var(--fw-s4);
   border-bottom: 1px solid var(--fw-hairline);
 }
+/* It lies over the header's lower edge, in the padding on both sides of it. */
+.sheet-updating {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: var(--fw-s4);
+  z-index: var(--fw-z-popover);
+  transform: translateY(50%);
+  background: var(--fw-menu-bg);
+  color: var(--fw-fg-muted);
+  font-size: var(--fw-text-xs);
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.sheet-updating:not(:empty) { padding-inline: var(--fw-s1); }
 .sheet-title {
   flex: 1 1 auto;
   min-width: 0;
@@ -107,6 +123,20 @@
   padding: var(--fw-s2) var(--fw-s2) var(--fw-s3);
   -webkit-overflow-scrolling: touch;
 }
+
+.sheet-notice {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--fw-s2);
+  padding: var(--fw-s1) var(--fw-s2) var(--fw-s1) var(--fw-s4);
+  border-top: 1px solid var(--fw-hairline);
+  font-size: var(--fw-text-xs);
+}
+/* A long reason scrolls, so the content and Retry stay in reach. */
+.sheet-notice-text { flex: 1 1 auto; min-width: 0; max-height: 6lh; overflow-y: auto; overflow-wrap: anywhere; color: var(--fw-warning); }
+.sheet-notice > .ghost-text { flex: none; }
+@media (pointer: coarse) { .sheet-notice > .ghost-text { min-height: 44px; } }
 
 .sheet-footer {
   display: flex;

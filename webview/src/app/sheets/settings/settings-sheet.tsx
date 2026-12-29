@@ -1,3 +1,4 @@
+import { currentOf } from "../../../../../src/protocol/client/runtime/reading/reading.js"
 import { createEffect, createSignal, on, Show } from "solid-js"
 
 import { useClient } from "../../client-context.js"
@@ -9,7 +10,7 @@ import type { SettingTopic } from "../../../../../src/protocol/settings/setting-
 /** Search always spans all topics. Clearing it returns to the page it started on. */
 export function SettingsSheet(props: { readonly suspended?: boolean } = {}) {
   const client = useClient()
-  const settings = () => client.state().panelSettings
+  const settings = () => currentOf(client.state().panelSettings)?.value
   const focus = client.sheetFocus()
   const [query, setQuery] = createSignal(focus?.kind === "setting" ? focus.label : "")
   const [topic, setTopic] = createSignal<SettingTopic>()

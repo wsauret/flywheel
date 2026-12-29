@@ -1,65 +1,45 @@
-import { createEffect, createSignal, type Accessor } from "solid-js"
+import { createMemo, type Accessor } from "solid-js"
 import type { AttachedRuntimeClient } from "../../../protocol/runtime/app-service-types.js"
-import { authStatusCursor, type AuthPatchPayload, type RuntimeAuthStatusScope, type RuntimeAuthStatusSnapshotResult, type RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
-import type { RuntimeUiPatch } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
+import { authStatusCursor, type RuntimeAuthStatusScope, type RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { cursorKey } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
-import { runtimeSnapshotScopeKey } from "../../../protocol/client/runtime/family-intake.js"
-import { createOrderedPatchReceiver } from "./create-ordered-patch-receiver.js"
+import type { Held } from "../../../protocol/client/runtime/reading/reading.js"
+import type { HeldViewOptions } from "../../../protocol/client/runtime/reading/held-view.js"
+import { createLiveReading } from "./domains/create-reading.js"
+
+type AuthClient = Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane">
 
 export interface AuthStatusCache {
-  view(): RuntimeAuthView | undefined
+  /** The auth of the chat in front, or of the defaults with none. While the next chat's is read, the last one stays for
+   *  display: draw it with `shownOf`, and take every decision and write from `currentOf`. */
+  readonly view: Accessor<Held<RuntimeAuthView>>
+  /** Reads the auth of the chat in front again now. */
+  refresh(): Promise<void>
 }
 
 /** Client intake for the one auth view selected by the foreground session. */
-export function createAuthStatusCache(deps: {
-  appService: Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane">
-  foregroundId: Accessor<string | undefined>
-}): AuthStatusCache {
-  const [view, setView] = createSignal<RuntimeAuthView | undefined>()
-  let activeScope = authScope(deps.foregroundId())
-  const apply = setView
-  const scopeFor = (scope: RuntimeAuthStatusScope) => ({ kind: "cursor" as const, cursor: authStatusCursor(scope) })
-  const receiver = createOrderedPatchReceiver<ReturnType<typeof scopeFor>, RuntimeAuthStatusSnapshotResult, RuntimeUiPatch & { payload: AuthPatchPayload }>({
-    client: deps.appService,
-    connectedScope: () => scopeFor(activeScope),
-    accept(patch) {
-      const cursor = authStatusCursor(activeScope)
-      if (cursorKey(patch.cursor) !== cursorKey(cursor)) return null
-      if (patch.payload.kind === "runtime.invalidate") return { cursor, scope: scopeFor(activeScope) }
-      return patch.payload.kind === "auth.changed"
-        ? { cursor, scope: scopeFor(activeScope), patch: { ...patch, payload: patch.payload } }
-        : null
-    },
-    scopeKey: runtimeSnapshotScopeKey,
-    loadSnapshot: (scope) => deps.appService.query({ type: "authStatusSnapshot", scope: scopeFromCursor(scope.cursor) }),
-    applySnapshot(snapshot, scope) {
-      if (runtimeSnapshotScopeKey(scope) === runtimeSnapshotScopeKey(scopeFor(activeScope))) apply(snapshot.auth)
-      return { snapshotPosition: snapshot.snapshotPosition, cursors: [scope.cursor] }
-    },
-    applyPayload(patch) {
-      if (cursorKey(patch.cursor) === cursorKey(authStatusCursor(activeScope))) apply(patch.payload.auth)
-    },
+export function createAuthStatusCache(deps: { appService: AuthClient; foregroundId: Accessor<string | undefined> }): AuthStatusCache {
+  const sessionId = createMemo(deps.foregroundId)
+  const { held, refresh } = createLiveReading(() => {
+    const id = sessionId()
+    return authSource(deps.appService, id === undefined ? { kind: "defaults" } : { kind: "session", sessionId: id })
   })
-  createEffect(() => {
-    const nextScope = authScope(deps.foregroundId())
-    const sameScope = nextScope.kind === "defaults" && activeScope.kind === "defaults"
-      || nextScope.kind === "session" && activeScope.kind === "session" && nextScope.sessionId === activeScope.sessionId
-    if (sameScope) return
-    const previousScope = activeScope
-    activeScope = nextScope
-    setView(undefined)
-    const previous = scopeFor(previousScope)
-    receiver.cancelSnapshot(previous)
-    receiver.release(previous.cursor)
-    void receiver.resnapshot(scopeFor(nextScope))
-  })
-  return { view }
+  return { view: held, refresh }
 }
 
-function authScope(sessionId: string | undefined): RuntimeAuthStatusScope {
-  return sessionId === undefined ? { kind: "defaults" } : { kind: "session", sessionId }
+interface AuthSource {
+  readonly key: string
+  readonly options: Omit<HeldViewOptions<RuntimeAuthView>, "changed" | "onReading"> | undefined
 }
 
-function scopeFromCursor(cursor: ReturnType<typeof authStatusCursor>): RuntimeAuthStatusScope {
-  return cursor.scope === "session" ? { kind: "session", sessionId: cursor.sessionId } : { kind: "defaults" }
+/** The auth cursor of `scope` as a live reading follows it. `follow` is false for a closed surface, which keeps its view. */
+export function authSource(client: AuthClient, scope: RuntimeAuthStatusScope, follow = true): AuthSource {
+  const cursor = authStatusCursor(scope)
+  return { key: cursorKey(cursor), options: follow ? {
+    client, cursor, label: "auth status",
+    read: async () => {
+      const { auth, snapshotPosition } = await client.query({ type: "authStatusSnapshot", scope })
+      return { view: auth, position: snapshotPosition }
+    },
+    adopt: (payload) => payload.kind === "auth.changed" ? payload.auth : undefined,
+  } : undefined }
 }

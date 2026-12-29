@@ -6,6 +6,9 @@ import { useTheme } from "@tui/context/theme"
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
 import { ModalFrame } from "@tui/components/modal/modal-frame"
+import { ReadingNotice } from "@tui/components/modal/reading-view"
+import { READING_RETRY_HOTKEY } from "@tui/components/modal/reading-retry"
+import { IDLE, type Held } from "../../../protocol/client/runtime/reading/reading.js"
 import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch, type Accessor } from "solid-js"
 import { ControlledTextField } from "../../components/controls/controlled-text-field.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
@@ -39,6 +42,9 @@ function apiKeyPlaceholder(prefix: string | undefined): string {
 
 interface AuthModalProps {
   view: AuthView
+  /** The auth behind the rows. The frame marks a newer one, and a failure states its reason with Retry. */
+  auth?: Held<unknown>
+  onRetryAuth?: () => void
   /** A Disconnect that waits on the person's answer, shown in place of the view. */
   disconnect?: DisconnectConfirmation | undefined
   /** A step of Add server or a server's remove question, shown in place of the view. */
@@ -82,6 +88,7 @@ export function AuthModal(props: AuthModalProps) {
       <Show when={"ownerLabel" in props.view && props.view.ownerLabel} fallback={<Show when={props.view.kind === "list" && offersFirstProvider(props.rows)} fallback={<box height={1} flexShrink={0} />}><text fg={theme.text} flexShrink={0}>Connect a model provider to start.</text></Show>}>
         {(label) => <text fg={theme.textMuted} wrapMode="word">{label()}</text>}
       </Show>
+      <ReadingNotice of={props.auth ?? IDLE} what="authentication" retry={{ hotkey: READING_RETRY_HOTKEY, run: () => props.onRetryAuth?.() }} />
       <Show when={props.serverDialog} fallback={<Show when={props.disconnect} fallback={<Switch>
         <Match when={props.view.kind === "login-question" ? props.view : undefined}>
           {(v) => <LoginQuestionView view={v()} onAnswer={props.onAnswerLoginQuestion} />}

@@ -2,11 +2,13 @@ import { batch } from "solid-js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import { createReadRetry } from "../../../../../src/protocol/client/runtime/background-reads.js"
 import { createCursorIntake, isLaneBreak } from "../../../../../src/protocol/client/runtime/cursor-intake.js"
+import { failedReading, READING, type Unanswered } from "../../../../../src/protocol/client/runtime/reading/reading.js"
 import { rolesCursor, type RoleAssignmentView } from "../../../../../src/protocol/auth/role-protocol-types.js"
 import type { RuntimePosition, RuntimeUiPatch } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { isGlobalRuntimeInvalidation } from "../../../../../src/protocol/rpc/runtime-invalidation.js"
 
-type RoleListener = (view: RoleAssignmentView | undefined) => void
+/** Hears each view. `newer` is the read that runs or failed behind it, and is absent once the view answers. */
+type RoleListener = (view: RoleAssignmentView | undefined, newer?: Unanswered) => void
 
 interface HeldRoleReading {
   readonly view: RoleAssignmentView | undefined
@@ -20,6 +22,10 @@ interface HeldRoleReading {
   lapse(): void
   owns(generation: number): boolean
   applySnapshot(generation: number, view: RoleAssignmentView | undefined, position: RuntimePosition): void
+  /** Whether the last read failed and no later one runs. */
+  readonly failed: boolean
+  /** Tells the subscribers why the read of `generation` failed. The last view stays. */
+  fail(generation: number, cause: unknown): void
   accept(patch: RuntimeUiPatch): void
   subscribe(listener: RoleListener): () => void
   dispose(): void
@@ -27,6 +33,7 @@ interface HeldRoleReading {
 
 export interface HeldRoles {
   get(sessionId: string): RoleAssignmentView | undefined
+  /** Follows one session. A new subscriber reads at once what no read covers, or what the last read failed on. */
   subscribe(sessionId: string, listener: RoleListener): () => void
   /** Reads the sessions that hold no current reading, and keeps the readings
    *  without a subscriber until the release. */
@@ -53,12 +60,13 @@ export function createHeldRoles(options: {
 
   function createReading(sessionId: string): HeldRoleReading {
     let view: RoleAssignmentView | undefined
+    let newer: Unanswered | undefined = READING
     let generation = 0
     let current = false
     let retired = false
     const listeners = new Set<RoleListener>()
     const notify = (): void => {
-      for (const listener of listeners) listener(view)
+      for (const listener of listeners) listener(view, newer)
     }
     const intake = createCursorIntake({
       cursor: rolesCursor(sessionId),
@@ -82,6 +90,7 @@ export function createHeldRoles(options: {
       },
       beginRefresh() {
         current = true
+        newer = READING
         intake.beginRead()
         return ++generation
       },
@@ -89,13 +98,20 @@ export function createHeldRoles(options: {
       applySnapshot(request, snapshotView, position) {
         if (retired || request !== generation) return
         view = snapshotView
+        newer = undefined
         intake.seed(position)
+        notify()
+      },
+      get failed() { return newer !== undefined && newer.kind !== "reading" },
+      fail(request, cause) {
+        if (retired || request !== generation) return
+        newer = failedReading(cause)
         notify()
       },
       accept(patch) { if (!retired && current) intake.accept(patch) },
       subscribe(listener) {
         listeners.add(listener)
-        listener(view)
+        listener(view, newer && READING)
         return () => { listeners.delete(listener) }
       },
       dispose() {
@@ -170,6 +186,7 @@ export function createHeldRoles(options: {
         const current = requests.filter(request => readings.get(request.sessionId) === request.reading && request.reading.owns(request.generation))
         for (const request of current) failed.add(request.sessionId)
         if (current.length > 0) retry.failed(cause)
+        batch(() => { for (const { reading, generation } of current) reading.fail(generation, cause) })
       }
     }
   }
@@ -179,6 +196,7 @@ export function createHeldRoles(options: {
     subscribe(sessionId, listener) {
       if (disposed) return () => {}
       const reading = demand(sessionId)
+      if (reading.failed) scheduleRefresh(sessionId)
       const unsubscribe = reading.subscribe(listener)
       return () => {
         unsubscribe()

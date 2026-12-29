@@ -15,6 +15,9 @@ export function useKeyedListScroll(deps: {
   // offset into previousKeys, so a second change before that layout keeps
   // the same top row.
   let plannedTop: number | undefined
+  // The box whose next layout applies plannedTop.
+  let planned: ScrollBoxRenderable | undefined
+  onCleanup(() => { plannedTop = undefined })
   createEffect(() => {
     const keys = deps.keys()
     const cursor = deps.cursor()
@@ -42,12 +45,16 @@ export function useKeyedListScroll(deps: {
     // OpenTUI keeps a box that scrolls to a position at or past its laid-out
     // content height pinned to the end, so a scroll made before the rows
     // that replace a shorter list exist leaves the box at the bottom.
-    let current = true
-    onCleanup(() => { current = false })
+    // That layout can also change the height, which runs this effect again,
+    // so the one callback applies the last target in the same frame.
+    if (planned === scrollbox) return
+    planned = scrollbox
     scrollbox.afterLayout(() => {
-      if (!current) return
+      if (planned !== scrollbox) return
+      const lastTop = plannedTop
+      planned = undefined
       plannedTop = undefined
-      scrollbox.scrollTo(target)
+      if (lastTop !== undefined) scrollbox.scrollTo(lastTop)
     })
   })
 }

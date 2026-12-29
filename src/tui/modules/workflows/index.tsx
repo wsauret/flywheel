@@ -53,7 +53,7 @@ function observeRunCatalog(host: Pick<TuiModuleClientHost, "domains" | "client">
     })
     return dispose
   })
-  return { ready: Promise.resolve(), dispose: () => { stop(); hold.release() } }
+  return { dispose: () => { stop(); hold.release() } }
 }
 
 function createWorkflowClient(host: TuiModuleClientHost): TuiModuleClient {

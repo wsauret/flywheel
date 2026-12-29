@@ -1,3 +1,4 @@
+import { currentOf } from "../../../../src/protocol/client/runtime/reading/reading.js"
 import "./sheet.css"
 import { createMemo, createResource, createSignal, For, Index, onCleanup, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
@@ -37,7 +38,7 @@ function readFailure(cause: unknown): UsageReadFailure {
 
 export function UsageSheet(props: { readonly initialView?: "accounts" | "spend" | "history" }) {
   const client = useClient()
-  const auth = () => client.state().authStatus?.auth
+  const auth = () => currentOf(client.state().authStatus)?.value.auth
   const [view, setView] = createSignal<View>(props.initialView ?? "accounts")
   const [generation, setGeneration] = createSignal(0)
   const reread = () => setGeneration((count) => count + 1)

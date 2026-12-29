@@ -1,3 +1,4 @@
+import { shownOf } from "../../../../src/protocol/client/runtime/reading/reading.js"
 import { createMemo, Show, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { cardProfileName } from "../../../../src/protocol/client/chat/new-chat-card.js"
@@ -91,7 +92,7 @@ function IntroFacts() {
       : formatRuntimeIdentity({ version: runtimeVersion, buildId: runtimeBuildId }, client.state().settings?.showBuild ?? false)
   }
   const rows = createMemo(() => moduleRows("intro", pageDomainReader(client.state), client.state().settings?.moduleIds))
-  const profile = createMemo(() => cardProfileName(client.state().panelSettings?.profile))
+  const profile = createMemo(() => cardProfileName(shownOf(client.state().panelSettings)?.profile))
   const hasFacts = () => profile() !== undefined || rows().length > 0
   return (
     <div classList={{ "intro-card": hasFacts() }}>

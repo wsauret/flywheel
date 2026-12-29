@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../../../helpers/current-held.js"
 import { describe, expect, it, mock } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import { createModalStack } from "../../../../../../../src/tui/components/modal-stack.js"
@@ -53,7 +54,8 @@ function harness(
     const listeners = new Set<(event: FrontendEvent) => void>()
     const authProfileSelection = createAuthProfileSelection({ reviewActiveProfile, appService: { dispatch: runtimeDispatch({ "auth.profile.select": dispatch }) }, foregroundSessionId: foreground, showToast })
     const modal = useProfileModal({
-      auth,
+      auth: () => currentHeld(auth()),
+      refreshAuth: () => {},
       appService: {
         onLane: fakeLanes().onLane,
         subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener) } },

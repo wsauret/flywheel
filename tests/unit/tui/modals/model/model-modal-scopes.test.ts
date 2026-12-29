@@ -1,3 +1,6 @@
+import { shownOf } from "../../../../../src/protocol/client/runtime/reading/reading.js"
+import type { HeldReading } from "../../../../../src/tui/hooks/state/domains/create-reading.js"
+import { currentHeld } from "../../../../helpers/current-held.js"
 import { describe, expect, test } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import type { ModelAssignmentRow, ModelOptionRow } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js";
@@ -31,7 +34,7 @@ interface ModalHarness {
 }
 
 interface ModalOptions {
-  openAvailableModels?: (defaults?: () => RuntimeAuthView | undefined) => void
+  openAvailableModels?: (defaults?: HeldReading<RuntimeAuthView>) => void
   separateProfiles?: boolean
   workflowAgent?: boolean
   workflowPhases?: readonly string[]
@@ -141,6 +144,7 @@ function state(overrides: Partial<ModelModalState> = {}): ModelModalState {
   return {
     view: { kind: "assignments" },
     scope: "session",
+    contentScope: overrides.scope ?? "session",
     scopeToggleAvailable: true,
     assignmentItems: [{ kind: "assignment", row: fakeRow("chat", "Main agent"), depth: 0 }],
     modelOptions: [],
@@ -148,7 +152,7 @@ function state(overrides: Partial<ModelModalState> = {}): ModelModalState {
     query: "",
     pendingEfforts: new Map(),
     cursor: 0,
-    loading: false,
+    reading: currentHeld<unknown>(null),
     confirmReset: false,
     ...overrides,
   }
@@ -158,8 +162,9 @@ describe("model modal scopes", () => {
   test("a failed provider catalog retries and restores other providers' default assignments in place", async () => {
     const gate = Promise.withResolvers<void>()
     await withModal("session-1", async ({ modals, modelModal, loads, refreshes }) => {
-      await modelModal.openModelsModal()
-      expect(modelModal.modelModalState().loading).toBe(false)
+      modelModal.openModelsModal()
+      await settle()
+      expect(modelModal.modelModalState().reading.kind).toBe("failed")
       modals.input({ name: "g" })
       expect(refreshes).toEqual(["session", "defaults"])
       gate.resolve()
@@ -177,7 +182,8 @@ describe("model modal scopes", () => {
       { slot: roleSlot("chat"), model: "claude-new", label: "claude-new", selectable: true, current: false, efforts: ["low"], effort: "low", providers: [] },
     ] satisfies readonly ModelOptionRow[]
     await withModal("session-1", async ({ modals, modelModal, refreshes, saves }) => {
-      await modelModal.openModelsModal()
+      modelModal.openModelsModal()
+      await settle()
       expect(modelModal.modelModalState().assignmentItems.length).toBeGreaterThan(0)
       modals.input({ name: "return" })
       await settle()
@@ -196,7 +202,8 @@ describe("model modal scopes", () => {
 
   test("saving an available model does not require a catalog publication", async () => {
     await withModal("session-1", async ({ modals, modelModal, saves, refreshes }) => {
-      await modelModal.openModelsModal()
+      modelModal.openModelsModal()
+      await settle()
       modals.input({ name: "g" })
       await settle()
       modals.input({ name: "return" })
@@ -212,7 +219,8 @@ describe("model modal scopes", () => {
   test("New chats opens its own available models and omits Both for differing profiles", async () => {
     const opened: (string | undefined)[] = []
     await withModal("session-1", async ({ modals, modelModal, saves }) => {
-      await modelModal.openModelsModal()
+      modelModal.openModelsModal()
+      await settle()
       modals.input({ name: "g" })
       await settle()
       const view = modelModal.modelModalState()
@@ -227,17 +235,18 @@ describe("model modal scopes", () => {
       modelModal.selectModelItem(0)
       expect(opened).toEqual(["Home", "Home"])
       expect(saves).toEqual([])
-    }, { separateProfiles: true, openAvailableModels: defaults => { opened.push(defaults?.()?.profile.id) } })
+    }, { separateProfiles: true, openAvailableModels: defaults => { opened.push(defaults && shownOf(defaults.held())?.profile.id) } })
   })
 
   test("a workflow agent cannot select Both even on the default profile", async () => {
     await withModal("session-1", async ({ modelModal }) => {
-      await modelModal.openModelsModal()
+      modelModal.openModelsModal()
+      await settle()
       expect(modelModal.modelModalState().scopeChoices?.map(choice => choice.label)).toEqual(["This session", "New sessions"])
     }, { workflowAgent: true })
   })
 
-  test("g cycles through all targets and resets view and cursor", async () => {
+  test("g cycles through all targets, and keeps an open picker open", async () => {
     await withModal("session-1", async ({ modals, loads, modelModal }) => {
       modelModal.openModelsModal()
       await settle()
@@ -261,13 +270,13 @@ describe("model modal scopes", () => {
       await settle()
 
       expect(modelModal.modelModalState().scope).toBe("defaults-and-session")
+      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Main agent" })
       expect(loads.at(-1)).toBe("session")
-      modals.input({ name: "g" })
+      modals.input({ name: "g", ctrl: true })
       await settle()
 
       expect(modelModal.modelModalState().scope).toBe("session")
-      expect(modelModal.modelModalState().view).toEqual({ kind: "assignments" })
-      expect(modelModal.modelModalState().cursor).toBe(0)
+      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Main agent" })
       expect(loads.at(-1)).toBe("session")
     })
   })
@@ -290,7 +299,8 @@ describe("model modal scopes", () => {
 
   test("a workflow without overrides has one row per simple phase and no reset shortcut", async () => {
     await withModal("session-1", async ({ modals, modelModal, resets }) => {
-      await modelModal.openWorkflowModels({ workflowId: "run", definitionId: "Explorer", observeCatalog: () => ({ ready: Promise.resolve(), dispose() {} }) })
+      modelModal.openWorkflowModels({ workflowId: "run", definitionId: "Explorer", observeCatalog: () => ({ dispose() {} }) })
+      await settle()
       const modalState = modelModal.modelModalState()
       expect(modalState.assignmentItems.map(item => item.kind === "assignment" ? item.row.label : item.kind)).toEqual(["Main agent", "Workflow", "Explorer"])
       expect(modalState.cursor).toBe(2)
@@ -304,7 +314,8 @@ describe("model modal scopes", () => {
 
   test("separates a simple phase from the preceding group and keeps distinct phase and record ids", async () => {
     await withModal("session-1", async ({ modelModal }) => {
-      await modelModal.openWorkflowModels({ workflowId: "run", definitionId: "Explorer", observeCatalog: () => ({ ready: Promise.resolve(), dispose() {} }) })
+      modelModal.openWorkflowModels({ workflowId: "run", definitionId: "Explorer", observeCatalog: () => ({ dispose() {} }) })
+      await settle()
       expect(modelModal.modelModalState().assignmentItems.map(item => item.kind === "assignment" ? item.row.label : item.kind === "heading" ? item.title : item.kind))
         .toEqual(["review", "Main agent", "Workflow", "spacer", "verify · Explorer"])
     }, { workflowPhases: ["review", "review", "verify"] })
@@ -312,7 +323,8 @@ describe("model modal scopes", () => {
 
   test.each(["review", "inspect"])("the %s section names its phases once without adding a model choice", async section => {
     await withModal("session-1", async ({ modelModal, modals }) => {
-      await modelModal.openWorkflowModels({ workflowId: "run", definitionId: "Explorer", observeCatalog: () => ({ ready: Promise.resolve(), dispose() {} }) })
+      modelModal.openWorkflowModels({ workflowId: "run", definitionId: "Explorer", observeCatalog: () => ({ dispose() {} }) })
+      await settle()
       const current = modelModal.modelModalState
       const nested = section === "inspect"
       expect(current().assignmentItems.map(item => [item.kind === "assignment" ? item.row.label : item.kind === "heading" ? item.title : item.kind, item.depth]))
@@ -329,7 +341,8 @@ describe("model modal scopes", () => {
 
   test("a later parallel phase retains its heading when it shares the section name", async () => {
     await withModal("session-1", async ({ modelModal }) => {
-      await modelModal.openWorkflowModels({ workflowId: "run", definitionId: "Explorer", observeCatalog: () => ({ ready: Promise.resolve(), dispose() {} }) })
+      modelModal.openWorkflowModels({ workflowId: "run", definitionId: "Explorer", observeCatalog: () => ({ dispose() {} }) })
+      await settle()
       expect(modelModal.modelModalState().assignmentItems.map(item => item.kind === "assignment" ? item.row.label : item.kind === "heading" ? item.title : item.kind))
         .toEqual(["review", "scan · Main agent", "spacer", "review", "Workflow", "Explorer"])
     }, { workflowPhases: ["scan", "review", "review"], workflowSection: "review" })
@@ -371,7 +384,8 @@ describe("model modal scopes", () => {
 
   test("a new default owner cancels Both and pending effort while a profile picker hides the controls", async () => {
     await withModal("session-1", async ({ modals, modelModal, saves, changeDefault }) => {
-      await modelModal.openModelsModal()
+      modelModal.openModelsModal()
+      await settle()
       const view = modelModal.modelModalState
       const both = view().scopeChoices?.find(choice => choice.label === "Both")
       if (!both) throw new Error("Both must be offered before the default profile changes")
@@ -387,8 +401,11 @@ describe("model modal scopes", () => {
       changeDefault()
       await settle()
       expect(view().scope).toBe("session")
-      expect(view().view.kind).toBe("assignments")
+      expect(view().view.kind).toBe("models")
       expect(view().pendingEfforts.size).toBe(0)
+      both.select()
+      expect(view().scope).toBe("session")
+      modals.input({ name: "backspace" })
       expect(view().scopeChoices?.map(choice => choice.label)).toEqual(["This session", "New sessions"])
       both.select()
       modals.input({ name: "return" })
@@ -401,7 +418,8 @@ describe("model modal scopes", () => {
 
   test("Both does not turn a profile-owned role into a compound edit", async () => {
     await withModal("session-1", async ({ modals, modelModal, saves }) => {
-      await modelModal.openModelsModal()
+      modelModal.openModelsModal()
+      await settle()
       modals.input({ name: "g" })
       modals.input({ name: "g" })
       await settle()
@@ -418,7 +436,8 @@ describe("model modal scopes", () => {
 
   test("Effort deep-links to the chat model picker in the active scope, under the chat's title", async () => {
     await withModal("session-1", async ({ modals, modelModal, saves }) => {
-      await modelModal.openActiveModelPicker()
+      modelModal.openActiveModelPicker()
+      await settle()
 
       expect(modelModal.modelModalState().scope).toBe("session")
       expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Fix the login bug", direct: true })
@@ -432,19 +451,21 @@ describe("model modal scopes", () => {
     }, { title: "Fix the login bug" })
 
     await withModal(undefined, async ({ modelModal }) => {
-      await modelModal.openActiveModelPicker()
+      modelModal.openActiveModelPicker()
+      await settle()
 
       expect(modelModal.modelModalState().scope).toBe("defaults")
-      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Main agent", direct: true })
+      expect(modelModal.modelModalState().view).toEqual({ kind: "models", direct: true })
     })
   })
 
   test("Effort resolves the chat seat's inherit row to its model", async () => {
     const chatSlot = roleSlot("chat")
     await withModal("session-1", async ({ modals, modelModal, saves }) => {
-      await modelModal.openActiveModelPicker()
+      modelModal.openActiveModelPicker()
+      await settle()
 
-      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Main agent", direct: true })
+      expect(modelModal.modelModalState().view).toEqual({ kind: "models", direct: true })
 
       modals.input({ name: "return" })
       await settle()
@@ -468,19 +489,19 @@ describe("model modal scopes", () => {
 
   test("closing the modals mid-flight abandons Effort", async () => {
     await withModal("session-1", async ({ modals, modelModal }) => {
-      const shortcut = modelModal.openActiveModelPicker()
+      modelModal.openActiveModelPicker()
       modals.clear()
-      await shortcut
+      await settle()
 
       expect(modals.stack).toHaveLength(0)
-      expect(modelModal.modelModalState().view).toEqual({ kind: "assignments" })
     })
   })
 
   test("Effort opens without a current option and restores manual save navigation on back", async () => {
     await withModal("session-1", async ({ modals, modelModal, saves, toasts }) => {
-      await modelModal.openActiveModelPicker()
-      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Main agent", direct: true })
+      modelModal.openActiveModelPicker()
+      await settle()
+      expect(modelModal.modelModalState().view).toEqual({ kind: "models", direct: true })
 
       modals.input({ name: "backspace" })
       await settle()

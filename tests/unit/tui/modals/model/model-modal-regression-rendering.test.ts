@@ -1,3 +1,5 @@
+import { READING } from "../../../../../src/protocol/client/runtime/reading/reading.js";
+import { currentHeld } from "../../../../helpers/current-held.js"
 import { describe, expect, test } from "bun:test";
 import { markerKeyText, modelAssignmentText, modelLabelColumn, modelText, providerChainText } from "../../../../../src/tui/modals/model/model-modal-text.js";
 import { contextLine } from "../../../../../src/tui/modals/model/model-modal-chrome.js";
@@ -23,14 +25,14 @@ test("catalog publication keeps model renderables and the top visible model afte
       : [{ name: "ChatGPT", shortName: "ChatGPT", serving: false }],
   }));
   const [state, setState] = createSignal<ModelModalState>({
-    view: { kind: "models" }, scope: "defaults", scopeToggleAvailable: false,
+    view: { kind: "models" }, scope: "defaults", contentScope: "defaults", scopeToggleAvailable: false,
     assignmentItems: [], modelOptions: options, highestInputPrice: 0,
-    query: "model", pendingEfforts: new Map(), cursor: 12, loading: false, confirmReset: false,
+    query: "model", pendingEfforts: new Map(), cursor: 12, reading: currentHeld<unknown>(null), confirmReset: false,
   });
   const selections: number[] = [];
   const result = await testRender(() => createComponent(ThemeProvider, {
     mode: "dark",
-    get children() { return createComponent(ModelModal, { get state() { return state(); }, onClose() {}, onToggleFast() {}, onSelect(index) { selections.push(index); } }); },
+    get children() { return createComponent(ModelModal, { get state() { return state(); }, onRetry() {}, onClose() {}, onToggleFast() {}, onSelect(index) { selections.push(index); } }); },
   }), { width: 90, height: 28 });
   const nodes = (): Renderable[] => {
     const all: Renderable[] = [result.renderer.root];
@@ -104,7 +106,7 @@ test("catalog publication keeps model renderables and the top visible model afte
     expect(result.captureCharFrame()).toContain("model-11");
     result.resize(40, 24);
     setState((previous) => ({
-      ...previous, scope: "session", scopeToggleAvailable: true, cursor: previous.modelOptions.length - 1,
+      ...previous, scope: "session", contentScope: "session", scopeToggleAvailable: true, cursor: previous.modelOptions.length - 1,
       pendingEfforts: new Map([["model-283", "low"]]), highestInputPrice: 1,
       modelOptions: previous.modelOptions.map((row) => ({
         ...row,
@@ -154,7 +156,7 @@ test("catalog publication keeps model renderables and the top visible model afte
     setState((previous) => ({
       ...previous, view: { kind: "assignments" }, query: "", cursor: 1,
       scopeChoices: ["This session", "New sessions", "Both"].map((label) => ({
-        label, selected: label === "This session", select: () => { targets.push(label); },
+        label, selected: label === "This session", waiting: false, select: () => { targets.push(label); },
       })),
       assignmentItems: [{ kind: "available", depth: 0 }, { kind: "assignment", row: fakeRow("reviewer", "Reviewer"), depth: 0, disclosure: { id: "reviewer", interaction: "primary-and-disclosure", expanded: true } }],
     }));
@@ -182,20 +184,20 @@ test("the picker says it is loading, then opens with the current row in view", a
     selectable: true, efforts: ["low", "high"], effort: "high", current: index === 50, providers: [],
   }));
   const [state, setState] = createSignal<ModelModalState>({
-    view: { kind: "models", displayLabel: "build", direct: true }, scope: "session", scopeToggleAvailable: false,
-    assignmentItems: [], modelOptions: [], highestInputPrice: 0, query: "", pendingEfforts: new Map(), cursor: 0, loading: true, confirmReset: false,
+    view: { kind: "models", displayLabel: "build", direct: true }, scope: "session", contentScope: "session", scopeToggleAvailable: false,
+    assignmentItems: [], modelOptions: [], highestInputPrice: 0, query: "", pendingEfforts: new Map(), cursor: 0, reading: READING, confirmReset: false,
   });
   const result = await testRender(() => createComponent(ThemeProvider, {
     mode: "dark",
-    get children() { return createComponent(ModelModal, { get state() { return state(); }, onClose() {}, onToggleFast() {}, onSelect() {} }); },
+    get children() { return createComponent(ModelModal, { get state() { return state(); }, onRetry() {}, onClose() {}, onToggleFast() {}, onSelect() {} }); },
   }), { width: 100, height: 30 });
   try {
     await result.renderOnce();
     const loadingFrame = result.captureCharFrame();
-    expect(loadingFrame).toContain("Loading models...");
+    expect(loadingFrame).toContain("Loading the models...");
     expect(loadingFrame).not.toContain("No models available.");
     // The rows replace the shorter loading list in a later frame, as the runtime's reply does.
-    setState((previous) => ({ ...previous, modelOptions: options, cursor: 50, loading: false }));
+    setState((previous) => ({ ...previous, modelOptions: options, cursor: 50, reading: currentHeld<unknown>(null) }));
     await result.renderOnce();
     expect(result.captureCharFrame()).toMatch(/> model-50\s/);
     expect(result.captureCharFrame()).not.toContain("model-159");
@@ -213,13 +215,13 @@ test.each([100, 60, 40])("the Fast line explains availability and keeps the layo
     { ...option, model: "priced", label: "priced", fast: { cost: { input: 8, output: 50 } } },
   ];
   const [state, setState] = createSignal<ModelModalState>({
-    view: { kind: "models", displayLabel: "build", direct: true }, scope: "session", scopeToggleAvailable: false,
-    assignmentItems: [], modelOptions: options, highestInputPrice: 8, query: "", pendingEfforts: new Map(), cursor: 0, loading: false, confirmReset: false,
+    view: { kind: "models", displayLabel: "build", direct: true }, scope: "session", contentScope: "session", scopeToggleAvailable: false,
+    assignmentItems: [], modelOptions: options, highestInputPrice: 8, query: "", pendingEfforts: new Map(), cursor: 0, reading: currentHeld<unknown>(null), confirmReset: false,
   });
   let toggles = 0;
   const result = await testRender(() => createComponent(ThemeProvider, {
     mode: "dark",
-    get children() { return createComponent(ModelModal, { get state() { return state(); }, onClose() {}, onSelect() {}, onToggleFast() { toggles += 1; } }); },
+    get children() { return createComponent(ModelModal, { get state() { return state(); }, onRetry() {}, onClose() {}, onSelect() {}, onToggleFast() { toggles += 1; } }); },
   }), { width, height: 40 });
   const text = (part: string): TextRenderable => {
     const all: Renderable[] = [result.renderer.root];
@@ -299,9 +301,9 @@ test.each([100, 60, 40])("the Fast line explains availability and keeps the layo
 describe("model modal rendering structure", () => {
   test("profile picker context only states the skipped model", () => {
     expect(contextLine({
-      view: { kind: "models" }, scope: "session", profileOwned: true, savedModel: "lost-model",
+      view: { kind: "models" }, scope: "session", contentScope: "session", profileOwned: true, savedModel: "lost-model",
       scopeToggleAvailable: false, assignmentItems: [], modelOptions: [], highestInputPrice: 0,
-      query: "", pendingEfforts: new Map(), cursor: 0, loading: false, confirmReset: false,
+      query: "", pendingEfforts: new Map(), cursor: 0, reading: currentHeld<unknown>(null), confirmReset: false,
     })).toBe("Saved: lost-model");
   });
 
@@ -494,8 +496,8 @@ describe("model modal rendering structure", () => {
     const row = (roleId: string, label: string, effort: "low" | "medium" | "xhigh") =>
       ({ ...fakeRow(roleId, label), model: models.get(roleId) ?? "gpt-6.3-astra", effort });
     const state: ModelModalState = {
-      view: { kind: "assignments" }, scope, scopeToggleAvailable: false, modelOptions: [], highestInputPrice: 0,
-      query: "", pendingEfforts: new Map(), cursor: 0, loading: false, confirmReset: false,
+      view: { kind: "assignments" }, scope, contentScope: scope, scopeToggleAvailable: false, modelOptions: [], highestInputPrice: 0,
+      query: "", pendingEfforts: new Map(), cursor: 0, reading: currentHeld<unknown>(null), confirmReset: false,
       assignmentItems: [
         { kind: "assignment", row: row("chat", "Chat", "medium"), depth: 0 },
         { kind: "assignment", row: row("reviewer", "Reviewer", "xhigh"), depth: 1, disclosure: { id: "reviewer", interaction: "primary-and-disclosure", expanded: true } },
@@ -507,7 +509,7 @@ describe("model modal rendering structure", () => {
     };
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
-      get children() { return createComponent(ModelModal, { state, onClose() {}, onToggleFast() {}, onSelect() {} }); },
+      get children() { return createComponent(ModelModal, { state, onRetry() {}, onClose() {}, onToggleFast() {}, onSelect() {} }); },
     }), { width, height: 30 });
     try {
       await result.renderOnce();

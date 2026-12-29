@@ -7,6 +7,8 @@ interface TrainingRoutesRowInput {
   /** The catalog row this row presents. */
   readonly row: Pick<SettingCatalogRow, "id" | "label" | "description"> & { readonly scopeMark: Accessor<string | undefined> }
   readonly profileId: Accessor<string | undefined>
+  /** True while `profileId` is the previous chat's. */
+  readonly waiting: Accessor<boolean>
   readonly profileName: Accessor<string | undefined>
   readonly profilePendingReason: string
   readonly settings: Pick<SettingsStore, "profileBoolean" | "publication" | "updateProfileBoolean">
@@ -29,6 +31,7 @@ export function createTrainingRoutesRow(input: TrainingRoutesRowInput): Settings
     label: input.row.label,
     description: input.row.description,
     scopeMark: input.row.scopeMark,
+    waiting: input.waiting,
     valueTone: () => enabled() ? "primary" : "textMuted",
     value: () => {
       const current = enabled()

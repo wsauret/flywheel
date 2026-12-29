@@ -19,6 +19,7 @@ import type { SessionLink } from "./session/navigation/session-navigation.js"
 import { desktopPermissionRefusal } from "./notifications/desktop-notifier.js"
 import { DraftKeptRefusal } from "./session/session-input.js"
 import { applyInlineSetting, settingKeys, type InlineSettingAction, type SettingOutcome } from "./settings-actions.js"
+import { settingsTargetOf, type SettingsTarget } from "./session-settings.js"
 import type { MutationEvidenceReader } from "../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 
 /** What owns a typed slash token: a command the catalog lists, or a refusal
@@ -134,6 +135,8 @@ export interface ClientActions {
   /** Applies one setting change and reports its outcome, which is also
    *  returned so a surface that shows refusals in place can. */
   applySetting(action: InlineSettingAction): Promise<SettingOutcome>
+  /** Reads the shown chat's auth, seat and settings again now, as for Retry. */
+  rereadShown(): Promise<void>
   reconnect(): void
   /** Host reach. Each is a no-op that reports nothing when the host lacks the
    *  capability, because the components already hide the control. */
@@ -456,8 +459,10 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       const answer = session.recallQueued()
       return answer instanceof Promise ? join(key, () => recall(answer)) : say(answer)
     },
+    rereadShown: async () => { await Promise.all([session.refreshAuth(), session.refreshSettings()]) },
     applySetting(action) {
-      const { row, write } = settingKeys(action, session.panelSettings)
+      const keys = ({ settings, seat }: SettingsTarget) => settingKeys(action, settings?.value, seat?.value)
+      const { row, write } = keys(settingsTargetOf(session))
       const sessionId = session.sessionId
       const scope = action.kind === "set-profile" ? action.scope
         : action.kind === "set-project-profile" || sessionId === undefined ? { kind: "defaults" } as const
@@ -469,9 +474,9 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
           // target. Request desktop permission inside the tap before awaiting.
           const permission = desktopPermissionRefusal(action, session.desktopNotifier)
           const refusal = permission && await permission
-          const current = session.panelSettings
-          outcome = refusal ?? (write === settingKeys(action, current).write
-            ? await applyInlineSetting(deps.connection, action, current, session.update?.autoInstall)
+          const target = settingsTargetOf(session)
+          outcome = refusal ?? (write === keys(target).write
+            ? await applyInlineSetting(deps.connection, action, target, session.update?.autoInstall)
             : { kind: "notice", severity: "warning", message: "The setting's target changed. Check the selected session and profile before trying again." })
         } catch (cause) {
           outcome = { kind: "notice", severity: "warning", message: `Flywheel did not change that setting: ${describeFailure(cause)}` }

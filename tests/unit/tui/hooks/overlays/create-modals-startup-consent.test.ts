@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../helpers/current-held.js"
 import { afterEach, expect, mock, spyOn, test } from "bun:test"
 import { createRoot, createSignal, type Accessor } from "solid-js"
 import type { LauncherScope } from "../../../../../src/infra/process-supervisor.js"
@@ -135,7 +136,7 @@ function startModals(published: Accessor<RuntimeAuthView | undefined>, inFront: 
   }))
   const modals = createModalModals({
     directories: testDirectories(process.cwd()), launcher, clipboard: { copy: async () => "clipboard", readImage: async () => null }, modal, inFront,
-    signals: { ...signals, auth: published }, services, appService,
+    signals: { ...signals, auth: () => currentHeld(published()) }, services, appService,
     activeSessionCount: () => 0, appVersion: "test", currentThemeName: () => "flywheel",
     sessionList, projectsView: undefined,
     settings: services.settings, header: headerDisplay(), runtimeConfig, settingsOperations: { getFontStatus: () => fontStatus, installBundledFont: refuse, fontInstallSummary: () => "" },

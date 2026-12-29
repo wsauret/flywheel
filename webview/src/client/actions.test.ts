@@ -1,3 +1,5 @@
+import { READING } from "../../../src/protocol/client/runtime/reading/reading.js"
+import { currentHeld } from "../../../tests/helpers/current-held.js"
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { createMemo, createRoot } from "solid-js"
@@ -305,7 +307,7 @@ describe("action owner", () => {
     // write must read the value the one before it left.
     let threshold = 50_000
     const { actions } = actionsFixture({
-      get panelSettings() { return fakePanelSettings({ compactionThreshold: threshold }) },
+      get panelSettings() { return currentHeld(fakePanelSettings({ compactionThreshold: threshold })) },
       refreshSettings: async () => { threshold = writes.at(-1) ?? threshold },
     }, fakeRuntimeConnection({
       onDispatch: async (mutation) => {
@@ -361,7 +363,7 @@ describe("action owner", () => {
     const refreshed: unknown[] = []
     let tab = "first"
     const { actions } = actionsFixture({
-      get panelSettings() { return fakePanelSettings({ seatSessionId: tab }) },
+      get panelSettings() { return currentHeld(fakePanelSettings({ seatSessionId: tab })) },
       refreshAuth: async (scope) => { refreshed.push(scope) },
       refreshSettings: async () => {},
     }, fakeRuntimeConnection({
@@ -384,7 +386,7 @@ describe("action owner", () => {
     const writes: FrontendMutation[] = []
     let settings = fakePanelSettings({ profileId: "first", seatSessionId: "one" })
     const { actions } = actionsFixture({
-      get panelSettings() { return settings },
+      get panelSettings() { return currentHeld(settings) },
       refreshSettings: async () => {},
     }, fakeRuntimeConnection({
       onDispatch: async (mutation) => { writes.push(mutation); await gate.promise },
@@ -406,7 +408,7 @@ describe("action owner", () => {
     const gate = deferred()
     const dispatched: FrontendMutation[] = []
     const { actions } = actionsFixture({
-      panelSettings: fakePanelSettings({ persistentProcesses: { persisted: false, effective: false, forcedByCli: false } }),
+      panelSettings: currentHeld(fakePanelSettings({ persistentProcesses: { persisted: false, effective: false, forcedByCli: false } })),
       refreshSettings: async () => {},
     }, fakeRuntimeConnection({
       onDispatch: async (mutation) => { dispatched.push(mutation); await gate.promise },
@@ -604,7 +606,7 @@ describe("action owner", () => {
 
   test("a setting change before the settings are read says why and reads them, instead of doing nothing", async () => {
     let refreshes = 0
-    const { actions, reports } = actionsFixture({ panelSettings: undefined, refreshSettings: async () => { refreshes += 1 } })
+    const { actions, reports } = actionsFixture({ panelSettings: READING, refreshSettings: async () => { refreshes += 1 } })
     const outcome = await actions.applySetting({ kind: "set-workflow-mode", mode: "on" })
     const message = "Flywheel did not change that setting: it has not read the settings yet. Try again in a moment."
     assert.deepEqual(outcome, { kind: "notice", severity: "warning", message })

@@ -1,3 +1,4 @@
+import { currentOf, shownOf } from "../../../../../src/protocol/client/runtime/reading/reading.js"
 import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
 import { Key } from "@solid-primitives/keyed"
 import { createMemo, createResource, onCleanup, Show, splitProps, type ComponentProps } from "solid-js"
@@ -42,7 +43,7 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
   const [detail] = createResource(selected, (sessionId) =>
     client.connection.query({ type: "sessionDetail", sessionId }).then((result) => result.view, () => undefined))
   const selectedDetail = () => detail()?.id === selected() ? detail() : undefined
-  const statusScope = createMemo<ModuleStatusScope, undefined>(() => ({ sessionId: state().sessionId, profileId: state().authStatus?.auth.profile.id, moduleIds: state().settings?.moduleIds ?? client.modules.map((module) => module.id) }), undefined, { equals: sameModuleStatusScope })
+  const statusScope = createMemo<ModuleStatusScope, undefined>(() => ({ sessionId: state().sessionId, profileId: currentOf(state().authStatus)?.value.auth.profile.id, moduleIds: state().settings?.moduleIds ?? client.modules.map((module) => module.id) }), undefined, { equals: sameModuleStatusScope })
   let generation = 0
   let mounted = true
   const question = new AbortController()
@@ -94,7 +95,7 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
             <StatusRow label="ID" mark={sessionState()} value={sessionId()} copy />
           )}
         </Show>
-        <Show when={state().panelSettings?.seatModel}>{(model) => <StatusRow label="Model" value={model()} onClick={() => client.openSheet("model")} />}</Show>
+        <Show when={shownOf(state().seat)?.seatModel}>{(model) => <StatusRow label="Model" value={model()} onClick={() => client.openSheet("model")} />}</Show>
         <StatusRow label="Models for other roles" onClick={() => client.openSheet("models")} />
         <Show when={scopedBudget()}>
           {(budget) => <>

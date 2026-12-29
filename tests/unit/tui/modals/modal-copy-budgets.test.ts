@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../helpers/current-held.js"
 import { usageFooterRows } from "../../../../src/tui/modules/subscription-usage/footer.js"
 import { describe, expect, it } from "bun:test"
 import { displayWidth } from "../../../../src/tui/terminal/text.js"
@@ -28,6 +29,7 @@ function modelState(view: ModelModalView, overrides: Partial<ModelModalState> = 
   return {
     view,
     scope: "session",
+    contentScope: "session",
     scopeToggleAvailable: true,
     assignmentItems: [],
     modelOptions: [],
@@ -35,7 +37,7 @@ function modelState(view: ModelModalView, overrides: Partial<ModelModalState> = 
     query: "",
     pendingEfforts: new Map(),
     cursor: 0,
-    loading: false,
+    reading: currentHeld<unknown>(null),
     confirmReset: false,
     ...overrides,
   }

@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../helpers/current-held.js"
 import { beforeEach, describe, expect, it, mock } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
@@ -74,7 +75,7 @@ describe("auth modal profile capture", () => {
       const personal = auth("Personal", "Home")
       const [defaults, publish] = createSignal(auth("Work"))
       const { modal, modals, sent } = createModal("default", () => personal)
-      modal.openAvailableModels(true, defaults)
+      modal.openAvailableModels(true, { held: () => currentHeld(defaults()), refresh: async () => {} })
       modals.input({ name: "return" })
       expect(modal.authView().kind).toBe("list")
       await flush()

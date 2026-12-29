@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { FrontendEvent } from "../../../../../src/protocol/runtime/app-service-types.js"
-import { createHeldView, type HeldView } from "../../../../../src/protocol/client/runtime/held-view.js"
+import { createHeldView, type HeldView } from "../../../../../src/protocol/client/runtime/reading/held-view.js"
 import { createResidency, type ResidentLanes } from "../../../../../src/protocol/client/session/residency.js"
 import { createTranscriptStore, type TranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { outputCursor } from "../../../../../src/protocol/transcript/output-protocol-types.js"

@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../tests/helpers/current-held.js"
 import { createComponent } from "solid-js"
 import { renderToString } from "solid-js/web"
 
@@ -7,7 +8,8 @@ import { moduleRows } from "../../../src/protocol/modules.js"
 import { pageDomainReader, type ModuleDomainViews } from "../client/domains/module-domain-views.js"
 import { ClientContext } from "../app/client-context.js"
 import { fakeClient, fakeClientActions, fakePanelSettings, fakeViewState } from "../app/client-context-fixture.js"
-import type { ActiveModel } from "../client/session/residents/active-model.js"
+import { panelSeat } from "../client/session-settings.js"
+import { CHAT_SLOT, type ActiveModel } from "../client/session/residents/active-model.js"
 import { IntroCard } from "../app/transcript/intro-card.js"
 import { ModuleRowView } from "../app/sheets/sheet.js"
 
@@ -16,8 +18,8 @@ import { ModuleRowView } from "../app/sheets/sheet.js"
 export function renderIntroCard(modules: ModuleDomainViews, backend: { readonly runtimeVersion?: string; readonly runtimeBuildId?: string | null; readonly showBuild?: boolean; readonly activeModel?: ActiveModel } = {}) {
   const invoked: string[] = []
   const view = fakeViewState({
-    runtimeVersion: backend.runtimeVersion, runtimeBuildId: backend.runtimeBuildId, modules, activeModel: backend.activeModel,
-    panelSettings: fakePanelSettings({ moduleIds: MODULE_IDS, showBuild: backend.showBuild ?? false, profile: { displayName: "", count: 1 } }),
+    runtimeVersion: backend.runtimeVersion, runtimeBuildId: backend.runtimeBuildId, modules, seat: currentHeld(backend.activeModel && panelSeat(undefined, CHAT_SLOT, backend.activeModel)),
+    panelSettings: currentHeld(fakePanelSettings({ moduleIds: MODULE_IDS, showBuild: backend.showBuild ?? false, profile: { displayName: "", count: 1 } })),
   })
   const client = fakeClient({ state: () => view, actions: fakeClientActions({ invokeCommand: (id: string) => { invoked.push(id) } }) })
   const html = renderToString(() => createComponent(ClientContext.Provider, {

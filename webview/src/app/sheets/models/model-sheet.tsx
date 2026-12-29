@@ -1,19 +1,39 @@
-import { createEffect, createMemo, createResource, createSignal, on, onCleanup, Show } from "solid-js"
-import { CHAT_SLOT } from "../../../client/session/residents/active-model.js"
+import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js"
 import { isProfileModelRole } from "../../../../../src/protocol/auth/brief-role-id.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 import { modelScopeNote } from "../../../../../src/protocol/client/format.js"
-import { summaryOf } from "../../../client/session/view-state.js"
-
-import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
+import { currentOf, hold, IDLE, READING, readingOf, shownOf, standsIn, type Current, type Held } from "../../../../../src/protocol/client/runtime/reading/reading.js"
+import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, ModelSelectionSlot, RuntimeModelAssignmentScope, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { actionKey } from "../../../client/action-key.js"
+import { createReading } from "../../../client/reading/create-reading.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
-import { useClient } from "../../client-context.js"
-import { createModelCatalog } from "./model-catalog.js"
+import { settingsTargetOf, type PanelEffortOption, type PanelSeat } from "../../../client/session-settings.js"
+import { summaryOf } from "../../../client/session/view-state.js"
 import { settingKeys, type InlineSettingAction } from "../../../client/settings-actions.js"
+import { useClient } from "../../client-context.js"
 import { SettingRow, SheetSegment } from "../controls.js"
+import { ReadingView, Sheet, SheetEmpty } from "../sheet.js"
+import { createModelCatalog } from "./model-catalog.js"
 import { EffortOptionList, effortWithoutPage, FastRow, ModelOptionList, offersEffortPage } from "./model-option-list.js"
-import { Sheet, SheetEmpty, SheetLoading } from "../sheet.js"
+
+/** What the runtime answers for one seat. It carries its own target and name, so a save and the heading never take
+ *  them from a chat that opened since. */
+interface SeatModels {
+  readonly scope: RuntimeModelAssignmentScope
+  readonly slot: ModelSelectionSlot
+  /** The transcript that the seat answers, absent for the defaults. */
+  readonly title: string | undefined
+  readonly note: string | undefined
+  readonly assignment: ModelAssignmentRow | undefined
+  readonly options: readonly ModelOptionRow[]
+}
+
+/** All that the sheet draws, which changes to another seat's in one step. */
+interface SeatContent extends SeatModels {
+  readonly seat: PanelSeat
+  /** The stops of the model in force, which arrive after the seat. */
+  readonly efforts: Held<readonly PanelEffortOption[]>
+}
 
 /** Effort: which model answers the transcript in view, a chat,
  *  a subagent, or a workflow agent, how hard it tries (PI-INTERACTION-019),
@@ -27,63 +47,101 @@ import { Sheet, SheetEmpty, SheetLoading } from "../sheet.js"
  *
  *  Effort travels with the model: the same seat at a different model may not
  *  offer the effort it currently holds, so the runtime is asked what is valid
- *  rather than the old value being carried over. */
-
+ *  rather than the old value being carried over.
+ *
+ *  When the seat in view changes, the last seat's rows stay under its own name
+ *  until the next seat's arrive, and every choice waits (PI-INTERACTION-298). */
 export function ModelSheet() {
   const client = useClient()
   const scope = () => {
     const sessionId = client.state().sessionId
     return sessionId === undefined ? { kind: "defaults" } as const : { kind: "session", sessionId } as const
   }
-  // The seat the panel's rows read: the running agent's during a workflow,
-  // otherwise the chat's, so the sheet edits what the composer's pill names.
-  const slot = () => client.state().panelSettings?.seatSlot ?? CHAT_SLOT
+  // Memos, because each publication of the page replaces its state, and the rows read these.
+  const seatHeld = createMemo(() => client.state().seat)
+  const stopsHeld = createMemo(() => client.state().seatEfforts)
   const inView = () => summaryOf(client.state(), client.state().sessionId)
-  /** The heading names the transcript the sheet edits, so a person sees which agent they steer. */
-  const heading = () => {
-    const title = inView()?.title
-    return title === undefined ? KERNEL_COMMAND_NAMES.effort : `${KERNEL_COMMAND_NAMES.effort}: ${title}`
-  }
-  // The effort stops of the model in force, which the seat reading carries.
-  const effortStops = () => (client.state().panelSettings?.seatEfforts ?? []).flatMap((entry) => (entry.selectable && entry.effort !== null ? [{ value: entry.effort, label: entry.label, current: entry.current }] : []))
-  const fast = () => client.state().panelSettings?.seatSpeed === "fast"
   const { profile, revision } = createModelCatalog(scope)
-  const scopeNote = () => {
-    if (isProfileModelRole(slot().roleId) && inView()?.kind !== "workflow-agent") return modelScopeNote("profile", profile())
+
+  /** What the sheet applies to when that is not the transcript that its heading names. */
+  const scopeNote = (slot: ModelSelectionSlot) => {
+    if (isProfileModelRole(slot.roleId) && inView()?.kind !== "workflow-agent") return modelScopeNote("profile", profile())
     return scope().kind === "defaults" ? modelScopeNote("defaults", profile()) : undefined
   }
-  const owner = createMemo(() => ({ scope: scope(), slot: slot(), profileId: profile()?.id }), undefined, {
-    equals: (left, right) => left?.profileId === right.profileId && left?.slot.roleId === right.slot.roleId && left?.scope.kind === right.scope.kind &&
-      (left?.scope.kind !== "session" || (right.scope.kind === "session" && left.scope.sessionId === right.scope.sessionId)),
+
+  /** The seat whose content is wanted. Its slot and profile belong to it, and are known once its readings answer. */
+  const wanted = createMemo(() => {
+    const seat = currentOf(seatHeld())?.value
+    return [client.state().sessionId ?? "defaults", seat?.seatSlot.roleId, profile()?.id].join("/")
   })
-  const [seat, { refetch: rereadSeat }] = createResource(() => owner().profileId !== undefined && { owner: owner(), revision: revision() }, async ({ owner: current }, previous): Promise<{
-    owner: ReturnType<typeof owner>; assignment: ModelAssignmentRow | undefined; options: readonly ModelOptionRow[]
-  }> => {
-    try {
-      const [assignments, options] = await Promise.all([
-        client.connection.query({ type: "modelAssignments", scope: current.scope, slots: [current.slot] }),
-        client.connection.query({ type: "modelOptions", scope: current.scope, slot: current.slot }),
-      ])
-      return { owner: current, assignment: assignments[0], options }
-    } catch (cause) {
-      if (previous.value?.owner === current) return previous.value
-      throw cause
-    }
-  })
-  const visible = () => seat.error === undefined && seat.latest?.owner === owner() ? seat.latest : undefined
-  // An inline change moves the profile entry that a later save of this sheet expects.
-  const changeSeat = (action: InlineSettingAction) => { void client.actions.applySetting(action).then(() => rereadSeat()) }
-  const seatKey = () => actionKey("model-seat", slot().roleId)
-  /** The option row of the model in force, which says whether its route offers Fast. */
-  const modelInForce = () => {
-    const model = client.state().panelSettings?.seatModel ?? visible()?.assignment?.model
-    return visible()?.options.find((option) => option.model === model)
+  /** Why the seat itself cannot be read, which its models then cannot be either. */
+  const seatFailure = () => [client.state().authStatus, seatHeld()].find((held) => held.kind === "failed")
+  const readModels = async (target: Pick<SeatModels, "scope" | "slot" | "title" | "note">): Promise<SeatModels> => {
+    const [assignments, options] = await Promise.all([
+      client.connection.query({ type: "modelAssignments", scope: target.scope, slots: [target.slot] }),
+      client.connection.query({ type: "modelOptions", scope: target.scope, slot: target.slot }),
+    ])
+    return { ...target, assignment: assignments[0], options }
   }
-  /** The model picked, while its effort is being chosen. */
-  const [pending, setPending] = createSignal<{ readonly option: ModelOptionRow; readonly efforts: readonly EffortOptionRow[] } | undefined>(undefined)
+  const models = createReading<SeatModels>(client.connection, () => {
+    const failure = seatFailure()
+    if (failure) return { key: wanted(), revision: "failed", read: () => Promise.reject(failure.cause) }
+    const slot = currentOf(seatHeld())?.value.seatSlot
+    const owner = profile()
+    if (slot === undefined || owner === undefined) return { key: wanted(), read: undefined }
+    const target = { scope: scope(), slot, title: inView()?.title, note: scopeNote(slot) }
+    return { key: wanted(), revision: revision(), read: () => readModels(target) }
+  })
+  const content = createMemo<Held<SeatContent>>((previous) => {
+    const answer = readingOf(models.held())
+    const seat = currentOf(seatHeld())?.value
+    if (answer.kind !== "ready") return hold(previous, wanted(), answer)
+    return hold(previous, wanted(), seat ? { ...answer, value: { ...answer.value, seat, efforts: stopsHeld() } } : READING)
+  }, IDLE)
+  const retry = () => { void (seatFailure() ? client.actions.rereadShown() : models.refresh()) }
+
+  // An inline change moves the profile entry that a later save of this sheet expects.
+  const changeSeat = (action: InlineSettingAction) => {
+    if (currentOf(content())) void client.actions.applySetting(action).then(() => models.refresh())
+  }
+  const seatKey = (slot: ModelSelectionSlot) => actionKey("model-seat", slot.roleId)
+
+  /** The model picked, while its effort is chosen. It stays picked over a change of the seat. */
+  const [picked, setPicked] = createSignal<ModelOptionRow>()
+  /** What the tap on a model already read, which the page of its efforts shows first. */
+  let tapped: readonly EffortOptionRow[] | undefined
+  const pick = (option: ModelOptionRow, efforts: readonly EffortOptionRow[]) => { tapped = efforts; setPicked(option) }
+  const readEfforts = async (target: Pick<SeatModels, "scope" | "slot">, model: ModelOptionRow["model"]) =>
+    (await client.connection.query({ type: "effortOptions", scope: target.scope, slot: target.slot, model })).filter((entry) => entry.selectable)
+  const efforts = createReading<readonly EffortOptionRow[]>(client.connection, () => {
+    const option = picked()
+    if (option === undefined) return undefined
+    const key = `${wanted()}/${option.model ?? ""}`
+    const target = currentOf(content())?.value
+    return { key, read: target && (() => {
+      const known = tapped
+      tapped = undefined
+      return known === undefined ? readEfforts(target, option.model) : Promise.resolve(known)
+    }) }
+  })
   let generation = 0
-  createEffect(on(owner, () => { generation += 1; setPending(undefined) }))
+  createEffect(on(wanted, () => { generation += 1 }))
   onCleanup(() => { generation += 1 })
+  // A seat that does not offer the picked model has no efforts for it, so its models take the page's place.
+  createEffect(on(content, (held) => {
+    const option = picked()
+    if (option !== undefined && currentOf(held)?.value.options.some(({ model, selectable }) => model === option.model && selectable) === false) setPicked(undefined)
+  }))
+  const leavePicked = () => { generation += 1; setPicked(undefined) }
+
+  const heading = () => {
+    const shown = shownOf(content())
+    const option = shown && picked()
+    const name = option === undefined ? KERNEL_COMMAND_NAMES.effort : `Effort for ${option.label}`
+    const title = shown === undefined ? inView()?.title
+      : (shown.scope.kind === "session" ? summaryOf(client.state(), shown.scope.sessionId)?.title : undefined) ?? shown.title
+    return title === undefined ? name : `${name}: ${title}`
+  }
 
   const failed = (cause: unknown) => client.report("warning", `Flywheel did not change the model: ${describeFailure(cause)}`)
 
@@ -101,77 +159,95 @@ export function ModelSheet() {
   // and the runtime refuses it as stale if an earlier save changed the entry.
   // A failed save reads the seat again, so a retry expects the entry the file
   // holds now.
-  const save = (option: ModelOptionRow, effort: EffortOptionRow["effort"], speed?: RuntimeSaveModelEffortMutation["speed"]): Promise<boolean> => {
-    const target = { scope: scope(), slot: slot(), expected: visible()?.assignment?.configured ?? { kind: "absent" } as const }
-    const seatName = inView()?.title ?? "Defaults"
-    return client.actions.runInOrder(seatKey(), effortKey(option, effort), () => {
+  const save = ({ value: { scope: target, slot, title, assignment } }: Current<SeatModels>, option: ModelOptionRow, effort: EffortOptionRow["effort"], speed?: RuntimeSaveModelEffortMutation["speed"]): Promise<boolean> => {
+    const expected = assignment?.configured ?? { kind: "absent" } as const
+    return client.actions.runInOrder(seatKey(slot), effortKey(option, effort), () => {
       const read = ++generation
-      return client.connection.dispatch({ type: "model.save_effort", ...target, model: option.model, effort, ...(speed === undefined ? {} : { speed }) })
+      return client.connection.dispatch({ type: "model.save_effort", scope: target, slot, expected, model: option.model, effort, ...(speed === undefined ? {} : { speed }) })
         .then((result) => {
           if (read !== generation) return
           if (result.warning) client.report("warning", result.warning)
-          else client.report("info", `${seatName}: ${result.label}`)
+          else client.report("info", `${title ?? "Defaults"}: ${result.label}`)
           client.closeSheet()
         }, (cause: unknown) => {
           failed(cause)
-          void rereadSeat()
+          void models.refresh()
         })
     })
   }
 
   const choose = (option: ModelOptionRow) => {
-    if (!option.selectable) return
+    const target = currentOf(content())
+    if (!option.selectable || target === undefined) return
     void client.actions.run(modelKey(option), () => {
       const read = ++generation
-      return client.connection.query({ type: "effortOptions", scope: scope(), slot: slot(), model: option.model })
-        .then(async (efforts) => {
+      return readEfforts(target.value, option.model)
+        .then(async (selectable) => {
           if (read !== generation) return
-          const selectable = efforts.filter((entry) => entry.selectable)
-          if (offersEffortPage(option, selectable)) {
-            setPending({ option, efforts: selectable })
-            return
-          }
-          await save(option, effortWithoutPage(option, selectable))
+          if (offersEffortPage(option, selectable)) pick(option, selectable)
+          else await save(target, option, effortWithoutPage(option, selectable))
         })
         .catch(failed)
     })
   }
+  const chooseEffort = (option: ModelOptionRow, effort: EffortOptionRow, speed: RuntimeSaveModelEffortMutation["speed"]) => {
+    const target = currentOf(content())
+    if (target !== undefined && currentOf(efforts.held())) void save(target, option, effort.effort, speed)
+  }
 
   return (
-    <Sheet
-      title={pending() === undefined ? heading() : `Effort for ${pending()!.option.label}`}
-      onClose={client.closeSheet}
-      onBack={pending() ? () => { generation += 1; setPending(undefined) } : undefined}
-    >
-      <Show when={(owner().profileId !== undefined && !seat.loading) || visible() !== undefined} fallback={<SheetLoading />}>
-        <Show when={seat.error === undefined || visible() !== undefined} fallback={<SheetEmpty>Could not read the model: {describeFailure(seat.error)}</SheetEmpty>}>
-          <Show when={scopeNote()}>{note => <div class="sheet-section">{note()}</div>}</Show>
+    <Sheet title={heading()} fill onClose={client.closeSheet} onBack={picked() ? leavePicked : undefined}>
+      <ReadingView of={content()} what="the models" onRetry={retry}>{(shown) => {
+        const fast = () => shown().seat.seatSpeed === "fast"
+        const waiting = () => standsIn(content())
+        const working = () => client.actions.working(seatKey(shown().slot))
+        const optionOf = (model: ModelOptionRow["model"] | undefined) => shown().options.find((option) => option.model === model)
+        /** The option row of the model in force, which says whether its route offers Fast. */
+        const inForce = () => optionOf(shown().seat.seatModel ?? shown().assignment?.model)
+        return <>
+          <Show when={shown().note}>{(note) => <div class="sheet-section">{note()}</div>}</Show>
           <Show
-            when={pending()}
+            when={picked()}
             fallback={
-              <Show when={visible()?.assignment !== undefined} fallback={<SheetEmpty>No model is set. Connect a provider first.</SheetEmpty>}>
-                <Show when={effortStops().length > 1}>
-                  <SettingRow label="Effort">
-                    <SheetSegment label="Effort" value={effortStops().find((entry) => entry.current)?.value ?? ""} options={effortStops()}
-                      working={client.actions.working(seatKey())}
-                      writing={(effort) => client.actions.working(settingKeys({ kind: "set-effort", effort }, client.state().panelSettings).write)}
-                      onChange={(effort) => changeSeat({ kind: "set-effort", effort })} />
-                  </SettingRow>
+              <Show when={shown().assignment !== undefined} fallback={<SheetEmpty>No model is set. Connect a provider first.</SheetEmpty>}>
+                <ReadingView of={shown().efforts} what="the efforts" onRetry={() => { void client.actions.rereadShown() }}>{(stops) => {
+                  const options = () => stops().flatMap((entry) => entry.selectable && entry.effort !== null ? [{ value: entry.effort, label: entry.label, current: entry.current }] : [])
+                  return (
+                    <Show when={options().length > 1}>
+                      <SettingRow label="Effort">
+                        <SheetSegment label="Effort" value={options().find((entry) => entry.current)?.value ?? ""} options={options()}
+                          waiting={waiting() || standsIn(shown().efforts)} working={working()}
+                          writing={(effort) => {
+                            const { settings, seat } = settingsTargetOf(client.state())
+                            return client.actions.working(settingKeys({ kind: "set-effort", effort }, settings?.value, seat?.value).write)
+                          }}
+                          onChange={(effort) => { if (currentOf(shown().efforts)) changeSeat({ kind: "set-effort", effort }) }} />
+                      </SettingRow>
+                    </Show>
+                  )
+                }}</ReadingView>
+                <Show when={fast() || shown().options.some((option) => option.fast !== undefined)}>
+                  <FastRow option={inForce()} on={fast()} waiting={waiting()} working={working()} onChange={(next) => changeSeat({ kind: "set-fast", on: next })} />
                 </Show>
-                <Show when={fast() || visible()?.options.some(option => option.fast !== undefined)}>
-                  <FastRow option={modelInForce()} on={fast()} working={client.actions.working(seatKey())} onChange={(next) => changeSeat({ kind: "set-fast", on: next })} />
-                </Show>
-                <Show when={visible()?.assignment?.savedModel}>{(saved) => <div class="sheet-section">Saved: {saved()}</div>}</Show>
-                <ModelOptionList options={visible()?.options ?? []} fast={fast()} working={(option) => client.actions.working(modelKey(option))} onChoose={choose} />
+                <Show when={shown().assignment?.savedModel}>{(saved) => <div class="sheet-section">Saved: {saved()}</div>}</Show>
+                <ModelOptionList options={shown().options} fast={fast()} waiting={waiting()} working={(option) => client.actions.working(modelKey(option))} onChoose={choose} />
               </Show>
             }
           >
-            {(chosen) => (
-              <EffortOptionList option={chosen().option} efforts={chosen().efforts} fast={fast()} working={(effort) => client.actions.working(effortKey(chosen().option, effort.effort))} onChoose={(effort, speed) => { void save(chosen().option, effort.effort, speed) }} />
-            )}
+            {(chosen) => {
+              const option = () => optionOf(chosen().model) ?? chosen()
+              /** The scope that the content answers, which names one seat of one chat under one profile. */
+              const target = () => { const held = content(); return held.kind === "ready" ? held.scope : undefined }
+              return (
+                <ReadingView of={efforts.held()} what="the efforts" onRetry={() => { void efforts.refresh() }}>{(rows) => (
+                  <EffortOptionList option={option()} efforts={rows()} fast={fast()} target={target()} waiting={waiting() || standsIn(efforts.held())}
+                    working={(effort) => client.actions.working(effortKey(option(), effort.effort))} onChoose={(effort, speed) => chooseEffort(option(), effort, speed)} />
+                )}</ReadingView>
+              )
+            }}
           </Show>
-        </Show>
-      </Show>
+        </>
+      }}</ReadingView>
     </Sheet>
   )
 }

@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../tests/helpers/current-held.js"
 import { createComponent, createRoot } from "solid-js"
 import type { CaptureSurfaceOpener } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { RuntimeCommandCatalog } from "../../../src/protocol/commands/command-catalog-protocol-types.js"
@@ -65,6 +66,11 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   const idle = fakeViewState()
   let theme: string | undefined
   let settingsRead = !options.settingsUnread
+  const panelSettings = () => fakePanelSettings({
+    theme,
+    moduleIds: options.moduleIds ?? (options.phone ? WEB_MODULES.filter((module: WebModule) => module.hostPresence).map(module => module.id) : []),
+    compactionThreshold: 270_000,
+  })
   const session = fakeRuntimeSession({
     sessionId: options.child ? "chat-1" : options.chat ? "chat" : undefined, rootSessionId: options.chat || options.child ? "chat" : undefined,
     get projectRoot() { return held.projectRoot },
@@ -85,12 +91,8 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     send: async (text) => { sent.push(text) },
     openNew: async () => { newChats.push("opened") },
     recordCommandUse: async name => { uses.push(name) },
-    get settings() { return settingsRead ? this.panelSettings : undefined },
-    get panelSettings() { return fakePanelSettings({
-      theme,
-      moduleIds: options.moduleIds ?? (options.phone ? WEB_MODULES.filter((module: WebModule) => module.hostPresence).map(module => module.id) : []),
-      compactionThreshold: 270_000,
-    }) },
+    get settings() { return settingsRead ? panelSettings() : undefined },
+    get panelSettings() { return currentHeld(panelSettings()) },
     memory: (id) => { const memory = memories.get(id) ?? {}; memories.set(id, memory); return memory },
     onChange: (listener) => { changes.add(listener); return () => { changes.delete(listener) } },
   })

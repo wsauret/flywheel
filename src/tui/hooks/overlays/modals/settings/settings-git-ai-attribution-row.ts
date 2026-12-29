@@ -10,6 +10,8 @@ export function createGitAiAttributionRow(input: {
   /** The catalog row this row presents. */
   readonly row: Pick<SettingCatalogRow, "id" | "label" | "description"> & { readonly scopeMark: Accessor<string | undefined> }
   readonly profileId: Accessor<string | undefined>
+  /** True while `profileId` is the previous chat's. */
+  readonly waiting: Accessor<boolean>
   readonly enabled: Accessor<boolean | undefined>
   readonly status: Accessor<GitAiAttributionStatus | undefined>
   readonly profilePendingReason: string
@@ -23,6 +25,7 @@ export function createGitAiAttributionRow(input: {
     label: input.row.label,
     description: input.row.description,
     scopeMark: input.row.scopeMark,
+    waiting: input.waiting,
     valueTone: () => input.enabled() ? "primary" : "textMuted",
     value: () => {
       if (input.enabled() !== true) return "Off"

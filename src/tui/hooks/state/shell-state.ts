@@ -7,6 +7,7 @@ import type { ToolStreamingText } from "../../../infra/substrate/events/output-b
 import type { OutputView } from "../../../protocol/transcript/output-protocol-types.js"
 import type { OutputTranscriptCache, OutputTranscriptView } from "../../transcript/transcript-store/output-transcript-cache-types.js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
+import { shownOf, type Held } from "../../../protocol/client/runtime/reading/reading.js"
 import type { BudgetView } from "../../../protocol/session/budget-protocol-types.js"
 import { waitingSessionsCursor, type PendingQuestionView, type WaitingSessionsView } from "../../../protocol/session/question-protocol-types.js"
 import { foldUnreadChatsPatch, unreadChatsCursor, type UnreadChatsView } from "../../../protocol/session/unread-protocol-types.js"
@@ -27,7 +28,7 @@ import { commandUsageCursor, type CommandUsageView } from "../../../protocol/com
 import type { BuiltInCommandDescriptor, OffCommandDescriptor } from "../../../protocol/commands/command-catalog-protocol-types.js"
 import type { SessionLifecycleState } from "../../../orchestration/session/metadata/types.js"
 import type { RuntimeDomainIntakeBindings } from "../../../protocol/rpc/runtime-delivery-policy.js"
-import { createHeldView } from "../../../protocol/client/runtime/held-view.js"
+import { createHeldView } from "../../../protocol/client/runtime/reading/held-view.js"
 import { selectNeedsYou, type NeedsYou } from "../../../protocol/client/session/needs-you.js"
 import { chatMarks, type ChatMark } from "../../components/notices/chat-marks.js"
 import { childCardStatus, type ChildCardStatus } from "../../../protocol/client/work/session-controls.js"
@@ -140,8 +141,9 @@ export interface ShellSignals {
   /** Blocking startup work or startup failure, for the pre-ready viewport.
    *  Null once the runtime connects. */
   startupStatus: Accessor<RuntimeStartupStatus | null>
-  /** The runtime-owned complete provider and effective-profile view. */
-  auth: Accessor<RuntimeAuthView | undefined>
+  /** The auth of the chat in front, as `AuthStatusCache.view` states it. */
+  auth: Accessor<Held<RuntimeAuthView>>
+  refreshAuth: () => Promise<void>
   /** The runtime's update state and effective auto-install policy, from the
    *  one workspace projection. Undefined until its first snapshot; the shell
    *  keeps no copy of the policy. */
@@ -488,7 +490,7 @@ export function createShellState(deps: {
   const { output: transcriptCache, status: statusCache, budget: budgetCache, question: questionCache, roles: roleCache, runtime: transportHealth, auth: authCache, updates: updateCache, modules: moduleCache, config, commands: commandCatalog, gitAiAttribution, git, commandUsage } = intake
   const sessionRow = (sessionId: string): SessionRow | undefined => sessionCatalog.row(sessionId) ?? intake.session_detail.view(sessionId)?.row
   const activeModelLabel = createMemo(() => {
-    if (providerSetup(authCache.view()) === "none") return "no model"
+    if (providerSetup(shownOf(authCache.view())) === "none") return "no model"
     const id = foregroundId()
     return sessionModelLabel(id === undefined ? undefined : roleCache.view(id), sessionCatalog.chatDefault())
   })
@@ -702,6 +704,7 @@ export function createShellState(deps: {
     startupStatus: createRuntimeStartupStatus({ appService: deps.appService }),
     backgroundIndex: intake.background,
     auth: authCache.view,
+    refreshAuth: authCache.refresh,
     updateStatus: updateCache.view,
     moduleSelection: moduleCache.view,
     desktopPaging,

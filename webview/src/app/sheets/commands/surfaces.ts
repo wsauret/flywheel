@@ -1,3 +1,4 @@
+import { shownOf } from "../../../../../src/protocol/client/runtime/reading/reading.js"
 import type { BuiltInCommandDescriptor, CommandReading as CommandReadingKind, CommandSurfaceTarget, KernelSurface, SurfacePlace, TerminalSurface } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import type { SurfaceOpening } from "../../../../../src/protocol/client/commands/surface-presentation.js"
 import { commandMenuGroups } from "../../../../../src/protocol/client/commands/command-menu.js"
@@ -52,7 +53,7 @@ function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
     background: { open: () => client.openSheet("background"), listed: () => running() > 0, value: () => `${running()} running` },
     models: {
       open: (opening) => client.openSheet(opening?.target?.kind === "transcript-in-view" ? "model" : "models"),
-      value: (target) => (target?.kind === "transcript-in-view" ? client.state().panelSettings?.seatEffort : undefined),
+      value: (target) => (target?.kind === "transcript-in-view" ? shownOf(client.state().seat)?.seatEffort : undefined),
     },
     "provider-models": sheet("provider-models"),
     settings: { open: (opening) => client.openSheet(opening?.target?.kind === "place" ? SETTINGS_PLACES[opening.target.place] : "settings") },

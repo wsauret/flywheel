@@ -1,8 +1,8 @@
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { RuntimeAuthProfileWriteScope } from "../../../src/protocol/auth/auth-profile-selection-protocol-types.js"
 import type { RuntimeConfigMutation, RuntimeConfigMutationResult } from "../../../src/protocol/settings/runtime-config-protocol-types.js"
-import type { PanelModuleSetting, PanelProviderSetting, PanelSettings } from "./session-settings.js"
-import type { RuntimeModelAssignmentScope, RuntimeSaveModelEffortResult } from "../../../src/protocol/auth/model-assignment-protocol-types.js"
+import type { PanelModuleSetting, PanelProviderSetting, PanelSeat, SettingsTarget, ShownSettings } from "./session-settings.js"
+import type { ModelSelectionSlot, RuntimeModelAssignmentScope, RuntimeSaveModelEffortResult } from "../../../src/protocol/auth/model-assignment-protocol-types.js"
 import type { WriteSyntaxThemeId } from "../../../src/protocol/settings/write-syntax-theme.js"
 import type { UpdateAutoInstall } from "../../../src/protocol/runtime/update-protocol-types.js"
 import type { BinaryModule } from "../../../src/protocol/runtime/module-protocol-types.js"
@@ -35,15 +35,15 @@ export type InlineSettingAction =
   | { readonly kind: "set-fast"; readonly on: boolean }
   | { readonly kind: "set-compaction-threshold"; readonly tokens: number }
   | { readonly kind: "set-auto-delete-session-days"; readonly days: number }
-  | { readonly kind: "set-project-data"; readonly place: PanelSettings["projectData"] }
+  | { readonly kind: "set-project-data"; readonly place: ShownSettings["projectData"] }
   | { readonly kind: "set-idle-compaction"; readonly on: boolean }
   | { readonly kind: "set-shell-write-guard"; readonly on: boolean }
   | { readonly kind: "set-show-thinking"; readonly on: boolean }
   | { readonly kind: "set-show-build"; readonly on: boolean }
   | { readonly kind: "set-write-syntax-theme"; readonly theme: WriteSyntaxThemeId }
-  | { readonly kind: "set-compatible-rendering"; readonly mode: PanelSettings["compatibleRendering"] }
-  | { readonly kind: "set-session-list-preview"; readonly count: PanelSettings["sessionListPreview"] }
-  | { readonly kind: "set-session-list-side"; readonly side: PanelSettings["sessionListSide"] }
+  | { readonly kind: "set-compatible-rendering"; readonly mode: ShownSettings["compatibleRendering"] }
+  | { readonly kind: "set-session-list-preview"; readonly count: ShownSettings["sessionListPreview"] }
+  | { readonly kind: "set-session-list-side"; readonly side: ShownSettings["sessionListSide"] }
   | { readonly kind: "set-reduce-motion"; readonly on: boolean }
   | { readonly kind: "set-diff-colors"; readonly mode: "theme" | "standard" }
   | { readonly kind: "change-header"; readonly change: HeaderChange }
@@ -143,9 +143,9 @@ export interface SettingKeys { readonly row: string; readonly write: string }
  *  changing. `write` adds the value a direct set writes: the same value
  *  joins the running write, and another value runs after it, so the latest
  *  choice lands last. A toggle or a cycle has no value of its own, so a
- *  repeat joins it. Pass the displayed settings for controls whose target
- *  comes from the current panel. */
-export function settingKeys(action: InlineSettingAction, settings?: PanelSettings): SettingKeys {
+ *  repeat joins it. Pass the displayed settings, and the seat for its
+ *  own changes, for controls whose target comes from the current panel. */
+export function settingKeys(action: InlineSettingAction, settings?: ShownSettings, seat?: PanelSeat): SettingKeys {
   const target = settingTarget(action)
   const row = settingRowKey(target)
   const value = settingValue(action)
@@ -161,9 +161,9 @@ export function settingKeys(action: InlineSettingAction, settings?: PanelSetting
     // Each write of a seat states its whole entry, so these share the queue of the model sheets' saves. An effort
     // belongs to the model it was offered for; Fast applies to whichever model the seat holds when its write runs.
     case "set-effort":
-      return { row: actionKey("model-seat", settings?.seatSlot.roleId), write: actionKey("setting", target, settings?.seatSessionId, settings?.profileId, settings?.seatSlot.roleId, settings?.seatModel, value) }
+      return { row: actionKey("model-seat", seat?.seatSlot.roleId), write: actionKey("setting", target, seat?.seatSessionId, settings?.profileId, seat?.seatSlot.roleId, seat?.seatModel, value) }
     case "set-fast":
-      return { row: actionKey("model-seat", settings?.seatSlot.roleId), write: actionKey("setting", target, settings?.seatSessionId, settings?.profileId, settings?.seatSlot.roleId, value) }
+      return { row: actionKey("model-seat", seat?.seatSlot.roleId), write: actionKey("setting", target, seat?.seatSessionId, settings?.profileId, seat?.seatSlot.roleId, value) }
     default:
       return { row, write: value === undefined ? row : actionKey("setting", target, value) }
   }
@@ -241,7 +241,7 @@ const WORKSPACE_SWITCHES = { "set-idle-compaction": "idleCompaction", "set-shell
 /** The switch of the active profile each direct set writes. */
 const PROFILE_SWITCHES = { "set-git-ai-attribution": "gitAiAttribution", "set-allow-training-routes": "allowTrainingRoutes" } as const
 
-async function resetDefaults(connection: RuntimeConnection, profileId: string, current: PanelSettings, autoInstall: UpdateAutoInstall | undefined): Promise<SettingOutcome> {
+async function resetDefaults(connection: RuntimeConnection, profileId: string, current: ShownSettings, autoInstall: UpdateAutoInstall | undefined): Promise<SettingOutcome> {
   if (current.profileId !== profileId) return { kind: "notice", severity: "warning", message: RESET_PROFILE_CHANGED }
   const applyPolicies = prepareSettingsReset(current.capabilities, autoInstall)
   if (!applyPolicies) return { kind: "notice", severity: "warning", message: RESET_POLICIES_PENDING }
@@ -258,9 +258,10 @@ async function resetDefaults(connection: RuntimeConnection, profileId: string, c
   return { kind: "notice", severity: "warning", message: outcome.kind === "notice" ? `${failure} ${outcome.message}` : failure }
 }
 
-/** `autoInstall` is the live update view's policy, read beside the settings
+/** Applies one change to its target, which only answers of the shown chat can make, so no write starts from a value
+ *  that stands in for them. `autoInstall` is the live update view's policy, read beside the settings
  *  snapshot because it changes on its own patch stream, not on config reads. */
-export async function applyInlineSetting(connection: RuntimeConnection, action: InlineSettingAction, current: PanelSettings | undefined, autoInstall: UpdateAutoInstall | undefined): Promise<SettingOutcome> {
+export async function applyInlineSetting(connection: RuntimeConnection, action: InlineSettingAction, { settings, seat }: SettingsTarget, autoInstall: UpdateAutoInstall | undefined): Promise<SettingOutcome> {
   if (action.kind === "set-profile" || action.kind === "set-project-profile") {
     const result = action.kind === "set-profile"
       ? await connection.dispatch({ type: "auth.profile.select", scope: action.scope, id: action.profileId })
@@ -274,7 +275,7 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
   if (action.kind === "set-provider-setting") {
     // Disposal can commit a draft while the next profile is still loading.
     const id = providerSettingId(action.setting)
-    const inForce = current?.profileId === action.profileId ? current.providerSettings.find((candidate) => providerSettingId(candidate) === id) : undefined
+    const inForce = settings?.value.profileId === action.profileId ? settings.value.providerSettings.find((candidate) => providerSettingId(candidate) === id) : undefined
     const value = (inForce ?? action.setting).value
     if (action.value === value) return { kind: "applied" }
     return writeProfileSetting(connection, action.profileId, { id: "provider", providerId: action.setting.providerId, key: action.setting.key, expected: { kind: "value", value }, desired: action.value })
@@ -283,7 +284,8 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
     const setting = action.setting
     return writeProfileSetting(connection, setting.profileId, { id: "module", section: setting.section, key: setting.key, expected: { kind: "value", value: setting.value }, desired: action.value })
   }
-  if (current === undefined) return { kind: "notice", severity: "warning", message: "Flywheel did not change that setting: it has not read the settings yet. Try again in a moment." }
+  if (settings === undefined) return { kind: "notice", severity: "warning", message: "Flywheel did not change that setting: it has not read the settings yet. Try again in a moment." }
+  const current = settings.value
   switch (action.kind) {
     case "toggle-persistent-processes": {
       // The switch writes the stored setting also while the command line
@@ -375,7 +377,7 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
       })
     case "set-effort":
     case "set-fast":
-      return saveSeat(connection, current, action)
+      return saveSeat(connection, seat, action)
   }
 }
 
@@ -390,14 +392,14 @@ async function toggleAutoInstall(connection: RuntimeConnection, state: UpdateAut
 }
 
 /** Chooses the place of project data, and says what follows for the projects. */
-async function writeProjectData(connection: RuntimeConnection, value: PanelSettings["projectData"], place: PanelSettings["projectData"]): Promise<SettingOutcome> {
+async function writeProjectData(connection: RuntimeConnection, value: ShownSettings["projectData"], place: ShownSettings["projectData"]): Promise<SettingOutcome> {
   if (place === value) return { kind: "applied" }
   const outcome = await writeSetting(connection, { id: "projectData", expected: { kind: "value", value }, desired: place })
   return outcome.kind === "applied" ? { kind: "notice", severity: "info", message: PROJECT_DATA_COPY.chosen[place] } : outcome
 }
 
 /** Writes one edit of the project's header against the readings and tabs in force. */
-async function writeHeader(connection: RuntimeConnection, { header, headerTabs }: PanelSettings, action: Extract<InlineSettingAction, { readonly kind: "change-header" | "set-header-tabs" }>): Promise<SettingOutcome> {
+async function writeHeader(connection: RuntimeConnection, { header, headerTabs }: ShownSettings, action: Extract<InlineSettingAction, { readonly kind: "change-header" | "set-header-tabs" }>): Promise<SettingOutcome> {
   if (action.kind === "set-header-tabs") {
     if (action.count === headerTabs) return { kind: "applied" }
     return writeProjectSetting(connection, { id: "headerTabs", expected: { kind: "value", value: headerTabs }, desired: action.count })
@@ -414,29 +416,34 @@ async function writePromptSections(connection: RuntimeConnection, value: readonl
   return writeSetting(connection, { id: "disabledPromptSections", expected: { kind: "value", value }, desired })
 }
 
-/** Saves one inline change of the snapshot's seat. The seat is the session's
- *  the snapshot was read for: the inline rows steer this conversation, not
+interface SeatTarget {
+  readonly scope: RuntimeModelAssignmentScope
+  readonly slot: ModelSelectionSlot
+}
+
+/** Saves one inline change of `seat`, which is the session's that it was
+ *  read for: the inline rows steer this conversation, not
  *  the defaults every new session inherits. */
-async function saveSeat(connection: RuntimeConnection, current: PanelSettings, action: Extract<InlineSettingAction, { readonly kind: "set-effort" | "set-fast" }>): Promise<SettingOutcome> {
-  const scope: RuntimeModelAssignmentScope = current.seatSessionId === undefined ? { kind: "defaults" } : { kind: "session", sessionId: current.seatSessionId }
+async function saveSeat(connection: RuntimeConnection, seat: SettingsTarget["seat"], action: Extract<InlineSettingAction, { readonly kind: "set-effort" | "set-fast" }>): Promise<SettingOutcome> {
+  if (seat === undefined) return { kind: "notice", severity: "warning", message: "The model has not been read yet; try again in a moment." }
+  const { seatSlot: slot, seatSessionId: sessionId, seatModel } = seat.value
+  const scope: RuntimeModelAssignmentScope = sessionId === undefined ? { kind: "defaults" } : { kind: "session", sessionId }
   const result = action.kind === "set-effort"
-    ? await saveSeatEffort(connection, current, scope, action.effort)
-    : await saveSeatSpeed(connection, current, scope, action.on ? "fast" : "standard")
+    ? await saveSeatEffort(connection, { scope, slot }, seatModel, action.effort)
+    : await saveSeatSpeed(connection, { scope, slot }, action.on ? "fast" : "standard")
   if (typeof result === "string") return { kind: "notice", severity: "warning", message: result }
   return result.warning === undefined ? { kind: "applied" } : { kind: "notice", severity: "warning", message: result.warning }
 }
 
 /** Saves the effort stop that the inline slider names for the model of the
  *  snapshot's seat, or answers why it cannot. */
-async function saveSeatEffort(connection: RuntimeConnection, current: PanelSettings, scope: RuntimeModelAssignmentScope, effort: string): Promise<RuntimeSaveModelEffortResult | string> {
-  const model = current.seatModel
+async function saveSeatEffort(connection: RuntimeConnection, { scope, slot }: SeatTarget, model: string | undefined, effort: string): Promise<RuntimeSaveModelEffortResult | string> {
   const unavailable = "That effort is no longer available. Check the selected model and choose again."
   if (model === undefined) return unavailable
   // Re-read rather than trusting the snapshot: the row names a stop by its
   // string form, and the typed effort value the mutation wants comes from
   // the runtime's own current list. The seat's profile entry is read with
   // it, so the save expects the entry in force when it runs.
-  const slot = current.seatSlot
   const [efforts, assignments] = await Promise.all([
     connection.query({ type: "effortOptions", scope, slot, model }),
     connection.query({ type: "modelAssignments", scope, slots: [slot] }),
@@ -449,8 +456,7 @@ async function saveSeatEffort(connection: RuntimeConnection, current: PanelSetti
 
 /** Saves the speed of the snapshot's seat alone, so a seat that follows a tier
  *  or a default still does, or answers why it cannot. */
-async function saveSeatSpeed(connection: RuntimeConnection, current: PanelSettings, scope: RuntimeModelAssignmentScope, speed: "fast" | "standard"): Promise<RuntimeSaveModelEffortResult | string> {
-  const slot = current.seatSlot
+async function saveSeatSpeed(connection: RuntimeConnection, { scope, slot }: SeatTarget, speed: "fast" | "standard"): Promise<RuntimeSaveModelEffortResult | string> {
   const [seat] = await connection.query({ type: "modelAssignments", scope, slots: [slot] })
   if (seat === undefined) return "Fast did not change: no model serves this session or agent now."
   return connection.dispatch({ type: "model.save_effort", scope, slot, speed, expected: seat.configured })
@@ -460,7 +466,7 @@ async function saveSeatSpeed(connection: RuntimeConnection, current: PanelSettin
  *  force when it runs, not the one its row showed at the tap. A setting that
  *  `current` no longer lists keeps the row's value, and the runtime refuses
  *  the write if that value is stale. */
-function moduleSettingInForce<S extends PanelModuleSetting>(current: PanelSettings, setting: S): S {
+function moduleSettingInForce<S extends PanelModuleSetting>(current: ShownSettings, setting: S): S {
   const id = moduleSettingId(setting)
   return current.moduleSettings.find((candidate): candidate is S => candidate.control === setting.control && moduleSettingId(candidate) === id) ?? setting
 }

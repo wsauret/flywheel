@@ -1,15 +1,15 @@
-import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, Index, on, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, Index, on, onMount, Show } from "solid-js"
 
-import { readRetainedQuery, type QueryReading } from "../../../../../../src/protocol/client/modules/retained-query.js"
+import { shownOf } from "../../../../../../src/protocol/client/runtime/reading/reading.js"
 import { PROMPT_SECTIONS_ALL_ON, PROMPT_SECTIONS_APPLY, PROMPT_SECTIONS_NO_CHAT, promptSectionHead, promptSectionOffHeading, promptSectionReaderHeading, promptSectionState } from "../../../../../../src/protocol/settings/prompt-section-copy.js"
 import { PROMPT_SECTION_SWITCHES, promptSectionsOff, type PromptSectionChange, type PromptSectionPreview, type PromptSectionSwitch } from "../../../../../../src/protocol/settings/prompt-sections.js"
 import { settingCatalogRow } from "../../../../../../src/protocol/settings/setting-catalog.js"
-import { describeFailure } from "../../../../client/format/failure-message.js"
+import { createReading } from "../../../../client/reading/create-reading.js"
 import { settingKeys, type InlineSettingAction } from "../../../../client/settings-actions.js"
 import { useClient, type ClientContextValue } from "../../../client-context.js"
 import { scrollEdges } from "../../../controls/scroll-edges.js"
 import { SheetSwitch } from "../../controls.js"
-import { Sheet, SheetLoading } from "../../sheet.js"
+import { ReadingView, Sheet, SheetLoading } from "../../sheet.js"
 import "../../../../styles/built-in-instructions.css"
 
 const ROW = settingCatalogRow("disabled-prompt-sections")
@@ -52,14 +52,11 @@ function Instructions(props: {
 
   // One read gives all nine texts, so a highlight reads nothing. A saved change reads again, because a switch can change
   // a few words of another section, and the shown text stays until the new one arrives.
-  const chat = createMemo(() => client.state().rootSessionId)
-  const [reading, { refetch }] = createResource(
-    () => ({ chat: chat(), disabled: props.disabled }),
-    ({ chat: id }, { value }): Promise<QueryReading<readonly PromptSectionPreview[]>> | undefined =>
-      id === undefined ? undefined : readRetainedQuery(id, () => client.connection.query({ type: "promptSections", sessionId: id }), value),
-  )
-  const current = () => reading.latest?.key === chat() ? reading.latest : undefined
-  const preview = createMemo(() => current()?.value?.find(({ id }) => id === shown()))
+  const texts = createReading<readonly PromptSectionPreview[]>(client.connection, () => {
+    const chat = client.state().rootSessionId
+    return chat === undefined ? undefined : { key: chat, revision: props.disabled.join(","), read: () => client.connection.query({ type: "promptSections", sessionId: chat }) }
+  })
+  const preview = createMemo(() => shownOf(texts.held())?.find(({ id }) => id === shown()))
 
   const panelId = createUniqueId()
   let panel!: HTMLElement
@@ -109,14 +106,7 @@ function Instructions(props: {
           <span class="sheet-row-detail">{promptSectionHead(promptSectionState(shown(), props.disabled), preview())}</span>
         </div>
         <div ref={(element) => { text = element; scrollEdges(element) }} class="instructions-text scroll-edges" tabIndex={0}><div>
-          <Show when={preview()} fallback={
-            <Show when={chat()} fallback={<p class="instructions-remark">{PROMPT_SECTIONS_NO_CHAT}</p>}>
-              <Show when={current()?.error} fallback={<p class="instructions-remark" aria-busy="true">Reading…</p>}>{(error) => <>
-                <p class="instructions-remark" role="alert">Could not read the text: {describeFailure(error())}</p>
-                <button class="secondary" aria-busy={reading.loading || undefined} onClick={() => { void refetch() }}>Try again</button>
-              </>}</Show>
-            </Show>
-          }>{(section) => <>
+          <ReadingView of={texts.held()} what="the text" remark="instructions-remark" idle={<p class="instructions-remark">{PROMPT_SECTIONS_NO_CHAT}</p>} onRetry={() => { void texts.refresh() }}>{() => <Show when={preview()}>{(section) => <>
             <Show when={section().reason}>{(reason) => <p class="instructions-remark">{reason()}</p>}</Show>
             <Index each={section().texts}>{(readerText) => <>
               <Show when={promptSectionReaderHeading(readerText().reader)}>{(heading) => <h3 class="instructions-remark">{heading()}</h3>}</Show>
@@ -128,7 +118,7 @@ function Instructions(props: {
                 </div>}</Show>
               </>}</Index>
             </>}</Index>
-          </>}</Show>
+          </>}</Show>}</ReadingView>
         </div></div>
       </section>
     </div>

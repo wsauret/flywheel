@@ -4,6 +4,8 @@ import { StyledText, bold as stBold, fg as stFg, type ScrollBoxRenderable, type 
 import { useTheme } from "@tui/context/theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
 import { MODAL_FRAME_CLOSE_WIDTH, MODAL_FRAME_HORIZONTAL_INSET, ModalFrame, modalFrameBackWidth } from "@tui/components/modal/modal-frame"
+import { ReadingNotice } from "@tui/components/modal/reading-view"
+import { READING_RETRY_HOTKEY } from "@tui/components/modal/reading-retry"
 import { displayWidth, truncateToWidth, useWrappedLineCount } from "@tui/terminal/text"
 import { BOLD } from "@tui/terminal/text-attributes"
 import { createEffect, createMemo, createSignal, For, Index, Match, onCleanup, Show, Switch } from "solid-js"
@@ -18,9 +20,13 @@ import { useKeyedListScroll } from "../../components/modal/scroll/use-keyed-list
 import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 import { fittedScopeMark, scopeMarkText } from "./scope-mark.js"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
+import { IDLE, type Held } from "../../../protocol/client/runtime/reading/reading.js"
 import { SETTINGS_INDEX } from "../../../protocol/settings/setting-catalog.js"
 interface SettingsModalProps {
   cursor: number
+  /** The auth behind the rows. The frame marks a newer one, and a failure states its reason with Retry. */
+  auth?: Held<unknown>
+  onRetryAuth?: () => void
   view: SettingsView
   onClose: () => void
   onEditBlur?: () => void
@@ -139,6 +145,7 @@ export function SettingsModal(props: SettingsModalProps) {
       titleAccessory={counter() ? <text fg={theme.textMuted}>{counter()}</text> : undefined}
     >
       <box height={1} />
+      <ReadingNotice of={props.auth ?? IDLE} what="the active profile" retry={{ hotkey: READING_RETRY_HOTKEY, run: () => props.onRetryAuth?.() }} />
       <Switch>
         <Match when={props.view.kind === "list" ? props.view : null}>
           {(view) => (

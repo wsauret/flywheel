@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../tests/helpers/current-held.js"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { loadSemanticRows } from "./semantic-rows-loader-fixture.js"
@@ -79,7 +80,7 @@ test("intro module actions retain their node and focus while visible counts upda
     assert.equal(mounted.button("/papercuts"), action)
     assert.equal(action.ownerDocument.activeElement, action)
     assert.match(mounted.text(), /30 logged/)
-    mounted.publish({ ...initial, projectRoot: "/scratch/example", branch: "feature", panelSettings: fakePanelSettings({ profile: { displayName: "Personal", count: 2 } }) })
+    mounted.publish({ ...initial, projectRoot: "/scratch/example", branch: "feature", panelSettings: currentHeld(fakePanelSettings({ profile: { displayName: "Personal", count: 2 } })) })
     assert.equal(mounted.button("/papercuts"), action)
     assert.doesNotMatch(mounted.text(), /example|feature/)
     assert.match(mounted.text(), /Personal/)
@@ -162,15 +163,16 @@ test("Commands keeps built-in rows in menu order, shows only the matching alias 
 })
 
 test("profile rename and deletion keep the focused profile and selected successor across updates", async () => {
-  const initial = { authStatus: { snapshotPosition: 1, auth: { ...authView([]), profile: { id: "one", displayName: "One", source: "default" as const, availableProfiles: [{ id: "one", displayName: "One" }, { id: "two", displayName: "Two" }] } } } }
-  const mounted = semantic.mountSemanticRows("profiles", initial, { queries: { authProfileDeletionPreview: ({ id }) => ({ kind: "choose", source: { id, displayName: "Two" }, candidates: [{ id: "one", displayName: "One" }, { id: "three", displayName: "Successor" }] }) }, mutations: { "auth.profile.rename": ({ id, displayName }) => ({ id, displayName }), "auth.profile.delete": ({ id }) => ({ id }) } })
+  const status = { snapshotPosition: 1, auth: { ...authView([]), profile: { id: "one", displayName: "One", source: "default" as const, availableProfiles: [{ id: "one", displayName: "One" }, { id: "two", displayName: "Two" }] } } }
+  const frame = (authStatus: typeof status) => ({ authStatus: currentHeld(authStatus) })
+  const mounted = semantic.mountSemanticRows("profiles", frame(status), { queries: { authProfileDeletionPreview: ({ id }) => ({ kind: "choose", source: { id, displayName: "Two" }, candidates: [{ id: "one", displayName: "One" }, { id: "three", displayName: "Successor" }] }) }, mutations: { "auth.profile.rename": ({ id, displayName }) => ({ id, displayName }), "auth.profile.delete": ({ id }) => ({ id }) } })
   try {
     const row = mounted.button("Two")
     assert.ok(row)
     row.focus()
-    const next = structuredClone(initial)
-    next.authStatus.auth.profile.availableProfiles[1]!.displayName = "Renamed"
-    mounted.publish(next)
+    const next = structuredClone(status)
+    next.auth.profile.availableProfiles[1]!.displayName = "Renamed"
+    mounted.publish(frame(next))
     assert.equal(mounted.button("Renamed"), row)
     assert.equal(row.ownerDocument.activeElement, row)
     const click = row.properties.onClick
@@ -190,8 +192,8 @@ test("profile rename and deletion keep the focused profile and selected successo
     assert.ok(deleting)
     deleting.focus()
     const latest = structuredClone(next)
-    latest.authStatus.auth.profile.availableProfiles[1]!.displayName = "Latest name"
-    mounted.publish(latest)
+    latest.auth.profile.availableProfiles[1]!.displayName = "Latest name"
+    mounted.publish(frame(latest))
     assert.equal(mounted.button("Latest name"), deleting)
     assert.equal(deleting.ownerDocument.activeElement, deleting)
     const remove = deleting.properties.onClick
@@ -205,7 +207,7 @@ test("profile rename and deletion keep the focused profile and selected successo
     const choose = successor.properties.onChange
     assert.equal(typeof choose, "function")
     if (typeof choose === "function") choose({ currentTarget: { value: "three" } })
-    mounted.publish(structuredClone(latest))
+    mounted.publish(frame(structuredClone(latest)))
     assert.ok(mounted.elements().includes(option))
     assert.ok(mounted.elements().includes(successor))
     assert.equal(successor.properties.value, "three")

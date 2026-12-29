@@ -54,12 +54,13 @@ describe("model modal global defaults", () => {
       return harness(roleId)
     })
     try {
-      expect(hook.modelModalState().loading).toBe(false)
+      expect(hook.modelModalState().busy).toBeUndefined()
       expect(queries).toEqual([])
       const record = roleId === "brief.plan.at.worker"
-      if (record) await hook.openActiveModelPicker({ sessionId: "session-a", slot: { kind: "role", roleId }, label: "Plan" })
+      if (record) hook.openActiveModelPicker({ sessionId: "session-a", slot: { kind: "role", roleId }, label: "Plan" })
       else {
-        await hook.openModelsModal()
+        hook.openModelsModal()
+        for (let turn = 0; turn < 20; turn++) await Promise.resolve()
         const index = hook.modelModalState().assignmentItems.findIndex((item) => item.kind === "assignment" && item.row.slot.roleId === roleId)
         hook.selectModelItem(index)
         modals.input({ name: "return" })

@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import { createComponent, createRoot, createSignal } from "solid-js"
 import { Redacted } from "effect"
 
@@ -66,7 +67,7 @@ export function mountProfileDeletion(preview: RuntimeAuthProfileDeletionPreview,
       state: () => ({
         sessionId: options.sessionId,
         sessions: [], children: [],
-        authStatus: { auth: { ...initialAuth, profile: profile() } },
+        authStatus: currentHeld({ snapshotPosition: 1, auth: { ...initialAuth, profile: profile() } }),
         defaultAuthStatus: { auth: { ...initialAuth, profile: options.defaults ?? profile() } },
       }),
       connection: {
@@ -171,7 +172,7 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
     const client = fakeClient({
       state: () => {
         const current = defaults()
-        return { ...idle, sessionId: "chat", authStatus: { snapshotPosition: 1, auth: auth() },
+        return { ...idle, sessionId: "chat", authStatus: currentHeld({ snapshotPosition: 1, auth: auth() }),
           ...(current === undefined ? {} : { defaultAuthStatus: { snapshotPosition: 2, auth: current } }) }
       },
       openSheet: (...args) => { sheets.push(args) },

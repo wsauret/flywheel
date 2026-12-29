@@ -1,22 +1,24 @@
 /** @jsxImportSource @opentui/solid */
 
-import { StyledText, bold as stBold, fg as stFg, type ScrollBoxRenderable, type TextChunk, type TextRenderable } from "@opentui/core"
-import { OpaqueBox } from "@tui/components/layout/opaque-box"
+import { StyledText, bold as stBold, fg as stFg, type ScrollBoxRenderable, type TextRenderable } from "@opentui/core"
 import { useTheme } from "@tui/context/theme"
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
 import { createEffect, createMemo, createSignal, For, Index, Show } from "solid-js"
 import { useKeyedListScroll } from "../../components/modal/scroll/use-keyed-list-scroll.js"
 import { displayWidth } from "@tui/terminal/text"
+import { BOLD } from "@tui/terminal/text-attributes"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
-import { isSelectableItem } from "./model-modal-helpers.js"
-import { contextLine, descriptionLine, modalHelpRows, modalTitle } from "./model-modal-chrome.js"
+import { isSelectableItem, modelOptionKey } from "./model-modal-helpers.js"
+import { contextRows, descriptionLine, modalHelpRows, modalTitle } from "./model-modal-chrome.js"
 import { assignmentLabelRoom, fastLineHeight, fastLineText, markerKeyText, modelAssignmentText, modelLabelColumn, modelText, providerChainText, type ModelLabelColumn } from "./model-modal-text.js"
 import type { ModelAssignmentItem, ModelModalState } from "./model-modal-types.js"
 import { modalDisclosureMarker } from "./modal-disclosure.js"
 import { modelProfileMark } from "../../../protocol/client/format.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
-import { MODAL_FRAME_CLOSE_WIDTH, MODAL_FRAME_HORIZONTAL_INSET } from "../../components/modal/modal-frame.js"
+import { MODAL_FRAME_CLOSE_WIDTH, MODAL_FRAME_HORIZONTAL_INSET, ModalFrame } from "../../components/modal/modal-frame.js"
+import { ReadingView } from "../../components/modal/reading-view.js"
+import { READING_RETRY_HOTKEY } from "../../components/modal/reading-retry.js"
 import { MODAL_FRAME_WIDTHS } from "../../components/modal/modal-copy.js"
 import { costBarText, fastSwitchOn, modelModalContentWidth, priceHeaderText, priceValueText, shownPrice } from "./model-modal-cost.js"
 import { wrapHintRows } from "../../terminal/hint-lines.js"
@@ -28,6 +30,8 @@ const SEARCH_LABEL = "Search: "
 const SEARCH_PLACEHOLDER = "type to filter"
 /** The rows of the model picker without the Fast line, with four models in its list. */
 const ROWS_WITHOUT_FAST = 22
+/** The most rows of the modal. Its height follows the terminal alone, so no answer, scope, or view moves its edges. */
+const MAX_ROWS = 36
 /** The label column of the assignment list: its width for short labels, and the least that a long pair can narrow it to. */
 const ASSIGNMENT_LABEL_CELLS = { standard: 12, least: 8 } as const
 
@@ -36,20 +40,21 @@ interface ModelModalProps {
   onClose: () => void
   onSelect: (flatIndex: number) => void
   onToggleFast: () => void
+  /** Reads the open view again after a failure. */
+  onRetry: () => void
 }
 
 export function ModelModal(props: ModelModalProps) {
   const { theme } = useTheme()
   const [scrollboxRef, setScrollboxRef] = createSignal<ScrollBoxRenderable>()
   const [viewportHeight, setViewportHeight] = createSignal(0)
-  const { modalWidth, listMaxHeight, termHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.model, { reservedRows: 17 })
+  const { modalWidth, termHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.model)
   const title = createMemo(() => {
     const profile = props.state.view.kind === "assignments" && modelProfileMark(props.state.auth?.profile)
     const chunks = [stBold(stFg(theme.primary)(modalTitle(props.state)))]
     if (profile) chunks.push(stFg(theme.textMuted)(`  ${profile}`))
     return new StyledText(chunks)
   })
-  const context = createMemo(() => contextLine(props.state))
   const contextGap = createMemo(() => props.state.view.kind === "assignments")
   const description = createMemo(() => descriptionLine(props.state))
   const view = createMemo(() => props.state.view)
@@ -58,6 +63,8 @@ export function ModelModal(props: ModelModalProps) {
   const auth = createMemo(() => props.state.auth)
   // Assignment rows can use the full area inside the frame except the viewport gap and scroll bar.
   const footerWidth = createMemo(() => modalWidth() - MODAL_FRAME_HORIZONTAL_INSET)
+  const context = createMemo(() => contextRows(props.state, footerWidth()))
+  const contextText = createMemo(() => context().join("\n"))
   const contentWidth = createMemo(() => view().kind === "assignments" ? footerWidth() - 3 : modelModalContentWidth(modalWidth()))
   const rows = createMemo(() => {
     const current = view()
@@ -86,23 +93,19 @@ export function ModelModal(props: ModelModalProps) {
   })
   const help = createMemo(() => modalHelpRows(props.state, modalWidth()))
   const helpHeight = createMemo(() => wrapHintRows(modalHelpRows(props.state, modalWidth(), offersFast()), footerWidth()).length)
-  const showCost = createMemo(() => props.state.view.kind === "models" && !(props.state.loading && props.state.modelOptions.length === 0))
+  const showCost = createMemo(() => props.state.view.kind === "models" && props.state.reading.kind === "ready")
 
   useKeyedListScroll({ scrollbox: scrollboxRef, keys: rowKeys, cursor: cursorDisplayIndex, anchor: scrollAnchorIndex, height: viewportHeight })
 
   return (
-    <OpaqueBox flexDirection="column" maxHeight={termHeight()} borderColor={theme.primary} border={["top", "bottom", "left", "right"]} borderStyle="rounded" paddingLeft={2} paddingRight={2} paddingTop={1} paddingBottom={1} width={modalWidth()}>
-      <box flexDirection="row" flexShrink={0} justifyContent="space-between">
-        <text ref={(el: TextRenderable) => { createEffect(() => { el.content = title() }) }} maxWidth={footerWidth() - MODAL_FRAME_CLOSE_WIDTH} wrapMode="word" />
-        <box selectable={false} onMouseDown={() => props.onClose()}><text selectable={false} fg={theme.textMuted}>x</text></box>
-      </box>
-      <Show when={context() || props.state.loading}>
-        <box paddingTop={1} flexShrink={0}>
-          <text ref={(el: TextRenderable) => { createEffect(() => { el.content = sectionHeadingContent(context(), props.state.loading, theme) }) }} wrapMode="word" />
-        </box>
+    <ModalFrame title={modalTitle(props.state)} width={modalWidth()} height={Math.min(termHeight(), MAX_ROWS)} busy={props.state.busy} onClose={() => props.onClose()}
+      titleContent={<text ref={(el: TextRenderable) => { createEffect(() => { el.content = title() }) }} maxWidth={footerWidth() - MODAL_FRAME_CLOSE_WIDTH} wrapMode="word" />}
+    >
+      <Show when={context().length > 0}>
+        <text height={context().length} fg={theme.textMuted} attributes={BOLD} flexShrink={0} wrapMode="none">{contextText()}</text>
       </Show>
       <Show when={props.state.view.kind === "models"}>
-        <box height={1} flexDirection="row" justifyContent="space-between">
+        <box height={1} flexShrink={0} flexDirection="row" justifyContent="space-between">
           <text fg={props.state.query ? theme.text : theme.textMuted} flexShrink={1} minWidth={0} overflow="hidden" wrapMode="none">{SEARCH_LABEL}{props.state.query || SEARCH_PLACEHOLDER}</text>
           <Show when={markerKeyFits()}>
             <text ref={(el: TextRenderable) => { createEffect(() => { el.content = markerKey() }) }} flexShrink={0} wrapMode="none" />
@@ -111,28 +114,25 @@ export function ModelModal(props: ModelModalProps) {
       </Show>
       <Show when={contextGap()}>
         <Show when={props.state.scopeChoices}>
-          <box flexDirection="row" flexWrap="wrap">
+          <box flexDirection="row" flexWrap="wrap" flexShrink={0}>
             <Index each={props.state.scopeChoices}>{(choice) =>
               <box selectable={false} onMouseDown={() => choice().select()} backgroundColor={choice().selected ? theme.backgroundElement : undefined}>
-                <text selectable={false} fg={choice().selected ? theme.primary : theme.textMuted}>{` ${choice().label} `}</text>
+                <text selectable={false} fg={choice().selected ? theme.primary : choice().waiting ? theme.textSubtle : theme.textMuted}>{` ${choice().label} `}</text>
               </box>
             }</Index>
           </box>
         </Show>
-        <box height={1} />
+        <box height={1} flexShrink={0} />
       </Show>
 
       <scrollbox
         ref={(el: ScrollBoxRenderable) => { setScrollboxRef(el) }}
-        maxHeight={listMaxHeight()}
         minHeight={1}
+        flexGrow={1}
         flexShrink={1}
         viewportOptions={{ paddingRight: 1, onSizeChange() { setViewportHeight(this.height) } }}
         verticalScrollbarOptions={{ paddingLeft: 1, trackOptions: { foregroundColor: theme.border, backgroundColor: theme.backgroundElement } }}
       >
-        <Show when={rowCount() === 0}>
-          <box paddingTop={1} paddingBottom={1}><text fg={theme.textMuted}>{emptyText(props.state)}</text></box>
-        </Show>
         <For each={rowKeys()}>
           {(_key, index) => {
             // SAFETY: For owns an index into the keys derived from these same rows.
@@ -151,10 +151,15 @@ export function ModelModal(props: ModelModalProps) {
             )
           }}
         </For>
+        <ReadingView of={props.state.reading} what={view().kind === "models" ? "the models" : "the model assignments"} retry={{ hotkey: READING_RETRY_HOTKEY, run: () => props.onRetry() }}>
+          {() => <Show when={props.state.view.kind === "models" ? rowCount() === 0 : !assignments().some((item) => item.kind === "assignment")}>
+            <text fg={theme.textMuted}>{emptyText(props.state)}</text>
+          </Show>}
+        </ReadingView>
       </scrollbox>
 
       <Show when={showCost()}>
-        <box height={1} />
+        <box height={1} flexShrink={0} />
         <box paddingLeft={2} flexDirection="column" flexShrink={0}>
           <Show when={props.state.highestInputPrice > 0}>
             <text ref={(el: TextRenderable) => { createEffect(() => { el.content = costBarText(selectedPrice()?.input, props.state.highestInputPrice, theme, contentWidth()) }) }} overflow="hidden" wrapMode="none" />
@@ -169,14 +174,14 @@ export function ModelModal(props: ModelModalProps) {
         </box>
       </Show>
 
-      <Show when={showCost()} fallback={<box paddingTop={1}><ModalFooter rows={[description()]} align="left" width={footerWidth()} /></box>}>
+      <Show when={showCost()} fallback={<box paddingTop={1} flexShrink={0}><ModalFooter rows={[description()]} align="left" width={footerWidth()} /></box>}>
         <box paddingTop={1} paddingLeft={2} flexShrink={0}>
           <text ref={(el: TextRenderable) => { createEffect(() => { el.content = providerChainText(selectedModel()?.providers ?? [], theme) }) }} wrapMode="word" />
         </box>
         <Show when={description()}><box paddingTop={1} flexShrink={0}><ModalFooter rows={[description()]} align="left" width={footerWidth()} /></box></Show>
       </Show>
       <box paddingTop={1} flexShrink={0}><ModalFooter rows={help()} width={footerWidth()} lines={helpHeight()} /></box>
-    </OpaqueBox>
+    </ModalFrame>
   )
 }
 
@@ -188,7 +193,7 @@ type ModalRow =
 type ModelOptionTier = NonNullable<ModelModalState["modelOptions"][number]["tier"]>
 
 function rowKey(row: ModalRow, index: number): string {
-  if (row.kind === "model") return `model:${row.option.model ?? "inherit"}`
+  if (row.kind === "model") return modelOptionKey(row.option)
   if (row.kind === "model-tier") return `tier:${row.tier}`
   const item = row.item
   if (item.kind === "available") return item.kind
@@ -273,8 +278,8 @@ function selectRow(row: ModalRow, displayIndex: number, onSelect: (flatIndex: nu
 }
 
 function emptyText(state: ModelModalState): string {
-  if (state.view.kind === "models") return state.loading ? "Loading models..." : state.query ? "No matching models." : "No models available."
-  return state.loading ? "Loading model assignments..." : state.workflowEmpty ?? "No model assignments found."
+  if (state.view.kind === "models") return state.query ? "No matching models." : "No models available."
+  return state.workflowEmpty ?? "No model assignments found."
 }
 
 function rowText(row: ModalRow, selected: boolean, theme: TuiTheme, width: number, auth: ModelModalState["auth"], pendingEffort?: ModelSelectionEffort, pendingSpeed?: ModelModalState["pendingSpeed"]): StyledText {
@@ -320,11 +325,4 @@ function tierLabel(tier: ModelOptionTier): string {
 
 function styledWidth(text: StyledText): number {
   return text.chunks.reduce((total, chunk) => total + displayWidth(chunk.text), 0)
-}
-
-function sectionHeadingContent(text: string, loading: boolean, theme: TuiTheme): StyledText {
-  const chunks: TextChunk[] = []
-  if (text) chunks.push(stBold(stFg(theme.textMuted)(text)))
-  if (loading) chunks.push(stFg(theme.textSubtle)(text ? " · loading" : "loading"))
-  return new StyledText(chunks)
 }

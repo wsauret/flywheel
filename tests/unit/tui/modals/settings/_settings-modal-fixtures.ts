@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../helpers/current-held.js"
 import { mock } from "bun:test"
 import type { ModuleSettingsRow, ModuleRowAction } from "../../../../../src/protocol/protocol-module.js"
 import type { PromptSectionPreview } from "../../../../../src/protocol/settings/prompt-sections.js"
@@ -7,7 +8,7 @@ import { testDirectories } from "../../../../helpers/directories.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import type { UpdateStatusView } from "../../../../../src/protocol/runtime/update-protocol-types.js"
 import { createSettingsStore, type SettingsOperations } from "../../../../../src/tui/hooks/state/create-settings-store.js"
-import { useSettingsModal, type SettingsModalHook } from "../../../../../src/tui/hooks/overlays/modals/settings/use-settings-modal.js"
+import { useSettingsModal, type SettingsModalDeps, type SettingsModalHook } from "../../../../../src/tui/hooks/overlays/modals/settings/use-settings-modal.js"
 import { createAuthProfileSelection } from "../../../../../src/tui/hooks/overlays/modals/profile/auth-profile-selection.js"
 import { useProfileModal } from "../../../../../src/tui/hooks/overlays/modals/profile/use-profile-modal.js"
 import { createSettingsTree } from "../../../../../src/tui/hooks/overlays/modals/settings/settings-tree.js"
@@ -196,6 +197,8 @@ export function createModal(options: {
   updateOverrideHoldsOff?: boolean
   runtime?: ReturnType<typeof moduleRuntime>
   authView?: RuntimeAuthView
+  /** The auth reading of the terminal, in place of the one that `publishAuth` publishes. */
+  auth?: SettingsModalDeps["auth"]
   foregroundSessionId?: string
   configStatus?: RuntimeConfigView["status"]
   configWarnings?: RuntimeConfigView["warnings"]
@@ -243,7 +246,8 @@ export function createModal(options: {
     profile: { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] },
     subscriptionSpendConsent: { kind: "available", profileId: "default", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] },
   }
-  const [auth, publishAuth] = createSignal<RuntimeAuthView | undefined>(initialAuth)
+  const [published, publishAuth] = createSignal<RuntimeAuthView | undefined>(initialAuth)
+  const auth = options.auth ?? (() => currentHeld(published()))
   const lanes = fakeLanes()
   const promptSections = mock(async (_query: { readonly sessionId: string }) => options.promptSections ?? [])
   const [foregroundSessionId, setForegroundSessionId] = createSignal(options.foregroundSessionId)
@@ -309,7 +313,7 @@ export function createModal(options: {
   const tree = createSettingsTree(modals)
   const authProfileSelection = createAuthProfileSelection({ appService: { dispatch: authProfiles }, foregroundSessionId, showToast })
   const profileModal = useProfileModal({
-    auth, authProfileSelection, modal: tree.childModal, renderModal: () => "profile", showToast,
+    auth, refreshAuth: () => {}, authProfileSelection, modal: tree.childModal, renderModal: () => "profile", showToast,
     appService: {
       query: runtimeQuery({ authStatusSnapshot: () => ({ snapshotPosition: 0, auth: initialAuth }) }),
       subscribe: () => () => {},
@@ -336,6 +340,7 @@ export function createModal(options: {
     activateModuleRow,
     updateStatus,
     auth,
+    refreshAuth: () => {},
     appService: { dispatch: authProfiles, query: runtimeQuery({ authProfileDeletionPreview: query, promptSections }), onLane: lanes.onLane },
     authProfileSelection,
     setUpdateAutoInstall,

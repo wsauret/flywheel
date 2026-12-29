@@ -90,6 +90,9 @@ interface InteractiveRow {
    *  known. A locked row shows its value without step arrows, states this
    *  reason in the footer, and refuses activation. */
   lockedReason?: Accessor<string | undefined>
+  /** True while the row shows the value of the previous chat's profile. It looks unchanged, because the frame says that
+   *  the modal updates, and every action on it waits. */
+  waiting?: Accessor<boolean>
 }
 
 /** Why this row refuses activation now, if it does. */

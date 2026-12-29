@@ -1,3 +1,4 @@
+import { currentOf } from "../../../src/protocol/client/runtime/reading/reading.js"
 import { createEffect, createMemo, createSignal, ErrorBoundary, For, on, onCleanup, onMount, Show, type Component, type JSX } from "solid-js"
 
 import { Dynamic } from "solid-js/web"
@@ -455,7 +456,7 @@ export function App(props: AppProps) {
   }
 
   const loginQuestions = observeLoginQuestions({
-    auth: () => state().authStatus?.auth,
+    auth: () => currentOf(state().authStatus)?.value.auth,
     confirm: context.confirm,
     open: (question) => openSheet("providers", { kind: "reconnect-account", question }),
     decline: async (question) => { await props.connection.dispatch({ type: "auth.login.decline", providerId: question.providerId, loginQuestionId: question.questionId }) },

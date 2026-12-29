@@ -1,4 +1,4 @@
-import { type Accessor, createEffect, createMemo, createSignal, type JSX, untrack } from "solid-js"
+import { type Accessor, createEffect, createMemo, createSignal, type JSX } from "solid-js"
 import { formatAutoDeleteSessionDays, formatTokens, parseAutoDeleteSessionDays, projectNameOf, settingScopeMark } from "../../../../../protocol/client/format.js"
 import type { AccountDirectories } from "../../../../../infra/platform/files/directory-authorities.js"
 import { ownedCommandRunner } from "../../../../../infra/owned-command.js"
@@ -6,7 +6,8 @@ import type { LauncherScope } from "../../../../../infra/process-supervisor.js"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type { UpdateStatusView } from "../../../../../protocol/runtime/update-protocol-types.js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import type { RuntimeAuthProfileDeletionPreview } from "../../../../../protocol/auth/auth-profile-selection-protocol-types.js"
+import { currentOf, shownOf, standsIn, type Held } from "../../../../../protocol/client/runtime/reading/reading.js"
+import { asksRetry } from "../../../../components/modal/reading-retry.js"
 import type { GitAiAttributionStatus } from "../../../../../protocol/git/git-ai-attribution-protocol-types.js"
 import type { SettingsOperations, SettingsStore } from "../../../state/create-settings-store.js"
 import { MIN_PROACTIVE_COMPACTION_THRESHOLD, presentedSettingRow, SIMPLE_SETTING_DEFINITIONS } from "../../../../../orchestration/config/schema/setting-definitions.js"
@@ -18,8 +19,9 @@ import type { ModalContext } from "../../../../components/modal-stack.js"
 import type { TerminalRowAction } from "../../../../commands/command-surfaces.js"
 import { createSettingsModalController } from "./settings-modal-controller.js"
 import { AUTH_PROFILE_PENDING, type AuthProfileSelection } from "../profile/auth-profile-selection.js"
+import { createProfileDeletion } from "../profile/auth-profile-deletion.js"
 import { createProfileEdit, renameProfileEdit } from "../profile/auth-profile-edits.js"
-import { cycleRowActions, simpleSettingRow, type SettingsEditResult, type SettingsRow, type SettingsSelectionConfirmation, type SettingsView } from "../../../../modals/settings/settings-modal-types.js"
+import { cycleRowActions, simpleSettingRow, type SettingsEditResult, type SettingsRow, type SettingsView } from "../../../../modals/settings/settings-modal-types.js"
 import { capabilityRows, type CapabilityRowDeps } from "./settings-capability-rows.js"
 import type { ShellServices } from "../../../state/shell-state.js"
 import type { OpenSettingsDestination } from "../../../../modals/settings/settings-destination.js"
@@ -36,7 +38,7 @@ import { createTrainingRoutesRow } from "./settings-training-routes-row.js"
 import { prepareSettingsReset, resetSettingsDetail, RESET_POLICIES_PENDING, RESET_PROFILE_CHANGED } from "../../../../../protocol/settings/settings-reset.js"
 import { autoInstallCopy, persistentProcessesCopy } from "../../../../../protocol/client/runtime/copy/runtime-policy-copy.js"
 
-interface SettingsModalDeps {
+export interface SettingsModalDeps {
   /** Account directories the font rows and the config writes resolve from. */
   directories: AccountDirectories
   /** Launch authority the font install's cache refresh runs in. */
@@ -66,7 +68,9 @@ interface SettingsModalDeps {
   setUpdateAutoInstall: (expected: boolean, value: boolean) => Promise<RuntimePolicyResult>
   /** The runtime's complete effective-profile projection. Profile rows never
    *  retain a client-side selection. */
-  auth: Accessor<RuntimeAuthView | undefined>
+  auth: Accessor<Held<RuntimeAuthView>>
+  /** Reads the auth again, for Retry. */
+  refreshAuth: () => void
   appService: Pick<AttachedRuntimeClient, "dispatch" | "query" | "onLane"> & Partial<Pick<RuntimeClient, "subscribe">>
   gitAiAttributionStatus: Accessor<GitAiAttributionStatus | undefined>
   authProfileSelection: AuthProfileSelection
@@ -102,9 +106,11 @@ const UPDATE_POLICY_PENDING = "Automatic updates are unavailable until Flywheel 
 
 export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
   const { settings } = deps
+  const shownAuth = () => shownOf(deps.auth())
+  const authWaits = () => standsIn(deps.auth())
   const [fontStatus, setFontStatus] = createSignal(deps.operations.getFontStatus(deps.directories))
   const [updatingRuntimePolicy, setUpdatingRuntimePolicy] = createSignal(false)
-  const [profileMutationPending, setProfileMutationPending] = createSignal(false)
+  const profileDeletion = createProfileDeletion({ appService: deps.appService, showToast: deps.showToast, confirm: (...question) => controller.confirmSelection(...question) })
 
   function dispatchProfile(command: Parameters<SettingsModalDeps["appService"]["dispatch"]>[0], success: string): void {
     void deps.appService.dispatch(command).then((result) => {
@@ -116,62 +122,6 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
       else if ("warning" in result && typeof result.warning === "string") deps.showToast({ message: result.warning, variant: "warning", duration: 8000 })
       else deps.showToast({ message: success, variant: "success" })
     }).catch((err) => deps.showToast({ message: errorMessage(err), variant: "error" }))
-  }
-
-  function deleteProfile(id: string, displayName: string): void {
-    if (profileMutationPending()) return
-    const [state, setState] = createSignal<
-      | { phase: "loading"; preview?: never; error?: never; successorId?: never }
-      | { phase: "preview-error"; error: string; preview?: never; successorId?: never }
-      | { phase: "ready"; preview: RuntimeAuthProfileDeletionPreview; successorId?: string; error?: string }
-    >({ phase: "loading" })
-    const load = async () => {
-      setState({ phase: "loading" })
-      try {
-        const preview = await deps.appService.query({ type: "authProfileDeletionPreview", id })
-        setState({ phase: "ready", preview })
-      } catch (error) {
-        setState({ phase: "preview-error", error: errorMessage(error) })
-      }
-    }
-    // A plain derivation, not a memo. The `d` hotkey runs with no Solid owner.
-    // A memo made here has no owner to dispose it, so it runs again on every
-    // later change of `profileMutationPending`. The controller view memo tracks
-    // these reads, and the key handlers read them once.
-    const details = (): SettingsSelectionConfirmation => {
-      const current = state()
-      const base = { kind: "confirmation", label: "Delete Profile", choice: "cancel" } as const
-      if (current.phase === "loading") return { ...base, phase: "loading", message: "Loading deletion preview...", actionLabel: "Delete" }
-      if (current.phase === "preview-error") return { ...base, phase: "preview-error", message: `Could not preview deletion of ${displayName}.`, actionLabel: "Retry", error: current.error }
-      const preview = current.preview
-      const destination = preview?.kind === "automatic" ? `Sessions will move to ${preview.successor.displayName}. ` : preview?.kind === "fresh-default" ? "A fresh Default will be created. Sessions will move to it. " : ""
-      return { ...base, phase: "ready", pending: profileMutationPending(), message: `Delete ${displayName}? ${destination}Credentials and profile settings will be removed.`, actionLabel: "Delete", ...(preview.kind === "choose" ? { candidates: preview.candidates } : {}), ...(current.successorId ? { selectedId: current.successorId } : {}), ...(current.error ? { error: current.error } : {}) }
-    }
-    untrack(() => controller.confirmSelection(details, (successorId) => {
-      const current = untrack(state)
-      if (current.phase === "ready") setState({ ...current, successorId })
-    }, async () => {
-      if (untrack(profileMutationPending)) return false
-      const current = untrack(state)
-      if (current.phase === "loading") return false
-      if (current.phase === "preview-error") { await load(); return false }
-      const preview = current.preview
-      const successorId = preview.kind === "fresh-default" ? null : preview.kind === "automatic" ? preview.successor.id : current.successorId
-      if (successorId === undefined) return false
-      setProfileMutationPending(true)
-      try {
-        const result = await deps.appService.dispatch({ type: "auth.profile.delete", scope: { kind: "defaults" }, id, successorId })
-        if ("warning" in result && result.warning) deps.showToast({ message: result.warning, variant: "warning", duration: 8000 })
-        else deps.showToast({ message: `Profile ${displayName} deleted`, variant: "success" })
-        return true
-      } catch (error) {
-        setState({ ...current, error: errorMessage(error) })
-        return false
-      } finally {
-        setProfileMutationPending(false)
-      }
-    }))
-    void load()
   }
 
   /** A closed modal cannot hide a failed write. Only the entry that started the write can clear its pending state. */
@@ -210,7 +160,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     const owner = controller.handle()
     setUpdatingRuntimePolicy(true)
     try {
-      if (deps.auth()?.profile.id !== profileId) {
+      if (currentOf(deps.auth())?.value.profile.id !== profileId) {
         deps.showToast({ message: RESET_PROFILE_CHANGED, variant: "error" })
         return
       }
@@ -301,12 +251,12 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
   }
 
   const activeProfileName = () => {
-    const profile = deps.auth()?.profile
+    const profile = shownAuth()?.profile
     return profile?.source === "environment" ? `${profile.displayName} (environment)` : profile?.displayName
   }
   /** The mark of what a row applies to (PI-INTERACTION-199), from the catalog's one declaration of its scope.
    *  It names the project and the profile as every client does; how the profile was chosen belongs to the Active profile row. */
-  const scopeMark = (scope: SettingScope) => () => settingScopeMark(scope, { profile: deps.auth()?.profile.displayName, project: projectNameOf(deps.projectRoot()) }, deps.authProfileSelection.scope().kind)
+  const scopeMark = (scope: SettingScope) => () => settingScopeMark(scope, { profile: shownAuth()?.profile.displayName, project: projectNameOf(deps.projectRoot()) }, deps.authProfileSelection.scope().kind)
   const named = <Id extends SettingRowId>(id: Id) => { const row = settingCatalogRow(id); return { id: row.id, label: row.label, description: row.description, scopeMark: scopeMark(row.scope) } }
 
   const simpleRow = (id: keyof typeof SIMPLE_SETTING_DEFINITIONS): SettingsRow => {
@@ -327,13 +277,13 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
   const profileOptionId = (id: string): string => `profile:${id}`
   const profileIdFromOptionId = (id: string): string | undefined => id.startsWith("profile:") ? id.slice("profile:".length) : undefined
   const profileEditDeps = { auth: deps.auth, appService: deps.appService, onWarning: (message: string) => deps.showToast({ message, variant: "warning" }) }
-  const profileChoices = () => (deps.auth()?.profile.availableProfiles ?? []).map((profile) => ({
+  const profileChoices = () => (shownAuth()?.profile.availableProfiles ?? []).map((profile) => ({
     kind: "choice" as const, id: profileOptionId(profile.id), label: profile.displayName,
   }))
-  const profilePending = () => deps.auth() ? undefined : AUTH_PROFILE_PENDING
+  const profilePending = () => shownAuth() ? undefined : AUTH_PROFILE_PENDING
   function renameProfile(optionId: string): void {
     const id = profileIdFromOptionId(optionId)
-    const profile = deps.auth()?.profile.availableProfiles.find((available) => available.id === id)
+    const profile = shownAuth()?.profile.availableProfiles.find((available) => available.id === id)
     if (profile !== undefined) controller.editChoice(optionId, "Rename Profile", renameProfileEdit(profileEditDeps, profile.id, profile.displayName))
   }
   const projectProfileOptions = () => [
@@ -341,11 +291,12 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     ...profileChoices(),
   ]
 
-  const activeProfileId = () => deps.auth()?.profile.id
+  const activeProfileId = () => shownAuth()?.profile.id
   const gitAiAttributionEnabled = () => { const profileId = activeProfileId(); return profileId === undefined ? undefined : settings.profileBoolean(profileId, "gitAiAttribution") }
   const gitAiAttributionRow = createGitAiAttributionRow({
     row: named("git-ai-attribution"),
     profileId: activeProfileId,
+    waiting: authWaits,
     enabled: gitAiAttributionEnabled,
     status: deps.gitAiAttributionStatus,
     profilePendingReason: AUTH_PROFILE_PENDING,
@@ -353,7 +304,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     update: (profileId, enabled) => settings.updateProfileBoolean(profileId, "gitAiAttribution", enabled),
     save: saveRuntimePolicy,
   })
-  const allowTrainingRoutesRow = createTrainingRoutesRow({ row: named("allow-training-routes"), profileId: activeProfileId, profileName: activeProfileName, profilePendingReason: AUTH_PROFILE_PENDING, settings, save: saveRuntimePolicy })
+  const allowTrainingRoutesRow = createTrainingRoutesRow({ row: named("allow-training-routes"), profileId: activeProfileId, waiting: authWaits, profileName: activeProfileName, profilePendingReason: AUTH_PROFILE_PENDING, settings, save: saveRuntimePolicy })
 
   const instructions = createInstructionSwitches({
     row: named("disabled-prompt-sections"), settings, pendingReason: configPendingReason, chatId: deps.foregroundChatId, client: deps.appService, modal: deps.modal,
@@ -366,13 +317,13 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     "auth-profile": () => [{
       kind: "picker", ...named("auth-profile"),
       value: () => activeProfileName() ?? "N/A",
-      unavailableReason: profilePending,
+      unavailableReason: profilePending, waiting: authWaits,
       onActivate: () => { void deps.openSettingsDestination({ kind: "active-profile" }) },
     }],
     "auth-profiles": () => [{
       kind: "single-select", ...named("auth-profiles"),
       filterable: false,
-      unavailableReason: profilePending,
+      unavailableReason: profilePending, waiting: authWaits,
       currentId: () => {
         const id = activeProfileId()
         return id === undefined ? undefined : profileOptionId(id)
@@ -390,32 +341,32 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
         key: "d", hint: "d delete",
         available: (optionId: string) => {
           const id = profileIdFromOptionId(optionId)
-          return deps.auth()?.profile.source !== "environment" && id !== undefined
+          return shownAuth()?.profile.source !== "environment" && id !== undefined
         },
         run: (optionId: string) => {
           const id = profileIdFromOptionId(optionId)
-          const profile = deps.auth()?.profile.availableProfiles.find((available) => available.id === id)
-          if (profile !== undefined) deleteProfile(profile.id, profile.displayName)
+          const profile = shownAuth()?.profile.availableProfiles.find((available) => available.id === id)
+          if (profile !== undefined) profileDeletion.ask(profile.id, profile.displayName)
         },
       }],
     }],
     "project-profile": () => [{
       kind: "single-select", ...named("project-profile"),
-      valueTone: () => deps.auth()?.profile.projectBinding === undefined ? "textMuted" : undefined,
+      valueTone: () => shownAuth()?.profile.projectBinding === undefined ? "textMuted" : undefined,
       value: () => {
-        const profile = deps.auth()?.profile
+        const profile = shownAuth()?.profile
         const binding = profile?.projectBinding
         return binding === undefined ? "None" : profile?.availableProfiles.find((available) => available.id === binding)?.displayName ?? binding
       },
       options: projectProfileOptions,
       currentId: () => {
-        const binding = deps.auth()?.profile.projectBinding
+        const binding = shownAuth()?.profile.projectBinding
         return binding === undefined ? "sentinel:unbound" : profileOptionId(binding)
       },
-      unavailableReason: profilePending,
+      unavailableReason: profilePending, waiting: authWaits,
       onSelect: (optionId: string) => {
         const id = profileIdFromOptionId(optionId)
-        const displayName = deps.auth()?.profile.availableProfiles.find((available) => available.id === id)?.displayName
+        const displayName = shownAuth()?.profile.availableProfiles.find((available) => available.id === id)?.displayName
         return dispatchProfile(
           id === undefined ? { type: "auth.profile.unbind_current_project", scope: { kind: "defaults" } } : { type: "auth.profile.bind_current_project", scope: { kind: "defaults" }, id },
           id === undefined ? "Project profile binding removed" : `Project bound to ${displayName ?? id}`,
@@ -546,9 +497,9 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     sessions: () => [{ kind: "navigation", ...named("sessions"), onActivate: deps.openSessionsModal }],
     projects: () => [{ kind: "navigation", ...named("projects"), unavailableReason: () => deps.openProjectsModal ? undefined : PROJECTS_ELSEWHERE, onActivate: () => deps.openProjectsModal?.() }],
     "reset-defaults": () => {
-      const profile = deps.auth()?.profile
+      const profile = shownAuth()?.profile
       return [{
-        kind: "confirmation", ...named("reset-defaults"),
+        kind: "confirmation", ...named("reset-defaults"), waiting: authWaits,
         unavailableReason: () => profilePending() ?? (prepareReset() ? undefined : RESET_POLICIES_PENDING),
         message: resetSettingsDetail(profile?.displayName ?? ""),
         actionLabel: "Reset", onConfirm: () => { if (profile) void resetToDefaults(profile.id) },
@@ -558,7 +509,8 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
 
   const capabilities = createMemo(() => capabilityRows({
     capabilities: deps.capabilities,
-    auth: deps.auth,
+    auth: shownAuth,
+    authWaits,
     config: {
       numberList: settings.configNumberList,
       updateNumberList: settings.updateConfigNumberList,
@@ -581,7 +533,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
         const { setting } = entry
         const profileId = activeProfileId()
         return [createProviderSettingRow({
-          setting, profileId: () => profileId,
+          setting, profileId: () => profileId, waiting: authWaits,
           value: () => profileId === undefined ? undefined : settings.profileProviderSetting(profileId, setting),
           profilePendingReason: AUTH_PROFILE_PENDING,
           update: settings.updateProfileProviderSetting,
@@ -633,7 +585,8 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     rows: index,
     modal: deps.modal,
     renderModal: deps.renderModal,
-    blocked: () => updatingRuntimePolicy() || profileMutationPending(),
+    retry: (event) => { const asked = asksRetry(event, deps.auth()); if (asked) deps.refreshAuth(); return asked },
+    blocked: () => updatingRuntimePolicy() || profileDeletion.pending(),
     onError: (message) => deps.showToast({ message, variant: "error" }),
   })
 

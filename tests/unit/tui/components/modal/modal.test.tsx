@@ -14,6 +14,8 @@ const { ModalProvider, OverlayHost, OverlayScope, useModal, useOverlay } = await
 const { NavigationProvider, useNavigateUri } = await import("../../../../../src/tui/context/navigation.js")
 const { useAttachmentImages } = await import("../../../../../src/tui/context/attachment-images.js")
 const { ModalFrame } = await import("../../../../../src/tui/components/modal/modal-frame.js")
+const { ReadingView } = await import("../../../../../src/tui/components/modal/reading-view.js")
+const { currentHeld } = await import("../../../../helpers/current-held.js")
 const { ThemeProvider } = await import("../../../../../src/tui/context/theme.js")
 const { ToastProvider } = await import("../../../../../src/tui/context/toast.js")
 
@@ -117,6 +119,25 @@ function renderModal(options: { autoOpen?: boolean; navigate?: (uri: string) => 
     }),
   { width: 40, height: 12 })
 }
+
+describe("a failed reread in the frame's border", () => {
+  it.each([
+    { width: 76, words: " Not updated: The runtime is busy with another read. · ctrl+r retry " },
+    { width: 50, words: " Not updated: The runtime i... · ctrl+r retry " },
+    { width: 34, words: " The runtim... · ctrl+r retry " },
+  ])("keeps the key whole and gives a reason at $width columns", async ({ width, words }) => {
+    const reading = { ...currentHeld("rows"), newer: { kind: "failed", cause: new Error("The runtime is\nbusy with another read.") } } as const
+    const result = await testRender(() => <ThemeProvider mode="dark"><ModalFrame title="Models" width={width} onClose={() => {}}>
+      <ReadingView of={reading} what="the models" retry={{ hotkey: "ctrl+r", run() {} }}>{(value) => <text>{value()}</text>}</ReadingView>
+    </ModalFrame></ThemeProvider>, { width, height: 10 })
+    try {
+      await result.renderOnce()
+      const lines = result.captureCharFrame().split("\n")
+      expect(lines[0]).toContain(words)
+      expect(lines.slice(1).join("\n")).toContain("rows")
+    } finally { result.renderer.destroy() }
+  })
+})
 
 describe("ModalProvider", () => {
   beforeEach(() => copy.mockClear())

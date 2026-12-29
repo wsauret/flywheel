@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import { READING } from "../../../../../src/protocol/client/runtime/reading/reading.js"
 import { expect, test } from "bun:test"
 import { sideQuestionProtocol, type SideQuestionView } from "../../../../../src/protocol/modules/side-question.js"
 import type { DomainReader } from "../../../../../src/protocol/protocol-module.js"
@@ -168,7 +169,7 @@ test("surface owns typing, close, session-switch cleanup and stale request ident
   let dispose = () => {}
   const open = createRoot((release) => {
     dispose = release
-    return createSideQuestionSurface({ enabled, read, modal, client: { dispatch, query: async () => { throw new Error("No queries") } }, onLane: fakeLanes().onLane, foregroundId: sessionId, contextTokens: () => 0, auth: () => undefined, projectRoot: () => "", runtimeOpensBrowser: true, appVersion: "0.0.0-test", showToast: () => {}, clipboard: { copy: async () => "clipboard" }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} } })
+    return createSideQuestionSurface({ enabled, read, modal, client: { dispatch, query: async () => { throw new Error("No queries") } }, onLane: fakeLanes().onLane, foregroundId: sessionId, contextTokens: () => 0, auth: () => READING, projectRoot: () => "", runtimeOpensBrowser: true, appVersion: "0.0.0-test", showToast: () => {}, clipboard: { copy: async () => "clipboard" }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} } })
   })
   open()
   const content = () => {

@@ -1,3 +1,5 @@
+import { shownOf } from "../../../../src/protocol/client/runtime/reading/reading.js"
+import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import { mixedPanelSettings } from "../../../test-support/mixed-panel-settings.js"
 import type { ClientContextValue } from "../../app/client-context.js"
 import { batch, createComponent, createRoot, createSignal } from "solid-js"
@@ -21,7 +23,7 @@ import { workflowOutline } from "../../../../src/protocol/client/work/workflow/w
 import { ModuleCounts } from "../../app/sessions/counts/module-counts.js"
 import { SettingsSheet } from "../../app/sheets/settings/settings-sheet.js"
 import { StatusSheet } from "../../app/sheets/workspace/status-sheet.js"
-import type { PanelSettings } from "../../client/session-settings.js"
+import type { PanelSeat, PanelSettings } from "../../client/session-settings.js"
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { createElement, insert, nodes, textContent, withPointer } from "../../test-support/render-ownership-host-fixture.js"
 import { actionOwner } from "../../app/action-owner-fixture.js"
@@ -56,10 +58,10 @@ export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheet
     let authStatus: RuntimeAuthStatusSnapshotResult = { snapshotPosition: 1, auth: initialAuth }
     const defaults = authFor("default-provider")
     const defaultAuthStatus = { snapshotPosition: 1, auth: { ...defaults, profile: { ...defaults.profile, id: "work", displayName: "Work" } } }
-    const [state, setState] = createSignal(fakeViewState({ authStatus, defaultAuthStatus, sessionId: "chat" }))
+    const [state, setState] = createSignal(fakeViewState({ authStatus: currentHeld(authStatus), defaultAuthStatus, sessionId: "chat" }))
     const publishAuth = (next: RuntimeAuthStatusSnapshotResult) => {
       authStatus = next
-      setState((current) => ({ ...current, authStatus }))
+      setState((current) => ({ ...current, authStatus: currentHeld(authStatus) }))
     }
     const queries: Array<{ readonly resolve: (modelId?: string, checked?: boolean, autoEnableNewModels?: boolean) => void; readonly resolveRows: (rows: readonly ProviderModelRow[], audit?: ProviderModelView["audit"]) => void; readonly reject: (cause: unknown) => void }> = []
     let queryCount = 0
@@ -317,10 +319,10 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
     let settings = mixedPanelSettings()
     settings = { ...settings, moduleIds: [...new Set([...settings.moduleIds, ...modules.ids])] }
     const idle = fakeViewState()
-    const [state, setState] = createSignal<ClientViewState>({ ...idle, projectRoot: "/work/tidewater", settings, panelSettings: settings, modules: { ...idle.modules, ...modules.views }, health: { kind: "healthy" }, desktopPermission: "unsupported", authStatus: { snapshotPosition: 1, auth: authFor("openai") }, update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status: { kind: "idle" } } })
+    const [state, setState] = createSignal<ClientViewState>({ ...idle, projectRoot: "/work/tidewater", settings, panelSettings: currentHeld(settings), modules: { ...idle.modules, ...modules.views }, health: { kind: "healthy" }, desktopPermission: "unsupported", authStatus: currentHeld({ snapshotPosition: 1, auth: authFor("openai") }), update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status: { kind: "idle" } } })
     const publishSettings = (next: PanelSettings) => {
       settings = next
-      setState((current) => ({ ...current, settings, panelSettings: settings }))
+      setState((current) => ({ ...current, settings, panelSettings: currentHeld(settings) }))
     }
     const writes: InlineSettingAction[] = []
     const sheets: string[] = []
@@ -336,7 +338,7 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
     const input = () => nodes(root).find((node) => node.tag === "input" && node.properties["aria-label"] === "Steps")
     return {
       dispose, row, input, sheets, surfaces,
-      publishAuth: (auth: RuntimeAuthView) => setState(current => ({ ...current, authStatus: { snapshotPosition: (current.authStatus?.snapshotPosition ?? 0) + 1, auth } })),
+      publishAuth: (auth: RuntimeAuthView) => setState(current => ({ ...current, authStatus: currentHeld({ snapshotPosition: (shownOf(current.authStatus)?.snapshotPosition ?? 0) + 1, auth }) })),
       toggle: (label: string) => nodes(root).find(node => node.properties.role === "switch" && String(node.properties["aria-label"]).startsWith(label)),
       search(value: string) {
         const change = nodes(root).find(node => node.properties["aria-label"] === "Search settings")?.properties.onInput
@@ -345,7 +347,7 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
       },
       publishTranscript: () => setState((current) => ({ ...current, blocks: [...current.blocks], modules: { ...current.modules } })),
       publishProblems: (problems: PanelSettings["problems"]) => publishSettings({ ...settings, problems }),
-      publishModel: (seatModel: string) => publishSettings({ ...settings, seatModel }),
+      publishModel: (seatModel: string) => setState((current) => ({ ...current, seat: currentHeld<PanelSeat>({ seatSlot: { kind: "role", roleId: "chat" }, seatModel }) })),
       heading: (title: string) => nodes(root).find((node) => String(node.properties.class).includes("sheet-section") && textContent(node).includes(title)),
       open(label: string) {
         const click = row(label)?.properties.onClick

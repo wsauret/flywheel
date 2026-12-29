@@ -1,10 +1,12 @@
-import { wrapHints } from "../../terminal/hint-lines.js"
+import { wrapHintRows, wrapHints } from "../../terminal/hint-lines.js"
+import { wrapToWidth } from "../../terminal/text.js"
 import { modalCopyLimit } from "../../components/modal/modal-copy.js"
 import { DEFAULT_ROLES } from "../../../orchestration/config/roles.js"
 import { detectModelFamily } from "../../../infra/providers/llm/models/model-family.js"
 import { slotDescription, slotLabel } from "../../../orchestration/config/models/role-selection.js"
 import type { ModelAssignmentItem, ModelModalState } from "./model-modal-types.js"
 import { modalDisclosureAction, modalDisclosureHelp } from "./modal-disclosure.js"
+import { offersRetry, READING_RETRY_HOTKEY } from "../../components/modal/reading-retry.js"
 import { canResetAssignments } from "./model-modal-helpers.js"
 import { modelScopeNote } from "../../../protocol/client/format.js"
 import { scopeBreadcrumbRoot, scopeContextLine } from "./model-modal-scope.js"
@@ -14,9 +16,9 @@ import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.j
  *  models these are; a nested picker names its target after that. */
 export function modalTitle(state: ModelModalState): string {
   if (state.view.kind === "models" && state.view.direct) return `${KERNEL_COMMAND_NAMES.effort}: ${state.view.displayLabel ?? DEFAULT_ROLES.chat.label}`
-  const scope = state.profileOwned ? "Profile" : state.subagent ? "This subagent" : scopeBreadcrumbRoot(state.scope)
+  const scope = state.profileOwned ? "Profile" : state.subagent ? "This subagent" : scopeBreadcrumbRoot(state.contentScope)
   const root = `${KERNEL_COMMAND_NAMES.model} › ${scope}`
-  if (state.view.kind === "assignments") return state.scope === "workflow" ? root : KERNEL_COMMAND_NAMES.model
+  if (state.view.kind === "assignments") return state.contentScope === "workflow" ? root : KERNEL_COMMAND_NAMES.model
   const slot = state.modelOptions[0]?.slot
   const label = state.view.displayLabel ?? (slot ? slotLabel(slot) : "Role")
   return `${root} › ${label}`
@@ -30,12 +32,27 @@ export function contextLine(state: ModelModalState): string {
   const direct = state.view.kind === "models" && state.view.direct
   if (state.profileOwned) return context(named || direct ? `${modelScopeNote("profile", profile)}.` : "", saved)
   if (state.subagent) return context("Changes apply to this subagent only.", saved)
-  if (state.scope === "workflow") return state.view.kind === "assignments" ? scopeContextLine(state.scope) : saved
-  if (state.view.kind === "models" && named && state.scope !== "session") {
-    return context(`${modelScopeNote(state.scope, profile)}.`, saved, state.scopeRestriction)
+  if (state.contentScope === "workflow") return state.view.kind === "assignments" ? scopeContextLine(state.contentScope) : saved
+  if (state.view.kind === "models" && named && state.contentScope !== "session") {
+    return context(`${modelScopeNote(state.contentScope, profile)}.`, saved, state.scopeRestriction)
   }
-  const target = direct || (state.view.kind === "assignments" && !state.scopeChoices) ? scopeContextLine(state.scope) : ""
+  const target = direct || (state.view.kind === "assignments" && !state.scopeChoices) ? scopeContextLine(state.contentScope) : ""
   return context(target, saved, state.scopeRestriction)
+}
+
+/** The rows between the title and the view, at `width` columns: `contextLine` under blank rows. A picker keeps one count of
+ *  rows in every scope and for every profile, so Search and the models stay where they are when the content changes. That
+ *  is one row more than its longest context, and a saved model that cannot serve uses it when it needs a line. */
+export function contextRows(state: ModelModalState, width: number): readonly string[] {
+  const linesOf = (shown: ModelModalState) => { const text = contextLine(shown); return text ? wrapHintRows([text], width).flatMap((line) => wrapToWidth(line, width)) : [] }
+  const lines = linesOf(state)
+  if (state.view.kind === "assignments") return lines.length > 0 ? ["", ...lines] : []
+  const { auth } = state
+  const scopes = !state.scopeToggleAvailable ? [state.contentScope]
+    : ["session", "defaults", ...(state.scopeRestriction ? [] : ["defaults-and-session" as const])] as const
+  const owners = auth ? auth.profile.availableProfiles.map((profile) => ({ ...auth, profile: { ...auth.profile, ...profile } })) : []
+  const contexts = scopes.flatMap((contentScope) => [auth, ...owners].map((owner) => linesOf({ ...state, contentScope, auth: owner, savedModel: undefined }).length))
+  return [...Array.from({ length: Math.max(...contexts) + 1 - lines.length }, () => ""), ...lines]
 }
 
 /** The muted line under the list: what the selected role does, or the cache
@@ -76,7 +93,8 @@ export function modalHelpRows(state: ModelModalState, modalWidth: number, offers
     const hints = [
       selected?.kind === "available" ? "enter open" : "enter edit",
       reviewerExpansionHelp(selected),
-      canResetAssignments(state) ? "ctrl+r reset" : "",
+      // As wide as Reset, so a failure moves no hint.
+      offersRetry(state.reading) ? `${READING_RETRY_HOTKEY} retry` : canResetAssignments(state) ? "ctrl+r reset" : "",
       state.scopeToggleAvailable ? "g scope" : "",
       "esc close",
     ]

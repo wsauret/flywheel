@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import { createComponent, createRoot, createSignal } from "solid-js"
 import { capabilityPreset } from "../../../../../src/protocol/client/capabilities.js"
 import type { FrontendMutation } from "../../../../../src/protocol/runtime/app-service-types.js"
@@ -56,7 +57,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
       header: [], headerTabs: 1, disabledPromptSections: [], showThinking: true, showBuild: false, writeSyntaxTheme: "nord", diffColors: "theme", compatibleRendering: "auto", sessionListPreview: 5, sessionListSide: "right", reduceMotion: false, fontTipDismissed: false,
       profileId: "default", providerSettings: [], gitAiAttribution: false, allowTrainingRoutes: false, problems: [],
       profile: { displayName: "Default", count: 1 }, configProblems: [],
-      seatSlot: { kind: "role", roleId: "chat" }, seatEfforts: [],
+      seatSlot: { kind: "role", roleId: "chat" },
     }
     const mutations: FrontendMutation[] = []
     const confirmations: ConfirmRequest[] = []
@@ -99,7 +100,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
     const update = { revision: 1, autoInstall: { persisted: true, effective: true, forcedOff: false }, status: { kind: "idle" } } as const
     const [updateStatus, publishUpdateStatus] = createSignal<typeof update | undefined>(update)
     const actions = createClientActions({
-      session: fakeRuntimeSession({ get update() { return updateStatus() }, get panelSettings() { return settings }, refreshSettings: async () => { settings = written(settings) } }),
+      session: fakeRuntimeSession({ get update() { return updateStatus() }, get panelSettings() { return currentHeld(settings) }, refreshSettings: async () => { settings = written(settings) } }),
       connection,
       capabilities: {},
       report: (_severity, message) => { reports.push(message) },
@@ -113,16 +114,16 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
       dialog = undefined
     }
     const idle = fakeViewState({
-      authStatus: { snapshotPosition: 1, auth: {
+      authStatus: currentHeld({ snapshotPosition: 1, auth: {
         providers: [], warnings: [],
         profile: { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] },
         subscriptionSpendConsent: { kind: "available", profileId: "default", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] },
-      } },
+      } }),
     })
     const client = fakeClient({
       // The rows keep what they read at mount, as they do until the
       // runtime's next settings arrive.
-      state: () => ({ ...idle, update: updateStatus(), panelSettings: shown(), gitAiAttribution: gitAiAttribution() }),
+      state: () => ({ ...idle, update: updateStatus(), panelSettings: currentHeld(shown()), gitAiAttribution: gitAiAttribution() }),
       actions,
       confirm(request: ConfirmRequest) {
         confirmations.push(request)

@@ -6,7 +6,7 @@ import type { AuthModalDeps } from "./auth-modal-types.js"
 import type { AuthView } from "../../../../modals/auth/auth-modal-options.js"
 
 interface LoginQuestionDeps {
-  auth: AuthModalDeps["auth"]
+  auth: () => RuntimeAuthView | undefined
   dispatch: AuthModalDeps["appService"]["dispatch"]
   showToast: AuthModalDeps["showToast"]
   signInPage: AuthModalDeps["signInPage"]

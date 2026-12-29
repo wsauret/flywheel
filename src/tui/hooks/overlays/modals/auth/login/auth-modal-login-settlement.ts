@@ -18,7 +18,7 @@ interface SettlementWaiter {
 /** Follows the long logins the modal started in the runtime, by operation id:
  *  each one's progress messages, refused inputs, and one end, as the auth
  *  view carries them. `observe` reads every published view. */
-export function createAuthModalLoginSettlement(deps: Pick<AuthModalDeps, "auth" | "showToast">) {
+export function createAuthModalLoginSettlement(deps: Pick<AuthModalDeps, "showToast"> & { auth: () => RuntimeAuthView | undefined }) {
   const waiters = new Map<string, SettlementWaiter>()
 
   /** Resolves with the runtime's settlement of one login operation, or with the question it asks before it stores

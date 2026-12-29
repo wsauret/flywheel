@@ -1,3 +1,6 @@
+import { CHAT_SLOT } from "./session/residents/active-model.js"
+import { currentOf } from "../../../src/protocol/client/runtime/reading/reading.js"
+import { currentHeld } from "../../../tests/helpers/current-held.js"
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
@@ -11,7 +14,7 @@ import { actionKey } from "./action-key.js"
 import { createClientActions } from "./actions.js"
 import { fakeConnection } from "../test-support/session-connection-fixture.js"
 import { fakeRuntimeSession } from "../app/client-context-fixture.js"
-import type { PanelModuleSetting, PanelSettings } from "./session-settings.js"
+import type { PanelModuleSetting, PanelSeat, SettingsTarget, ShownSettings } from "./session-settings.js"
 import { applyInlineSetting, parseProviderSetting, validCompactionThreshold } from "./settings-actions.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../tests/helpers/runtime-dispatch.js"
 
@@ -47,7 +50,7 @@ describe("validCompactionThreshold", () => {
   })
 })
 
-const nordSettings: PanelSettings = {
+const nordSettings: ShownSettings = {
   capabilities: {
     capabilities: ["web"], moduleIds: ["web"], descriptorIdentity: "one", modules: [{ id: "workflows", installed: true, effective: false, dependencies: [], setting: { control: "workflow-mode", topic: "Agents & workflows", label: "Workflows", description: "Run workflows" } }], warnings: [], requireWorkflowConfirmation: false, workflowsMode: "ask",
     persistentProcesses: { effective: false, persisted: false, forcedByCli: false },
@@ -79,9 +82,12 @@ const nordSettings: PanelSettings = {
   problems: [],
   profile: { displayName: "Default", count: 1 },
   configProblems: [],
-  seatSlot: { kind: "role", roleId: "chat" },
-  seatEfforts: [],
 }
+
+/** What a write takes once the shown chat has answered. */
+const targetOf = (settings: ShownSettings, seat?: PanelSeat): SettingsTarget =>
+  ({ settings: currentOf(currentHeld(settings)), seat: currentOf(currentHeld(seat)) })
+const nord = targetOf(nordSettings)
 
 test("a refused capability write reports the runtime's reason", async () => {
   const mutations: FrontendMutation[] = []
@@ -89,9 +95,9 @@ test("a refused capability write reports the runtime's reason", async () => {
   const dispatch = recordedDispatch((mutation) => { mutations.push(mutation) }, runtimeDispatch({ "settings.set_module": refuse, "settings.set_workflow_mode": refuse }))
   const connection: RuntimeConnection = { ...fakeConnection([]), dispatch }
   const refusal = { kind: "notice", severity: "warning", message: "Flywheel did not change that capability: Disable ChatGPT web search and Exa web search before disabling Web." }
-  assert.deepEqual(await applyInlineSetting(connection, { kind: "set-module", moduleId: "web", on: false }, nordSettings, undefined), refusal)
-  assert.deepEqual(await applyInlineSetting(connection, { kind: "set-workflow-mode", mode: "on" }, nordSettings, undefined), refusal)
-  assert.deepEqual(await applyInlineSetting(connection, { kind: "cycle-workflow-mode", direction: 1 }, nordSettings, undefined), refusal)
+  assert.deepEqual(await applyInlineSetting(connection, { kind: "set-module", moduleId: "web", on: false }, nord, undefined), refusal)
+  assert.deepEqual(await applyInlineSetting(connection, { kind: "set-workflow-mode", mode: "on" }, nord, undefined), refusal)
+  assert.deepEqual(await applyInlineSetting(connection, { kind: "cycle-workflow-mode", direction: 1 }, nord, undefined), refusal)
   assert.deepEqual(mutations, [
     { type: "settings.set_module", moduleId: "web", expected: true, enabled: false },
     { type: "settings.set_workflow_mode", expected: "ask", mode: "on" },
@@ -104,13 +110,22 @@ test("an effort that disappears before the write reports why nothing changed", a
     ...fakeConnection([]),
     query: runtimeQuery({ effortOptions: async () => [], modelAssignments: async () => [] }),
   }
-  const outcome = await applyInlineSetting(connection, { kind: "set-effort", effort: "high" }, { ...nordSettings, seatModel: "one" }, undefined)
+  const outcome = await applyInlineSetting(connection, { kind: "set-effort", effort: "high" }, targetOf(nordSettings, { seatSlot: CHAT_SLOT, seatModel: "one" }), undefined)
   assert.equal(outcome.kind, "notice")
   assert.match(outcome.message, /effort.*no longer available/i)
 })
 
+test("a seat that is not read yet gets no write", async () => {
+  const mutations: FrontendMutation[] = []
+  const connection: RuntimeConnection = { ...fakeConnection([]), dispatch: recordedDispatch((mutation) => { mutations.push(mutation) }, runtimeDispatch({})) }
+  for (const action of [{ kind: "set-effort", effort: "high" }, { kind: "set-fast", on: true }] as const) {
+    assert.deepEqual(await applyInlineSetting(connection, action, nord, undefined), { kind: "notice", severity: "warning", message: "The model has not been read yet; try again in a moment." })
+  }
+  assert.deepEqual(mutations, [])
+})
+
 test("a Fast switch saves the speed alone, expects the entry in force, and waits for each earlier write to the same seat", async () => {
-  const slot = nordSettings.seatSlot
+  const slot = CHAT_SLOT
   let entry: Required<Pick<ModelAssignmentRow, "model" | "effort">> & Pick<ModelAssignmentRow, "speed"> = { model: "one", effort: "low" }
   const running = Promise.withResolvers<void>()
   const saves: FrontendMutation[] = []
@@ -127,9 +142,8 @@ test("a Fast switch saves the speed alone, expects the entry in force, and waits
       return { label: "Main agent" }
     } }),
   }
-  const seat = { ...nordSettings, seatModel: "one", seatSessionId: "chat" }
   const actions = createClientActions({
-    connection, session: fakeRuntimeSession({ panelSettings: seat, refreshSettings: async () => {} }),
+    connection, session: fakeRuntimeSession({ panelSettings: currentHeld(nordSettings), seat: currentHeld<PanelSeat>({ seatSlot: slot, seatModel: "one", seatSessionId: "chat" }), refreshSettings: async () => {} }),
     capabilities: {} satisfies HostCapabilities, report: () => {}, captureSurfaceOpener: () => () => {},
   })
   const effort = actions.applySetting({ kind: "set-effort", effort: "high" })
@@ -170,11 +184,11 @@ test("an overridden runtime policy still writes its stored setting and says the 
   const dispatch = recordedDispatch((mutation) => { mutations.push(mutation) }, runtimeDispatch({ "settings.set_persistent_processes": next, "settings.set_update_auto_install": next }))
   const connection: RuntimeConnection = { ...fakeConnection([]), dispatch }
   const forced = { ...nordSettings, persistentProcesses: { effective: true, persisted: true, forcedByCli: true } }
-  assert.deepEqual(await applyInlineSetting(connection, { kind: "toggle-persistent-processes" }, forced, undefined),
+  assert.deepEqual(await applyInlineSetting(connection, { kind: "toggle-persistent-processes" }, targetOf(forced), undefined),
     { kind: "notice", severity: "info", message: "Persistent processes off for future runs; still on for this run by the command line" })
-  assert.deepEqual(await applyInlineSetting(connection, { kind: "toggle-auto-install" }, nordSettings, { persisted: true, forcedOff: true, effective: false }),
+  assert.deepEqual(await applyInlineSetting(connection, { kind: "toggle-auto-install" }, nord, { persisted: true, forcedOff: true, effective: false }),
     { kind: "notice", severity: "info", message: "Automatic updates off" })
-  assert.deepEqual(await applyInlineSetting(connection, { kind: "toggle-auto-install" }, nordSettings, { persisted: false, forcedOff: false, effective: false }),
+  assert.deepEqual(await applyInlineSetting(connection, { kind: "toggle-auto-install" }, nord, { persisted: false, forcedOff: false, effective: false }),
     { kind: "notice", severity: "warning", message: "Flywheel did not change that setting: The setting changed in another client." })
   assert.deepEqual(mutations, [
     { type: "settings.set_persistent_processes", expected: true, enabled: false },
@@ -190,7 +204,7 @@ test("direct profile selection writes only the requested scope and reports refus
       : { id: "work", warning: "This project still uses Personal." }
     const dispatch = runtimeDispatch({ "auth.profile.select": async (mutation) => { mutations.push(mutation); return result } })
     const connection: RuntimeConnection = { ...fakeConnection([]), dispatch }
-    assert.deepEqual(await applyInlineSetting(connection, { kind: "set-profile", profileId: "work", scope }, nordSettings, undefined),
+    assert.deepEqual(await applyInlineSetting(connection, { kind: "set-profile", profileId: "work", scope }, nord, undefined),
       "error" in result ? { kind: "notice", severity: "warning", message: result.error } : { kind: "applied", warning: result.warning })
     assert.deepEqual(mutations.pop(), { type: "auth.profile.select", scope, id: "work" })
   }
@@ -198,8 +212,8 @@ test("direct profile selection writes only the requested scope and reports refus
 
 function settingsActionsFixture(
   result: RuntimeConfigMutationResult,
-  refreshed: PanelSettings = nordSettings,
-  initial: PanelSettings = nordSettings,
+  refreshed: ShownSettings = nordSettings,
+  initial: ShownSettings = nordSettings,
 ) {
   const mutations: FrontendMutation[] = []
   const reports: { severity: "info" | "warning"; message: string }[] = []
@@ -211,7 +225,7 @@ function settingsActionsFixture(
   const session = fakeRuntimeSession({
     update: { revision: 1, autoInstall: { persisted: false, forcedOff: false, effective: false }, status: { kind: "idle" } },
     get panelSettings() {
-      return settings
+      return currentHeld(settings)
     },
     async refreshSettings() {
       refreshes += 1
@@ -259,8 +273,8 @@ const WORKSPACE_SWITCHES = [
 ] as const
 
 for (const { name, kind, id } of WORKSPACE_SWITCHES) describe(`${name} settings action`, () => {
-  const on: PanelSettings = { ...nordSettings, [id]: true }
-  const off: PanelSettings = { ...nordSettings, [id]: false }
+  const on: ShownSettings = { ...nordSettings, [id]: true }
+  const off: ShownSettings = { ...nordSettings, [id]: false }
 
   test("writes off for the account once even when selected again", async () => {
     const fixture = settingsActionsFixture({ kind: "committed", revision: 2 }, off, on)
@@ -403,7 +417,7 @@ describe("Write syntax settings actions", () => {
       "settings.set_persistent_processes": async () => ({ ok: true }),
       "settings.set_update_auto_install": async () => { throw new Error("Update policy changed") },
     })
-    const outcome = await applyInlineSetting({ ...fakeConnection([]), dispatch }, { kind: "reset-defaults", profileId: "default" }, nordSettings, { persisted: false, forcedOff: false, effective: false })
+    const outcome = await applyInlineSetting({ ...fakeConnection([]), dispatch }, { kind: "reset-defaults", profileId: "default" }, nord, { persisted: false, forcedOff: false, effective: false })
     assert.deepEqual(outcome, { kind: "notice", severity: "warning", message: "Reset partially completed: Capabilities preset: Selection changed; Automatic updates: Update policy changed" })
   })
 })
@@ -430,7 +444,7 @@ describe("a queued write states the value in force when it runs", () => {
   // refuses it as stale and the latest choice is lost.
   const numberList: Extract<PanelModuleSetting, { readonly control: "config-number-list" }> = { control: "config-number-list", topic: "Tools & permissions", section: "synthetic", key: "steps", min: 1, max: 9, defaultValue: [1], value: [1, 2], label: "Steps", description: "A list" }
   const toggle = { control: "config-boolean" as const, topic: "Tools & permissions" as const, section: "synthetic", key: "enabled", defaultValue: true, value: true, label: "Synthetic switch", description: "A switch" }
-  const inForce: PanelSettings = {
+  const inForce: ShownSettings = {
     ...nordSettings,
     providerSettings: [{ ...creditCap, value: 20 }],
     moduleSettings: [{ ...numberList, value: [3] }, { ...toggle, value: false }],
@@ -486,7 +500,7 @@ test("a header edit writes the list that it makes of the readings in force, and 
     { kind: "change-header", change: { kind: "add", id: "time" } },
     { kind: "set-header-tabs", count: 2 },
     { kind: "set-header-tabs", count: 1 },
-  ] as const) assert.deepEqual(await applyInlineSetting(connection, action, nordSettings, undefined), { kind: "applied" })
+  ] as const) assert.deepEqual(await applyInlineSetting(connection, action, nord, undefined), { kind: "applied" })
   assert.deepEqual(mutations, [
     { type: "config.mutate", target: { kind: "project" }, setting: { id: "header", expected, desired: ["time", "context", "from-a-newer-build"] } },
     { type: "config.mutate", target: { kind: "project" }, setting: { id: "headerTabs", expected: { kind: "value", value: 1 }, desired: 2 } },
@@ -501,7 +515,7 @@ test("an edit of the built-in instructions keeps an id of a newer build, and one
     { kind: "turn", id: "logging", on: false },
     { kind: "turn", id: "design", on: false },
     { kind: "all-on" },
-  ] as const) assert.deepEqual(await applyInlineSetting(connection, { kind: "change-prompt-sections", change }, nordSettings, undefined), { kind: "applied" })
+  ] as const) assert.deepEqual(await applyInlineSetting(connection, { kind: "change-prompt-sections", change }, nord, undefined), { kind: "applied" })
   const written = (desired: readonly string[]) => ({ type: "config.mutate", setting: { id: "disabledPromptSections", expected: { kind: "value", value: nordSettings.disabledPromptSections }, desired } })
   assert.deepEqual(mutations, [written(["design", "from-a-newer-build", "logging"]), written(["from-a-newer-build"])])
 })
