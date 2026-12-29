@@ -1,0 +1,16 @@
+webview/src/app/sheets/models/models-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 155,167-179
+webview/src/app/sheets/models/models-sheet.tsx
+  h_4b47e9e4a8b456 272
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2c20c4cc3cb31e0f4a9211a614f43bccd558cda8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
