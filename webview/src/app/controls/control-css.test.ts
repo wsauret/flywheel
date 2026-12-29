@@ -46,6 +46,21 @@ test("an option that waits for its own content shows no hover", async () => {
   assert.deepEqual(hovers, ['.sheet-picker button:hover:not(:disabled, [aria-disabled="true"])', '.sheet-segment-option:hover:not(:disabled, [aria-disabled="true"])'])
 })
 
+test("a held control shows no hover, and a control that stands in for one that left shows the focus ring", async () => {
+  const app = await Bun.file(new URL("../../styles/app.css", import.meta.url)).text()
+  const remote = await Bun.file(new URL("../../modules/remote/runtimes.css", import.meta.url)).text()
+  const sheets = `${css}${app}${remote}`
+  // The controls that the rule for a held control dims are the ones that wait with aria-disabled.
+  const held = css.match(/:where\(([^)]*)\)\[aria-disabled="true"\] \{ cursor: default; opacity: 0\.4; \}/)?.[1]?.split(", ") ?? []
+  assert.ok(held.length > 0)
+  for (const control of held) {
+    const hovers = [...sheets.matchAll(/([^{},]+):hover([^{},]*(?:,\s*\[aria-disabled[^{},]*)?)(?=[{,])/g)].filter(([, subject]) => subject?.trimEnd().endsWith(control))
+    assert.ok(hovers.length > 0, `${control} has a hover rule`)
+    for (const [rule, , condition] of hovers) assert.equal(condition?.trim(), ':not(:disabled, [aria-disabled="true"])', rule.trim())
+  }
+  assert.ok(declarationsOf(text => text.split(/,\s*/).includes("[data-unconfirmed]")).has("outline: 2px solid var(--fw-focus)"))
+})
+
 test("a tap is never read as a double-tap zoom and shows no default highlight", () => {
   assert.ok(declarationsOf((text) => text === "*").has("touch-action: manipulation"))
   assert.ok(declarationsOf((text) => text === "html").has("-webkit-tap-highlight-color: transparent"))

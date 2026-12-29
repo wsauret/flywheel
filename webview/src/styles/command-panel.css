@@ -243,14 +243,18 @@
   border-top: 1px solid var(--fw-input-border);
 }
 .question-panel .panel-actions button[aria-disabled="true"] { color: var(--fw-fg-muted); cursor: default; }
-.question-panel .panel-actions .ghost-text[aria-disabled="true"]:hover { background: transparent; }
-.question-panel .panel-actions .primary[aria-disabled="true"]:hover { background: var(--fw-accent); }
+.question-panel .panel-actions button[aria-disabled="true"]:not(:disabled) { opacity: 1; }
 
 @media (prefers-reduced-motion: reduce) {
   .command-panel { animation: none; }
 }
 
 /* The @ panel: one path per row, the file's own name carrying the weight. */
+/* The heading keeps one height, so a search or a failure moves no row. */
+.mention-head { flex: 0 0 auto; display: flex; align-items: center; gap: var(--fw-s2); height: 28px; padding: 0 12px; font-size: var(--fw-text-xs); color: var(--fw-fg-muted); white-space: nowrap; }
+.mention-status { flex: 1 1 auto; min-width: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; }
+.mention-head > .link { flex: 0 0 auto; align-self: stretch; }
+@media (pointer: coarse) { .mention-head { height: 40px; } }
 .mention-panel .panel-scroll-content { grid-template-columns: minmax(0, 1fr); }
 .mention-dir { color: var(--fw-fg-muted); }
 .panel-row[data-active="true"] .mention-dir { color: inherit; opacity: 0.75; }

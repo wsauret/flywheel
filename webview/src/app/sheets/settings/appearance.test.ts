@@ -42,6 +42,21 @@ test("Theme keeps the same buttons on publication and checks the saved id, inclu
   } finally { ui.dispose() }
 })
 
+test("Theme keeps its no-match line while the search still matches nothing and replaces it with a match", () => {
+  const ui = mountAppearance()
+  try {
+    ui.open("theme")
+    ui.search("zzz")
+    const line = ui.noMatch()
+    assert.ok(line)
+    ui.search("zzzz")
+    assert.ok(ui.noMatch() === line, "a second search without a match must not replace the line")
+    ui.search("github")
+    assert.equal(ui.noMatch(), undefined)
+    assert.ok(ui.row("github"))
+  } finally { ui.dispose() }
+})
+
 test("published themes keep readable controls, respect host colors and leave Write alone", () => {
   const ui = mountAppearance()
   try {

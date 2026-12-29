@@ -27,7 +27,7 @@ export function PushGuide(props: { readonly visible: boolean }) {
         <span title={text()}>{text()}</span>
         <button class="ghost-text" onClick={registration.dismiss}>Later</button>
         <Show when={registration.state().kind !== "denied" && registration.state().kind !== "unavailable"}>
-          <button class="notice-action" disabled={registration.busy()} aria-busy={registration.busy()} onClick={() => { void registration.enable() }}>
+          <button class="notice-action" aria-disabled={registration.busy() || undefined} aria-busy={registration.busy() || undefined} onClick={() => { if (!registration.busy()) void registration.enable() }}>
             {registration.state().kind === "move" ? "Move here" : registration.state().kind === "failed" ? "Try again" : "Turn on"}
           </button>
         </Show>

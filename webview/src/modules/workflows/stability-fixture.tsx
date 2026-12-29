@@ -257,7 +257,7 @@ export function mountWorkflowIdentity(inline = false) {
         get: () => reading,
         subscribe: (id, listener) => { if (id !== "leaf-2") roleListeners.add(listener); listener(reading); return () => { roleListeners.delete(listener) } },
       },
-      get full() { return inline ? undefined : { outline: outline(), selected: () => undefined, onSelect() {} } },
+      get full() { return inline ? undefined : { outline: outline(), chosen: () => undefined, onSelect() {} } },
       onAction(action) { actions.push(action) },
     }))
     const row = () => nodes(root).find((node) => String(node.properties.class).startsWith("workflow-card-phase state-running") && textContent(node).includes("survey"))

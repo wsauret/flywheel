@@ -7,6 +7,16 @@ import { buildMemoryHostFixture } from "../../../test-support/budget-render-test
 
 const { mountPreview }: typeof import("./session-preview-fixture.js") = await buildMemoryHostFixture(new URL("session-preview-fixture.tsx", import.meta.url))
 
+/** The memory host has no media queries. A touch pointer leaves the search unfocused. */
+function touchPointer(): Disposable {
+  const media = globalThis.matchMedia
+  Reflect.set(globalThis, "matchMedia", () => ({ matches: false }))
+  return { [Symbol.dispose]() {
+    if (media) Reflect.set(globalThis, "matchMedia", media)
+    else Reflect.deleteProperty(globalThis, "matchMedia")
+  } }
+}
+
 function clickIn(mounted: ReturnType<typeof mountPreview>) {
   return (label: string) => {
     const button = mounted.elements().find((node) => node.properties["aria-label"] === label && (!mounted.sheet() || mounted.sheet()?.contains(node)))
@@ -141,8 +151,7 @@ test("a hold yields to swipes and scrolling, consumes its release, and opens the
 })
 
 test("a preview returns to the same filtered Sessions sheet until Open session exits both", () => {
-  const media = globalThis.matchMedia
-  Reflect.set(globalThis, "matchMedia", () => ({ matches: false }))
+  using _pointer = touchPointer()
   const mounted = mountPreview(readyCatalogRow("away", "away"), true)
   try {
     const origin = mounted.sheet()
@@ -161,11 +170,7 @@ test("a preview returns to the same filtered Sessions sheet until Open session e
     clickIn(mounted)("Open session away")
     assert.equal(mounted.sheet(), undefined)
     assert.deepEqual(mounted.selected, ["away"])
-  } finally {
-    mounted.dispose()
-    if (media) Reflect.set(globalThis, "matchMedia", media)
-    else Reflect.deleteProperty(globalThis, "matchMedia")
-  }
+  } finally { mounted.dispose() }
 })
 
 test("a swiped tray waits for Resume evidence and its preview marks just that chat unread", () => {
@@ -228,9 +233,47 @@ test("foreign run requests use the destination and block repeat taps until a fai
 })
 
 for (const surface of ["rail", "screen", "sheet"] as const) {
+  test(`${surface} keeps its rows, their focus and an open tray when the account feed names the projects`, async () => {
+    using _pointer = touchPointer()
+    const mounted = mountPreview(readyCatalogRow("away", "away"), surface === "sheet", surface)
+    try {
+      const rows = () => mounted.elements().filter(node => node.properties.role === "option")
+      const reveal = () => mounted.row().properties.style
+      const before = rows()
+      assert.deepEqual(before.map(node => node.dataset.session), ["away", "front"])
+      const preview = mounted.elements().find(node => node.properties["aria-label"] === "Preview away")
+      assert.ok(preview)
+      preview.focus()
+      mounted.gesture("touchstart")
+      mounted.gesture("touchmove", -330)
+      mounted.gesture("touchend")
+      const open = reveal()
+      assert.deepEqual(open, { "--session-reveal": "320px" })
+      const other = feedProject("remote", [feedChat("elsewhere", { title: "Elsewhere" })])
+      // The feed names every project before it has listed the chats of one.
+      mounted.setProjects([feedProject("local", [], { state: { kind: "open" }, attended: true, chats: { kind: "reading" } }), other])
+      await mounted.settle()
+      assert.deepEqual(rows().map(node => node.dataset.session), ["away", "front", "elsewhere"])
+      assert.ok(before.every(node => rows().includes(node)), "the attached project's rows stand until the feed has listed them")
+      assert.match(mounted.text(), /local.*away.*front.*remote.*Elsewhere/)
+      assert.equal(preview.ownerDocument.activeElement, preview)
+      assert.deepEqual(reveal(), open)
+      assert.doesNotMatch(mounted.text(), /Reading sessions/)
+      const chats = [feedChat("away", { title: "Renamed away", lastActiveAt: 9 }), feedChat("front")]
+      mounted.setProjects([feedProject("local", chats, { state: { kind: "open" }, attended: true }), other])
+      await mounted.settle()
+      assert.match(mounted.text(), /local.*Renamed away.*remote.*Elsewhere/)
+      assert.ok(before.every(node => rows().includes(node)), "a listed chat patches its row")
+      assert.equal(preview.ownerDocument.activeElement, preview)
+      assert.deepEqual(reveal(), open)
+      mounted.setProjects([feedProject("local", chats.map(chat => ({ ...chat })), { state: { kind: "open" }, attended: true }), other])
+      await mounted.settle()
+      assert.ok(before.every(node => rows().includes(node)), "an equal list rebuilds nothing")
+    } finally { mounted.dispose() }
+  })
+
   test(`${surface} keeps project identity across row moves, preview, actions and scope changes`, async () => {
-    const media = globalThis.matchMedia
-    Reflect.set(globalThis, "matchMedia", () => ({ matches: false }))
+    using _pointer = touchPointer()
     const mounted = mountPreview(readyCatalogRow("away", "away"), surface === "sheet", surface)
     try {
       const chat = feedChat("front", { title: "Here" })
@@ -377,10 +420,6 @@ for (const surface of ["rail", "screen", "sheet"] as const) {
       assert.match(mounted.text(), /Here.*local/)
       search({ currentTarget: { value: "Elsewhere" } })
       assert.deepEqual(mounted.elements().find(node => node.properties.class === "session-project-tag")?.properties.style, { color: "var(--fw-project-2)" })
-    } finally {
-      mounted.dispose()
-      if (media) Reflect.set(globalThis, "matchMedia", media)
-      else Reflect.deleteProperty(globalThis, "matchMedia")
-    }
+    } finally { mounted.dispose() }
   })
 }

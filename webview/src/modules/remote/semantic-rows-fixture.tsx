@@ -10,7 +10,7 @@ import { RuntimesSheet, RuntimesStage } from "./runtimes.js"
 const UNPAIRED: RemoteHostSnapshot = { deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [] }
 
 /** Mounts remote surfaces with immutable client and host publications. */
-export function mountSemanticRows(kind: "remote" | "machines" | "stage", initial: SemanticPublication, options: { add?: Pick<RemoteHostCapability, "offersOn" | "openAddedProject">; snapshot?: RemoteHostSnapshot; transfers?: Pick<NonNullable<RemoteHostCapability["projects"]>, "refreshTransfers" | "openInOtherLane">; setLabel?: (label: string) => Promise<void>; connection?: FakeConnectionScript } = {}) {
+export function mountSemanticRows(kind: "remote" | "machines" | "stage", initial: SemanticPublication, options: { add?: Pick<RemoteHostCapability, "offersOn" | "openAddedProject">; snapshot?: RemoteHostSnapshot; transfers?: Pick<NonNullable<RemoteHostCapability["projects"]>, "refreshTransfers" | "openInOtherLane">; setLabel?: (label: string) => Promise<void>; pair?: (code: string) => Promise<void>; connection?: FakeConnectionScript } = {}) {
   return createRoot(dispose => {
     const [snapshot, setSnapshot] = createSignal(options.snapshot ?? UNPAIRED)
     const listeners = new Set<(value: RemoteHostSnapshot) => void>()
@@ -28,7 +28,7 @@ export function mountSemanticRows(kind: "remote" | "machines" | "stage", initial
       select: (target) => { mounted.calls().push(target) },
       forget: async (id) => { mounted.calls().push(id) },
       setLabel: async (label) => { mounted.calls().push(label); await options.setLabel?.(label) },
-      pair: async () => { throw new Error("The fixture pairs no machine") },
+      pair: options.pair ?? (async () => { throw new Error("The fixture pairs no machine") }),
       createProject: async () => { throw new Error("The fixture creates no project") },
     }
     const mounted = mountSemanticComponent(kind === "remote" ? RemoteSheet : kind === "stage" ? RuntimesStage : RuntimesSheet, initial, options.connection, { remote })

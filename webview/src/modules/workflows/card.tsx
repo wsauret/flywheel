@@ -1,4 +1,4 @@
-import { createMemo, mapArray, Index, Match, Show, Switch, type Accessor } from "solid-js"
+import { createEffect, createMemo, mapArray, on, Index, Match, Show, Switch, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
@@ -10,6 +10,7 @@ import { workflowSeatRoleText } from "../../../../src/protocol/client/work/workf
 import type { WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 import "../../styles/workflow-card.css"
 import { keyedRows } from "../../app/controls/keyed-rows.js"
+import { focusUnconfirmed } from "../../app/controls/row-focus.js"
 import { AgentLineCells } from "../../app/transcript/blocks/agents/agent-line.js"
 import { createSessionReading, type SessionReadingSource } from "../../app/transcript/blocks/agents/session-reading.js"
 import { sessionServingLabel, type RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
@@ -49,12 +50,33 @@ export type WorkflowCardAction =
   | { readonly kind: "counted"; readonly key: string }
 
 /** What the full-size card reads beyond the inline card's input: the
- *  outline that it folded, whose seats its lines name, the
- *  model and effort of a seat, and the selected line, which the keys move. */
+ *  outline that it folded, whose seats its lines name, and the line that the
+ *  person chose, which can fold away. */
 export interface WorkflowFullCard {
   readonly outline: WorkflowOutline
-  readonly selected: Accessor<string | undefined>
+  readonly chosen: Accessor<string | undefined>
   readonly onSelect: (key: string) => void
+}
+
+/** The line that the keys act on. */
+interface TreeSelection {
+  readonly selected: Accessor<string | undefined>
+  /** A line took the focus. */
+  readonly focused: (key: string) => void
+}
+
+/** The line that holds the selection: the one that the person chose, else the
+ *  line of its phase while a fold hides it, else the phase that runs, else the
+ *  first one. */
+function selectedLine({ outline, chosen }: WorkflowFullCard, shown: ReadonlySet<string>): string | undefined {
+  const key = chosen()
+  if (key !== undefined) {
+    if (shown.has(key)) return key
+    const phase = outline.phases.find(candidate => key === `counted:${candidate.key}` || candidate.agents.some(agent => key === `agent:${agent.agentNodeId}`))
+    if (phase && shown.has(`phase:${phase.key}`)) return `phase:${phase.key}`
+  }
+  const phase = outline.phases.find(({ state }) => state === "running" || state === "parked") ?? outline.phases[0]
+  return phase && `phase:${phase.key}`
 }
 
 /** The key of a line that a person can select on the full-size card. */
@@ -114,7 +136,8 @@ function rowKey(row: CardRow): string {
   switch (row.kind) {
     case "heading": return `heading:${row.label}`
     case "phase": return lineKey(row.line)
-    case "line": return row.line.kind
+    // Both ends of the plan can fold, and the tone names the end that a fold stands for.
+    case "line": return row.line.kind === "fold" ? `fold:${row.line.tone}` : row.line.kind
   }
 }
 
@@ -125,12 +148,13 @@ interface TreeItemAttributes {
   readonly "aria-selected"?: boolean
   readonly tabindex?: number
   readonly ref?: (element: HTMLElement) => void
+  readonly onFocus?: () => void
 }
 
-function treeItem(key: string, full: WorkflowFullCard | undefined, items: Map<string, HTMLElement>): TreeItemAttributes {
-  if (full === undefined) return {}
-  const selected = full.selected() === key
-  return { role: "treeitem", "aria-selected": selected, tabindex: selected ? 0 : -1, ref: (element) => { items.set(key, element) } }
+function treeItem(key: string, tree: TreeSelection | undefined, items: Map<string, HTMLElement>): TreeItemAttributes {
+  if (tree === undefined) return {}
+  const selected = tree.selected() === key
+  return { role: "treeitem", "aria-selected": selected, tabindex: selected ? 0 : -1, ref: (element) => { items.set(key, element) }, onFocus: () => tree.focused(key) }
 }
 
 /** The chits of `counts` in `slots`: each takes the colour of its state. */
@@ -156,7 +180,7 @@ function nextPhases(card: WorkflowCardModel, outline: WorkflowOutline | undefine
 }
 
 /** The same head and tree serve inline and full-size cards. */
-function PhaseView(props: { readonly line: PhaseLine; readonly upcoming: boolean; readonly tree: readonly (AgentLine | CountedLine)[]; readonly now: Accessor<number>; readonly act: (event: MouseEvent, line: PhaseLine | AgentLine | CountedLine) => void; readonly full: WorkflowFullCard | undefined; readonly items: Map<string, HTMLElement> }) {
+function PhaseView(props: { readonly line: PhaseLine; readonly upcoming: boolean; readonly tree: readonly (AgentLine | CountedLine)[]; readonly now: Accessor<number>; readonly act: (event: MouseEvent, line: PhaseLine | AgentLine | CountedLine) => void; readonly full: TreeSelection | undefined; readonly items: Map<string, HTMLElement> }) {
   const countOnly = () => {
     const counts = props.line.chits
     return counts && counts.done === counts.total && props.line.detail?.text === workflowResultCount(counts.total) && !props.line.failure
@@ -331,6 +355,23 @@ export function WorkflowCard(props: {
   // The element of each selectable line, so a key moves the focus with the
   // selection.
   const items = new Map<string, HTMLElement>()
+  const selected = createMemo(() => props.full && selectedLine(props.full, new Set(selectable().map(lineKey))))
+  let focusedLine: string | undefined
+  // The focus is a choice, except where the selection already stands in for a line that a fold hides.
+  const tree = props.full && {
+    selected,
+    focused: (key: string) => {
+      focusedLine = key
+      if (props.full?.chosen() === undefined || key !== selected()) props.full?.onSelect(key)
+    },
+  }
+  // A line that leaves with the focus gives it to the line that took the selection.
+  createEffect(on(selected, (key, previous) => {
+    if (key === undefined || previous === undefined || focusedLine !== previous || items.get(previous)?.isConnected !== false) return
+    const { activeElement, body } = items.get(key)?.ownerDocument ?? {}
+    const item = items.get(key)
+    if (item && (!activeElement || activeElement === body)) focusUnconfirmed(item)
+  }))
   /** Acts for a click on `line`. A line that acts on nothing leaves the click
    *  to the card, which opens the workflow. */
   const act = (event: MouseEvent, line: PhaseLine | AgentLine | CountedLine): void => {
@@ -350,8 +391,12 @@ export function WorkflowCard(props: {
   }
   const onKeyDown = (event: KeyboardEvent): void => {
     const all = selectable()
-    const at = all.findIndex((line) => lineKey(line) === props.full?.selected())
+    const at = all.findIndex((line) => lineKey(line) === selected())
     const line = all[at]
+    const run = (action: WorkflowCardAction) => {
+      if (line) props.full?.onSelect(lineKey(line))
+      props.onAction(action)
+    }
     switch (event.key) {
       case "ArrowDown": select(lineKey(all[Math.min(all.length - 1, at + 1)] ?? all[0]!)); break
       case "ArrowUp": select(lineKey(all[Math.max(0, at - 1)] ?? all[0]!)); break
@@ -359,15 +404,15 @@ export function WorkflowCard(props: {
       case "End": select(all.at(-1) === undefined ? undefined : lineKey(all.at(-1)!)); break
       case "Enter": {
         const action = line === undefined ? undefined : lineAction(line)
-        if (action !== undefined) props.onAction(action)
+        if (action !== undefined) run(action)
         break
       }
       case "ArrowRight":
-        if (line?.kind === "phase" && line.toggles && !line.expanded) props.onAction({ kind: "phase", key: line.key })
+        if (line?.kind === "phase" && line.toggles && !line.expanded) run({ kind: "phase", key: line.key })
         break
       case "ArrowLeft":
         if (line?.kind === "agent" || line?.kind === "counted") select(`phase:${line.phaseKey}`)
-        else if (line?.kind === "phase" && line.toggles && line.expanded) props.onAction({ kind: "phase", key: line.key })
+        else if (line?.kind === "phase" && line.toggles && line.expanded) run({ kind: "phase", key: line.key })
         break
       default: return
     }
@@ -400,7 +445,7 @@ export function WorkflowCard(props: {
               <div class={upcoming()?.visibleSections.has(section().label) === false ? "workflow-card-section wide-only" : "workflow-card-section"}
                 onClick={event => event.stopPropagation()}>{section().label}</div>
             }</Match>
-            <Match when={phaseRow(row())}>{(phase) => <PhaseView line={phase().line} upcoming={upcoming()?.keys.has(phase().line.key) === true} tree={phase().tree} now={props.now} act={act} full={props.full} items={items} />}</Match>
+            <Match when={phaseRow(row())}>{(phase) => <PhaseView line={phase().line} upcoming={upcoming()?.keys.has(phase().line.key) === true} tree={phase().tree} now={props.now} act={act} full={tree} items={items} />}</Match>
             <Match when={plainLine(row())}>{(line) => <div class={textClass(line(), !!upcoming())} role={line().kind === "notice" ? "status" : undefined}>{line().text}</div>}</Match>
           </Switch>
         )}

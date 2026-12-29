@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url"
 import { importBuiltModule } from "../../test-support/import-built-module.js"
 import { loadSolidFixture } from "../../test-support/solid-transform.js"
 import { loadSemanticRowsFixture } from "../../test-support/semantic-rows-loader-fixture.js"
+import { pressKey } from "../../test-support/render-ownership-host-fixture.js"
 import { projectNotificationsDomain, type ProjectNotificationEpisode } from "../../../../src/protocol/modules/project-notifications.js"
 
 const build = await Bun.build({
@@ -63,6 +64,90 @@ test("resolution keeps the notification article and current actions until dismis
   } finally { mounted.dispose() }
 })
 
+test("a dismissed row hands its focus to the same action of a neighbour, whose next key only confirms it", async () => {
+  const { mountSemanticRows } = await loadSemanticRowsFixture<typeof import("./semantic-rows-fixture.js")>(new URL("semantic-rows-fixture.tsx", import.meta.url))
+  const episode = (id: string): ProjectNotificationEpisode => ({ id, sourceId: "provider", title: id, message: id, severity: "alert", action: { kind: "open-auth" }, createdAt: 1, expiresAt: Number.MAX_SAFE_INTEGER })
+  const [one, two, three] = [episode("one"), episode("two"), episode("three")]
+  const publication = (...episodes: ProjectNotificationEpisode[]) => ({ modules: { project_notifications: episodes } })
+  const mounted = mountSemanticRows("notifications", publication(one, two, three))
+  try {
+    const dismissals = mounted.elements().filter(node => node.tag === "button" && node.textContent === "Dismiss")
+    const [first, second, third] = dismissals
+    assert.ok(first && second && third)
+    const { ownerDocument: page } = first
+    second.focus()
+    pressKey(second, "Enter")
+    await mounted.settle()
+    assert.equal(mounted.calls().length, 1)
+    mounted.publish(publication(structuredClone(one), structuredClone(three)))
+    await mounted.settle()
+    assert.equal(page.activeElement, third, "the next row's Dismiss takes the focus")
+    assert.ok("unconfirmed" in third.dataset, "a style can show that the next press only confirms")
+    pressKey(third, "Enter", true)
+    pressKey(third, "Enter")
+    await mounted.settle()
+    assert.equal(mounted.calls().length, 1, "a key aimed at the row that left acts on nothing")
+    assert.ok(!("unconfirmed" in third.dataset), "the confirming key clears the mark")
+    pressKey(third, "Enter")
+    await mounted.settle()
+    assert.deepEqual(mounted.calls().at(-1), { type: "project_notifications.dismiss", sourceId: "provider", episodeId: "three" })
+    mounted.publish(publication(one))
+    await mounted.settle()
+    assert.equal(page.activeElement, first, "the last row hands its focus back up")
+    first.click()
+    await mounted.settle()
+    assert.equal(mounted.calls().length, 2, "a pointer press also only confirms")
+    assert.ok(!("unconfirmed" in first.dataset))
+    first.click()
+    await mounted.settle()
+    assert.deepEqual(mounted.calls().at(-1), { type: "project_notifications.dismiss", sourceId: "provider", episodeId: "one" })
+    mounted.publish(publication())
+    await mounted.settle()
+    assert.equal(page.activeElement?.properties["aria-label"], "Close", "an empty sheet keeps its keys")
+  } finally { mounted.dispose() }
+})
+
+test("a stand-in whose row moves still only confirms the next key, and a person who leaves it ends that", async () => {
+  const { mountSemanticRows } = await loadSemanticRowsFixture<typeof import("./semantic-rows-fixture.js")>(new URL("semantic-rows-fixture.tsx", import.meta.url))
+  const episode = (id: string): ProjectNotificationEpisode => ({ id, sourceId: "provider", title: id, message: id, severity: "alert", action: { kind: "open-auth" }, createdAt: 1, expiresAt: Number.MAX_SAFE_INTEGER })
+  const [one, two, three, four] = [episode("one"), episode("two"), episode("three"), episode("four")]
+  const publication = (...episodes: ProjectNotificationEpisode[]) => ({ modules: { project_notifications: episodes } })
+  const mounted = mountSemanticRows("notifications", publication(one, two, three, four))
+  try {
+    const dismissals = () => mounted.elements().filter(node => node.tag === "button" && node.textContent === "Dismiss")
+    const [first, second, third, fourth] = dismissals()
+    assert.ok(first && second && third && fourth)
+    const { ownerDocument: page } = first
+    second.focus()
+    mounted.publish(publication(one, three, four))
+    await mounted.settle()
+    assert.equal(page.activeElement, third)
+    let losses = 0
+    third.addEventListener("focusout", () => { losses++ })
+    mounted.publish(publication(three, four, one))
+    mounted.publish(publication(four, one, three))
+    await mounted.settle()
+    assert.deepEqual(dismissals(), [fourth, first, third])
+    assert.ok(losses > 0, "the move took the focus of the stand-in")
+    assert.equal(page.activeElement, third)
+    assert.ok("unconfirmed" in third.dataset, "a move is not a choice of the person")
+    pressKey(third, "Enter")
+    await mounted.settle()
+    assert.deepEqual(mounted.calls(), [], "the key was aimed at the row that left")
+    assert.ok(!("unconfirmed" in third.dataset))
+    mounted.publish(publication(four, one))
+    await mounted.settle()
+    assert.equal(page.activeElement, first)
+    assert.ok("unconfirmed" in first.dataset)
+    fourth.focus()
+    await mounted.settle()
+    assert.ok(!("unconfirmed" in first.dataset), "leaving the control ends the guard")
+    first.focus()
+    pressKey(first, "Enter")
+    await mounted.settle()
+    assert.deepEqual(mounted.calls(), [{ type: "project_notifications.dismiss", sourceId: "provider", episodeId: "one" }])
+  } finally { mounted.dispose() }
+})
 test("the sheet distinguishes loading, empty, and a notice with only Dismiss", () => {
   const loading = renderNotifications(null)
   assert.match(loading, /aria-busy="true">Reading/)

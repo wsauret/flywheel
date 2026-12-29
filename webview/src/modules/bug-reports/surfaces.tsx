@@ -31,8 +31,8 @@ function ReportStatus(props: { readonly submission: ReturnType<typeof createRepo
     <Show when={asking()}>
       <Show when={props.submission.answering() || props.submission.answerFailure() !== undefined}><p class="bug-report-question">{AUTOMATIC_REPORTS_QUESTION}</p></Show>
       <div class="bug-report-answers">
-        <button class="primary" disabled={props.submission.answering()} onClick={() => { void props.submission.answer(true) }}>Send reports</button>
-        <button class="ghost-text" disabled={props.submission.answering()} onClick={() => { void props.submission.answer(false) }}>Don't send</button>
+        <button class="primary" aria-disabled={props.submission.answering() || undefined} onClick={() => { void props.submission.answer(true) }}>Send reports</button>
+        <button class="ghost-text" aria-disabled={props.submission.answering() || undefined} onClick={() => { void props.submission.answer(false) }}>Don't send</button>
       </div>
     </Show>
     <Show when={result()?.ok === false}><button class="ghost-text" onClick={props.submission.copy}>Copy report</button></Show>
@@ -73,7 +73,7 @@ export function BugReportSheet(props: { readonly argument?: string }) {
     void submission.send(reportInput(client, { kind: "manual", note: note().trim() }))
   }
   return <Sheet title={BUG_REPORT_COMMAND_NAME} onClose={client.closeSheet} footer={
-    <button class="primary" disabled={submission.pending()} aria-busy={submission.pending() || undefined} onClick={send}>Send report</button>
+    <button class="primary" aria-disabled={submission.pending() || undefined} aria-busy={submission.pending() || undefined} onClick={send}>Send report</button>
   }>
     <div class="bug-report-form">
       <p>The report includes diagnostic records, not conversation or file content. Flywheel sends your note as you write it, with recognized credentials masked and your home directory written as ~. Do not put other secrets in it.</p>

@@ -270,7 +270,8 @@ function AccountDetail(props: { readonly source: UsageAccountSource; readonly no
       <Show when={props.source.kind === "metered" && props.source.observation !== undefined}>
         <div class="sheet-section">Prepaid balance</div>
         <Show when={notice()}>{(line) => <LineRow line={line()} />}</Show>
-        <Index each={prepaidBalanceLines(props.source)} fallback={<Show when={!notice()}><div class="usage-summary">{PAY_PER_USE}</div></Show>}>{(line) => <LineRow line={line()} />}</Index>
+        <Show when={!notice() && prepaidBalanceLines(props.source).length === 0}><div class="usage-summary">{PAY_PER_USE}</div></Show>
+        <Index each={prepaidBalanceLines(props.source)}>{(line) => <LineRow line={line()} />}</Index>
       </Show>
       <Show when={resets()}>
         {(credit) => (

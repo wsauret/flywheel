@@ -305,7 +305,6 @@ export function mountUserMessage(initial: Extract<FrontendOutputBlock, { kind: "
     const [body, setBody] = createSignal(initialBody)
     const root = createElement("root")
     const hydrationRequests: string[] = []
-    let imageLoads = 0
     insert(root, createComponent(Block, {
       get block() { return presentedBlock(block()) },
       get body() { return body() },
@@ -314,7 +313,6 @@ export function mountUserMessage(initial: Extract<FrontendOutputBlock, { kind: "
       canOpenFiles: false,
       onOpenFile() {},
       onHydrate(id) { hydrationRequests.push(id) },
-      onImageLoad() { imageLoads += 1 },
       onTerminateBackground() {},
       onDetachBash() {},
       working: () => false,
@@ -346,7 +344,6 @@ export function mountUserMessage(initial: Extract<FrontendOutputBlock, { kind: "
       },
       text: () => textContent(root),
       images: () => nodes(root).filter(node => node.tag === "img"),
-      imageLoads: () => imageLoads,
     }
   })
 }

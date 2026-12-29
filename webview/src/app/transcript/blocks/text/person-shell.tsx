@@ -3,6 +3,7 @@ import { personShellStatus } from "../../../../../../src/protocol/client/chat/pe
 import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity.js"
 import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { Icon, ICONS } from "../../../controls/icons.js"
+import { GrowingText } from "./growing-text.js"
 import { createToolHydration } from "./tool-output.js"
 import "../../../../styles/shell-directory.css"
 
@@ -56,7 +57,7 @@ export function PersonShellRow(props: {
     <code class="person-shell-command">{props.entry.presentation.detail}</code>
     <Show when={props.entry.executionCwd}>{path => <ShellDirectory path={path()} />}</Show>
     {props.tool.notices}
-    <pre class="person-shell-output">{props.tool.open() ? output() : preview()}</pre>
+    <GrowingText class="person-shell-output" text={props.tool.open() ? output() : preview()} />
     <Show when={expandable()}>
       <button type="button" class="hydrate" aria-expanded={props.tool.open()} data-expansion-pending={pending() || undefined}
         onClick={props.tool.activate}>{props.tool.open() ? "Show less" : "Show all output"}</button>

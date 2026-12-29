@@ -20,8 +20,15 @@ test("overlapping message mounts restore the original measurement globals in eit
 test("person text exposes a control only beyond eight rendered lines and keeps expansion through remounts", async () => {
   const block: Extract<FrontendOutputBlock, { kind: "userMessage" }> = { kind: "userMessage", id: "long", content: "A message that wraps", timestamp: 0, pending: false, injected: false }
   let mounted = mountUserMessage(block)
+  // A place saved by v0.1.7 names the block and not the message as sent.
+  mounted.disclosure.adopt("render-ownership", { open: ["userMessage:saved:text"] })
+  const reopened = mountUserMessage({ ...block, id: "saved", submissionIds: ["sent"] }, undefined, mounted.disclosure)
   try {
     await Promise.resolve()
+    reopened.measureHeight(180)
+    assert.match(reopened.text(), /Show less/)
+    reopened.toggleText()
+    assert.match(reopened.text(), /Show more/)
     assert.deepEqual(mounted.hydrationRequests, [])
     assert.equal(mounted.images().length, 0)
     mounted.measureHeight(160)
@@ -40,5 +47,5 @@ test("person text exposes a control only beyond eight rendered lines and keeps e
     assert.match(mounted.text(), /Show more/)
     mounted.measureHeight(80)
     assert.doesNotMatch(mounted.text(), /Show more|Show less/)
-  } finally { mounted.dispose() }
+  } finally { mounted.dispose(); reopened.dispose() }
 })

@@ -16,6 +16,7 @@ import { actionKey } from "../../../client/action-key.js"
 import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"
 import { useClient } from "../../client-context.js"
 import { childCancelRequest } from "../../controls/child-cancel.js"
+import { GrowingText } from "../../transcript/blocks/text/growing-text.js"
 import { createSessionReading } from "../../transcript/blocks/agents/session-reading.js"
 import { SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
 import { WorkspaceSurface } from "./workspace-surface.js"
@@ -141,7 +142,7 @@ export function BackgroundSheet(props: { readonly docked?: boolean; readonly onC
         </Show>
       </SheetRow>
       <Show when={runningCommand(entry().row) && expanded().has(entry().row.id)}>
-        <pre class="background-tail">{tailOf(state().streamingToolText[entry().row.id]?.content)}</pre>
+        <GrowingText class="background-tail" text={tailOf(state().streamingToolText[entry().row.id]?.content)} />
       </Show>
     </div>
   }

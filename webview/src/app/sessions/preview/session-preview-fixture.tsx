@@ -9,6 +9,7 @@ import type { StatusView } from "../../../../../src/protocol/session/status-prot
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import { createElement, insert, MemoryElement, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
 import { ClientContext } from "../../client-context.js"
+import { keepRowFocus } from "../../controls/row-focus.js"
 import { fakeClient, fakeClientActions, fakePanelSettings, fakeSessionSummary, fakeViewState } from "../../client-context-fixture.js"
 import type { AccountTarget } from "../../../host.js"
 import type { FeedProjectChats } from "../../../../../src/protocol/client/session/account-feed-reader.js"
@@ -116,10 +117,10 @@ export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail
         <Show when={sheet()} keyed>{Surface => <Surface />}</Show>
       </>
     }
-    insert(root, createComponent(ClientContext.Provider, { value: client, get children() { return <List /> } }))
+    insert(root, <div ref={keepRowFocus}>{createComponent(ClientContext.Provider, { value: client, get children() { return <List /> } })}</div>)
     const away = () => nodes(root).find(node => node.dataset.session === row.id)!
-    if (!surface) {
-      const element = away()
+    const element: ReturnType<typeof createElement> | undefined = away()
+    if (element) {
       const tray = element.children.find(node => node.properties.class === "session-row-actions")!
       // The memory renderer does not lay out the tray that a swipe measures.
       Object.assign(tray, { offsetWidth: 320 })
@@ -127,6 +128,8 @@ export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail
       element.querySelector = selector => selector === ".session-row-actions" ? tray : query(selector)
     }
     return {
+      /** Waits until the page's focus owner has seen the last change. */
+      settle: () => Bun.sleep(1),
       failNextOpen() { failOpen = true },
       dispose, setShown, setProjects, opened, forgotten, colors, reports, reads, writes, selected, marked, lanes,
       elements: () => nodes(root), text: () => textContent(root),

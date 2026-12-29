@@ -40,6 +40,7 @@ import { SessionRail } from "./sessions/session-rail.js"
 import { AccountArrival } from "./sessions/account-arrival.js"
 import { createAccountSessions } from "../client/session/account/account-sessions.js"
 import { createWorkspaceNavigation } from "./screens/workspace-navigation.js"
+import { keepRowFocus } from "./controls/row-focus.js"
 import { SessionNotices } from "./sessions/session-notices.js"
 import { SessionsScreen } from "./sessions/sessions-screen.js"
 import { BackgroundSheet } from "./sheets/workspace/background-sheet.js"
@@ -190,6 +191,9 @@ export function App(props: AppProps) {
     if (pending !== undefined) return
     pending = setTimeout(paint, 16)
   })
+  // A control that saved a value closes when its action ends, so the frame
+  // that holds the value is on screen by then.
+  onCleanup(props.actions.onSettled(() => { if (pending !== undefined) paint() }))
   onCleanup(() => {
     stopWatching()
     if (pending !== undefined) clearTimeout(pending)
@@ -607,7 +611,7 @@ export function App(props: AppProps) {
       {provide(0, () =>
       <div
         class="client"
-        ref={(el) => { root = el }}
+        ref={(el) => { root = el; keepRowFocus(el) }}
         classList={{ wide: wide(), stack: stacked(), dragging: stack()?.dragX() !== undefined, "standard-diffs": state().settings?.diffColors === "standard" }}
         data-theme={themeStyle()?.["--fw-bg"] ? "named" : undefined}
         style={{ ...themeStyle(), "--fw-stack-x": stackX(), "--fw-rail-width": rail().width === undefined ? undefined : `${rail().width}px` }}

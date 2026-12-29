@@ -105,9 +105,9 @@ export function SideQuestionSheet() {
             <button class="secondary" onClick={() => { void copy() }}>Copy</button>
           </Show>
           <Show when={retained()}>
-            <button class="secondary" disabled={working()} onClick={() => { void keep() }}>Keep as new session</button>
+            <button class="secondary" aria-disabled={working() || undefined} onClick={() => { void keep() }}>Keep as new session</button>
           </Show>
-          <button class="ghost-text" disabled={working()} onClick={() => {
+          <button class="ghost-text" aria-disabled={working() || undefined} onClick={() => {
             const source = view()
             if (sessionId && source) void mutate({ type: "side-question.clear", sessionId, revision: source.revision })
           }}>Clear</button>

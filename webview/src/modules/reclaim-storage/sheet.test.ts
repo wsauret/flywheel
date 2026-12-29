@@ -45,7 +45,8 @@ test("a confirmed reclaim runs once and updates the last run and preview in plac
     await mounted.settle()
     assert.deepEqual(mounted.mutations, [{ type: "storage.reclaim" }])
     assert.equal(mounted.button("Reclaim storage"), confirm)
-    assert.equal(confirm.properties.disabled, true)
+    assert.equal(confirm.properties["aria-disabled"], true)
+    assert.notEqual(confirm.properties.disabled, true, "a native disabled takes the focus from the pressed button")
     assert.match(mounted.text(), /Reclaiming storage\. The project opens again when it is done\./)
 
     mounted.measure({ ...preview, storeBytes: 3 * GiB, reclaimableBytes: 0 })
@@ -62,7 +63,7 @@ test("a confirmed reclaim runs once and updates the last run and preview in plac
     assert.equal(mounted.paragraph(`${NOTHING_COUNTED} The project closes while this runs`), notice)
     assert.equal(notice.properties.class, undefined)
     assert.equal(mounted.button("Reclaim storage"), confirm)
-    assert.equal(confirm?.properties.disabled, false)
+    assert.equal(confirm?.properties["aria-disabled"], undefined)
     assert.equal(confirm.properties.class, "secondary")
     const reads = mounted.previewReads()
     mounted.publish({ ...after })
@@ -100,6 +101,6 @@ test("a refused run shows its error and leaves the confirmation available", asyn
     await mounted.settle()
     assert.match(mounted.text(), /Sessions of this project are still running\./)
     assert.equal(mounted.paragraph("Sessions of this project")?.properties.role, "alert")
-    assert.equal(mounted.button("Reclaim storage")?.properties.disabled, false)
+    assert.equal(mounted.button("Reclaim storage")?.properties["aria-disabled"], undefined)
   } finally { mounted.dispose() }
 })

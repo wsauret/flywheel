@@ -29,6 +29,7 @@ import { turnFoldSummary } from "../../../client/session/residents/turn-folds.js
 import type { SessionReadingSource } from "./agents/session-reading.js"
 import { ProcessActions } from "./process-actions.js"
 import { createToolHydration, ToolText } from "./text/tool-output.js"
+import { GrowingText } from "./text/growing-text.js"
 import { PersonShellRow } from "./text/person-shell.js"
 import { Markdown } from "./text/markdown-view.js"
 import { ImageBoxes } from "./message/image-boxes.js"
@@ -78,8 +79,6 @@ export interface BlockProps {
   canOpenFiles: boolean
   onOpenFile: (path: string, executionCwd: string | undefined) => void
   onHydrate: (blockId: string) => void
-  /** Image decoding changes layout without a transcript mutation. */
-  onImageLoad?: () => void
   /** Stops or cancels the call `toolUseId` of the session `sessionId`. */
   onTerminateBackground: (sessionId: string, toolUseId: string) => void
   onDetachBash: (toolUseId: string) => void
@@ -92,6 +91,8 @@ export interface BlockProps {
    *  agent the destination opens on, as a workflow card names it. */
   onSelectSession: (sessionId: string, label: string) => void
   initialMessageLabel?: string | undefined
+  /** Present while a message is this client's own copy, before the runtime shows it. */
+  delivery?: Parameters<typeof UserMessage>[0]["delivery"]
   roleAssignments: SessionReadingSource<RoleAssignmentView>
   /** The status of a child that an agent group card shows. */
   statuses: SessionReadingSource<StatusView>
@@ -130,7 +131,7 @@ function OrdinaryBlock(props: BlockProps) {
 
       <Match when={props.block.kind === "userMessage" ? props.block : undefined}>
         {(block) => (
-          <UserMessage block={block()} body={props.body} onHydrate={props.onHydrate} onImageLoad={props.onImageLoad} sessionId={props.sessionId} disclosure={props.disclosure} initialMessageLabel={props.initialMessageLabel} />
+          <UserMessage block={block()} body={props.body} onHydrate={props.onHydrate} sessionId={props.sessionId} disclosure={props.disclosure} initialMessageLabel={props.initialMessageLabel} delivery={props.delivery} />
         )}
       </Match>
 
@@ -605,7 +606,7 @@ export function createToolPresentation(props: ToolProps) {
             <div class="tool-notice">{"statusMessage" in props.entry ? props.entry.statusMessage : ""}</div>
           </Show>
           <Show when={command()}>
-            {(text) => <pre class="code tool-command">{text()}</pre>}
+            {(text) => <GrowingText class="code tool-command" text={text()} />}
           </Show>
           <Show when={invocationBody()}>
             {body => <ToolText message={props.entry.name === "message_session"} marked={client?.markedBlock() === blockIdentity(props.entry)}

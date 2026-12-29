@@ -1,6 +1,8 @@
 /* Providers: one card per provider, one card per account inside it, and the
    panel a login in progress takes over the sheet body with. */
 
+.provider-section { display: flex; justify-content: space-between; gap: var(--fw-s2); white-space: nowrap; }
+.provider-review { min-width: 0; overflow: hidden; color: var(--fw-warning); text-overflow: ellipsis; }
 .provider-card {
   display: flex;
   flex-direction: column;
@@ -74,6 +76,7 @@
 .mode-row:has(input[aria-disabled="true"]) .mode-label { color: var(--fw-fg-muted); }
 .mode-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .mode-label { font-weight: 500; }
+.mode-pending-note[aria-hidden="true"] { visibility: hidden; }
 
 .login-panel {
   display: flex;

@@ -1,6 +1,7 @@
 import { type Accessor, createSignal } from "solid-js"
 
 import type { FileDiffFile } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 import { toolGroupKeys, type TranscriptViewRow } from "../../../client/session/residents/tool-runs.js"
 
@@ -38,6 +39,19 @@ const initialState: BlockDisclosureState = { open: false, chosen: false }
 /** The key that opens the line a call shares, whichever line that is. */
 export function callLineKey(blockId: string): string {
   return `${blockId}#line`
+}
+
+export type PersonMessage = Extract<FrontendOutputBlock, { kind: "userMessage" }>
+
+/** The key that shows all of a person's message. It names the message as sent,
+ *  because the message changes its block when the runtime shows it and again
+ *  when the agent takes it up. */
+export function personTextKey(disclosure: BlockDisclosure, sessionId: string, block: PersonMessage): string {
+  const own = `${blockIdentity(block)}:text`
+  const sent = block.submissionIds?.[0]
+  if (sent === undefined) return own
+  // A saved reading place can name the block. Compatibility: last written by v0.1.7.
+  return disclosure.chosenKey(sessionId, [own]) ?? `submission:${sent}:text`
 }
 
 /** Reveal a landing one enclosing row at a time. Watch output has its own

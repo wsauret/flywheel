@@ -141,7 +141,8 @@ export function Composer(props: {
       { id: "history", label: "History", description: "Recall messages and commands from this project on this device", run: openHistory },
     ],
   })
-  createEffect(on(() => state().sessionId, attachMenu.close, { defer: true }))
+  // A memo, because every repaint publishes the session's id again and only another session closes the menu.
+  createEffect(on(createMemo(() => state().sessionId), attachMenu.close, { defer: true }))
 
   function openHistory(): void {
     const rows = historyRows(history.read(), handle.insertText, state().busy || state().localSubmissions.length ? () => {

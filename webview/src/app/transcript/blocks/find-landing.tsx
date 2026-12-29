@@ -3,7 +3,7 @@ import { blockIdentity } from "../../../../../src/protocol/transcript/block-iden
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { rowHolding, type TranscriptViewRow } from "../../../client/session/residents/tool-runs.js"
 import { useClient } from "../../client-context.js"
-import { type BlockDisclosure, revealBlock } from "./block-disclosure.js"
+import { type BlockDisclosure, personTextKey, revealBlock } from "./block-disclosure.js"
 import { createBlockLanding } from "../transcript-scroll.js"
 import { useFindTarget, type Target } from "../reading/find-target.js"
 
@@ -86,7 +86,7 @@ export function createFindLanding(deps: {
       if (block?.kind === "tool" || block?.kind === "thinking") open(blockId)
       if (block?.kind === "userMessage") {
         open(blockId)
-        open(`${blockId}:text`)
+        open(personTextKey(deps.disclosure, session, block))
         open(`initial:${block.id}`)
       }
     },

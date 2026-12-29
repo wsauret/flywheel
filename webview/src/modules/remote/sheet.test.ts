@@ -10,6 +10,7 @@ import { mutationTypeExposure } from "../../../../src/protocol/client/host/edito
 import { actionOwner } from "../../app/action-owner-fixture.js"
 import { fakePanelSettings } from "../../app/client-context-fixture.js"
 import { createRemoteMutation } from "./mutation.js"
+import { pressKey } from "../../test-support/render-ownership-host-fixture.js"
 
 const build = await Bun.build({
   entrypoints: [fileURLToPath(new URL("sheet-fixture.ts", import.meta.url))],
@@ -95,6 +96,98 @@ test("remote rows keep their nodes and a rename draft through current view updat
     if (typeof blur === "function") blur()
     for (let turn = 0; turn < 10; turn++) await Promise.resolve()
     assert.deepEqual(mounted.calls(), [{ type: "remote.device.rename", deviceId: "phone", label: "Unsent name" }])
+  } finally { mounted.dispose() }
+})
+
+test("the install guide keeps its steps through relay snapshots and shows a changed step in place", () => {
+  const steps = [{ glyph: "share", label: "Share" }, { glyph: "add-home", label: "Add to Home Screen" }] as const
+  const snapshot = (label: string): RemoteHostSnapshot => ({ deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" },
+    install: { browser: "Safari", place: "home-screen", canPrompt: false, steps: [{ ...steps[0] }, { ...steps[1], label }] },
+    runtimes: [{ runtimeId: "machine", label: "Machine", relay: "", presence: "online", placements: [] }] })
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => null, setItem() {} } })
+  const mounted = mountSemanticRows("stage", {}, { snapshot: snapshot("Add to Home Screen") })
+  try {
+    const tiles = () => mounted.elements().filter(node => ["install-step", "install-tile"].includes(String(node.properties.class)))
+    const before = tiles()
+    assert.equal(before.length, 4)
+    mounted.publishSnapshot(snapshot("Add to Home Screen"))
+    assert.deepEqual(tiles(), before, "new nodes would start the tap animation again")
+    mounted.publishSnapshot(snapshot("Install"))
+    assert.deepEqual(tiles(), before)
+    assert.match(mounted.text(), /2Install/)
+  } finally {
+    mounted.dispose()
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous)
+    else Reflect.deleteProperty(globalThis, "localStorage")
+  }
+})
+
+test("Unpair and Forget keep the keyboard in the sheet when their row leaves", async () => {
+  const device = (id: string) => ({ id, label: id, pairedAt: 0, notifies: true, attached: true })
+  const project = (placementId: string) => ({ placementId, projectRoot: "/repo", displayPath: "/repo", projectLabel: placementId, lastAttachedAt: 0, state: "asleep" as const })
+  const remote: RuntimeRemoteView = { machine: "dev (Box)", relayUrl: "", connection: "connected", attachedClients: 1, pairing: null, lastError: null, pushPublicKey: null,
+    devices: [device("phone"), device("tablet")], projects: [project("store"), project("site")] }
+  const publication = (changes: Partial<RuntimeRemoteView> = {}) => ({ modules: { remote: { ...remote, ...changes } }, settings: fakePanelSettings({ moduleIds: ["remote"] }) })
+  const mounted = mountSemanticRows("remote", publication())
+  try {
+    const buttons = (label: string) => mounted.elements().filter(node => node.tag === "button" && node.textContent === label)
+    for (const [label, change] of [["Unpair", { devices: [device("tablet")] }], ["Forget", { devices: [device("tablet")], projects: [project("site")] }]] as const) {
+      const [leaving, neighbour] = buttons(label)
+      assert.ok(leaving && neighbour)
+      leaving.focus()
+      mounted.publish(publication(change))
+      await mounted.settle()
+      assert.ok(!leaving.isConnected)
+      assert.equal(leaving.ownerDocument.activeElement, neighbour)
+      const asked = mounted.titles.length
+      pressKey(neighbour, "Enter")
+      await mounted.settle()
+      assert.equal(mounted.titles.length, asked, "the first key names no new target")
+      pressKey(neighbour, "Enter")
+      assert.equal(mounted.titles.length, asked + 1)
+    }
+  } finally { mounted.dispose() }
+})
+
+test("the repository form takes the keyboard from the button that opened it, and Cancel gives it back", async () => {
+  const snapshot: RemoteHostSnapshot = { deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [{ runtimeId: "machine", label: "Machine", relay: "", presence: "online", placements: [["machine", "New project from repository"], ["alpha", "Alpha"]].map(([id = "", projectLabel = ""]) => ({ id, projectLabel, version: "1", protocolVersion: 1, state: "live" as const })) }] }
+  for (const surface of ["stage", "machines"] as const) {
+    const mounted = mountSemanticRows(surface, {}, { snapshot })
+    const press = async (button = mounted.button("New project from repository")!) => {
+      button.focus()
+      pressKey(button, "Enter")
+      await mounted.settle()
+      return button.ownerDocument.activeElement
+    }
+    try {
+      mounted.calls().splice(0)
+      const field = await press()
+      assert.ok(field && "unconfirmed" in field.dataset, surface)
+      assert.equal(field.properties["aria-label"], "Repository to clone on Machine", surface)
+      field.dispatch("input")
+      assert.ok(!("unconfirmed" in field.dataset), "Enter after typing is the person's own")
+      assert.equal(await press(mounted.button("Cancel")), mounted.button("New project from repository"), surface)
+      assert.deepEqual(mounted.calls(), [], "no key selected a project")
+    } finally { mounted.dispose() }
+  }
+})
+
+test("Pair keeps the keyboard when a finished pairing clears the link", async () => {
+  const mounted = mountSemanticRows("machines", {}, { pair: async code => { mounted.calls().push(code) } })
+  try {
+    const pair = mounted.button("Pair")
+    const field = mounted.elements().find(node => node.properties["aria-label"] === "Pairing link")
+    const submit = mounted.elements().find(node => node.properties.class === "pair-form")?.properties.onSubmit
+    assert.ok(pair && field && typeof field.properties.onInput === "function" && typeof submit === "function")
+    field.properties.onInput({ currentTarget: { value: "link" } })
+    assert.equal(pair.properties["aria-disabled"], undefined)
+    for (let press = 0; press < 2; press++) {
+      submit({ preventDefault() {} })
+      await mounted.settle()
+      assert.deepEqual([field.properties.value, pair.properties["aria-disabled"], pair.properties.disabled], ["", true, undefined], "a browser drops the focus of a disabled button")
+    }
+    assert.deepEqual(mounted.calls(), ["link"], "an empty link pairs nothing")
   } finally { mounted.dispose() }
 })
 
@@ -260,7 +353,7 @@ test("stop tracking confirms once, rejects stale choices and keeps the operation
     const control = { selection, stopTracking: true } as const
     mounted.publishSnapshot({ ...snapshot, controls: [{ ...control, status: "request" }] })
     assert.match(mounted.text(), /Requesting stop tracking/)
-    assert.equal(mounted.button("Project")?.properties.disabled, true)
+    assert.equal(mounted.button("Project")?.properties["aria-disabled"], true)
     mounted.publishSnapshot({ ...snapshot, controls: [{ ...control, status: "waiting" }] })
     assert.match(mounted.text(), /Waiting for work/)
     choose("Cancel stop tracking")
@@ -325,15 +418,17 @@ test("a released project offers the confirmed lane and selects only a successful
     mounted.publishSnapshot({ ...snapshot, controls: [{ ...released, status: "open" }] })
     assert.equal(mounted.button("Open in Dev"), transfer)
     assert.equal(transfer.properties["aria-busy"], true)
-    assert.equal(transfer.properties.disabled, true)
-    assert.equal(row.properties.disabled, true)
+    assert.equal(transfer.properties["aria-disabled"], true)
+    assert.equal(row.properties["aria-disabled"], true)
+    if (typeof click === "function") click()
+    assert.notEqual(transfer.properties.disabled, true, "a held control keeps its focus")
     pending.reject(new Error("The machine stopped answering."))
     await Promise.resolve()
     mounted.publishSnapshot({ ...snapshot, controls: [{ ...released, message: "The machine stopped answering." }] })
     assert.match(mounted.text(), /stopped answering/)
     assert.equal(mounted.button("Project"), row)
     assert.equal(mounted.button("Open in Dev"), transfer)
-    assert.equal(transfer.properties.disabled, false)
+    assert.equal(transfer.properties["aria-disabled"], undefined)
     assert.deepEqual(mounted.calls(), [])
     pending = Promise.withResolvers<typeof opened>()
     if (typeof click === "function") click()

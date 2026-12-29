@@ -561,7 +561,7 @@
   font-size: var(--fw-text-xs);
   border-radius: var(--fw-radius-sm);
 }
-.notice-action:hover { background: var(--fw-bg-raised-strong); border-color: var(--fw-focus); }
+.notice-action:hover:not(:disabled, [aria-disabled="true"]) { background: var(--fw-bg-raised-strong); border-color: var(--fw-focus); }
 
 /* Full-pane stages: starting, and setup. These are the whole pane rather than
    a banner, because until they resolve there is nothing behind them a person
