@@ -1,0 +1,30 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 831
+src/protocol/client/session/session-list-groups.ts
+  h_4b47e9e4a8b456 132-133,144,162,171-175,180
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 74
+tests/unit/protocol/client/session/session-list-groups.test.ts
+  h_4b47e9e4a8b456 85,89-92
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-projects.test.ts
+  h_4b47e9e4a8b456 109,116,118,121,416,424,436
+tests/unit/tui/modals/session-picker/picker-rows.test.ts
+  h_4b47e9e4a8b456 17,19-20,57,155
+tests/unit/tui/shell/terminal/session-drawer-layout.test.tsx
+  h_4b47e9e4a8b456 138,155
+webview/src/app/sessions/rows/account-items.test.ts
+  h_4b47e9e4a8b456 42
+webview/src/app/sessions/rows/account-items.ts
+  h_4b47e9e4a8b456 52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c613fbe069908108e7a41c970cfa87448e5c64e8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
