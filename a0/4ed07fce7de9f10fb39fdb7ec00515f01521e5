@@ -1,0 +1,18 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 819
+src/tui/modals/session-picker/session-picker-row.tsx
+  h_4b47e9e4a8b456 33,131
+tests/unit/tui/modals/session-picker/session-picker-row.test.ts
+  h_4b47e9e4a8b456 157,161-162
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a04ed07fce7de9f10fb39fdb7ec00515f01521e5",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
