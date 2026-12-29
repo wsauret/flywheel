@@ -48,14 +48,19 @@ export function projectNameToWidth(name: string, width: number): string {
 
 /** The words of a row that Enter runs. */
 export function commandRowText(row: PickerCommandRow): string {
+  return commandRowParts(row).map((part) => part.label).join("")
+}
+
+/** Keep project names separate from instructions so only names take the preset. */
+export function commandRowParts(row: PickerCommandRow): readonly { label: string; colorSlot?: number }[] {
   switch (row.kind) {
-    case "new": return row.path ?? row.project.label
-    case "more": return `View all ${row.count}`
-    case "waiting": return waitingChatsLabel(row.project) ?? ""
+    case "new": return [{ label: row.path ?? row.project.label }]
+    case "more": return [{ label: `View all ${row.count}` }]
+    case "waiting": return [{ label: waitingChatsLabel(row.project) ?? "" }]
     case "search": {
-      const [first, second] = row.projects
-      if (row.projects.length > 2) return `Search messages in ${row.projects.length} more projects`
-      return `Search messages in ${second ? `${first?.label} and ${second.label}` : first?.label} too`
+      if (row.projects.length > 2) return [{ label: `Search messages in ${row.projects.length} more projects` }]
+      const names = row.projects.flatMap((project, index) => index === 0 ? [project] : [{ label: " and " }, project])
+      return [{ label: "Search messages in " }, ...names, { label: " too" }]
     }
   }
 }

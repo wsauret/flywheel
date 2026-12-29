@@ -19,6 +19,8 @@ interface PickerHeaderRow {
   readonly kind: "header"
   readonly id: string
   readonly label: string
+  /** The project named in a message search heading. */
+  readonly messageProject?: Pick<FeedProjectChats, "label" | "colorSlot">
   /** The part of a project's path that tells it from another of its name. */
   readonly path?: string
 }
@@ -77,14 +79,14 @@ export interface PickerCorruptRow {
 
 /** A row that Enter runs instead of opening a chat. */
 export type PickerCommandRow =
-  | { readonly kind: "new"; readonly id: string; readonly project: FeedProjectChats; readonly path?: string; readonly state?: string; readonly remove?: () => void }
+  | { readonly kind: "new"; readonly id: string; readonly project: FeedProjectChats; readonly path?: string; readonly state?: string; readonly remove?: () => void; readonly color?: () => void }
   | { readonly kind: "more"; readonly id: string; readonly project: FeedProjectChats; readonly count: number }
   | { readonly kind: "waiting"; readonly id: string; readonly project: FeedProjectChats }
   | { readonly kind: "search"; readonly id: string; readonly projects: readonly FeedProjectChats[] }
 
 /** The rows the session picker shows for the current filter. */
 export interface SessionPickerResult {
-  readonly projectView?: { readonly name: string; readonly backArrow: "left" | "right"; backToProjects(): void }
+  readonly projectView?: { readonly name: string; readonly colorSlot?: number | undefined; readonly backArrow: "left" | "right"; backToProjects(): void }
   readonly rows: readonly PickerRow[]
   readonly totalMatches: number
   readonly capped: boolean

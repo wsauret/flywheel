@@ -1,5 +1,6 @@
 import { Option, Schema } from "effect"
 
+import { isProjectColorSlot } from "../../infra/projects/project-color.js"
 import { ProjectHolderSchema } from "./project-holder.js"
 
 /** One act on the projects of this account, which a `project` attach carries.
@@ -18,6 +19,7 @@ import { ProjectHolderSchema } from "./project-holder.js"
  *  - `join-waiting`: the Flywheel on another system that opened the second
  *    store of `project` until `since` has ended, so its chats join now, or
  *    after the agents that work in the project.
+ *  - `color`: changes the preset in the account without opening the project.
  *  - `delete`: deletes all data of `project`. */
 const AccountProjectRequestSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("data-folder"), root: Schema.NonEmptyString }),
@@ -26,6 +28,7 @@ const AccountProjectRequestSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("decline"), project: Schema.NonEmptyString, other: Schema.NonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("place"), project: Schema.NonEmptyString, folder: Schema.NonEmptyString, joins: Schema.optionalKey(Schema.Literal(true)) }),
   Schema.Struct({ kind: Schema.Literal("join-waiting"), project: Schema.NonEmptyString, since: Schema.Number }),
+  Schema.Struct({ kind: Schema.Literal("color"), project: Schema.NonEmptyString, slot: Schema.Number.check(Schema.makeFilter(isProjectColorSlot)) }),
   Schema.Struct({ kind: Schema.Literal("delete"), project: Schema.NonEmptyString }),
 ])
 export type AccountProjectRequest = typeof AccountProjectRequestSchema.Type

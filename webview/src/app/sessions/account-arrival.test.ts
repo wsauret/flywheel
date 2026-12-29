@@ -46,6 +46,11 @@ test("the phone shows the machine before the project answers and keeps the host 
       try {
         const screen = find(mounted, "screen-sessions")
         assert.ok(screen)
+        const root = find(mounted, "client")
+        assert.ok(root)
+        assert.match(JSON.stringify(root.properties.style), /--fw-project-0/)
+        assert.equal(root.properties["data-theme"], undefined)
+        assert.equal(mounted.elements().some(node => node.properties["aria-label"] === "Change color for project"), false)
         assert.match(mounted.textOf(screen), /2 projects/)
         const start = mounted.elements().find(node => node.properties["aria-label"] === "New session in project")
         assert.ok(start)

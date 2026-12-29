@@ -169,9 +169,10 @@ describe("session picker text entry", () => {
       const last = lines.findLastIndex((line) => line.includes("Chat"))
       return { rows: lines.filter((line) => line.includes("Chat ")).length, hints: lines.slice(last + 1).map((line) => line.trim()).filter(Boolean).join(" · ") }
     }
+    const color = { ...SESSION_ROW_KEYS.projectColor, onTrigger: () => {} }
     const remove = { ...SESSION_ROW_KEYS.removeProject, onTrigger: () => {} }
-    const [chat, fresh, more, search] = await Promise.all([footer(chats[0]!), footer({ kind: "new", id: "new", project }, [remove]), footer({ kind: "more", id: "more", project, count: 3 }), footer({ kind: "search", id: "search", projects: [project] })])
-    expect(fresh.hints).toBe("enter start a session · ctrl+d remove project · esc close")
+    const [chat, fresh, more, search] = await Promise.all([footer(chats[0]!), footer({ kind: "new", id: "new", project }, [color, remove]), footer({ kind: "more", id: "more", project, count: 3 }), footer({ kind: "search", id: "search", projects: [project] })])
+    expect(fresh.hints).toBe("enter start a session · ctrl+k color · ctrl+d remove project · esc close")
     expect(more.hints).toBe("enter view all · esc close")
     expect(search.hints).toBe("enter search more projects · esc close")
     // The row above the chats takes one of the lines.

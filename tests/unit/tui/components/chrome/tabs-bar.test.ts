@@ -95,9 +95,38 @@ describe("TabsBar", () => {
 
     expect(text).toContain(`${glyph} Marked`)
     const label = frame.lines.flatMap((line) => line.spans).find((span) => span.text.includes("Marked"))
-    expect(label?.fg.equals(theme[tone])).toBe(true)
+    const marker = frame.lines[1]?.spans.find((span) => span.text.includes(glyph))
+    expect(marker?.fg.equals(theme[tone])).toBe(true)
+    expect(label?.fg.equals(theme.textMuted)).toBe(true)
     expect((label?.attributes ?? 0) & createTextAttributes({ dim: true })).toBe(0)
     expect(text).not.toMatch(spinnerPattern)
+  })
+
+  it("bolds hovered project tabs without underlining the mark, title or padding", async () => {
+    const result = await renderTabsFixture(() => [
+      { kind: "session", id: "active", title: "Active", isForeground: true, isBusy: false, colorSlot: 0 },
+      { kind: "session", id: "question", title: "Question", isForeground: false, isBusy: false, colorSlot: 1, mark: "question" },
+      { kind: "session", id: "idle", title: "Idle", isForeground: false, isBusy: false, colorSlot: 1 },
+    ])
+    try {
+      await result.renderOnce()
+      const row = tabLabelRow(result.captureCharFrame())
+      const underline = createTextAttributes({ underline: true })
+      const bold = createTextAttributes({ bold: true })
+      for (const title of ["Question", "Idle"]) {
+        await result.mockMouse.moveTo(row.indexOf(title), 1)
+        await result.renderOnce()
+        const spans = result.captureSpans().lines[1]!.spans
+        expect(spans.some((span) => (span.attributes & underline) !== 0)).toBe(false)
+        expect(spans.find((span) => span.text.includes("?"))?.fg.equals(theme.warning)).toBe(true)
+        for (const name of ["Active", "Question", "Idle"]) {
+          const label = spans.find((span) => span.text.includes(name))!
+          expect((label.attributes & bold) !== 0).toBe(name === "Active" || name === title)
+        }
+      }
+    } finally {
+      result.renderer.destroy()
+    }
   })
 
   it("keeps the unread mark beside the spinner and a wide title", async () => {

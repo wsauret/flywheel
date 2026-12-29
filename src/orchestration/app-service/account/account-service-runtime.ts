@@ -520,7 +520,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     // its fault stays in the report until a start of it succeeds.
     const accountModuleOwner = createAccountModuleServiceOwner({
       userDataRoot: options.userDataRoot, version: options.version,
-      webClient: assets.settle, webSessions: { serve: feed.serveWeb, forget: known.forget },
+      webClient: assets.settle, webSessions: { serve: feed.serveWeb, forget: known.forget, setProjectColor: known.setProjectColor },
       registry: options.registry, projects, projectClone,
       launcher: options.launcher,
       configOwner: accountConfigOwner,

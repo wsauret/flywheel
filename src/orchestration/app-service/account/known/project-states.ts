@@ -17,6 +17,7 @@ export interface ProjectReading {
   readonly projectRoot: string
   readonly label: string
   readonly lastUsedAt: number
+  readonly colorSlot?: number
   readonly state: KnownProjectState
   /** The chats of a second store that wait to join. */
   readonly waiting?: WaitingChats
@@ -44,12 +45,14 @@ export interface ProjectStates {
    *  again. A project that this service or another process uses stays, also
    *  when its last open here failed. */
   forget(id: string): ForgetProjectOutcome
+  /** Saves a preset without opening the project. Throws for an unknown project or invalid preset. */
+  setProjectColor(id: string, slot: number): void
 }
 
 export function createProjectStates(options: {
   /** Read at each call, because the service starts the surfaces that read this owner. */
   readonly service: () => Pick<AccountService<{ dispose(): Promise<void> }>, "project" | "watch">
-  readonly registry: Pick<AccountProjectRegistry, "list" | "read" | "folders" | "forget" | "watch">
+  readonly registry: Pick<AccountProjectRegistry, "list" | "read" | "folders" | "forget" | "watch" | "setProjectColor">
   /** Told once a project left the known projects. */
   readonly forgotten: (id: ProjectId) => void
   /** Reads the holder where a call supplies no reading, from the project's folder by default. */
@@ -67,8 +70,8 @@ export function createProjectStates(options: {
   }
   const stateOf = (project: Pick<AccountProject, "id" | "projectRoot">, holderOf?: HolderReading): KnownProjectState => knownProjectState(service().project(project.id), () => holder(project, holderOf))
   const reading = (project: AccountProject, holderOf?: HolderReading): ProjectReading => {
-    const { id, projectRoot, label, lastAttachedAt, stay } = project
-    return { id, projectRoot, label, lastUsedAt: lastAttachedAt, state: stateOf(project, holderOf), ...(stay?.waiting === undefined ? {} : { waiting: stay.waiting }) }
+    const { id, projectRoot, label, lastAttachedAt, colorSlot, stay } = project
+    return { id, projectRoot, label, lastUsedAt: lastAttachedAt, state: stateOf(project, holderOf), ...(colorSlot === undefined ? {} : { colorSlot }), ...(stay?.waiting === undefined ? {} : { waiting: stay.waiting }) }
   }
   return {
     list: (holderOf) => registry.list().map((project) => reading(project, holderOf)),
@@ -77,6 +80,7 @@ export function createProjectStates(options: {
       return project && reading(project, holderOf)
     },
     stateOf: (project) => stateOf(project),
+    setProjectColor: (id, slot) => registry.setProjectColor(entryName(id), slot),
     watch(listener) {
       const stops = [service().watch((id) => { listener(id) }), registry.watch(listener)]
       return () => { for (const stop of stops) stop() }

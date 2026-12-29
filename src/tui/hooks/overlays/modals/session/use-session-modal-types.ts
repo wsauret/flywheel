@@ -30,6 +30,7 @@ export interface SessionModalDeps {
   chats: {
     /** Every known project with its chats. Only an open list reads it. */
     readonly projects: () => readonly FeedProjectChats[]
+    readonly setProjectColor?: ((project: string, slot: number) => Promise<void>) | undefined
     /** Removes a project from the known projects. Absent where there is no account feed. */
     readonly forget: ((project: string) => Promise<ForgetProjectOutcome>) | undefined
   }

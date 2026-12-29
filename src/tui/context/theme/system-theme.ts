@@ -1,7 +1,7 @@
 /** Terminal-derived colors with surface-specific lightness and capped source chroma. */
 import { RGBA } from "@opentui/core"
-import { okhslToRgb, rgbToOkhsl, oklabToOkhslLightness, type RgbColor } from "./oklab.js"
-import { rgbToOklch, oklchToRgb } from "./oklch.js"
+import { okhslToRgb, rgbToOkhsl, oklabToOkhslLightness, type RgbColor } from "../../../protocol/settings/oklab.js"
+import { rgbToOklch, oklchToRgb } from "../../../protocol/settings/oklch.js"
 import { contrastRatio, rgbContrastRatio as wcagContrast, correctContrast, TEXT_MINIMUM_CONTRAST } from "../../../protocol/settings/color-contrast.js"
 import { drawerSurface, readableTheme } from "./readable-theme.js"
 import { resolveTheme } from "./resolve.js"

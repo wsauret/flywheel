@@ -36,6 +36,7 @@ import { PROJECTS_DIR } from "../platform/files/project-state-directory.js"
 import { errnoCode } from "../platform/files/system-error.js"
 import { removeThroughSharing, renameThroughSharing, systemSharingRetry } from "../platform/files/windows/windows-file-replacement.js"
 import { decodeStay, type ProjectStay } from "./project-stay.js"
+import { isProjectColorSlot } from "./project-color.js"
 
 const log = Log.create({ service: "project-records" })
 
@@ -86,6 +87,8 @@ export interface ProjectRecord {
   readonly label: string
   /** The shared list before project-lists was published. Compatibility: last written by v0.1.7. */
   readonly lastAttachedAt?: number
+  /** The preset assigned on first registration or chosen by the person. */
+  readonly colorSlot?: number
   readonly forgottenAt?: number
   /** The random id of the project in the list of releases up to v0.1.7,
    *  present once this release took over what that list says. */
@@ -329,10 +332,8 @@ export function openProject(userDataRoot: string, root: string, projects: Projec
   // Two paths can name one folder, such as a bind mount. The project then
   // stays at the first one, so that two terminals never move it back and forth.
   const place = isOwnFolder(project, project.root, identityAt(project.root)) ? project.root : root
-  const next: RecordedProject = { ...placedAt(project, place), folder }
-  if (isDeepStrictEqual(next, project)) return project
-  indexFolder(userDataRoot, next)
-  writeRecord(userDataRoot, next)
+  if (!project.displaced && project.root === place && isDeepStrictEqual(folder, project.folder)) return project
+  const next = moveRecord(userDataRoot, project.id, place, folder)
   if (project.root !== place) log.info("a project's folder is at another path now", { projectId: project.id, from: project.root, projectRoot: place })
   if (project.root !== place || project.displaced) displace(userDataRoot, next, projects.all())
   return next
@@ -347,9 +348,7 @@ export function placeProject(userDataRoot: string, id: ProjectId, root: string):
   const identity = identityAt(root)
   if (project === undefined) throw new Error(`No project has the entry ${id}`)
   if (identity === undefined) throw new ProjectFolderGoneError(root)
-  const placed: RecordedProject = { ...placedAt(project, root), folder: { ...identity, ...checkoutAt(root) } }
-  indexFolder(userDataRoot, placed)
-  writeRecord(userDataRoot, placed)
+  const placed = moveRecord(userDataRoot, id, root, { ...identity, ...checkoutAt(root) })
   displace(userDataRoot, placed, recordedProjects(userDataRoot))
   log.info("a person gave a project its folder", { projectId: id, from: project.root, projectRoot: root })
   return placed
@@ -462,14 +461,42 @@ function placedAt(project: RecordedProject, root: string): RecordedProject {
   return { ...kept, root, label: project.label === folderLabel(project.root) ? folderLabel(root) : project.label }
 }
 
+/** Use the current record, not the lookup's snapshot: another service may
+ *  have changed its color or last use while the folder was being located. */
+function moveRecord(userDataRoot: string, id: ProjectId, root: string, folder: ProjectFolder): RecordedProject {
+  const moved = changeProject(userDataRoot, id, (record) => {
+    const next = { ...placedAt({ ...record, id }, root), folder }
+    indexFolder(userDataRoot, next)
+    return next
+  })
+  if (moved === undefined) throw new Error(`No project has the entry ${id}`)
+  return moved
+}
+
+/** An atomic rename protects readers, but two writers could choose the same
+ *  free color or replace one another's edits. SQLite supplies a cross-process
+ *  write lock that dies with its owner. It holds no project data. Replace only
+ *  records read inside the edit, then call nameChange for each affected id. */
+export function editRecords<T>(userDataRoot: string, edit: (replace: (project: RecordedProject) => void) => T): T {
+  using lock = new Database(join(projectsDir(userDataRoot), ".records-lock"), { create: true })
+  applySqliteBusyTimeout(lock, 5_000)
+  return lock.transaction(() => edit((project) => writeRecord(userDataRoot, project))).immediate()
+}
+
 /** Changes what the record of `id` says, and answers the record as it is
  *  then, or undefined for a project without a readable record. */
 export function changeProject(userDataRoot: string, id: ProjectId, change: (project: ProjectRecord) => ProjectRecord): RecordedProject | undefined {
-  const project = recordedProject(userDataRoot, id)
-  if (project === undefined) return undefined
-  const next: RecordedProject = { ...change(project), id }
-  if (!isDeepStrictEqual(next, project)) writeRecord(userDataRoot, next)
-  return next
+  if (!existsSync(projectsDir(userDataRoot))) return undefined
+  return editRecords(userDataRoot, (replace) => {
+    const project = recordedProject(userDataRoot, id)
+    if (project === undefined) return undefined
+    const next = { ...change(project), id }
+    if (isDeepStrictEqual(next, project)) return project
+    replace(next)
+    nameChange(userDataRoot, id)
+    if (next.colorSlot !== project.colorSlot) log.info("a project's color changed", { projectId: id, colorSlot: next.colorSlot })
+    return next
+  })
 }
 
 /** The label of a project that no person named. */
@@ -697,7 +724,7 @@ function publishEntry(userDataRoot: string, project: RecordedProject): boolean {
   return placed
 }
 
-/** Replaces the record of an entry by one step, and names it in the changes. */
+/** Replaces the record of an entry by one step. */
 function writeRecord(userDataRoot: string, project: RecordedProject): void {
   const pending = pendingPath(userDataRoot, project.id)
   try {
@@ -707,7 +734,6 @@ function writeRecord(userDataRoot: string, project: RecordedProject): void {
   } finally {
     rmSync(pending, { force: true })
   }
-  nameChange(userDataRoot, project.id)
 }
 
 /** A path beside the entries that no other write uses and that no reader takes for an entry. */
@@ -745,7 +771,7 @@ export function nameChange(userDataRoot: string, id: ProjectId): void {
 function decodeRecord(value: unknown): ProjectRecord | undefined {
   if (!isObject(value) || value.version !== 1 || typeof value.root !== "string" || typeof value.label !== "string") return undefined
   const folder = decodeFolder(value.folder)
-  const { address, displaced, lastAttachedAt, forgottenAt, formerId, checkedStore, notProjects } = value
+  const { address, displaced, lastAttachedAt, colorSlot, forgottenAt, formerId, checkedStore, notProjects } = value
   const stay = decodeStay(value.stay)
   if (folder === undefined || !isObject(address) || typeof address.name !== "string" || typeof address.port !== "number") return undefined
   return {
@@ -755,6 +781,7 @@ function decodeRecord(value: unknown): ProjectRecord | undefined {
     ...(displaced === true ? { displaced } : {}),
     label: value.label,
     ...(typeof lastAttachedAt === "number" ? { lastAttachedAt } : {}),
+    ...(isProjectColorSlot(colorSlot) ? { colorSlot } : {}),
     ...(typeof forgottenAt === "number" ? { forgottenAt } : {}),
     ...(typeof formerId === "string" ? { formerId } : {}),
     ...(isObject(checkedStore) && typeof checkedStore.file === "string" && typeof checkedStore.tracked === "boolean" ? { checkedStore: { file: checkedStore.file, tracked: checkedStore.tracked, ...(checkedStore.provisional === true ? { provisional: true } : {}) } } : {}),

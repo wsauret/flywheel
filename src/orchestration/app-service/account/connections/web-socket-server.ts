@@ -201,7 +201,7 @@ export function webSocketServerLayer(options: WebSocketServerOptions): Layer.Lay
           const served = `http://${HOSTNAME}:${activeServer.port}`
           if (!isServedHost(request.headers, served)) return forbidden()
           const url = new URL(request.url)
-          const account = /^\/account\/([^/]+)\/(enter|feed|open|forget)$/.exec(url.pathname)
+          const account = /^\/account\/([^/]+)\/(enter|feed|open|forget|color)$/.exec(url.pathname)
           const lane = account?.[1] ?? socketLane(url)
           if (lane === undefined) return options.staticResponse(request)
           if (!admits(request, served, options.token)) return forbidden()

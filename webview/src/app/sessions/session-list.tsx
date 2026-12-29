@@ -13,7 +13,8 @@ import { formatTimeAgo } from "../../client/format/format-time.js"
 import type { SessionSummary } from "../../client/session/view-state.js"
 import { useClient } from "../client-context.js"
 import { accountItems } from "./rows/account-items.js"
-import { ProjectHeading, type SessionBrowser } from "./session-browser.js"
+import { ProjectHeading, projectColor, type SessionBrowser } from "./session-browser.js"
+import type { FeedProjectChats } from "../../../../src/protocol/client/session/account-feed-reader.js"
 import { RunButton, SessionButtons, SessionDiff } from "./preview/session-preview.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { bindRowSwipe, type Tray } from "./rows/row-swipe.js"
@@ -100,6 +101,7 @@ export function SessionList(props: {
   }, [])
 
   const browser = props.browser
+  const localProject = () => browser?.groups()?.projects.find(group => group.project.id === browser.local)?.project
   const opening = createMemo(() => {
     const id = browser?.account?.opening()
     return id === undefined ? undefined : browser?.groups()?.projects.find(group => group.project.id === id)?.project.label
@@ -215,7 +217,7 @@ export function SessionList(props: {
             reveal={revealOf(key)} dragging={draggingOf(key)} actions={actions()} dismissTray={dismissTray}
             unread={row().unread || !!row().stopped} onOpen={() => actions().onSelect(row().session.id)}
             foreign={!local()} resumable={item().resumable} projectId={id} rowKey={key}>
-            <SessionBody row={row()} project={item().named ? project().label : undefined} />
+            <SessionBody row={row()} project={item().named ? project() : undefined} />
           </RowFrame>
         </>
       }}</Key>
@@ -241,7 +243,9 @@ export function SessionList(props: {
         )}
       </Key>
       <Show when={found().length > 0}>
-        <div class="session-group-label">In messages{browser?.account && !browser.scope() ? ` · ${browser.groups()?.projects.find(p => p.project.id === browser.local)?.project.label ?? "Current project"}` : ""}</div>
+        <div class="session-group-label">In messages<Show when={browser?.account && !browser.scope()}>
+          {" · "}<span style={projectColor(localProject()?.colorSlot)}>{localProject()?.label ?? "Current project"}</span>
+        </Show></div>
       </Show>
       <Key each={found()} by={(entry) => entry.chat.sessionId}>
         {(entry) => (
@@ -378,7 +382,7 @@ function RowFrame(props: {
   )
 }
 
-function SessionBody(props: { row: Row; project?: string | undefined }) {
+function SessionBody(props: { row: Row; project?: FeedProjectChats | undefined }) {
   const session = () => props.row.session
   const stopped = () => props.row.stopped
   const line = () => {
@@ -388,7 +392,7 @@ function SessionBody(props: { row: Row; project?: string | undefined }) {
   const errored = () => { const stop = stopped(); return props.row.need === "error" || (stop !== undefined && stoppedOnError(stop)) }
   return (
     <span class="session-meta" aria-busy={session().totalsLoading || session().totalsUpdating || undefined}>
-      <Show when={props.project}>{label => <span class="session-project-tag" title={label()}>{label()}</span>}</Show>
+      <Show when={props.project}>{project => <span class="session-project-tag" style={projectColor(project().colorSlot)} title={project().label}>{project().label}</span>}</Show>
       <span
         class="session-step"
         hidden={!session().working && !session().awaitingAnswer && !line()}

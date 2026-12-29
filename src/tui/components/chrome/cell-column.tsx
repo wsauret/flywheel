@@ -9,7 +9,7 @@ const BAR = "─"
 
 // Col-0 gutter glyph for a tab cell: an animated spinner (busy) or a static
 // marker (blocked, or a tab that a drag moves).
-export type Gutter = { kind: "spinner" } | { kind: "glyph"; char: string }
+export type Gutter = ({ kind: "spinner" } | { kind: "glyph"; char: string }) & { fg?: RGBA }
 
 export interface CellColumnState {
   width: number
@@ -51,19 +51,18 @@ export function CellColumn(props: CellColumnProps) {
     : props.cell().textAttributes
   const spinner = useSpinnerFrame(() => props.cell().gutter?.kind === "spinner")
   const textWidth = () => Math.max(0, props.cell().width - (props.cell().paddingLeft ?? 0) - (props.cell().paddingRight ?? 0))
-  const displayText = () => {
+  const textContent = createMemo(() => {
     const cell = props.cell()
     const inner = textWidth()
     const pad = Math.max(0, inner - displayWidth(cell.text))
     const leftPad = pad >> 1
     const glyph = cell.gutter?.kind === "spinner" ? spinner() : cell.gutter?.char
-    const left = glyph ? " ".repeat(Math.max(0, leftPad - 2)) + glyph + " " : " ".repeat(leftPad)
-    return left + cell.text + " ".repeat(Math.max(0, pad - leftPad - (cell.badge ? 1 : 0)))
-  }
-  const textContent = createMemo(() => {
-    const badge = props.cell().badge
-    const text = stFg(effectiveTextFg())(displayText())
-    return new StyledText(badge ? [text, stFg(badge.fg)(badge.char)] : [text])
+    const left = " ".repeat(Math.max(0, leftPad - (glyph ? 2 : 0)))
+    const right = " ".repeat(Math.max(0, pad - leftPad - (cell.badge ? 1 : 0)))
+    const title = stFg(effectiveTextFg())((glyph ? "" : left) + cell.text + right)
+    const chunks = glyph && cell.gutter ? [stFg(cell.gutter.fg ?? effectiveTextFg())(left + glyph + " "), title] : [title]
+    if (cell.badge) chunks.push(stFg(cell.badge.fg)(cell.badge.char))
+    return new StyledText(chunks)
   })
   const barText = () => {
     const cell = props.cell()

@@ -73,6 +73,12 @@ export function TerminalShell(props: Pick<ProjectShellHost, "directories" | "app
   // A view that failed has nothing left to wait for, and neither has a project that cannot open.
   const frontSettled = () => { const signals = frontView()?.signals; return signals === undefined || signals.catalogReady() || signals.runtimeHealth().kind === "faulted" }
   const chats = createTerminalChats({ feed: props.feed, connected: projects.projects, ready: () => drawn() && frontSettled() })
+  const headerTabs = createMemo(() => {
+    const all = tabs()
+    if (!all.some((tab) => tab.project !== all[0]?.project)) return all
+    // Only visible cells read the feed. A feed update never reflows the tabs.
+    return all.map((tab) => ({ ...tab, get colorSlot() { return chats.find(tab.project)?.colorSlot } }))
+  })
   // The feed ends with the exit, before the renderer goes.
   onCleanup(registerPreExitCleanup(async () => { chats.close() }))
   const front = createMemo(() => {
@@ -231,7 +237,7 @@ export function TerminalShell(props: Pick<ProjectShellHost, "directories" | "app
       onMouseUp={() => { selectionDrag.onMouseUp(); return copySelection() }}>
       <TerminalSizeScope value={drawer.chat}>
       <box ref={drawer.setChatArea} position="absolute" top={0} left={drawer.chat().left} width={drawer.chat().width} height={dimensions().height} flexDirection="column">
-        <ShellHeader tabs={tabs} tabsColumns={tabsColumns} onActivate={navigation.showTab} onNewTab={() => report(() => navigation.newChat(places.frontProject()))} onReorder={places.reorder}>
+        <ShellHeader tabs={headerTabs} tabsColumns={tabsColumns} onActivate={navigation.showTab} onNewTab={() => report(() => navigation.newChat(places.frontProject()))} onReorder={places.reorder}>
           <Show when={readings()} keyed>{(view) => <view.Readings />}</Show>
         </ShellHeader>
         <For each={projects.projects()}>{(project) => <ProjectArea project={project} host={host} />}</For>

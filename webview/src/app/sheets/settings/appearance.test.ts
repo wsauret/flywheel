@@ -7,6 +7,19 @@ import { rgbContrastRatio, type RgbColor } from "../../../../../src/protocol/set
 const { mountAppearance }: typeof import("./appearance-fixture.js") = await buildMemoryHostFixture(new URL("appearance-fixture.tsx", import.meta.url))
 const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
 
+function rgb(hex: string): RgbColor {
+  const value = Number.parseInt(hex.slice(1), 16)
+  return { r: value >> 16, g: (value >> 8) & 255, b: value & 255 }
+}
+
+// Selected row pixels sampled in Chromium after compositing the translucent fill.
+const selections = [
+  { theme: "osaka-jade", mode: 0, surface: "rail", pixel: "#cecfba" },
+  { theme: "kanagawa", mode: 0, surface: "sheet", pixel: "#d4cbc1" },
+  { theme: "mercury", mode: 1, surface: "rail", pixel: "#3a3a43" },
+  { theme: "everforest", mode: 1, surface: "sheet", pixel: "#4a4e50" },
+]
+
 test("Theme keeps the same buttons on publication and checks the saved id, including absence", async () => {
   const ui = mountAppearance()
   try {
@@ -52,10 +65,16 @@ test("published themes keep readable controls, respect host colors and leave Wri
           const values = style[`--fw-${role}`]?.match(/#[a-f0-9]{6}/g)
           const hex = values?.[style["color-scheme"] === "dark" ? 0 : mode]
           assert.ok(hex, `${name}: ${role}`)
-          const value = Number.parseInt(hex.slice(1), 16)
-          return { r: value >> 16, g: (value >> 8) & 255, b: value & 255 }
+          return rgb(hex)
         }
-        for (const fg of ["fg", "fg-muted", "fg-prose", "accent", "error", "warning", "success", "info", "tool-name", "chat-code-keyword"]) {
+        const projects = Array.from({ length: 12 }, (_, i) => `project-${i}`)
+        const selected = selections.find(row => row.theme === name && row.mode === mode)
+        if (selected) {
+          for (const fg of projects) {
+            assert.ok(rgbContrastRatio(read(fg), rgb(selected.pixel)) >= 4.5, `${name}: ${fg} on selected ${selected.surface}`)
+          }
+        }
+        for (const fg of ["fg", "fg-muted", "fg-prose", "accent", "error", "warning", "success", "info", "tool-name", "chat-code-keyword", ...projects]) {
           for (const bg of ["bg", "input-bg", "list-hover"]) {
             assert.ok(rgbContrastRatio(read(fg), read(bg)) >= 4.5, `${name}: ${fg} on ${bg}`)
           }
@@ -66,6 +85,53 @@ test("published themes keep readable controls, respect host colors and leave Wri
       }
     }
   } finally { ui.dispose() }
+})
+
+test("system project colors follow the host ground even while the phone still shows a named background", () => {
+  const scheme = Object.assign(new EventTarget(), { matches: false })
+  const dark = { "host-bg": "#1c1b19", fg: "#cfcbc3", "menu-bg": "#232220", "list-hover": "#2d2c29", warning: "#cca700", error: "#f85149" }
+  const light = { "host-bg": "#faf9f7", fg: "#2b2926", "menu-bg": "#ffffff", "list-hover": "#f0eee9", warning: "#7c5300", error: "#a72e28" }
+  let background = dark["host-bg"]
+  const shims = {
+    document: { documentElement: {} },
+    matchMedia: () => scheme,
+    getComputedStyle: () => {
+      const tokens = new Map(Object.entries({ ...(scheme.matches ? light : dark), bg: background }))
+      return { getPropertyValue: (name: string) => tokens.get(name.slice("--fw-".length)) ?? "" }
+    },
+  }
+  const originals = Object.keys(shims).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
+  try {
+    for (const [key, value] of Object.entries(shims)) Object.defineProperty(globalThis, key, { configurable: true, value })
+    const ui = mountAppearance(true)
+    try {
+      const checkSelection = (rail: string, sheet: string) => {
+        for (const surface of [rail, sheet]) {
+          for (let i = 0; i < 12; i++) {
+            const ink = ui.style()?.[`--fw-project-${i}`]
+            assert.ok(ink && rgbContrastRatio(rgb(ink), rgb(surface)) >= 4.5, `System: ${ink} on ${surface}`)
+          }
+        }
+      }
+      assert.equal(ui.style()?.["--fw-project-0"], "#c78bee")
+      checkSelection("#3a3937", "#343330")
+      background = light["host-bg"]
+      scheme.matches = true
+      scheme.dispatchEvent(new Event("change"))
+      const system = ui.style()
+      assert.equal(system?.["--fw-project-0"], "#7a43a1")
+      checkSelection("#d5d4d2", "#e9e9e9")
+      ui.publish("github")
+      background = ui.style()!["--fw-bg"]!
+      ui.publish("system")
+      assert.deepEqual(ui.style(), system)
+    } finally { ui.dispose() }
+  } finally {
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  }
 })
 
 test("Font identifies the serving computer and only dispatches the fixed install after confirmation", async () => {

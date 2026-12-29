@@ -38,6 +38,11 @@
   padding: 0 var(--fw-s1) 0 var(--fw-s3);
 }
 .session-project-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.session-project-name {
+  align-self: stretch; padding: 0; border: 0; background: transparent; text-align: left;
+  text-decoration: underline dotted; text-underline-offset: 0.25em;
+}
+button.session-project-name:hover { text-decoration-style: solid; }
 .session-list[data-account] .session-group-label, .session-project-name { color: var(--fw-fg); font-size: var(--fw-text-sm); font-weight: 600; }
 .session-project-state { flex: 0 0 auto; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }
 .session-project-note { padding: 0 var(--fw-s3) var(--fw-s1); color: var(--fw-fg-muted); font-size: var(--fw-text-xs); line-height: var(--fw-leading-tight); overflow-wrap: anywhere; }

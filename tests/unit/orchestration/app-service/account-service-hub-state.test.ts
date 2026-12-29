@@ -51,7 +51,7 @@ function serviceHolding(slot: ProjectSlot<Runtime> | undefined): AccountService<
 async function hubReading(slot: ProjectSlot<Runtime> | undefined, assets: ControlUiAssetState, released = false): Promise<AccountHubProject | undefined> {
   let hub: AccountHubOptions | undefined
   const service = { ...serviceHolding(slot), released: () => released }
-  const registry = { list: () => [record], read: () => record, folders: () => projectFolders(record.projectRoot), forget: () => {}, watch: () => () => {} }
+  const registry = { list: () => [record], read: () => record, folders: () => projectFolders(record.projectRoot), forget: () => {}, setProjectColor: () => {}, watch: () => () => {} }
   startAccountWebAddresses({
     lane: "installed",
     hubKeyPath: "/scratch/hub.web-token",
@@ -116,10 +116,12 @@ test("hub admission gives one project a durable grant and carries each switch ta
       return { ...runtime, openBrowser: async () => "http://127.0.0.1:43200/#token=b" }
     },
   }
+  const colors: [ProjectId, number][] = []
   const registry = {
     list: () => [record, second],
     read: (id: ProjectId) => [record, second].find(project => project.id === id),
     folders: () => projectFolders(record.projectRoot), forget: () => {}, watch: () => () => {},
+    setProjectColor: (id: ProjectId, slot: number) => { colors.push([id, slot]) },
   }
   let hub!: ReturnType<typeof createAccountHubHandler>
   const hubOrigin = "http://127.0.0.1:41000"
@@ -149,6 +151,7 @@ test("hub admission gives one project a durable grant and carries each switch ta
     for (const denied of [null, "a", key]) {
       expect((await ask("feed", denied)).status).toBe(403)
       expect((await ask("forget", denied, { projectId: second.id })).status).toBe(403)
+      expect((await ask("color", denied, { projectId: second.id, slot: 3 })).status).toBe(403)
       expect((await ask("open", denied, { projectId: second.id, target: { kind: "new" } })).status).toBe(403)
     }
     const { grant, projectId } = await (await ask("enter", ticket(link))).json()
@@ -158,6 +161,9 @@ test("hub admission gives one project a durable grant and carries each switch ta
     expect((await ask("feed", grant, undefined, second.id)).status).toBe(403)
     expect((await ask("feed", grant, undefined, record.id, "http://127.0.0.1:43200")).status).toBe(403)
     expect(await (await ask("feed", grant)).text()).toBe("catalog\n")
+    expect((await ask("color", grant, { projectId: second.id, slot: 12 })).status).toBe(400)
+    expect((await ask("color", grant, { projectId: second.id, slot: 3 })).status).toBe(204)
+    expect(colors).toEqual([[second.id, 3]])
     expect(opened).toEqual([])
     const target = { kind: "session", sessionId: "duplicate", action: "markUnread" }
     expect((await ask("open", grant, { projectId: second.id, target: { ...target, action: "send" } })).status).toBe(400)
@@ -194,6 +200,7 @@ describe("a project's own address follows its record", () => {
       read: () => listed ? project : undefined,
       folders: () => projectFolders(project.projectRoot),
       forget: () => {},
+      setProjectColor: () => {},
       watch: (watcher: (id: ProjectId) => void) => {
         watchers.add(watcher)
         return () => { watchers.delete(watcher) }

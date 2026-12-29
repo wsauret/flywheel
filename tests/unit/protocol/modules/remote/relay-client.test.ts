@@ -155,7 +155,7 @@ describe("relay client presence recovery", () => {
     expect(client.snapshot().selected).toEqual(selected)
   })
 
-  test("feed and removal need protocol 134, not the newer transfer protocol", async () => {
+  test("feed and removal need protocol 134, but project colors need 136", async () => {
     const { client } = await openClient(selected)
     using attach = spyOn(channel, "attachDeviceChannel").mockRejectedValue(new Error("offline"))
     const feed = () => client.connectAccountFeed("machine", () => {}, new AbortController().signal)
@@ -167,7 +167,13 @@ describe("relay client presence recovery", () => {
     watches[0]![3]([{ ...live, id: "machine", protocolVersion: 134 }, live])
     await expect(feed()).rejects.toThrow("offline")
     await expect(forget()).rejects.toThrow("offline")
+    const color = () => client.setProjectColor("machine", selected.placementId, 1)
+    watches[0]![3]([{ ...live, id: "machine", protocolVersion: 135 }, live])
+    await expect(color()).rejects.toThrow("updated Flywheel")
     expect(attach).toHaveBeenCalledTimes(2)
+    watches[0]![3]([{ ...live, id: "machine", protocolVersion: 136 }, live])
+    await expect(color()).rejects.toThrow("offline")
+    expect(attach).toHaveBeenCalledTimes(3)
   })
 
   test("shows the picker when pairing is revoked and does not retry", async () => {

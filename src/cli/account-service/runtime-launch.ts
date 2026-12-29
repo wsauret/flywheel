@@ -163,7 +163,13 @@ export async function launchLocalRuntime(userDataRoot: string, { attach, attache
       if (project === undefined) throw new Error(`The project ${id} has no readable record on this machine.`)
       return connect(project, restoring)
     },
-    feed: { connect: attach.connectFeed, forget: attach.forgetProject, look },
+    feed: {
+      connect: attach.connectFeed, forget: attach.forgetProject, look,
+      async setProjectColor(project, slot) {
+        const answer = await attach.projects.request({ kind: "color", project, slot })
+        if (answer.kind !== "done") throw new Error("Could not change the project color.")
+      },
+    },
     accountProjects: attach.projects,
     dispose: async () => {
       attach.close()

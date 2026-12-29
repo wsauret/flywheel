@@ -830,6 +830,14 @@ Ctrl+P pins or unpins the session in front, or the selected session when the dra
 
 Lists with pins put active sessions first in Recent, then pinned inactive sessions, then other inactive sessions. Within each part, in Working and in other clients' Recent, the latest turn to start or stop comes first. Opening, closing, reading and restarting do not change that time. A session with no recorded turn takes the time of its newest message. Terminal and web lists put the current project first, then other projects by latest turn, then empty projects by last use.
 
+## PI-INTERACTION-291: Project names and tabs share a color
+
+The terminal, browser and paired phone show each project's color on its session list headings and project names, including in search results. Session titles in the list stay neutral. When terminal tabs span projects, each title takes its project's color. With one project, tab titles stay neutral. The selected tab keeps its bold title and rule. Status marks keep their own colors. For a waiting question, only the question mark takes the theme's warning color.
+
+## PI-INTERACTION-292: Choose a project color from its heading
+
+Each machine assigns twelve presets in order, starting with the most recently used projects. It takes the first free color. When all are in use, it reuses the color whose most recent use was longest ago. The person can choose another preset from the project's heading without opening the project. The choice updates across clients on that machine. The color stays through a rename, a change of order or a restart.
+
 ## PI-INTERACTION-290: Remove an unused project from the list
 
 In terminal and web session lists, an unused project's heading offers removal from the machine's list. Removing a project leaves its sessions, settings and files intact. Opening it again brings it back. A project in use stays in the list.

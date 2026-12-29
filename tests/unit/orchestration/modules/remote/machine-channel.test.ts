@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test"
+import { expect, mock, spyOn, test } from "bun:test"
 import { createHash } from "node:crypto"
 import { mkdirSync, realpathSync } from "node:fs"
 import { join } from "node:path"
@@ -62,8 +62,10 @@ test("a paired device creates, releases, lists, reopens and forgets a project ov
   const feeds: AbortSignal[] = []
   let lateWrite: string | undefined
   const title = "private session".repeat(20_000)
+  const setProjectColor = mock((_id: string, _slot: number): void => {})
   const webSessions: NonNullable<Parameters<typeof createAccountRelayService>[0]["webSessions"]> = {
     forget: known.forget,
+    setProjectColor,
     async serve(write, closed, placement) {
       feeds.push(closed)
       const bytes = new TextEncoder().encode(`${placement?.(registry.list()[0]!.id)}:${title}`)
@@ -79,7 +81,7 @@ test("a paired device creates, releases, lists, reopens and forgets a project ov
   const service = createAccountRelayService({ webSessions, userDataRoot, lane: "installed", version: "test", registry, projects, projectClone, keepAwake: NO_KEEP_AWAKE })
   try {
     // A machine with no project yet still offers to create one, under the machine's name.
-    await waitFor(() => stub.placements(identity.runtimeId).some((placement) => placement.id === identity.runtimeId))
+    await waitFor(() => client.snapshot().runtimes[0]?.placements.some((placement) => placement.id === runtimeId) === true)
     expect(stub.placements(identity.runtimeId)).toEqual([expect.objectContaining({ id: identity.runtimeId, projectLabel: machineName("installed"), state: "live" })])
     const opening: CreatedProject[] = []
     const created = await requestProjectCreation({
@@ -140,6 +142,16 @@ test("a paired device creates, releases, lists, reopens and forgets a project ov
     await waitFor(() => stub.placements(identity.runtimeId).some((item) => item.id === created.placementId))
     await expect(attachDeviceChannel(stub.url, identity.runtimeId, created.placementId, device)).rejects.toMatchObject({ reason: "runtime_unavailable" })
     expect(projects.state(projectId)).toBeUndefined()
+    const color = { type: "project.color", placementId: created.placementId, slot: 11 } as const
+    expect(decodeMachineRequest(color)).toEqual(color)
+    expect(() => decodeMachineRequest({ ...color, projectRoot })).toThrow()
+    for (const slot of [-1, 1.5, 12]) expect(() => decodeMachineRequest({ ...color, slot })).toThrow()
+    await expect(client.setProjectColor(runtimeId, foreign.placementId(projectRoot), 1)).rejects.toThrow("no longer offers")
+    await client.setProjectColor(runtimeId, created.placementId, 11)
+    expect(setProjectColor.mock.calls).toEqual([[projectId, 11]])
+    setProjectColor.mockImplementationOnce(() => { throw new Error(projectRoot) })
+    await expect(client.setProjectColor(runtimeId, created.placementId, 0)).rejects.toThrow(/^Could not save the project color\.$/)
+    expect(new TextDecoder().decode(Buffer.concat(stub.pumped))).not.toContain("project.color")
     expect(await controlProject(machine, created.placementId, "request")).toBe("released")
     expect(opened).toEqual([projectRoot])
     {
@@ -182,6 +194,8 @@ test("a paired device creates, releases, lists, reopens and forgets a project ov
     try {
       await expect(controlProject(machine, created.placementId, "request")).rejects.toThrow()
       await expect(client.forgetProject(runtimeId, created.placementId)).rejects.toThrow()
+      await expect(client.setProjectColor(runtimeId, created.placementId, 3)).rejects.toThrow()
+      expect(setProjectColor.mock.calls).toEqual([[projectId, 11], [projectId, 0]])
       expect(command).toHaveBeenCalledTimes(calls)
       expect(await requestProjectCreation({
         relay: stub.url, runtimeId: identity.runtimeId, runtimePublicKey: toBase64Url(identity.publicKey), device, repository: "owner/other",
@@ -195,6 +209,7 @@ test("a paired device creates, releases, lists, reopens and forgets a project ov
     await waitFor(() => feeds.length === 2)
     await projects.close(projectId)
     expect(await client.forgetProject(runtimeId, created.placementId)).toBe("removed")
+    await expect(client.setProjectColor(runtimeId, created.placementId, 2)).rejects.toThrow("no longer offers")
     await expect(controlProject(machine, created.placementId, "open")).rejects.toThrow("no longer offers")
     expect(explicit).toHaveBeenCalledTimes(1)
     await pairing.mutateRemotePairingStore(userDataRoot, "installed", (store) => { store.devices = [] })

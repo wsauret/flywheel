@@ -3,6 +3,8 @@ import { hostname } from "node:os"
 import { Option, Schema } from "effect"
 
 import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
+import { isProjectColorSlot } from "../../../../infra/projects/project-color.js"
+import type { ProjectStates } from "../known/project-states.js"
 import { AccountTargetSchema, type AccountTarget } from "../../../../protocol/client/projects/account-target.js"
 import type { AccountFeed } from "../connections/account-feed.js"
 import type { AccountHubOptions } from "./hub.js"
@@ -16,6 +18,7 @@ const decodeOpen = Schema.decodeUnknownOption(Schema.Struct({
   pins: Schema.optionalKey(Schema.String),
 }))
 const decodeForget = Schema.decodeUnknownOption(Schema.Struct({ projectId: Schema.NonEmptyString }))
+const decodeColor = Schema.decodeUnknownOption(Schema.Struct({ projectId: Schema.NonEmptyString, slot: Schema.Number.check(Schema.makeFilter(isProjectColorSlot)) }))
 
 interface Handoff {
   readonly projectId: string
@@ -33,6 +36,7 @@ export function createBrowserSessions(
   openProject: AccountHubOptions["openProject"],
   forgetProject: AccountHubOptions["forgetProject"],
   serve: AccountFeed["serveWeb"],
+  setProjectColor: ProjectStates["setProjectColor"],
 ) {
   const pending = new Map<string, Handoff>()
   function handoff(projectId: string, link: string, target?: AccountTarget, pins?: string): string {
@@ -71,6 +75,16 @@ export function createBrowserSessions(
     }
 
     const input: unknown = await request.json().catch(() => undefined)
+    if (operation === "color") {
+      const decoded = decodeColor(input)
+      if (Option.isNone(decoded)) return refuse(400)
+      try {
+        setProjectColor(decoded.value.projectId, decoded.value.slot)
+        return new Response(null, { status: 204, headers })
+      } catch {
+        return refuse(409)
+      }
+    }
     if (operation === "forget") {
       const decoded = decodeForget(input)
       return Option.isNone(decoded) ? refuse(400) : Response.json(await forgetProject(decoded.value.projectId), { headers })

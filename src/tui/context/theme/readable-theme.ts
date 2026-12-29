@@ -1,6 +1,6 @@
 import { RGBA } from "@opentui/core"
 import { contrastRatio, correctContrast, TEXT_MINIMUM_CONTRAST } from "../../../protocol/settings/color-contrast.js"
-import { oklchToRgb, rgbToOklch } from "./oklch.js"
+import { oklchToRgb, rgbToOklch } from "../../../protocol/settings/oklch.js"
 import type { TuiTheme } from "./tui-theme.js"
 
 const UI_SURFACES = ["background", "backgroundRaised", "backgroundPanel", "backgroundElement", "backgroundMenu"] as const

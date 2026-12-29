@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { createTextAttributes, TextRenderable, type RGBA, type TextChunk } from "@opentui/core"
+import { createTextAttributes, TextRenderable, RGBA, type TextChunk } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { createComponent } from "solid-js/web"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
@@ -103,6 +103,19 @@ describe("SessionPickerRow", () => {
     expect(await texts(fed)).toEqual(["    Session", "    +1 ~2 -3 · storefront · 5m"])
     // The catalog of a connected project is newer, once it knows the totals.
     expect(await texts({ ...fed, catalog: session({ diffStats: { added: 9, modified: 0, removed: 0 } }) })).toEqual(["    Session", "    +9 · storefront · 5m"])
+  })
+
+  it("uses one color for a project heading and a mixed row's project, not the selected title", async () => {
+    const named = { ...project, colorSlot: 0 }
+    const [heading] = await rowLines({ kind: "new", id: "new", project: named }, { selected: true })
+    const fg = chunkOf(heading, named.label)?.fg
+    expect(fg).toBeDefined()
+    expect(fg).toEqual(RGBA.fromHex("#bb8df2"))
+    for (const factsBeside of [false, true]) {
+      const lines = await rowLines(pickerRow(session(), { project: named, projectName: named.label }), { selected: true, factsBeside })
+      expect(chunkOf(lines.flat(), named.label)?.fg).toEqual(fg)
+      expect(chunkOf(lines[0], "Session")?.fg).toEqual(theme.selectedListItemText)
+    }
   })
 
   it("goes on in the next line with a title that is too long, and never cuts it", async () => {
@@ -232,12 +245,24 @@ describe("SessionPickerRow", () => {
     expect(textOf(heading)).toMatch(/^> project  asleep +\+ New$/)
     expect(chunkOf(heading, "project")?.fg).toEqual(theme.selectedListItemText)
     expect(chunkOf(heading, "+ New")?.fg).toEqual(theme.primary)
-    const [narrow, state] = await rowLines({ kind: "new", id: "new", project, state: "asleep", remove: () => {} }, { width: 26 })
+    const removable = { kind: "new", id: "new", project, state: "asleep", remove: () => {} } as const
+    const [narrow, state] = await rowLines(removable, { width: 26 })
     expect(textOf(narrow)).toMatch(/^  project +Remove  \+ New$/)
     expect(textOf(state)).toBe("  asleep")
     expect(chunkOf(narrow, "Remove")?.fg).toEqual(theme.textMuted)
+    const colored = { ...removable, project: { ...project, colorSlot: 0 }, color: () => {} }
+    for (const width of [24, 25]) {
+      expect(await texts(colored, { width })).toEqual(await texts(removable, { width }))
+    }
+    const [compact] = await rowLines(colored, { width: 26 })
+    expect(textOf(compact)).toBe("  project ◆ Remove  + New")
+    expect(chunkOf(compact, "◆ ")?.fg).toEqual(chunkOf(compact, "project")?.fg)
     expect(await texts({ kind: "more", id: "more", project, count: 204 })).toEqual(["  View all 204"])
-    expect(await texts({ kind: "search", id: "search", projects: [feedProject("data", []), feedProject("algodb", [])] }, { width: 30 })).toEqual(["  Search messages in data and…"])
+    const search = { kind: "search", id: "search", projects: [{ ...feedProject("data", []), colorSlot: 0 }, { ...feedProject("algodb", []), colorSlot: 1 }] } as const
+    expect(await texts(search, { width: 30 })).toEqual(["  Search messages in data and…"])
+    const [command] = await rowLines(search)
+    expect(chunkOf(command, "data")?.fg).toEqual(chunkOf(compact, "project")?.fg)
+    expect(chunkOf(command, "algodb")?.fg).not.toEqual(chunkOf(command, "data")?.fg)
   })
 
   it("renders a chat found by its messages with its facts, the marked matching words, and where it stands", async () => {

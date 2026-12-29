@@ -23,6 +23,7 @@ function owner(options: { readonly known?: readonly typeof record[]; readonly ho
       list: () => known,
       read: (id) => known.find((project) => project.id === id),
       folders: () => projectFolders(record.projectRoot),
+      setProjectColor: () => { throw new Error("unexpected color change") },
       forget: (id) => { known = known.filter((project) => project.id !== id) },
       watch(listener) { registryWatchers.add(listener); return () => { registryWatchers.delete(listener) } },
     },

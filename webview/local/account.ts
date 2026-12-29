@@ -120,6 +120,9 @@ export async function localAccount(
     async forget(id) {
       return decodeOutcome(await (await post("forget", grant, { projectId: id })).json())
     },
+    async setProjectColor(id, slot) {
+      await post("color", grant, { projectId: id, slot })
+    },
   }
   const pending = pendingTarget(page, `${key}:pending:${projectId}`, target, ticket !== undefined)
   return { account, ...pending, revoke: () => revoked.abort() }

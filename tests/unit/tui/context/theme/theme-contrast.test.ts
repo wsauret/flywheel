@@ -1,11 +1,12 @@
 import { describe, expect, it } from "bun:test"
-import { contrastRatio } from "../../../../../src/protocol/settings/color-contrast.js"
+import { contrastRatio, rgbContrastRatio } from "../../../../../src/protocol/settings/color-contrast.js"
+import { projectColors, PROJECT_COLORS } from "../../../../../src/protocol/settings/project-colors.js"
 import { resolveTheme, type ThemeJson } from "../../../../../src/tui/context/theme/resolve.js"
 import type { TuiTheme } from "../../../../../src/tui/context/theme/tui-theme.js"
 import { generateSystemTheme } from "../../../../../src/tui/context/theme/system-theme.js"
-import { rgbToOklab, type RgbColor } from "../../../../../src/tui/context/theme/oklab.js"
+import { rgbToOklab, type RgbColor } from "../../../../../src/protocol/settings/oklab.js"
 import { RGBA } from "@opentui/core"
-import { rgbToOklch } from "../../../../../src/tui/context/theme/oklch.js"
+import { rgbToOklch } from "../../../../../src/protocol/settings/oklch.js"
 import { subduedTheme } from "../../../../../src/tui/context/theme/readable-theme.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import githubTheme from "../../../../../src/protocol/settings/themes/github.json" with { type: "json" }
@@ -58,6 +59,27 @@ function originalColor(json: ThemeJson, key: "background" | "text" | "primary" |
   return value
 }
 
+function checkProjectColors(theme: TuiTheme) {
+  const background = channels(theme.background)
+  const backgroundDrawer = channels(theme.backgroundDrawer)
+  const backgroundDrawerSelected = channels(theme.backgroundDrawerSelected)
+  const warning = channels(theme.warning)
+  const error = channels(theme.error)
+  const colors = projectColors({ background, backgroundDrawer, backgroundDrawerSelected, warning, error })
+  expect(new Set(colors.map((color) => JSON.stringify(color))).size).toBe(PROJECT_COLORS.length)
+  for (const color of colors) {
+    for (const surface of [background, backgroundDrawer, backgroundDrawerSelected]) {
+      expect(rgbContrastRatio(color, surface)).toBeGreaterThanOrEqual(4.5)
+    }
+    for (const mark of [warning, error]) {
+      const { c, h } = rgbToOklch(mark)
+      if (c < 0.03) continue
+      const gap = Math.abs(h - rgbToOklch(color).h)
+      expect(Math.min(gap, 360 - gap)).toBeGreaterThan(35)
+    }
+  }
+}
+
 describe("built-in theme contrast", () => {
   it("keeps core interface text readable across every built-in theme", () => {
     const failures: string[] = []
@@ -67,6 +89,7 @@ describe("built-in theme contrast", () => {
       for (const mode of ["dark", "light"] as const) {
         const normal = resolveTheme(themeJson, mode)
         for (const [view, theme] of [["normal", normal], ["subdued", subduedTheme(normal)]] as const) {
+          checkProjectColors(theme)
           expect(theme.background).toEqual(originalColor(themeJson, "background", mode))
           for (const role of ["text", "primary", "error", "chatCodeComment"] as const) {
             const source = rgbToOklch(channels(originalColor(themeJson, role, mode)))
@@ -172,6 +195,7 @@ describe("system theme contrast", () => {
       expect(lightnessStep(theme, "background", "backgroundDrawer"), "chat to list").toBeGreaterThanOrEqual(0.037)
       expect(lightnessStep(theme, "backgroundDrawer", "backgroundDrawerSelected"), "list to selected row").toBeGreaterThanOrEqual(0.03)
       for (const view of [theme, subduedTheme(theme)]) {
+        checkProjectColors(view)
         for (const pair of RENDERED_PAIRS) {
           const foregroundColor = view[pair.foreground]
           const backgroundColor = view[pair.background]

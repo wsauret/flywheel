@@ -12,6 +12,7 @@ import { createListModalKeys, type ListModalKeyEvent } from "../../../../compone
 import { firstSelectableRow, matchAction } from "../../../../components/modal/select/modal-select-helpers.js"
 import { listedChatMark } from "../../../../components/notices/chat-marks.js"
 import { commandNotice } from "../../../../context/toast.js"
+import { chooseProjectColor } from "../../../../modals/session-picker/project-color-picker.js"
 import { chatName, pickerRowTime, timeAgoColumnWidth } from "../../../../modals/session-picker/picker-helpers.js"
 import { chatRowId, firstHiddenChat, heldProjectAdvice, isSelectablePickerRow, pickerRowsFor, shownPickerRows, type ConnectedCatalog, type PickerRows } from "../../../../modals/session-picker/picker-rows.js"
 import type { PickerChatRow, PickerCorruptRow, PickerFoundRow, PickerRow, SelectablePickerRow, SessionPickerResult, SessionRenameState } from "../../../../modals/session-picker/picker-types.js"
@@ -79,7 +80,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   const catalogs = createMemo<ReadonlyMap<string, ConnectedCatalog>>(() => new Map(isOpen() ? [...deps.connected()].map(([id, signals]) =>
     [id, { rows: new Map(signals.listedSessions().map((row) => [row.id, row])), errors: signals.sessionCatalogErrors() }]) : []))
   const titleRows = createMemo<PickerRows>(() => pickerRowsFor({
-    list: list(), removalFor, catalogOf: (id) => catalogs().get(id), query: filterQuery(), front: frontRow(),
+    list: list(), removalFor, colorFor, catalogOf: (id) => catalogs().get(id), query: filterQuery(), front: frontRow(),
     scoped: scope() !== undefined, previewSize: deps.previewSize?.(),
   }))
   const titleMatches = createMemo<ReadonlyMap<string, readonly string[]>>(() => {
@@ -129,7 +130,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
       return chat ? [{ kind: "found", id: chatRowId(project.id, chat.id), chat, project, pinned: pins.pinned(project.id, chat.id), found: hit, lastActiveAt: hit.lastActivityAt ?? chat.lastActiveAt, ...(catalog ? { catalog } : {}) }] : []
     })
     const label = several() ? `In messages · ${project.label}` : "In messages"
-    return found.length === 0 ? [] : [{ kind: "header", id: `header:messages:${project.id}`, label, ...(path === undefined ? {} : { path }) }, ...found]
+    return found.length === 0 ? [] : [{ kind: "header", id: `header:messages:${project.id}`, label, ...(several() ? { messageProject: project } : {}), ...(path === undefined ? {} : { path }) }, ...found]
   }))
   // The end of a list of several projects says that a search runs, and then
   // offers to search the projects that it left out. So the cursor waits for
@@ -153,7 +154,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     const rows = [...visible, ...foundRows(), ...searchRows()]
     const times = rows.flatMap((row) => row.kind === "session" || row.kind === "found" ? [pickerRowTime(row, nowMinute())] : [])
     const focused = scope()
-    return { rows, ...(focused ? { projectView: { name: focused.name, backArrow: deps.keys.closingArrow(), backToProjects } } : {}), totalMatches, capped, effectiveHighlightQuery, timeAgoWidth: timeAgoColumnWidth(times), searchingMessages: searching() }
+    return { rows, ...(focused ? { projectView: { name: focused.name, colorSlot: projectAt(focused.id)?.colorSlot, backArrow: deps.keys.closingArrow(), backToProjects } } : {}), totalMatches, capped, effectiveHighlightQuery, timeAgoWidth: timeAgoColumnWidth(times), searchingMessages: searching() }
   })
   const modalCursor = createMemo((): number => {
     const selected = selection.key()
@@ -451,6 +452,17 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     ]
   }
 
+  function colorFor({ id, label, colorSlot }: FeedProjectChats): (() => void) | undefined {
+    const { setProjectColor } = deps.chats
+    if (!setProjectColor || colorSlot === undefined) return undefined
+    const currentColor = () => projectAt(id)?.colorSlot
+    return () => chooseProjectColor(deps.modal, label, currentColor, (slot) => {
+      void setProjectColor(id, slot).catch(() => {
+        showToast({ message: `Could not save the color for ${label}`, variant: "error" })
+      })
+    })
+  }
+
   /** Only a project that nothing uses can leave the list. */
   function removalFor(project: FeedProjectChats): (() => void) | undefined {
     const { forget } = deps.chats
@@ -473,7 +485,10 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
       case "session":
       case "found": return chatActions(row)
       case "corrupt": return corruptActions(row)
-      case "new": return row.remove ? [{ ...SESSION_ROW_KEYS.removeProject, onTrigger: row.remove }] : []
+      case "new": return [
+        ...(row.color ? [{ ...SESSION_ROW_KEYS.projectColor, onTrigger: row.color }] : []),
+        ...(row.remove ? [{ ...SESSION_ROW_KEYS.removeProject, onTrigger: row.remove }] : []),
+      ]
       case "more":
       case "waiting":
       case "search": return []

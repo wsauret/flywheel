@@ -185,6 +185,10 @@ export async function createRelayHost(store: DeviceStore, options: RelayClientOp
             current()
             return client.forgetProject(runtimeId, id)
           },
+          async setProjectColor(id, slot) {
+            current()
+            return client.setProjectColor(runtimeId, id, slot)
+          },
           async open(placementId, target, leave = async commit => { commit() }) {
             const project = projectPlacements(current()).find(candidate => candidate.id === placementId)
             if (!project) throw new Error("Choose another available project.")

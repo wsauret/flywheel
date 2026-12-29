@@ -83,6 +83,10 @@ function harness(...ids: string[]) {
     },
     /** The record of a project changed, as after a use. */
     changed,
+    color(id: string, colorSlot: number) {
+      known = known.map((project) => project.id === id ? { ...project, colorSlot } : project)
+      return changed(id)
+    },
     /** The project's folder is at another path now. */
     move(id: string, projectRoot: string) {
       known = known.map((project) => project.id === id ? { ...project, projectRoot } : project)
@@ -178,6 +182,7 @@ describe("the account feed", () => {
 
   test("web readers share staged rows without host paths or failure details, and remove by the original placement", async () => {
     const h = harness("one", "two", "unknown")
+    await h.color("one", 0)
     const open = new OpenProject([chat("same", { working: true, step: "Run tests", error: true })])
     h.slot("one", { state: "open", runtime: open })
     h.slot("two", { state: "failed", error: "private failure at /work/two" })
@@ -195,7 +200,10 @@ describe("the account feed", () => {
     }, closed, (id) => aliases.get(id)))
     const snapshot = await phone.take(5)
     expect(snapshot.map(said)).toEqual(["first open reading", "second failed unreadable", "ready", "first/same same", "first open listed"])
-    expect(snapshot[0]).toMatchObject({ project: { root: "" } })
+    expect(snapshot[0]).toMatchObject({ project: { root: "", colorSlot: 0 } })
+    await h.color("one", 8)
+    expect(phone.lines.splice(0)).toMatchObject([{ project: { id: "first", colorSlot: 8 } }])
+    expect(local.lines.splice(0)).toMatchObject([{ project: { id: "one", colorSlot: 8 } }])
     expect(snapshot[3]).toMatchObject({ chat: { step: "Run tests", error: true } })
     expect(open.followers).toBe(1)
     aliases.clear()

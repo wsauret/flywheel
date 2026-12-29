@@ -155,7 +155,7 @@ function lineOf(connection: FeedConnection, row: FeedRow): string {
     return fresh(connection, row, id === known.id && chat === row.chat ? row.line : encodeAccountFeedLine({ kind: "chat", project: id, chat }))
   }
   if (project.removed) return connection.sent.delete(project.row) ? encodeAccountFeedLine({ kind: "project.removed", project: id }) : ""
-  const { lastUsedAt, waiting } = known
+  const { lastUsedAt, waiting, colorSlot } = known
   let { projectRoot: root, label, state } = known
   let { chats } = project
   const { attended } = project
@@ -175,7 +175,11 @@ function lineOf(connection: FeedConnection, row: FeedRow): string {
     if (state.kind === "starting") state = { kind: "starting" }
     if (chats.kind === "unreadable") chats = { kind: "unreadable", reason: "Chats unavailable" }
   }
-  return fresh(connection, project.row, encodeAccountFeedLine({ kind: "project", project: { id, root, label, lastUsedAt, state, attended, chats, ...(waiting === undefined ? {} : { waiting }) } }))
+  return fresh(connection, project.row, encodeAccountFeedLine({ kind: "project", project: {
+    id, root, label, lastUsedAt, state, attended, chats,
+    ...(colorSlot === undefined ? {} : { colorSlot }),
+    ...(waiting === undefined ? {} : { waiting }),
+  } }))
 }
 
 function fresh(connection: FeedConnection, row: FeedRow, line: string): string {

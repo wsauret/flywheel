@@ -463,8 +463,11 @@
  *  Version 135: paired machines support sealed discovery and one-use offers
  *  to open a released project in the other lane of the same computer.
  *  The remote view names the machine for project removal confirmations.
+ *  Version 136: account feed rows can carry a project color slot. The account
+ *  accepts the color project act and paired machines accept sealed project.color
+ *  requests and reply with project.colored.
  */
-export const RUNTIME_PROTOCOL_VERSION = 135
+export const RUNTIME_PROTOCOL_VERSION = 136
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

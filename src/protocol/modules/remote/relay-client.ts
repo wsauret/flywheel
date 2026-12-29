@@ -6,7 +6,7 @@ import { reconnectBackoffMs } from "../../runtime/reconnect-backoff.js"
 import { attachDeviceChannel, RelayRefusal, watchPresence, type PresenceWatch } from "./relay-channel.js"
 import type { MachinePicker, MachinePickerSnapshot, ProjectControl, RemoteCreation, RemotePairing, RemoteRuntimeSummary, RemoteStart } from "./machine-picker.js"
 import { parseRepository } from "../../git/repository-reference.js"
-import { connectAccountFeed, consumeProjectOffer, controlProject, discoverReleasedProjects, forgetProject, offerProject, ProjectControlFailure, type ProjectAction, type ProjectState, isMachinePlacement, requestProjectCreation, resolveLegacyPlacement } from "./project-creation.js"
+import { connectAccountFeed, consumeProjectOffer, controlProject, discoverReleasedProjects, forgetProject, offerProject, setProjectColor, ProjectControlFailure, type ProjectAction, type ProjectState, isMachinePlacement, requestProjectCreation, resolveLegacyPlacement } from "./project-creation.js"
 import { deviceIdentity, type DeviceStore, type PairedRuntime, type RemoteSelection } from "./relay-device.js"
 import { pairDevice } from "./relay-pairing.js"
 import { fromBase64Url, RELAY_PROJECT_START_TIMEOUT_MS, type Placement } from "./relay-protocol.js"
@@ -49,6 +49,8 @@ export interface RelayClient extends MachinePicker {
   /** Removes an unused placement from the list, without opening it. Rejects
    *  if the machine cannot confirm the outcome. */
   forgetProject(runtimeId: string, placementId: string): Promise<ForgetProjectOutcome>
+  /** Saves a preset without waking the project. Rejects if the machine cannot confirm it. */
+  setProjectColor(runtimeId: string, placementId: string, slot: number): Promise<void>
   /** A deliberate picker open, before selection. Rejects with the machine's
    *  reason. Older machines wake on attach instead. Never call on redial. */
   openProject(selection: RemoteSelection): Promise<void>
@@ -108,9 +110,7 @@ interface RuntimeState {
 
 function subscribe<T>(listeners: Set<T>, listener: T): () => void {
   listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
+  return () => { listeners.delete(listener) }
 }
 
 export async function createRelayClient(store: DeviceStore, { moveSelectionState }: RelayClientOptions = {}): Promise<RelayClient> {
@@ -173,23 +173,21 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     for (const listener of listeners) listener(current)
   }
 
-  function placementOf(selection: RemoteSelection): Placement | undefined {
-    return runtimes.get(selection.runtimeId)?.placements.find((placement) => placement.id === selection.placementId)
-  }
-
-  function machineVersion(state: RuntimeState): number | undefined {
-    return state.placements.find((placement) => isMachinePlacement(state.paired.runtimeId, placement))?.protocolVersion
-  }
-
-  function supportsControl(state: RuntimeState, version = 133): boolean {
-    return (machineVersion(state) ?? 0) >= version
-  }
+  const placementOf = ({ runtimeId, placementId }: RemoteSelection) => runtimes.get(runtimeId)?.placements.find((placement) => placement.id === placementId)
+  const machinePlacement = (state: RuntimeState) => state.placements.find((placement) => isMachinePlacement(state.paired.runtimeId, placement))
+  const supportsControl = (state: RuntimeState, version = 133) => (machinePlacement(state)?.protocolVersion ?? 0) >= version
 
   function accountAddress(state: RuntimeState) {
     // A saved selection can start its feed before the first presence report.
-    const version = machineVersion(state)
+    const version = machinePlacement(state)?.protocolVersion
     if (version !== undefined && version < 134) throw new Error("The session list needs an updated Flywheel on this machine.")
     return machineAddress(state)
+  }
+
+  function requirePairedRuntime(runtimeId: string): RuntimeState {
+    const state = runtimes.get(runtimeId)
+    if (!state) throw new Error("This device is not paired with that machine.")
+    return state
   }
 
   function machineAddress(state: RuntimeState) {
@@ -353,7 +351,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     publish()
     try {
       if (!placement || isMachinePlacement(runtimeId, placement)) throw new Error("Choose a project this machine still offers.")
-      if (!state.placements.some((item) => isMachinePlacement(runtimeId, item))) throw new Error("The machine is not answering. Check its connection and try again.")
+      if (!machinePlacement(state)) throw new Error("The machine is not answering. Check its connection and try again.")
       if (!supportsControl(state)) throw new Error("Release needs an updated Flywheel on this machine. Update it and try again.")
       const result = await controlProject(machineAddress(state), placementId, action)
       if (closed || runtimes.get(runtimeId) !== state) throw new Error("The machine pairing changed.")
@@ -422,7 +420,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       // The machine placement carries the machine's current name. The store
       // keeps it for while the machine sleeps; a write that fails only means
       // the next launch shows the earlier name until the machine wakes.
-      const named = placements.find((placement) => isMachinePlacement(state.paired.runtimeId, placement))?.projectLabel
+      const named = machinePlacement(state)?.projectLabel
       if (named !== undefined && named !== state.paired.label) {
         const renamed = { ...state.paired, label: named }
         state.paired = renamed
@@ -483,7 +481,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     if (current === undefined || closed || asking?.selection === current) return
     const state = runtimes.get(current.runtimeId)
     if (!state || placementOf(current) !== undefined || start?.selection === current) return
-    if (!state.placements.some((placement) => isMachinePlacement(current.runtimeId, placement))) return
+    if (!machinePlacement(state)) return
     const key = `${current.runtimeId}.${current.placementId}`
     if (earlierIds.has(key)) {
       const placementId = earlierIds.get(key)
@@ -653,8 +651,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     },
     pairingLifetime: runtimeId => runtimes.get(runtimeId)?.lifetime.signal,
     async connectAccountFeed(runtimeId, onData, signal, onRevoked) {
-      const state = runtimes.get(runtimeId)
-      if (!state) throw new Error("This device is not paired with that machine.")
+      const state = requirePairedRuntime(runtimeId)
       const lifetime = state.lifetime.signal
       try {
         lifetime.throwIfAborted()
@@ -670,9 +667,13 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       }
     },
     async forgetProject(runtimeId, placementId) {
-      const state = runtimes.get(runtimeId)
-      if (!state) throw new Error("This device is not paired with that machine.")
+      const state = requirePairedRuntime(runtimeId)
       return forgetProject(accountAddress(state), placementId, state.lifetime.signal)
+    },
+    async setProjectColor(runtimeId, placementId, slot) {
+      const state = requirePairedRuntime(runtimeId)
+      if (!supportsControl(state, 136)) throw new Error("Project colors need an updated Flywheel on this machine.")
+      return setProjectColor(machineAddress(state), placementId, slot, state.lifetime.signal)
     },
     refreshRelease,
     refreshTransfers,
@@ -699,8 +700,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       if (leftSelection) for (const listener of selectionListeners) listener(true)
     },
     async createProject(runtimeId, text, options) {
-      const state = runtimes.get(runtimeId)
-      if (!state) throw new Error("This device is not paired with that machine.")
+      const state = requirePairedRuntime(runtimeId)
       if (creation !== undefined && creation.status !== "failed") throw new Error("This device is already creating a project. Wait for it to open.")
       const repository = text.trim()
       const fail = (cause: unknown): Error => {

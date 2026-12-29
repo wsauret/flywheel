@@ -20,6 +20,7 @@ export const SESSION_ROW_KEYS = {
   markRead: { key: "ctrl+t", label: "mark read", shortLabel: "read" },
   markUnread: { key: "ctrl+t", label: "mark unread", shortLabel: "unread" },
   closeChat: { key: "ctrl+x", label: "close session" },
+  projectColor: { key: "ctrl+k", label: "choose project color", shortLabel: "color" },
   removeProject: { key: "ctrl+d", label: "remove project from the list", shortLabel: "remove project" },
 } as const satisfies { readonly [name: string]: SessionListKey }
 

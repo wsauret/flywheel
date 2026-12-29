@@ -127,6 +127,8 @@ describe("protocol package closure", () => {
         // The lowercase rule of a profile id and its codec use Effect Schema only.
         "infra/platform/auth-profile-id-schema.ts",
         "infra/platform/auth-profile-id.ts",
+        // The record and wire validate the same color slots. The validator imports nothing.
+        "infra/projects/project-color.ts",
         // Reviewed: the reasons why a project's data stays are one list for the record and the wire. The file imports nothing.
         "infra/projects/project-stay.ts",
         "infra/providers/canonical-name.ts",

@@ -1,5 +1,6 @@
 import { Key } from "@solid-primitives/keyed"
-import { batch, createEffect, createMemo, createSignal, on, Show } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
+import { PROJECT_COLORS } from "../../../../src/protocol/settings/project-colors.js"
 import { refusalStands } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createAccountGroups } from "./rows/account-items.js"
 import type { FeedProjectChats } from "../../../../src/protocol/client/session/account-feed-reader.js"
@@ -12,6 +13,13 @@ import { Sheet, SheetRow } from "../sheets/sheet.js"
 import { PlacementButton } from "./placement-button.js"
 
 export type SessionBrowser = ReturnType<typeof useSessionBrowser>
+
+/** An older feed leaves the label in its ordinary foreground. */
+export function projectColor(slot: number | undefined) {
+  return slot === undefined ? undefined : { color: `var(--fw-project-${slot})` }
+}
+
+const colorKey = (id: string) => actionKey("setting", "project-color", id)
 
 function stateOf(project: FeedProjectChats) {
   switch (project.state.kind) {
@@ -38,7 +46,7 @@ export function useSessionBrowser(newLocal: () => void) {
     const project = selected()
     return project === current ? account?.host.projectId : project
   }
-  const [picker, setPicker] = createSignal<"new" | "search">()
+  const [picker, setPicker] = createSignal<"new" | "search" | { project: string }>()
   const groups = createAccountGroups(account, local)
   const projects = createMemo(() => groups()?.projects.map(group => group.project) ?? [])
   const scoped = createMemo(() => projects().find(project => project.id === scope()))
@@ -98,27 +106,47 @@ export function useSessionBrowser(newLocal: () => void) {
   }
   function Picker() {
     const dismiss = () => setPicker(undefined)
-    return <Show when={picker()}>{kind =>
-      <Sheet title={kind() === "new" ? "New session" : "Search messages"} onClose={dismiss}>
-        <div class="session-group-label">{kind() === "new" ? "Start in" : "Search in"}</div>
+    return <Show when={picker()} keyed>{kind => {
+      if (typeof kind === "object") {
+        const id = kind.project
+        const target = createMemo(() => projects().find(project => project.id === id))
+        const choose = (slot: number) => {
+          dismiss()
+          void client.actions.run(colorKey(id), () => account!.host.setProjectColor!(id, slot), () => {
+            if (!client.signal.aborted) client.report("warning", "Could not change the project color. Try again.")
+          })
+        }
+        return <Show when={target()}>{project =>
+          <Sheet title={`Color for ${project().label}`} onClose={dismiss}>
+            <For each={PROJECT_COLORS}>{(name, slot) =>
+              <SheetRow label={<span style={projectColor(slot())}>{name}</span>} value={slot() === project().colorSlot ? "Current" : undefined}
+                onClick={() => choose(slot())} />
+            }</For>
+          </Sheet>
+        }</Show>
+      }
+      return <Sheet title={kind === "new" ? "New session" : "Search messages"} onClose={dismiss}>
+        <div class="session-group-label">{kind === "new" ? "Start in" : "Search in"}</div>
         <Show when={loading()}><div class="session-list-empty">Loading projects...</div></Show>
-        <Key each={projects().filter(p => kind() === "new" || p.id !== local())} by="id">{project =>
-          <SheetRow label={project().label} value={stateOf(project())} disabled={project().state.kind === "held"} onClick={() => {
+        <Key each={projects().filter(p => kind === "new" || p.id !== local())} by="id">{project =>
+          <SheetRow label={<span style={projectColor(project().colorSlot)}>{project().label}</span>} value={stateOf(project())} disabled={project().state.kind === "held"} onClick={() => {
             const id = project().id
-            const action = kind()
             dismiss()
-            if (action === "new") start(id)
+            if (kind === "new") start(id)
             else openProject(client, id, { kind: "search", query: filter() })
           }} />
         }</Key>
       </Sheet>
-    }</Show>
+    }}</Show>
+  }
+  function Title(props: { class?: string }) {
+    return <span class={props.class} style={projectColor(scoped()?.colorSlot)}>{title()}</span>
   }
   function Heading() {
     return <Show when={scope()} fallback={<PlacementButton title={title()} subtitle={account && subtitle()} />}>
       <button ref={node => { backButton = node }} class="ghost toolbar-back" title="All projects" aria-label="All projects" onClick={back}><Icon path={ICONS.chevronLeft} /></button>
       <span class="toolbar-heading">
-        <span class="toolbar-title"><span class="toolbar-title-text">{title()}</span></span>
+        <span class="toolbar-title"><Title class="toolbar-title-text" /></span>
         <span class="toolbar-subtitle">{subtitle()}</span>
       </span>
     </Show>
@@ -148,10 +176,12 @@ export function useSessionBrowser(newLocal: () => void) {
     get account() { return loading() && local() ? undefined : account },
     get local() { return local() },
     localVisible, loading, groups, scope, title, subtitle, filter, viewAll, back, searchAll, messages, forget, more,
+    chooseColor: account?.host.setProjectColor && ((project: string) => setPicker({ project })),
+    changingColor: (id: string) => client.actions.working(colorKey(id)),
     focusSearch: () => search.focus({ preventScroll: true }),
     actionsFor: (actions: SessionListActions, id: string) => projectActions(client, actions, id),
     previewSize: createMemo(() => client.state().settings?.sessionListPreview),
-    Heading, Search, Picker, NewButton,
+    Title, Heading, Search, Picker, NewButton,
   }
 }
 
@@ -165,9 +195,15 @@ export function ProjectHeading(props: { browser: SessionBrowser; project: FeedPr
     return project().chats.kind === "reading" ? "Reading sessions..." : "No sessions yet."
   }
   const NewButton = props.browser.NewButton
+  const changing = () => props.browser.changingColor(project().id)
   return <>
     <div class="session-project">
-      <span class="session-project-name" title={project().label}>{project().label}</span>
+      <Show when={props.browser.chooseColor} fallback={<span class="session-project-name" style={projectColor(project().colorSlot)} title={project().label}>{project().label}</span>}>
+        {choose => <button class="session-project-name" style={projectColor(project().colorSlot)}
+          aria-label={`Change color for ${project().label}`} title={`Change color for ${project().label}`} aria-haspopup="dialog"
+          aria-busy={changing() || undefined} aria-disabled={changing() || undefined}
+          onClick={() => { if (!changing()) choose()(project().id) }}>{project().label}</button>}
+      </Show>
       <Show when={stateOf(project())}>{state => <span class="session-project-state">{state()}</span>}</Show>
       <Show when={removable()}>
         <button class="ghost" title="Remove from list" aria-label={`Remove ${project().label} from list`} disabled={busy()} aria-busy={busy() || undefined}

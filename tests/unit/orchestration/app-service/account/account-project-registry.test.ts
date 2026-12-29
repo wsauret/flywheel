@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
 import * as fsPromises from "node:fs/promises"
@@ -6,7 +6,6 @@ import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:f
 import { basename, dirname, join } from "node:path"
 
 import { Log } from "../../../../../src/infra/diagnostics/log"
-import { canonicalDirectory } from "../../../../../src/infra/platform/files/directory-authorities"
 import { accountEventStoreDbFile, claimProjectWebPort, projectWebTokenPath } from "../../../../../src/infra/platform/files/paths"
 import { changeProject, openProject, projectsDir, recordedProject, type ProjectId } from "../../../../../src/infra/projects/project-records"
 import { asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types"
@@ -15,32 +14,10 @@ import { createAccountProjectRegistry } from "../../../../../src/orchestration/a
 import { createAccountService } from "../../../../../src/orchestration/app-service/account/account-service"
 import { listedProjects } from "../../../../../src/orchestration/app-service/account/known/known-projects"
 import { bring } from "../../../../../src/orchestration/app-service/place/data-files"
-import { accountAt, temporaryDirectories } from "../../../../helpers/directories"
+import { accountAt } from "../../../../helpers/directories"
+import { projectRegistryFixtures, type Registry } from "./account-project-registry-fixture"
 
-type Registry = ReturnType<typeof createAccountProjectRegistry>
-const temporaryDirectory = temporaryDirectories()
-const registries: Registry[] = []
-
-afterEach(async () => {
-  await Promise.all(registries.splice(0).map((item) => item.dispose()))
-})
-
-function fixture() {
-  const root = canonicalDirectory(temporaryDirectory("flywheel-account-projects-"), "test directory")
-  const folder = (name: string): string => {
-    const path = join(root, name)
-    mkdirSync(path)
-    return path
-  }
-  return { root, userDataRoot: join(root, "account"), folder, firstProject: folder("first"), secondProject: folder("second") }
-}
-
-/** The registry of one service. A second one in a test stands for another process: they share only the disk. */
-function registry(userDataRoot: string, now?: () => number, lane?: "installed" | "dev"): Registry {
-  const value = createAccountProjectRegistry({ ...accountAt(userDataRoot), now, lane })
-  registries.push(value)
-  return value
-}
+const { fixture, registry, registries } = projectRegistryFixtures()
 
 type FormerProject = { readonly root: string; readonly label: string; readonly at: number }
 
@@ -84,7 +61,8 @@ describe("account project registry", () => {
     const updated = projects.record({ projectRoot: firstProject, label: "Renamed" })
     const second = projects.record({ projectRoot: secondProject, label: "Second" })
 
-    expect(updated).toEqual({ id: first.id, projectRoot: firstProject, label: "Renamed", lastAttachedAt: 20, address: first.address })
+    expect(updated).toEqual({ id: first.id, projectRoot: firstProject, label: "Renamed", lastAttachedAt: 20, address: first.address, colorSlot: 0 })
+    expect(second.colorSlot).toBe(1)
     expect(projects.list()).toEqual([updated, second])
     expect(existsSync(join(firstProject, ".flywheel"))).toBeFalse()
 
@@ -99,6 +77,7 @@ describe("account project registry", () => {
     // Opened again on this machine, it is the same project.
     projects.register(projects.open(firstProject).id)
     expect(projects.list().map(({ id }) => id)).toEqual([first.id])
+    expect(projects.read(first.id)?.colorSlot).toBe(0)
   })
 
   it("keeps the destination's own lists when an older join brings another entry's markers", () => {
@@ -218,6 +197,7 @@ describe("account project registry", () => {
     expect(existsSync(join(projectsDir(userDataRoot), id, "project-lists"))).toBeFalse()
     dev.reload([id])
     expect(dev.entry(id).root).toBe(firstProject)
+    expect(dev.entry(id).colorSlot).toBeUndefined()
     expect(dev.list()).toEqual([])
 
     // The next service also sees a legacy registration that no live reader has taken up.
@@ -226,6 +206,7 @@ describe("account project registry", () => {
     expect(registry(userDataRoot, undefined, "dev").list()).toEqual([])
 
     dev.register(id)
+    expect(dev.read(id)?.colorSlot).toBe(0)
     expect(listedProjects(userDataRoot, "dev")).toMatchObject([{ id, lastAttachedAt: 100 }])
     expect(listedProjects(userDataRoot, "installed")).toEqual([])
   })
@@ -275,11 +256,13 @@ describe("account project registry", () => {
 
   it.each([2, 40])("sees each record that another process made or changed while the watch reports nothing, and looks at no other of %d", async (count) => {
     const { userDataRoot, folder } = fixture()
+    const { watch } = fs
+    // Both processes share these spies. The writer must not reload its own
+    // earlier registrations while we count the reader's work.
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: watch's overloads place the listener by their options, which one scripted function cannot state
+    using _silent = spyOn(fs, "watch").mockImplementation(((directory: string) => watch(directory, () => {})) as typeof fs.watch)
     const there = registry(userDataRoot, () => 90_000)
     const known = Array.from({ length: count }, (_, index) => there.record({ projectRoot: folder(`p${index}`), label: `p${index}` }).id)
-    const { watch } = fs
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: watch's overloads place the listener by their options, which one scripted function cannot state
-    using _silent = spyOn(fs, "watch").mockImplementationOnce(((directory: string) => watch(directory, () => {})) as typeof fs.watch)
     const here = createAccountProjectRegistry({ ...accountAt(userDataRoot), revalidateMs: 1 })
     registries.push(here)
     const heard: ProjectId[] = []
@@ -361,10 +344,11 @@ describe("account project registry", () => {
     const { root, userDataRoot, firstProject } = fixture()
     const projects = registry(userDataRoot, () => 5)
     const { id, address } = projects.record({ projectRoot: firstProject, label: "first" })
+    projects.setProjectColor(id, 5)
     const heard: ProjectId[] = []
     projects.watch((changed) => { heard.push(changed) })
     renameSync(firstProject, join(root, "renamed"))
-    const renamed = { id, address, projectRoot: join(root, "renamed"), label: "renamed", lastAttachedAt: 5 }
+    const renamed = { id, address, projectRoot: join(root, "renamed"), label: "renamed", lastAttachedAt: 5, colorSlot: 5 }
     using reads = spyOn(fs, "readFileSync")
 
     expect(projects.list()).toEqual([renamed])
@@ -379,6 +363,7 @@ describe("account project registry", () => {
     expect(projects.list()).toEqual([renamed])
     expect(projects.directories(id)).toMatchObject({ projectRoot: join(root, "renamed"), executionCwd: join(root, "renamed"), userDataRoot })
     expect(projects.isAt(id, firstProject)).toBeFalse()
+    expect(registry(userDataRoot).read(id)).toEqual(renamed)
   })
 
   it("names two folders that swapped their names, and one whose path another folder took, where each of them is", async () => {
@@ -463,8 +448,8 @@ describe("an account that v0.1.7 wrote", () => {
   it("gets an entry for each project whose folder exists, with its id, label, last use, port, and key", async () => {
     const { root, userDataRoot, firstProject, secondProject } = fixture()
     const former = writtenByV017(userDataRoot)
-    await former.use({ root: secondProject, label: "Second", at: 20 })
     await former.use({ root: firstProject, label: "First", at: 10 })
+    await former.use({ root: secondProject, label: "Second", at: 20 })
     await former.use({ root: join(root, "gone"), label: "gone", at: 30 })
     const before = await former.snapshot()
     // A command of this release lists them before any service of it ran, and writes nothing.
@@ -476,6 +461,8 @@ describe("an account that v0.1.7 wrote", () => {
     const secondPort = claimProjectWebPort(secondProject, new Set())
     const byLabel = new Map(projects.list().map((project) => [project.label, project]))
     expect([...byLabel.keys()].toSorted()).toEqual(["First", "Second"])
+    expect(byLabel.get("Second")?.colorSlot).toBe(0)
+    expect(byLabel.get("First")?.colorSlot).toBe(1)
     expect(byLabel.get("Second")).toMatchObject({ projectRoot: secondProject, lastAttachedAt: 20, address: { name: secondProject, port: secondPort } })
     expect(byLabel.get("First")).toMatchObject({ projectRoot: firstProject, lastAttachedAt: 10, address: { name: firstProject, port: claimProjectWebPort(firstProject, new Set([secondPort])) } })
     expect(projects.entry(byLabel.get("First")!.id).formerId).toBe("id-of-First")

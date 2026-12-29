@@ -6,7 +6,7 @@ import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.
 import twilightTheme from "../../../../../src/protocol/settings/themes/twilight.json" with { type: "json" }
 import charcoalTheme from "../../../../../src/protocol/settings/themes/charcoal.json" with { type: "json" }
 import githubTheme from "../../../../../src/protocol/settings/themes/github.json" with { type: "json" }
-import { rgbToOklch } from "../../../../../src/tui/context/theme/oklch"
+import { rgbToOklch } from "../../../../../src/protocol/settings/oklch"
 import { THEMES } from "../../../../../src/protocol/settings/themes.js"
 
 /** A theme with the default theme's colors and only `styles` of its own,

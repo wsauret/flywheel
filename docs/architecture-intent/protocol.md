@@ -413,7 +413,7 @@ Not: A change to a manifest field or a home-screen head tag that asks people to 
 
 ## ARCH-PROTOCOL-071: One account feed reports projects and their chats
 
-The account socket offers one feed of its lane's listed projects with their state and of each project's listed chats: title, latest turn, working, question, stop, and unread state. It follows open projects from the state that their compositions already hold, without holding them open. The service keeps the catalog between clients. A closed project's store remains authoritative. The service can resume a derived index only after proving its source and applying later changes. A reconnect starts from a current snapshot of whole rows. A client that lists or pages across projects reads this feed.
+The account socket offers one feed of its lane's listed projects with their state and color preset and of each project's listed chats: title, latest turn, working, question, stop, and unread state. It follows open projects from the state that their compositions already hold, without holding them open. The service keeps the catalog between clients. A closed project's store remains authoritative. The service can resume a derived index only after proving its source and applying later changes. A reconnect starts from a current snapshot of whole rows. A client that lists or pages across projects reads this feed.
 Because: A finished chat does not keep its project open, so a closed project can hold chats that need the person.
 Not: Serving saved rows without checking the project store for changes by another process.
 

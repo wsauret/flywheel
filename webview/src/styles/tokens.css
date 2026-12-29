@@ -99,7 +99,8 @@
   /* Ground and text. A warm near-black with warm greys over it, the way the
      panel reads in the editor: no blue cast anywhere, so the surface feels
      soft rather than cold, and text sits a few steps below white. */
-  --fw-bg: #1c1b19;
+  --fw-host-bg: #1c1b19;
+  --fw-bg: var(--fw-host-bg);
   --fw-fg: #cfcbc3;
   --fw-fg-muted: #9b968c;
   /* The conversation itself is the brightest text on the surface; tool rows
