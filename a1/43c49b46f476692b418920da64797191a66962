@@ -1,0 +1,56 @@
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 159-164
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 497-500
+src/infra/platform/files/paths.ts
+  h_4b47e9e4a8b456 358-363
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-home.ts
+  h_4b47e9e4a8b456 7,9,11-13,43-84,89-93,97-104
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-pool.ts
+  h_4b47e9e4a8b456 14,100-101,108
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 6,34,50,206,223,643-648,654-657,704,733
+src/orchestration/app-service/account/file-event-service-watch.ts
+  h_4b47e9e4a8b456 1-124
+src/orchestration/app-service/account/projects/project-control-runtime.ts
+  h_4b47e9e4a8b456 581-582
+src/orchestration/app-service/account/replacement-owner.ts
+  h_4b47e9e4a8b456 5-7,56-72
+src/orchestration/app-service/account/web-serving/account-web-addresses.ts
+  h_4b47e9e4a8b456 1-12
+src/orchestration/session/persistence/storage/session-artifacts.ts
+  h_4b47e9e4a8b456 33,318-319,326,331,344,367-383,400,421-441
+tests/integration/local/replacement-handover.test.ts
+  h_4b47e9e4a8b456 45-46,50
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/_bash-mutations-harness.ts
+  h_4b47e9e4a8b456 151,188-192
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-pool.test.ts
+  h_4b47e9e4a8b456 2,7,129-247
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-reuse.test.ts
+  h_4b47e9e4a8b456 484-485
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutation-evidence.test.ts
+  h_4b47e9e4a8b456 11,257
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutations-reuse.test.ts
+  h_4b47e9e4a8b456 20,49
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutations-uncaptured.test.ts
+  h_4b47e9e4a8b456 12,105
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutations.test.ts
+  h_4b47e9e4a8b456 20,51
+tests/unit/orchestration/app-service/account-service-hub-state.test.ts
+  h_4b47e9e4a8b456 5
+tests/unit/orchestration/app-service/account/file-event-service-watch.test.ts
+  h_4b47e9e4a8b456 1-197
+tests/unit/orchestration/session/scratch-retention.test.ts
+  h_4b47e9e4a8b456 1,9-10,109-171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a143c49b46f476692b418920da64797191a66962",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
