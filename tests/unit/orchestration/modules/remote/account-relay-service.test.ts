@@ -412,6 +412,9 @@ describe("account relay service", () => {
 
       expect(await answersTo(service, { type: "remote.project.forget", projectRoot: root })).toEqual([{ type: "result", kind: "committed" }])
       expect(registry.list()).toEqual([])
+      await opens.get("Project")!({ type: "open", channelId: "stale", ticket: "stale", kind: "device", deviceId: "phone" }, (frame) => { answers.push(frame); return true })
+      expect(answers.at(-1)).toEqual({ type: "decline", channelId: "stale", reason: "start_failed" })
+      expect(opened).toBe(0)
       expect(await answersTo(service, { type: "remote.project.forget", projectRoot: root })).toEqual([{ type: "result", kind: "rejected", message: `No project is recorded at ${root}` }])
     } finally {
       await projects.dispose()

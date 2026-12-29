@@ -928,11 +928,11 @@ A launch with the project root option, else a nonempty matching environment sett
 
 ## PI-INTERACTION-069: The account home opens as a project only when named
 
-A launch never finds or falls back to the account home as its project. From there, a terminal opens the project used last on this machine, else offers a project on a paired machine. A headless launch, the web command, and a terminal with neither refuse when the account home is the only candidate. The refusal says that the account home holds the account's settings and that running Flywheel elsewhere starts a project there. Commands that work on the account, such as the serve and kill commands, still run from the account home.
+A launch never finds or falls back to the account home as its project. From there, a terminal opens the project used last in this copy of Flywheel, else offers a project on a paired machine. A headless launch, the web command, and a terminal with neither refuse when the account home is the only candidate. The refusal says that the account home holds the account's settings and that running Flywheel elsewhere starts a project there. Commands that work on the account, such as the serve and kill commands, still run from the account home.
 
 ## PI-INTERACTION-242: One terminal holds the sessions of every project
 
-One terminal lists the sessions of every project that this machine has opened, and its tabs can hold sessions of several projects. Its start folder sets only the project of the first session. Everything on the screen follows the session in front: project, branch, shell directory, file mentions, settings, models and profile. A notice from another project names it, and its login or cost questions wait until one of its sessions is in front. A terminal on another machine shows one project.
+One terminal lists the sessions of the projects listed in this copy of Flywheel, and its tabs can hold sessions of several projects. Its start folder sets only the project of the first session. Everything on the screen follows the session in front: project, branch, shell directory, file mentions, settings, models and profile. A notice from another project names it, and its login or cost questions wait until one of its sessions is in front. A terminal on another machine shows one project.
 
 ## PI-INTERACTION-243: A project that is asleep keeps its sessions in the list
 
@@ -1064,7 +1064,7 @@ A renamed or moved project directory opens with its sessions and settings. When 
 
 ## PI-INTERACTION-257: A project's sessions outlive its directory
 
-Deleting a project directory keeps the project's sessions and settings. One view shows every project with its directory, number of sessions, size, and last use, also a project whose directory is gone. There the person can delete the data of a project after a confirmation that names it. Forgetting a project takes it out of the other lists and keeps its data.
+Deleting a project directory keeps the project's sessions and settings. One view shows every project with its directory, number of sessions, size, and last use, also a project whose directory is gone. There the person can delete the data of a project after a confirmation that names it. Installed and development Flywheel share the project and its data but keep separate lists and last use times. Forgetting a project removes it from the other lists of that copy only and keeps its data.
 
 ## PI-INTERACTION-258: Sessions of a Flywheel in a container join the project
 

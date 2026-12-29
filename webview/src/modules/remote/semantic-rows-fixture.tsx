@@ -2,6 +2,7 @@ import { createRoot, createSignal } from "solid-js"
 import { mountSemanticComponent, type SemanticPublication } from "../../test-support/semantic-rows-fixture.js"
 import type { FakeConnectionScript } from "../../test-support/runtime-connection-fixture.js"
 import type { RemoteHostCapability, RemoteHostSnapshot } from "../../host.js"
+import { useClient } from "../../app/client-context.js"
 import { RemoteSheet } from "./sheet.js"
 import { RuntimesSheet } from "./runtimes.js"
 
@@ -9,7 +10,7 @@ import { RuntimesSheet } from "./runtimes.js"
 const UNPAIRED: RemoteHostSnapshot = { deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [] }
 
 /** Mounts remote surfaces with immutable client and host publications. */
-export function mountSemanticRows(kind: "remote" | "machines", initial: SemanticPublication, options: { snapshot?: RemoteHostSnapshot; setLabel?: (label: string) => Promise<void>; connection?: FakeConnectionScript } = {}) {
+export function mountSemanticRows(kind: "remote" | "machines", initial: SemanticPublication, options: { snapshot?: RemoteHostSnapshot; transfers?: Pick<NonNullable<RemoteHostCapability["projects"]>, "refreshTransfers" | "openInOtherLane">; setLabel?: (label: string) => Promise<void>; connection?: FakeConnectionScript } = {}) {
   return createRoot(dispose => {
     const [snapshot, setSnapshot] = createSignal(options.snapshot ?? UNPAIRED)
     const listeners = new Set<(value: RemoteHostSnapshot) => void>()
@@ -18,6 +19,7 @@ export function mountSemanticRows(kind: "remote" | "machines", initial: Semantic
       snapshot,
       onChange(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
       projects: {
+        ...options.transfers,
         refreshRelease: async (target) => { mounted.calls().push([target, "refresh"]) },
         openProject: async (target) => { mounted.calls().push([target, "open"]) },
         releaseProject: async (target, action) => { mounted.calls().push([target, action]) },
@@ -29,8 +31,16 @@ export function mountSemanticRows(kind: "remote" | "machines", initial: Semantic
       createProject: async () => { throw new Error("The fixture creates no project") },
     }
     const mounted = mountSemanticComponent(kind === "remote" ? RemoteSheet : RuntimesSheet, initial, options.connection, { remote })
+    const client = useClient()
+    const confirm = client.confirm
+    const titles: string[] = []
+    Object.assign(client, { confirm(...args: Parameters<typeof confirm>) {
+      titles.push(args[0].title)
+      return confirm(...args)
+    } })
     return {
       ...mounted,
+      titles,
       dispose() { mounted.dispose(); dispose() },
       publishSnapshot(next: RemoteHostSnapshot) { setSnapshot(next); for (const listener of listeners) listener(next) },
     }

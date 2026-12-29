@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { join } from "node:path"
 
+import { createAccountProjectRegistry } from "../../../../../src/orchestration/app-service/account/account-project-registry.js"
 import type { AccountServiceInstallation } from "../../../../../src/orchestration/app-service/account/installation/account-service-platform.js"
 import { runDevices, runPair, runProjects, runStatus } from "../../../../../src/orchestration/modules/remote/cli/index.js"
 import { mutateRemotePairingStore, readRemotePairingStore } from "../../../../../src/orchestration/modules/remote/remote-pairing-store.js"
@@ -113,6 +114,20 @@ describe("flywheel remote devices revoke", () => {
     expect(process.exitCode).toBe(1)
     expect(readRemotePairingStore(directories.userDataRoot, "dev").devices).toEqual([PHONE])
   })
+})
+
+test("remote projects and status show only the command's lane", async () => {
+  const { directories, lines, io } = account()
+  const registry = createAccountProjectRegistry({ ...directories, lane: "installed" })
+  try {
+    registry.record({ projectRoot: temporaryDirectory("installed-only-"), label: "Other" })
+    await runProjects([], { directories, accountRequest: accountService(committed).accountRequest }, io)
+    await runStatus(directories, unusedLauncher(), io, installation(false, undefined))
+    expect(lines[0]).toContain("No projects")
+    expect(lines).toContain("Projects:  0")
+  } finally {
+    await registry.dispose()
+  }
 })
 
 describe("flywheel remote projects forget", () => {

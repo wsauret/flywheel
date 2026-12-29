@@ -102,7 +102,7 @@ export function newsOfFormerProjects(former: readonly FormerProject[], recorded:
     const { root, formerId, label, lastAttachedAt, port } = project
     const known = recorded.find(({ address }) => address.name === root) ?? recorded.find((candidate) => candidate.root === root && candidate.displaced === undefined)
     // The project has another folder now, or an earlier start took it over.
-    if (known !== undefined && (known.root !== root || known.displaced || known.formerId !== undefined || known.address.name !== root)) return []
+    if (known !== undefined && (known.root !== root || known.displaced || known.forgottenAt !== undefined || known.formerId !== undefined || known.address.name !== root)) return []
     return [{ former: project, recorded: known, change: { formerId, label, lastAttachedAt: Math.max(lastAttachedAt, known?.lastAttachedAt ?? 0), address: { name: root, port } } }]
   })
 }

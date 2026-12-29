@@ -256,7 +256,7 @@ describe("a shipped module noun", () => {
     const projectStore = resolveEventStoreDbFile(projectStateDir(projectRoot))
     mkdirSync(dirname(projectStore), { recursive: true })
     await createRuntimeEventStore(projectStore).close()
-    const registry = createAccountProjectRegistry(directories)
+    const registry = createAccountProjectRegistry({ ...directories, lane: "dev" })
     await registry.record({ projectRoot, label: "app", lastAttachedAt: 1 })
     await registry.dispose()
     const files = [

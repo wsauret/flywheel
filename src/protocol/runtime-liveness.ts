@@ -460,8 +460,11 @@
  *  requests. Account attaches distinguish explicit opens from reconnects.
  *  Version 134: a paired machine serves the session feed and accepts project
  *  removal. Feed rows can carry tool intent, error and resume hints.
+ *  Version 135: paired machines support sealed discovery and one-use offers
+ *  to open a released project in the other lane of the same computer.
+ *  The remote view names the machine for project removal confirmations.
  */
-export const RUNTIME_PROTOCOL_VERSION = 134
+export const RUNTIME_PROTOCOL_VERSION = 135
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

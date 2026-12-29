@@ -10,7 +10,7 @@ import * as serving from "../../../../../src/orchestration/app-service/runtime/p
 import * as pairing from "../../../../../src/orchestration/modules/remote/remote-pairing-store.js"
 import { createAccountProjectClone } from "../../../../../src/orchestration/app-service/account/project-management/account-project-clone.js"
 import { ensureRemoteIdentity } from "../../../../../src/orchestration/modules/remote/pairing/remote-identity.js"
-import { ProjectControlFailure, controlProject, decodeMachineRequest, requestProjectCreation, resolveLegacyPlacement, type CreatedProject } from "../../../../../src/protocol/modules/remote/project-creation.js"
+import { ProjectControlFailure, consumeProjectOffer, controlProject, discoverReleasedProjects, offerProject, decodeMachineRequest, requestProjectCreation, resolveLegacyPlacement, type CreatedProject, type ProjectOffer } from "../../../../../src/protocol/modules/remote/project-creation.js"
 import { attachDeviceChannel } from "../../../../../src/protocol/modules/remote/relay-channel.js"
 import { toBase64Url } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
 import { accountAt, temporaryDirectories } from "../../../../helpers/directories.js"
@@ -21,7 +21,7 @@ import { createProjectStates } from "../../../../../src/orchestration/app-servic
 import { openTerminalDeviceStore } from "../../../../../src/orchestration/modules/remote/terminal/terminal-device-store.js"
 import { createRelayClient } from "../../../../../src/protocol/modules/remote/relay-client.js"
 import { deviceIdentity } from "../../../../../src/protocol/modules/remote/relay-device.js"
-import { waitFor } from "./_remote-device-fixtures.js"
+import { deviceIdentity as makeDevice, waitFor } from "./_remote-device-fixtures.js"
 
 const temporary = temporaryDirectories()
 
@@ -109,6 +109,14 @@ test("a paired device creates, releases, lists, reopens and forgets a project ov
     expect(await client.forgetProject(runtimeId, legacy)).toBe("unknown")
     const release = { type: "project.control", placementId: created.placementId, action: "request" } as const
     expect(decodeMachineRequest(release)).toEqual(release)
+    const discover = { type: "project.releases" } as const
+    const offer = { type: "project.offer", placementId: created.placementId } as const
+    const consume = { type: "project.consume", ticket: crypto.randomUUID() } as const
+    for (const request of [discover, offer, consume]) {
+      expect(decodeMachineRequest(request)).toEqual(request)
+      expect(() => decodeMachineRequest({ ...request, projectRoot })).toThrow()
+      expect(() => decodeMachineRequest({ ...request, projectId: "other" })).toThrow()
+    }
     expect(() => decodeMachineRequest({ ...release, projectRoot })).toThrow()
     const projectId = registry.list()[0]!.id
     using command = spyOn(projects, "release")
@@ -126,6 +134,7 @@ test("a paired device creates, releases, lists, reopens and forgets a project ov
     const failure = controlProject(machine, created.placementId, "status")
     await expect(failure).rejects.toBeInstanceOf(ProjectControlFailure)
     await expect(failure).rejects.toThrow("release")
+    expect((await discoverReleasedProjects(machine)).released).toEqual([])
     expect(await controlProject(machine, created.placementId, "request")).toBe("released")
     expect(await controlProject(machine, created.placementId, "status")).toBe("released")
     await waitFor(() => stub.placements(identity.runtimeId).some((item) => item.id === created.placementId))
@@ -201,4 +210,141 @@ test("a paired device creates, releases, lists, reopens and forgets a project ov
     await registry.dispose()
     stub.stop()
   }
+})
+
+test("a sealed offer opens exactly the released project once, only for the same device paired in both lanes", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const root = realpathSync(temporary("flywheel-relay-transfer-"))
+  const userDataRoot = join(root, ".flywheel")
+  const stub = startRelayStub()
+  cleanup.defer(() => stub.stop())
+  const phone = await makeDevice()
+  const other = await makeDevice()
+  const paired = (key: typeof phone, pairedAt = 1) => ({ id: key.id, label: "Phone", publicKey: toBase64Url(key.publicKey), pairedAt })
+  const registry = createAccountProjectRegistry(accountAt(userDataRoot))
+  cleanup.defer(() => registry.dispose())
+  const record = (name: string) => {
+    const projectRoot = join(root, name, "same")
+    mkdirSync(projectRoot, { recursive: true })
+    return registry.record({ projectRoot, label: "same" })
+  }
+  const project = record("one")
+  const duplicate = record("two")
+  const dev = createAccountProjectRegistry({ ...accountAt(userDataRoot), lane: "dev" })
+  cleanup.defer(() => dev.dispose())
+  dev.register(duplicate.id)
+  const hold = async () => { throw new Error("inhibitor unavailable") }
+  const machine = async (lane: "dev" | "installed") => {
+    const identity = await ensureRemoteIdentity(userDataRoot, lane)
+    await pairing.mutateRemotePairingStore(userDataRoot, lane, (store) => {
+      store.relayUrl = stub.url
+      store.devices = lane === "installed" ? [paired(phone)] : [paired(other), paired(phone)]
+    })
+    const local = lane === "installed" ? registry : dev
+    const openProject = async () => ({ dispose: async () => {} })
+    const projects = createAccountService({
+      releases: local.projectReleases(lane), selectDirectories: local.directories, isAt: local.isAt,
+      recordTrustedAttach: local.register, openProject,
+    })
+    cleanup.defer(() => projects.dispose())
+    projects.openAdmission()
+    const service = createAccountRelayService({
+      userDataRoot, lane, version: "test", registry: local, projects, keepAwake: lane === "installed" ? NO_KEEP_AWAKE : { ...NO_KEEP_AWAKE, hold },
+      projectClone: { clone: async () => { throw new Error("unexpected clone") } },
+    })
+    cleanup.defer(() => service.dispose())
+    const address = (key = phone) => ({
+      device: { ...key, deviceId: key.id }, relay: stub.url, runtimeId: identity.runtimeId, runtimePublicKey: toBase64Url(identity.publicKey),
+    })
+    await waitFor(() => stub.placements(identity.runtimeId).some(({ id }) => id === identity.runtimeId))
+    return { identity, address, projects }
+  }
+  const from = await machine("installed")
+  const source = from.address()
+  const id = from.identity.placementId(project.address.name)
+  await waitFor(() => stub.placements(source.runtimeId).some((item) => item.id === id))
+  await controlProject(source, id, "request")
+  expect(await discoverReleasedProjects(source)).toEqual({ released: [id] })
+  await expect(offerProject(source, id)).rejects.toBeInstanceOf(ProjectControlFailure)
+  const to = await machine("dev")
+  const destination = to.address()
+  const target = to.identity.placementId(project.address.name)
+  const offer = () => offerProject(source, id)
+  const take = ({ ticket }: ProjectOffer) => consumeProjectOffer(destination, ticket)
+  const refuses = (request: Promise<unknown>) => expect(request).rejects.toBeInstanceOf(ProjectControlFailure)
+  await refuses(controlProject(destination, target, "open"))
+  const peer = { lane: "dev", runtimeId: destination.runtimeId } as const
+  {
+    using list = spyOn(registry, "list")
+    using read = spyOn(registry, "read")
+    using reload = spyOn(registry, "reload")
+    expect(await discoverReleasedProjects(source)).toEqual({ released: [id], destination: { ...peer, eligible: [id] } })
+    expect(list).not.toHaveBeenCalled()
+    expect(read).not.toHaveBeenCalled()
+    expect(reload).not.toHaveBeenCalled()
+  }
+  await refuses(offerProject(source, target))
+  const first = await offer()
+  expect(first).toEqual({ ...peer, ticket: expect.any(String) })
+  await refuses(consumeProjectOffer(to.address(other), first.ticket))
+  await refuses(consumeProjectOffer(source, first.ticket))
+  {
+    const later = Date.now() + 31_000
+    using _clock = spyOn(Date, "now").mockReturnValue(later)
+    await refuses(take(first))
+  }
+  for (const lane of ["dev", "installed"] as const) {
+    const pending = await offer()
+    await pairing.mutateRemotePairingStore(userDataRoot, lane, (store) => {
+      store.devices = store.devices.map((device) => device.id === phone.id ? paired(phone, 2) : device)
+    })
+    await refuses(take(pending))
+  }
+  const old = await offer()
+  await controlProject(source, id, "open")
+  await refuses(offer())
+  expect((await discoverReleasedProjects(source)).released).toEqual([])
+  await controlProject(source, id, "request")
+  await waitFor(() => stub.placements(source.runtimeId).some((item) => item.id === id))
+  await refuses(take(old))
+  const hidden = await offer()
+  registry.forget(project.id)
+  await refuses(take(hidden))
+  expect((await discoverReleasedProjects(source)).released).toEqual([])
+  registry.register(project.id)
+  await waitFor(() => stub.placements(source.runtimeId).some((item) => item.id === id))
+  const listed = await offer()
+  dev.register(project.id)
+  const stale = take(listed)
+  await refuses(stale)
+  await expect(stale).rejects.toThrow("in Dev")
+  const unavailable = offer()
+  await refuses(unavailable)
+  await expect(unavailable).rejects.toThrow("in Dev")
+  expect((await discoverReleasedProjects(source)).destination?.eligible).toEqual([])
+  {
+    // Forget during discovery, before the Installed registry can receive the file change.
+    const releases = registry.readProjectReleases
+    using _forget = spyOn(registry, "readProjectReleases").mockImplementationOnce((lane) => {
+      dev.forget(project.id)
+      return releases(lane)
+    })
+    expect((await discoverReleasedProjects(source)).destination?.eligible).toEqual([id])
+  }
+  using explicit = spyOn(to.projects, "open").mockRejectedValueOnce(new Error("start failed"))
+  const failed = await offer()
+  await refuses(take(failed))
+  await refuses(take(failed))
+  expect(dev.read(project.id)).toBeUndefined()
+  const superseded = await offer()
+  const current = await offer()
+  await refuses(take(superseded))
+  const results = await Promise.allSettled([take(current), take(current)])
+  expect(results.filter((result) => result.status === "fulfilled")).toEqual([{ status: "fulfilled", value: target }])
+  await refuses(take(current))
+  expect(explicit.mock.calls).toEqual([[project.id, "explicit open"], [project.id, "explicit open"]])
+  expect(dev.read(project.id)?.projectRoot).toBe(project.projectRoot)
+  expect(await controlProject(source, id, "status")).toBe("released")
+  const pumped = Buffer.concat(stub.pumped)
+  for (const secret of ["project.releases", "project.offer", "project.consume", current.ticket, project.projectRoot]) expect(pumped.indexOf(secret)).toBe(-1)
 })

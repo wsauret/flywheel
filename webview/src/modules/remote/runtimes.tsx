@@ -1,12 +1,14 @@
-import { createSignal, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import { lingerNotice } from "../../../../src/protocol/client/copy/process-initiation-copy.js"
 import { canCreateProject, creationDetail, creationOn, machineStatus, projectPlacements, projectStatus, type ProjectControl, type RemoteRuntimeSummary } from "../../../../src/protocol/modules/remote/machine-picker.js"
+import type { RelayClient } from "../../../../src/protocol/modules/remote/relay-client.js"
 import type { Placement } from "../../../../src/protocol/modules/remote/relay-protocol.js"
 import type { RemoteHostCapability, RemoteHostSnapshot } from "../../host.js"
 import { useClient } from "../../app/client-context.js"
 import { actionKey } from "../../client/action-key.js"
+import { FORGET_PROJECT_DETAIL } from "./mutation.js"
 import { InstallGuide } from "./install-guide.js"
 import { Icon, ICONS, Mark } from "../../app/controls/icons.js"
 import { Sheet, SheetEmpty } from "../../app/sheets/sheet.js"
@@ -46,7 +48,7 @@ function placementDetail(placement: Placement, snapshot: RemoteHostSnapshot, run
     case "status": return { text: "Checking release...", warn: false }
     case "open": return { text: "Opening...", warn: false }
     case "waiting": return { text: "Waiting for work to finish. Open to manage it.", warn: false }
-    case "released": return { text: "Released. Open to use this lane again.", warn: false }
+    case "released": return { text: control.message ?? "Released. Open to use this lane again.", warn: control.message !== undefined }
     case "retry":
     case "openFailed":
     case "failed": return { text: control.message, warn: true }
@@ -123,17 +125,25 @@ function RuntimeList(props: { readonly remote: RemoteHostCapability; readonly sn
   const client = useClient()
   const controller = new AbortController()
   onCleanup(() => controller.abort())
+  // A second pairing or a change to its list can change the first lane's offer.
+  // Control replies publish snapshots too, but do not change presence.
+  const refreshTransfers = props.remote.projects?.refreshTransfers
+  if (refreshTransfers) {
+    const fingerprint = createMemo(() => JSON.stringify(props.snapshot.runtimes.map(({ runtimeId, presence, placements }) => [runtimeId, presence, placements])))
+    createEffect(on(fingerprint, () => {
+      for (const runtime of props.snapshot.runtimes) void refreshTransfers(runtime.runtimeId)
+    }))
+  }
   let lastChoice = 0
-  const open = async (runtime: RemoteRuntimeSummary, placement: Placement) => {
+  const open = async (runtime: RemoteRuntimeSummary, placement: Placement, transfer?: RelayClient["openInOtherLane"]) => {
     const choice = ++lastChoice
-    const selection = { runtimeId: runtime.runtimeId, placementId: placement.id }
-    if (placement.state === "dormant" && props.remote.projects) {
-      try {
-        await props.remote.projects.openProject(selection)
-      } catch {
-        // The placement row keeps the reason and offers another attempt.
-        return
-      }
+    let selection = { runtimeId: runtime.runtimeId, placementId: placement.id }
+    try {
+      if (transfer) selection = await transfer(selection)
+      else if (placement.state === "dormant" && props.remote.projects) await props.remote.projects.openProject(selection)
+    } catch {
+      // The placement row keeps the reason and offers another attempt.
+      return
     }
     if (controller.signal.aborted || choice !== lastChoice) return
     props.remote.select(selection)
@@ -161,9 +171,10 @@ function RuntimeList(props: { readonly remote: RemoteHostCapability; readonly sn
   // view says whether that machine starts runtimes for phones, and it takes the
   // request to stop offering one of that machine's projects.
   const attachedTo = (runtime: RemoteRuntimeSummary) => props.snapshot.selected?.runtimeId === runtime.runtimeId ? client.state().modules.remote : undefined
-  const forgetProject = async (placement: Placement) => {
-    const confirmed = await client.confirm({ title: `Stop offering ${placement.projectLabel}?`, detail: "Paired devices will no longer be able to start Flywheel for this project. Opening it on the machine while paired offers it again.", confirmLabel: "Stop offering", destructive: true }, controller.signal)
-    if (!confirmed || controller.signal.aborted) return
+  const forgetLabel = (runtime: RemoteRuntimeSummary, placement: Placement) => `Stop offering ${placement.projectLabel} on ${runtime.label}`
+  const forgetProject = async (runtime: RemoteRuntimeSummary, placement: Placement) => {
+    const confirmed = await client.confirm({ title: `${forgetLabel(runtime, placement)}?`, detail: FORGET_PROJECT_DETAIL, confirmLabel: "Stop offering", destructive: true }, controller.signal)
+    if (!confirmed || controller.signal.aborted || !attachedTo(runtime)) return
     await client.actions.run(forgetProjectKey(placement), async () => {
       const result = await client.connection.dispatch({ type: "remote.project.forget", placementId: placement.id })
       if (!controller.signal.aborted && result.kind === "rejected") client.report("warning", result.message)
@@ -207,8 +218,15 @@ function RuntimeList(props: { readonly remote: RemoteHostCapability; readonly sn
                             </button>
                           )}
                         </Show>
+                        <Show when={props.remote.projects?.openInOtherLane && placement().state === "dormant" && control()?.destination}>
+                          {(destination) => (
+                            <button class="secondary placement-action" disabled={busy()} aria-busy={busy() || undefined} onClick={() => { void open(runtime(), placement(), props.remote.projects?.openInOtherLane) }}>
+                              {destination().lane === "dev" ? "Open in Dev" : "Open in Installed"}
+                            </button>
+                          )}
+                        </Show>
                         <Show when={placement().state === "dormant" && attachedTo(runtime()) !== undefined}>
-                          <button class="row-action" title={`Stop offering ${placement().projectLabel}`} aria-label={`Stop offering ${placement().projectLabel}`} aria-busy={client.actions.working(forgetProjectKey(placement())) || undefined} onClick={() => { void forgetProject(placement()) }}>
+                          <button class="row-action" disabled={busy()} title={forgetLabel(runtime(), placement())} aria-label={forgetLabel(runtime(), placement())} aria-busy={client.actions.working(forgetProjectKey(placement())) || undefined} onClick={() => { void forgetProject(runtime(), placement()) }}>
                             <Icon path={ICONS.close} size={13} />
                           </button>
                         </Show>

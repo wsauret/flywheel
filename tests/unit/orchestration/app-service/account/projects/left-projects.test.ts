@@ -20,7 +20,7 @@ async function leaveOpen(projectRoot: string, lane: ServeLane, left: { readonly 
   claim.release()
 }
 
-async function discover(lane: ServeLane, registry: Pick<AccountProjectRegistry, "list" | "open" | "entry" | "folders"> & ReleasedHandoffStore) {
+async function discover(lane: ServeLane, registry: Pick<AccountProjectRegistry, "ids" | "open" | "entry" | "folders"> & ReleasedHandoffStore) {
   const found: Array<{ projectRoot: string; awake: boolean }> = []
   await findLeftProjects({
     lane, registry, signal: new AbortController().signal,
@@ -29,7 +29,7 @@ async function discover(lane: ServeLane, registry: Pick<AccountProjectRegistry, 
   return found
 }
 
-test("the start scan reports only registered open projects of its own lane and carries the phone hold", async () => {
+test("the start scan reports open projects, including hidden ones, of its own lane and carries the phone hold", async () => {
   const root = directory("fw-left-projects-")
   const registry = createAccountProjectRegistry(accountOfEarlierRelease(join(root, "account")))
   try {
@@ -40,6 +40,7 @@ test("the start scan reports only registered open projects of its own lane and c
     }
     const [held, dev, closed, neverOpened] = [register("held"), register("dev"), register("closed"), register("new")] as const
     await leaveOpen(held, "installed", { awakeForPhone: true })
+    registry.forget(registry.open(held).id)
     await leaveOpen(dev, "dev")
     await leaveOpen(join(root, "not-registered"), "installed")
     const clean = await claimProjectServing(projectFolders(closed), "installed")

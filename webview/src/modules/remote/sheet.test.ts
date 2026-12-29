@@ -31,9 +31,9 @@ const { renderMachinesSheet, renderRemoteSheet }: typeof import("./sheet-fixture
 const { mountSemanticRows } = await loadSemanticRowsFixture<typeof import("./semantic-rows-fixture.js")>(new URL("semantic-rows-fixture.tsx", import.meta.url))
 
 test("remote rows keep their nodes and a rename draft through current view updates", async () => {
-  const remote: RuntimeRemoteView = { relayUrl: "", connection: "connected", attachedClients: 1, pairing: null, lastError: null, pushPublicKey: null,
+  const remote: RuntimeRemoteView = { machine: "dev (Box)", relayUrl: "", connection: "connected", attachedClients: 1, pairing: null, lastError: null, pushPublicKey: null,
     devices: [{ id: "phone", label: "Phone", pairedAt: 0, notifies: true, attached: true }],
-    projects: [{ placementId: "project", projectRoot: "/repo", displayPath: "/repo", projectLabel: "Project", lastAttachedAt: 0, state: "open" }] }
+    projects: [{ placementId: "project", projectRoot: "/repo", displayPath: "/repo", projectLabel: "Project", lastAttachedAt: 0, state: "asleep" }] }
   const initial = { modules: { remote }, settings: fakePanelSettings({ moduleIds: ["remote"] }) }
   const mounted = mountSemanticRows("remote", initial, { connection: { mutations: { "remote.device.rename": () => ({ kind: "committed" }) } } })
   try {
@@ -41,6 +41,10 @@ test("remote rows keep their nodes and a rename draft through current view updat
     const device = rename?.parent
     const project = mounted.button("Forget")?.parent
     assert.ok(rename && device && project)
+    const forget = mounted.button("Forget")?.properties.onClick
+    if (typeof forget === "function") forget()
+    assert.deepEqual(mounted.titles, ["Forget Project on dev (Box)?"])
+    mounted.settleConfirmation(false)
     assert.equal(mounted.text().match(/Phone/g)?.length, 1)
     const click = rename.properties.onClick
     if (typeof click === "function") click()
@@ -51,7 +55,7 @@ test("remote rows keep their nodes and a rename draft through current view updat
     const type = input.properties.onInput
     assert.equal(typeof type, "function")
     if (typeof type === "function") type({ currentTarget: { value: "Unsent name" } })
-    mounted.publish({ ...initial, modules: { remote: { ...remote, devices: remote.devices.map(row => ({ ...row, label: "Current phone", attached: false })), projects: remote.projects.map(row => ({ ...row, state: "asleep" })) } } })
+    mounted.publish({ ...initial, modules: { remote: { ...remote, devices: remote.devices.map(row => ({ ...row, label: "Current phone", attached: false })), projects: remote.projects.map(row => ({ ...row, state: "open" })) } } })
     assert.ok(mounted.elements().includes(device))
     assert.ok(mounted.elements().includes(project))
     assert.equal(mounted.prompts().length, 0)
@@ -59,7 +63,8 @@ test("remote rows keep their nodes and a rename draft through current view updat
     assert.equal(input.properties.value, "Unsent name")
     assert.equal(input.ownerDocument.activeElement, input)
     assert.match(mounted.text(), /Current phone/)
-    assert.match(mounted.text(), /asleep/)
+    assert.match(mounted.text(), /open/)
+    assert.ok(!mounted.button("Forget"))
     assert.ok(!mounted.button("Save"))
     const blur = input.properties.onBlur
     assert.equal(typeof blur, "function")
@@ -131,6 +136,74 @@ test("machine and placement actions retain their nodes while labels and presence
   } finally { mounted.dispose() }
 })
 
+test("Machines discovers released projects on cold mount and refreshes both lanes only when presence changes", () => {
+  const source = { runtimeId: "one", label: "Box", relay: "", presence: "online", placements: [{ id: "project", projectLabel: "Project", state: "dormant", version: "1", protocolVersion: 1 }] } as const
+  const snapshot: RemoteHostSnapshot = { deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [source] }
+  const refreshed: string[] = []
+  const mounted = mountSemanticRows("machines", { modules: {} }, { snapshot, transfers: { refreshTransfers: async id => { refreshed.push(id) } } })
+  try {
+    assert.deepEqual(refreshed.splice(0), ["one"])
+    const paired = { ...snapshot, runtimes: [source, { ...source, runtimeId: "two", placements: [] }] }
+    mounted.publishSnapshot(paired)
+    assert.deepEqual(refreshed.splice(0), ["one", "two"])
+    mounted.publishSnapshot({ ...structuredClone(paired), controls: [{ selection: { runtimeId: "one", placementId: "project" }, status: "released" }] })
+    assert.deepEqual(refreshed, [])
+    mounted.publishSnapshot({ ...paired, runtimes: [source, { ...source, runtimeId: "two" }] })
+    assert.deepEqual(refreshed.splice(0), ["one", "two"])
+    mounted.publishSnapshot({ ...paired, runtimes: [source, { ...source, runtimeId: "two", presence: "offline" }] })
+    assert.deepEqual(refreshed, ["one", "two"])
+  } finally { mounted.dispose() }
+})
+
+test("a released project offers the confirmed lane and selects only a successful destination", async () => {
+  const selection = { runtimeId: "one", placementId: "project" }
+  const opened = { runtimeId: "two", placementId: "other" }
+  const source = { runtimeId: "one", label: "Box", relay: "", presence: "online", placements: [{ id: "project", projectLabel: "Project", state: "dormant", version: "1", protocolVersion: 1 }] } as const
+  const snapshot: RemoteHostSnapshot = { deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [source, { ...source, runtimeId: "two", placements: [] }], controls: [{ selection, status: "released" }] }
+  let pending = Promise.withResolvers<typeof opened>()
+  const remote: RuntimeRemoteView = { relayUrl: "", connection: "connected", attachedClients: 1, pairing: null, lastError: null, pushPublicKey: null, devices: [], projects: [] }
+  const mounted = mountSemanticRows("machines", { modules: { remote } }, { snapshot, transfers: { openInOtherLane: target => { assert.deepEqual(target, selection); return pending.promise } } })
+  try {
+    const row = mounted.button("Project")
+    assert.ok(row)
+    assert.ok(!mounted.button("Open in"))
+    const destination = { runtimeId: "two", lane: "dev" } as const
+    const released = { selection, status: "released", destination } as const
+    mounted.publishSnapshot({ ...snapshot, selected: selection, controls: [released] })
+    assert.ok(mounted.elements().some(node => node.properties["aria-label"] === "Stop offering Project on Box"))
+    const transfer = mounted.button("Open in Dev")
+    assert.ok(transfer)
+    mounted.publishSnapshot({ ...snapshot, controls: [{ ...released, status: "openFailed", message: "Could not open" }] })
+    assert.equal(mounted.button("Open in Dev"), transfer)
+    assert.match(mounted.text(), /Could not open/)
+    const click = transfer.properties.onClick
+    assert.equal(typeof click, "function")
+    if (typeof click === "function") click()
+    mounted.publishSnapshot({ ...snapshot, controls: [{ ...released, status: "open" }] })
+    assert.equal(mounted.button("Open in Dev"), transfer)
+    assert.equal(transfer.properties["aria-busy"], true)
+    assert.equal(transfer.properties.disabled, true)
+    assert.equal(row.properties.disabled, true)
+    pending.reject(new Error("The machine stopped answering."))
+    await Promise.resolve()
+    mounted.publishSnapshot({ ...snapshot, controls: [{ ...released, message: "The machine stopped answering." }] })
+    assert.match(mounted.text(), /stopped answering/)
+    assert.equal(mounted.button("Project"), row)
+    assert.equal(mounted.button("Open in Dev"), transfer)
+    assert.equal(transfer.properties.disabled, false)
+    assert.deepEqual(mounted.calls(), [])
+    pending = Promise.withResolvers<typeof opened>()
+    if (typeof click === "function") click()
+    pending.resolve(opened)
+    await Promise.resolve()
+    assert.deepEqual(mounted.calls(), [opened])
+    mounted.publishSnapshot({ ...snapshot, controls: [{ ...released, destination: { ...destination, lane: "installed" } }] })
+    assert.ok(mounted.button("Open in Installed"))
+    mounted.publishSnapshot(snapshot)
+    assert.ok(!mounted.button("Open in"))
+  } finally { mounted.dispose() }
+})
+
 test("the phone name commits once when finished or closed and returns to the saved name after a failed write", async () => {
   const snapshot: RemoteHostSnapshot = { deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [] }
   for (const finish of ["Enter", "Escape", "blur", "close"] as const) {
@@ -167,7 +240,7 @@ test("the phone name commits once when finished or closed and returns to the sav
 })
 
 const base = {
-  relayUrl: "", connection: "off", devices: [], attachedClients: 0, pairing: null,
+  machine: "Box", relayUrl: "", connection: "off", devices: [], attachedClients: 0, pairing: null,
   lastError: null, pushPublicKey: null, projects: [], processInitiation: "off",
 } as const
 
@@ -179,7 +252,7 @@ test("source builds omit process initiation", () => {
 test("the editor offers device and project management while a restricted host stays read-only", () => {
   const remote: RuntimeRemoteView = { ...base,
     devices: [{ id: "phone", label: "Phone", pairedAt: 0, notifies: false, attached: false }],
-    projects: [{ placementId: "project", projectRoot: "/repo", displayPath: "/repo", projectLabel: "Project", lastAttachedAt: 0, state: "open" }],
+    projects: [{ placementId: "project", projectRoot: "/repo", displayPath: "/repo", projectLabel: "Project", lastAttachedAt: 0, state: "asleep" }],
   }
   const editor = (type: Parameters<typeof mutationTypeExposure>[0]) => mutationTypeExposure(type) !== "omitted"
   const controls = renderRemoteSheet(remote, editor)

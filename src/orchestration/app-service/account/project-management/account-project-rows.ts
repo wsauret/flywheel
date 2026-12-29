@@ -224,7 +224,7 @@ function dataChanged(before: Row<unknown>["facts"], now: Row<unknown>["facts"]):
 }
 
 function factsOf(userDataRoot: string, found: FoundProject, states: Pick<ProjectStates, "stateOf">, deviceOf?: DeviceOf): Row<unknown>["facts"] {
-  const { project: { id, label, root, lastAttachedAt, stay }, folderGone } = found
+  const { project: { id, label, root, stay }, lastAttachedAt, folderGone } = found
   const read = readData(userDataRoot, found, deviceOf)
   const lastUsedAt = lastAttachedAt ?? read?.storeChangedAt
   return {

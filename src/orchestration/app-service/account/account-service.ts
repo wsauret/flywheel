@@ -63,8 +63,8 @@ export interface AccountServiceOptions<Runtime extends AccountProjectRuntime> ex
   readonly claimProject?: (id: ProjectId) => Promise<{ readonly claim: ProjectServingClaim; readonly directories: StartupDirectories }>
   /** `own` transfers the runtime to the slot before fallible startup, including a close that joins the open. */
   readonly openProject: (id: ProjectId, directories: StartupDirectories, onStartupStep: (reached: StartupReached) => void, claim: ProjectServingClaim, own: (runtime: Runtime) => void) => Promise<Runtime>
-  /** Makes the opened project known to the account, whoever asked for the
-   *  open. A throw fails the open. */
+  /** Lists a project after a deliberate open, even if the runtime already
+   *  exists. A throw fails the request. */
   readonly recordTrustedAttach: (id: ProjectId) => void
   readonly flushWriters?: () => Promise<void>
   readonly closeSharedResources?: () => Promise<void>
@@ -118,6 +118,7 @@ export type ProjectSlot<Runtime> =
   | { readonly state: "failed"; readonly error: unknown; readonly runtime?: Runtime }
 
 type OpeningProjectSlot<Runtime> = Extract<ProjectSlot<Runtime>, { state: "opening" }> & {
+  explicit: boolean
   runtime?: Runtime
   reached?: StartupReached
   readonly stepListeners: Set<(reached: StartupReached) => void>
@@ -221,8 +222,18 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
       const reopen = (): Promise<Runtime> => openProject(id, requester, onStartupStep)
       return closeProject(id, "project folder moved").then(reopen, reopen)
     }
-    if (current?.state === "opening") return awaitOpening(current, onStartupStep)
-    if (current?.state === "open") return Promise.resolve(current.runtime)
+    const explicit = requester === "explicit open"
+    if (current?.state === "opening") {
+      // A person may join the open that continues saved work.
+      current.explicit ||= explicit
+      return awaitOpening(current, onStartupStep)
+    }
+    if (current?.state === "open") {
+      if (explicit) {
+        try { options.recordTrustedAttach(id) } catch (error) { return Promise.reject(error) }
+      }
+      return Promise.resolve(current.runtime)
+    }
     if (current?.state === "closing") {
       if (current.reached) onStartupStep?.(current.reached)
       return current.closing.then(() => openProject(id, requester, onStartupStep))
@@ -234,7 +245,7 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
     const opening = openingCompletion.promise
     // The slot is published before the open runs, so a claim or open that
     // fails synchronously still finds the slot it must mark failed.
-    const slot: OpeningProjectSlot<Runtime> = { state: "opening", opening, stepListeners: new Set(), ...(current === undefined ? {} : { refused: current.error }) }
+    const slot: OpeningProjectSlot<Runtime> = { state: "opening", opening, explicit, stepListeners: new Set(), ...(current === undefined ? {} : { refused: current.error }) }
     transition(id, slot)
     const waiting = awaitOpening(slot, onStartupStep)
     void (async (): Promise<void> => {
@@ -255,12 +266,8 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
           for (const listener of slot.stepListeners) listener(reached)
         }, openingClaim, (owned) => { slot.runtime = owned })
         slot.runtime = runtime
-        options.recordTrustedAttach(id)
-        const latest = projects.get(id)
-        if (latest === slot) {
-          const committed = releases.opened(id, requester === "explicit open")
-          if (committed) await committed
-        }
+        const committed = releases.opened(id, slot.explicit ? options.recordTrustedAttach : undefined)
+        if (committed) await committed
         opened = true
         if (projects.get(id) === slot) {
           transition(id, { state: "open", runtime })
@@ -556,13 +563,21 @@ function createProjectReleases<Runtime>(options: ReleaseOptions<Runtime>, projec
     released: (id: ProjectId, refresh = false) => releaseBlocksWake(store.read(id, refresh)),
     readDecision,
     settled: () => Promise.allSettled(pending),
-    opened(id: ProjectId, explicit: boolean): Promise<void> | undefined {
+    opened(id: ProjectId, register?: (id: ProjectId) => void): Promise<void> | undefined {
       const state = readDecision(id)
       if (state === "waiting") arm(id)
-      if (state === "released" && explicit) {
+      if (state === "released" && register) {
         failures.delete(id)
-        return store.write(id, undefined)
+        // Do not list a project if clearing the release fails. If listing
+        // fails instead, the failed open must still refuse redials.
+        return store.write(id, undefined).then(async () => {
+          try { register(id) } catch (error) {
+            await store.write(id, "released")
+            throw error
+          }
+        })
       }
+      register?.(id)
       return undefined
     },
     stop() {

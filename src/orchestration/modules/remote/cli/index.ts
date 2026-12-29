@@ -41,7 +41,7 @@ export async function runStatus(directories: StartupDirectories, launcher: Launc
   io.log(`Relay:     ${store.relayUrl ?? defaultRelayUrl(LANE)}`)
   io.log(`Identity:  ${store.identity === undefined ? "not created (created on first pairing)" : store.identity.publicKey}`)
   io.log(`Devices:   ${store.devices.length}`)
-  io.log(`Projects:  ${listedProjects(directories.userDataRoot).length}`)
+  io.log(`Projects:  ${listedProjects(directories.userDataRoot, LANE).length}`)
   const installed = await installation.installed()
   io.log(`Process initiation: ${installed === null ? "unavailable" : installed ? "on" : "off"}`)
   const lingerOffFor = installed ? await installation.lingerOffFor() : undefined
@@ -115,9 +115,9 @@ export async function runProjects(args: readonly string[], context: RemoteComman
     await changeRemoteAccess(context, { type: "remote.project.forget", projectRoot: root }, `Forgot ${root}`, io)
     return
   }
-  const projects = listedProjects(context.directories.userDataRoot)
+  const projects = listedProjects(context.directories.userDataRoot, LANE)
   if (projects.length === 0) {
-    io.log("No projects yet. A project is recorded when a runtime for it attaches to the relay while a device is paired.")
+    io.log("No projects yet. Open a project in this lane to list it here.")
     return
   }
   for (const project of projects) io.log(`${project.root}  ${project.label}  last attached ${new Date(project.lastAttachedAt).toISOString()}`)

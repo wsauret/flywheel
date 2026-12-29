@@ -81,7 +81,7 @@ describe("account service socket runtime", () => {
     fs.mkdirSync(path.join(projectB, ".git"), { recursive: true })
 
     // Both projects are known already, so only an attach moves their last use.
-    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
+    const registry = createAccountProjectRegistry({ ...accountAt(userDataRoot), lane: LANE })
     await registry.record({ projectRoot: projectA, label: "project-a", lastAttachedAt: 1 })
     await registry.record({ projectRoot: projectB, label: "project-b", lastAttachedAt: 1 })
 

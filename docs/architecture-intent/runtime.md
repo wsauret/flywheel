@@ -332,7 +332,11 @@ Not: A second notification service inside each executor.
 
 ## ARCH-RUNTIME-053: The Remote module contributes one account-lifetime relay service
 
-While enabled and paired, the Remote module contributes one account-lifetime relay service. It announces each project's state and the machine placement, and serves admitted device channels without another coordinator. It routes remote wake, creation and release through the canonical account project lifecycle. A sealed request to the paired machine names only a project placement that machine offers. A relay service that cannot start leaves the local surfaces served. Turning the module off closes its channels and releases only its project holds.
+While enabled and paired, the Remote module contributes one account-lifetime relay service. It announces only projects listed in its lane and the machine placement, and serves admitted device channels without another coordinator. It routes remote wake, creation and release through the canonical account project lifecycle. A sealed request names only a placement that machine offers or a one-use offer from its other lane. A relay service that cannot start leaves the local surfaces served. Turning the module off closes its channels and releases only its project holds.
+
+## ARCH-RUNTIME-110: A released project crosses lanes only by a sealed offer
+
+The source offers only a listed, released project missing from the destination list. The short-lived offer binds the release, both runtime identities on this computer, and both current pairings of the same device. The destination checks the pairings and lists, consumes the offer atomically against that release and admits a deliberate open. Only success lists the project there. The source stays released. Neither service accepts a project path or shares a private key.
 
 ## ARCH-RUNTIME-054: Modules register transports without the kernel naming them
 

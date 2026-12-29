@@ -15,7 +15,7 @@ const view: RuntimeRemoteView = {
   attachedClients: 0,
   pairing: null,
   lastError: null,
-  pushPublicKey: null,
+  machine: "Box", pushPublicKey: null,
   projects: [{ placementId: "web-uat", projectRoot: "/private/tmp/web-uat", displayPath: "/private/tmp/web-uat", projectLabel: "web-uat", lastAttachedAt: 0, state: "asleep" }],
   processInitiation: "off",
 }

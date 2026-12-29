@@ -24,11 +24,11 @@ In the browser, the address names the session in view. A reload, a bookmark, or 
 
 ## PI-LOCAL-005: One fixed local address reaches every open project
 
-A machine has one fixed local address that lists every known project and tells open, asleep, released, starting, and closing projects apart. It opens an open project and starts an asleep project before opening it. With one known project, it opens or starts it directly and retries once on failure. A released project waits for the person to choose Open, even if it is the only project. With no project, the address says how to open one. A browser that Flywheel's web command never opened sees only how to use that command.
+Each copy of Flywheel has a fixed local address that lists its known projects and tells open, asleep, released, starting, and closing projects apart. It opens an open project and starts an asleep project before opening it. With one known project, it opens or starts it directly and retries once on failure. A released project waits for the person to choose Open, even if it is the only project. With no project, the address says how to open one. A browser that Flywheel's web command never opened sees only how to use that command.
 
 ## PI-LOCAL-007: The project list offers Retry and Remove for projects that do not open
 
-When an open project's browser page cannot start, the list shows the cause and a Retry control, and the project stays usable from the terminal and editor. When the automatic retry of the only known project fails too, the address shows the list with that cause and a Retry control. The list removes an asleep or failed project on request, so no surface offers it again until the machine opens it.
+When an open project's browser page cannot start, the list shows the cause and a Retry control, and the project stays usable from the terminal and editor. When the automatic retry of the only known project fails too, the address shows the list with that cause and a Retry control. The list removes an asleep or failed project on request, so that copy of Flywheel stops offering it until the person opens it there again.
 
 ## PI-LOCAL-008: The local address looks like Flywheel
 

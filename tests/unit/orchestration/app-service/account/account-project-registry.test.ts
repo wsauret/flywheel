@@ -14,6 +14,7 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { createAccountProjectRegistry } from "../../../../../src/orchestration/app-service/account/account-project-registry"
 import { createAccountService } from "../../../../../src/orchestration/app-service/account/account-service"
 import { listedProjects } from "../../../../../src/orchestration/app-service/account/known/known-projects"
+import { bring } from "../../../../../src/orchestration/app-service/place/data-files"
 import { accountAt, temporaryDirectories } from "../../../../helpers/directories"
 
 type Registry = ReturnType<typeof createAccountProjectRegistry>
@@ -35,8 +36,8 @@ function fixture() {
 }
 
 /** The registry of one service. A second one in a test stands for another process: they share only the disk. */
-function registry(userDataRoot: string, now?: () => number): Registry {
-  const value = createAccountProjectRegistry({ ...accountAt(userDataRoot), now })
+function registry(userDataRoot: string, now?: () => number, lane?: "installed" | "dev"): Registry {
+  const value = createAccountProjectRegistry({ ...accountAt(userDataRoot), now, lane })
   registries.push(value)
   return value
 }
@@ -100,6 +101,135 @@ describe("account project registry", () => {
     expect(projects.list().map(({ id }) => id)).toEqual([first.id])
   })
 
+  it("keeps the destination's own lists when an older join brings another entry's markers", () => {
+    const { userDataRoot, firstProject, secondProject } = fixture()
+    const dev = registry(userDataRoot, () => 10, "dev")
+    const first = dev.record({ projectRoot: firstProject, label: "first" })
+    const second = dev.record({ projectRoot: secondProject, label: "second", lastAttachedAt: 20 })
+    registry(userDataRoot).register(first.id)
+    const entries = projectsDir(userDataRoot)
+    bring(join(entries, first.id), join(entries, second.id), "project-lists", new Set())
+
+    const reopened = registry(userDataRoot, () => 30, "dev")
+    expect(reopened.read(second.id)?.lastAttachedAt).toBe(20)
+    expect(registry(userDataRoot).read(second.id)).toBeUndefined()
+    reopened.forget(second.id)
+    reopened.register(second.id)
+    expect(reopened.read(second.id)?.lastAttachedAt).toBe(30)
+  })
+
+  it("keeps a committed open in both live and fresh lists if the change notice fails", () => {
+    const { userDataRoot, firstProject } = fixture()
+    const projects = registry(userDataRoot, () => 10)
+    const { id } = projects.open(firstProject)
+    const changes = join(projectsDir(userDataRoot), ".changes")
+    rmSync(changes)
+    mkdirSync(changes)
+    using warn = spyOn(Log.create({ service: "project-listing" }), "warn")
+    projects.register(id)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(projects.read(id)?.lastAttachedAt).toBe(10)
+    rmSync(changes, { recursive: true })
+    expect(registry(userDataRoot).read(id)).toEqual(projects.read(id))
+  })
+
+  it("splits old entries once, even when an old service rewrites them and a stale client attaches", () => {
+    const { userDataRoot, firstProject, secondProject, folder } = fixture()
+    const old = openProject(userDataRoot, firstProject)
+    const hidden = openProject(userDataRoot, secondProject)
+    const never = openProject(userDataRoot, folder("never"))
+    changeProject(userDataRoot, old.id, (record) => ({ ...record, lastAttachedAt: 50 }))
+    changeProject(userDataRoot, hidden.id, (record) => ({ ...record, forgottenAt: 60 }))
+    expect(listedProjects(userDataRoot, "dev").map(({ id }) => id)).toEqual([old.id])
+
+    const installed = registry(userDataRoot, () => 100_000)
+    const stale = registry(userDataRoot, () => 200_000)
+    const dev = registry(userDataRoot, () => 300_000, "dev")
+    expect(installed.read(old.id)?.lastAttachedAt).toBe(50)
+    expect(dev.read(old.id)?.lastAttachedAt).toBe(50)
+    const rename = fs.renameSync
+    {
+      using _race = spyOn(fs, "renameSync").mockImplementationOnce((from, to) => {
+        installed.forget(old.id)
+        rename(from, to)
+      })
+      stale.recordUse(old.id)
+    }
+    expect(stale.read(old.id)).toBeUndefined()
+    expect(listedProjects(userDataRoot)).toEqual([])
+    dev.recordUse(old.id)
+    for (const { id } of [old, hidden, never]) changeProject(userDataRoot, id, (record) => ({ ...record, lastAttachedAt: 500_000 }))
+
+    expect(registry(userDataRoot).list()).toEqual([])
+    expect(registry(userDataRoot, undefined, "dev").list()).toEqual([expect.objectContaining({ id: old.id, lastAttachedAt: 300_000 })])
+    expect(listedProjects(userDataRoot)).toEqual([])
+    installed.register(old.id)
+    expect(installed.read(old.id)?.lastAttachedAt).toBe(100_000)
+    dev.forget(old.id)
+    installed.reload([old.id])
+    expect(installed.listedIn(old.id, "dev")).toBeFalse()
+    expect(installed.listedIn(old.id, "installed")).toBeTrue()
+    expect(listedProjects(userDataRoot, "dev")).toEqual([])
+  })
+
+  it("retries only unreadable shared entries and keeps each lane's choices across the retry", async () => {
+    const { userDataRoot, firstProject, secondProject, folder } = fixture()
+    const first = openProject(userDataRoot, firstProject)
+    const second = openProject(userDataRoot, secondProject)
+    changeProject(userDataRoot, first.id, (record) => ({ ...record, lastAttachedAt: 10 }))
+    changeProject(userDataRoot, second.id, (record) => ({ ...record, lastAttachedAt: 20 }))
+    const never = openProject(userDataRoot, folder("never"))
+    const file = join(projectsDir(userDataRoot), first.id, "project.json")
+    const other = join(projectsDir(userDataRoot), never.id, "project.json")
+    const original = fs.readFileSync(file)
+    const unlisted = fs.readFileSync(other)
+    writeFileSync(file, "{")
+    writeFileSync(other, "{")
+    const installed = registry(userDataRoot)
+    expect(installed.list()).toMatchObject([{ id: second.id }])
+    installed.forget(second.id)
+    await installed.dispose()
+
+    writeFileSync(other, unlisted)
+    changeProject(userDataRoot, never.id, (record) => ({ ...record, lastAttachedAt: 25 }))
+    const late = openProject(userDataRoot, folder("late"))
+    changeProject(userDataRoot, late.id, (record) => ({ ...record, lastAttachedAt: 30 }))
+    expect(listedProjects(userDataRoot)).toEqual([])
+    writeFileSync(file, original)
+    expect(listedProjects(userDataRoot)).toMatchObject([{ id: first.id, lastAttachedAt: 10 }])
+    expect(listedProjects(userDataRoot, "dev").map(({ id }) => id)).toEqual([second.id, first.id])
+    expect(existsSync(join(dirname(file), "project-lists"))).toBeFalse()
+
+    const recovered = registry(userDataRoot)
+    expect(recovered.list()).toMatchObject([{ id: first.id, lastAttachedAt: 10 }])
+    recovered.forget(first.id)
+    changeProject(userDataRoot, first.id, (record) => ({ ...record, lastAttachedAt: 40 }))
+    expect(registry(userDataRoot).list()).toEqual([])
+    expect(registry(userDataRoot, undefined, "dev").list()).toMatchObject([{ id: first.id, lastAttachedAt: 10 }, { id: second.id, lastAttachedAt: 20 }])
+  })
+
+  it("does not import new shared registrations after the first conversion, even from an empty list", () => {
+    const { userDataRoot, firstProject, secondProject } = fixture()
+    const dev = registry(userDataRoot, () => 100, "dev")
+    const { id } = openProject(userDataRoot, firstProject)
+    changeProject(userDataRoot, id, (record) => ({ ...record, lastAttachedAt: 50 }))
+
+    expect(listedProjects(userDataRoot, "dev")).toEqual([])
+    expect(existsSync(join(projectsDir(userDataRoot), id, "project-lists"))).toBeFalse()
+    dev.reload([id])
+    expect(dev.entry(id).root).toBe(firstProject)
+    expect(dev.list()).toEqual([])
+
+    // The next service also sees a legacy registration that no live reader has taken up.
+    const later = openProject(userDataRoot, secondProject)
+    changeProject(userDataRoot, later.id, (record) => ({ ...record, lastAttachedAt: 60 }))
+    expect(registry(userDataRoot, undefined, "dev").list()).toEqual([])
+
+    dev.register(id)
+    expect(listedProjects(userDataRoot, "dev")).toMatchObject([{ id, lastAttachedAt: 100 }])
+    expect(listedProjects(userDataRoot, "installed")).toEqual([])
+  })
+
   it("takes over the records that another process changed, and tells a watcher those projects alone", async () => {
     const { root, userDataRoot, firstProject, secondProject } = fixture()
     // The integration test of this owner proves which names the operating system gives.
@@ -161,16 +291,19 @@ describe("account project registry", () => {
     expect(here.read(third.id)).toEqual(third)
 
     there.forget(known[0]!)
+    // Stop the writer before counting reads. Its watch can still have the setup batch queued.
+    const closing = there.dispose()
     using reads = spyOn(fs, "readFileSync")
     using stats = spyOn(fsPromises, "stat")
     using syncStats = spyOn(fs, "statSync")
     using listings = spyOn(fs, "readdirSync")
     using asyncListings = spyOn(fsPromises, "readdir")
+    await closing
     await until(() => heard.length === 2)
     expect(heard).toEqual([third.id, known[0]!])
     const records = [reads, stats, syncStats].flatMap((spy) => spy.mock.calls.map(([path]) => String(path))).filter((path) => path.endsWith("project.json"))
     expect(records).toEqual([join(projectsDir(userDataRoot), known[0]!, "project.json")])
-    expect([...listings.mock.calls, ...asyncListings.mock.calls]).toEqual([])
+    expect([...listings.mock.calls, ...asyncListings.mock.calls].map(([path]) => String(path))).toEqual([join(projectsDir(userDataRoot), known[0]!, "project-lists", known[0]!)])
     expect(here.read(known[0]!)).toBeUndefined()
   })
 
@@ -181,9 +314,11 @@ describe("account project registry", () => {
     const heard: ProjectId[] = []
     projects.watch((id) => { heard.push(id) })
     using reads = spyOn(fs, "readFileSync")
-    const records = () => reads.mock.calls.filter(([path]) => String(path).startsWith(projectsDir(userDataRoot))).length
+    using listings = spyOn(fs, "readdirSync")
+    const records = () => [...reads.mock.calls, ...listings.mock.calls].filter(([path]) => String(path).startsWith(projectsDir(userDataRoot))).length
 
     expect(projects.list()).toHaveLength(count)
+    expect(ids.every((id) => projects.listedIn(id, "installed") && !projects.listedIn(id, "dev"))).toBeTrue()
     expect(records()).toBe(0)
     projects.forget(ids[1]!)
     expect(records()).toBe(1)
@@ -344,6 +479,7 @@ describe("an account that v0.1.7 wrote", () => {
     expect(byLabel.get("Second")).toMatchObject({ projectRoot: secondProject, lastAttachedAt: 20, address: { name: secondProject, port: secondPort } })
     expect(byLabel.get("First")).toMatchObject({ projectRoot: firstProject, lastAttachedAt: 10, address: { name: firstProject, port: claimProjectWebPort(firstProject, new Set([secondPort])) } })
     expect(projects.entry(byLabel.get("First")!.id).formerId).toBe("id-of-First")
+    expect(listedProjects(userDataRoot, "dev").map(({ lastAttachedAt }) => lastAttachedAt)).toEqual([20, 10])
     expect((await projects.capacityWakes("installed")).toSorted((left, right) => left.at - right.at)).toEqual([
       { project: byLabel.get("First")!.id, at: 1_010 }, { project: byLabel.get("Second")!.id, at: 1_020 },
     ])
@@ -394,32 +530,36 @@ describe("an account that v0.1.7 wrote", () => {
     expect(await former.snapshot()).toEqual(before)
   })
 
-  it("is read again at the next start when one of its projects got no entry", async () => {
+  it.each(["entry", "record", "entry then open", "record then open", "record still blocked"])("recovers a failed former list conversion: %s", async (cut) => {
     const { userDataRoot, firstProject, secondProject } = fixture()
     const former = writtenByV017(userDataRoot)
     await former.use({ root: firstProject, label: "first", at: 10 })
     await former.use({ root: secondProject, label: "second", at: 20 })
     const rename = fs.renameSync
     let refused = false
+    let failing: Registry
     {
       using _refusing = spyOn(fs, "renameSync").mockImplementation((from, to) => {
-        if (basename(String(to)).startsWith("first-")) {
+        if (cut.startsWith("entry") ? basename(String(to)).startsWith("first-") : basename(String(to)) === "project.json" && basename(dirname(String(to))).startsWith("first-")) {
           refused = true
           throw Object.assign(new Error("read-only"), { code: "EROFS" })
         }
         rename(from, to)
       })
-      const failing = registry(userDataRoot)
+      failing = registry(userDataRoot)
       expect(failing.list().map(({ label }) => label)).toEqual(["second"])
       failing.forget(failing.list()[0]!.id)
-      await failing.dispose()
+      if (cut === "record still blocked") failing.register(failing.open(firstProject).id)
     }
     expect(refused).toBeTrue()
     // The cut entry left nothing, neither at its name nor beside it.
-    expect(fs.readdirSync(projectsDir(userDataRoot)).filter((name) => name.includes("first-"))).toEqual([])
+    if (cut.startsWith("entry")) expect(fs.readdirSync(projectsDir(userDataRoot)).filter((name) => name.includes("first-"))).toEqual([])
+    if (cut.endsWith("then open")) failing.register(failing.open(firstProject).id)
+    await failing.dispose()
     expect(listedProjects(userDataRoot).map(({ label }) => label)).toEqual(["first"])
 
     expect(registry(userDataRoot).list().map(({ label }) => label)).toEqual(["first"])
+    expect(registry(userDataRoot, undefined, "dev").list().map(({ lastAttachedAt }) => lastAttachedAt)).toEqual([10, 20])
   })
 
   it("keeps the ports of its pages when projects that were opened before the first service have them", async () => {
@@ -454,6 +594,27 @@ describe("an account that v0.1.7 wrote", () => {
     expect(projects.read(opened.id)).toMatchObject({ label: "First", lastAttachedAt: 10, address: { name: firstProject, port: claimProjectWebPort(firstProject, new Set()) } })
     expect(projects.list()).toHaveLength(2)
   })
+})
+
+it("changes release metadata only for a current released row from the same lane", async () => {
+  const { userDataRoot, firstProject } = fixture()
+  const accounts = registry(userDataRoot)
+  const id = accounts.open(firstProject).id
+  const releases = accounts.projectReleases("dev")
+  await releases.write(id, "waiting")
+  const waiting = accounts.readProjectReleases("dev")[0]!
+  const offer = { version: 1, state: "released", offer: 1 }
+  expect(await accounts.swapProjectRelease("dev", waiting, offer)).toBeFalse()
+
+  await releases.write(id, "released")
+  await accounts.projectReleases("installed").write(id, "released")
+  const released = accounts.readProjectReleases("dev")[0]!
+  expect(await accounts.swapProjectRelease("dev", released, waiting.payload)).toBeFalse()
+  expect(await accounts.swapProjectRelease("installed", released, offer)).toBeFalse()
+  expect(await accounts.swapProjectRelease("dev", released, offer)).toBeTrue()
+  expect(await accounts.swapProjectRelease("dev", released, released.payload)).toBeFalse()
+  expect(accounts.readProjectReleases("dev")[0]?.payload).toEqual(offer)
+  expect(releases.read(id, true)).toBe("released")
 })
 
 it("an unreadable release fences only that project and stays intact on open and release", async () => {

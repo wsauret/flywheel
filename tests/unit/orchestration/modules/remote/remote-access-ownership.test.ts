@@ -49,7 +49,7 @@ const restores: (() => void)[] = []
 const remotes: RemoteAccess[] = []
 const userDataRoots: string[] = []
 
-async function fixture(identityRead: () => Promise<identities.RemoteIdentity> = async () => identity, options: { storedIdentity?: boolean; installation?: AccountServiceInstallation } = {}) {
+async function fixture(identityRead: () => Promise<identities.RemoteIdentity> = async () => identity, options: { storedIdentity?: boolean; installation?: AccountServiceInstallation; hidden?: boolean } = {}) {
   const userDataRoot = mkdtempSync(join(tmpdir(), "flywheel-remote-access-ownership-"))
   userDataRoots.push(userDataRoot)
   const record: store.RemotePairingStore = { identity: options.storedIdentity ? { publicKey: "key", privateKey: Redacted.make("private") } : undefined, vapid: undefined, relayUrl: undefined, devices: [{ id: deviceId, label: "Phone", pairedAt: 1, publicKey: toBase64Url(new Uint8Array(32)) }] }
@@ -66,9 +66,10 @@ async function fixture(identityRead: () => Promise<identities.RemoteIdentity> = 
   restores.push(...mocks.map((mock) => () => mock.mockRestore()))
   const sockets: RemoteSocket[] = []
   const publications: RuntimeUiPatchInput[] = []
+  const project = { id: projectAt("project-1"), label: "project", address: { name: "/project", port: 41_001 } }
   const remote = createRemoteAccess({
-    projectRegistry: { ...refusingProjectRegistry(), list: () => [], register: () => {}, watch: () => () => {} },
-    userDataRoot, lane: "installed", accountHome: "/account", project: { id: projectAt("project-1"), label: "project", address: { name: "/project", port: 41_001 } }, version: "test",
+    projectRegistry: { ...refusingProjectRegistry(), list: () => options.hidden ? [] : [{ ...project, projectRoot: "/project", lastAttachedAt: 1 }], watch: () => () => {} },
+    userDataRoot, lane: "installed", accountHome: "/account", project, version: "test",
     relayUrl: "wss://relay.invalid", random: () => 0,
     ...(options.installation ? { installation: options.installation } : {}),
     publish: (input) => { publications.push(input) },
@@ -137,9 +138,10 @@ describe("remote data ownership", () => {
   })
 
   test("a placement without installation authority or registered projects lists neither", async () => {
-    const f = await fixture()
+    const f = await fixture(undefined, { hidden: true })
     expect(f.remote.view().processInitiation).toBeUndefined()
     expect(f.remote.view().projects).toEqual([])
+    expect(f.sockets).toHaveLength(0)
   })
 
   test("omits process initiation when the installation authority has no installed status", async () => {

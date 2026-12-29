@@ -73,7 +73,7 @@ it("replaces the remote grid with pairing instructions and one wrapped link targ
 })
 
 const baseView: RuntimeRemoteView = {
-  relayUrl: "https://relay.flywl.sh", connection: "connected", attachedClients: 1, pairing: null, lastError: null, pushPublicKey: null, processInitiation: "off",
+  relayUrl: "https://relay.flywl.sh", connection: "connected", attachedClients: 1, pairing: null, lastError: null, machine: "Box", pushPublicKey: null, processInitiation: "off",
   devices: [{ id: "d1", label: "Alice's iPhone", pairedAt: Date.UTC(2026, 8, 6, 12), notifies: true, attached: true }],
   projects: [{ placementId: "data", projectRoot: "/Users/alice/Documents/GitHub/data", displayPath: "~/Documents/GitHub/data", projectLabel: "data", lastAttachedAt: 0, state: "open" }],
 }

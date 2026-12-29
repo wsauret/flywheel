@@ -44,6 +44,8 @@ export interface RemotePairingWindowView {
 }
 
 export interface RuntimeRemoteView {
+  /** The pairing name of the machine offering the projects. Absent for an empty list. */
+  readonly machine?: string
   readonly relayUrl: string
   readonly connection: RemoteConnectionState
   readonly devices: readonly RemotePairedDeviceView[]
@@ -93,6 +95,7 @@ const RuntimePositionSchema = Schema.Number
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
 const RuntimeRemoteViewSchema: Schema.Codec<RuntimeRemoteView> = Schema.Struct({
+  machine: Schema.optional(Schema.String),
   relayUrl: Schema.String,
   connection: Schema.Literals(["off", "connecting", "connected", "reconnecting"]),
   devices: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String, pairedAt: Schema.Number, notifies: Schema.Boolean, attached: Schema.Boolean })),

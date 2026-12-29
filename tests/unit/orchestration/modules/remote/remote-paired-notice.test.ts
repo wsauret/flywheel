@@ -23,6 +23,7 @@ describe("the paired-device notice", () => {
   const createRemote = ({ at = projectRoot, ...overrides }: Partial<Omit<Parameters<typeof createRemoteAccess>[0], "project">> & { readonly at?: string } = {}) => {
     const projectRegistry = createAccountProjectRegistry(accountAt(userDataRoot))
     registries.push(projectRegistry)
+    projectRegistry.register(projectRegistry.open(at).id)
     const remote = createRemoteAccess({
       projectRegistry, userDataRoot, lane: "installed", accountHome: "/account", project: projectRegistry.open(at), version: "test",
       publish: () => {}, notify: (operation) => { notifications.push(operation) },

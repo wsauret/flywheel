@@ -17,7 +17,7 @@ describe("AccountService", () => {
     const root = realpathSync(directory("fw-released-"))
     let claims = 0
     const start = (lane: "installed" | "dev") => {
-      const registry = createAccountProjectRegistry(account)
+      const registry = createAccountProjectRegistry({ ...account, lane })
       const service = createAccountService({
         selectDirectories: registry.directories,
         isAt: registry.isAt,
@@ -38,20 +38,22 @@ describe("AccountService", () => {
     const first = start("installed")
     const id = first.registry.open(root).id
     try {
-      await first.service.open(id)
+      await first.service.open(id, "explicit open")
       expect(await first.service.release(id, "request")).toBe("released")
       expect(projectServingPids(first.registry.folders(id).stateDir, "installed")).toEqual([])
       expect(first.registry.read(id)?.projectRoot).toBe(root)
     } finally {
       await first.service.dispose()
     }
-    const { service } = start("installed")
+    const { service, registry } = start("installed")
     const other = start("dev")
     try {
       expect(await service.release(id, "status")).toBe("released")
       expect(await other.service.release(id, "status")).toBe("closed")
-      await other.service.open(id, "device wake")
+      registry.forget(id)
+      await other.service.open(id, "explicit open")
       await expect(service.open(id, "explicit open")).rejects.toThrow("open in the dev lane")
+      expect(registry.read(id)).toBeUndefined()
       expect(await other.service.release(id, "request")).toBe("released")
       for (const requester of ["saved work", "device wake", "client attach", "browser", "module task", "storage reclaim"] as const) {
         await expect(service.open(id, requester)).rejects.toMatchObject({ refusal: { kind: "project-released" } })
@@ -62,11 +64,17 @@ describe("AccountService", () => {
       const wake = service.open(id, "saved work")
       await expect(service.open(id, "client attach")).rejects.toMatchObject({ refusal: { kind: "project-released" } })
       expect(await wake).toBe(await reopening)
+      expect(registry.read(id)?.projectRoot).toBe(root)
       expect(claims).toBe(4)
       expect(await other.service.release(id, "status")).toBe("released")
       expect(await service.release(id, "status")).toBe("open")
       await service.close(id)
-      await service.open(id, "client attach")
+      registry.forget(id)
+      const recovered = await service.open(id, "saved work")
+      expect(await service.open(id, "client attach")).toBe(recovered)
+      expect(registry.read(id)).toBeUndefined()
+      expect(await service.open(id, "explicit open")).toBe(recovered)
+      expect(registry.read(id)?.projectRoot).toBe(root)
       // Idle close can finish while the phone is showing its confirmation.
       await service.close(id, "idle")
       expect(await service.release(id, "request")).toBe("released")

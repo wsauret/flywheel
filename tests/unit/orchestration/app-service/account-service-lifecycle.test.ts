@@ -157,7 +157,7 @@ describe("AccountService monotonic lifecycle", () => {
     })
     service.openAdmission()
 
-    await service.open(projectAt("/project"))
+    await service.open(projectAt("/project"), "explicit open")
     expect(service.state(projectAt("/project"))).toBe("closing")
     disposing.resolve()
     await closing

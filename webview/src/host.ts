@@ -72,7 +72,7 @@ export interface RemoteHostSnapshot extends MachinePickerSnapshot {
  *  the list and the pairing screen from this and never learns a key. */
 export interface RemoteHostCapability extends MachinePicker<RemoteHostSnapshot> {
   /** Sealed project actions on a paired machine, independent of selection. */
-  readonly projects?: Pick<RelayClient, "openProject" | "releaseProject" | "refreshRelease">
+  readonly projects?: Pick<RelayClient, "openProject" | "releaseProject" | "refreshRelease"> & Partial<Pick<RelayClient, "refreshTransfers" | "openInOtherLane">>
   /** Opens the camera and resolves with the first code it reads, or nothing if
    *  the person dismissed it. Present only where a camera exists. */
   readonly scan?: () => Promise<string | undefined>

@@ -45,7 +45,7 @@ async function accountWithProject(prefix: string) {
   const projectRoot = path.join(root, "project")
   fs.mkdirSync(projectRoot, { recursive: true })
   await countStart(userDataRoot)
-  const registry = createAccountProjectRegistry(accountOfEarlierRelease(userDataRoot))
+  const registry = createAccountProjectRegistry({ ...accountOfEarlierRelease(userDataRoot), lane })
   const project = await registry.record({ projectRoot, label: "project" })
   await registry.dispose()
   return { directories: { executionCwd: root, ...projectFolders(root), accountHome: home, userDataRoot }, userDataRoot, projectRoot, projectId: project.id }

@@ -7,7 +7,8 @@ import { coalescedRuns } from "../../../infra/async/coalesced-runs.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { changeProject, ensureProjectsDir, entryName, isAtRecordedPath, isEntryName, locateProject, openProject, placeProject, ProjectFolderGoneError, projectsDir, recordChanges, recordedProject, recordedProjects, type ProjectId, type ProjectRecord, type RecordedProject } from "../../../infra/projects/project-records.js"
+import { changeProject, ensureProjectsDir, entryName, isAtRecordedPath, isEntryName, locateProject, openProject, placeProject, ProjectFolderGoneError, projectRecordStamp, projectsDir, recordChanges, recordedProject, recordedProjects, type ProjectId, type ProjectRecord, type RecordedProject } from "../../../infra/projects/project-records.js"
+import { changeListing, finishSharedListConversion, projectListings, type ProjectListings } from "../../../infra/projects/project-listing.js"
 import { projectDirectories, projectFolders } from "../../../infra/projects/project-place.js"
 import { projectEntryDir, stateInEntry } from "../../../infra/platform/files/project-state-directory.js"
 import { asAsyncEventReadSurface, type InFlightRecord } from "../../../infra/substrate/store/event-store-types.js"
@@ -60,6 +61,7 @@ export interface AccountProject extends Pick<RecordedProject, "id" | "label" | "
 export interface FoundProject {
   readonly project: RecordedProject
   readonly folderGone: boolean
+  readonly lastAttachedAt?: number
 }
 
 /** The account service's view of the project records, which are the one list
@@ -74,6 +76,8 @@ export interface AccountProjectRegistry {
   list(): readonly AccountProject[]
   /** The project `id` while the lists show it. */
   read(id: ProjectId): AccountProject | undefined
+  /** Cached membership, independent of whether the folder is present. */
+  listedIn(id: ProjectId, lane: ServeLane): boolean
   /** Every project that has an entry, listed or not. */
   ids(): readonly ProjectId[]
   /** The project `id`, listed or not, with its folder where it is now, or
@@ -100,15 +104,14 @@ export interface AccountProjectRegistry {
   isAt(id: ProjectId, projectRoot: string): boolean
   /** Lists the project at `projectRoot` under `label`, as one used now. */
   record(input: { readonly projectRoot: string; readonly label: string; readonly lastAttachedAt?: number }): AccountProject
-  /** Lists the project. One that is listed already keeps its last use,
-   *  because the service also opens projects that no client asked for. */
+  /** List a deliberate open in this lane. Keep the last use if already listed. */
   register(id: ProjectId): void
   /** Records that a client attached to the project. Writes nothing within a
    *  minute of the last recorded use, and nothing for a project that no list
    *  shows: a project that was forgotten while it is open stays forgotten
    *  until it opens again. */
   recordUse(id: ProjectId): void
-  /** Takes the project out of the lists until this machine opens it again. Its entry stays. */
+  /** Remove the project only from this lane until a person opens it here again. */
   forget(id: ProjectId): void
   /** Records that the folder of `id` is not that of the earlier project `other` (PI-INTERACTION-256). */
   decline(id: ProjectId, other: ProjectId): void
@@ -121,6 +124,10 @@ export interface AccountProjectRegistry {
   reload(ids: readonly ProjectId[]): void
   /** Tells the listener when a record changes or a missing folder returns to its recorded path. */
   watch(listener: (id: ProjectId) => void): () => void
+  /** Snapshot of release rows for a lane, with raw tokens for conditional writes. */
+  readProjectReleases(lane: ServeLane): readonly InFlightRecord[]
+  /** Update metadata without changing release state. False for another lane, state, version or stale token. */
+  swapProjectRelease(lane: ServeLane, row: InFlightRecord, payload: InFlightRecord["payload"]): Promise<boolean>
   /** The account store, which keeps the state of auth profiles for every
    *  project this account serves (ARCH-RUNTIME-052). It lives as long as
    *  the registry. */
@@ -175,13 +182,14 @@ export interface AccountReleaseStore {
 }
 
 interface AccountProjectRegistryOptions extends AccountDirectories {
+  readonly lane?: ServeLane
   readonly now?: () => number
   /** How often the changes of the records are read without a report of the watch. Default: `REVALIDATE_MS`. */
   readonly revalidateMs?: number
 }
 
 export function createAccountProjectRegistry(options: AccountProjectRegistryOptions): AccountProjectRegistry & ReleasedHandoffStore & CapacityWakeStore & AccountReleaseStore {
-  const { userDataRoot } = options
+  const { userDataRoot, lane: currentLane = "installed" } = options
   const now = options.now ?? Date.now
   const dbFile = accountEventStoreDbFile(userDataRoot)
   // The open makes what the store lacks: another process can be making the store of a new account now, and such a start can have been cut.
@@ -201,12 +209,19 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
   const located = new Map<ProjectId, RecordedProject | undefined>()
   let disposed = false
 
-  /** Takes over what the record of `id` says now. */
-  const hold = (id: ProjectId, project: RecordedProject | undefined): void => {
-    if (isDeepStrictEqual(projects.get(id), project)) return
+  // Entry creation itself can fail before the project has an id.
+  const pendingFormer = new Map<string, FormerProject>()
+  const listings = new Map<ProjectId, ProjectListings>()
+  const hold = (id: ProjectId, project: RecordedProject | undefined, times = project && projectListings(userDataRoot, project, !pendingFormer.has(project.address.name))): void => {
+    if (isDeepStrictEqual(projects.get(id), project) && isDeepStrictEqual(listings.get(id), times)) return
     located.delete(id)
-    if (project === undefined) projects.delete(id)
-    else projects.set(id, project)
+    if (project === undefined || times === undefined) {
+      projects.delete(id)
+      listings.delete(id)
+    } else {
+      projects.set(id, project)
+      listings.set(id, times)
+    }
     for (const watcher of watchers) watcher(id)
   }
 
@@ -266,23 +281,37 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
     }
   }, options.revalidateMs ?? REVALIDATE_MS)
   revalidation.unref()
-  for (const project of recordedProjects(userDataRoot)) projects.set(project.id, project)
-  if (formerList !== undefined) takeFormerProjects(formerList)
+  try {
+    if (formerList !== undefined) takeFormerProjects(formerList)
+    const skipped: string[] = []
+    const records = recordedProjects(userDataRoot, (id) => {
+      const stamp = projectRecordStamp(userDataRoot, id)
+      if (stamp !== undefined) skipped.push(stamp)
+    })
+    for (const project of records) hold(project.id, project)
+    if (pendingFormer.size === 0) finishSharedListConversion(userDataRoot, skipped)
+  } catch (error) {
+    clearInterval(revalidation)
+    recordWatcher.close()
+    void store.close()
+    throw error
+  }
 
   /** Gives each project that an earlier release listed its entry, with the
    *  addresses that it had there. Once every one of them has it, the records are
    *  the one list, and no start reads the earlier one again.
    *  Compatibility: last written by v0.1.7. */
   function takeFormerProjects(list: readonly FormerProject[]): void {
-    const recorded = [...projects.values()]
+    const recorded = list.length === 0 ? [] : recordedProjects(userDataRoot)
     const news = newsOfFormerProjects(list, recorded)
-    for (const { id, address } of newcomersAtFormerPorts(news, recorded)) change(id, (record) => ({ ...record, address }))
+    for (const { id, address } of newcomersAtFormerPorts(news, recorded)) changeProject(userDataRoot, id, (record) => ({ ...record, address }))
     let failed = 0
     for (const { former, recorded: known, change: said } of news) {
       try {
-        const { id } = known ?? opened(openProject(userDataRoot, former.root))
-        change(id, ({ forgottenAt: _forgotten, ...record }) => ({ ...record, ...said }))
+        const target = known ?? openProject(userDataRoot, former.root)
+        changeProject(userDataRoot, target.id, (record) => ({ ...record, ...said }))
       } catch (error) {
+        pendingFormer.set(former.root, former)
         failed += 1
         log.warn("a project of an earlier release has no entry yet; the next start tries again", { projectRoot: former.root, error: errorMessage(error) })
       }
@@ -320,9 +349,12 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
   }
 
   function listed(project: RecordedProject | undefined): AccountProject | undefined {
-    const there = project?.lastAttachedAt === undefined ? undefined : present(project)
-    if (there?.lastAttachedAt === undefined) return undefined
-    const { id, root, label, address, lastAttachedAt, stay } = there
+    if (project === undefined) return undefined
+    const lastAttachedAt = listings.get(project.id)?.[currentLane]
+    if (lastAttachedAt === undefined) return undefined
+    const there = present(project)
+    if (there === undefined) return undefined
+    const { id, root, label, address, stay } = there
     return { id, projectRoot: root, label, address, lastAttachedAt, ...(stay === undefined ? {} : { stay }) }
   }
 
@@ -339,18 +371,25 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
     return opened(openProject(userDataRoot, there.root))
   }
 
-  const use = (id: ProjectId, at: number, label?: string): void => {
-    change(id, ({ forgottenAt: _forgotten, ...project }) => ({ ...project, lastAttachedAt: Math.max(at, project.lastAttachedAt ?? 0), ...(label === undefined ? {} : { label }) }))
+  const update = (project: RecordedProject, next: (last: number | undefined) => number | undefined): void => {
+    // Seed both lanes from the former use even if the identity write still has to wait for restart.
+    const former = pendingFormer.get(project.address.name)
+    const pending = former && newsOfFormerProjects([former], [project])[0]
+    const seed = pending ? { ...project, lastAttachedAt: pending.change.lastAttachedAt } : project
+    hold(project.id, project, changeListing(userDataRoot, seed, currentLane, next))
+    if (former) pendingFormer.delete(former.root)
   }
 
   return {
     list: () => [...projects.values()].toSorted((left, right) => left.id < right.id ? -1 : 1).flatMap((project) => listed(project) ?? []),
     read: (id) => listed(projects.get(id)),
+    listedIn: (id, target) => listings.get(id)?.[target] !== undefined,
     ids: () => [...projects.keys()],
     find(id) {
       const project = projects.get(id)
       const there = project && present(project)
-      return project && { project: there ?? project, folderGone: there === undefined }
+      const lastAttachedAt = listings.get(id)?.[currentLane]
+      return project && { project: there ?? project, folderGone: there === undefined, ...(lastAttachedAt === undefined ? {} : { lastAttachedAt }) }
     },
     entry,
     open: (projectRoot) => opened(openProject(userDataRoot, canonicalPathWithMissingTail(projectRoot))),
@@ -368,21 +407,25 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
     },
     record({ projectRoot, label, lastAttachedAt }) {
       const { id } = opened(openProject(userDataRoot, canonicalPathWithMissingTail(projectRoot)))
-      use(id, lastAttachedAt ?? now(), label)
+      const named = changeProject(userDataRoot, id, (record) => ({ ...record, label }))
+      if (!named) throw new Error(`The project could not be recorded: ${projectRoot}`)
+      update(named, (last) => Math.max(lastAttachedAt ?? now(), last ?? 0))
       const project = listed(projects.get(id))
       if (project === undefined) throw new Error(`The project could not be recorded: ${projectRoot}`)
       return project
     },
     register(id) {
-      if (entry(id).lastAttachedAt === undefined) use(id, now())
+      update(entry(id), (last) => last ?? now())
     },
     recordUse(id) {
-      const last = projects.get(id)?.lastAttachedAt
-      if (last !== undefined && now() - last >= SAME_USE_MS) use(id, now())
+      const last = listings.get(id)?.[currentLane]
+      if (last === undefined) return
+      const at = now()
+      if (at - last >= SAME_USE_MS) update(entry(id), (current) => current !== undefined && at - current >= SAME_USE_MS ? at : current)
     },
     forget(id) {
-      if (projects.get(id)?.lastAttachedAt === undefined) return
-      change(id, ({ lastAttachedAt: _last, ...project }) => ({ ...project, forgottenAt: now() }))
+      const project = projects.get(id)
+      if (project) update(project, () => undefined)
     },
     decline(id, other) { change(id, (project) => ({ ...project, notProjects: [...(project.notProjects ?? []), other] })) },
     joinsLater(id) { change(id, ({ stay, ...project }) => stay?.waiting === undefined ? { ...project, ...(stay === undefined ? {} : { stay }) } : { ...project, stay: { ...stay, waiting: { ...stay.waiting, ended: true } } }) },
@@ -392,6 +435,14 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
     watch(listener) {
       watchers.add(listener)
       return () => { watchers.delete(listener) }
+    },
+    readProjectReleases(lane) {
+      return store.readInFlight(laneScope(lane), RELEASE_IN_FLIGHT_KIND).map((row) => ({ ...row, lane }))
+    },
+    async swapProjectRelease(lane, row, payload) {
+      if (!("lane" in row) || row.lane !== lane || row.kind !== RELEASE_IN_FLIGHT_KIND) return false
+      if (row.payload.version !== 1 || row.payload.state !== "released" || payload.version !== 1 || payload.state !== "released") return false
+      return store.swapInFlight(laneScope(lane), RELEASE_IN_FLIGHT_KIND, row.key, row.raw, payload)
     },
     projectReleases(lane) {
       const scope = laneScope(lane)

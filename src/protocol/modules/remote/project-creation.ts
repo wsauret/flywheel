@@ -17,7 +17,8 @@ import { sealedSocket } from "./sealed-socket.js"
  *  ciphertext, so the relay contract does not change. The same channel also
  *  resolves legacy placement ids and carries project release, status,
  *  cancellation and explicit open requests (PI-REMOTE-054), project removal
- *  and the web account feed.
+ *  and the web account feed, and offers to open a released project in the
+ *  other lane (PI-REMOTE-055).
  *
  *  The device never names a path on the machine. It names a repository
  *  (`repository-reference.ts`), and the machine derives the folder from the
@@ -49,9 +50,16 @@ const ProjectControlSchema = Schema.Struct({
   action: Schema.Literals(["request", "cancel", "status", "open"]),
 })
 export type ProjectAction = typeof ProjectControlSchema.Type["action"]
+const Ticket = Schema.String.check(Schema.isUUID())
+const TransferSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("project.releases") }),
+  Schema.Struct({ type: Schema.Literal("project.offer"), placementId: Schema.NonEmptyString }),
+  Schema.Struct({ type: Schema.Literal("project.consume"), ticket: Ticket }),
+])
+export type ProjectTransfer = typeof TransferSchema.Type
 /** The device's one request on the machine placement's channel. */
 const MachineRequestSchema = Schema.Union([
-  ProjectCreateRequestSchema, PlacementResolveRequestSchema, ProjectControlSchema,
+  ProjectCreateRequestSchema, PlacementResolveRequestSchema, ProjectControlSchema, TransferSchema,
   Schema.Struct({ type: Schema.Literal("project.forget"), placementId: Schema.NonEmptyString }),
   Schema.Struct({ type: Schema.Literal("account.feed") }),
 ])
@@ -73,11 +81,27 @@ const ProjectControlFailedSchema = Schema.Struct({ ...ProjectFailedSchema.fields
 const ProjectControlAnswerSchema = Schema.Union([ProjectStateSchema, ProjectControlFailedSchema])
 export type ProjectState = typeof ProjectStateSchema.Type["state"]
 const ProjectForgotSchema = Schema.Struct({ type: Schema.Literal("project.forgot"), outcome: Schema.Literals(["removed", "unknown", "in-use"]) })
-export type MachineAnswer = typeof ProjectForgotSchema.Type | typeof ProjectControlAnswerSchema.Type | typeof ProjectCreationAnswerSchema.Type | typeof PlacementResolvedSchema.Type
+const DestinationSchema = Schema.Struct({ runtimeId: Schema.NonEmptyString, lane: Schema.Literals(["dev", "installed"]) })
+const Placements = Schema.Array(Schema.NonEmptyString)
+const ReleasedProjectsSchema = Schema.Struct({
+  released: Placements,
+  destination: Schema.optionalKey(Schema.Struct({ ...DestinationSchema.fields, eligible: Placements })),
+})
+const ProjectOfferSchema = Schema.Struct({ ...DestinationSchema.fields, ticket: Ticket })
+export type ReleasedProjects = typeof ReleasedProjectsSchema.Type
+export type ProjectOffer = typeof ProjectOfferSchema.Type
+const DiscoveryAnswer = Schema.Struct({ type: Schema.Literal("project.released"), projects: ReleasedProjectsSchema })
+const OfferAnswer = Schema.Struct({ type: Schema.Literal("project.offered"), offer: ProjectOfferSchema })
+const ConsumeAnswer = Schema.Struct({ type: Schema.Literal("project.opened"), placementId: Schema.NonEmptyString })
+type TransferSuccess = typeof DiscoveryAnswer.Type | typeof OfferAnswer.Type | typeof ConsumeAnswer.Type
+export type MachineAnswer = TransferSuccess | typeof ProjectForgotSchema.Type | typeof ProjectControlAnswerSchema.Type | typeof ProjectCreationAnswerSchema.Type | typeof PlacementResolvedSchema.Type
 
 const decodeOptions = { onExcessProperty: "error" } as const
 export const decodeMachineRequest = Schema.decodeUnknownSync(MachineRequestSchema, decodeOptions)
 const decodeProjectForgot = Schema.decodeUnknownSync(Schema.Union([ProjectForgotSchema, ProjectFailedSchema]), decodeOptions)
+const decodeDiscovery = Schema.decodeUnknownSync(Schema.Union([DiscoveryAnswer, ProjectControlFailedSchema]), decodeOptions)
+const decodeOffer = Schema.decodeUnknownSync(Schema.Union([OfferAnswer, ProjectControlFailedSchema]), decodeOptions)
+const decodeConsume = Schema.decodeUnknownSync(Schema.Union([ConsumeAnswer, ProjectControlFailedSchema]), decodeOptions)
 const decodeProjectState = Schema.decodeUnknownSync(ProjectControlAnswerSchema, decodeOptions)
 const decodeProjectCreationAnswer = Schema.decodeUnknownSync(ProjectCreationAnswerSchema, decodeOptions)
 const decodePlacementResolved = Schema.decodeUnknownSync(PlacementResolvedSchema, decodeOptions)
@@ -171,6 +195,32 @@ export function connectAccountFeed(address: MachineChannelAddress, onData: (chun
   }, signal)
 }
 
+/** Lists released source placements and those absent from the other paired
+ *  lane. A sealed refusal rejects with ProjectControlFailure. */
+export function discoverReleasedProjects(address: MachineChannelAddress): Promise<ReleasedProjects> {
+  return transfer(address, { type: "project.releases" }, decodeDiscovery, (answer) => answer.projects)
+}
+
+/** Requests a short-lived offer for this device and one released placement.
+ *  A sealed refusal rejects with ProjectControlFailure. */
+export function offerProject(address: MachineChannelAddress, placementId: string): Promise<ProjectOffer> {
+  return transfer(address, { type: "project.offer", placementId }, decodeOffer, (answer) => answer.offer)
+}
+
+/** Spends the offer at the paired destination and returns its placement id.
+ *  A sealed refusal rejects with ProjectControlFailure. Never replay a lost
+ *  reply: check the destination's list instead. */
+export function consumeProjectOffer(address: MachineChannelAddress, ticket: string): Promise<string> {
+  return transfer(address, { type: "project.consume", ticket }, decodeConsume, (answer) => answer.placementId)
+}
+
+function transfer<A extends TransferSuccess, T>(address: MachineChannelAddress, request: ProjectTransfer, decode: (input: unknown) => A | typeof ProjectControlFailedSchema.Type, result: (answer: A) => T): Promise<T> {
+  return machineExchange<T>(address, request, "The machine stopped answering. Check the project list.", (bytes, settle) => {
+    const answer = decodeJsonFrame(decode, new TextDecoder().decode(bytes))
+    settle(answer.type === "project.failed" ? Effect.fail(new ProjectControlFailure(answer.message, answer)) : Effect.succeed(result(answer)))
+  })
+}
+
 /** One request on the machine placement's sealed channel. `read` takes each
  *  answer's bytes and settles the outcome; an answer it cannot decode fails
  *  the exchange, and a channel that ends first fails it with `ended`. */
@@ -194,7 +244,7 @@ async function machineExchange<A>(address: MachineChannelAddress, ask: MachineRe
       yield* write(new TextEncoder().encode(JSON.stringify(ask)))
       return yield* Deferred.await(outcome)
     })).pipe(Effect.mapError((cause) => cause instanceof Error ? cause : new Error(String(cause))))
-    return await Effect.runPromise(ask.type === "project.control" || ask.type === "project.forget"
+    return await Effect.runPromise(ask.type !== "account.feed" && ask.type !== "project.create" && ask.type !== "placement.resolve"
       ? exchange.pipe(Effect.timeoutOrElse({ duration: RELAY_PROJECT_START_TIMEOUT_MS, orElse: () => Effect.fail(new Error(ended)) }))
       : exchange, { signal })
   } finally {

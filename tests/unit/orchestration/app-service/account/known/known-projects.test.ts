@@ -35,6 +35,7 @@ test("lists the known projects, the last used first, without a missing folder or
     writeFileSync(file, "")
     registry.forget(registry.record({ projectRoot: forgotten, label: "forgotten", lastAttachedAt: 5 }).id)
     registry.record({ projectRoot: accountHome, label: "home", lastAttachedAt: 6 })
+    expect(knownProjects({ accountHome, userDataRoot }, "dev")).toEqual([])
     // A running service holds the store open.
     expect(knownProjects({ accountHome, userDataRoot }).map(({ root, label }) => ({ root, label }))).toEqual(expected)
   } finally {

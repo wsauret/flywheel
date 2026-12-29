@@ -6,6 +6,8 @@ import type { ClientActions } from "../../client/actions.js"
 
 export type RemoteMutation = Extract<FrontendMutation, { readonly type: `remote.${string}` }>
 
+export const FORGET_PROJECT_DETAIL = "This removes the project from this lane's list only. Files and history stay. Open it again in this lane to list it here."
+
 interface RemoteMutationClient {
   readonly dispatch: (mutation: RemoteMutation) => Promise<MutationResult<RemoteMutation>>
   readonly report: (severity: "warning", message: string) => void

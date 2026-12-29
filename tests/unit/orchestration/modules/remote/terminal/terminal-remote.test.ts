@@ -52,6 +52,7 @@ describe("a terminal paired with a remote machine", () => {
     projectRoot = temporary("fw-project-")
     laptop = join(temporary("fw-laptop-"), ".flywheel")
     registry = createAccountProjectRegistry(accountAt(machineData))
+    registry.register(registry.open(projectRoot).id)
   })
 
   afterEach(async () => {

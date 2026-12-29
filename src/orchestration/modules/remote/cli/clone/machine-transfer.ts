@@ -8,6 +8,7 @@ import { serveLaneFor } from "../../../../../infra/platform/cli-subprocess.js"
 import { canonicalPathWithMissingTail } from "../../../../../infra/platform/files/canonical-path.js"
 import type { StartupDirectories } from "../../../../../infra/platform/files/directory-authorities.js"
 import { projectEntryDir } from "../../../../../infra/platform/files/project-state-directory.js"
+import { listProject, PROJECT_LISTS } from "../../../../../infra/projects/project-listing.js"
 import { changeProject, openProject } from "../../../../../infra/projects/project-records.js"
 import type { MachineSetupHost } from "../../../../module-contract/cli-contribution.js"
 import { EVENT_STORE_MEMBER } from "../../../../workspace-state/store-files.js"
@@ -219,7 +220,7 @@ export async function receiveExport(input: ReadableStream<Uint8Array>, { userDat
   for (const [index, { project }] of units.entries()) {
     // An open before the project's data is in its entry would start a new store there.
     const isWhole = units.every(({ data }, at) => data?.project !== project?.root || settled.has(at))
-    if (project && settled.get(index) === "copied" && isWhole) answer({ placement: await listProject(userDataRoot, project) })
+    if (project && settled.get(index) === "copied" && isWhole) answer({ placement: await listImport(userDataRoot, project) })
   }
   if (settled.size === units.length) removeExport(join(directory, "tree"))
 
@@ -254,7 +255,7 @@ function place(staged: string, to: string): "copied" | "kept" {
  *  a run that was cut goes on here. An entry with a store keeps its own data. */
 function placeData(staged: string, userDataRoot: string, root: string): "copied" | "kept" {
   const entry = projectEntryDir(userDataRoot, openProject(userDataRoot, canonicalPathWithMissingTail(root)).id)
-  const names = existsSync(staged) ? readdirSync(staged) : []
+  const names = existsSync(staged) ? readdirSync(staged).filter((name) => name.toLowerCase() !== PROJECT_LISTS) : []
   const others = names.filter((name) => name !== EVENT_STORE_MEMBER)
   const store = names.filter((name) => name === EVENT_STORE_MEMBER)
   if (store.length > 0 && existsSync(join(entry, EVENT_STORE_MEMBER))) return "kept"
@@ -262,11 +263,14 @@ function placeData(staged: string, userDataRoot: string, root: string): "copied"
   return "copied"
 }
 
-async function listProject(userDataRoot: string, { root, label }: { readonly root: string; readonly label: string }): Promise<string> {
-  const identity = await remoteIdentityFrom(readRemotePairingStore(userDataRoot, serveLaneFor(process.execPath)))
-  const { id, address } = openProject(userDataRoot, canonicalPathWithMissingTail(root))
-  changeProject(userDataRoot, id, (project) => ({ ...project, label, lastAttachedAt: Date.now() }))
-  return identity.placementId(address.name)
+async function listImport(userDataRoot: string, { root, label }: { readonly root: string; readonly label: string }): Promise<string> {
+  const lane = serveLaneFor(process.execPath)
+  const identity = await remoteIdentityFrom(readRemotePairingStore(userDataRoot, lane))
+  const { id } = openProject(userDataRoot, canonicalPathWithMissingTail(root))
+  const project = changeProject(userDataRoot, id, (record) => ({ ...record, label }))
+  if (!project) throw new Error(`The project could not be recorded: ${root}`)
+  listProject(userDataRoot, project, lane, Date.now())
+  return identity.placementId(project.address.name)
 }
 
 function writePart(tree: string, content: Uint8Array): void {

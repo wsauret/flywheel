@@ -1,6 +1,7 @@
 import { Redacted } from "effect"
 import { constants } from "node:os"
 
+import { serveLaneFor } from "../../../../infra/platform/cli-subprocess.js"
 import { ownedCommandRunner } from "../../../../infra/owned-command.js"
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { globalConfigFile } from "../../../../infra/platform/files/paths.js"
@@ -88,7 +89,7 @@ async function runMachineSetupCommand(args: readonly string[], context: Pick<Cli
     openClient: () => openTerminalRelayClient(directories.userDataRoot),
     runSsh: (command, terminal) => runInterruptibleSsh(context.launcher.scope, command, terminal),
     profiles: (projectRoot) => effectiveProfile(directories, projectRoot),
-    projects: () => knownProjects(directories),
+    projects: () => knownProjects(directories, serveLaneFor(process.execPath)),
     settings: (profileId) => Redacted.make(portableSettings(readConfigFile(globalConfigFile(directories.userDataRoot)) ?? "", profileId)),
     openAccount: openMachineAccount,
     async sendProfile(runtime, profile, machine) {

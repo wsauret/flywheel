@@ -70,8 +70,9 @@ export async function projectRepository(root: string, run: OwnedCommandRunner): 
  *  No path or Git URL needs to enter the relay protocol. */
 export async function inspectMachineProject(placement: string, directories: StartupDirectories, run: OwnedCommandRunner): Promise<MachineProject> {
   const { userDataRoot, accountHome: home } = directories
-  const identity = await remoteIdentityFrom(readRemotePairingStore(userDataRoot, serveLaneFor(process.execPath)))
-  const root = listedProjects(userDataRoot).find(({ addressName }) => identity.placementId(addressName) === placement)?.root
+  const lane = serveLaneFor(process.execPath)
+  const identity = await remoteIdentityFrom(readRemotePairingStore(userDataRoot, lane))
+  const root = listedProjects(userDataRoot, lane).find(({ addressName }) => identity.placementId(addressName) === placement)?.root
   if (root === undefined) throw new Error("The machine no longer offers that project.")
   const { stateDir } = foldersAt(userDataRoot, root)
   return { home, root, stateDir, ...await projectRepository(root, run) }

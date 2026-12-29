@@ -8,7 +8,7 @@ import { useClient } from "../../app/client-context.js"
 import { pageDomainReader } from "../../client/domains/module-domain-views.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../../app/sheets/sheet.js"
 import { SheetField } from "../../app/sheets/controls.js"
-import { createRemoteMutation, type RemoteMutation } from "./mutation.js"
+import { createRemoteMutation, FORGET_PROJECT_DETAIL, type RemoteMutation } from "./mutation.js"
 import "./sheet.css"
 
 /** The runtime's remote view, including a read-only view in restricted hosts. */
@@ -61,8 +61,8 @@ export function RemoteSheet() {
             </Show>
             <div class="sheet-section">Projects</div>
             <Key each={remote().projects} by="placementId">{(project) => <SheetRow label={project().projectLabel} value={project().state} detail={project().displayPath}>
-              <Show when={allowed("remote.project.forget")}><button class="ghost-text" aria-busy={working("remote.project.forget", project().placementId) || undefined} onClick={() => {
-                void client.confirm({ title: `Forget ${project().projectLabel}?`, detail: "Opening this project on the machine while paired offers it again.", confirmLabel: "Forget", destructive: true }, controller.signal).then((confirmed) => { if (confirmed) void mutate({ type: "remote.project.forget", placementId: project().placementId }) })
+              <Show when={project().state !== "open" && remote().machine && allowed("remote.project.forget")}><button class="ghost-text" aria-busy={working("remote.project.forget", project().placementId) || undefined} onClick={() => {
+                void client.confirm({ title: `Forget ${project().projectLabel} on ${remote().machine}?`, detail: FORGET_PROJECT_DETAIL, confirmLabel: "Forget", destructive: true }, controller.signal).then((confirmed) => { if (confirmed && project().state !== "open") void mutate({ type: "remote.project.forget", placementId: project().placementId }) })
               }}>Forget</button></Show>
             </SheetRow>}</Key>
           </>

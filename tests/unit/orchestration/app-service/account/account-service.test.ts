@@ -91,6 +91,7 @@ describe("AccountService", () => {
 
   test("joins concurrent opens of one project", async () => {
     const opening = deferred<Runtime>()
+    let listed = false
     const firstPhases: StartupReached[] = []
     const secondPhases: StartupReached[] = []
     let report!: (reached: StartupReached) => void
@@ -106,14 +107,14 @@ describe("AccountService", () => {
         await opening.promise
         return { root, dispose: async () => {} }
       },
-      recordTrustedAttach: () => {},
+      recordTrustedAttach: () => { listed = true },
     })
     service.openAdmission()
 
-    const first = service.open(projectAt("/project"), "client attach", (phase) => firstPhases.push(phase))
+    const first = service.open(projectAt("/project"), "saved work", (phase) => firstPhases.push(phase))
     await entered.promise
     report({ step: "workspace-state" })
-    const second = service.open(projectAt("/project"), "client attach", (phase) => secondPhases.push(phase))
+    const second = service.open(projectAt("/project"), "explicit open", (phase) => secondPhases.push(phase))
     const migration: StartupReached = { step: "stored-facts", pass: { label: "memory facts", step: 1, total: 2 } }
     report(migration)
     expect(firstPhases).toEqual([{ step: "workspace-state" }, migration])
@@ -121,6 +122,7 @@ describe("AccountService", () => {
     expect(opened).toBe(1)
     opening.resolve({ root: "unused", dispose: async () => {} })
     expect(await second).toBe(await first)
+    expect(listed).toBe(true)
     report({ step: "sessions" })
     expect(firstPhases).toHaveLength(2)
     const late: StartupReached[] = []
@@ -128,6 +130,7 @@ describe("AccountService", () => {
     expect(late).toEqual([])
     await service.close(projectAt("/project"))
     entered = deferred<void>()
+    listed = false
     const reopenedPhases: StartupReached[] = []
     const reopened = service.open(projectAt("/project"), "client attach", (phase) => reopenedPhases.push(phase))
     expect(reopenedPhases).toEqual([])
@@ -135,6 +138,7 @@ describe("AccountService", () => {
     report({ step: "event-store" })
     await reopened
     expect(reopenedPhases).toEqual([{ step: "event-store" }])
+    expect(listed).toBe(false)
     await service.dispose()
   })
 
@@ -156,7 +160,7 @@ describe("AccountService", () => {
       recordTrustedAttach: () => { events.push("open") },
     })
     service.openAdmission()
-    await service.open(projectAt("/project"))
+    await service.open(projectAt("/project"), "explicit open")
 
     const answer = service.closeFor(projectAt("/project"), "storage reclaim", { step: "storage-reclaim" }, () => {
       events.push("work")
@@ -165,7 +169,7 @@ describe("AccountService", () => {
     })
     await disposing.promise
     const steps: StartupReached[] = []
-    const reopened = service.open(projectAt("/project"), "client attach", (reached) => { steps.push(reached) })
+    const reopened = service.open(projectAt("/project"), "explicit open", (reached) => { steps.push(reached) })
     expect(events).toEqual(["claim", "open", "dispose"])
     disposed.resolve()
     await reclaiming.promise
@@ -313,7 +317,10 @@ describe("AccountService", () => {
     })
     service.openAdmission()
 
-    await expect(service.open(projectAt("/project"))).rejects.toThrow("registry unavailable")
+    const id = projectAt("/project")
+    expect(await service.release(id, "request")).toBe("released")
+    await expect(service.open(id, "explicit open")).rejects.toThrow("registry unavailable")
+    expect(service.released(id)).toBe(true)
     expect(disposed).toBe(1)
     expect(service.state(projectAt("/project"))).toBe("failed")
   })

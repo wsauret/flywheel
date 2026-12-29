@@ -344,7 +344,7 @@ export async function runServe(
       stages: ["registry", "composition", "listening"],
     })
     const endRegistry = timeline.begin("registry")
-    const accountRegistry = createAccountProjectRegistry(directories)
+    const accountRegistry = createAccountProjectRegistry({ ...directories, lane })
     registry = accountRegistry
     endRegistry()
     // The guardian handshake sits between the first project open and its

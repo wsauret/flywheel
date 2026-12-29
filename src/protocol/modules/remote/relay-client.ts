@@ -6,7 +6,7 @@ import { reconnectBackoffMs } from "../../runtime/reconnect-backoff.js"
 import { attachDeviceChannel, RelayRefusal, watchPresence, type PresenceWatch } from "./relay-channel.js"
 import type { MachinePicker, MachinePickerSnapshot, ProjectControl, RemoteCreation, RemotePairing, RemoteRuntimeSummary, RemoteStart } from "./machine-picker.js"
 import { parseRepository } from "../../git/repository-reference.js"
-import { connectAccountFeed, controlProject, forgetProject, ProjectControlFailure, type ProjectAction, type ProjectState, isMachinePlacement, requestProjectCreation, resolveLegacyPlacement } from "./project-creation.js"
+import { connectAccountFeed, consumeProjectOffer, controlProject, discoverReleasedProjects, forgetProject, offerProject, ProjectControlFailure, type ProjectAction, type ProjectState, isMachinePlacement, requestProjectCreation, resolveLegacyPlacement } from "./project-creation.js"
 import { deviceIdentity, type DeviceStore, type PairedRuntime, type RemoteSelection } from "./relay-device.js"
 import { pairDevice } from "./relay-pairing.js"
 import { fromBase64Url, RELAY_PROJECT_START_TIMEOUT_MS, type Placement } from "./relay-protocol.js"
@@ -37,6 +37,7 @@ import { sealedSocket } from "./sealed-socket.js"
  *  every host has. */
 
 const PRESENCE_MAX_ATTEMPT = 8
+const TRANSFER_VERSION = 135
 
 export interface RelayClient extends MachinePicker {
   /** Ends on revocation, forgetting or replacement, even between connections.
@@ -57,6 +58,11 @@ export interface RelayClient extends MachinePicker {
   /** Reads a live Machines row without changing selection or showing progress.
    *  A missing reply leaves the row unchanged. */
   refreshRelease(selection: RemoteSelection): Promise<void>
+  /** Refreshes the machine's released rows without creating an offer or waking a project. */
+  refreshTransfers(runtimeId: string): Promise<void>
+  /** Opens a released row in its separately paired destination. Returns the new
+   *  placement without selecting it. Rejects with the reason shown on the row. */
+  openInOtherLane(selection: RemoteSelection): Promise<RemoteSelection>
   /** Attaches to the selected placement on every acquisition. */
   readonly socket: Layer.Layer<Socket.Socket>
   /** Called when the person chooses again, so the host can bring its client
@@ -89,6 +95,7 @@ interface EarlierIdQuestion {
 
 interface RuntimeState {
   readonly lifetime: AbortController
+  discovery?: { again: boolean }
   readonly controls: Map<string, ProjectControl & { readonly reason?: ProjectControlFailure["reason"] }>
   readonly checks: Map<string, { timer?: ReturnType<typeof setTimeout> }>
   paired: PairedRuntime
@@ -97,6 +104,13 @@ interface RuntimeState {
   watch: PresenceWatch | undefined
   attempt: number
   retry: ReturnType<typeof setTimeout> | undefined
+}
+
+function subscribe<T>(listeners: Set<T>, listener: T): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
 }
 
 export async function createRelayClient(store: DeviceStore, { moveSelectionState }: RelayClientOptions = {}): Promise<RelayClient> {
@@ -133,7 +147,16 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
   }
 
   function snapshot(): MachinePickerSnapshot {
-    const controls = [...runtimes.values()].flatMap((state) => [...state.controls.values()])
+    const controls: ProjectControl[] = []
+    const available = new Set([...runtimes.values()].filter((state) => supportsControl(state, TRANSFER_VERSION)).map((state) => state.paired.runtimeId))
+    for (const state of runtimes.values()) {
+      for (const row of state.controls.values()) {
+        if (row.destination && (!available.has(row.destination.runtimeId) || !available.has(row.selection.runtimeId))) {
+          const { destination: _offline, ...rest } = row
+          controls.push(rest)
+        } else controls.push(row)
+      }
+    }
     return {
       deviceLabel: store.label(),
       runtimes: [...runtimes.values()].map((state) => ({ runtimeId: state.paired.runtimeId, label: state.paired.label, relay: state.paired.relay, placements: state.placements, presence: state.presence })),
@@ -154,8 +177,19 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     return runtimes.get(selection.runtimeId)?.placements.find((placement) => placement.id === selection.placementId)
   }
 
-  function supportsControl(state: RuntimeState): boolean {
-    return state.placements.some((placement) => isMachinePlacement(state.paired.runtimeId, placement) && placement.protocolVersion >= 133)
+  function machineVersion(state: RuntimeState): number | undefined {
+    return state.placements.find((placement) => isMachinePlacement(state.paired.runtimeId, placement))?.protocolVersion
+  }
+
+  function supportsControl(state: RuntimeState, version = 133): boolean {
+    return (machineVersion(state) ?? 0) >= version
+  }
+
+  function accountAddress(state: RuntimeState) {
+    // A saved selection can start its feed before the first presence report.
+    const version = machineVersion(state)
+    if (version !== undefined && version < 134) throw new Error("The session list needs an updated Flywheel on this machine.")
+    return machineAddress(state)
   }
 
   function machineAddress(state: RuntimeState) {
@@ -163,8 +197,77 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     return { relay, runtimeId, runtimePublicKey: publicKey, device: identity }
   }
 
-  function ask(state: RuntimeState, placementId: string, action: ProjectAction) {
-    return controlProject(machineAddress(state), placementId, action)
+  async function refreshTransfers(runtimeId: string): Promise<void> {
+    const state = runtimes.get(runtimeId)
+    if (closed || !state || !supportsControl(state, TRANSFER_VERSION)) return
+    if (state.discovery) {
+      state.discovery.again = true
+      return
+    }
+    const pending = { again: false }
+    state.discovery = pending
+    const before = new Map(state.controls)
+    try {
+      const reply = await discoverReleasedProjects(machineAddress(state)).catch(() => undefined)
+      if (!reply || closed || runtimes.get(runtimeId) !== state || !supportsControl(state, TRANSFER_VERSION)) return
+      const released = new Set(reply.released)
+      const target = reply.destination
+      const peer = target && runtimes.get(target.runtimeId)
+      const eligible = new Set(peer && peer !== state ? target?.eligible : [])
+      for (const { id, state: presence } of state.placements) {
+        if (presence !== "dormant") continue
+        const row = state.controls.get(id)
+        if (row !== before.get(id) || (row && row.status !== "released" && row.status !== "openFailed")) continue
+        const destination = target && released.has(id) && eligible.has(id) ? { runtimeId: target.runtimeId, lane: target.lane } : undefined
+        if (row?.status === "openFailed") {
+          const { destination: _previous, ...failure } = row
+          state.controls.set(id, destination ? { ...failure, destination } : failure)
+        } else if (released.has(id)) {
+          const same = destination && row?.destination?.runtimeId === destination.runtimeId && row.destination.lane === destination.lane
+          state.controls.set(id, {
+            selection: { runtimeId, placementId: id }, status: "released",
+            ...(destination ? { destination } : {}),
+            ...(same && row.message !== undefined ? { message: row.message } : {}),
+          })
+        } else if (row) state.controls.delete(id)
+      }
+      publish()
+    } finally {
+      delete state.discovery
+      if (pending.again && runtimes.get(runtimeId) === state) void refreshTransfers(runtimeId)
+    }
+  }
+
+  async function openInOtherLane(selection: RemoteSelection): Promise<RemoteSelection> {
+    const { runtimeId, placementId } = selection
+    const state = runtimes.get(runtimeId)
+    const row = state?.controls.get(placementId)
+    const target = row?.destination
+    if (closed || !state || (row?.status !== "released" && row?.status !== "openFailed") || !target) throw new Error("Check the released project in Machines again.")
+    const current: ProjectControl = { selection, status: "open", destination: target }
+    state.controls.set(placementId, current)
+    const settle = (result: ProjectControl) => {
+      if (state.controls.get(placementId) !== current) return
+      if (placementOf(selection)?.state === "live") state.controls.delete(placementId)
+      else state.controls.set(placementId, result)
+    }
+    publish()
+    try {
+      const peer = runtimes.get(target.runtimeId)
+      const changed = () => closed || runtimes.get(runtimeId) !== state || runtimes.get(target.runtimeId) !== peer
+      if (!peer || !supportsControl(state, TRANSFER_VERSION) || !supportsControl(peer, TRANSFER_VERSION) || !placementOf(selection)) throw new Error("Both machines must be online and updated.")
+      const offer = await offerProject(machineAddress(state), placementId)
+      if (changed() || offer.runtimeId !== target.runtimeId || offer.lane !== target.lane || !supportsControl(peer, TRANSFER_VERSION)) throw new Error("The machine pairing changed.")
+      const opened = await consumeProjectOffer(machineAddress(peer), offer.ticket)
+      if (changed()) throw new Error("The machine pairing changed.")
+      settle({ selection, status: "released" })
+      return { runtimeId: target.runtimeId, placementId: opened }
+    } catch (cause) {
+      settle({ selection, status: "released", destination: target, message: cause instanceof Error ? cause.message : String(cause) })
+      throw cause
+    } finally {
+      publish()
+    }
   }
 
   // Pairings share no project id. Expire other machines' lane conflicts,
@@ -186,6 +289,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       if (result === "released") clearLaneConflicts(state)
     } else if (!state.controls.delete(id)) return
     publish()
+    if (result === "released") void refreshTransfers(selection.runtimeId)
   }
 
   function stopWatching(state: RuntimeState): void {
@@ -218,7 +322,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     try {
       const placement = placementOf(selection)
       if (!placement || (!previous && placement.state !== "live") || !supportsControl(state)) return
-      const result = await ask(state, placementId, "status")
+      const result = await controlProject(machineAddress(state), placementId, "status")
       if (state.checks.get(placementId) === check) showResult(state, selection, result)
     } catch (cause) {
       if (state.checks.get(placementId) !== check || !(cause instanceof ProjectControlFailure)) return
@@ -243,14 +347,15 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     if (action === "open" && (placement?.state !== "dormant" || !supportsControl(state))) return
     clearTimeout(state.checks.get(placementId)?.timer)
     state.checks.delete(placementId)
-    const current = { selection, status: action }
+    const destination = action === "open" && state.controls.get(placementId)?.destination
+    const current = { selection, status: action, ...(destination ? { destination } : {}) }
     state.controls.set(placementId, current)
     publish()
     try {
       if (!placement || isMachinePlacement(runtimeId, placement)) throw new Error("Choose a project this machine still offers.")
       if (!state.placements.some((item) => isMachinePlacement(runtimeId, item))) throw new Error("The machine is not answering. Check its connection and try again.")
       if (!supportsControl(state)) throw new Error("Release needs an updated Flywheel on this machine. Update it and try again.")
-      const result = await ask(state, placementId, action)
+      const result = await controlProject(machineAddress(state), placementId, action)
       if (closed || runtimes.get(runtimeId) !== state) throw new Error("The machine pairing changed.")
       if (state.controls.get(placementId) !== current) return
       if (result === "closed" && action === "request") throw new Error("The project already closed. Check its status before opening it elsewhere.")
@@ -262,7 +367,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
         const message = cause instanceof Error ? cause.message : String(cause)
         const status = action === "open" ? "openFailed" : action === "status" && cause instanceof ProjectControlFailure ? "retry" : "failed"
         const reason = cause instanceof ProjectControlFailure ? cause.reason : undefined
-        state.controls.set(placementId, { selection, status, message, ...(reason === undefined ? {} : { reason }) })
+        state.controls.set(placementId, { ...current, status, message, ...(reason === undefined ? {} : { reason }) })
         publish()
       }
       if (action === "open") throw cause
@@ -388,7 +493,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     stopAsking()
     const question: EarlierIdQuestion = { selection: current, retry: undefined }
     asking = question
-    resolveLegacyPlacement({ relay: state.paired.relay, runtimeId: current.runtimeId, runtimePublicKey: state.paired.publicKey, device: identity }, current.placementId).then((placementId) => {
+    resolveLegacyPlacement(machineAddress(state), current.placementId).then((placementId) => {
       earlierIds.set(key, placementId)
       if (asking !== question) return
       asking = undefined
@@ -410,9 +515,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     const to = { runtimeId: from.runtimeId, placementId }
     await moveSelectionState?.(from, to).catch(() => {})
     if (closed || selected !== from) return
-    selectionLifetime.abort()
-    selectionLifetime = new AbortController()
-    selected = to
+    setSelection(to)
     store.setSelection(to).catch(() => {})
     publish()
     for (const listener of selectionListeners) listener(false)
@@ -428,15 +531,19 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
 
   for (const paired of await store.runtimes()) adopt(paired)
 
+  function setSelection(selection: RemoteSelection | undefined): void {
+    selectionLifetime.abort()
+    selectionLifetime = new AbortController()
+    selected = selection
+  }
+
   /** Makes `selection` the chosen project. Choosing again is asking again: a
    *  start that failed is retried on the next attach, which the client makes
    *  at once because its lane is down. `starting` marks a project its machine
    *  is already opening. */
   function choose(selection: RemoteSelection, starting: "starting" | undefined): void {
     const previous = selected
-    selectionLifetime.abort()
-    selectionLifetime = new AbortController()
-    selected = selection
+    setSelection(selection)
     start = starting === undefined ? undefined : { selection, status: starting }
     // The choice holds for this page whether or not the store keeps it; a
     // write that fails only means the next launch opens on the picker.
@@ -479,17 +586,16 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       }
       return channel
     } catch (cause) {
-      if (signal.aborted) throw cause
-      if (cause instanceof RelayRefusal && cause.reason !== "runtime_starting") {
+      if (signal.aborted || !(cause instanceof RelayRefusal)) throw cause
+      if (cause.reason !== "runtime_starting") {
         for (const waiter of awaitingLive) {
           if (waiter.selection === current) waiter.reject(cause)
         }
       }
-      if (!(cause instanceof RelayRefusal)) throw cause
       if (cause.reason === "runtime_unavailable") {
         // The machine enforces release on wake. Only a refusal needs a
         // second channel to distinguish a release from an ordinary failure.
-        const released = supportsControl(state) && await ask(state, current.placementId, "status").catch(() => undefined) === "released"
+        const released = supportsControl(state) && await controlProject(machineAddress(state), current.placementId, "status").catch(() => undefined) === "released"
         signal.throwIfAborted()
         const message = released ? "Released from this lane. Choose Open in Machines to reopen it here." : undefined
         start = { selection: current, status: "failed", ...(message === undefined ? {} : { message }) }
@@ -524,12 +630,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
   return {
     deviceId: store.device.deviceId,
     snapshot,
-    onChange(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
+    onChange: (listener) => subscribe(listeners, listener),
     async pair(text) {
       pairing = { status: "pairing" }
       publish()
@@ -557,7 +658,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       const lifetime = state.lifetime.signal
       try {
         lifetime.throwIfAborted()
-        await connectAccountFeed(machineAddress(state), onData, AbortSignal.any([signal, lifetime]))
+        await connectAccountFeed(accountAddress(state), onData, AbortSignal.any([signal, lifetime]))
       } catch (cause) {
         if (signal.aborted) return
         const reason = lifetime.aborted ? lifetime.reason : cause
@@ -571,14 +672,14 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     async forgetProject(runtimeId, placementId) {
       const state = runtimes.get(runtimeId)
       if (!state) throw new Error("This device is not paired with that machine.")
-      return forgetProject(machineAddress(state), placementId, state.lifetime.signal)
+      return forgetProject(accountAddress(state), placementId, state.lifetime.signal)
     },
     refreshRelease,
+    refreshTransfers,
+    openInOtherLane,
     openProject: (selection) => control(selection, "open"),
-    releaseProject: (selection, action) => control(selection, action),
-    select(selection) {
-      choose(selection, undefined)
-    },
+    releaseProject: control,
+    select: (selection) => choose(selection, undefined),
     async forget(runtimeId) {
       const state = runtimes.get(runtimeId)
       if (state) stopWatching(state)
@@ -589,11 +690,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       if (start?.selection.runtimeId === runtimeId) start = undefined
       if (creation?.runtimeId === runtimeId) creation = undefined
       const leftSelection = selected?.runtimeId === runtimeId
-      if (leftSelection) {
-        selectionLifetime.abort()
-        selectionLifetime = new AbortController()
-        selected = undefined
-      }
+      if (leftSelection) setSelection(undefined)
       await writeRuntimes(() => store.removeRuntime(runtimeId))
       if (leftSelection) await store.setSelection(undefined)
       publish()
@@ -625,10 +722,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       let created: Awaited<ReturnType<typeof requestProjectCreation>>
       try {
         created = await requestProjectCreation({
-          relay: state.paired.relay,
-          runtimeId,
-          runtimePublicKey: state.paired.publicKey,
-          device: identity,
+          ...machineAddress(state),
           repository,
           onOpening: (project) => {
             if (creation?.runtimeId !== runtimeId) return
@@ -661,11 +755,6 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       for (const state of runtimes.values()) stopWatching(state)
       for (const waiter of awaitingLive) waiter.reject(new Error("the relay client is closed"))
     },
-    onSelectionChange(listener) {
-      selectionListeners.add(listener)
-      return () => {
-        selectionListeners.delete(listener)
-      }
-    },
+    onSelectionChange: (listener) => subscribe(selectionListeners, listener),
   }
 }

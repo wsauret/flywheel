@@ -60,11 +60,15 @@ On a phone, a session opens at recent messages or the reader's saved place witho
 
 ## PI-REMOTE-009: A paired phone can open an asleep known project
 
-When the machine's account service is installed and the machine is awake, a paired phone lists every project this machine has opened from any local or remote surface. It shows each project as open or asleep and opens an asleep project with one tap. The row says Flywheel is starting until the project reports open, and says when Flywheel could not open it. A device is offered only projects the machine has opened and never names a path on the machine.
+When the machine's account service is installed and the machine is awake, a paired phone lists the projects of that copy of Flywheel. It shows each project as open or asleep and opens an asleep project with one tap. The row says Flywheel is starting until the project reports open, and says when Flywheel could not open it. A device is offered only projects the machine has opened and never names a path on the machine.
 
 ## PI-REMOTE-054: A paired phone can release a project from installed or development Flywheel
 
 In Machines, a person can release an open project without opening it on the phone. The confirmation names the project and identifies installed or development Flywheel. During active work, the person sees that release is waiting and can use normal work controls or cancel the request. Otherwise the project closes at once, even with clients attached. The project stays listed with its history and drafts. Disconnected clients do not reopen it. The person chooses where to open it next. If the other copy of Flywheel has the project open, the phone explains how to release it there.
+
+## PI-REMOTE-055: A phone can open a released project in the other copy of Flywheel
+
+When a phone is paired separately with both copies on one computer, a released project missing from the other list offers Open in Dev or Open in Installed. The choice is available when both copies are awake and support it, also after the phone reloads. Success opens the same project with its history, adds it to the other list and leaves it released here. Failure adds nothing.
 
 ## PI-REMOTE-021: A paired device can create a project from a repository
 
@@ -72,7 +76,7 @@ A paired device can create a project on the machine by naming a repository to cl
 
 ## PI-REMOTE-022: A person can forget a dormant project
 
-A person can forget a dormant project with the remote projects command, from the machine's Remote view or fixed local page, or from a phone attached to that machine. A project whose directory is gone is forgotten on its own. Opening a forgotten project again on the machine offers it again.
+A person can forget a dormant project with the remote projects command, from the machine's Remote view or fixed local page, or from a phone attached to that machine. A project whose directory is gone is forgotten on its own. When Machines or Remote access asks for confirmation, it names the affected copy of Flywheel. Forgetting removes the project only from that copy's list. Only a deliberate open there lists it again. Reconnecting or continuing saved work does not.
 
 ## PI-REMOTE-023: The machine stays awake for a phone
 

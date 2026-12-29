@@ -10,13 +10,14 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import type { AccountDirectories, ProjectDirectories, ProjectFolders } from "../../infra/platform/files/directory-authorities.js"
 import { PROJECT_SETTINGS_FILE } from "../../infra/platform/files/paths.js"
 import { FLYWHEEL_DIR_NAME, projectStateDir, type ProjectStateDir } from "../../infra/platform/files/project-state-directory.js"
+import { PROJECT_LISTS } from "../../infra/projects/project-listing.js"
 import { MOVE_NOTE } from "../../infra/projects/project-place.js"
 import { entryName, projectsDir, recordedProject } from "../../infra/projects/project-records.js"
 import { EVENT_STORE_MEMBER } from "./store-files.js"
 
 /** What an entry holds of its project alone. Another project never gets it. The last name is that of the store until a
  *  move ends. */
-export const ENTRY_FILES: ReadonlySet<string> = new Set(["project.json", "leave.json", MOVE_NOTE, PROJECT_SETTINGS_FILE, `${EVENT_STORE_MEMBER}.part`])
+export const ENTRY_FILES: ReadonlySet<string> = new Set(["project.json", PROJECT_LISTS, "leave.json", MOVE_NOTE, PROJECT_SETTINGS_FILE, `${EVENT_STORE_MEMBER}.part`])
 
 /** Holds, in an entry, what had the name of one of `ENTRY_FILES` in the project's folder, and what had this name there.
  *  Nothing reads it: a repository could name another project, or bring settings, with such a file

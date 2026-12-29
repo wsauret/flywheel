@@ -23,7 +23,7 @@ Not: Rediscovering the project at each consumer.
 
 ## ARCH-DIRECTORIES-004: A project's record is the only remembered project choice
 
-One record in a project's entry is the sole durable record that a directory was chosen as a project, and these records are the one list of known projects. A record names the directory and what recognizes it elsewhere. The entry's name never changes and is the project's identity for every other owner. One owner answers which project a directory is: by the directory itself, then by its path, then by the person's answer. A read creates no entry. A terminal started in the account home, which is no project, opens the project used last (PI-INTERACTION-069).
+The entries are the sole inventory of projects. Each entry keeps visibility and last use separately for installed and development Flywheel, independent of writes to its identity record. A record names the directory and what recognizes it elsewhere. The entry's name never changes and is the project's identity for every other owner. One owner answers which project a directory is: by the directory itself, then by its path, then by the person's answer. A read creates no entry. A terminal started in the account home, which is no project, opens the project used last in its lane (PI-INTERACTION-069).
 
 Because: A path changes, and a mark inside the project is copied, cloned, and deleted with it.
 Not: An identity file in the project or its repository, or a second list of projects.

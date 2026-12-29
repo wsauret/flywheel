@@ -59,8 +59,11 @@ test("files arrive with their content, modes and links, the project is listed, a
     expect(statSync(join(target, "run.sh")).mode & 0o777).toBe(0o755)
     expect(statSync(join(home, ".config", "app.env")).mode & 0o777).toBe(0o600)
   }
-  const registry = createAccountProjectRegistry(accountAt(join(home, ".flywheel")))
-  try { expect(await registry.list()).toMatchObject([{ projectRoot: realpathSync(target), label: "app" }]) } finally { await registry.dispose() }
+  const account = accountAt(join(home, ".flywheel"))
+  const installed = createAccountProjectRegistry(account)
+  try { expect(installed.list()).toEqual([]) } finally { await installed.dispose() }
+  const registry = createAccountProjectRegistry({ ...account, lane: "dev" })
+  try { expect(registry.list()).toMatchObject([{ projectRoot: realpathSync(target), label: "app" }]) } finally { await registry.dispose() }
   expect(existsSync(directory)).toBe(false)
   // Only what answers a run that lost this one's answers stays for a while.
   expect(existsSync(join(home, ".flywheel", "uploads", sealed.id, "tree"))).toBe(false)
@@ -90,7 +93,7 @@ test("a folder that is at the project's place already stays, and is not listed a
   expect(result).toEqual({ kept: [target], failed: [] })
   expect(readdirSync(target)).toEqual(["mine"])
   expect(lstatSync(join(home, ".config", "app.env")).isFile()).toBe(true)
-  const registry = createAccountProjectRegistry(accountAt(join(home, ".flywheel")))
+  const registry = createAccountProjectRegistry({ ...accountAt(join(home, ".flywheel")), lane: "dev" })
   try { expect(await registry.list()).toEqual([]) } finally { await registry.dispose() }
 })
 
@@ -102,6 +105,8 @@ test.each([
   const data = stagedUnit(directory, 2)
   mkdirSync(join(data, ".flywheel", "memory"), { recursive: true })
   writeFileSync(join(data, ".flywheel", "memory", "MEMORY.json"), "project memory")
+  mkdirSync(join(data, ".flywheel", "project-lists"))
+  writeFileSync(join(data, ".flywheel", "project-lists", "installed.1"), "")
   const sealed = sealExport(directory, [
     { to: target, section: "Project files", project: { root: target, label: "app" } },
     { to: posix.join(home, ".config", "app.env"), section: "Private files" },
@@ -110,6 +115,7 @@ test.each([
   if (occupied) mkdirSync(target, { recursive: true })
   const result = await sendExport(loopbackHost(home).host, sealed, { print: () => {} })
   const userDataRoot = join(home, ".flywheel")
+  for (const { id } of recordedProjects(userDataRoot)) expect(existsSync(join(projectEntryDir(userDataRoot, id), "project-lists", "installed.1"))).toBe(false)
   const found = recordedProjects(userDataRoot).map(({ id }) => readFileSync(join(projectEntryDir(userDataRoot, id), "memory", "MEMORY.json"), "utf8"))
   expect({ found, kept: result.kept, failed: result.failed, listed: result.placement !== undefined })
     .toEqual(occupied ? { found: [], kept: [target, posix.join(target, ".flywheel")], failed: [], listed: false } : { found: ["project memory"], kept: [], failed: [], listed: true })

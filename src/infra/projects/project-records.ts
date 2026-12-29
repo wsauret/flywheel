@@ -84,8 +84,7 @@ export interface ProjectRecord {
   readonly displaced?: true
   /** The name that lists show. */
   readonly label: string
-  /** When a client last attached. Absent for a project that no list shows: a
-   *  person forgot it, or only a headless run or a command opened it. */
+  /** The shared list before project-lists was published. Compatibility: last written by v0.1.7. */
   readonly lastAttachedAt?: number
   readonly forgottenAt?: number
   /** The random id of the project in the list of releases up to v0.1.7,
@@ -225,9 +224,17 @@ export class ProjectFolderGoneError extends Error {
   }
 }
 
-/** Every project that has an entry. Reads each record once. */
-export function recordedProjects(userDataRoot: string): readonly RecordedProject[] {
-  return projectLookup(userDataRoot).all()
+/** Reads each record once and reports unreadable entries separately from absent ones. */
+export function recordedProjects(userDataRoot: string, onUnreadable?: (id: ProjectId) => void): readonly RecordedProject[] {
+  return scanEntries(userDataRoot, (id) => readEntry(userDataRoot, id), onUnreadable)
+}
+
+function scanEntries(root: string, read: (id: ProjectId) => EntryRead, onUnreadable?: (id: ProjectId) => void): readonly RecordedProject[] {
+  return entryNames(root).flatMap((id) => {
+    const entry = read(id)
+    if (entry.kind === "unreadable") onUnreadable?.(id)
+    return entry.kind === "recorded" ? [entry.project] : []
+  })
 }
 
 /** The project of the entry `id`, or undefined for an entry that is absent or
@@ -276,10 +283,7 @@ export function projectLookup(userDataRoot: string): ProjectLookup {
   }
   let known: readonly RecordedProject[] | undefined
   const all = (): readonly RecordedProject[] => {
-    known ??= entryNames(userDataRoot).flatMap((id) => {
-      const entry = read(id)
-      return entry.kind === "recorded" ? [entry.project] : []
-    })
+    known ??= scanEntries(userDataRoot, read)
     return known
   }
   return {
@@ -476,6 +480,26 @@ const folderLabel = (root: string): string => basename(root) || root
 export function fileIdentity(file: string): string | undefined {
   const stats = statSync(file, { bigint: true, throwIfNoEntry: false })
   return stats && `${stats.ino} ${stats.birthtimeNs}`
+}
+
+/** A write replaces the record. If permissions prevent even a stat of the
+ *  file, the rename also changes the entry directory's modification time. */
+export function projectRecordStamp(root: string, id: ProjectId, directory = false): string | undefined {
+  const file = recordFile(root, id)
+  if (!directory) {
+    try {
+      const identity = fileIdentity(file)
+      return identity && digestOf(`${id}\0${identity}`)
+    } catch {
+      // The directory can still be visible from its parent.
+    }
+  }
+  try {
+    const entry = statSync(dirname(file), { bigint: true })
+    return digestOf(`${id}\0dir ${entry.ino} ${entry.mtimeNs}`)
+  } catch {
+    return undefined
+  }
 }
 
 type EntryRead =
@@ -703,7 +727,8 @@ function writeFlushed(path: string, text: string, flag: "w" | "wx"): void {
   }
 }
 
-function nameChange(userDataRoot: string, id: ProjectId): void {
+/** Notify registry readers that the record or a lane listing changed. */
+export function nameChange(userDataRoot: string, id: ProjectId): void {
   const path = changesFile(userDataRoot)
   const file = openSync(path, "a", 0o600)
   let size: number

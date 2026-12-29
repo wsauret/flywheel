@@ -46,7 +46,8 @@ describe("remote access against a relay", () => {
   const createRemote = ({ projectRegistry: borrowedRegistry, at = projectRoot, ...overrides }: Partial<Omit<RemoteAccessOptions, "project">> & { readonly at?: string } = {}) => {
     let projectRegistry = borrowedRegistry
     if (projectRegistry === undefined) {
-      const ownedRegistry = createAccountProjectRegistry(accountAt(userDataRoot))
+      const ownedRegistry = createAccountProjectRegistry({ ...accountAt(userDataRoot), lane: overrides.lane ?? "installed" })
+      ownedRegistry.register(ownedRegistry.open(at).id)
       registries.push(ownedRegistry)
       projectRegistry = ownedRegistry
     }
@@ -395,6 +396,7 @@ describe("remote access against a relay", () => {
     await pairDevice(stub.url, dev, "paired again", device)
     await viewWhere(dev, (view) => view.pairing === null && view.devices[0]?.label === "paired again")
     expect(dev.pushTargets()[0]?.subscription).toEqual(subscription)
+    expect(dev.view().machine).toBe(`dev (${installed.view().machine})`)
     const original = installed.view().pushPublicKey
     if (original === null) throw new Error("the installed lane published no push key")
     expect(dev.view().pushPublicKey).toBe(original)
@@ -446,26 +448,33 @@ describe("remote access against a relay", () => {
   })
   test("records and forgets startable projects only through the account registry", async () => {
     const remote = createRemote()
-    await pairDevice(stub.url, remote)
+    const { runtimeId } = await pairDevice(stub.url, remote)
     await viewWhere(remote, (view) => view.projects.length === 1)
     expect(JSON.parse(await Bun.file(join(userDataRoot, "auth", "remote.json")).text())).not.toHaveProperty("placements")
     expect(await remote.forgetProject(remote.view().projects[0]!.placementId)).toBe(true)
     expect(remote.view().projects).toEqual([])
+    expect(remote.view().machine).toBeUndefined()
+    await waitFor(() => stub.placements(runtimeId).length === 0)
+    await expect(remote.openPairing()).rejects.toThrow("Reopen")
     await remote.dispose()
     remotes.splice(remotes.indexOf(remote), 1)
     const registry = createAccountProjectRegistry(accountAt(userDataRoot))
+    registries.push(registry)
     expect(registry.list()).toEqual([])
-    await registry.dispose()
+    const recovered = createRemote({ projectRegistry: registry })
+    await viewWhere(recovered, (view) => view.devices.length === 1)
+    expect(recovered.view().connection).toBe("off")
+    registry.register(registry.open(projectRoot).id)
+    await waitFor(() => stub.placements(runtimeId).length === 1)
   })
 
   test("an attach to the relay is no use of the project", async () => {
     const registry = createAccountProjectRegistry(accountAt(userDataRoot))
     registries.push(registry)
     registry.record({ projectRoot, label: "project", lastAttachedAt: 1 })
-    let registered = 0
-    const remote = createRemote({ projectRegistry: { ...registry, register: (id) => { registry.register(id); registered += 1 } } })
+    const remote = createRemote({ projectRegistry: registry })
     await pairDevice(stub.url, remote)
-    await waitFor(() => registered > 0)
+    await viewWhere(remote, (view) => view.connection === "connected")
     expect(registry.list().map((project) => project.lastAttachedAt)).toEqual([1])
   })
 

@@ -11,6 +11,82 @@ import { closeClients, endedChannel, live, nextChange, openClient, paired, resto
 afterEach(closeClients)
 
 describe("relay client wake", () => {
+  test("a confirmed release asks its machine for destinations without opening either lane", async () => {
+    const { client, stored } = await openClient(undefined)
+    const machine = { ...live, id: "machine", protocolVersion: 135 }
+    watches[0]![3]([machine, live])
+    using control = spyOn(creating, "controlProject").mockResolvedValue("released")
+    using attach = spyOn(channel, "attachDeviceChannel").mockRejectedValue(new Error("offline"))
+    await client.releaseProject(selected, "request")
+    expect(attach.mock.calls.map(([, runtime, placement]) => [runtime, placement])).toEqual([["machine", "machine"]])
+    expect(control).toHaveBeenCalledTimes(1)
+    expect(client.snapshot().controls).toEqual([{ selection: selected, status: "released" }])
+    expect(stored.selection).toBeUndefined()
+  })
+
+  test("cold discovery uses the paired destination id, not labels, and only a tap spends an offer", async () => {
+    const { client, stored } = await openClient(undefined)
+    const target = { runtimeId: "peer", lane: "dev" } as const
+    using _pair = spyOn(pairing, "pairDevice").mockResolvedValueOnce({ ...paired, runtimeId: "other" }).mockResolvedValueOnce({ ...paired, runtimeId: target.runtimeId })
+    await client.pair("https://remote.example/#p=first")
+    await client.pair("https://remote.example/#p=second")
+    const machine = { ...live, id: selected.runtimeId, protocolVersion: 135 }
+    const dormant = { ...live, state: "dormant" } as const
+    watches[0]![3]([{ ...machine, protocolVersion: 134 }, dormant])
+    watches[1]![3]([{ ...machine, id: "other" }])
+    watches[2]![3]([{ ...machine, id: target.runtimeId, protocolVersion: 134 }])
+    using discover = spyOn(creating, "discoverReleasedProjects").mockResolvedValue({
+      released: [selected.placementId], destination: { ...target, eligible: [selected.placementId] },
+    })
+    using offer = spyOn(creating, "offerProject").mockResolvedValue({ ...target, ticket: "one" })
+    using consume = spyOn(creating, "consumeProjectOffer").mockResolvedValue("opened")
+    const refresh = () => client.refreshTransfers(selected.runtimeId)
+    await refresh()
+    expect(discover).not.toHaveBeenCalled()
+    // A reply about a dormant row cannot turn a subsequent live row back into a release.
+    watches[0]![3]([machine, dormant])
+    const late = refresh()
+    watches[0]![3]([machine, live])
+    await late
+    expect(client.snapshot().controls).toBeUndefined()
+    watches[0]![3]([machine, dormant, { ...dormant, id: "same-label" }])
+    await refresh()
+    expect(client.snapshot().controls).toEqual([{ selection: selected, status: "released" }])
+    watches[2]![3]([{ ...machine, id: target.runtimeId }])
+    await refresh()
+    expect(client.snapshot().controls).toEqual([{ selection: selected, status: "released", destination: target }])
+    expect(offer).not.toHaveBeenCalled()
+    offer.mockResolvedValueOnce({ ...target, runtimeId: "other", ticket: "changed" })
+    await expect(client.openInOtherLane(selected)).rejects.toThrow("pairing changed")
+    expect(consume).not.toHaveBeenCalled()
+    expect(client.snapshot().controls?.[0]?.message).toContain("pairing changed")
+    discover.mockResolvedValueOnce({ released: [selected.placementId] })
+    await refresh()
+    expect(client.snapshot().controls).toEqual([{ selection: selected, status: "released" }])
+    await refresh()
+    using _open = spyOn(creating, "controlProject").mockRejectedValue(new Error("Could not open"))
+    const opening = client.openProject(selected)
+    expect(client.snapshot().controls?.[0]).toMatchObject({ status: "open", destination: target })
+    await expect(opening).rejects.toThrow("Could not open")
+    expect(client.snapshot().controls?.[0]).toMatchObject({ status: "openFailed", destination: target })
+    discover.mockResolvedValueOnce({ released: [selected.placementId] })
+    await refresh()
+    expect(client.snapshot().controls).toEqual([{ selection: selected, status: "openFailed", message: "Could not open" }])
+    await refresh()
+    expect(client.snapshot().controls?.[0]).toMatchObject({ status: "openFailed", message: "Could not open", destination: target })
+    expect(await client.openInOtherLane(selected)).toEqual({ runtimeId: target.runtimeId, placementId: "opened" })
+    expect(consume.mock.calls.map(([address, ticket]) => [address.runtimeId, ticket])).toEqual([["peer", "one"]])
+    expect(client.snapshot().controls).toEqual([{ selection: selected, status: "released" }])
+    expect(stored.selection).toBeUndefined()
+
+    await refresh()
+    offer.mockRejectedValueOnce(new Error("Already open"))
+    const refused = client.openInOtherLane(selected)
+    watches[0]![3]([machine, live])
+    await expect(refused).rejects.toThrow("Already open")
+    expect(client.snapshot().controls).toBeUndefined()
+  })
+
   test("a released selection never wakes on redial and can still open deliberately", async () => {
     const { client, stored } = await openClient(selected)
     const machine = { ...live, id: "machine", protocolVersion: 133 }

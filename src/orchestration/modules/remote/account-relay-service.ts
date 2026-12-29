@@ -21,6 +21,7 @@ import { createPairingWindow, exchangePairing, machineName, PAIRING_WINDOW_MS, t
 import { createRelayControlChannel, linkConnection, linkFailure, type RelayControlChannel, type RelayLink, type ServedClient } from "./relay-control-channel.js"
 import { dialRelayDataChannel } from "./relay-data-channel.js"
 import { ensureRemoteIdentity, remoteIdentityFrom, type RemoteIdentity } from "./pairing/remote-identity.js"
+import { transferProject } from "./pairing/project-transfer.js"
 import type { KeepAwake } from "./keep-awake.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { errorDetail, errorMessage } from "../../../infra/diagnostics/error-message.js"
@@ -200,7 +201,7 @@ export function createAccountRelayService(options: {
         send({ type: "decline", channelId: frame.channelId, reason: "start_failed" })
         return
       }
-      if (options.projects.released(project.id)) {
+      if (options.registry.read(project.id) === undefined || options.projects.released(project.id)) {
         send({ type: "decline", channelId: frame.channelId, reason: "start_failed" })
         return
       }
@@ -260,13 +261,25 @@ export function createAccountRelayService(options: {
       return { type: "project.forgot", outcome: project ? options.webSessions.forget(project.id) : "unknown" }
     }
     if (!project) return { type: "project.failed", message: "This machine no longer offers that project. Choose it again in Machines." }
-    const { id } = project
+    if (request.action === "open") return openForDevice(project.id)
     try {
-      if (request.action !== "open") return { type: "project.state", state: await options.projects.release(id, request.action) }
-      await trackOpening(Promise.all([options.projects.open(id, "explicit open"), holdAwake(id)]).then(() => {}))
+      return { type: "project.state", state: await options.projects.release(project.id, request.action) }
+    } catch {
+      return { type: "project.failed", message: "Could not confirm release. Check the project status and try again." }
+    }
+  }
+
+  const openForDevice = async (id: ProjectId, destination?: RemoteIdentity): Promise<MachineAnswer> => {
+    try {
+      // Keep-awake is best effort. Only the account's explicit open decides
+      // success and records the listing, including when it joins a live slot.
+      await trackOpening(Promise.all([
+        options.projects.open(id, "explicit open"),
+        holdAwake(id).catch(() => { awakeProjects.delete(id) }),
+      ]).then(() => {}))
+      if (destination) return { type: "project.opened", placementId: destination.placementId(options.registry.entry(id).address.name) }
       return { type: "project.state", state: "open" }
     } catch (cause) {
-      if (request.action !== "open") return { type: "project.failed", message: "Could not confirm release. Check the project status and try again." }
       await releaseAwake(id)
       if (cause instanceof ProjectHeldError) {
         const owner = projectHolder(options.registry.folders(id).stateDir)
@@ -347,6 +360,11 @@ export function createAccountRelayService(options: {
       const project = options.registry.list().find((candidate) => createHash("sha256").update(candidate.address.name).digest("base64url") === asked.placementId)
       log.info("device resolved an earlier placement id", { device: device.id, found: project !== undefined })
       yield* answer({ type: "placement.resolved", ...(project === undefined ? {} : { placementId: runtimeIdentity.placementId(project.address.name) }) })
+    } else if (asked.type !== "project.create") {
+      const offered = (id: ProjectId) => announcements.get(id)?.channel.connected() === true && options.registry.listedIn(id, options.lane)
+      const transfer = () => transferProject(options, device, runtimeIdentity, asked, offered, (id) => openForDevice(id, runtimeIdentity))
+        .catch(() => ({ type: "project.failed" as const, message: "Could not confirm release. Check both lists in Machines." }))
+      yield* answer(yield* bridgeExternalPromise(transfer).owned)
     } else {
       log.info("device asked to create a project", { device: device.id })
       const creation = createProject(asked.repository)

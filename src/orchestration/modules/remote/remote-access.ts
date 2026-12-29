@@ -42,7 +42,7 @@ const log = Log.create({ service: "remote-access" })
  *  nothing else: every data channel is sealed end to end below the protocol
  *  (`protocol/modules/remote/sealed-socket.ts`).
  *
- *  The channel connects only while there is a reason to: a paired device or an
+ *  The channel connects only for a listed project with a paired device or an
  *  open pairing window. An unpaired machine makes no network connection at
  *  all, and startup never waits on this: the store is read and the channel
  *  opened off the critical path. */
@@ -88,7 +88,7 @@ export interface RemoteAccessOptions {
 
 export interface RemoteAccess {
   view(): RuntimeRemoteView
-  /** Opens (or returns the open) pairing window and connects to the relay. */
+  /** Opens or returns a pairing window for a listed project. Rejects if the project is hidden. */
   openPairing(): Promise<RemotePairingWindowView>
   cancelPairing(): Promise<void>
   /** Removes a device. Its live channels close with it. Returns whether one existed. */
@@ -205,6 +205,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
 
   function view(): RuntimeRemoteView {
     return {
+      ...(projects.size > 0 ? { machine: machineName(options.lane) } : {}),
       relayUrl,
       connection: linkConnection(link),
       devices: devices.map((device) => ({ id: device.id, label: device.label, pairedAt: device.pairedAt, notifies: subscriptions.has(device.id), attached: [...channels].some((channel) => channel.deviceId === device.id) })),
@@ -249,7 +250,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
   }
 
   function wantsConnection(): boolean {
-    return !disposed && (devices.length > 0 || pairing !== undefined)
+    return !disposed && projects.has(options.project.id) && (devices.length > 0 || pairing !== undefined)
   }
 
   const channel = createRelayControlChannel({
@@ -273,26 +274,14 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
       if (next.kind === "attached") {
         lastError = null
         if (pairing) next.send({ type: "pairing.open", windowId: pairing.windowId, expiresAt: pairing.expiresAt })
-        recordProject()
       }
       publish()
     },
     onOpen: async (frame) => {
-      if (disposed) return
+      if (!wantsConnection()) return
       Effect.runSync(Effect.forkIn(handleOpen(frame), dataWork, { startImmediately: true }))
     },
   })
-
-  /** The project list is a byproduct of attaching: a project is startable from
-   *  a phone because a runtime for it has been reachable from one. */
-  function recordProject(): void {
-    try {
-      projectRegistry.register(options.project.id)
-      readProjects()
-    } catch (error) {
-      log.warn("remote project could not be recorded", { error: errorMessage(error) })
-    }
-  }
 
   /** Reads Process initiation and publishes it, and then, while it is on,
    *  reads whether the service stops at the account's last logout because
@@ -385,7 +374,12 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
       const next = new Map(projects)
       if (project === undefined) next.delete(id)
       else next.set(id, row(project))
+      const changed = id === options.project.id && projects.has(id) !== next.has(id)
       projects = next
+      if (changed) {
+        if (project === undefined && pairing) closePairingWindow(pairing)
+        channel.reconcile("project no longer listed")
+      }
       publish()
     }
     stopFollowing.push(onRemoteStoresWritten(options.userDataRoot, reload), projectRegistry.watch(showProject))
@@ -566,6 +560,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
       assertActive()
       const runtimeIdentity = await requireIdentity()
       assertActive()
+      if (!projects.has(options.project.id)) throw new Error("Reopen this project to pair a device.")
       if (pairing) return { windowId: pairing.windowId, code: pairing.code, expiresAt: pairing.expiresAt }
       const created = createPairingWindow({ appOrigin, relayUrl, identity: runtimeIdentity, label: machineName(options.lane), expiresAt: now() + (options.pairingWindowMs ?? PAIRING_WINDOW_MS) })
       const { windowId, code, expiresAt } = created
@@ -601,8 +596,6 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
       const id = [...projects].find(([, project]) => project.placementId === placementId)?.[0]
       if (id === undefined) return false
       projectRegistry.forget(id)
-      readProjects()
-      publish()
       return true
     }),
     setProcessInitiation: (enabled) => run(async () => {

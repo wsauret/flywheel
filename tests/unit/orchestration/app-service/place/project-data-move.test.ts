@@ -279,7 +279,7 @@ describe("project data after the person chose the Flywheel folder", () => {
   it.each(["nothing", "brought leave.json", "brought settings.toml", "name", "clean"])("keeps a file with a name that the entry has for itself apart, out of force, where its old path is mapped to (cut before %s)", async (cut) => {
     const project = await usedProject()
     project.choose()
-    const own = ["Settings.TOML", "flywheel.sqlite.part", "kept-files", "leave.json", "move.json", "project.json", "settings.toml"]
+    const own = ["Settings.TOML", "flywheel.sqlite.part", "kept-files", "leave.json", "move.json", "project-lists", "project.json", "settings.toml"]
     // A disk that ignores case has one file for two of the names.
     const names = fs.existsSync(join(project.top, "APP")) ? own.slice(1) : own
     for (const name of names) write(join(project.former, name), `the project's ${name}`)

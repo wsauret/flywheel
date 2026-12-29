@@ -34,6 +34,8 @@ export interface RemoteStart {
 /** The outcome of an action on a paired lane, retained across picker mounts. */
 export interface ProjectControl {
   readonly selection: RemoteSelection
+  /** A separately paired lane on this computer that does not list this project. */
+  readonly destination?: { readonly runtimeId: string; readonly lane: "dev" | "installed" }
   readonly status: "request" | "cancel" | "status" | "open" | "waiting" | "released" | "failed" | "retry" | "openFailed"
   readonly message?: string
 }
