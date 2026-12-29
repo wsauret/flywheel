@@ -1,0 +1,132 @@
+docs/architecture-intent/directories.md
+  h_4b47e9e4a8b456 26
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 416
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 335-339
+docs/architecture.md
+  h_4b47e9e4a8b456 103,272-273,282,285
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 931,935,1067
+docs/product-intent/local-access.md
+  h_4b47e9e4a8b456 27,31
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 63,69-72,79
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 347
+src/cli/startup/startup.ts
+  h_4b47e9e4a8b456 13,123,126
+src/infra/projects/project-listing.ts
+  h_4b47e9e4a8b456 1-146
+src/infra/projects/project-records.ts
+  h_4b47e9e4a8b456 87,227-237,286,485-504,730-731
+src/orchestration/app-service/account/account-project-registry.ts
+  h_4b47e9e4a8b456 10-11,64,79-80,107,114,127-130,185,192,212-216,218-224,284-298,305,307,311-312,314,352-357,374-380,386,391-392,410-412,418,421-424,427-428,439-446
+src/orchestration/app-service/account/account-service.ts
+  h_4b47e9e4a8b456 66-67,121,225-236,248,269-270,566,569,571-578,580
+src/orchestration/app-service/account/former-projects.ts
+  h_4b47e9e4a8b456 105
+src/orchestration/app-service/account/known/known-projects.ts
+  h_4b47e9e4a8b456 1-2,26,29,32,45-46
+src/orchestration/app-service/account/project-management/account-project-rows.ts
+  h_4b47e9e4a8b456 227
+src/orchestration/app-service/account/projects/left-projects.ts
+  h_4b47e9e4a8b456 12,23,26,31-32,35,43,48,51,64,76
+src/orchestration/modules/remote/account-relay-service.ts
+  h_4b47e9e4a8b456 24,204,264,266-280,363-367
+src/orchestration/modules/remote/cli/clone/machine-transfer.ts
+  h_4b47e9e4a8b456 11,223,258,266-273
+src/orchestration/modules/remote/cli/index.ts
+  h_4b47e9e4a8b456 44,118,120
+src/orchestration/modules/remote/cli/machine-repository.ts
+  h_4b47e9e4a8b456 73-75
+src/orchestration/modules/remote/cli/machine-setup-command.ts
+  h_4b47e9e4a8b456 4,92
+src/orchestration/modules/remote/pairing/project-transfer.ts
+  h_4b47e9e4a8b456 1-108
+src/orchestration/modules/remote/remote-access.ts
+  h_4b47e9e4a8b456 45,91,208,253,281,377,379-382,563
+src/orchestration/workspace-state/former-data-folder.ts
+  h_4b47e9e4a8b456 13,20
+src/protocol/modules/remote.ts
+  h_4b47e9e4a8b456 47-48,98
+src/protocol/modules/remote/machine-picker.ts
+  h_4b47e9e4a8b456 37-38
+src/protocol/modules/remote/project-creation.ts
+  h_4b47e9e4a8b456 20-21,53-59,62,84-97,102-104,198-223,247
+src/protocol/modules/remote/relay-client.ts
+  h_4b47e9e4a8b456 9,40,61-65,98,109-115,150-159,180-192,200-270,292,325,350-351,358,370,496,518,534-539,546,589-590,598,633,661,675,678-679,681-682,693,725,758
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 463-465,467
+tests/helpers/module-kernel.ts
+  h_4b47e9e4a8b456 26
+tests/integration/local/account-service-socket-runtime.test.ts
+  h_4b47e9e4a8b456 84
+tests/unit/cli/account-service/serve-admission.test.ts
+  h_4b47e9e4a8b456 48
+tests/unit/cli/module-nouns.test.ts
+  h_4b47e9e4a8b456 259
+tests/unit/orchestration/app-service/account-service-lifecycle.test.ts
+  h_4b47e9e4a8b456 160
+tests/unit/orchestration/app-service/account/account-project-registry.test.ts
+  h_4b47e9e4a8b456 17,39-40,104-232,294-295,301,306,317-318,321,482,533,540,543,549,552,556-558,562,599-619
+tests/unit/orchestration/app-service/account/account-service.test.ts
+  h_4b47e9e4a8b456 94,110,114,117,125,133,141,163,172,320-323
+tests/unit/orchestration/app-service/account/known/known-projects.test.ts
+  h_4b47e9e4a8b456 38
+tests/unit/orchestration/app-service/account/project-release.test.ts
+  h_4b47e9e4a8b456 20,41,48,53-54,56,67,72-77
+tests/unit/orchestration/app-service/account/projects/left-projects.test.ts
+  h_4b47e9e4a8b456 23,32,43
+tests/unit/orchestration/app-service/place/project-data-move.test.ts
+  h_4b47e9e4a8b456 282
+tests/unit/orchestration/modules/remote/account-relay-service.test.ts
+  h_4b47e9e4a8b456 415-417
+tests/unit/orchestration/modules/remote/machine-channel.test.ts
+  h_4b47e9e4a8b456 13,24,112-119,137,214-350
+tests/unit/orchestration/modules/remote/machine-transfer.test.ts
+  h_4b47e9e4a8b456 62-66,96,108-109,118
+tests/unit/orchestration/modules/remote/remote-access-ownership.test.ts
+  h_4b47e9e4a8b456 52,69,71-72,141,144
+tests/unit/orchestration/modules/remote/remote-access.test.ts
+  h_4b47e9e4a8b456 49-50,399,451,456-458,462,464-468,475,477
+tests/unit/orchestration/modules/remote/remote-cli.test.ts
+  h_4b47e9e4a8b456 4,119-132
+tests/unit/orchestration/modules/remote/remote-paired-notice.test.ts
+  h_4b47e9e4a8b456 26
+tests/unit/orchestration/modules/remote/terminal/terminal-remote.test.ts
+  h_4b47e9e4a8b456 55
+tests/unit/protocol/modules/remote/relay-client-wake.test.ts
+  h_4b47e9e4a8b456 14-89
+tests/unit/protocol/modules/remote/relay-client.test.ts
+  h_4b47e9e4a8b456 158-172
+tests/unit/tui/modules/remote/modal.test.tsx
+  h_4b47e9e4a8b456 76
+tests/unit/tui/modules/remote/use-remote-modal.test.ts
+  h_4b47e9e4a8b456 18
+webview/phone/relay-host.ts
+  h_4b47e9e4a8b456 99-105
+webview/src/host.ts
+  h_4b47e9e4a8b456 75
+webview/src/modules/remote/mutation.ts
+  h_4b47e9e4a8b456 9-10
+webview/src/modules/remote/runtimes.tsx
+  h_4b47e9e4a8b456 1,6,11,51,128-136,138,140-146,174-177,221-227,229
+webview/src/modules/remote/semantic-rows-fixture.tsx
+  h_4b47e9e4a8b456 5,13,22,34-40,43
+webview/src/modules/remote/sheet.test.ts
+  h_4b47e9e4a8b456 34,36,44-47,58,66-67,139-206,243,255
+webview/src/modules/remote/sheet.tsx
+  h_4b47e9e4a8b456 11,64-65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9b5a2ad2951c052524da1826847fcc6b78585f4c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
