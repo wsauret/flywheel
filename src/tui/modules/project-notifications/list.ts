@@ -1,5 +1,5 @@
 import { createRoot } from "solid-js"
-import { createKeyedListSelection } from "../../hooks/overlays/modals/create-keyed-list-selection.js"
+import { createKeyedListSelection } from "../../components/modal/select/create-keyed-list-selection.js"
 import type { DomainReader } from "../../../protocol/protocol-module.js"
 import { projectNotificationsDomain, type ProjectNotificationAction, type ProjectNotificationEpisode, visibleNotifications } from "../../../protocol/modules/project-notifications.js"
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
@@ -50,13 +50,20 @@ function openNotificationAction(action: ProjectNotificationAction, navigate: Tui
   }
 }
 
+/** The episode that an action key or a press at this row acts on, or none while it only confirms the highlight. */
+function claimedRow(read: DomainReader, rowIndex: number): ProjectNotificationEpisode | undefined {
+  notificationCursor(read)
+  const row = visibleRows(read)?.[rowIndex]
+  return row !== undefined && selection.claim(rowIndex) ? row : undefined
+}
+
 export function dismissNotificationRow(host: Pick<TuiSurfaceHost, "read" | "client">, rowIndex: number): void {
-  const row = visibleRows(host.read)?.[rowIndex]
+  const row = claimedRow(host.read, rowIndex)
   if (row) void host.client.dispatch({ type: "project_notifications.dismiss", sourceId: row.sourceId, episodeId: row.id })
 }
 
 export function activateNotificationRow(host: Pick<TuiSurfaceHost, "read" | "navigate">, rowIndex: number): void {
-  const row = visibleRows(host.read)?.[rowIndex]
+  const row = claimedRow(host.read, rowIndex)
   if (row?.action) openNotificationAction(row.action, host.navigate)
 }
 
@@ -86,5 +93,5 @@ export function notificationKeys(event: ListModalKeyEvent, host: TuiSurfaceHost)
 
 export function resetNotificationCursor(): void {
   selection.reconcile([])
-  selection.select(0)
+  selection.reset()
 }

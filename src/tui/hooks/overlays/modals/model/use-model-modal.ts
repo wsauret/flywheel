@@ -12,7 +12,7 @@ import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
 import { currentOf, shownOf } from "../../../../../protocol/client/reading.js"
 import { createModelReadings, type WorkflowModelsTarget } from "./model-readings.js"
-import { createKeyedListSelection } from "../create-keyed-list-selection.js"
+import { createKeyedListSelection } from "../../../../components/modal/select/create-keyed-list-selection.js"
 import { defaultRoleSlots, roleSlot } from "../../../../../orchestration/config/models/role-selection.js"
 import { isProfileModelRole } from "../../../../../protocol/auth/brief-role-id.js"
 import { buildModelModalItems, buildWorkflowModelItems, canResetAssignments, isSelectableItem, modelOptionKey } from "../../../../modals/model/model-modal-helpers.js"
@@ -124,7 +124,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     value: () => state.query,
     setValue: (query) => {
       setState({ query })
-      optionSelection().select(Math.max(0, homeOptionIndex(shownOptions())))
+      optionSelection().choose(undefined)
     },
     policy: SINGLE_LINE_TEXT_ENTRY_POLICY,
   })
@@ -190,21 +190,21 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     const target = opening().workflow?.definitionId
     return createKeyedListSelection(
       () => list().kind === "reading" || list().kind === "delayed" ? [] : assignmentItems().map((item) => isSelectableItem(item) ? itemKey(item) : undefined),
-      () => {
+      { initial: () => {
         const named = target === undefined ? undefined : shownOf(list())?.rows.find((row) => row.label === target)
         if (named) return seatKey(named.slot)
         const first = assignmentItems().find((item) => item.kind === "assignment")
         return first && itemKey(first)
-      },
+      } },
     )
   })
   const optionSelection = createMemo(() => {
     // Each seat's picker starts on its own model.
     void state.slot
-    return createKeyedListSelection(() => shownOptions().map(modelOptionKey), () => {
+    return createKeyedListSelection(() => shownOptions().map(modelOptionKey), { initial: () => {
       const home = shownOptions()[homeOptionIndex(shownOptions())]
       return home && modelOptionKey(home)
-    })
+    } })
   })
   const selection = () => state.view.kind === "models" ? optionSelection() : listSelection()
 
@@ -231,6 +231,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       pendingEfforts: pendingEfforts(),
       pendingSpeed: state.pendingSpeed,
       cursor: selection().key() === undefined ? -1 : selection().cursor(),
+      navigationRevision: selection().revision(),
       reading: reading(),
       ...(state.operation ? { busy: state.operation.kind === "saving" ? "Saving..." as const : "Resetting..." as const } : {}),
       confirmReset: state.confirmReset,
@@ -321,8 +322,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
    *  activate because they have no separate primary action. */
   function selectModelItem(index: number): void {
     if (!cursorIndexIsSelectable(index)) return
-    const confirmed = index !== selection().cursor() || selection().claim()
-    selection().select(index)
+    const confirmed = selection().claim(index)
     setState({ confirmReset: false })
     if (state.view.kind !== "assignments" || !confirmed) return
     const item = assignmentItems()[index]

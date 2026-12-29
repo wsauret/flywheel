@@ -5,10 +5,10 @@ import { lostWithLane } from "../../../protocol/client/runtime/connection-failur
 import { UNANSWERED_ACTION } from "../../../protocol/client/runtime/copy/runtime-fault-copy.js"
 import type { RuntimeRemoteView } from "../../../protocol/modules/remote.js"
 import { createListModalKeys } from "../../components/modal/select/modal-list-keys.js"
-import { firstSelectableRow } from "../../components/modal/select/modal-select-helpers.js"
 import type { ModalContext, ModalHandle } from "../../components/modal-stack.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY, type TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
 import type { ToastOptions } from "../../context/toast-presenter.js"
+import { createKeyedListSelection } from "../../components/modal/select/create-keyed-list-selection.js"
 import { createTerminalSettingEdit } from "../../hooks/overlays/modals/settings/terminal-setting-edit.js"
 import type { SettingsEditResult } from "../../modals/settings/settings-modal-types.js"
 
@@ -51,7 +51,6 @@ export function useRemoteModal(deps: {
   appService: Pick<RuntimeClient, "dispatch">
   showToast: (toast: ToastOptions) => void
 }): RemoteModalHook {
-  const [cursor, setCursor] = createSignal(0)
   const [now, setNow] = createSignal(Date.now())
   const [renaming, setRenaming] = createSignal<{ deviceId: string; value: string; error?: string } | undefined>()
   const [processInitiationPending, setProcessInitiationPending] = createSignal(false)
@@ -62,10 +61,8 @@ export function useRemoteModal(deps: {
     ...projects().map((project) => ({ kind: "project", project }) as const),
   ])
   const selectable = (row: RemoteRow): boolean => row.kind === "device" || row.project.projectRoot !== deps.currentProjectRoot()
-  const clampedCursor = createMemo(() => {
-    const row = rows()[cursor()]
-    return row !== undefined && selectable(row) ? cursor() : firstSelectableRow(rows(), selectable)
-  })
+  const selection = createKeyedListSelection(() => rows().map((row) =>
+    !selectable(row) ? undefined : row.kind === "device" ? `device:${row.device.id}` : `project:${row.project.placementId}`))
   const renameEditor = createControlledTextEditor({
     value: () => renaming()?.value ?? "",
     setValue: (value) => setRenaming((state) => state ? { deviceId: state.deviceId, value } : state),
@@ -109,7 +106,7 @@ export function useRemoteModal(deps: {
   function select(index: number): void {
     completion.finish(true)
     const row = rows()[index]
-    if (row !== undefined && selectable(row)) setCursor(index)
+    if (row !== undefined && selectable(row)) selection.select(index)
   }
 
   const completion = createTerminalSettingEdit({
@@ -137,8 +134,8 @@ export function useRemoteModal(deps: {
 
   const handleKey = createListModalKeys({
     rows,
-    cursor: clampedCursor,
-    setCursor,
+    cursor: selection.cursor,
+    setCursor: selection.select,
     selectable,
     onSelect: () => {},
     onClose: () => {
@@ -150,7 +147,7 @@ export function useRemoteModal(deps: {
         return completion.handleKey(event, renameEditor) !== "leave" || !["up", "down"].includes(event.name)
       }
       const key = event.name.toLowerCase()
-      const selected = rows()[clampedCursor()]
+      const selected = rows()[selection.cursor()]
       if (key === "p") {
         event.preventDefault?.()
         report(deps.appService.dispatch({ type: "remote.pair.open" }), "")
@@ -163,6 +160,7 @@ export function useRemoteModal(deps: {
       }
       if (key === "d") {
         event.preventDefault?.()
+        if (!selection.claim()) return true
         if (selected?.kind === "device") {
           report(deps.appService.dispatch({ type: "remote.device.revoke", deviceId: selected.device.id }), `${selected.device.label} unpaired`)
         } else if (selected?.kind === "project" && selectable(selected)) {
@@ -172,6 +170,7 @@ export function useRemoteModal(deps: {
       }
       if (key === "r") {
         event.preventDefault?.()
+        if (!selection.claim()) return true
         if (selected?.kind === "device") {
           setRenaming({ deviceId: selected.device.id, value: selected.device.label })
           completion.begin()
@@ -201,7 +200,7 @@ export function useRemoteModal(deps: {
 
   function openRemoteModal(): void {
     handle?.close()
-    setCursor(firstSelectableRow(rows(), selectable))
+    selection.reset()
     setRenaming(undefined)
     setNow(Date.now())
     stopTicking()
@@ -214,7 +213,7 @@ export function useRemoteModal(deps: {
   }
 
   return {
-    cursor: clampedCursor,
+    cursor: selection.cursor,
     now,
     rename,
     renameSaving: completion.saving,

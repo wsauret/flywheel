@@ -1,5 +1,5 @@
 import { expect, it, spyOn } from "bun:test"
-import { createRoot } from "solid-js"
+import { createRoot, createSignal } from "solid-js"
 import { Socket } from "effect/socket"
 import { UNANSWERED_ACTION } from "../../../../../src/protocol/client/runtime/copy/runtime-fault-copy.js"
 import type { FrontendMutation, RuntimeClient } from "../../../../../src/protocol/runtime/app-service-types.js"
@@ -21,7 +21,7 @@ const view: RuntimeRemoteView = {
 }
 
 type RemoteResult = { readonly kind: "committed" } | { readonly kind: "rejected"; readonly message: string }
-function harness(remoteView: RuntimeRemoteView, currentProjectRoot = "/repo", result: RemoteResult | Promise<RemoteResult> = { kind: "committed" }) {
+function harness(remoteView: RuntimeRemoteView | (() => RuntimeRemoteView), currentProjectRoot = "/repo", result: RemoteResult | Promise<RemoteResult> = { kind: "committed" }) {
   return createRoot((dispose) => {
     const commands: FrontendMutation[] = []
     const toasts: Array<{ message: string; variant: string }> = []
@@ -36,7 +36,7 @@ function harness(remoteView: RuntimeRemoteView, currentProjectRoot = "/repo", re
     const hook = useRemoteModal({
       modal,
       renderModal: () => null,
-      view: () => remoteView,
+      view: typeof remoteView === "function" ? remoteView : () => remoteView,
       currentProjectRoot: () => currentProjectRoot,
       appService,
       showToast: (toast) => { toasts.push(toast) },
@@ -267,4 +267,28 @@ it("does not publish a late action toast after the module surface is disposed", 
   await Promise.resolve()
   await Promise.resolve()
   expect(h.toasts).toEqual([])
+})
+
+it("keeps a project apart from a device with the same id, and confirms the neighbour before d acts across the two lists", async () => {
+  const device = (id: string) => ({ id, label: id, pairedAt: 0, notifies: false, attached: false })
+  const project = (placementId: string) => ({ ...view.projects[0]!, placementId, projectRoot: `/work/${placementId}`, projectLabel: placementId })
+  const [remote, setRemote] = createSignal<RuntimeRemoteView>({ ...view, devices: [device("same")], projects: [project("same"), project("other")] })
+  const h = harness(remote)
+  try {
+    h.hook.openRemoteModal()
+    h.modal.input({ name: "down" })
+    setRemote({ ...remote(), devices: [device("same"), device("new")] })
+    expect(h.hook.cursor()).toBe(2)
+    setRemote({ ...remote(), projects: [] })
+    expect(h.hook.cursor()).toBe(1)
+    for (const name of ["d", "r"]) {
+      setRemote({ ...remote(), projects: [project("same")] })
+      h.hook.select(2)
+      setRemote({ ...remote(), projects: [] })
+      h.modal.input({ name })
+      expect([h.commands, h.hook.rename()]).toEqual([[], undefined])
+    }
+    h.modal.input({ name: "d" })
+    expect(h.commands).toEqual([{ type: "remote.device.revoke", deviceId: "new" }])
+  } finally { h.dispose() }
 })

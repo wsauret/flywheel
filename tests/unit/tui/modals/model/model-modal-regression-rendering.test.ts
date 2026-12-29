@@ -27,7 +27,7 @@ test("catalog publication keeps model renderables and the top visible model afte
   const [state, setState] = createSignal<ModelModalState>({
     view: { kind: "models" }, scope: "defaults", contentScope: "defaults", scopeToggleAvailable: false,
     assignmentItems: [], modelOptions: options, highestInputPrice: 0,
-    query: "model", pendingEfforts: new Map(), cursor: 12, reading: currentHeld<unknown>(null), confirmReset: false,
+    query: "model", pendingEfforts: new Map(), cursor: 12, navigationRevision: 0, reading: currentHeld<unknown>(null), confirmReset: false,
   });
   const selections: number[] = [];
   const result = await testRender(() => createComponent(ThemeProvider, {
@@ -136,7 +136,7 @@ test("catalog publication keeps model renderables and the top visible model afte
     await result.mockMouse.click(narrowLines[lastRow]!.indexOf("model-283"), lastRow);
     expect(selections.at(-1)).toBe(state().modelOptions.length - 1);
     setState((previous) => ({
-      ...previous, query: "model-283", modelOptions: previous.modelOptions.filter((row) => row.model === "model-283"), cursor: 0,
+      ...previous, query: "model-283", modelOptions: previous.modelOptions.filter((row) => row.model === "model-283"), cursor: 0, navigationRevision: 0,
     }));
     await result.renderOnce();
     expect(result.captureCharFrame()).toContain("Search: model-283");
@@ -185,7 +185,7 @@ test("the picker says it is loading, then opens with the current row in view", a
   }));
   const [state, setState] = createSignal<ModelModalState>({
     view: { kind: "models", displayLabel: "build", direct: true }, scope: "session", contentScope: "session", scopeToggleAvailable: false,
-    assignmentItems: [], modelOptions: [], highestInputPrice: 0, query: "", pendingEfforts: new Map(), cursor: 0, reading: READING, confirmReset: false,
+    assignmentItems: [], modelOptions: [], highestInputPrice: 0, query: "", pendingEfforts: new Map(), cursor: 0, navigationRevision: 0, reading: READING, confirmReset: false,
   });
   const result = await testRender(() => createComponent(ThemeProvider, {
     mode: "dark",
@@ -216,7 +216,7 @@ test.each([100, 60, 40])("the Fast line explains availability and keeps the layo
   ];
   const [state, setState] = createSignal<ModelModalState>({
     view: { kind: "models", displayLabel: "build", direct: true }, scope: "session", contentScope: "session", scopeToggleAvailable: false,
-    assignmentItems: [], modelOptions: options, highestInputPrice: 8, query: "", pendingEfforts: new Map(), cursor: 0, reading: currentHeld<unknown>(null), confirmReset: false,
+    assignmentItems: [], modelOptions: options, highestInputPrice: 8, query: "", pendingEfforts: new Map(), cursor: 0, navigationRevision: 0, reading: currentHeld<unknown>(null), confirmReset: false,
   });
   let toggles = 0;
   const result = await testRender(() => createComponent(ThemeProvider, {
@@ -303,7 +303,7 @@ describe("model modal rendering structure", () => {
     expect(contextLine({
       view: { kind: "models" }, scope: "session", contentScope: "session", profileOwned: true, savedModel: "lost-model",
       scopeToggleAvailable: false, assignmentItems: [], modelOptions: [], highestInputPrice: 0,
-      query: "", pendingEfforts: new Map(), cursor: 0, reading: currentHeld<unknown>(null), confirmReset: false,
+      query: "", pendingEfforts: new Map(), cursor: 0, navigationRevision: 0, reading: currentHeld<unknown>(null), confirmReset: false,
     })).toBe("Saved: lost-model");
   });
 
@@ -497,7 +497,7 @@ describe("model modal rendering structure", () => {
       ({ ...fakeRow(roleId, label), model: models.get(roleId) ?? "gpt-6.3-astra", effort });
     const state: ModelModalState = {
       view: { kind: "assignments" }, scope, contentScope: scope, scopeToggleAvailable: false, modelOptions: [], highestInputPrice: 0,
-      query: "", pendingEfforts: new Map(), cursor: 0, reading: currentHeld<unknown>(null), confirmReset: false,
+      query: "", pendingEfforts: new Map(), cursor: 0, navigationRevision: 0, reading: currentHeld<unknown>(null), confirmReset: false,
       assignmentItems: [
         { kind: "assignment", row: row("chat", "Chat", "medium"), depth: 0 },
         { kind: "assignment", row: row("reviewer", "Reviewer", "xhigh"), depth: 1, disclosure: { id: "reviewer", interaction: "primary-and-disclosure", expanded: true } },

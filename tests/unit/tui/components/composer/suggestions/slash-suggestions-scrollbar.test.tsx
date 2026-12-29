@@ -32,6 +32,7 @@ function makeHook(initialOptions: ModalSelectOption[]): SlashSuggestionsHook & {
     select: (index) => {
       if (index >= 0 && index < options().length) setSelected(index)
     },
+    claim: () => true,
     completedText: () => undefined,
     dismiss: () => {},
     selected,

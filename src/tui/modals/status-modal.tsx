@@ -8,8 +8,9 @@ import { MODAL_FRAME_CHROME_ROWS, ModalFrame } from "@tui/components/modal/modal
 import { MODAL_CONTROL_COPY, MODAL_FRAME_WIDTHS } from "@tui/components/modal/modal-copy"
 import { ModalFooter } from "@tui/components/modal/modal-footer"
 import { useListSelectionReveal } from "@tui/components/modal/scroll/use-list-selection-reveal"
-import { createEffect, createSignal, For } from "solid-js"
-import type { StatusRow } from "./status-modal-types.js"
+import { Key } from "@solid-primitives/keyed"
+import { createEffect, createSignal } from "solid-js"
+import { statusRowKey, type StatusRow } from "./status-modal-types.js"
 import { BOLD } from "../terminal/text-attributes.js"
 import { KERNEL_COMMAND_NAMES } from "../../protocol/commands/command-names.js"
 
@@ -47,7 +48,7 @@ export function StatusModal(props: StatusModalProps) {
   return (
     <ModalFrame title={KERNEL_COMMAND_NAMES.status} width={modalWidth()} onClose={() => props.onClose()} gap={FRAME_GAP}>
       <scrollbox ref={setViewport} maxHeight={listMaxHeight()} contentOptions={{ minHeight: 0 }} scrollbarOptions={{ visible: false }}>
-        <For each={props.rows}>
+        <Key each={props.rows} by={statusRowKey}>
           {(row, index) => (
             <box
               id={rowId(index())}
@@ -56,20 +57,21 @@ export function StatusModal(props: StatusModalProps) {
               backgroundColor={props.cursor === index() ? theme.backgroundElement : undefined}
               onMouseDown={() => props.onRowClick(index())}
             >
-              <text width={labelColumn()} flexShrink={0} fg={row.tone === "warning" ? theme.warning : theme.text} attributes={BOLD}>{row.label}</text>
+              <text width={labelColumn()} flexShrink={0} fg={row().tone === "warning" ? theme.warning : theme.text} attributes={BOLD}>{row().label}</text>
               <text ref={(el: TextRenderable) => {
                 createEffect(() => {
+                  const { value, action, hint } = row()
                   el.content = new StyledText([
-                    stFg(theme.textMuted)(row.value),
-                    ...(row.action?.kind === "command" ? [stFg(theme.primary)(`  /${row.action.id}`)] : []),
+                    stFg(theme.textMuted)(value),
+                    ...(action?.kind === "command" ? [stFg(theme.primary)(`  /${action.id}`)] : []),
                     // A multi-line hint reads as one paragraph here and line by line in the web sheet.
-                    ...(row.hint === undefined ? [] : [stFg(theme.textMuted)(`  ${row.hint.replace(/\n/g, " · ")}`)]),
+                    ...(hint === undefined ? [] : [stFg(theme.textMuted)(`  ${hint.replace(/\n/g, " · ")}`)]),
                   ])
                 })
               }} flexGrow={1} flexShrink={1} minWidth={0} wrapMode="word" />
             </box>
           )}
-        </For>
+        </Key>
       </scrollbox>
       <ModalFooter rows={MODAL_CONTROL_COPY.status} align="left" />
     </ModalFrame>

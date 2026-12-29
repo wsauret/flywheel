@@ -9,6 +9,7 @@ import {
 } from "../../../protocol/modules/context-view.js"
 import type { PromptSectionSwitch } from "../../../protocol/settings/prompt-sections.js"
 import { createListModalKeys } from "../../components/modal/select/modal-list-keys.js"
+import { createKeyedListSelection } from "../../components/modal/select/create-keyed-list-selection.js"
 import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 import type { TuiControllerHost } from "../../tui-module.js"
 
@@ -21,7 +22,8 @@ export type ContextLine = { readonly key: string; readonly depth: number } & (
   /** A group, a part, or a request of Flywheel's own, which Enter opens and closes. */
   | { readonly kind: "row"; readonly name: string; readonly size: string; readonly open: boolean; readonly toggle: () => void; readonly switch?: PromptSectionSwitch }
   | { readonly kind: "text"; readonly text: string; readonly tone: "text" | "muted" | "error" }
-  | { readonly kind: "switch"; readonly switch: PromptSectionSwitch; readonly row: string }
+  /** The button that opens the switch of the section whose row has the key `row`. */
+  | { readonly kind: "switch"; readonly row: string }
   | { readonly kind: "action"; readonly label: string; readonly run: () => void }
 )
 
@@ -58,7 +60,6 @@ export function createContextViewModel(host: ContextViewHost, sessionId: string 
   const [own, setOwn] = createStore<HeldRequests>({})
   const [texts, setTexts] = createStore<HeldTexts>({})
   const [open, setOpen] = createSignal<ReadonlySet<string>>(new Set())
-  const [chosen, setChosen] = createSignal<string>()
   const scroll = createModalScrollController()
   let list: ScrollBoxRenderable | undefined
   let active = true
@@ -122,7 +123,7 @@ export function createContextViewModel(host: ContextViewHost, sessionId: string 
     }
     if (!row.open) return [row]
     const notes = contextPartNotes(part).map((text, index): ContextLine => ({ kind: "text", key: `${key}#note${index}`, depth, text, tone: "muted" }))
-    const button: readonly ContextLine[] = turnsOff === undefined ? [] : [{ kind: "switch", key: `${key}#switch`, depth, switch: turnsOff, row: key }]
+    const button: readonly ContextLine[] = turnsOff === undefined ? [] : [{ kind: "switch", key: `${key}#switch`, depth, row: key }]
     return [row, ...notes, ...button, ...kept ? textLines(key, depth, read) : []]
   }
 
@@ -177,16 +178,15 @@ export function createContextViewModel(host: ContextViewHost, sessionId: string 
   // ── The selection and the keys ──────────────────────────────────
 
   const selectable = (line: ContextLine): boolean => line.kind === "row" || line.kind === "action"
-  /** The chosen line, or the row that stands above it once it is gone, as "Show more" is after the last page. */
-  const selected = createMemo<string | undefined>((previous) => {
-    const rows = lines().filter(selectable)
-    const wanted = chosen() ?? previous
-    const at = (key: string | undefined) => rows.find((line) => line.key === key)?.key
-    return at(wanted) ?? at(rowOf(wanted)) ?? rows[0]?.key
-  })
+  /** A line that leaves, as "Show more" does after the last page, gives the highlight to the row above it. */
+  const selection = createKeyedListSelection(() => lines().map((line) => selectable(line) ? line.key : undefined), { parent: rowOf })
+  const selected = selection.key
   /** Moves the selection, and scrolls the list to it. */
   function select(key: string | undefined): void {
-    setChosen(key)
+    selection.choose(key)
+    reveal()
+  }
+  function reveal(): void {
     const element = list?.getRenderable(selected() ?? "")
     if (element) scroll.scrollIntoView(element)
   }
@@ -197,32 +197,37 @@ export function createContextViewModel(host: ContextViewHost, sessionId: string 
     const elements = list?.getChildren() ?? []
     if (scroll.firstVisible(elements.filter(({ id }) => rowOf(id) === rowOf(selected())))) return
     const choices = new Set(lines().filter(selectable).map((line) => line.key))
-    setChosen((scroll.firstVisible(elements.filter(({ id }) => choices.has(id))) ?? scroll.firstVisible(elements))?.id)
+    selection.choose(scroll.firstVisible(elements.filter(({ id }) => choices.has(id)))?.id ?? rowOf(scroll.firstVisible(elements)?.id))
   }
   function activate(line: ContextLine | undefined): void {
     if (line === undefined || !selectable(line)) return
-    select(line.key)
+    const claimed = selection.claim(lines().indexOf(line))
+    reveal()
+    if (!claimed) return
     if (line.kind === "row") line.toggle()
     else if (line.kind === "action") line.run()
   }
-  const openSwitch = (section: PromptSectionSwitch): void => { void host.navigate.openSettings({ kind: "prompt-section", section }) }
-  const cursor = (): number => lines().findIndex(({ key }) => key === selected())
+  /** Opens the switch of the section whose row has this key, for its button and for the key. A press or a key that only
+   *  confirms the row also shows it, so the next one acts on a row that the person saw. */
+  function openSwitch(row: string | undefined): void {
+    const index = lines().findIndex((line) => line.key === row)
+    const line = lines()[index]
+    if (line?.kind !== "row" || line.switch === undefined) return
+    if (selection.claim(index)) void host.navigate.openSettings({ kind: "prompt-section", section: line.switch })
+    else reveal()
+  }
 
   function act(name: string): boolean {
     switch (name) {
       case "pageup": page(-1); return true
       case "pagedown": page(1); return true
       case "r": void refresh(); return true
-      case "s": {
-        const line = lines()[cursor()]
-        if (line?.kind === "row" && line.switch !== undefined) openSwitch(line.switch)
-        return true
-      }
+      case "s": openSwitch(selected()); return true
       default: return false
     }
   }
   const key = createListModalKeys<ContextLine>({
-    rows: lines, cursor, selectable, onClose: close,
+    rows: lines, cursor: selection.cursor, selectable, onClose: close,
     setCursor: (index) => select(lines()[index]?.key),
     onSelect: (index) => activate(lines()[index]),
     extra: (event) => {

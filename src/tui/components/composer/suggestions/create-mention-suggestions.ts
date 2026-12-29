@@ -1,7 +1,8 @@
 import type { Accessor } from "solid-js"
-import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import { insertMention, mentionAt, type MentionToken } from "../../../../protocol/client/chat/mention.js"
 import type { ProjectFileEntry } from "../../../../protocol/transcript/transcript-protocol-types.js"
+import { createKeyedListSelection } from "../../modal/select/create-keyed-list-selection.js"
 import type { ModalSelectOption } from "../../modal/select/modal-select-types.js"
 import type { SlashSuggestionsHook } from "./create-slash-suggestions.js"
 
@@ -25,13 +26,24 @@ export interface MentionSuggestionsOptions {
 export function createMentionSuggestions(opts: MentionSuggestionsOptions): SlashSuggestionsHook {
   const token = createMemo<MentionToken | undefined>(() => mentionAt(opts.textBeforeCursor(), opts.cursorOffset()))
   const [entries, setEntries] = createSignal<readonly ProjectFileEntry[]>([])
-  const [selection, setSelection] = createSignal({ query: "", index: 0 })
+  const matches = createMemo<readonly ModalSelectOption[]>(() => token() === undefined ? [] : entries().map((entry) => ({
+    id: entry.path,
+    title: entry.path,
+    value: `@${entry.path.slice(entry.path.lastIndexOf("/") + 1)}${entry.directory ? "/" : ""}`,
+    description: entry.path,
+  })))
+
+  const selection = createKeyedListSelection(() => matches().map(({ id }) => id))
+  /** The person moved the highlight since they last typed, so the answer to what they typed keeps it on its file. */
+  let moved = false
   const [dismissedQuery, setDismissedQuery] = createSignal<string | undefined>()
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | undefined
 
   createEffect(on(() => token()?.query, (query) => {
     if (timer !== undefined) clearTimeout(timer)
+    moved = false
+    selection.reset()
     if (query === undefined) {
       setEntries([])
       setDismissedQuery(undefined)
@@ -40,40 +52,32 @@ export function createMentionSuggestions(opts: MentionSuggestionsOptions): Slash
     const mine = ++generation
     timer = setTimeout(() => {
       void opts.projectFiles(query).then((found) => {
-        if (mine === generation) setEntries(found)
+        if (mine === generation) batch(() => { setEntries(found); if (!moved) selection.reset() })
       })
     }, opts.debounceMs ?? DEBOUNCE_MS)
   }))
   onCleanup(() => { if (timer !== undefined) clearTimeout(timer) })
 
-  const matches = createMemo<readonly ModalSelectOption[]>(() => token() === undefined ? [] : entries().map((entry) => ({
-    id: entry.path,
-    title: entry.path,
-    value: `@${entry.path.slice(entry.path.lastIndexOf("/") + 1)}${entry.directory ? "/" : ""}`,
-    description: entry.path,
-  })))
-
-  function selectedIndex(): number {
-    const s = selection()
-    return s.query === (token()?.query ?? "") && s.index < matches().length ? s.index : 0
+  function select(index: number): void {
+    moved = true
+    selection.select(index)
   }
 
   return {
     visible: () => token() !== undefined && matches().length > 0 && dismissedQuery() !== token()?.query,
     matches,
-    selectedIndex,
+    selectedIndex: selection.cursor,
     moveSelection(delta) {
       const len = matches().length
-      if (len === 0) return
-      setSelection({ query: token()?.query ?? "", index: (selectedIndex() + delta + len) % len })
+      if (len > 0) select((selection.cursor() + delta + len) % len)
     },
     select(index) {
-      if (index < 0 || index >= matches().length) return
-      setSelection({ query: token()?.query ?? "", index })
+      if (matches()[index]) select(index)
     },
+    claim: selection.claim,
     completedText() {
       const current = token()
-      const entry = entries()[selectedIndex()]
+      const entry = entries()[selection.cursor()]
       if (!current || !entry) return undefined
       return insertMention(opts.inputText(), current, entry.path, entry.directory).text
     },

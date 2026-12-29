@@ -272,6 +272,62 @@ describe("workflow full-size card", () => {
     expect(events.slice(-2)).toEqual(["close", "close"])
   })
 
+  it.each(["key", "click"])("moves the selection to the phase when the phase of a selected agent ends and folds, and the next %s only confirms it", async (first) => {
+    const after = (completed: number): LoadedWorkflowView => ({
+      ...frontendView(startNext(drive(wideControl(3), () => ({ handoff: { summary: "done" } }), ({ attempts }) => attempts.filter(({ state }) => state._tag === "completed").length >= completed)), wideBindings),
+      name: "Survey",
+    })
+    const { key, selected, events, setView, render, frame } = await renderCard(after(0))
+    for (let step = 0; step < 12 && !selected().includes("Target 2"); step++) await key("down")
+    expect(selected()).toContain("Target 2")
+    let completed = 0
+    while (completed < 5 && selected().includes("Target 2")) { setView(after(++completed)); await render.flush() }
+    expect(frame()).toContain("implement ▸")
+    expect(selected()).toMatch(/> +✓ implement ▸/)
+    const lines = frame().split("\n")
+    const y = lines.findIndex((line) => line.includes("implement ▸"))
+    if (first === "key") await key("return")
+    else { await render.mockMouse.click(lines[y]!.indexOf("implement"), y); await render.flush() }
+    expect(events).toEqual([])
+    expect(selected()).toMatch(/> +✓ implement ▸/)
+    await key("return")
+    expect(selected()).toMatch(/> +✓ implement ▾/)
+  })
+
+  it("shows the phase that takes the selection when its long list of agents folds above the viewport", async () => {
+    const count = 45
+    const implemented = (least: number) => (control: ReturnType<typeof wideControl>) => drive(control, () => ({ handoff: { summary: "done" } }), ({ attempts }) =>
+      attempts.filter(({ id, state }) => /:item:\d+:phase:1:/.test(id) && state._tag === "completed").length >= least)
+    const viewOf = (control: ReturnType<typeof wideControl>): LoadedWorkflowView => ({ ...frontendView(startNext(control), wideBindings), name: "Survey" })
+    const nearly = implemented(count - 1)(wideControl(count))
+    const { key, selected, setView, render } = await renderCard(viewOf(nearly))
+    while (!selected().includes("Target 40 ")) await key("down")
+    expect(render.captureCharFrame()).not.toContain("implement")
+    setView(viewOf(implemented(count)(nearly)))
+    await render.flush()
+    expect(selected()).toMatch(/> +✓ implement ▸/)
+  })
+
+  it("keeps the highlight of a control under a still pointer in every frame while the run changes", async () => {
+    const view = mapRun()
+    const { render, setView, frame } = await renderCard(view)
+    const lines = frame().split("\n")
+    const y = lines.findIndex((line) => line.includes("Interrupt"))
+    await render.mockMouse.moveTo(lines[y]!.indexOf("Interrupt") + 2, y)
+    await render.flush()
+    const background = () => render.captureSpans().lines[y]?.spans.find(({ text }) => text.includes("Interrupt"))?.bg.toString()
+    const highlighted = background()
+    const painted: (string | undefined)[] = []
+    render.renderer.on("frame", () => { painted.push(background()) })
+    setView({ ...view, tree: { ...view.tree, nodes: [...view.tree.nodes] } })
+    await render.flush()
+    expect(painted.length).toBeGreaterThan(0)
+    expect(new Set(painted)).toEqual(new Set([highlighted]))
+    await render.mockMouse.moveTo(1, 30)
+    await render.flush()
+    expect(background()).not.toBe(highlighted)
+  })
+
   it("hovers and opens a line only from its text, never from the blank after it", async () => {
     const { render, events, frame } = await renderCard(mapRun())
     const rows = frame().split("\n")

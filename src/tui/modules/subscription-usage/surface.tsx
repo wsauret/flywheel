@@ -5,7 +5,9 @@ import type { ModalContext } from "../../components/modal-stack.js"
 import { UsageModal } from "./modal.js"
 import { useUsageModal, type UsageModalView } from "./use-usage-modal.js"
 
-export function createUsageSurface(host: TuiControllerHost, initialView: UsageModalView = "accounts") {
+type Host = Pick<TuiControllerHost, "modal" | "foregroundId" | "auth"> & { readonly client: Pick<TuiControllerHost["client"], "query" | "dispatch"> }
+
+export function createUsageSurface(host: Host, initialView: UsageModalView = "accounts") {
   const currentAuth = () => currentOf(host.auth())?.value
   const usageModal = useUsageModal({
     initialView,

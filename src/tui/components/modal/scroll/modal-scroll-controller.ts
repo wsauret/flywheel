@@ -80,6 +80,8 @@ export function createModalScrollController(): ModalScrollController {
     if (target?.kind === "row") scroll.scrollTo(target.row)
     else if (target?.kind === "element") {
       const element = target.element
+      // The row can leave between the reveal and the layout that settles it.
+      if (element.isDestroyed) { target = undefined; return }
       // Native local layouts are current before paint, but descendant screen
       // coordinates are not published until that descendant's own layout hook.
       let top = -scroll.scrollTop
@@ -140,10 +142,11 @@ export function createModalScrollController(): ModalScrollController {
       }
       restoreHooks = patchScrollBoxLayoutHooks(scroll, {
         onFrame: () => {
-          if (target && (target.kind === "row" || target.pending || scroll.viewport.width !== appliedViewport.width || scroll.viewport.height !== appliedViewport.height)) {
+          const due = target
+          if (due && (due.kind === "row" || due.pending || scroll.viewport.width !== appliedViewport.width || scroll.viewport.height !== appliedViewport.height)) {
             applyTarget(scroll)
-            if (target.kind === "row") target = undefined
-            else target.pending = false
+            if (due.kind === "row") target = undefined
+            else due.pending = false
             sync()
           }
           restoreAnchor()

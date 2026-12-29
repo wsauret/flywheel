@@ -1,5 +1,9 @@
 import { describe, it, expect, mock } from "bun:test"
-import { createRoot } from "solid-js"
+import { ScrollBoxRenderable, type Renderable } from "@opentui/core"
+import { createComponent, createRoot, createSignal } from "solid-js"
+import { ThemeProvider } from "../../../../../../src/tui/context/theme.js"
+import { CommandPalette } from "../../../../../../src/tui/modals/command-palette.js"
+import { testRender } from "../../../../../helpers/tui-render.js"
 import { useCommandPalette } from "../../../../../../src/tui/hooks/overlays/modals/use-command-palette.js"
 import { createModalStack } from "../../../../../../src/tui/components/modal-stack.js"
 import { commandSpecs } from "../../../../../../src/tui/commands/command-catalog.js"
@@ -110,5 +114,33 @@ describe("useCommandPalette", () => {
       expect(onActivate).toHaveBeenCalledWith("/new")
       dispose()
     })
+  })
+
+  it("shows the highlighted command after a query that keeps it, and holds the reader's place when equal commands arrive", async () => {
+    const roster = () => Array.from({ length: 40 }, (_, index) => ({ id: `run-${index}`, title: index === 0 ? "Zebra" : `Not a zebra ${index}`, description: "" }))
+    const [commands, setCommands] = createSignal(roster())
+    const modal = createModalStack()
+    const result = await testRender(() => {
+      const palette = useCommandPalette({ modal, renderModal: () => null, commands, onActivate: () => {} })
+      palette.openCommandPalette()
+      return createComponent(ThemeProvider, { mode: "dark", get children() {
+        return createComponent(CommandPalette, { get state() { return palette.commandPaletteState() }, onClose: () => {}, onRowClick: palette.handleRowClick })
+      } })
+    }, { width: 80, height: 24 })
+    const settle = async () => { await result.renderOnce(); await result.renderOnce() }
+    const find = (node: Renderable): ScrollBoxRenderable | undefined => node instanceof ScrollBoxRenderable ? node : node.getChildren().map(find).find((box) => box !== undefined)
+    const scrollAway = async () => { find(result.renderer.root)?.scrollTo(20); await settle(); return result.captureCharFrame() }
+    try {
+      await settle()
+      expect(await scrollAway()).not.toContain("/run-0 ")
+      modal.paste("zebra")
+      await settle()
+      expect(result.captureCharFrame()).toContain("> /run-0 ")
+      const away = await scrollAway()
+      expect(away).not.toContain("/run-0 ")
+      setCommands(roster())
+      await settle()
+      expect(result.captureCharFrame()).toBe(away)
+    } finally { result.renderer.destroy(); modal.clear() }
   })
 })

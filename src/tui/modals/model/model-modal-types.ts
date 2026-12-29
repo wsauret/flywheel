@@ -52,6 +52,8 @@ export interface ModelModalState {
   pendingSpeed?: RuntimeSaveModelEffortMutation["speed"]
   /** The highlighted row, or -1 while no row can take the highlight. */
   cursor: number
+  /** Changes on each navigation by the person, which brings the highlight into view. */
+  navigationRevision: number
   /** What the open view shows, with what its frame says beside it. */
   reading: Held<unknown>
   /** The write that runs. */

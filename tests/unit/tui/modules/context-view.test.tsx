@@ -134,6 +134,9 @@ it("names the switch of a section and opens it, by key and by press", async () =
   expect(view.destinations).toEqual(Array.from({ length: 2 }, () => ({ kind: "prompt-section", section: "logging" })))
   await view.key("down", "s")
   expect(view.destinations, "a section without a switch opens none").toHaveLength(2)
+  await view.press("Open the switch")
+  expect(view.destinations, "a press opens the switch of its own section").toHaveLength(3)
+  expect(view.row("Logging")).toContain("›")
 })
 
 it("says why a text was not kept and reads nothing for it", async () => {
@@ -333,4 +336,36 @@ it.each([[40, 24], [80, 24]])("keeps the frame, the offer and every key on a %sx
   expect(view.frame()).toContain("╭")
   expect(view.frame()).toContain("╰")
   expect(view.row(CONTEXT_GROUP_TITLES.system)).toContain("23%")
+})
+
+it("keeps the row above open when the last page takes away the line that Enter was on", async () => {
+  const last = Promise.withResolvers<ContextText>()
+  const view = await openView({ text: (_part, offset) => offset === 0 ? { text: "first page", next: 1 } : last.promise })
+  await view.key("return", "down", "return", "down", "return")
+  expect(view.words()).toContain("first page")
+  last.resolve({ text: " last page", next: null })
+  await view.settle()
+  await view.key("return")
+  expect(view.words()).toContain("last page")
+  await view.key("return")
+  expect(view.words()).not.toContain("last page")
+})
+
+it.each([
+  // The long text puts the row out of view, where only the key can reach its switch.
+  { by: "key", text: Array.from({ length: 60 }, (_, index) => `line ${index}`).join("\n") },
+  { by: "press", text: "first page" },
+])("only confirms and shows the section by the first $by for its switch, after the last page takes away the highlighted line", async ({ by, text }) => {
+  const last = Promise.withResolvers<ContextText>()
+  const view = await openView({ height: 30, text: (_part, offset) => offset === 0 ? { text, next: 1 } : last.promise })
+  await view.key("return", "down", "return", "down", "return")
+  last.resolve({ text: " last page", next: null })
+  await view.settle()
+  expect(view.frame().includes("▾ Logging")).toBe(by === "press")
+  const openSwitch = () => by === "key" ? view.key("s") : view.press("Open the switch")
+  await openSwitch()
+  expect(view.destinations).toEqual([])
+  expect(view.row("▾ Logging")).toContain("›")
+  await openSwitch()
+  expect(view.destinations).toEqual([{ kind: "prompt-section", section: "logging" }])
 })

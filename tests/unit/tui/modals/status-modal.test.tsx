@@ -43,6 +43,33 @@ describe("StatusModal", () => {
     }
   })
 
+  it("keeps a selection that the person drags over one row while another row changes", async () => {
+    const rowsOf = (open: number): readonly StatusRow[] => [{ label: "Sessions", value: `${open} open` }, { label: "Project root", value: "/scratch/project" }]
+    const [rows, setRows] = createSignal(rowsOf(1))
+    const rendered = await testRender(() => (
+      <ThemeProvider mode="dark">
+        <StatusModal rows={rows()} cursor={-1} onClose={() => {}} onRowClick={() => {}} />
+      </ThemeProvider>
+    ), { width: 80, height: 16 })
+    try {
+      await rendered.renderOnce()
+      const lines = rendered.captureCharFrame().split("\n")
+      const y = lines.findIndex((line) => line.includes("/scratch"))
+      const x = lines[y]!.indexOf("/scratch")
+      await rendered.mockMouse.pressDown(x, y)
+      await rendered.mockMouse.moveTo(x + 8, y)
+      const selected = rendered.renderer.getSelection()?.getSelectedText()
+      expect(selected).toStartWith("/scratch")
+      setRows(rowsOf(2))
+      await rendered.renderOnce()
+      expect(rendered.captureCharFrame()).toContain("2 open")
+      expect(rendered.renderer.getSelection()?.getSelectedText()).toBe(selected!)
+    } finally {
+      rendered.renderer.destroy()
+      await rendered.renderer.closed
+    }
+  })
+
   it("wraps a long row whole, keeps the footer on a short screen and scrolls to the highlighted row", async () => {
     const sentence = "/Users/someone/.flywheel/system-prompt.md replaces the opening text of subagents, workflow agents, and unattended runs. A session with a person does not use it."
     const rows: readonly StatusRow[] = [

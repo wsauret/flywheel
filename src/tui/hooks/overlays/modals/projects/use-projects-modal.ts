@@ -16,7 +16,7 @@ import type { ProjectsFolderField, ProjectsQuestion } from "../../../../modals/p
 import { PROJECTS_VIEW_KEYS } from "../../../../terminal/keymap/projects-view-keys.js"
 import type { SessionListKey } from "../../../../terminal/keymap/session-list-keys.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY } from "../../../../terminal/keymap/text-entry.js"
-import { createKeyedListSelection } from "../create-keyed-list-selection.js"
+import { createKeyedListSelection } from "../../../../components/modal/select/create-keyed-list-selection.js"
 import type { ProjectsModalDeps, ProjectsModalHook } from "./use-projects-modal-types.js"
 
 type Choice = ProjectsQuestion["choice"]
@@ -122,6 +122,7 @@ export function useProjectsModal(deps: ProjectsModalDeps): ProjectsModalHook {
   function openProjectsModal(): void {
     batch(() => {
       entry = deps.modal.replace(deps.renderModal, { onKey: handleKey, onPaste: handlePaste, onClose: closed })
+      selection.reset()
       setReader(createAccountProjectsReader({ connect: deps.projects.connect, changed: publish }))
     })
   }
@@ -284,7 +285,7 @@ export function useProjectsModal(deps: ProjectsModalDeps): ProjectsModalHook {
     const row = rows()[selection.cursor()]
     const action = matchAction(key, actions())
     if (row === undefined || action === undefined) return false
-    action.run(row)
+    if (selection.claim()) action.run(row)
     return true
   }
 

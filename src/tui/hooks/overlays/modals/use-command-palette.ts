@@ -1,12 +1,13 @@
 import type { Accessor, JSX } from "solid-js"
-import { createSignal } from "solid-js"
+import { batch, createMemo, createSignal } from "solid-js"
 import type { CommandPaletteState } from "../../../modals/command-palette-types.js"
 import { commandsToOptions, searchCommandOptions } from "../../../commands/command-catalog.js"
 import type { CommandSpec } from "../../../commands/command-types.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY } from "../../../terminal/keymap/text-entry.js"
 import { createListModalKeys } from "../../../components/modal/select/modal-list-keys.js"
-import { firstSelectableRow, flattenWithCategories } from "../../../components/modal/select/modal-select-helpers.js"
+import { flattenWithCategories } from "../../../components/modal/select/modal-select-helpers.js"
 import type { ModalContext } from "../../../components/modal-stack.js"
+import { createKeyedListSelection } from "../../../components/modal/select/create-keyed-list-selection.js"
 
 interface CommandPaletteDeps {
   modal: ModalContext
@@ -24,30 +25,22 @@ export interface CommandPaletteHook {
 
 export function useCommandPalette(deps: CommandPaletteDeps): CommandPaletteHook {
   const [query, setQuery] = createSignal("")
-  const [cursor, setCursor] = createSignal(0)
   const editor = createControlledTextEditor({
     value: query,
-    setValue: (value) => { setQuery(value); setCursor(firstSelectableRow(currentResult().rows)) },
+    setValue: (value) => { batch(() => { setQuery(value); selection.select(0) }) },
     policy: SINGLE_LINE_TEXT_ENTRY_POLICY,
   })
 
-  // Not a createMemo: SolidJS server-mode memos evaluate once and never re-run, breaking tests.
-  function options() {
-    return commandsToOptions(deps.commands())
-  }
-
-  // Not a createMemo: SolidJS server-mode memos evaluate once and never re-run, breaking tests.
-  function currentResult() {
-    return flattenWithCategories(searchCommandOptions(options(), query()), false)
-  }
+  const options = createMemo(() => commandsToOptions(deps.commands()))
+  const currentResult = createMemo(() => flattenWithCategories(searchCommandOptions(options(), query()), false))
+  const selection = createKeyedListSelection(() => currentResult().rows.map((row) => row.id))
 
   function commandPaletteState(): CommandPaletteState {
-    return { presentation: editor.presentation(), cursor: cursor(), result: currentResult() }
+    return { presentation: editor.presentation(), cursor: selection.cursor(), navigationRevision: selection.revision(), result: currentResult() }
   }
 
   function reset(): void {
-    setQuery("")
-    setCursor(0)
+    batch(() => { setQuery(""); selection.reset() })
     editor.resetEphemeralState({ cursor: 0 })
   }
 
@@ -58,22 +51,21 @@ export function useCommandPalette(deps: CommandPaletteDeps): CommandPaletteHook 
 
   function openCommandPalette(): void {
     reset()
-    setCursor(firstSelectableRow(currentResult().rows))
     deps.modal.replace(deps.renderModal, { onKey: handleKey, onPaste: handlePaste, onClose: reset })
   }
 
   function activateRow(rowIndex: number): void {
     const row = currentResult().rows[rowIndex]
     if (!row || row.kind !== "option") return
-    if (row.option.disabled) return
+    if (row.option.disabled || !selection.claim(rowIndex)) return
     close()
     deps.onActivate(row.option.value)
   }
 
   const handleKey = createListModalKeys({
     rows: () => currentResult().rows,
-    cursor,
-    setCursor,
+    cursor: selection.cursor,
+    setCursor: selection.select,
     onSelect: activateRow,
     onClose: close,
     textInput: (evt) => { editor.handleKey(evt) },

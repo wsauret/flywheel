@@ -1,5 +1,5 @@
 import { batch, createEffect, createMemo, createSignal, type Accessor, type JSX } from "solid-js"
-import { createKeyedListSelection } from "./create-keyed-list-selection.js"
+import { createKeyedListSelection } from "../../../components/modal/select/create-keyed-list-selection.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { RuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
 import type { BackgroundWorkRow, BackgroundWorkTarget } from "../../../../protocol/session/background-index-protocol-types.js"
@@ -113,8 +113,6 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
   })
 
   const selection = createKeyedListSelection(() => result().rows.map((row) => row.kind === "option" ? row.option.id : undefined))
-  const clampedCursor = selection.cursor
-  const setCursor = selection.select
 
   function rowAt(rowIndex: number): BackgroundWorkRow | undefined {
     const row = result().rows[rowIndex]
@@ -150,8 +148,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
    *  runtime's reason. */
   function stopBackgroundRow(rowIndex: number): void {
     const row = rowAt(rowIndex)
-    if (!row || !canStopBackgroundRow(row)) return
-    setCursor(rowIndex)
+    if (!row || !selection.claim(rowIndex) || !canStopBackgroundRow(row)) return
     const confirmed = row.kind === "command" ? Promise.resolve(true) : askCancel(row.title, row.kind)
     void confirmed
       .then((stop) => stop ? dispatchStop(deps.appService, row) : false)
@@ -160,7 +157,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
 
   function landBackgroundRow(rowIndex: number): void {
     const row = rowAt(rowIndex)
-    if (!row) return
+    if (!row || !selection.claim(rowIndex)) return
     // Read before clear: closing the modal releases its target.
     const navigateToProcess = target()?.navigateToProcess
     deps.modal.clear()
@@ -174,6 +171,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
       landBackgroundRow(rowIndex)
       return
     }
+    if (!selection.claim(rowIndex)) return
     deps.modal.clear()
     void Promise.resolve(deps.openTarget(row.target)).catch((err: unknown) => deps.showToast({ message: errorMessage(err), variant: "error" }))
   }
@@ -181,20 +179,20 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
   function setBackgroundFilter(next: BackgroundIndexFilter): void {
     batch(() => {
       setFilter(next)
-      setCursor(0)
+      selection.reveal()
     })
   }
 
   const listKeys = createListModalKeys({
     rows: () => result().rows,
-    cursor: clampedCursor,
-    setCursor,
+    cursor: selection.cursor,
+    setCursor: selection.select,
     onSelect: openBackgroundRow,
     onClose: () => deps.modal.clear(),
     extra: (event) => {
       if (event.name === "x") {
         event.preventDefault?.()
-        stopBackgroundRow(clampedCursor())
+        stopBackgroundRow(selection.cursor())
         return true
       }
       if (event.name === "a") {
@@ -209,9 +207,9 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
       }
       if (event.name !== "space") return false
       event.preventDefault?.()
-      const row = rowAt(clampedCursor())
+      const row = rowAt(selection.cursor())
       // Only a running command has live output; a finished one's card holds its settled output.
-      if (row && isRunningCommand(row)) {
+      if (selection.claim() && row && isRunningCommand(row)) {
         setExpanded((current) => {
           const next = new Set(current)
           if (next.has(row.id)) next.delete(row.id)
@@ -236,23 +234,23 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     const opened = nextTarget ?? (foregroundId === undefined ? undefined
       : { sessionId: foregroundId, streamingToolText: deps.signals.streamingToolText, navigateToProcess: deps.navigateToProcess })
     if (opened === undefined) return
-    setCursor(0)
     setExpanded(new Set<string>())
     // Replace first: it closes the previous entry, whose onClose releases
     // the target that this open sets. The foreground or the child viewer
     // that opens the list follows its index, so the list reads nothing.
     deps.modal.replace(deps.renderModal, { onKey: handleKey, onClose: () => { cancelQuestion()?.answer(false); setTarget(undefined) } })
     setTarget(opened)
+    selection.reset()
   }
 
   const hasOutput = createMemo(() => {
-    const row = rowAt(clampedCursor())
+    const row = rowAt(selection.cursor())
     return !!row && isRunningCommand(row) && !!target()?.streamingToolText()[row.id]?.content
   })
 
   return {
     backgroundModalResult: result,
-    backgroundModalCursor: clampedCursor,
+    backgroundModalCursor: selection.cursor,
     backgroundModalNavigationRevision: selection.revision,
     backgroundModalHasWork: () => allRows().length > 0,
     backgroundModalFilter: filter,

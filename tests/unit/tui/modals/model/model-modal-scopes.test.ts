@@ -151,7 +151,7 @@ function state(overrides: Partial<ModelModalState> = {}): ModelModalState {
     highestInputPrice: 0,
     query: "",
     pendingEfforts: new Map(),
-    cursor: 0,
+    cursor: 0, navigationRevision: 0,
     reading: currentHeld<unknown>(null),
     confirmReset: false,
     ...overrides,

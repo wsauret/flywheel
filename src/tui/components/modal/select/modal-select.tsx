@@ -3,19 +3,21 @@
 import type { ScrollBoxRenderable } from "@opentui/core"
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { BOLD } from "@tui/terminal/text-attributes"
-import { createEffect, createMemo, createSignal, For, type JSX, Match, on, onCleanup, Show, Switch } from "solid-js"
+import { createMemo, createSignal, For, type JSX, Match, Show, Switch } from "solid-js"
 import type { Action, ModalSelectOption, FilteredResult, FlatRow } from "./modal-select-types.js"
 import { ModalFooter } from "../modal-footer.js"
+import { useKeyedListScroll } from "../scroll/use-keyed-list-scroll.js"
 
 interface ModalSelectProps<T> {
   result: FilteredResult<T>
   cursor: number
+  /** Brings the cursor into view when it changes, for a list with a query. */
+  navigationRevision?: number
   theme: TuiTheme
   listMaxHeight: number
   onRowClick: (rowIndex: number) => void
   footerRows: readonly string[]
   emptyFooterRows?: readonly string[]
-  onMove?: (option: ModalSelectOption<T>) => void
   current?: T
   actions?: Action<T>[]
 }
@@ -23,32 +25,10 @@ interface ModalSelectProps<T> {
 export function ModalSelect<T>(props: ModalSelectProps<T>) {
   const [scrollboxRef, setScrollboxRef] = createSignal<ScrollBoxRenderable>()
 
-  function syncCursorScroll(): void {
-    const scrollbox = scrollboxRef()
-    const cursor = props.cursor
-    const maxH = props.listMaxHeight
-    if (!scrollbox || maxH <= 0) return
-    const top = scrollbox.scrollTop
-    const bottom = top + maxH - 1
-    if (cursor < top) scrollbox.scrollTo(cursor)
-    else if (cursor > bottom) scrollbox.scrollTo(Math.max(0, cursor - maxH + 1))
-  }
-
-  createEffect(() => {
-    if (props.result.rows.length === 0) return
-    // scrollHeight settles only after a layout frame; retry across
-    // sync/microtask/timer so the cursor lands once layout reports real heights.
-    syncCursorScroll()
-    queueMicrotask(syncCursorScroll)
-    const timer = setTimeout(syncCursorScroll, 0)
-    onCleanup(() => clearTimeout(timer))
-  })
-
-  createEffect(on(() => props.cursor, () => {
-    const row = props.result.rows[props.cursor]
-    if (row?.kind === "option") props.onMove?.(row.option)
-  }, { defer: true }))
-
+  const rows = createMemo(() => props.result.rows)
+  const keys = createMemo(() => rows().map((row) => row.id))
+  const cursor = () => props.cursor
+  useKeyedListScroll({ scrollbox: scrollboxRef, keys, cursor, anchor: cursor, height: () => props.listMaxHeight, navigationRevision: () => props.navigationRevision })
 
   return (
     <>
@@ -63,9 +43,12 @@ export function ModalSelect<T>(props: ModalSelectProps<T>) {
           maxHeight={props.listMaxHeight}
           scrollbarOptions={{ visible: false }}
         >
-          <For each={props.result.rows}>
-            {(row) => <SelectRow row={row} cursor={props.cursor} current={props.current} theme={props.theme} onRowClick={props.onRowClick} />}
-          </For>
+          {/* A category can head several groups, so its key repeats. For pairs repeated keys in order; Key does not. */}
+          <For each={keys()}>{(_key, index) => {
+            // SAFETY: For owns an index into the keys derived from these same rows.
+            const row = createMemo(() => rows()[index()]!)
+            return <SelectRow row={row()} cursor={props.cursor} current={props.current} theme={props.theme} onRowClick={props.onRowClick} />
+          }}</For>
         </scrollbox>
       </Show>
       <Show when={props.result.capped}>

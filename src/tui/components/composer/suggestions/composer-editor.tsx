@@ -126,9 +126,10 @@ export function createComposerEditor(options: ComposerSuggestions & {
     if (entry !== undefined) replaceContent(entry)
   }
 
-  function acceptSuggestion(submit: boolean): void {
+  function acceptSuggestion(submit: boolean, index?: number): void {
     const active = popup()
-    const text = active?.completedText()
+    if (!active?.claim(index)) return
+    const text = active.completedText()
     if (text === undefined) return
     replaceContent(text)
     // A picked command is a message ready to go; a picked file is a word in
@@ -164,6 +165,7 @@ export function createComposerEditor(options: ComposerSuggestions & {
         if (key.name !== "right" || key.ctrl || key.meta || key.shift) return false
         const suffix = ghostText()
         if (!suffix) return false
+        if (popup()?.claim() === false) break
         prompt.insertText(suffix)
         options.edited()
         // The caret callback arrives later; a second Right in the same burst
@@ -202,7 +204,7 @@ export function createComposerEditor(options: ComposerSuggestions & {
             <SlashSuggestions
               suggestions={active()}
               width={width}
-              onActivate={(index) => { active().select(index); acceptSuggestion(true) }}
+              onActivate={(index) => acceptSuggestion(true, index)}
             />
           )}
         </Show>

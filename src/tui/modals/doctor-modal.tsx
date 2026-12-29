@@ -13,6 +13,10 @@ import { useModalDimensions } from "../components/modal/use-modal-dimensions.js"
 import { useTheme } from "../context/theme.js"
 import { BOLD } from "../terminal/text-attributes.js"
 
+/** The lines kept for the reason of a failed repeat check. The runtime's
+ *  deadline message fits in them down to a 44-column terminal. */
+const FAILURE_LINES = 3
+
 /** Each opening owns its query and its scroll position until the person closes it. */
 export function openDoctorModal(modal: ModalContext, client: Pick<RuntimeClient, "query">): void {
   createRoot((dispose) => {
@@ -20,23 +24,24 @@ export function openDoctorModal(modal: ModalContext, client: Pick<RuntimeClient,
     onCleanup(() => check.abort())
     const [report, { refetch }] = createResource((_: true, { value }): ReturnType<typeof readDoctor> => readDoctor(client, check.signal, value))
     const sections = () => report.latest?.value
+    /** Why the last check that ended failed. It stands until the next check ends. */
+    const failure = () => { const error = report.latest?.error; return error && `Could not check: ${error}` }
     const scroll = createModalScrollController()
     const refresh = () => {
       if (report.loading) return
-      scroll.scrollTo(0)
       void refetch()
     }
     const close = () => entry.close()
     const entry = modal.replace(() => {
       const { theme } = useTheme()
-      const { modalWidth, listMaxHeight } = useModalDimensions(88, { maxHeight: 28 })
+      const { modalWidth, listMaxHeight, termHeight } = useModalDimensions(88, { reservedRows: 9 + FAILURE_LINES, maxHeight: 28 })
       onCleanup(scroll.detach)
       return (
-        <ModalFrame title={KERNEL_COMMAND_NAMES.doctor} width={modalWidth()} onClose={close} gap={1}>
+        <ModalFrame title={KERNEL_COMMAND_NAMES.doctor} width={modalWidth()} maxHeight={termHeight()} onClose={close} gap={1}>
           <scrollbox ref={(element: ScrollBoxRenderable) => scroll.attach(element)} maxHeight={listMaxHeight()}
             contentOptions={{ minHeight: 0 }} viewportOptions={{ paddingRight: 1 }}
             verticalScrollbarOptions={{ trackOptions: { foregroundColor: theme.border, backgroundColor: theme.backgroundElement } }}>
-            <Show when={!report.loading && report.latest?.error}>{(message) => <text fg={theme.error} wrapMode="word">{`Could not check: ${message()}`}</text>}</Show>
+            <Show when={sections() === undefined && failure()}>{(message) => <text fg={theme.error} wrapMode="word">{message()}</text>}</Show>
             <Show when={sections()?.length === 0}><text fg={theme.text}>{DOCTOR.unavailable}</text></Show>
             <Key each={sections()} by="title">{(section, index) => (
               <box flexDirection="column" flexShrink={0} paddingTop={index() === 0 ? 0 : 1}>
@@ -51,9 +56,13 @@ export function openDoctorModal(modal: ModalContext, client: Pick<RuntimeClient,
               </box>
             )}</Key>
           </scrollbox>
-          <box flexDirection="row" columnGap={2} flexShrink={0}>
-            <Button label={report.loading ? DOCTOR.checking : DOCTOR.again} hotkey="r" disabled={report.loading} onPress={refresh} />
-            <text fg={theme.textMuted}>{scroll.hasOverflow() && modalWidth() >= 48 ? "↑↓ scroll · esc close" : "esc close"}</text>
+          <box flexDirection="column">
+            <box flexDirection="row" columnGap={2} flexShrink={0}>
+              <box flexShrink={0}><Button label={report.loading ? DOCTOR.checking : DOCTOR.again} hotkey="r" disabled={report.loading} onPress={refresh} /></box>
+              <text fg={theme.textMuted}>{scroll.hasOverflow() && modalWidth() >= 48 ? "↑↓ scroll · esc close" : "esc close"}</text>
+            </box>
+            {/* Every report keeps these lines, so a failure moves nothing that the person reads. */}
+            <Show when={sections()}><text height={FAILURE_LINES} fg={theme.error} wrapMode="word" overflow="hidden">{failure() ?? ""}</text></Show>
           </box>
         </ModalFrame>
       )

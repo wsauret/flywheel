@@ -95,7 +95,7 @@ export function ModelModal(props: ModelModalProps) {
   const helpHeight = createMemo(() => wrapHintRows(modalHelpRows(props.state, modalWidth(), offersFast()), footerWidth()).length)
   const showCost = createMemo(() => props.state.view.kind === "models" && props.state.reading.kind === "ready")
 
-  useKeyedListScroll({ scrollbox: scrollboxRef, keys: rowKeys, cursor: cursorDisplayIndex, anchor: scrollAnchorIndex, height: viewportHeight })
+  useKeyedListScroll({ scrollbox: scrollboxRef, keys: rowKeys, cursor: cursorDisplayIndex, anchor: scrollAnchorIndex, height: viewportHeight, navigationRevision: () => props.state.navigationRevision })
 
   return (
     <ModalFrame title={modalTitle(props.state)} width={modalWidth()} height={Math.min(termHeight(), MAX_ROWS)} busy={props.state.busy} onClose={() => props.onClose()}

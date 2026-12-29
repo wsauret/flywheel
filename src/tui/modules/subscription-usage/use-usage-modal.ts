@@ -6,6 +6,7 @@ import { spendRows, type SpendRow, type UsageMetadataResult, type UsageAccountsQ
 
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
 import type { ModalContext, ModalHandle } from "../../components/modal-stack.js"
+import { createKeyedListSelection } from "../../components/modal/select/create-keyed-list-selection.js"
 import { createModalScrollController, type ModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 
 const USAGE_FRESHNESS_MS = 5 * 60_000
@@ -96,6 +97,12 @@ function isKind<K extends UsageAccountsResult["kind"] | UsageSpendResult["kind"]
   return typeof value === "object" && value !== null && "kind" in value && value.kind === kind
 }
 
+/** One selectable row: an account, a model of an account in Spend, or the Spend total, which has neither. */
+interface UsageItem { readonly sourceId?: string; readonly model?: string }
+const MODEL_MARK = "\0"
+/** An account has the same key in every view, so it stays selected when the view changes. */
+const itemKey = ({ sourceId = "", model }: UsageItem): string => model === undefined ? sourceId : `${sourceId}${MODEL_MARK}${model}`
+
 export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
   const [view, setView] = createSignal<UsageModalView>("accounts")
   const [accounts, setAccounts] = createSignal<UsageAccountsResult>()
@@ -107,10 +114,23 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
   const [history, setHistory] = createSignal<UsageHistoryResult>()
   const [loading, setLoading] = createSignal(false)
   const [failure, setFailure] = createSignal<UsageReadFailure>()
-  const [selection, setSelection] = createSignal<{ sourceId?: string; model?: string }>({})
-  const selectedSourceId = () => selection().sourceId
-  const selectedModel = () => selection().model
-  const selectSpendRow = ({ sourceId, model }: SpendRow) => setSelection({ sourceId, model })
+  const items = createMemo((): readonly UsageItem[] => view() === "spend" ? spendItems() : (view() === "accounts" ? accounts() : history())?.sources ?? [])
+  /** The account that the person last chose or acted on. It outlives a view that does not hold it. */
+  let chosenAccount: string | undefined
+  const selection = createKeyedListSelection(() => items().map(itemKey), {
+    initial: () => {
+      const accountItems = items().filter(({ sourceId }) => sourceId !== undefined)
+      const account = accountItems.find(({ sourceId }) => sourceId === chosenAccount) ?? accountItems[0]
+      return account && itemKey(account)
+    },
+    parent: (key) => key.split(MODEL_MARK)[0],
+  })
+  const selectedItem = createMemo(() => items()[selection.cursor()])
+  const selectedSourceId = createMemo(() => selectedItem()?.sourceId)
+  const selectedModel = createMemo(() => selectedItem()?.model)
+  const choose = (item: UsageItem): void => { chosenAccount = item.sourceId; selection.choose(itemKey(item)) }
+  /** An action makes the highlighted account the person's choice, whether it runs or only confirms the highlight. */
+  const claim = (): boolean => { chosenAccount = selectedSourceId(); return selection.claim() }
   const [historyRange, setHistoryRangeSignal] = createSignal<UsageHistoryRange>("24h")
   const [spendRange, setSpendRangeSignal] = createSignal<UsageHistoryRange>("Month")
   const [showDetailMetrics, setShowDetailMetrics] = createSignal(false)
@@ -125,7 +145,6 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
   let activeScope = usageScope(deps.foregroundId())
   let activeProfileId = deps.effectiveProfileId()
 
-  const sourceIds = (): readonly string[] => view() === "spend" ? spend()?.sources.map((source) => source.sourceId) ?? [] : view() === "history" ? history()?.sources.map((source) => source.sourceId) ?? [] : accounts()?.sources.map((source) => source.sourceId) ?? []
   const nextRequest = (): UsageRequest => ({ id: ++requestId, scope: activeScope, profileId: activeProfileId })
   const isCurrent = ({ scope, profileId }: UsageRequest): boolean => sameScope(activeScope, scope) && profileId === activeProfileId && profileId === deps.effectiveProfileId()
   const isLive = (request: UsageRequest): boolean => requestId === request.id && isCurrent(request)
@@ -142,10 +161,7 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
   const reset = (): void => {
     currentScroll.reset(); spendScroll.reset()
     setAccounts(undefined); setSpend(undefined); setHistory(undefined)
-    setSelection({}); setShowDetailMetrics(false); setFailure(undefined); setResetAttempt({ kind: "idle" })
-  }
-  const selectAvailable = (ids: readonly string[], preferred = selectedSourceId()): void => {
-    setSelection({ sourceId: preferred && ids.includes(preferred) ? preferred : ids[0] })
+    chosenAccount = undefined; selection.reset(); setShowDetailMetrics(false); setFailure(undefined); setResetAttempt({ kind: "idle" })
   }
 
   /** Shows the view's recorded result. A preview only displays it: the request that started it still owns `loading` and the
@@ -161,15 +177,9 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
           : await deps.appService.query({ type: "usage.history", scope, range: historyRange() })
       if (!isLive(request)) return
       if (result.profileId !== profileId) { if (!preview) setLoading(false); return }
-      if (next === "accounts" && isKind(result, "usage.accounts")) { setAccounts(result); selectAvailable(result.sources.map((source) => source.sourceId)) }
-      else if (next === "spend" && isKind(result, "usage.spend")) {
-        const previous = spend()
-        const source = result.sources.find(item => item.sourceId === selectedSourceId())
-        if (!source && (selectedSourceId() !== undefined || !previous)) selectAvailable(result.sources.map(item => item.sourceId))
-        else if (source && selectedModel() && !source.models.some(model => model.model === selectedModel())) setSelection({ sourceId: source.sourceId })
-        setSpend(result)
-      }
-      else if (next === "history" && isKind(result, "usage.history")) { setHistory(result); selectAvailable(result.sources.map((source) => source.sourceId)) }
+      if (next === "accounts" && isKind(result, "usage.accounts")) setAccounts(result)
+      else if (next === "spend" && isKind(result, "usage.spend")) setSpend(result)
+      else if (next === "history" && isKind(result, "usage.history")) setHistory(result)
       else failed = readFailure(`Invalid usage ${next} response fields: ${invalidUsageFields(result)}`)
     } catch (cause) { failed = readFailure(cause) }
     if (preview) return
@@ -229,18 +239,22 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
   }
   function setUsageView(next: UsageModalView): void {
     if (next === view() || resetAttempt().kind === "busy") return
+    chosenAccount ??= selectedSourceId()
+    const settled = selection.settled()
     setView(next); currentScroll.reset(); spendScroll.reset()
+    // Another view is another list, so it starts on the person's account and needs no confirmation. A highlight that
+    // already waits for one keeps waiting.
+    if (settled) selection.reset()
     setLoading(true); setFailure(undefined); void queryView(next, nextRequest())
   }
   function setSelectedSourceId(sourceId: string): void {
-    if (!sourceIds().includes(sourceId) || sourceId === selectedSourceId() || resetAttempt().kind === "busy") return
-    currentScroll.reset()
-    setSelection({ sourceId })
+    if (resetAttempt().kind === "busy") return
+    if (sourceId !== selectedSourceId()) currentScroll.reset()
+    choose({ sourceId })
   }
   function moveSelection(delta: -1 | 1): void {
-    const ids = sourceIds(); const index = selectedSourceId() ? ids.indexOf(selectedSourceId() ?? "") : -1
-    const next = Math.max(0, Math.min(ids.length - 1, index < 0 ? 0 : index + delta))
-    if (ids[next]) setSelectedSourceId(ids[next])
+    const next = items()[selection.cursor() + delta]
+    if (next?.sourceId !== undefined) setSelectedSourceId(next.sourceId)
   }
   function setSpendRange(range: UsageHistoryRange): void {
     setSpendRangeSignal(range)
@@ -259,7 +273,7 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
   }
   function beginApplyReset(): void {
     const review = selectedResetReview(); const reviewed = accounts(); const profileId = activeProfileId
-    if (view() !== "accounts" || resetAttempt().kind !== "idle" || review === undefined || !reviewed || profileId === undefined) return
+    if (view() !== "accounts" || resetAttempt().kind !== "idle" || review === undefined || !reviewed || profileId === undefined || !claim()) return
     setResetAttempt({ kind: "reviewing", sourceId: review.source.sourceId, authorityIncarnation: reviewed.authorityIncarnation, revision: reviewed.revision, scope: activeScope, profileId, selected: review.selected, logicalKey: crypto.randomUUID(), modalGeneration })
   }
   function cancelApplyReset(): void { if (resetAttempt().kind === "reviewing") setResetAttempt({ kind: "idle" }) }
@@ -281,7 +295,7 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
         if (!("ok" in refreshed) || !refreshed.ok) throw new Error("error" in refreshed ? refreshed.error : "Invalid usage response")
         const updated = await deps.appService.query({ type: "usage.accounts", scope: attempt.scope, freshnessMs: USAGE_FRESHNESS_MS })
         if (!isKind(updated, "usage.accounts") || updated.profileId !== attempt.profileId) throw new Error("Invalid refreshed usage response")
-        if (live()) { setAccounts(updated); selectAvailable(updated.sources.map((source) => source.sourceId), attempt.sourceId); setFailure(undefined) }
+        if (live()) { setAccounts(updated); setFailure(undefined) }
       } catch (cause) { problem ??= `Usage refresh failed: ${errorMessage(cause)}` }
       if (!live()) return
       if (problem !== undefined) { setResetAttempt({ ...attempt, kind: "reviewing", message: problem }); return }
@@ -305,14 +319,13 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
   function handleSpendKey(key: string): boolean {
     if (key === "pageup" || key === "pagedown") { spendScroll.pageBy(key === "pageup" ? -1 : 1); return true }
     if (key === "up" || key === "down" || key === "k" || key === "j") {
-      const rows = spendItems()
-      const index = rows.findIndex(row => row.sourceId === selectedSourceId() && row.model === selectedModel())
-      const row = rows[index + (key === "up" || key === "k" ? -1 : 1)]
-      if (row) selectSpendRow(row)
+      const row = spendItems()[selection.cursor() + (key === "up" || key === "k" ? -1 : 1)]
+      if (row) choose(row)
       return true
     }
     if (USAGE_SUBMIT_KEYS.has(key)) {
-      if (spend()?.sources.find((source) => source.sourceId === selectedSourceId())?.active) setUsageView("accounts")
+      const account = spend()?.sources.find((source) => source.sourceId === selectedSourceId())
+      if (account?.active && claim()) setUsageView("accounts")
       return true
     }
     if (key === "left" || key === "right") { setSpendRange(moveRange(spendRange(), key === "left" ? -1 : 1)); return true }
@@ -369,7 +382,7 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
     openUsageModal, loadUsage, closeUsageModal, refreshUsage, setUsageView,
     setSelectedSourceId, setSpendRange, setHistoryRange, beginApplyReset, confirmApplyReset, cancelApplyReset,
     usageView: view, usageAccounts: accounts, usageSpend: spend, usageHistory: history,
-    usageLoading: loading, usageFailure: failure, selectedSourceId, selectedModel, selectSpendRow,
+    usageLoading: loading, usageFailure: failure, selectedSourceId, selectedModel, selectSpendRow: choose,
     usageSpendRange: spendRange, usageHistoryRange: historyRange, usageShowDetailMetrics: showDetailMetrics,
     resetAttempt, currentScroll, spendScroll,
   }

@@ -76,6 +76,15 @@ describe("modal scroll controller", () => {
     expect(view.scrollTop()).toBe(0)
   })
 
+  it("keeps its place when the revealed row leaves before the scroll settles", async () => {
+    const view = await renderRows(Array.from({ length: 12 }, () => 1), 4)
+    view.controller.scrollIntoView(view.row(8))
+    expect(view.scrollTop()).toBe(5)
+    view.row(8).destroy()
+    await view.settle()
+    expect(view.scrollTop()).toBe(5)
+  })
+
   it.each([
     { destination: 26, expected: 26 },
     { destination: Number.MAX_SAFE_INTEGER, expected: 30 },
