@@ -894,6 +894,14 @@ In a side conversation, the person can ask follow-up questions, reopen or copy a
 
 On every client (terminal, desktop web, phone web, editor), a surface stays mounted for as long as the thing it shows exists. What the person set on it, such as a minimized question, an open or closed row, a pick, a draft, focus, and the reading position, stays as they left it. Runtime updates, reconnection, and re-reads of the transcript only change the surface in place, even when redrawing it would show newer data sooner. While the client cannot yet trust what a surface shows, the surface stays and holds the actions that depend on it.
 
+## PI-INTERACTION-298: A new choice keeps the old content until its own arrives
+
+When a person changes the scope, tab, range, account or search of a surface on screen, the previous content stays under its own name, marked as updating, until the new content replaces it in place. Actions that need the new content wait. When content for another session, profile, account or scope cannot be read, the previous content leaves and the surface says why and offers Retry.
+
+## PI-INTERACTION-299: A highlight follows its item
+
+In every list, the highlight stays on the item that the person chose when rows arrive, leave or change order. When that item leaves, the highlight moves to a neighbour, and the next action key or press on it only confirms the new item.
+
 ## PI-INTERACTION-098: The reader's place holds while content changes
 
 When content above the reader changes size or older history loads, the row the reader looks at stays at the same place on the screen. A list at its top stays at its top while its selected row stays in view, so a row that moves in above the selection, such as a session that moves into Needs you, shows.

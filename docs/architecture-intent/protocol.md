@@ -349,6 +349,12 @@ UI state is owned by the client surface that shows it, never by the runtime or t
 
 Not: Replacing surface state with a fresh snapshot after reconnect.
 
+## ARCH-PROTOCOL-086: A client reading states whose it is and whether it is current
+
+Every value that a client reads has one shared type that states whether it is being read, delayed, failed or ready and which scope it answers for. One rule decides what stays on screen, and one renderer per client draws that state. Writes accept only a value of the wanted scope. PI-INTERACTION-298 states the behavior a person observes.
+
+Not: Undefined for an unread value, a value cleared before its read, or a surface that draws its own loading view.
+
 ## ARCH-PROTOCOL-082: A terminal owns once what its projects share
 
 A terminal owns once the frame, theme, keymap, tab list, chat in front, key and paste routing, title, notices, paging, presence, chat list, and restart place. Each project with an open tab owns one connection and what is read through it: settings, drafts, prompt history, commands, and its view. That view stays mounted while the project has a tab, and takes keys and focus only while its chat is in front. A failure in one project's view leaves the others in place.
