@@ -1,0 +1,22 @@
+src/infra/projects/project-records.ts
+  h_4b47e9e4a8b456 670-682,688
+src/orchestration/app-service/account/account-project-registry.ts
+  h_4b47e9e4a8b456 10,13-14,19,202,321-324,326-327,330,332,334,337,340-349,351
+src/orchestration/app-service/account/former-projects.ts
+  h_4b47e9e4a8b456 49-53,58-70,72-73,76-86,94
+tests/unit/orchestration/app-service/account/account-project-registry.test.ts
+  h_4b47e9e4a8b456 5,8,16
+tests/unit/orchestration/app-service/account/former-projects.test.ts
+  h_4b47e9e4a8b456 1-247
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "abeb469c275b159f468fba961fbc3a6ff7e529a2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
