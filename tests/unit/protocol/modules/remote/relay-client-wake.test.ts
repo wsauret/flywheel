@@ -11,6 +11,103 @@ import { closeClients, endedChannel, live, nextChange, openClient, paired, resto
 afterEach(closeClients)
 
 describe("relay client wake", () => {
+  test("a restored selection survives presence gaps and late removal answers cannot undo a new choice", async () => {
+    const { client, stored, resolveLegacy } = await openClient(selected)
+    const machine = { ...live, id: selected.runtimeId, protocolVersion: 137 }
+    const report = watches[0]![3]
+    const delayed = Promise.withResolvers<creating.ProjectState>()
+    const stale = Promise.withResolvers<creating.ProjectState>()
+    using ask = spyOn(creating, "controlProject").mockResolvedValueOnce("closed").mockReturnValueOnce(stale.promise).mockReturnValueOnce(delayed.promise)
+    report([machine])
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(ask.mock.calls[0]?.slice(1)).toEqual([live.id, "status", "confirm"])
+    expect(stored.selection).toEqual(selected)
+    report([machine, live])
+    const next = { ...live, id: "next" }
+    report([machine, next])
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(resolveLegacy).toHaveBeenCalledTimes(1)
+    expect(ask).toHaveBeenCalledTimes(2)
+    report([machine, live, next])
+    stale.resolve("untracked")
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(stored.selection).toEqual(selected)
+    report([machine, next])
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(ask).toHaveBeenCalledTimes(3)
+    client.select({ runtimeId: selected.runtimeId, placementId: next.id })
+    delayed.resolve("untracked")
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(stored.selection?.placementId).toBe(next.id)
+  })
+
+  test("stop tracking needs a capable machine and clears only a confirmed removal, not a presence gap", async () => {
+    const { client, stored } = await openClient(selected)
+    const machine = { ...live, id: selected.runtimeId, protocolVersion: 136 }
+    using ask = spyOn(creating, "controlProject").mockResolvedValueOnce("waiting")
+    watches[0]![3]([machine, live])
+    expect(client.snapshot().runtimes[0]?.stopTracking).toBeUndefined()
+    await client.releaseProject(selected, "stopTracking")
+    expect(ask).not.toHaveBeenCalled()
+    const capable = { ...machine, protocolVersion: 137 }
+    watches[0]![3]([capable, live])
+    expect(client.snapshot().runtimes[0]?.stopTracking).toBe(true)
+    const request = client.releaseProject(selected, "stopTracking")
+    expect(client.snapshot().controls).toEqual([{ selection: selected, status: "request", stopTracking: true }])
+    await request
+    expect(client.snapshot().controls).toEqual([{ selection: selected, status: "waiting", stopTracking: true }])
+    const answer = Promise.withResolvers<creating.ProjectState>()
+    ask.mockReturnValueOnce(answer.promise)
+    watches[0]![3]([capable])
+    expect(ask.mock.calls.at(-1)?.slice(1)).toEqual([selected.placementId, "status", "confirm"])
+    expect(client.snapshot().selected).toEqual(selected)
+    const changed = mock((_placementChanged: boolean) => {})
+    client.onSelectionChange(changed)
+    const cleared = nextChange(client, frame => !frame.selected)
+    answer.resolve("untracked")
+    await cleared
+    expect(client.snapshot().controls).toBeUndefined()
+    expect(stored.selection).toBeUndefined()
+    expect(changed.mock.calls).toEqual([[true]])
+  })
+
+  test("a second capable picker recognizes a pending removal and can cancel it", async () => {
+    const { client, stored } = await openClient(selected)
+    watches[0]![3]([{ ...live, id: selected.runtimeId, protocolVersion: 137 }, live])
+    using ask = spyOn(creating, "controlProject").mockResolvedValueOnce("removing").mockResolvedValueOnce("open")
+    await client.refreshRelease(selected)
+    expect(ask.mock.calls[0]?.slice(1)).toEqual([live.id, "status", "discover"])
+    expect(client.snapshot().controls).toEqual([{ selection: selected, status: "waiting", stopTracking: true }])
+    await client.releaseProject(selected, "cancel")
+    expect(ask.mock.calls[1]?.slice(1)).toEqual([live.id, "cancel", "confirm"])
+    expect(client.snapshot().controls).toBeUndefined()
+    expect(stored.selection).toEqual(selected)
+  })
+
+  test("a lost stop reply keeps its intent on status and retry without clearing a later choice", async () => {
+    const { client, stored } = await openClient(selected)
+    const machine = { ...live, id: selected.runtimeId, protocolVersion: 137 }
+    watches[0]![3]([machine, { ...live, state: "dormant" }])
+    using ask = spyOn(creating, "controlProject").mockRejectedValueOnce(new Error("No reply"))
+      .mockRejectedValueOnce(new creating.ProjectControlFailure("Not removed")).mockResolvedValueOnce("untracked")
+    await client.releaseProject(selected, "stopTracking")
+    expect(client.snapshot().controls?.[0]).toMatchObject({ status: "failed", stopTracking: true })
+    await client.releaseProject(selected, "status")
+    expect(client.snapshot().controls?.[0]).toMatchObject({ status: "retry", stopTracking: true })
+    const next = { ...selected, placementId: "next" }
+    ask.mockResolvedValueOnce("closed")
+    const retry = client.releaseProject(selected, "stopTracking")
+    client.select(next)
+    await retry
+    expect(ask.mock.calls.map((call) => call.slice(1, 3))).toEqual([
+      [live.id, "stopTracking"], [live.id, "status"], [live.id, "stopTracking"], [next.placementId, "status"],
+    ])
+    expect(client.snapshot().controls).toBeUndefined()
+    expect(client.snapshot().runtimes[0]?.placements).toEqual([machine])
+    await expect(client.openProject(selected)).rejects.toThrow("still offers")
+    expect(stored.selection).toEqual(next)
+  })
+
   test("a confirmed release asks its machine for destinations without opening either lane", async () => {
     const { client, stored } = await openClient(undefined)
     const machine = { ...live, id: "machine", protocolVersion: 135 }

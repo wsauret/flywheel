@@ -270,7 +270,7 @@ describe("creating a project on a paired machine from the terminal", () => {
     expect(printed.slice(5, 8)).toEqual(["Opening flywheel on box...", "Release it from the other lane first.", "Projects on paired machines:"])
     expect(printed.filter(line => line.startsWith("Choose a project"))).toHaveLength(2)
     expect(request).toHaveBeenCalledTimes(2)
-    expect(request).toHaveBeenCalledWith(expect.objectContaining({ runtimeId }), project.id, "open")
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ runtimeId }), project.id, "open", undefined)
   })
 
   test("a deliberate dormant choice opens only after the terminal can attach or install", async () => {

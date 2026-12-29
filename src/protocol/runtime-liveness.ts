@@ -466,8 +466,10 @@
  *  Version 136: account feed rows can carry a project color slot. The account
  *  accepts the color project act and paired machines accept sealed project.color
  *  requests and reply with project.colored.
+ *  Version 137: paired machines can stop tracking a project after release.
+ *  Only clients that request removal or check it can receive `untracked`.
  */
-export const RUNTIME_PROTOCOL_VERSION = 136
+export const RUNTIME_PROTOCOL_VERSION = 137
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

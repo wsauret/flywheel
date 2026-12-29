@@ -34,6 +34,7 @@ function serviceHolding(slot: ProjectSlot<Runtime> | undefined): AccountService<
     close: async () => {},
     closeFor: async () => { throw new Error("this test closes no project") },
     release: async () => "closed",
+    removalPending: () => false,
     released: () => false,
     state: () => undefined,
     project: () => slot,

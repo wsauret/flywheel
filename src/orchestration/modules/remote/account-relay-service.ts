@@ -255,25 +255,40 @@ export function createAccountRelayService(options: {
    *  project name, or the other lane's id confers no authority here. */
   const controlProject = async (device: PairedDevice, runtime: RemoteIdentity, request: Extract<MachineRequest, { type: "project.control" | "project.forget" | "project.color" }>): Promise<MachineAnswer> => {
     if (pairedDevice(device.id)?.publicKey !== device.publicKey) return { type: "project.failed", message: "Pair this device with the machine again." }
-    const project = options.registry.list().find((entry) => runtime.placementId(entry.address.name) === request.placementId)
+    const checkingRemoval = request.type === "project.control" && request.removal === "confirm" && (request.action === "status" || request.action === "cancel")
+    // A missing folder hides the row without removing this lane's listing.
+    const { registry, lane } = options
+    const id = checkingRemoval || (request.type === "project.control" && request.action === "stopTracking")
+      ? registry.ids().find((candidate) => registry.listedIn(candidate, lane) && runtime.placementId(registry.entry(candidate).address.name) === request.placementId)
+      : registry.list().find((entry) => runtime.placementId(entry.address.name) === request.placementId)?.id
     if (request.type === "project.forget") {
       if (!options.webSessions) return { type: "project.failed", message: "This machine cannot remove projects." }
-      return { type: "project.forgot", outcome: project ? options.webSessions.forget(project.id) : "unknown" }
+      return { type: "project.forgot", outcome: id ? options.webSessions.forget(id) : "unknown" }
     }
-    if (!project) return { type: "project.failed", message: "This machine no longer offers that project. Choose it again in Machines." }
+    if (!id) {
+      if (checkingRemoval) return { type: "project.state", state: "untracked" }
+      return { type: "project.failed", message: "This machine no longer offers that project. Choose it again in Machines." }
+    }
     if (request.type === "project.color") {
       if (!options.webSessions) return { type: "project.failed", message: "This machine cannot change project colors." }
       try {
-        options.webSessions.setProjectColor(project.id, request.slot)
+        options.webSessions.setProjectColor(id, request.slot)
         return { type: "project.colored" }
       } catch {
         return { type: "project.failed", message: "Could not save the project color." }
       }
     }
-    if (request.action === "open") return openForDevice(project.id)
+    if (request.action === "open") return openForDevice(id)
     try {
-      return { type: "project.state", state: await options.projects.release(project.id, request.action) }
+      const state = await options.projects.release(id, request.action)
+      // The queued close can finish while this status or cancel waits its turn.
+      if (checkingRemoval && !registry.listedIn(id, lane)) return { type: "project.state", state: "untracked" }
+      if (request.removal && state === "waiting" && options.projects.removalPending(id)) return { type: "project.state", state: "removing" }
+      return { type: "project.state", state }
     } catch {
+      if (checkingRemoval || request.action === "stopTracking" || (request.removal && options.projects.removalPending(id))) {
+        return { type: "project.failed", reason: "removing", message: "Could not confirm removal. Check the project status and try again." }
+      }
       return { type: "project.failed", message: "Could not confirm release. Check the project status and try again." }
     }
   }

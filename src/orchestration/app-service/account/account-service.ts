@@ -79,6 +79,11 @@ export interface AccountService<Runtime extends AccountProjectRuntime> {
    *  rejects until another request retries it. Only explicit open clears
    *  the fence, and only after opening the project succeeds. */
   release(id: ProjectId, action: ReleaseAction): Promise<ReleaseStatus>
+  /** Remove this lane's listing, after release if live. A waiting request
+   *  survives disconnect and accepts cancellation until the release commits. */
+  release(id: ProjectId, action: ReleaseAction | "stopTracking"): Promise<ReleaseStatus | "untracked">
+  /** Whether the last release decision includes removing this lane's listing. */
+  removalPending(id: ProjectId): boolean
   /** Whether automatic opens are fenced, including during shutdown. */
   released(id: ProjectId): boolean
   close(id: ProjectId, reason?: ProjectCloseReason): Promise<void>
@@ -152,6 +157,7 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
   const openAdmission = (): boolean => {
     if (admission !== "starting") return false
     admission = "open"
+    releases.resumeRemovals()
     admissionDecided.resolve()
     return true
   }
@@ -385,6 +391,7 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
     open: openProject,
     released: releases.released,
     release: releases.release,
+    removalPending: (id) => options.releases?.removals?.pending.has(id) === true,
     close: closeProject,
     closeFor: closeProjectFor,
     state(id) { return projects.get(id)?.state },
@@ -423,6 +430,7 @@ type ReleaseAction = "request" | "cancel" | "status"
 interface ReleaseOptions<Runtime> {
   /** The lane's durable record. An account without a registry lives only in memory. */
   readonly releases?: ProjectReleaseStore
+  readonly forgotten?: (id: ProjectId) => void
   /** Holds admission closed if the executor is idle. The caller lifts the
    *  hold only if it cannot commit the release. */
   readonly reserveIdle?: (runtime: Runtime) => Promise<(() => void) | undefined>
@@ -449,7 +457,7 @@ function createProjectReleases<Runtime>(options: ReleaseOptions<Runtime>, projec
   }
 
   const decisions = createKeyedLanes()
-  const pending = new Set<Promise<ReleaseStatus>>()
+  const pending = new Set<Promise<ReleaseStatus | "untracked">>()
   const commits = new Map<ProjectId, Promise<void>>()
   const timers = new Map<ProjectId, ReturnType<typeof setTimeout>>()
   const cancelling = new Set<ProjectId>()
@@ -461,13 +469,13 @@ function createProjectReleases<Runtime>(options: ReleaseOptions<Runtime>, projec
     timers.delete(id)
   }
 
-  function arm(id: ProjectId): void {
+  function arm(id: ProjectId, recovery = false): void {
     if (stopping || timers.has(id)) return
     // Executor change reports cover calls during replacement, not turns.
     // Only a waiting release needs a periodic fresh idle report.
     const timer = setTimeout(() => {
       timers.delete(id)
-      void decide(id, "check").catch((error: unknown) => {
+      void decide(id, recovery ? "recover" : "check").catch((error: unknown) => {
         if (stopping) return
         failures.set(id, error)
         log.error("waiting project release failed", { projectId: id })
@@ -481,16 +489,15 @@ function createProjectReleases<Runtime>(options: ReleaseOptions<Runtime>, projec
     return slot !== undefined && (slot.state !== "failed" || slot.runtime !== undefined || slot.error instanceof ServingHolderReleaseError)
   }
 
-  function confirm(id: ProjectId): ReleaseStatus {
+  function confirm(id: ProjectId): void {
     if (owns(project(id)) || options.laneHeld?.(id, false)) {
       throw new Error("This lane still holds the project. Check its status again.")
     }
-    return "released"
   }
 
-  async function commit(id: ProjectId, resume: () => void): Promise<void> {
+  async function commit(id: ProjectId, resume: () => void, stopTracking: boolean): Promise<void> {
     try {
-      await store.write(id, "released")
+      await store.write(id, "released", stopTracking)
     } catch (error) {
       resume()
       throw error
@@ -502,23 +509,56 @@ function createProjectReleases<Runtime>(options: ReleaseOptions<Runtime>, projec
     await close(id)
   }
 
-  function decide(id: ProjectId, action: ReleaseAction | "check"): Promise<ReleaseStatus> {
+  function decide(id: ProjectId, action: ReleaseAction): Promise<ReleaseStatus>
+  function decide(id: ProjectId, action: ReleaseAction | "stopTracking" | "check" | "recover"): Promise<ReleaseStatus | "untracked">
+  function decide(id: ProjectId, action: ReleaseAction | "stopTracking" | "check" | "recover") {
     // Cancellation may arrive while the executor is answering an idle
     // check. It still wins until the durable release starts.
     if (action === "cancel") cancelling.add(id)
-    const decision = decisions.run(id, async (): Promise<ReleaseStatus> => {
+    const decision = decisions.run(id, async (): Promise<ReleaseStatus | "untracked"> => {
       if (action === "cancel") cancelling.delete(id)
       if (stopping) throw new Error("Account service is closing")
       const state = readDecision(id, action !== "check")
+      const requested = action === "request" || action === "stopTracking"
+      const checking = action === "check" || action === "recover"
+      const { removals } = store
+      if (action === "stopTracking" && !removals) throw new Error("This account cannot remove projects from the list.")
+      const removing = removals?.pending.has(id) === true
+      const stopTracking = action === "stopTracking" || removing
+      function finish(): ReleaseStatus | "untracked" {
+        if (stopTracking && removals && (requested || checking)) {
+          disarm(id)
+          try {
+            removals.forget(id)
+          } catch (error) {
+            failures.set(id, error)
+            throw error
+          }
+          failures.delete(id)
+          options.forgotten?.(id)
+          log.info("project removed from lane listing", { projectId: id })
+          if (action === "stopTracking") return "untracked"
+        }
+        return "released"
+      }
       const slot = project(id)
       const normal = owns(slot) ? "open" : "closed"
       if (state === "released") {
+        if (!requested && !checking) {
+          if (failures.has(id)) throw failures.get(id)
+          if (removing && timers.has(id)) return "waiting"
+        }
         if (slot?.state === "failed" && owns(slot)) {
-          if (action !== "request") throw slot.error
+          if (!requested) throw slot.error
           await close(id)
         }
         if (slot?.state === "closing") await slot.closing
-        return confirm(id)
+        if (checking && removing && options.laneHeld?.(id, false)) {
+          arm(id, true)
+          return "waiting"
+        }
+        confirm(id)
+        return finish()
       }
       if (action === "cancel" && state === "waiting") {
         await store.write(id, undefined)
@@ -528,7 +568,7 @@ function createProjectReleases<Runtime>(options: ReleaseOptions<Runtime>, projec
         return normal
       }
       if (action === "status" && failures.has(id)) throw failures.get(id)
-      if (action !== "request" && !(action === "check" && state === "waiting")) return state ?? normal
+      if (!requested && !(checking && state === "waiting")) return state ?? normal
       failures.delete(id)
       const resume = slot?.state === "open" && options.reserveIdle ? await options.reserveIdle(slot.runtime) : () => {}
       if (stopping) {
@@ -539,26 +579,30 @@ function createProjectReleases<Runtime>(options: ReleaseOptions<Runtime>, projec
       const predecessor = normal === "closed" && options.laneHeld?.(id, true)
       if (predecessor || !resume || cancelling.has(id) || slot?.state === "opening" || project(id) !== slot) {
         resume?.()
-        if (state !== "waiting") {
-          await store.write(id, "waiting")
+        if (state !== "waiting" || (stopTracking && !removing)) {
+          await store.write(id, "waiting", stopTracking)
           log.info("project release waits for work", { projectId: id })
         }
-        arm(id)
+        arm(id, action === "recover" && predecessor === true)
         return "waiting"
       }
       // A redial already waiting on an ordinary close must join this
       // decision even if that close finishes before the write does.
-      const committed = Promise.resolve().then(() => commit(id, resume))
+      const committed = Promise.resolve().then(() => commit(id, resume, stopTracking))
       commits.set(id, committed)
       await committed
-      return confirm(id)
+      confirm(id)
+      return finish()
     })
     pending.add(decision)
     return decision.finally(() => { pending.delete(decision) })
   }
 
   return {
-    release: (id: ProjectId, action: ReleaseAction) => decide(id, action),
+    release: decide,
+    resumeRemovals() {
+      for (const id of store.removals?.pending ?? []) arm(id, true)
+    },
     committing: (id: ProjectId) => commits.get(id),
     released: (id: ProjectId, refresh = false) => releaseBlocksWake(store.read(id, refresh)),
     readDecision,
@@ -570,9 +614,10 @@ function createProjectReleases<Runtime>(options: ReleaseOptions<Runtime>, projec
         failures.delete(id)
         // Do not list a project if clearing the release fails. If listing
         // fails instead, the failed open must still refuse redials.
+        const removing = store.removals?.pending.has(id)
         return store.write(id, undefined).then(async () => {
           try { register(id) } catch (error) {
-            await store.write(id, "released")
+            await store.write(id, "released", removing)
             throw error
           }
         })

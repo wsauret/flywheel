@@ -275,15 +275,15 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
   // Created with the account service, which starts its addresses at once.
   // The account service starts the hub as it is created, before any open runs.
   let webAddresses!: AccountWebAddresses
-  const known = createProjectStates({ service: () => projects, registry: options.registry, forgotten: (id) => { webAddresses.release(id) } })
+  const forgotten = (id: ProjectId) => { webAddresses.release(id) }
+  const known = createProjectStates({ service: () => projects, registry: options.registry, forgotten })
   const storageReclaims = createStorageReclaims({ projects: () => projects, maintenance })
   const releases = options.registry.projectReleases(options.lane)
   const projects = createAccountService<ProjectComposition>({
-    releases,
+    releases, forgotten,
     reserveIdle: (project) => project.composition.reserveIdle(),
     laneHeld: (id, includeRecovery) => laneHoldsProject(options.registry.folders(id).stateDir, options.lane, includeRecovery),
-    selectDirectories: options.registry.directories,
-    isAt: options.registry.isAt,
+    selectDirectories: options.registry.directories, isAt: options.registry.isAt,
     claimProject: (id) => claimSettledProject(options, () => options.registry.present(id), options.lane, { run, buildProven: async () => await buildProof?.proven() ?? false, settle: maintenance.settlePlace, finishLeft: maintenance.finishLeft }),
     recordTrustedAttach: options.registry.register,
     openProject: async (id, directories, onStartupStep, claim, own) => {

@@ -74,8 +74,16 @@ test("remote rows keep their nodes and a rename draft through current view updat
   } finally { mounted.dispose() }
 })
 
+type ElementNode = ReturnType<ReturnType<typeof mountSemanticRows>["elements"]>[number]
+
+function clickButton(node?: ElementNode) {
+  const click = node?.properties.onClick
+  assert.ok(typeof click === "function")
+  click({ target: node, currentTarget: node })
+}
+
 test("machine and placement actions retain their nodes while labels and presence change", async () => {
-  const snapshot: RemoteHostSnapshot = { deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [{ runtimeId: "machine", label: "Machine", relay: "", presence: "online", placements: [{ id: "project", projectLabel: "Project", state: "live", version: "0.0.1", protocolVersion: 1 }] }] }
+  const snapshot: RemoteHostSnapshot = { deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [{ runtimeId: "machine", label: "Machine", relay: "", presence: "online", stopTracking: true, placements: [{ id: "project", projectLabel: "Project", state: "live", version: "0.0.1", protocolVersion: 1 }] }] }
   const mounted = mountSemanticRows("machines", { modules: {} }, { snapshot })
   try {
     const project = mounted.button("Project")
@@ -83,32 +91,83 @@ test("machine and placement actions retain their nodes while labels and presence
     assert.ok(project && machine)
     const target = { runtimeId: "machine", placementId: "project" }
     assert.deepEqual(mounted.calls().pop(), [target, "refresh"])
-    const release = mounted.button("Release")
-    assert.ok(release)
-    const request = release.properties.onClick
-    assert.equal(typeof request, "function")
-    if (typeof request === "function") request()
+    assert.ok(!mounted.button("Release"))
+    const trigger = mounted.button("⋯")
+    assert.ok(trigger)
+    assert.equal(trigger.properties["aria-label"], "Actions for Project on Machine")
+    clickButton(trigger)
+    const release = mounted.button("Release…")
+    const stop = mounted.button("Stop tracking…")
+    assert.ok(release && stop)
+    mounted.publishSnapshot(structuredClone(snapshot))
+    assert.equal(mounted.button("Release…"), release)
+    assert.equal(mounted.button("Stop tracking…"), stop)
+    assert.equal(trigger.ownerDocument.activeElement, release)
+    const key = mounted.elements().find(node => node.properties.role === "menu")?.properties.onKeyDown
+    assert.ok(typeof key === "function")
+    const press = (value: string) => key({ key: value, preventDefault() {}, stopPropagation() {} })
+    press("ArrowDown")
+    assert.equal(trigger.ownerDocument.activeElement, stop)
+    press("Escape")
+    assert.equal(trigger.ownerDocument.activeElement, trigger)
+    assert.ok(!mounted.button("Release"))
+    clickButton(trigger)
+    clickButton(mounted.elements().find(node => node.properties.class === "placement-backdrop"))
+    assert.ok(!mounted.button("Release"))
+    assert.deepEqual(mounted.calls(), [])
+    clickButton(trigger)
+    clickButton(mounted.button("Release…"))
     mounted.settleConfirmation(false)
     await Promise.resolve()
     assert.deepEqual(mounted.calls(), [])
-    if (typeof request === "function") request()
+    clickButton(trigger)
+    clickButton(mounted.button("Release…"))
     mounted.settleConfirmation(true)
     await Promise.resolve()
     assert.deepEqual(mounted.calls().pop(), [target, "request"])
+    clickButton(trigger)
+    assert.equal(trigger.ownerDocument.activeElement, mounted.button("Release…"))
     mounted.publishSnapshot({ ...snapshot, controls: [{ selection: target, status: "waiting" }] })
-    assert.equal(mounted.button("Cancel release"), release)
+    assert.equal(mounted.button("⋯"), trigger)
+    assert.ok(!mounted.button("Cancel release"))
+    assert.equal(trigger.ownerDocument.activeElement, trigger)
+    clickButton(trigger)
     assert.match(mounted.text(), /Waiting for work/)
-    if (typeof request === "function") request()
+    const cancel = mounted.button("Cancel release")
+    const menu = cancel?.parent
+    assert.ok(cancel && menu?.parent)
+    menu.parent.properties.rectHeight = 540
+    const machineSnapshot = snapshot.runtimes[0]!
+    const current = machineSnapshot.placements[0]!
+    const earlier = { ...current, id: "earlier", projectLabel: "long-project-".repeat(10) }
+    const later = { ...current, id: "later", projectLabel: "Later" }
+    const reorder = (placements: typeof machineSnapshot.placements, top: number) => {
+      trigger.properties.rectTop = top
+      mounted.publishSnapshot({ ...snapshot, controls: [{ selection: target, status: "waiting" }], runtimes: [{ ...machineSnapshot, placements }] })
+      assert.equal(mounted.button("Cancel release"), cancel)
+      assert.equal(trigger.ownerDocument.activeElement, cancel)
+      assert.ok("top" in menu.style)
+      return Number(String(menu.style.top).replace(/px$/, ""))
+    }
+    const previous = reorder([earlier, current, later], 196)
+    assert.deepEqual(mounted.calls().splice(0), [earlier, later].map(({ id }) => [{ ...target, placementId: id }, "refresh"]))
+    const dormant = { ...earlier, state: "dormant" } as const
+    const sameIndex = reorder([later, current, dormant], 150)
+    assert.equal(previous - sameIndex, 46)
+    assert.equal(sameIndex - reorder([current, dormant], 100), 50)
+    clickButton(cancel)
     await Promise.resolve()
     assert.deepEqual(mounted.calls().pop(), [target, "cancel"])
     mounted.publishSnapshot({ ...snapshot, controls: [{ selection: target, status: "failed", message: "The machine stopped answering." }] })
-    assert.equal(mounted.button("Check status"), release)
+    clickButton(trigger)
     assert.match(mounted.text(), /stopped answering/)
-    if (typeof request === "function") request()
+    clickButton(mounted.button("Check status"))
     await Promise.resolve()
     assert.deepEqual(mounted.calls().pop(), [target, "status"])
     mounted.publishSnapshot({ ...snapshot, controls: [{ selection: target, status: "retry", message: "Could not release." }] })
-    assert.equal(mounted.button("Retry release"), release)
+    clickButton(trigger)
+    assert.ok(mounted.button("Retry release"))
+    clickButton(trigger)
     project.focus()
     mounted.publishSnapshot(structuredClone(snapshot))
     assert.equal(mounted.button("Project"), project)
@@ -120,6 +179,14 @@ test("machine and placement actions retain their nodes while labels and presence
     assert.match(mounted.text(), /Asleep\. Open to start\./)
     assert.ok(!mounted.button("Check status"))
     assert.ok(!mounted.button("Release"))
+    assert.equal(mounted.button("⋯"), trigger)
+    clickButton(trigger)
+    assert.ok(!mounted.button("Release"))
+    clickButton(mounted.button("Stop tracking…"))
+    assert.equal(mounted.titles.at(-1), "Stop tracking Current project on Current machine?")
+    mounted.settleConfirmation(true)
+    await Promise.resolve()
+    assert.deepEqual(mounted.calls().pop(), [target, "stopTracking"])
     const click = project.properties.onClick
     if (typeof click === "function") click()
     await Promise.resolve()
@@ -133,6 +200,54 @@ test("machine and placement actions retain their nodes while labels and presence
     mounted.publishSnapshot({ ...snapshot, runtimes: [] })
     assert.ok(!mounted.elements().includes(machine))
     assert.ok(!mounted.elements().includes(project))
+  } finally { mounted.dispose() }
+})
+
+test("stop tracking confirms once, rejects stale choices and keeps the operation through waiting and retry", async () => {
+  const selection = { runtimeId: "one", placementId: "project" }
+  const runtime = { runtimeId: "one", label: "dev (Box)", relay: "", presence: "online", stopTracking: true, placements: [{ id: "project", projectLabel: "Project", state: "live", version: "1", protocolVersion: 1 }] } as const
+  const snapshot: RemoteHostSnapshot = { deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [runtime] }
+  const mounted = mountSemanticRows("machines", { modules: {} }, { snapshot })
+  try {
+    mounted.calls().pop()
+    const choose = (label: string) => {
+      clickButton(mounted.button("⋯"))
+      const option = mounted.button(label)
+      clickButton(option)
+      return option
+    }
+    const stale = choose("Stop tracking…")
+    clickButton(stale)
+    assert.deepEqual(mounted.titles, ["Stop tracking Project on dev (Box)?"])
+    mounted.publishSnapshot({ ...snapshot, runtimes: [{ ...runtime, placements: [] }] })
+    mounted.settleConfirmation(true)
+    await Promise.resolve()
+    assert.deepEqual(mounted.calls(), [])
+    mounted.publishSnapshot(snapshot)
+    mounted.calls().pop()
+    choose("Stop tracking…")
+    mounted.settleConfirmation(false)
+    await Promise.resolve()
+    assert.deepEqual(mounted.calls(), [])
+    choose("Stop tracking…")
+    mounted.settleConfirmation(true)
+    await Promise.resolve()
+    assert.deepEqual(mounted.calls().pop(), [selection, "stopTracking"])
+    const control = { selection, stopTracking: true } as const
+    mounted.publishSnapshot({ ...snapshot, controls: [{ ...control, status: "request" }] })
+    assert.match(mounted.text(), /Requesting stop tracking/)
+    assert.equal(mounted.button("Project")?.properties.disabled, true)
+    mounted.publishSnapshot({ ...snapshot, controls: [{ ...control, status: "waiting" }] })
+    assert.match(mounted.text(), /Waiting for work/)
+    choose("Cancel stop tracking")
+    assert.deepEqual(mounted.calls().pop(), [selection, "cancel"])
+    mounted.publishSnapshot({ ...snapshot, controls: [{ ...control, status: "retry", message: "Try again." }] })
+    clickButton(mounted.button("⋯"))
+    assert.ok(!mounted.button("Release"))
+    clickButton(mounted.button("Retry stop tracking"))
+    mounted.settleConfirmation(true)
+    await Promise.resolve()
+    assert.deepEqual(mounted.calls(), [[selection, "stopTracking"]])
   } finally { mounted.dispose() }
 })
 
@@ -170,7 +285,11 @@ test("a released project offers the confirmed lane and selects only a successful
     const destination = { runtimeId: "two", lane: "dev" } as const
     const released = { selection, status: "released", destination } as const
     mounted.publishSnapshot({ ...snapshot, selected: selection, controls: [released] })
-    assert.ok(mounted.elements().some(node => node.properties["aria-label"] === "Stop offering Project on Box"))
+    clickButton(mounted.button("⋯"))
+    clickButton(mounted.button("Stop tracking…"))
+    mounted.settleConfirmation(true)
+    for (let turn = 0; turn < 10; turn++) await Promise.resolve()
+    assert.deepEqual(mounted.calls().pop(), { type: "remote.project.forget", placementId: "project" })
     const transfer = mounted.button("Open in Dev")
     assert.ok(transfer)
     mounted.publishSnapshot({ ...snapshot, controls: [{ ...released, status: "openFailed", message: "Could not open" }] })
@@ -201,6 +320,16 @@ test("a released project offers the confirmed lane and selects only a successful
     assert.ok(mounted.button("Open in Installed"))
     mounted.publishSnapshot(snapshot)
     assert.ok(!mounted.button("Open in"))
+    mounted.publishSnapshot({ ...snapshot, selected: selection, controls: [released] })
+    pending = Promise.withResolvers<typeof opened>()
+    clickButton(mounted.button("Open in Dev"))
+    const other = { ...source, runtimeId: "two", placements: [{ ...source.placements[0], id: "another", state: "live", projectLabel: "Another" }] } as const
+    mounted.publishSnapshot({ ...snapshot, runtimes: [source, other], controls: [{ ...released, status: "open" }] })
+    assert.deepEqual(mounted.calls().pop(), [{ runtimeId: "two", placementId: "another" }, "refresh"])
+    clickButton(mounted.button("⋯"))
+    pending.resolve(opened)
+    await Promise.resolve()
+    assert.deepEqual(mounted.calls(), [opened], "a late open cannot replace the project menu")
   } finally { mounted.dispose() }
 })
 

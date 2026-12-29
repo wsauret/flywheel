@@ -85,6 +85,128 @@ describe("AccountService", () => {
     }
   })
 
+  test("stop tracking an asleep project removes only this listing and blocks saved work until an explicit open", async () => {
+    const account = accountAt(directory("fw-untrack-"))
+    const registry = createAccountProjectRegistry(account)
+    const id = registry.open(directory("fw-untrack-asleep-")).id
+    registry.register(id)
+    const other = createAccountProjectRegistry({ ...account, lane: "dev" })
+    other.register(id)
+    const forgotten: string[] = []
+    let opens = 0
+    const service = createAccountService({
+      selectDirectories: registry.directories, isAt: registry.isAt, recordTrustedAttach: registry.register,
+      releases: registry.projectReleases("installed"), forgotten: (project) => { forgotten.push(project) },
+      openProject: async () => { opens++; return { async dispose() {} } },
+      closeSharedResources: registry.dispose,
+    })
+    service.openAdmission()
+    try {
+      expect(await service.release(id, "stopTracking")).toBe("untracked")
+      await expect(service.open(id, "saved work")).rejects.toMatchObject({ refusal: { kind: "project-released" } })
+      expect(await service.release(id, "status")).toBe("released")
+      expect(forgotten).toEqual([id])
+      registry.recordUse(id)
+      expect(registry.read(id)).toBeUndefined()
+      other.reload([id])
+      expect(other.read(id)?.id).toBe(id)
+      expect(opens).toBe(0)
+      await service.open(id, "explicit open")
+      expect(registry.read(id)?.id).toBe(id)
+      expect(await service.release(id, "request")).toBe("released")
+      expect(await service.release(id, "stopTracking")).toBe("untracked")
+      expect(await service.release(id, "cancel")).toBe("released")
+      expect(registry.read(id)).toBeUndefined()
+      expect(opens).toBe(1)
+    } finally {
+      await other.dispose()
+      await service.dispose()
+    }
+  })
+
+  test.each(["open", "released"])("stop tracking reports a failed listing change until a retry removes the %s project", async (state) => {
+    const registry = createAccountProjectRegistry(accountAt(directory("fw-untrack-")))
+    const id = registry.open(directory("fw-untrack-listed-")).id
+    const releases = registry.projectReleases("installed")
+    const service = createAccountService({
+      selectDirectories: registry.directories, isAt: registry.isAt, recordTrustedAttach: registry.register,
+      releases, openProject: async () => ({ async dispose() {} }),
+      closeSharedResources: registry.dispose,
+    })
+    service.openAdmission()
+    try {
+      await service.open(id, "explicit open")
+      if (state === "released") await service.release(id, "request")
+      if (!releases.removals) throw new Error("Expected the registry's own lane")
+      using forget = spyOn(releases.removals, "forget").mockImplementationOnce(() => { throw new Error("rename failed") })
+      await expect(service.release(id, "stopTracking")).rejects.toThrow("rename failed")
+      await expect(service.release(id, "status")).rejects.toThrow("rename failed")
+      expect(forget).toHaveBeenCalledTimes(1)
+      expect(registry.read(id)?.id).toBe(id)
+      expect(await service.release(id, "stopTracking")).toBe("untracked")
+      expect(await service.release(id, "status")).toBe("released")
+      expect(registry.read(id)).toBeUndefined()
+    } finally {
+      await service.dispose()
+    }
+  })
+
+  test.each(["retry", "restart"])("stop tracking cancels while busy and keeps the listing until a failed close succeeds on %s", async (recovery) => {
+    const account = accountAt(directory("fw-untrack-"))
+    const registry = createAccountProjectRegistry(account)
+    const id = registry.open(directory("fw-untrack-live-")).id
+    let busy = true
+    let closes = 0
+    const service = createAccountService({
+      selectDirectories: registry.directories, isAt: registry.isAt, recordTrustedAttach: registry.register,
+      releases: registry.projectReleases("installed"),
+      reserveIdle: async () => busy ? undefined : () => {},
+      openProject: async () => ({ async dispose() { if (++closes === 1 && !busy) throw new Error("flush failed") } }),
+      closeSharedResources: registry.dispose,
+    })
+    service.openAdmission()
+    try {
+      await service.open(id, "explicit open")
+      expect(await service.release(id, "stopTracking")).toBe("waiting")
+      expect(service.removalPending(id)).toBe(true)
+      expect(await service.release(id, "cancel")).toBe("open")
+      expect(service.removalPending(id)).toBe(false)
+      expect(registry.read(id)?.id).toBe(id)
+      expect(closes).toBe(0)
+      busy = false
+      await expect(service.release(id, "stopTracking")).rejects.toThrow("flush failed")
+      expect(registry.read(id)?.id).toBe(id)
+      if (recovery === "retry") {
+        expect(await service.release(id, "stopTracking")).toBe("untracked")
+        expect(registry.read(id)).toBeUndefined()
+        await expect(service.open(id, "device wake")).rejects.toMatchObject({ refusal: { kind: "project-released" } })
+      }
+    } finally {
+      await service.dispose()
+    }
+    expect(closes).toBe(2)
+    if (recovery === "retry") return
+
+    const next = createAccountProjectRegistry(account)
+    const removed = deferred<void>()
+    const after = createAccountService({
+      selectDirectories: next.directories, isAt: next.isAt, recordTrustedAttach: next.register,
+      releases: next.projectReleases("installed"), releasePollMs: 1,
+      forgotten: () => { removed.resolve() },
+      openProject: async () => { throw new Error("A committed removal must not wake the project") },
+      closeSharedResources: next.dispose,
+    })
+    after.openAdmission()
+    try {
+      await removed.promise
+      expect(next.read(id)).toBeUndefined()
+      expect(after.state(id)).toBeUndefined()
+      expect(await after.release(id, "status")).toBe("released")
+    } finally {
+      await after.dispose()
+    }
+  })
+
   test("release waits for work, can be cancelled, then closes automatically despite client and reconnect holds", async () => {
     let busy = true
     const ended = deferred<void>()
@@ -116,7 +238,7 @@ describe("AccountService", () => {
     }
   })
 
-  test.each([1, 12])("waiting release polls only its own runtime without durable reads among %d open projects", async (projects) => {
+  test.each([[1, "request"], [12, "request"], [1, "stopTracking"], [12, "stopTracking"]] as const)("among %d open projects a waiting %s polls only its runtime without durable reads", async (projects, action) => {
     const registry = createAccountProjectRegistry(accountAt(directory("fw-release-poll-")))
     const releases = countStateRequests(registry.projectReleases("installed"))
     const checked: string[] = []
@@ -141,7 +263,7 @@ describe("AccountService", () => {
       const { writer } = registry.profileStore
       if (!("readInFlight" in writer) || typeof writer.readInFlight !== "function") throw new Error("Expected a SQLite store")
       using reads = spyOn(writer, "readInFlight")
-      expect(await service.release(id, "request")).toBe("waiting")
+      expect(await service.release(id, action)).toBe("waiting")
       expect(reads).toHaveBeenCalledTimes(1)
       reads.mockClear()
       releases.take()
@@ -157,7 +279,7 @@ describe("AccountService", () => {
     }
   })
 
-  test("a request during opening survives a restart and waits through recovery", async () => {
+  test.each(["request", "stopTracking"] as const)("%s during opening survives a restart and waits through recovery", async (action) => {
     const account = accountAt(directory("fw-release-recovery-"))
     const first = createAccountProjectRegistry(account)
     const id = first.open(directory("fw-release-open-")).id
@@ -170,9 +292,9 @@ describe("AccountService", () => {
       closeSharedResources: first.dispose,
     })
     before.openAdmission()
-    const opened = before.open(id)
+    const opened = before.open(id, "explicit open")
     try {
-      expect(await before.release(id, "request")).toBe("waiting")
+      expect(await before.release(id, action)).toBe("waiting")
     } finally {
       opening.resolve()
       await opened
@@ -215,6 +337,7 @@ describe("AccountService", () => {
       recovery.resolve()
       await disposed.promise
       expect(await after.release(id, "status")).toBe("released")
+      expect(next.listedIn(id, "installed")).toBe(action === "request")
       await expect(after.open(id, "saved work")).rejects.toMatchObject({ refusal: { kind: "project-released" } })
     } finally {
       recovery.resolve()

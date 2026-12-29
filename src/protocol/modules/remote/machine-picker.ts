@@ -19,6 +19,8 @@ export interface RemoteRuntimeSummary {
    *  (`project-creation.ts`). Empty while the machine is asleep with no
    *  account service, or the relay is unreachable. */
   readonly placements: readonly Placement[]
+  /** This machine can release and remove a listing without attaching. */
+  readonly stopTracking?: true
   /** `watching` until the relay first answers for the machine. */
   readonly presence: "watching" | "online" | "offline"
 }
@@ -34,6 +36,8 @@ export interface RemoteStart {
 /** The outcome of an action on a paired lane, retained across picker mounts. */
 export interface ProjectControl {
   readonly selection: RemoteSelection
+  /** This request also removes the listing when the project closes. */
+  readonly stopTracking?: true
   /** A separately paired lane on this computer that does not list this project. */
   readonly destination?: { readonly runtimeId: string; readonly lane: "dev" | "installed" }
   readonly status: "request" | "cancel" | "status" | "open" | "waiting" | "released" | "failed" | "retry" | "openFailed"

@@ -48,7 +48,8 @@ const PlacementResolveRequestSchema = Schema.Struct({ type: Schema.Literal("plac
 const ProjectControlSchema = Schema.Struct({
   type: Schema.Literal("project.control"),
   placementId: Schema.NonEmptyString,
-  action: Schema.Literals(["request", "cancel", "status", "open"]),
+  action: Schema.Literals(["request", "cancel", "status", "open", "stopTracking"]),
+  removal: Schema.optionalKey(Schema.Literals(["discover", "confirm"])),
 })
 export type ProjectAction = typeof ProjectControlSchema.Type["action"]
 const Ticket = Schema.String.check(Schema.isUUID())
@@ -78,8 +79,8 @@ const ProjectCreationAnswerSchema = Schema.Union([ProjectOpeningSchema, ProjectC
 /** The machine's answer to `placement.resolve`: the project's current
  *  placement id, or none when no recorded project has the earlier one. */
 const PlacementResolvedSchema = Schema.Struct({ type: Schema.Literal("placement.resolved"), placementId: Schema.optionalKey(Schema.NonEmptyString) })
-const ProjectStateSchema = Schema.Struct({ type: Schema.Literal("project.state"), state: Schema.Literals(["waiting", "released", "open", "closed"]) })
-const ProjectControlFailedSchema = Schema.Struct({ ...ProjectFailedSchema.fields, reason: Schema.optionalKey(Schema.Literal("held")) })
+const ProjectStateSchema = Schema.Struct({ type: Schema.Literal("project.state"), state: Schema.Literals(["waiting", "released", "open", "closed", "removing", "untracked"]) })
+const ProjectControlFailedSchema = Schema.Struct({ ...ProjectFailedSchema.fields, reason: Schema.optionalKey(Schema.Literals(["held", "removing"])) })
 const ProjectControlAnswerSchema = Schema.Union([ProjectStateSchema, ProjectControlFailedSchema])
 export type ProjectState = typeof ProjectStateSchema.Type["state"]
 const ProjectForgotSchema = Schema.Struct({ type: Schema.Literal("project.forgot"), outcome: Schema.Literals(["removed", "unknown", "in-use"]) })
@@ -174,9 +175,11 @@ export class ProjectControlFailure extends Error {
 
 /** Controls one offered project without attaching to it. Only an explicit
  *  open may undo a release. A channel failure leaves the outcome unknown:
- *  query status rather than replaying the action. */
-export async function controlProject(address: MachineChannelAddress, placementId: string, action: ProjectAction): Promise<ProjectState> {
-  return machineExchange<ProjectState>(address, { type: "project.control", placementId, action }, "The machine stopped answering. Check the project status.", (bytes, settle) => {
+ *  query status rather than replaying the action. On version 137 or later,
+ *  discover distinguishes a pending removal from ordinary release. Confirm
+ *  also accepts a missing listing after a known removal request. */
+export async function controlProject(address: MachineChannelAddress, placementId: string, action: ProjectAction, removal?: typeof ProjectControlSchema.Type["removal"]): Promise<ProjectState> {
+  return machineExchange<ProjectState>(address, { type: "project.control", placementId, action, ...(removal ? { removal } : {}) }, "The machine stopped answering. Check the project status.", (bytes, settle) => {
     const answer = decodeJsonFrame(decodeProjectState, new TextDecoder().decode(bytes))
     settle(answer.type === "project.failed" ? Effect.fail(new ProjectControlFailure(answer.message, answer)) : Effect.succeed(answer.state))
   })

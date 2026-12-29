@@ -1,6 +1,6 @@
 import { expect, mock, spyOn, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { mkdirSync, realpathSync } from "node:fs"
+import { mkdirSync, realpathSync, renameSync } from "node:fs"
 import { join } from "node:path"
 import { createAccountProjectRegistry } from "../../../../../src/orchestration/app-service/account/account-project-registry.js"
 import { createAccountRelayService } from "../../../../../src/orchestration/modules/remote/account-relay-service.js"
@@ -129,6 +129,22 @@ test("a paired device creates, releases, lists, reopens and forgets a project ov
     expect(await controlProject(machine, created.placementId, "request")).toBe("waiting")
     expect(await controlProject(machine, created.placementId, "cancel")).toBe("open")
     expect(command.mock.calls).toEqual([[projectId, "request"], [projectId, "request"], [projectId, "cancel"]])
+    expect(await controlProject(machine, created.placementId, "stopTracking")).toBe("waiting")
+    expect(command.mock.calls.at(-1)).toEqual([projectId, "stopTracking"])
+    expect(await controlProject(machine, created.placementId, "status")).toBe("waiting")
+    expect(await controlProject(machine, created.placementId, "status", "discover")).toBe("removing")
+    const moved = join(home, "unavailable")
+    renameSync(projectRoot, moved)
+    try {
+      expect(registry.list()).toEqual([])
+      await expect(controlProject(machine, created.placementId, "status")).rejects.toThrow("no longer offers")
+      expect(await controlProject(machine, created.placementId, "stopTracking")).toBe("waiting")
+      expect(await controlProject(machine, created.placementId, "status", "confirm")).toBe("removing")
+      expect(await controlProject(machine, created.placementId, "cancel", "confirm")).toBe("open")
+    } finally {
+      renameSync(moved, projectRoot)
+    }
+    expect(await controlProject(machine, created.placementId, "status", "confirm")).toBe("open")
     idle = true
     await expect(controlProject(machine, created.placementId, "request")).rejects.toThrow("release")
     refuseClose = false
@@ -208,10 +224,24 @@ test("a paired device creates, releases, lists, reopens and forgets a project ov
     const live = client.connectAccountFeed(runtimeId, () => {}, new AbortController().signal, () => { lostPairing = true })
     await waitFor(() => feeds.length === 2)
     await projects.close(projectId)
+    await phone.setSelection({ runtimeId, placementId: created.placementId })
     expect(await client.forgetProject(runtimeId, created.placementId)).toBe("removed")
     await expect(client.setProjectColor(runtimeId, created.placementId, 2)).rejects.toThrow("no longer offers")
+    expect(await controlProject(machine, created.placementId, "status", "confirm")).toBe("untracked")
+    await expect(controlProject(machine, created.placementId, "status", "discover")).rejects.toThrow("no longer offers")
+    await expect(controlProject(machine, created.placementId, "status")).rejects.toThrow("no longer offers")
     await expect(controlProject(machine, created.placementId, "open")).rejects.toThrow("no longer offers")
     expect(explicit).toHaveBeenCalledTimes(1)
+    using saved = spyOn(phone, "setSelection")
+    const reloaded = await createRelayClient(phone)
+    try {
+      expect(reloaded.snapshot().selected?.placementId).toBe(created.placementId)
+      await waitFor(() => reloaded.snapshot().selected === undefined)
+      await saved.mock.results[0]?.value
+      expect(await phone.selection()).toBeUndefined()
+    } finally {
+      reloaded.close()
+    }
     await pairing.mutateRemotePairingStore(userDataRoot, "installed", (store) => { store.devices = [] })
     await expect(live).rejects.toMatchObject({ reason: "device_not_paired" })
     expect(feeds[1]?.aborted).toBe(true)
@@ -360,6 +390,10 @@ test("a sealed offer opens exactly the released project once, only for the same 
   expect(explicit.mock.calls).toEqual([[project.id, "explicit open"], [project.id, "explicit open"]])
   expect(dev.read(project.id)?.projectRoot).toBe(project.projectRoot)
   expect(await controlProject(source, id, "status")).toBe("released")
+  expect(await controlProject(destination, target, "stopTracking")).toBe("untracked")
+  await refuses(controlProject(destination, target, "open"))
+  expect(dev.read(project.id)).toBeUndefined()
+  expect(await controlProject(source, id, "status")).toBe("released")
   const pumped = Buffer.concat(stub.pumped)
-  for (const secret of ["project.releases", "project.offer", "project.consume", current.ticket, project.projectRoot]) expect(pumped.indexOf(secret)).toBe(-1)
+  for (const secret of ["project.releases", "project.offer", "project.consume", "stopTracking", current.ticket, project.projectRoot]) expect(pumped.indexOf(secret)).toBe(-1)
 })

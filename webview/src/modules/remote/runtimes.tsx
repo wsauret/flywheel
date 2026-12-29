@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import { lingerNotice } from "../../../../src/protocol/client/copy/process-initiation-copy.js"
@@ -43,15 +43,15 @@ function presenceLabel(runtime: RemoteRuntimeSummary): string {
  *  serves it, otherwise what the machine's remote host is doing about it. */
 function placementDetail(placement: Placement, snapshot: RemoteHostSnapshot, runtimeId: string, control?: ProjectControl) {
   switch (control?.status) {
-    case "request": return { text: "Requesting release...", warn: false }
-    case "cancel": return { text: "Canceling release...", warn: false }
-    case "status": return { text: "Checking release...", warn: false }
+    case "request": return { text: control.stopTracking ? "Requesting stop tracking..." : "Requesting release...", warn: false }
+    case "cancel": return { text: control.stopTracking ? "Canceling stop tracking..." : "Canceling release...", warn: false }
+    case "status": return { text: control.stopTracking ? "Checking tracking status..." : "Checking release...", warn: false }
     case "open": return { text: "Opening...", warn: false }
-    case "waiting": return { text: "Waiting for work to finish. Open to manage it.", warn: false }
+    case "waiting": return { text: control.stopTracking ? "Waiting for work to finish before tracking stops. Open to manage it." : "Waiting for work to finish. Open to manage it.", warn: false }
     case "released": return { text: control.message ?? "Released. Open to use this lane again.", warn: control.message !== undefined }
     case "retry":
-    case "openFailed":
-    case "failed": return { text: control.message, warn: true }
+    case "failed": return { text: control.stopTracking ? `Stop tracking: ${control.message ?? "Check status."}` : control.message, warn: true }
+    case "openFailed": return { text: control.message, warn: true }
   }
   switch (projectStatus(snapshot, runtimeId, placement)) {
     case "open": return { text: "Open", warn: false }
@@ -113,12 +113,145 @@ function NewProject(props: { readonly remote: RemoteHostCapability; readonly sna
   )
 }
 
-function releaseAction(placement: Placement, status: ProjectControl["status"] | undefined) {
-  if (status === "waiting" || status === "cancel") return { action: "cancel", label: "Cancel release" } as const
-  if (status === "retry") return { action: "request", label: "Retry release" } as const
-  if (status === "failed" || status === "status") return { action: "status", label: "Check status" } as const
-  if (placement.state === "dormant" || status === "released") return undefined
-  return { action: "request", label: "Release" } as const
+type ProjectChoice = "request" | "stopTracking" | "forget" | "cancel" | "status"
+
+function ProjectActions(props: {
+  readonly runtime: RemoteRuntimeSummary
+  readonly snapshot: RemoteHostSnapshot
+  readonly placement: Placement
+  readonly control: ProjectControl | undefined
+  readonly projects: RemoteHostCapability["projects"]
+  readonly attached: boolean
+  readonly busy: boolean
+  readonly onMenuOpen: () => void
+}) {
+  const client = useClient()
+  const [expanded, setExpanded] = createSignal(false)
+  const label = createMemo(() => `${props.placement.projectLabel} on ${props.runtime.label}`)
+  const choices = createMemo((): ProjectChoice[] => {
+    const status = props.control?.status
+    if (status === "waiting" || status === "cancel") return ["cancel"]
+    if (status === "failed" || status === "status") return ["status"]
+    const result: ProjectChoice[] = []
+    const dormant = props.placement.state === "dormant"
+    const canRelease = status === "retry" ? !props.control?.stopTracking : !dormant && status !== "released"
+    if (props.projects && canRelease) result.push("request")
+    if (props.projects && props.runtime.stopTracking) result.push("stopTracking")
+    else if (dormant && props.attached) result.push("forget")
+    return result
+  })
+  const text = (choice: ProjectChoice) => {
+    const retry = props.control?.status === "retry"
+    switch (choice) {
+      case "cancel": return props.control?.stopTracking ? "Cancel stop tracking" : "Cancel release"
+      case "status": return "Check status"
+      case "request": return retry && !props.control?.stopTracking ? "Retry release…" : "Release…"
+      case "stopTracking":
+      case "forget": return retry && props.control?.stopTracking ? "Retry stop tracking…" : "Stop tracking…"
+    }
+  }
+  let trigger!: HTMLButtonElement
+  let backdrop!: HTMLDivElement
+  let menu!: HTMLDivElement
+  let focusedItem: HTMLButtonElement | undefined
+  let confirmation: AbortController | undefined
+  const close = () => setExpanded(false)
+  const items = () => [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+  const keyDown = (event: KeyboardEvent) => {
+    if (event.key === "Tab") { close(); return }
+    if (!["Escape", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.key === "Escape") return close()
+    const buttons = items()
+    const active = menu.ownerDocument.activeElement
+    const elements: readonly Element[] = buttons
+    const index = active ? elements.indexOf(active) : -1
+    const next = event.key === "Home" ? 0 : event.key === "End" ? -1 : index + (event.key === "ArrowUp" ? -1 : 1)
+    buttons.at(next % buttons.length)?.focus()
+  }
+  createEffect(on(expanded, shown => {
+    if (!shown) return
+    const place = () => {
+      const anchor = trigger.getBoundingClientRect()
+      const bounds = backdrop.getBoundingClientRect()
+      const { width, height } = menu.getBoundingClientRect()
+      const below = anchor.bottom - bounds.top + 2
+      const above = anchor.top - bounds.top - height - 2
+      menu.style.left = `${Math.max(0, Math.min(anchor.right - bounds.left, bounds.width) - width)}px`
+      menu.style.top = `${Math.max(0, Math.min(below + height <= bounds.height ? below : above, bounds.height - height))}px`
+    }
+    // Swapping taller and shorter neighbours can move the trigger without
+    // changing its index or the list size. Only the open menu needs to measure.
+    createEffect(on(() => props.snapshot, () => {
+      place()
+      const target = focusedItem ?? items()[0]
+      if (target && target !== menu.ownerDocument.activeElement) target.focus({ preventScroll: true })
+    }))
+    const observer = new (menu.ownerDocument.defaultView!).ResizeObserver(place)
+    observer.observe(backdrop)
+    observer.observe(menu)
+    const list = trigger.closest(".runtime-list")!
+    const surface = list.closest(".sheet, .stage-runtimes")!
+    observer.observe(list)
+    observer.observe(surface)
+    onCleanup(() => {
+      observer.disconnect()
+      focusedItem = undefined
+      const target = trigger.isConnected && !trigger.disabled ? trigger : surface.querySelector<HTMLButtonElement>("button:enabled")
+      target?.focus({ preventScroll: true })
+    })
+  }))
+  // A reply can change what the person is confirming, even on the same keyed row.
+  const terms = createMemo(() => [props.placement.state, props.busy, props.control?.status, ...choices()].join(","))
+  createEffect(on([terms, label], () => {
+    close()
+    onCleanup(() => confirmation?.abort())
+  }))
+  const choose = async (choice: ProjectChoice) => {
+    if (!expanded() || props.busy || confirmation) return
+    close()
+    const placementId = props.placement.id
+    const selection = { runtimeId: props.runtime.runtimeId, placementId }
+    if (choice !== "cancel" && choice !== "status") {
+      const dialog = new AbortController()
+      confirmation = dialog
+      const confirmed = await client.confirm(choice === "request" ? {
+        title: `Release ${props.placement.projectLabel} from the ${props.runtime.label} lane?`,
+        detail: "This disconnects all devices from the project on this lane after work finishes. History and drafts stay. Choose Open when you want to use it again.",
+        confirmLabel: "Release",
+      } : {
+        title: `Stop tracking ${label()}?`,
+        detail: choice === "forget" ? FORGET_PROJECT_DETAIL : "If the project is open, Flywheel waits for work to finish, then disconnects all devices from this project on this lane. Only this listing disappears. Files, history, drafts and the other lane stay unchanged. Open it on the machine in this lane to list it again.",
+        confirmLabel: "Stop tracking",
+        destructive: true,
+      }, dialog.signal)
+      confirmation = undefined
+      if (!confirmed || dialog.signal.aborted) return
+    }
+    if (choice !== "forget") return props.projects?.releaseProject(selection, choice)
+    await client.actions.run(actionKey("remote.forget-project", placementId), async () => {
+      const result = await client.connection.dispatch({ type: "remote.project.forget", placementId })
+      if (trigger.isConnected && result.kind === "rejected") client.report("warning", result.message)
+    })
+  }
+  return <Show when={choices().length}>
+    <button class="placement-trigger" ref={element => { trigger = element }} aria-label={`Actions for ${label()}`} aria-haspopup="menu" aria-expanded={expanded()}
+      disabled={props.busy} aria-busy={props.busy || undefined} onClick={() => {
+        if (expanded()) return close()
+        props.onMenuOpen()
+        setExpanded(true)
+      }}>⋯</button>
+    <Show when={expanded()}>
+      <div class="placement-backdrop" ref={element => { backdrop = element }} onClick={event => { if (event.target === event.currentTarget) close() }}>
+        <div class="placement-menu" ref={element => { menu = element }} role="menu" aria-label={`Actions for ${label()}`} onKeyDown={keyDown}>
+          <For each={choices()}>{choice =>
+            <button role="menuitem" tabIndex={-1} onFocus={event => { focusedItem = event.currentTarget }} onClick={() => { void choose(choice) }}>{text(choice)}</button>
+          }</For>
+        </div>
+      </div>
+    </Show>
+  </Show>
 }
 
 function RuntimeList(props: { readonly remote: RemoteHostCapability; readonly snapshot: RemoteHostSnapshot; readonly onSelected?: () => void }) {
@@ -149,20 +282,8 @@ function RuntimeList(props: { readonly remote: RemoteHostCapability; readonly sn
     props.remote.select(selection)
     props.onSelected?.()
   }
-  const release = async (runtime: RemoteRuntimeSummary, placement: Placement, action: "request" | "cancel" | "status") => {
-    if (action === "request") {
-      const confirmed = await client.confirm({
-        title: `Release ${placement.projectLabel} from the ${runtime.label} lane?`,
-        detail: "This disconnects all devices from the project on this lane after work finishes. History and drafts stay. Choose Open when you want to use it again.",
-        confirmLabel: "Release",
-      }, controller.signal)
-      if (!confirmed || controller.signal.aborted) return
-    }
-    await props.remote.projects?.releaseProject({ runtimeId: runtime.runtimeId, placementId: placement.id }, action)
-  }
   // Forgetting works from the confirmation until the machine or the runtime answers.
   const forgetKey = (runtime: RemoteRuntimeSummary) => actionKey("remote.forget-machine", runtime.runtimeId)
-  const forgetProjectKey = (placement: Placement) => actionKey("remote.forget-project", placement.id)
   const forget = async (runtime: RemoteRuntimeSummary) => {
     const confirmed = await client.confirm({ title: `Forget ${runtime.label}?`, detail: "This device will no longer be able to reach it. Pair again from the machine to restore access.", confirmLabel: "Forget", destructive: true }, controller.signal)
     if (confirmed && !controller.signal.aborted) await client.actions.run(forgetKey(runtime), () => props.remote.forget(runtime.runtimeId))
@@ -171,15 +292,6 @@ function RuntimeList(props: { readonly remote: RemoteHostCapability; readonly sn
   // view says whether that machine starts runtimes for phones, and it takes the
   // request to stop offering one of that machine's projects.
   const attachedTo = (runtime: RemoteRuntimeSummary) => props.snapshot.selected?.runtimeId === runtime.runtimeId ? client.state().modules.remote : undefined
-  const forgetLabel = (runtime: RemoteRuntimeSummary, placement: Placement) => `Stop offering ${placement.projectLabel} on ${runtime.label}`
-  const forgetProject = async (runtime: RemoteRuntimeSummary, placement: Placement) => {
-    const confirmed = await client.confirm({ title: `${forgetLabel(runtime, placement)}?`, detail: FORGET_PROJECT_DETAIL, confirmLabel: "Stop offering", destructive: true }, controller.signal)
-    if (!confirmed || controller.signal.aborted || !attachedTo(runtime)) return
-    await client.actions.run(forgetProjectKey(placement), async () => {
-      const result = await client.connection.dispatch({ type: "remote.project.forget", placementId: placement.id })
-      if (!controller.signal.aborted && result.kind === "rejected") client.report("warning", result.message)
-    })
-  }
   return (
     <div class="runtime-list" role="list">
       <Key each={props.snapshot.runtimes} by="runtimeId">
@@ -202,33 +314,26 @@ function RuntimeList(props: { readonly remote: RemoteHostCapability; readonly sn
                     const selected = () => props.snapshot.selected?.runtimeId === runtime().runtimeId && props.snapshot.selected.placementId === placement().id
                     const control = () => props.snapshot.controls?.find(({ selection }) => selection.runtimeId === runtime().runtimeId && selection.placementId === placement().id)
                     const status = () => control()?.status
-                    const busy = () => status() === "request" || status() === "cancel" || status() === "status" || status() === "open"
+                    const busy = () => client.actions.working(actionKey("remote.forget-project", placement().id)) || status() === "request" || status() === "cancel" || status() === "status" || status() === "open"
                     const detail = () => placementDetail(placement(), props.snapshot, runtime().runtimeId, control())
                     return (
                       <div class="placement-row">
-                        <button class="placement" classList={{ selected: selected(), dormant: placement().state === "dormant" }} disabled={busy()} onClick={() => { void open(runtime(), placement()) }}>
-                          <span class="placement-name">{placement().projectLabel}</span>
-                          <span class="placement-detail" role="status" classList={{ warn: detail().warn, plain: placement().state === "dormant" || !!control() }}>{detail().text}</span>
-                          <span class="placement-version">{placement().state === "live" ? placement().version : "asleep"}</span>
-                        </button>
-                        <Show when={props.remote.projects && releaseAction(placement(), status())}>
-                          {(choice) => (
-                            <button class="secondary placement-action" disabled={busy()} aria-busy={busy() || undefined} onClick={() => { void release(runtime(), placement(), choice().action) }}>
-                              {choice().label}
-                            </button>
-                          )}
-                        </Show>
+                        <div class="placement-group" classList={{ selected: selected(), dormant: placement().state === "dormant" }}>
+                          <button class="placement" disabled={busy()} onClick={() => { void open(runtime(), placement()) }}>
+                            <span class="placement-name">{placement().projectLabel}</span>
+                            <span class="placement-detail" role="status" classList={{ warn: detail().warn, plain: placement().state === "dormant" || !!control() }}>{detail().text}</span>
+                            <span class="placement-version">{placement().state === "live" ? placement().version : "asleep"}</span>
+                          </button>
+                          <ProjectActions runtime={runtime()} placement={placement()} control={control()} projects={props.remote.projects}
+                            snapshot={props.snapshot}
+                            attached={attachedTo(runtime()) !== undefined} busy={busy()} onMenuOpen={() => { lastChoice++ }} />
+                        </div>
                         <Show when={props.remote.projects?.openInOtherLane && placement().state === "dormant" && control()?.destination}>
                           {(destination) => (
                             <button class="secondary placement-action" disabled={busy()} aria-busy={busy() || undefined} onClick={() => { void open(runtime(), placement(), props.remote.projects?.openInOtherLane) }}>
                               {destination().lane === "dev" ? "Open in Dev" : "Open in Installed"}
                             </button>
                           )}
-                        </Show>
-                        <Show when={placement().state === "dormant" && attachedTo(runtime()) !== undefined}>
-                          <button class="row-action" disabled={busy()} title={forgetLabel(runtime(), placement())} aria-label={forgetLabel(runtime(), placement())} aria-busy={client.actions.working(forgetProjectKey(placement())) || undefined} onClick={() => { void forgetProject(runtime(), placement()) }}>
-                            <Icon path={ICONS.close} size={13} />
-                          </button>
                         </Show>
                       </div>
                     )

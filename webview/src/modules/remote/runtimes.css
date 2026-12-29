@@ -53,7 +53,7 @@
   grid-template-areas: "name version" "detail detail";
   gap: 0 var(--fw-s2);
   width: 100%;
-  padding: var(--fw-s2) var(--fw-s3);
+  padding: var(--fw-s1) var(--fw-s2);
   text-align: left;
   color: var(--fw-fg);
   background: var(--fw-input-bg);
@@ -66,10 +66,62 @@
   align-items: stretch;
   gap: var(--fw-s1);
 }
-.placement-row .placement { flex: 1 1 auto; min-width: 0; }
-.placement:hover { background: var(--fw-list-hover); }
-.placement.selected { border-color: var(--fw-accent); }
-.placement.dormant { border-style: dashed; }
+.placement-group {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  background: var(--fw-input-bg);
+  border: 1px solid var(--fw-input-border);
+  border-radius: var(--fw-radius);
+}
+.placement-group .placement {
+  min-width: 0;
+  border: none;
+  background: transparent;
+}
+.placement-group.selected { border-color: var(--fw-accent); }
+.placement-group.dormant { border-style: dashed; }
+.placement-trigger {
+  flex: none;
+  width: 44px;
+  min-height: 44px;
+  font-size: var(--fw-text-lg);
+  color: var(--fw-fg-muted);
+  background: transparent;
+}
+.placement-trigger[aria-expanded="true"],
+.placement-trigger:hover:not(:disabled),
+.placement-group .placement:hover:not(:disabled),
+.placement-menu button:hover { background: var(--fw-list-hover); }
+/* A scroll fade masks even a fixed descendant outside the sheet body. */
+.sheet-body:has(.placement-backdrop) { mask-image: none; }
+.placement-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--fw-z-popover);
+  touch-action: none;
+}
+.placement-menu {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 9.5rem);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: var(--fw-s1);
+  border: 1px solid var(--fw-input-border);
+  border-radius: var(--fw-radius-lg);
+  background: var(--fw-menu-bg);
+}
+.placement-menu button {
+  flex: none;
+  min-height: 44px;
+  padding: var(--fw-s1) var(--fw-s2);
+  color: var(--fw-fg);
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
 /* A project the machine is creating from a repository: a row that states
    progress and takes no tap until the project exists. Its message can be a
    sentence, so it wraps instead of ending in an ellipsis. */

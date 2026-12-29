@@ -216,7 +216,7 @@ A project that a service leaves with work continues at the next open. A service 
 
 ## ARCH-RUNTIME-109: A release prevents automatic opens in that lane
 
-The account service waits for active work to finish, then records the release durably before closing the project, regardless of client holds. It confirms release only after it gives up ownership. Neither a reconnect, a saved work wake, an account task nor a service restart can reclaim the project. Only a successful open that a person requests in that lane clears the release.
+The account service waits for active work to finish, then records the release durably before closing the project, regardless of client holds. It confirms release only after it gives up ownership. The service retains a Stop tracking request across disconnects and restarts and removes its lane's listing only after release. For an asleep project, it records the release without opening the project. Neither a reconnect, a saved work wake, an account task nor a service restart can reclaim the project. Only a successful open that a person requests in that lane clears the release.
 
 ## ARCH-RUNTIME-033: Running commands cross a replacement and are never rerun
 

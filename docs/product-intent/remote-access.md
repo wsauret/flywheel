@@ -64,7 +64,7 @@ When the machine's account service is installed and the machine is awake, a pair
 
 ## PI-REMOTE-054: A paired phone can release a project from installed or development Flywheel
 
-In Machines, a person can release an open project without opening it on the phone. The confirmation names the project and identifies installed or development Flywheel. During active work, the person sees that release is waiting and can use normal work controls or cancel the request. Otherwise the project closes at once, even with clients attached. The project stays listed with its history and drafts. Disconnected clients do not reopen it. The person chooses where to open it next. If the other copy of Flywheel has the project open, the phone explains how to release it there.
+In Machines and the initial picker, tapping a project opens it. Its ellipsis menu offers Release and Stop tracking for open projects. Release asks for confirmation naming the project and installed or development Flywheel. During work, the person sees the wait and can manage work or cancel release. Otherwise the project closes immediately, even with clients attached. Release keeps the listing, history and drafts. Disconnected clients do not reopen it. The person chooses where to open it next. If the other copy has the project open, the phone explains how to release it there.
 
 ## PI-REMOTE-055: A phone can open a released project in the other copy of Flywheel
 
@@ -74,9 +74,9 @@ When a phone is paired separately with both copies on one computer, a released p
 
 A paired device can create a project on the machine by naming a repository to clone, and the machine then offers it like any project it has opened. The machine clones only over https or ssh, with its own git credentials and never a prompt. It clones into a new folder named for the repository, numbered when that name is taken. The clone finishes even if the device leaves.
 
-## PI-REMOTE-022: A person can forget a dormant project
+## PI-REMOTE-022: A person can stop tracking a project on one copy of Flywheel
 
-A person can forget a dormant project with the remote projects command, from the machine's Remote view or fixed local page, or from a phone attached to that machine. A project whose directory is gone is forgotten on its own. When Machines or Remote access asks for confirmation, it names the affected copy of Flywheel. Forgetting removes the project only from that copy's list. Only a deliberate open there lists it again. Reconnecting or continuing saved work does not.
+A paired phone can stop tracking a project without opening it. Confirmation names the project, machine and copy, and explains the effects. Open projects wait for work to finish before release, even if the phone disconnects. The person can cancel while waiting. Only that listing disappears. Files, history and drafts stay. Only a deliberate open there lists it again. The remote projects command, Remote view and fixed local page also let people forget dormant projects. Remote access names the copy at confirmation. Projects whose directories disappear leave the list automatically.
 
 ## PI-REMOTE-023: The machine stays awake for a phone
 

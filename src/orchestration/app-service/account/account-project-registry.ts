@@ -172,7 +172,9 @@ export interface ProjectReleaseStore {
   /** Only a predecessor can change a row behind this service. Refresh
    *  across the claim that waits for it or a person's direct request. */
   read(id: ProjectId, refresh?: boolean): "waiting" | "released" | "unreadable" | undefined
-  write(id: ProjectId, state: "waiting" | "released" | undefined): Promise<void>
+  write(id: ProjectId, state: "waiting" | "released" | undefined, stopTracking?: boolean): Promise<void>
+  /** Only this registry's own lane can remove a listing after a confirmed release. */
+  readonly removals?: { readonly pending: ReadonlySet<ProjectId>; forget(id: ProjectId): void } | undefined
 }
 
 /** Unknown records must not let a redial claim a project. */
@@ -408,6 +410,11 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
     if (former) pendingFormer.delete(former.root)
   }
 
+  function forget(id: ProjectId): void {
+    const project = projects.get(id)
+    if (project) update(project, () => undefined)
+  }
+
   return {
     list: () => [...projects.values()].toSorted((left, right) => left.id < right.id ? -1 : 1).flatMap((project) => listed(project) ?? []),
     read: (id) => listed(projects.get(id)),
@@ -462,10 +469,7 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
       hold(id, next)
       if (!next) throw new Error("Unknown project.")
     },
-    forget(id) {
-      const project = projects.get(id)
-      if (project) update(project, () => undefined)
-    },
+    forget,
     decline(id, other) { change(id, (project) => ({ ...project, notProjects: [...(project.notProjects ?? []), other] })) },
     joinsLater(id) { change(id, ({ stay, ...project }) => stay?.waiting === undefined ? { ...project, ...(stay === undefined ? {} : { stay }) } : { ...project, stay: { ...stay, waiting: { ...stay.waiting, ended: true } } }) },
     place(id, projectRoot) { opened(placeProject(userDataRoot, id, projectRoot)) },
@@ -487,32 +491,44 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
       const scope = laneScope(lane)
       // The hub reads every project. Load once, then advance on each write.
       const records = new Map<ProjectId, "waiting" | "released" | "unreadable">()
-      function take({ key, payload: { version, state } }: InFlightRecord): void {
+      const pending = new Set<ProjectId>()
+      function remember(id: ProjectId, state: "waiting" | "released" | "unreadable" | undefined, stopTracking = false): void {
+        if (state) records.set(id, state)
+        else records.delete(id)
+        // A completed removal keeps the release fence until a deliberate open.
+        if (stopTracking && (state === "waiting" || listings.get(id)?.[lane] !== undefined)) pending.add(id)
+        else pending.delete(id)
+      }
+      function take({ key, payload: { version, state, stopTracking } }: InFlightRecord): void {
         const id = entryName(key)
-        if (version === 1 && (state === "waiting" || state === "released")) records.set(id, state)
-        else {
+        if (version === 1 && (state === "waiting" || state === "released") && (stopTracking === undefined || stopTracking === true)) {
+          remember(id, state, stopTracking)
+        } else {
           if (records.get(id) !== "unreadable") log.warn("the project's release record cannot be read", { lane, projectId: id })
-          records.set(id, "unreadable")
+          remember(id, "unreadable")
         }
       }
       for (const row of store.readInFlight(scope, RELEASE_IN_FLIGHT_KIND)) take(row)
       return {
+        removals: lane === currentLane ? {
+          pending,
+          forget(id) {
+            forget(id)
+            pending.delete(id)
+          },
+        } : undefined,
         read(id, refresh) {
           if (refresh) {
             const row = store.readInFlight(scope, RELEASE_IN_FLIGHT_KIND, id).find(({ key }) => key === id)
             if (row) take(row)
-            else records.delete(id)
+            else remember(id, undefined)
           }
           return records.get(id)
         },
-        async write(id, state) {
-          if (state === undefined) {
-            await store.dropInFlight(scope, RELEASE_IN_FLIGHT_KIND, id)
-            records.delete(id)
-          } else {
-            await store.putInFlight(scope, RELEASE_IN_FLIGHT_KIND, id, { version: 1, state })
-            records.set(id, state)
-          }
+        async write(id, state, stopTracking) {
+          if (state === undefined) await store.dropInFlight(scope, RELEASE_IN_FLIGHT_KIND, id)
+          else await store.putInFlight(scope, RELEASE_IN_FLIGHT_KIND, id, { version: 1, state, ...(stopTracking ? { stopTracking } : {}) })
+          remember(id, state, stopTracking)
         },
       }
     },
