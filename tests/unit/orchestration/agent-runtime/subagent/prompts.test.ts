@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { AgentDefinition } from "../../../../../src/infra/definitions/agent-definition.js";
-import { ASSIGNMENT_POINTS, renderSubagentRoster } from "../../../../../src/orchestration/modules/subagents/execution/prompts.js";
+import { ASSIGNMENT_POINTS, EVIDENCE_RULE, renderSubagentRoster } from "../../../../../src/orchestration/modules/subagents/execution/prompts.js";
 import { subagentToolDefinition } from "../../../../../src/orchestration/modules/subagents/tool.js";
 
 const PLAN_DESIGN_REVIEWER = {
@@ -61,6 +61,8 @@ describe("subagent prompt", () => {
     expect(prompt).toContain("so keep the checkpoint current before dispatch.");
     // One positive list, with no exception inside, tells every model what a prompt contains (PI-AGENT-189).
     expect(prompt).toContain(`Your prompt should contain: ${ASSIGNMENT_POINTS}.\n\nA scoped task needs only a few sentences.`);
+    // How exact it may be follows what the sender has shown, never what it calls a diagnosis (PI-AGENT-189).
+    expect(prompt).toContain(EVIDENCE_RULE);
     expect(prompt).toContain("suite-level or project-wide gates are yours to run, and so is publication: a child leaves its changes uncommitted unless its prompt names publication.");
     expect(modelVisible(agents, (term) => term !== "bash")).toContain("suite-level or project-wide gates are yours to run.");
     // The worktree rule that the dispatch and workflow tools share lives in the system prompt (ARCH-CONTEXT-035).

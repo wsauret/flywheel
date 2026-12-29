@@ -260,7 +260,7 @@ A subagent or workflow agent receives the messages and question answers from the
 
 ## PI-AGENT-189: Every message that starts an agent covers the same points
 
-The message that starts a subagent says which part of the work is its own, what to read first, what the design leaves out or leaves unclear, and which check proves the work. It repeats neither the approved design intent nor the user messages that it selects by number. Every model writes it from the same list, and a scoped task needs only a few sentences.
+The message that starts a subagent says which part of the work is its own, what to read first, what the design leaves out or leaves unclear, and which check proves the work. It repeats neither the approved design intent nor the user messages that it selects by number. Every model writes it from the same list, and a scoped task needs only a few sentences. It prescribes a method only where a test showed that it works or the person decided it. Any other idea is marked as untested, and the agent that does the work chooses the method.
 
 ## PI-AGENT-011: Memory preserves selective cross-session understanding
 

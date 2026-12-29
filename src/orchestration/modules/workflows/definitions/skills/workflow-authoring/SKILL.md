@@ -136,7 +136,7 @@ A phase of one agent, a named agent in its long form, and a phase over a list ar
 | `name` | The display name. Absent, the brief's `name`, then the record id. |
 | `runs` | The phase or agent name that states the inline brief in this file. Absent, the record id. |
 {{if:subagent}}
-| `brief` | The inline brief instead of `runs`: text with each `{{ref:<name>}}` expanded from a bundled reference. It is the agent's whole task: the request that started the workflow is only background. It covers the five points that the `subagent` tool states. Another record runs it with `runs: <id>`. |
+| `brief` | The inline brief instead of `runs`: text with each `{{ref:<name>}}` expanded from a bundled reference. It is the agent's whole task: the request that started the workflow is only background. It covers the five points and follows the evidence rule that the `subagent` tool states. Another record runs it with `runs: <id>`. |
 {{else}}
 | `brief` | The inline brief instead of `runs`: text with each `{{ref:<name>}}` expanded from a bundled reference. It is the agent's whole task: the request that started the workflow is only background. Another record runs it with `runs: <id>`. |
 {{end}}

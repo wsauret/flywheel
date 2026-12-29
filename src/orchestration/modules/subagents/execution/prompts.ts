@@ -68,6 +68,10 @@ export const MIN_DISPATCH_RATIONALE_LENGTH = 30;
  *  ban and no exception inside, because a ban made senders repeat more of the design and an exception weakened it. */
 export const ASSIGNMENT_POINTS = `(1) which part of the work is the child's, with one line on where it fits; (2) what to read first: the files, or the path of a design file, introduced as "read this first"; (3) interfaces, decisions, and findings that the child cannot find in the design or the code; (4) your resolution of any ambiguity you noticed; (5) what to report, and for a change the narrowest check that proves it and what that check shows on the unchanged code`;
 
+/** How exact the prompt of a dispatch may be about the method (PI-AGENT-189). It asks what the sender has shown, not
+ *  whether it has a diagnosis: senders took a cause that they had only read in code for one and ordered its fix. */
+export const EVIDENCE_RULE = "Be only as exact as your evidence. Where a run, an experiment, or a measurement showed what works, or the user decided it, give the exact change and that evidence. Where you have only read code or reasoned, give the goal, what you observed, and your idea marked as untested, and leave the method to the child.";
+
 /** The dispatch tool's description for the tree check `has`, so every agent of a tree reads the same bytes. The
  *  catalog it names renders in the session tier (`renderSubagentRoster`). A fork, which copies the dispatcher as the
  *  general agent does, is named only while `has` offers the general agent. An unattended chat has no person who
@@ -84,7 +88,7 @@ A scoped task needs only a few sentences. Set a report length only when your con
 
 Give one dispatch one phase, fix, or question; run multi-phase work as sequential dispatches. After you collect the result, suite-level or project-wide gates are yours to run${has("bash") ? ", and so is publication: a child leaves its changes uncommitted unless its prompt names publication" : ""}.
 
-When you have already diagnosed a fix, name the files, lines, and change.${unattendedChat ? "" : `
+${EVIDENCE_RULE}${unattendedChat ? "" : `
 
 The user sees the subagent's output as it streams.`}`;
 
