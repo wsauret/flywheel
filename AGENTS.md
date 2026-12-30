@@ -175,6 +175,8 @@ The unit suite has no runtime limit. Do not measure, report, or optimize its tot
 
 ### Evidence and independent checks
 
+For examples of checking a rule after each step in every ordering of two short sequences, see `tests/helpers/interleavings.ts` and its callers. They compare incremental state with fresh replay and check which subscribers receive each change.
+
 Fakes can test how Flywheel handles an input. Source checks can guard architecture, provenance, or platform constraints. Neither proves what a real boundary does. Exercise that boundary before claiming its behavior.
 
 During code review, use `reviewer-uat` if normal checks leave a specific user-visible cross-client, recovery, concurrency, or persistent-state interaction unproven. Give it acceptance criteria, changed paths, and runnable commands, not source or an implementation theory. Ask it to try one adjacent sequence that could disprove the claim, such as reconnecting before a write completes. Have it report the steps and observed state or the blocker. Respect its stop rules. This does not replace your own checks.

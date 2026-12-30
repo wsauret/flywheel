@@ -10,7 +10,9 @@ import { createEventProjection, parseProjectionFact, reduceEvents } from "../../
 import { asAsyncEventReadSurface, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types";
 import { InvariantViolation } from "../../../../../src/infra/guards/invariant";
 import { extractContent, resolveToolContentReference } from "../../../../../src/infra/substrate/runtime-facts/tool-content";
+import { interleavings } from "../../../../helpers/interleavings.js";
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js";
+import { countStateRequests } from "../../../../helpers/state-requests.js";
 import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js";
 
 describe("createEventProjection", () => {
@@ -70,24 +72,45 @@ describe("createEventProjection", () => {
     expect(() => reduceEvents(events, { ...definition, reduce: () => { throw new Error("broken reducer") } })).toThrow("broken reducer")
   })
 
-  test("advances selected aggregates together in committed order and ignores unrelated pushes", async () => {
-    const events = [
-      fact(1),
-      { ...fact(2), aggregateId: "session:s2" },
-      { ...fact(3), aggregateId: "session:other" },
-    ]
-    const projection = createEventProjection(asAsyncEventReadSurface(inMemoryEventReader(events)), {
-      aggregateIds: ["session:s1", "session:s2"],
-      initialState: (): PositionState => ({ positions: [] }),
-      reduce: (state, event) => ({ positions: [...state.positions, event.position] }),
+  for (const history of interleavings(["s1", "s1"], ["s2", "s2"])) {
+    test(`selected aggregates match fresh replay through each rename: ${history.join(", ")}`, async () => {
+      const events: StoredFact[] = []
+      const reads = countStateRequests(asAsyncEventReadSurface(inMemoryEventReader(events)))
+      const project = () => createEventProjection(reads.reader, {
+        aggregateIds: ["session:s1", "session:s2"],
+        initialState: (): string[] => [],
+        reduce: (labels, event) => [...labels, String(event.payload.label)],
+      })
+      const projection = project()
+      const expected: string[] = []
+      const append = (sessionId: string, label: string) => {
+        const position = events.length + 1
+        const event: StoredFact = {
+          ...fact(position), sessionId, aggregateId: `session:${sessionId}`,
+          seq: events.filter((entry) => entry.sessionId === sessionId).length + 1,
+          type: "session.label.updated", actor: "flywheel", timestamp: position,
+          payload: { label, name: label, shortLabel: label, lastUpdated: new Date(position).toISOString() },
+        }
+        events.push(event)
+        return event
+      }
+      for (const [index, sessionId] of history.entries()) {
+        const unrelated = index === 2 ? append("other", "Unrelated") : undefined
+        if (unrelated) expect(await project().replay()).toEqual(expected)
+        const label = `${sessionId} rename ${index}`
+        const event = append(sessionId, label)
+        if (unrelated) {
+          reads.take()
+          expect(await projection.apply(unrelated)).toEqual(expected)
+          expect(reads.take()).toEqual([])
+        }
+        expected.push(label)
+        const incremental = unrelated ? await projection.apply(event) : await projection.replay()
+        expect(incremental).toEqual(expected)
+        expect(await project().replay()).toEqual(incremental)
+      }
     })
-    expect(await projection.replay()).toEqual({ positions: [1, 2] })
-    events.push({ ...fact(4), aggregateId: "session:s2" })
-    expect(await projection.apply(events[2]!)).toEqual({ positions: [1, 2] })
-    expect(await projection.apply(events[3]!)).toEqual({ positions: [1, 2, 4] })
-    events.push(fact(5))
-    expect(await projection.replay()).toEqual({ positions: [1, 2, 4, 5] })
-  })
+  }
 
   test("a replay asked for after a catch-up started never joins it", async () => {
     const events = [fact(1)]

@@ -6,6 +6,7 @@ import { statusCursor, type StatusView } from "../../../../src/protocol/session/
 import { sessionCursor } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import type { StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import type { SessionCatalogRow } from "../../../../src/protocol/runtime/app-service-types.js"
+import { interleavings } from "../../../helpers/interleavings.js"
 import { runtimeQuery } from "../../../helpers/runtime-dispatch.js"
 import { statusView } from "../../../helpers/runtime-views.js"
 import { readyCatalogRow } from "../../../helpers/session-catalog.js"
@@ -108,33 +109,39 @@ describe("the listed chats of an open project", () => {
   })
 
   // The account feed, each open Projects view, and the count before an act on a project follow the same open project.
-  test("every follower hears each change, whichever began last and whichever ended", async () => {
-    const h = followed()
-    const feed = h.follow()
-    try {
-      await feed.listed.load()
-      await h.publish("chat-0", statusView("generating"))
-      const view = h.follow()
-      await view.listed.load()
-      const heard = async (change: () => Promise<void>) => {
-        feed.changed.length = 0
-        view.changed.length = 0
-        await change()
-        return { feed: feed.changed.flat(), view: view.changed.flat() }
+  for (const steps of interleavings([["feed", "join"], ["feed", "release"]], [["view", "join"], ["view", "release"]])) {
+    test(`only current followers hear each change: ${steps.map((step) => step.join(" ")).join(", ")}`, async () => {
+      const h = followed()
+      const active = new Map<string, ReturnType<typeof h.follow>>()
+      const heard: string[][] = []
+      const check = (id: string) => {
+        expect(heard.splice(0).sort()).toEqual([...active.keys()].sort().map((who) => [who, id]))
       }
-      expect(await heard(() => h.publish("chat-0", statusView("idle")))).toEqual({ feed: ["chat-0"], view: ["chat-0"] })
-      view.listed.release()
-      expect(await heard(() => h.publish("chat-0", statusView("generating")))).toEqual({ feed: ["chat-0"], view: [] })
-      expect(await heard(async () => {
-        h.f.metadata.set("chat-1", durableRow("chat-1", { label: "Renamed" }))
-        h.f.notify({ kind: "changed", sessionIds: ["chat-1"] })
-        await flush()
-      })).toEqual({ feed: ["chat-1"], view: [] })
-      expect(feed.listed.row("chat-1")).toMatchObject({ title: "Renamed" })
-    } finally {
-      await h.close()
-    }
-  })
+      try {
+        for (const [index, [who, action]] of steps.entries()) {
+          if (action === "join") {
+            const follower = h.follow({ changed: (ids) => { heard.push([who, ...ids]) } })
+            active.set(who, follower)
+            await follower.listed.load()
+            heard.length = 0
+          } else {
+            active.get(who)!.listed.release()
+            active.delete(who)
+          }
+          await h.publish("chat-0", statusView(index % 2 === 0 ? "generating" : "idle"))
+          check("chat-0")
+          const label = `Renamed ${index}`
+          h.f.metadata.set("chat-1", durableRow("chat-1", { label }))
+          h.f.notify({ kind: "changed", sessionIds: ["chat-1"] })
+          await flush()
+          check("chat-1")
+          for (const { listed } of active.values()) expect(listed.row("chat-1")).toMatchObject({ title: label })
+        }
+      } finally {
+        await h.close()
+      }
+    })
+  }
 
   // The project state sends the stored fact and the change of the catalog as two messages. A row
   // between them would file the chat by its creation, and a cursor on it would lose its neighbour.
