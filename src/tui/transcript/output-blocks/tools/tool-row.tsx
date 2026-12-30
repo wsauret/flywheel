@@ -30,7 +30,8 @@ import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
 import { disclosedCommand, fileChangeDetail, fileChangeHeading, isShellMutationRunning, rowPresentation, rowWritePolicy, selectFileChangeBody } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { mergeableRead, readRowLabel, readSummaryLabel, type CallLine } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
 import { splitLines } from "../markdown/format-token.js"
-import { liveExecutionOutput, toolRowBody } from "./tool-row-body.js"
+import { createLiveOutput } from "./live-output.js"
+import { toolRowBody } from "./tool-row-body.js"
 import { createVisibleFetch } from "./visible-fetch.js"
 import { MutationEvidencePreview } from "./diff-preview.js"
 import { BlankVerticalBarBorder, TreeRailBorder } from "../border.js"
@@ -101,7 +102,8 @@ export function ToolRow(props: ToolRowProps) {
   // that churn, so formatting reruns only when what it reads changes.
   const rowBody = createMemo(() => toolRowBody(props.tool, { hideOutput: props.hideOutput, streamingToolText: props.streamingToolText }))
   const authored = createMemo(() => rowBody().disclosesInvocation)
-  const liveOutput = createMemo(() => authored() ? undefined : liveExecutionOutput(props.tool, props.streamingToolText))
+  const shownLive = createLiveOutput(() => props.tool, () => props.streamingToolText)
+  const liveOutput = () => authored() ? undefined : shownLive()
   const hasInlineInvocationBody = createMemo(() => props.line === undefined && rowBody().inline)
   const hasExpandableOutput = createMemo(() => props.line === undefined && rowBody().expandable)
   const identity = createMemo(() => rowBody().identity)

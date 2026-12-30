@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, Index, on, onCleanup, onMount, 
 
 import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
 import { contextContentsCommand, countThatFit, type HeaderRow } from "../../../../../src/protocol/client/session/header/header-composition.js"
+import { branchUpdating } from "../../../../../src/protocol/git/held-git-directories.js"
 import { totalValueCopy } from "../../../../../src/protocol/client/session/header/session-readings.js"
 import type { sessionLocationOf } from "../../../client/session/view-state.js"
 import { actionKey } from "../../../client/action-key.js"
@@ -74,6 +75,7 @@ export function HeaderReadings(props: { readonly children: JSX.Element; readonly
   const [open, setOpen] = createSignal<Popover>()
   const available = createMemo(() => ({ context: context() !== undefined, "total-value": totalValue() !== null, more: showLocation() || hidden().length > 0 }))
   createEffect(on(available, (can) => { const shown = untrack(open); if (shown && !can[shown]) setOpen(undefined) }))
+  const oldBranch = createMemo(() => branchUpdating(client.state().git, props.location?.directory))
   const chat = createMemo(() => client.state().sessionId)
   createEffect(on(chat, () => setOpen(undefined), { defer: true }))
   let popoverOwner: HTMLElement | undefined
@@ -204,7 +206,7 @@ export function HeaderReadings(props: { readonly children: JSX.Element; readonly
               <dl class="toolbar-more-location">
                 <dt>Project</dt><dd>{projectName()}</dd>
                 <Show when={props.location?.worktree}>{(directory) => <><dt>Linked directory</dt><dd title={props.location?.directory}>{directory()}</dd></>}</Show>
-                <Show when={props.location?.branch}>{(branch) => <><dt>Branch</dt><dd>{branch()}</dd></>}</Show>
+                <Show when={props.location?.branch}>{(branch) => <><dt>Branch</dt><dd classList={{ "reading-muted": oldBranch() }} title={oldBranch() ? `${branch()}, updating` : undefined}>{branch()}<Show when={oldBranch()}><span class="visually-hidden">, updating</span></Show></dd></>}</Show>
               </dl>
             </Show>
             <Key each={hidden()} by="id">{(row) => (

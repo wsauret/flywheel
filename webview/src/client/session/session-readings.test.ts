@@ -8,6 +8,7 @@ import type { BudgetView } from "../../../../src/protocol/session/budget-protoco
 import type { StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
 import type { RuntimeSessionViewsResult, RuntimeUiPatchPayload } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import type { GitView } from "../../../../src/protocol/git/git-protocol-types.js"
+import { branchUpdating } from "../../../../src/protocol/git/held-git-directories.js"
 import { createRuntimeSession } from "./session.js"
 import { fakeLanes, LANE_BREAK } from "../../../../tests/helpers/fake-lanes.js"
 import { jest } from "bun:test"
@@ -230,19 +231,23 @@ function scriptedConnection() {
   }
 }
 
-test("workspace Git updates retain every directory and replace its branch without changing session selection", async () => {
+test("a directory that a Git view leaves out keeps its last branch, marked as updating, until a view holds it again, without changing session selection", async () => {
   const link = scriptedConnection()
   const session = createRuntimeSession({ connection: link.connection })
+  const shown = (path: string) => [session.git.directories[path]?.branch, session.git.directories[path]?.worktreeRoot, branchUpdating(session.git, path)]
+  const publish = async (directories: GitView["directories"]) => { link.gitChanged({ directories }); await settle() }
   try {
     await settle()
     const selected = session.sessionId
-    link.gitChanged({ directories: { "/scratch/project": { branch: "main" }, "/linked": { branch: "feature", worktreeRoot: "/linked" } } })
-    await settle()
-    assert.equal(session.git.directories["/linked"]?.branch, "feature")
-    assert.equal(session.git.directories["/scratch/project"]?.branch, "main")
-    link.gitChanged({ directories: { "/linked": { branch: "switched", worktreeRoot: "/linked" } } })
-    await settle()
-    assert.equal(session.git.directories["/linked"]?.branch, "switched")
+    await publish({ "/scratch/project": { branch: "main" }, "/linked": { branch: "feature", worktreeRoot: "/linked" } })
+    assert.deepEqual([shown("/scratch/project"), shown("/linked")], [["main", undefined, false], ["feature", "/linked", false]])
+    // A restarted service holds the project root before it holds the session's directory again.
+    await publish({ "/scratch/project": { branch: "next" } })
+    assert.deepEqual([shown("/scratch/project"), shown("/linked")], [["next", undefined, false], ["feature", "/linked", true]])
+    await publish({ "/linked": { branch: "switched", worktreeRoot: "/linked" } })
+    assert.deepEqual(shown("/linked"), ["switched", "/linked", false])
+    await publish({ "/linked": {} })
+    assert.deepEqual(shown("/linked"), [undefined, undefined, false], "a directory that is there without a branch has none")
     assert.equal(session.sessionId, selected)
   } finally { session.dispose() }
 })

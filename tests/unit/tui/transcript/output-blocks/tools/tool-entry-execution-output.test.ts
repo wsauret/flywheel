@@ -131,6 +131,33 @@ describe("tool entry execution output", () => {
     } finally { result.renderer.destroy() }
   })
 
+  it("keeps the opened live lines of a standalone call through settlement until its result is read", async () => {
+    const { batch, createSignal } = await import("solid-js")
+    const { createStore, reconcile } = await import("solid-js/store")
+    const running = pendingBashEntry("standalone")
+    const live = Array.from({ length: 40 }, (_, line) => `live ${line}`).join("\n")
+    const [block, setBlock] = createSignal<ToolEntryType>(running)
+    const [streamingToolText, stream] = createStore<{ [id: string]: { content: string } }>({ [running.id]: { content: live } })
+    const result = await renderToolEntry(block, { height: 60, streamingToolText })
+    const body = () => result.captureCharFrame().split("\n").slice(1)
+    try {
+      await result.renderOnce()
+      await result.mockMouse.click(8, 0)
+      await result.mockMouse.moveTo(79, 59)
+      await result.renderOnce()
+      const before = body()
+      expect(before.filter((line) => line.includes("live "))).toHaveLength(40)
+      batch(() => { stream(reconcile({})); setBlock({ ...running, status: "completed", content: live, contentOmittedLines: 50 }) })
+      await result.renderOnce()
+      await result.renderOnce()
+      expect(body()).toEqual(before)
+      setBlock({ ...running, status: "completed", content: "the whole result" })
+      await result.renderOnce()
+      expect(body().join("\n")).toContain("the whole result")
+      expect(body().join("\n")).not.toContain("live ")
+    } finally { result.renderer.destroy() }
+  })
+
   it("lets a reader close an omitted standalone result before the fetch completes", async () => {
     const { createSignal } = await import("solid-js")
     const [block, setBlock] = createSignal<ToolEntryType>({

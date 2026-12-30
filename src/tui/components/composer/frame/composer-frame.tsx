@@ -115,13 +115,15 @@ interface ComposerFrameProps {
    *  separated from the body by a divider rule. 0 hides the section. */
   popupHeight?: number
   popup?: JSX.Element
+  /** Says in the divider under the popup what the popup waits for, so no row moves for it. */
+  popupNote?: string | undefined
   children: JSX.Element
 }
 
 export function ComposerFrame(props: ComposerFrameProps): JSX.Element {
   const popupHeight = () => props.popupHeight ?? 0
   const topBorder = createMemo(() => topBorderContent(props.theme, props.width, props.topRightChunks()))
-  const divider = createMemo(() => dividerContent(props.theme, props.width))
+  const divider = createMemo(() => dividerContent(props.theme, props.width, props.popupNote))
   const bottomBorder = createMemo(() => bottomBorderContent(props.theme, props.width, props.bottomLeftChunks(), props.bottomRightChunks()))
   const labelWidth = (label: ComposerControlLabel) => {
     const chunks = label === "topRight" ? props.topRightChunks() : label === "bottomLeft" ? props.bottomLeftChunks() : props.bottomRightChunks()

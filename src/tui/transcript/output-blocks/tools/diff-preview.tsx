@@ -5,7 +5,7 @@ import { RGBA, ScrollBoxRenderable, StyledText, bg as stBg, fg as stFg, type Box
 import { renderHunk, renderTypedDiffRows, type DiffSyntaxHighlighter } from "@tui/adapters/color-diff"
 import { parseUnifiedDiff, type Hunk, type TypedDiffRow } from "@tui/adapters/diff-parser"
 import { fileName } from "@infra/substrate/output/tools/tool-row-header.js"
-import { diffFileAnnotation, diffPreviewTruncated, fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, unlistedFilesText, type FileChangeBody, type FileDiffFile, type FileWritePolicy, type OmissionReason } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { diffFileAnnotation, diffPreviewTruncated, fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, unlistedFilesText, type FileDiffFile, type FileWritePolicy, type OmissionReason } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import type { MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
 import { useMutationEvidence } from "@tui/context/mutation-evidence.js"
@@ -322,7 +322,6 @@ export function MutationEvidencePreview(props: {
   onToggleFile?: (index: number) => void
   diffColors?: Accessor<DiffColorMode>
   onTruncated?: (index: number, truncated: boolean) => (() => void) | undefined
-  pendingProposal?: Extract<FileChangeBody, { kind: "proposed" }>
   hideSingleHeading?: boolean
   showActions?: boolean
 }) {
@@ -412,11 +411,6 @@ export function MutationEvidencePreview(props: {
   const omissions = createMemo(() => files()?.files.flatMap(entry => entry.kind === "omitted" ? [{ path: entry.displayPath, reason: entry.reason }] : []) ?? [])
   const disclosure = useBlockDisclosure()
   const directoryKey = (path: string) => `${props.ownerId}#directory:${path}`
-  const pending = () => props.pendingProposal !== undefined
-    && parsedOf(entries().map((_, index) => index)).files.every(file => file.rows.length === 0 && file.hunks.length === 0 && file.evidenceStatus !== "omitted"
-      && file.evidenceStatus !== "unavailable" && file.evidenceStatus !== "error")
-    && files()?.status !== "unavailable" && files()?.status !== "error"
-    && handle() !== undefined
   const acquireNearby = () => untrack(() => {
     const current = handle()
     if (!current || !tail || !root) return
@@ -467,24 +461,18 @@ export function MutationEvidencePreview(props: {
   }
   return (
     <box ref={(box: BoxRenderable) => { root = box }} flexDirection="column" flexShrink={0}>
-      {pending() ? <text fg={theme.textMuted} selectable={false}>Proposed changes</text> : null}
-      <Show when={!pending()}>
-        <Index each={groups().directories}>{(group, index) => {
-          const expanded = () => disclosure.disclosure(directoryKey(group().directory.path)) === true
-          const toggle = useUnifiedToggle(() => true, () => disclosure.setDisclosure(directoryKey(group().directory.path), !expanded()), () => false)
-          return <box flexDirection="column" flexShrink={0} marginTop={index > 0 ? 1 : 0}>
-            <box flexShrink={0} {...toggle.handlers}>
-              <text fg={toggle.hovered() ? theme.text : theme.textMuted}>{`   ${group().label} ${expanded() ? "▾" : "▸"}`}</text>
-            </box>
-            <Show when={expanded()}><box flexDirection="column" flexShrink={0} paddingLeft={2}><EntryDiffs indexes={group().members} /></box></Show>
+      <Index each={groups().directories}>{(group, index) => {
+        const expanded = () => disclosure.disclosure(directoryKey(group().directory.path)) === true
+        const toggle = useUnifiedToggle(() => true, () => disclosure.setDisclosure(directoryKey(group().directory.path), !expanded()), () => false)
+        return <box flexDirection="column" flexShrink={0} marginTop={index > 0 ? 1 : 0}>
+          <box flexShrink={0} {...toggle.handlers}>
+            <text fg={toggle.hovered() ? theme.text : theme.textMuted}>{`   ${group().label} ${expanded() ? "▾" : "▸"}`}</text>
           </box>
-        }}</Index>
-      </Show>
-      <Show when={pending() || parsed().files.length > 0 || omissions().length > 0}>
-        <Show when={pending()} fallback={<box flexDirection="column" flexShrink={0} marginTop={groups().directories.length > 0 ? 1 : 0}><EntryDiffs indexes={groups().ungrouped} omissions={omissions()} /></box>}>
-          <DiffPreview parsed={parseDiffs(props.pendingProposal?.proposedDiff.files ?? [], props.expanded, props.writes)} omissions={omissions()}
-            onToggleFile={props.onToggleFile} onTruncated={props.onTruncated} diffColors={props.diffColors} fileCount={props.evidence.applied} />
-        </Show>
+          <Show when={expanded()}><box flexDirection="column" flexShrink={0} paddingLeft={2}><EntryDiffs indexes={group().members} /></box></Show>
+        </box>
+      }}</Index>
+      <Show when={parsed().files.length > 0 || omissions().length > 0}>
+        <box flexDirection="column" flexShrink={0} marginTop={groups().directories.length > 0 ? 1 : 0}><EntryDiffs indexes={groups().ungrouped} omissions={omissions()} /></box>
       </Show>
       <For each={files()?.files.filter(entry => entry.kind === "not_applied")}>{entry =>
         <text fg={theme.textMuted}>{`  ${entry.path} not applied (${entry.reason})`}</text>
@@ -496,11 +484,11 @@ export function MutationEvidencePreview(props: {
           <Match when={files()?.status === "error"}>
             <box paddingLeft={2} flexDirection="row"><text fg={theme.textMuted}>Could not load change evidence.</text><Button label="Retry" onPress={() => { void handle()?.loadFiles() }} /></box>
           </Match>
-          <Match when={!pending() && (files()?.status === "idle" || files()?.status === "loading")}><text fg={theme.textMuted}>{"  Loading..."}</text></Match>
+          <Match when={files()?.status === "idle" || files()?.status === "loading"}><text fg={theme.textMuted}>{"  Loading..."}</text></Match>
           <Match when={files()?.status === "ready" && files()?.nextOffset !== null}><text fg={theme.textMuted}>{"  More files..."}</text></Match>
         </Switch>
       </box>
-      <Show when={!pending() && unlistedFilesText(props.evidence)}>{text => <text fg={theme.textMuted} marginTop={1}>{`  ${text()}`}</text>}</Show>
+      <Show when={unlistedFilesText(props.evidence)}>{text => <text fg={theme.textMuted} marginTop={1}>{`  ${text()}`}</text>}</Show>
     </box>
   )
 }

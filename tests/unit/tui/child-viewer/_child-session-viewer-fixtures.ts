@@ -1,3 +1,4 @@
+import { projectFilesFrom } from "../../../helpers/project-files.js"
 import type { createChildViewerOpener } from "../../../../src/tui/child-viewer/create-child-viewer-opener.js"
 import { createChatSubmissions } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import type { SessionSurface } from "../../../../src/tui/hooks/state/sessions/create-session-surface.js"
@@ -76,7 +77,7 @@ export function viewerComposer(overrides: Partial<ViewerComposerHost> = {}): Vie
     dispatchableNames: () => ["effort", "settings", "config", "set", "help", "resume"],
     commandFrequency: () => new Map([["settings", 3]]),
     history: { entries: () => ["earlier message"], add: () => {} },
-    projectFiles: async () => [],
+    projectFiles: projectFilesFrom(),
     clipboard: { copy: async () => "clipboard", readImage: async () => null }, attachSlot: createComposerAttachSlot(), report: () => {}, ...overrides,
   }
 }

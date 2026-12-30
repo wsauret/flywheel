@@ -1,4 +1,5 @@
 import type { ModuleRowAction } from "../../../protocol/protocol-module.js"
+import type { Held } from "../../../protocol/client/reading.js"
 import type { ProjectFileEntry } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { Accessor, Component } from "solid-js"
 import type { ChatInput, ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
@@ -47,6 +48,12 @@ export type ShellPrompt = { readonly problem: string } | {
   readonly run: (command: string) => Promise<string | undefined>
 }
 
+/** Follows an `@` query with the project files and folders that the runtime ranks for it. An undefined query clears them. */
+export type ProjectFiles = (query: Accessor<string | undefined>) => {
+  readonly held: Accessor<Held<readonly ProjectFileEntry[]>>
+  refresh(): Promise<void>
+}
+
 export interface ComposerProps {
   ref?: (handle: ComposerHandle) => void
   foregroundId: Accessor<string | undefined>
@@ -61,8 +68,7 @@ export interface ComposerProps {
   dispatchableNames: () => string[]
   /** Full slash-command catalog for the suggestion popup; value is the dispatchable slash text. */
   slashCatalog: readonly CommandOption[]
-  /** The runtime's ranked project files and folders for an `@` query. */
-  projectFiles: (query: string) => Promise<readonly ProjectFileEntry[]>
+  projectFiles: ProjectFiles
   /** Shell keyboard slot the prompt popups claim keys through while open. */
   promptPopupKeySlot: ComposerPopupKeySlot
   /** Where `/attach` hands the files it picked, once the prompt is mounted. */

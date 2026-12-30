@@ -44,6 +44,38 @@ const GithubStatusViewSchema = Schema.NullOr(Schema.Struct({
 }))
 export type GithubStatusView = typeof GithubStatusViewSchema.Type
 
+/** Why the last reading of a directory still stands: the service that now runs asks GitHub, or failed to get an answer. */
+type GithubUnanswered = "asking" | GithubEmptyReason
+
+interface HeldDirectory {
+  readonly branch: string
+  readonly reading: GithubReading
+  readonly newer?: GithubUnanswered
+}
+
+/** The view as a client holds it. */
+type HeldGithubStatus = { readonly directories: { readonly [directory: string]: HeldDirectory } } | null
+
+const FAILURES: ReadonlySet<GithubEmptyReason> = new Set(["gh-missing", "signed-out", "failed"])
+
+/** A restarted service knows no reading until GitHub answers it, and a failure to get one never replaces what GitHub
+ *  answered before. So a directory that `fresh` leaves out, or for which it only has a failure, keeps its last answer. */
+function settle(last: HeldGithubStatus, fresh: HeldGithubStatus): HeldGithubStatus {
+  if (last === null || fresh === null) return fresh
+  const kept = Object.entries(last.directories).flatMap(([directory, entry]) => {
+    const newer = unanswered(entry, fresh.directories[directory])
+    return newer === undefined ? [] : [[directory, { ...entry, newer }] as const]
+  })
+  return { directories: { ...fresh.directories, ...Object.fromEntries(kept) } }
+}
+
+/** What keeps `last` in place of `next`, or undefined when `next` replaces it. */
+function unanswered(last: HeldDirectory, next: HeldDirectory | undefined): GithubUnanswered | undefined {
+  if (next === undefined) return "asking"
+  if (next.branch !== last.branch || last.reading.kind !== "commit" || next.reading.kind !== "empty" || !FAILURES.has(next.reading.reason)) return undefined
+  return next.reading.reason
+}
+
 const githubStatusDomain = defineProtocolDomain({
   domain: "github_status",
   scope: "workspace",
@@ -56,7 +88,8 @@ const githubStatusDomain = defineProtocolDomain({
     deadline: "control",
   },
   patch: Schema.Struct({ kind: Schema.Literal("github_status.changed"), status: GithubStatusViewSchema }),
-  view: { snapshot: (result) => result.status, patch: (payload) => payload.status },
+  view: { snapshot: (result): HeldGithubStatus => result.status, patch: (payload): HeldGithubStatus => payload.status },
+  settle,
 })
 
 export const githubStatusCursor = (): RuntimeCursorIdentity => ({ scope: "workspace", domain: githubStatusDomain.domain })
@@ -85,7 +118,11 @@ function commitValue({ read, directory, branch }: HeaderViews, show: (commit: Ex
   if (status === undefined) return nothing("checked only while shown")
   const entry = status.directories[directory]
   if (entry?.branch !== branch) return nothing("asking GitHub")
-  return entry.reading.kind === "empty" ? nothing(EMPTY_WORDS[entry.reading.reason]) : show(entry.reading)
+  if (entry.reading.kind === "empty") return nothing(EMPTY_WORDS[entry.reading.reason])
+  const value = show(entry.reading)
+  if (entry.newer === undefined) return value
+  const why = entry.newer === "asking" ? "updating" : EMPTY_WORDS[entry.newer]
+  return { ...value, parts: value.parts.map(({ text }) => ({ text, tone: "muted" })), words: `${value.words}, ${why}` }
 }
 
 function pullRequestValue(views: HeaderViews): HeaderReadingValue {

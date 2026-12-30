@@ -15,7 +15,7 @@ import type { RuntimeAuthStatusSnapshotResult } from "../../../../src/protocol/a
 import { isInterruptible, offeredSessionControls, replyWaitLabel, type OfferedSessionControls } from "../../../../src/protocol/client/work/session-controls.js"
 import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { GitAiAttributionStatus } from "../../../../src/protocol/git/git-ai-attribution-protocol-types.js"
-import type { GitView } from "../../../../src/protocol/git/git-protocol-types.js"
+import type { HeldGitView } from "../../../../src/protocol/git/held-git-directories.js"
 import type { UpdateStatusView } from "../../../../src/protocol/runtime/update-protocol-types.js"
 import { isWorkingStatus, type StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
 import type { BackgroundIndexState } from "../../../../src/protocol/client/work/background-index.js"
@@ -167,7 +167,7 @@ export interface ClientViewState extends ShownReadings {
   readonly projectShell?: SessionState["projectShell"]
   readonly runtimeVersion?: string
   readonly runtimeBuildId?: string | null
-  readonly git: GitView
+  readonly git: HeldGitView
   /** The open session's branch, when its execution directory is on one. */
   readonly branch?: string
 }

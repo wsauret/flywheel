@@ -3,6 +3,7 @@ import { blockIdentity } from "../../../../protocol/transcript/block-identity.js
 import { disclosedCommand } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { isReviewNoticeEntry, isStretchNoticeEntry } from "../../../../protocol/transcript/notice-rows.js"
 import type { ToolRenderEntry } from "../tool-entry-helpers.js"
+import { liveExecutionOutput } from "./live-output.js"
 
 interface ToolRowBodyOptions {
   /** The row never discloses output, as a subagent-group child. */
@@ -27,13 +28,6 @@ export interface ToolRowBody {
   readonly inline: boolean
   /** The row opens to show the files a review notice reports it wrote. */
   readonly disclosesEvidence: boolean
-}
-
-/** The output a running call streams. A call whose arguments still stream
- *  has none yet. */
-export function liveExecutionOutput(tool: ToolRenderEntry, streamingToolText: ToolRowBodyOptions["streamingToolText"]): string | undefined {
-  if (tool.status === "streaming") return undefined
-  return streamingToolText?.[tool.id]?.content
 }
 
 /** Authored text replaces the receipt, including while the text awaits hydration. */

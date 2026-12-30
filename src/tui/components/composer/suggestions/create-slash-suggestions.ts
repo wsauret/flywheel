@@ -22,6 +22,7 @@ export interface SlashSuggestionsOptions {
   dispatchableTokens: () => ReadonlySet<string>
 }
 
+/** What the prompt's popup asks of the list that is open in it. */
 export interface SlashSuggestionsHook {
   visible: () => boolean
   matches: () => readonly CommandOption[]
@@ -39,6 +40,16 @@ export interface SlashSuggestionsHook {
   completedText: () => string | undefined
   /** Hide the popup for the current token; typing a different token reopens it. */
   dismiss: () => void
+  /** What the list waits for while rows show. */
+  note?: () => string | undefined
+  /** The one line that stands in place of the rows. The action keys and presses go to it, and do nothing while it waits. */
+  placeholder?: () => SuggestionsPlaceholder | undefined
+}
+
+export interface SuggestionsPlaceholder {
+  readonly text: string
+  /** Reads again after a failure. Absent while the list is read. */
+  readonly retry?: () => void
 }
 
 /** Suggestion state for the slash-command popup above the prompt. Matching

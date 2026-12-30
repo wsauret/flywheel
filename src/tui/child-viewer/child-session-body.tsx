@@ -184,6 +184,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
       <Show when={props.agentKind !== "workflow-agent" || props.messaging.shown()}>
         <ComposerFrame theme={theme} width={props.width} bodyHeight={props.messaging.shown() ? geometry().height : outcomeNoticeLines()}
           popupHeight={props.messaging.shown() ? editor.popupHeight() : 0}
+          popupNote={editor.popupNote()}
           popup={<editor.Popup width={geometry().width} />}
           topRightChunks={border.topRightChunks} bottomLeftChunks={border.bottomLeftChunks} bottomRightChunks={border.bottomRightChunks}
           controls={border.controls} onMouseDown={() => { if (props.messaging.shown()) props.input.focus() }}

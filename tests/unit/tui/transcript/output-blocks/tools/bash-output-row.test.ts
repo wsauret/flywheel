@@ -1,5 +1,5 @@
 import { describe, expect, it, mock, spyOn } from "bun:test"
-import { TextAttributes, type CapturedFrame } from "@opentui/core"
+import { TextAttributes, TextRenderable, type CapturedFrame, type Renderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { createComponent } from "solid-js/web"
 import * as toolDetailHighlight from "../../../../../../src/tui/adapters/tool-detail-highlight.js"
@@ -9,6 +9,7 @@ import flywheelThemeJson from "../../../../../../src/protocol/settings/themes/fl
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 import { terminalTranscript } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import { bashPresentation, CWD, renderBashRow } from "./_bash-row-render.js"
+import { renderToolRun } from "./_tool-entry-render.js"
 
 const theme = resolveTheme(flywheelThemeJson, "dark")
 
@@ -436,7 +437,6 @@ describe("bash output rows", () => {
       expect(result.captureCharFrame()).toContain("bun run dev")
       expect(result.captureCharFrame()).toContain("Stop")
       expect(result.captureCharFrame()).not.toContain("server ready")
-      const { TextRenderable } = await import("@opentui/core")
       const descendants: unknown[] = [result.renderer.root]
       let textRenderableCount = 0
       for (const node of descendants) {
@@ -592,6 +592,51 @@ describe("bash output rows", () => {
     } finally {
       result.renderer.destroy()
     }
+  })
+
+  // The transcript store keeps the last live text in `content` beside the omission until the body is read.
+  it("keeps the opened live lines in the same text and scroll place through settlement until the result replaces them", async () => {
+    const { batch, createSignal } = await import("solid-js")
+    const { createStore, reconcile } = await import("solid-js/store")
+    const running = pendingBashRow("bash-settles")
+    const live = Array.from({ length: 80 }, (_, line) => `live ${line}`).join("\n")
+    const [tool, setTool] = createSignal<ToolEntry>(running)
+    const [streaming, setStreaming] = createStore<{ [id: string]: { content: string } }>({ [running.id]: { content: live } })
+    const hydrate = mock((_blockId: string) => {})
+    const result = await renderToolRun(() => ({ kind: "toolRun", id: "run", status: "active", children: [tool()], timestamp: 1, closed: false }), { streamingToolText: streaming, onHydrateBody: hydrate, height: 20, scroll: true })
+    const text = () => {
+      const nodes: Renderable[] = [result.renderer.root]
+      for (const node of nodes) nodes.push(...node.getChildren())
+      return nodes.find((node) => node instanceof TextRenderable && node.plainText.includes("live 79"))
+    }
+    const lines = () => result.captureCharFrame().split("\n")
+    try {
+      await result.renderOnce()
+      await result.mockMouse.click(8, lines().findIndex((line) => line.includes("bun run test")))
+      await result.mockMouse.moveTo(79, 19)
+      await result.renderOnce()
+      result.scrollTo(40)
+      await result.renderOnce()
+      const before = lines()
+      const node = text()
+      expect(before.filter((line) => line.includes("live "))).toHaveLength(20)
+      const settled: ToolEntry = { ...running, status: "completed", content: live, contentOmittedLines: 90 }
+      batch(() => { setStreaming(reconcile({})); setTool(settled) })
+      await result.renderOnce()
+      expect(lines()).toEqual(before)
+      expect(result.scrollTop()).toBe(40)
+      expect(text()).toBe(node!)
+      expect(hydrate).toHaveBeenCalledWith(`tool:${running.id}`)
+      // A failed read answers nothing, so the row stays.
+      await result.renderOnce()
+      expect(lines()).toEqual(before)
+      expect(result.scrollTop()).toBe(40)
+      const { contentOmittedLines: _omitted, ...answered } = settled
+      setTool({ ...answered, content: "the whole result" })
+      await result.renderOnce()
+      expect(lines().join("\n")).toContain("the whole result")
+      expect(lines().join("\n")).not.toContain("live ")
+    } finally { result.renderer.destroy() }
   })
 
   it("does not hydrate a collapsed wire-omitted row until it is expanded", async () => {

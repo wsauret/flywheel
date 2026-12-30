@@ -22,7 +22,7 @@ type HeaderEdit = HeaderChange | { readonly kind: "tabs"; readonly count: number
 type HeaderSession = Pick<SessionSurface, "budget" | "summary" | "elapsed">
 
 type HeaderSignals = Pick<ShellSignals,
-  | "branch" | "budgetView" | "elapsed" | "foregroundId" | "foregroundSummary" | "modules" | "outputView"
+  | "branch" | "branchUpdating" | "budgetView" | "elapsed" | "foregroundId" | "foregroundSummary" | "modules" | "outputView"
   | "projectRoot" | "runtimeHealth" | "sessionRow" | "sessionState"
 > & {
   readonly display: Pick<ShellSignals["display"], "compactionThreshold">
@@ -117,6 +117,7 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
         project: projectNameOf(signals.projectRoot()),
         directory: (id === undefined ? undefined : signals.sessionRow(id)?.executionCwd) ?? signals.projectRoot(),
         branch: signals.branch(id),
+        branchUpdating: signals.branchUpdating(id),
         read: createDomainReader(signals.modules, sessionId, () => signals.runtimeHealth().kind !== "faulted"),
       },
     })

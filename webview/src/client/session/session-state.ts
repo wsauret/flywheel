@@ -7,7 +7,7 @@ import type { RuntimeAuthStatusSnapshotResult } from "../../../../src/protocol/a
 import type { UpdateStatusView } from "../../../../src/protocol/runtime/update-protocol-types.js"
 import type { RuntimeUiSnapshot } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import type { GitAiAttributionStatus } from "../../../../src/protocol/git/git-ai-attribution-protocol-types.js"
-import type { GitView } from "../../../../src/protocol/git/git-protocol-types.js"
+import type { HeldGitView } from "../../../../src/protocol/git/held-git-directories.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import type { ProviderSummary } from "../../../../src/protocol/client/providers/provider-summary.js"
 import type { StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
@@ -123,7 +123,7 @@ export interface SessionState extends ShownReadings {
   /** The runtime's build identifier; null when it names none, undefined before the first snapshot. */
   readonly runtimeBuildId: string | null | undefined
   /** Git metadata for the project and attached sessions' execution directories. */
-  readonly git: GitView
+  readonly git: HeldGitView
   /** The question that the shown session, or a session the page keeps for
    *  a return, waits on, by its id, from the durable question projection,
    *  for the dock. A session that is only listed reads no question. */

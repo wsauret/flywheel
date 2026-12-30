@@ -1,8 +1,9 @@
 import { describe, expect, it } from "bun:test"
-import { createRoot, createSignal } from "solid-js"
+import { batch, createRoot, createSignal } from "solid-js"
 import type { SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { GithubStatusView } from "../../../../../src/protocol/modules/github-status.js"
 import type { BudgetView } from "../../../../../src/protocol/session/budget-protocol-types.js"
+import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import { chatRow, countedClient, headerDisplay, headerSettings, readingsText, readyBudget } from "../../header-fixtures.js"
 
@@ -118,6 +119,54 @@ describe("header readings of a module", () => {
     setBranch("next")
     expect(header.drawn()).toEqual([])
     expect(header.chosen().map(({ words }) => words)).toEqual(["asking GitHub", "asking GitHub"])
+  }))
+})
+
+describe("header readings across a restart of the service", () => {
+  it("keep the last reading, muted, until GitHub answers the new service, and drop it for another branch", () => owned(async () => {
+    const reading = (number: number) => ({ kind: "commit", pullRequest: { number, state: "open", review: "approved" }, checks: { state: "passed", count: 1, total: 1 } } as const)
+    const lanes = fakeLanes()
+    const answers: GithubStatusView[] = [
+      { directories: { "/project": { branch: "feature", reading: reading(1) } } },
+      { directories: {} },
+      { directories: { "/project": { branch: "feature", reading: { kind: "empty", reason: "failed" } } } },
+      { directories: { "/project": { branch: "feature", reading: reading(2) } } },
+      { directories: {} },
+      null,
+    ]
+    const client = { ...countedClient().client, ...lanes.client, query: runtimeQuery({ githubStatusSnapshot: () => ({ status: answers.shift() ?? null, snapshotPosition: 1 }) }) }
+    const [branch, setBranch] = createSignal("feature")
+    const header = headerDisplay({ client, settings: headerSettings({ choice: ["pull-request", "ci"] }).settings, signals: { branch } })
+    const tones = () => header.drawn().flatMap(({ parts }) => parts.map(({ tone }) => tone))
+    await Bun.sleep(0)
+    expect([readingsText(header.drawn()), tones()]).toEqual(["#1 ✓ · ci ✓", [undefined, "success", undefined, "success"]])
+    // First the new service has not asked GitHub yet, and then its first request failed.
+    for (const words of ["updating", "GitHub did not answer"]) {
+      lanes.open()
+      await Bun.sleep(0)
+      expect([readingsText(header.drawn()), tones()]).toEqual(["#1 ✓ · ci ✓", ["muted", "muted", "muted", "muted"]])
+      expect(header.drawn().map((row) => row.words)).toEqual([`#1 approved, ${words}`, `passed, ${words}`])
+    }
+    lanes.open()
+    await Bun.sleep(0)
+    expect([readingsText(header.drawn()), tones()]).toEqual(["#2 ✓ · ci ✓", [undefined, "success", undefined, "success"]])
+    lanes.open()
+    await Bun.sleep(0)
+    setBranch("next")
+    expect(header.drawn()).toEqual([])
+    setBranch("feature")
+    lanes.open()
+    await Bun.sleep(0)
+    expect(header.drawn()).toEqual([])
+  }))
+
+  it("dims the last known branch in its place and says that it is updating, until the new service reads it", () => owned(() => {
+    const [branch, setBranch] = createSignal("feature")
+    const [branchUpdating, setBranchUpdating] = createSignal(true)
+    const header = headerDisplay({ settings: headerSettings({ choice: ["branch"] }).settings, signals: { branch, branchUpdating } })
+    expect(header.drawn()).toEqual([{ id: "branch", label: "Branch", parts: [{ text: "feature", tone: "muted" }], words: "feature, updating" }])
+    batch(() => { setBranch("next"); setBranchUpdating(false) })
+    expect(header.drawn()).toEqual([{ id: "branch", label: "Branch", parts: [{ text: "next" }], words: "next" }])
   }))
 })
 
