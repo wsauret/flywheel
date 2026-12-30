@@ -88,7 +88,6 @@ function ProjectList(props: { readonly view: ProjectsView; readonly visible: boo
     layout: () => [ids(), props.viewportHeight],
     fixedKeys: ids,
     selectedKey: () => ids()[props.view.cursor()],
-    elements: () => [],
     reveal(viewport) {
       if (ids().length === 0) return false
       const line = props.view.cursor()

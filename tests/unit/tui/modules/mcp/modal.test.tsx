@@ -122,7 +122,7 @@ describe("MCP modal", () => {
       expect(frame).not.toContain("Reconnect")
       expect(frame).toContain("e      Turn off in all projects")
       expect(frame).toContain("p      Turn off in flow")
-      expect(frame.match(/navigate/g)).toHaveLength(1)
+      expect(frame.match(/↑↓ select/g)).toHaveLength(1)
       if (!colors || !list) throw new Error("Harness did not mount")
       const spans = rendered.captureSpans().lines.flatMap((line) => line.spans)
       expect(spans.some((span) => span.text.includes("Sign-in needed") && span.fg.equals(colors!.warning))).toBe(true)
@@ -250,7 +250,7 @@ describe("MCP modal", () => {
       await rendered.renderOnce()
       await rendered.renderOnce()
       expect(rendered.captureCharFrame()).toContain("> server-19")
-      expect(rendered.captureCharFrame().match(/navigate/g)).toHaveLength(1)
+      expect(rendered.captureCharFrame().match(/↑↓ select/g)).toHaveLength(1)
       list.select(0)
       await rendered.flush()
       for (let index = 0; index < 12; index++) { await rendered.mockMouse.scroll(10, 10, "down"); await rendered.flush() }
@@ -274,7 +274,7 @@ describe("MCP modal", () => {
       setRows([])
       await rendered.renderOnce()
       expect(rendered.captureCharFrame()).toContain("No MCP servers configured.")
-      expect(rendered.captureCharFrame().match(/navigate/g)).toHaveLength(1)
+      expect(rendered.captureCharFrame().match(/↑↓ select/g)).toHaveLength(1)
     } finally { rendered.renderer.destroy() }
   })
   test("renders a Claude server with its client detail, its reason, its sign-in label and the client switch", async () => {

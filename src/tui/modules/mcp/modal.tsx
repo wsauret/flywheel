@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { StyledText, fg as stFg, type TextRenderable, type ScrollBoxRenderable } from "@opentui/core"
-import { createEffect, createMemo, createSignal, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { MCP_DESCRIPTION_FIELD, MCP_DESCRIPTION_LIMIT, mcpClientAction, mcpClientDetail, mcpClientReason, mcpDescriptionLabel, mcpDescriptionProblem, mcpEnabledAction, mcpProjectEnabledAction, mcpRemovable, mcpRemovalConfirmation, mcpRepairAction, mcpScopeDetail, mcpStateLine, type McpStatusRow, MCP_CLAUDE_AI_CONNECTORS, MCP_COMMAND_NAME } from "../../../protocol/modules/mcp.js"
 import { Button } from "../../components/controls/button.js"
@@ -22,7 +22,7 @@ import type { McpList } from "./list.js"
 export function McpModal(props: { list: McpList }) {
   const { theme } = useTheme()
   const review = () => props.list.review()
-  const footerRows = () => [props.list.description() ? "enter save · esc cancel" : review() ? "↑↓ scroll · ←→/tab select · enter choose · esc cancel" : props.list.pending() ? "esc close" : "↑↓/j/k navigate · u connectors · esc close"]
+  const footerRows = () => [props.list.description() ? "enter save · esc cancel" : review() ? "↑↓ scroll · ←→/tab select · enter choose · esc cancel" : props.list.pending() ? "esc close" : "↑↓ select · pgup/pgdn page · u connectors · esc close"]
   const { modalWidth, listMaxHeight } = useModalDimensions(72, { footerRows, maxHeight: Number.MAX_SAFE_INTEGER })
   const rows = () => props.list.rows()
   const cursor = () => props.list.cursor()
@@ -51,15 +51,14 @@ export function McpModal(props: { list: McpList }) {
   /** The switch line, its description word-wrapped under the label (`modalWidth() - 11` columns), and one blank line. */
   const switchHeight = () => 2 + wrappedLines(MCP_CLAUDE_AI_CONNECTORS.description, Math.max(1, modalWidth() - 11))
   useListSelectionReveal({
+    get controller() { return props.list.rowsScroll },
     viewport,
     revision: () => props.list.navigationRevision(),
     layout: () => [rows(), menu().length, panelHeight(), switchHeight(), modalWidth(), listMaxHeight()],
     elements: (scroll) => rows()?.flatMap((row) => { const element = scroll.content.findDescendantById(`mcp:${row.name}`); return element ? [element] : [] }) ?? [],
-    reveal: (scroll) => {
+    selected: (scroll) => {
       const row = props.list.selected()
-      if (!row) return false
-      scroll.scrollChildIntoView(`mcp:${row.name}`)
-      return true
+      return row && scroll.content.findDescendantById(`mcp:${row.name}`)
     },
   })
   return (
@@ -68,7 +67,7 @@ export function McpModal(props: { list: McpList }) {
       <box visible={!review()}>
         <ModuleView of={rows()} what="MCP servers">{(servers) => <>
           <Show when={servers().length > 0} fallback={<text fg={theme.textMuted}>No MCP servers configured.</text>}>
-            <scrollbox ref={setViewport} maxHeight={Math.max(2, listMaxHeight() - switchHeight() - panelHeight())} contentOptions={{ minHeight: 0 }} scrollbarOptions={{ visible: false }}>
+            <scrollbox ref={(element: ScrollBoxRenderable) => { setViewport(element); onCleanup(() => setViewport(undefined)) }} maxHeight={Math.max(2, listMaxHeight() - switchHeight() - panelHeight())} contentOptions={{ minHeight: 0 }} scrollbarOptions={{ visible: false }}>
               <Key each={servers()} by="name">{(row, index) => <box id={`mcp:${row().name}`} flexShrink={0}>
                 <McpRow row={row()} active={cursor() === index()} width={rowWidth()} onSelect={() => props.list.repair(index())} />
                 <Show when={facts(row())}>{(text) => <box paddingLeft={4}><text fg={theme.textMuted} wrapMode="word">{text()}</text></box>}</Show>

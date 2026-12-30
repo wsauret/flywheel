@@ -12,7 +12,8 @@ export interface ModalScrollController {
   pageBy: (direction: -1 | 1) => void
   scrollTo: (row: number) => void
   /** Reveal one descendant of the scrollbox whose row offset is not known,
-   *  because the rows above it have variable height. With `preferTop`, the
+   *  because the rows above it have variable height. One that is taller than
+   *  the viewport shows from its start, where its name is. With `preferTop`, the
    *  content's first row also stays in view whenever the descendant fits
    *  below it, so a heading above a focused row is not scrolled away. The
    *  reveal applies again when the viewport changes size, until a scroll
@@ -20,8 +21,10 @@ export interface ModalScrollController {
   scrollIntoView: (element: Renderable, options?: { readonly preferTop?: boolean; readonly row?: number }) => void
   /** Whether a screen row lies inside the scrollbox viewport. */
   showsScreenRow: (screenY: number) => boolean
-  /** Keep one mounted descendant at its current screen row across the next layout. */
-  preserveAnchor: (element: Renderable) => void
+  /** Keep one mounted descendant at its current screen row across the next
+   *  layout. `inView` names a descendant whose first row then still shows
+   *  when it showed before, such as the selected row in a viewport that shrinks. */
+  preserveAnchor: (element: Renderable, inView?: Renderable) => void
   /** An explicit destination replaces any pending reader-position correction. */
   releaseAnchor: () => void
   /** Find the first supplied descendant whose header intersects the viewport. */
@@ -34,18 +37,39 @@ type ScrollTarget =
   | { readonly kind: "element"; readonly element: Renderable; readonly preferTop: boolean; readonly row: number | undefined; pending: boolean }
 
 /** The scroll that brings one span into a viewport along one axis, with
- *  positions relative to the viewport's start. This is OpenTUI's
- *  scrollChildIntoView rule, except that a span exactly as long as the
- *  viewport also moves. OpenTUI leaves such a span where it is, so a one-row
- *  choice in a one-row viewport stays hidden. */
+ *  positions relative to the viewport's start. It moves the least, but a span
+ *  that does not fit shows its start. OpenTUI's scrollChildIntoView shows the
+ *  end of such a span or leaves it where it is, which hides the name of a
+ *  tall row. */
 function nearestDelta(start: number, end: number, viewportSize: number): number {
-  const size = end - start
-  const startOutside = start < 0
-  const endOutside = end > viewportSize
-  if (startOutside && endOutside) return 0
-  if ((startOutside && size <= viewportSize) || (endOutside && size > viewportSize)) return start
-  if ((startOutside && size > viewportSize) || (endOutside && size <= viewportSize)) return end - viewportSize
-  return 0
+  // Before its first layout an element has no place (NaN), which fails every comparison and scrolls nothing.
+  if (start < 0 || end - start >= viewportSize) return start
+  return end > viewportSize ? end - viewportSize : 0
+}
+
+/** Scrolls by a number of rows and stops at the first one. OpenTUI keeps a
+ *  relative scroll past the top as a debt until the next frame that lays out,
+ *  and takes it off the scroll that follows, such as the reveal of a row. */
+function scrollRows(scroll: ScrollBoxRenderable, rows: number): void {
+  scroll.scrollBy(Math.max(rows, -scroll.scrollTop))
+}
+
+/** Where `element` starts, relative to the viewport of `scroll`, or undefined
+ *  when it is not in the box. Native local layouts are current before paint,
+ *  but descendant screen coordinates are not published until that
+ *  descendant's own layout hook. */
+function placeOf(scroll: ScrollBoxRenderable, element: Renderable): { readonly top: number; readonly left: number } | undefined {
+  let top = -scroll.scrollTop
+  let left = -scroll.scrollLeft
+  let descendant: Renderable | null = element
+  while (descendant !== scroll) {
+    if (!descendant) return undefined
+    const layout = descendant.getLayout()
+    top += layout.top + descendant.translateY
+    left += layout.left + descendant.translateX
+    descendant = descendant.parent
+  }
+  return { top, left }
 }
 
 /** Owns a modal scrollbox across lazy mounting, layout, and viewport changes. */
@@ -57,7 +81,7 @@ export function createModalScrollController(): ModalScrollController {
   let resetPending = true
   let target: ScrollTarget | undefined
   let restoreHooks: (() => void) | undefined
-  let anchor: { readonly element: Renderable; screenY: number; frames: number } | undefined
+  let anchor: { readonly element: Renderable; readonly inView: Renderable | undefined; screenY: number; frames: number } | undefined
   let appliedViewport = { width: 0, height: 0 }
 
   const sync = (): void => {
@@ -82,20 +106,11 @@ export function createModalScrollController(): ModalScrollController {
       const element = target.element
       // The row can leave between the reveal and the layout that settles it.
       if (element.isDestroyed) { target = undefined; return }
-      // Native local layouts are current before paint, but descendant screen
-      // coordinates are not published until that descendant's own layout hook.
-      let top = -scroll.scrollTop
-      let left = -scroll.scrollLeft
-      let descendant: Renderable | null = element
-      while (descendant !== scroll) {
-        if (!descendant) return
-        const layout = descendant.getLayout()
-        top += layout.top + descendant.translateY
-        left += layout.left + descendant.translateX
-        descendant = descendant.parent
-      }
+      const place = placeOf(scroll, element)
+      if (!place) return
+      const { left } = place
       // A row target reveals one row of the element, such as an editor's caret line.
-      top += target.row ?? 0
+      const top = place.top + (target.row ?? 0)
       const bottom = top + (target.row === undefined ? element.getLayout().height : 1)
       if (target.preferTop && bottom + scroll.scrollTop <= scroll.viewport.height) {
         scroll.scrollTo({ x: scroll.scrollLeft, y: 0 })
@@ -105,6 +120,15 @@ export function createModalScrollController(): ModalScrollController {
       const y = nearestDelta(top, bottom, scroll.viewport.height)
       if (x !== 0 || y !== 0) scroll.scrollBy({ x, y })
     }
+  }
+  /** Gives up the anchor when holding it would hide the first row of what must stay in view. */
+  const keepInView = (scroll: ScrollBoxRenderable): void => {
+    const place = anchor?.inView && !anchor.inView.isDestroyed ? placeOf(scroll, anchor.inView) : undefined
+    const delta = place ? nearestDelta(place.top, place.top + 1, scroll.viewport.height) : 0
+    if (delta === 0) return
+    anchor = undefined
+    scroll.scrollBy(delta)
+    sync()
   }
   const afterLayout = (scroll: ScrollBoxRenderable): void => {
     const update = (): void => {
@@ -123,6 +147,9 @@ export function createModalScrollController(): ModalScrollController {
     sync()
     afterLayout(renderable)
   }
+
+  const showsScreenRow = (screenY: number): boolean =>
+    renderable !== undefined && screenY >= renderable.viewport.screenY && screenY < renderable.viewport.screenY + renderable.viewport.height
 
   return {
     hasAbove,
@@ -150,6 +177,7 @@ export function createModalScrollController(): ModalScrollController {
             sync()
           }
           restoreAnchor()
+          keepInView(scroll)
           if (anchor && --anchor.frames <= 0) anchor = undefined
         },
         onResize: () => { if (anchor) restoreAnchor(); else sync() },
@@ -173,7 +201,7 @@ export function createModalScrollController(): ModalScrollController {
       target = undefined
       anchor = undefined
       if (!renderable) return
-      renderable.scrollBy(rows)
+      scrollRows(renderable, rows)
       sync()
       afterLayout(renderable)
     },
@@ -181,18 +209,18 @@ export function createModalScrollController(): ModalScrollController {
       target = undefined
       anchor = undefined
       if (!renderable) return
-      renderable.scrollBy(direction * renderable.viewport.height)
+      scrollRows(renderable, direction * renderable.viewport.height)
       sync()
       afterLayout(renderable)
     },
     scrollTo: (row) => seek({ kind: "row", row }),
     scrollIntoView: (element, options) => seek({ kind: "element", element, preferTop: options?.preferTop ?? false, row: options?.row, pending: true }),
-    showsScreenRow: (screenY) => renderable !== undefined && screenY >= renderable.viewport.screenY && screenY < renderable.viewport.screenY + renderable.viewport.height,
-    preserveAnchor: (element) => {
+    showsScreenRow,
+    preserveAnchor: (element, inView) => {
       target = undefined
       const scroll = renderable
       if (!scroll) return
-      anchor = { element, screenY: element.screenY, frames: 2 }
+      anchor = { element, inView: inView && showsScreenRow(inView.screenY) ? inView : undefined, screenY: element.screenY, frames: 2 }
       const restore = (): void => {
         if (renderable !== scroll || scroll.isDestroyed || anchor?.element !== element) return
         const delta = element.screenY - anchor.screenY

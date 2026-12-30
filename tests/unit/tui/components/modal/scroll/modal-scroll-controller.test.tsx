@@ -43,18 +43,13 @@ async function renderRows(rowHeights: readonly number[], viewportHeight: number)
 }
 
 describe("modal scroll controller", () => {
-  it("leaves a covering element in place until its bottom enters the viewport, then aligns it", async () => {
-    const view = await renderRows([10, 1, 1, 1, 1, 1], 4)
-    view.controller.scrollTo(3)
+  it.each([0, 3, 12])("shows an element taller than the viewport from its start, from row %d", async (from) => {
+    const view = await renderRows([1, 10, 1, 1, 1, 1, 1, 1], 4)
+    view.controller.scrollTo(from)
     await view.settle()
-    view.controller.scrollIntoView(view.row(0))
+    view.controller.scrollIntoView(view.row(1))
     await view.settle()
-    expect(view.scrollTop()).toBe(3)
-    view.controller.scrollTo(8)
-    await view.settle()
-    view.controller.scrollIntoView(view.row(0))
-    await view.settle()
-    expect(view.scrollTop()).toBe(6)
+    expect(view.scrollTop()).toBe(1)
   })
 
   it("reveals an exact-height row and restores the heading on resize only while the target fits below it", async () => {

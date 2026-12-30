@@ -240,7 +240,6 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
     layout: () => [rows(), width(), height()],
     fixedKeys: () => rows().rows.map(({ key }) => key),
     selectedKey: selection.key,
-    elements: () => [],
     reveal: (scroll) => {
       const key = selectedKey()
       if (key === undefined) return false

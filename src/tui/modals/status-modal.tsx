@@ -39,11 +39,7 @@ export function StatusModal(props: StatusModalProps) {
     revision: () => props.cursor,
     layout: () => [props.rows, modalWidth(), listMaxHeight()],
     elements: (scroll) => props.rows.flatMap((_, index) => scroll.content.findDescendantById(rowId(index)) ?? []),
-    reveal: (scroll) => {
-      if (props.rows[props.cursor] === undefined) return false
-      scroll.scrollChildIntoView(rowId(props.cursor))
-      return true
-    },
+    selected: (scroll) => scroll.content.findDescendantById(rowId(props.cursor)),
   })
   // Module rows bring labels of any length, so the label column follows the longest one with one cell of gap.
   const labelColumn = (): number => Math.max(12, ...props.rows.map((row) => row.label.length + 1))

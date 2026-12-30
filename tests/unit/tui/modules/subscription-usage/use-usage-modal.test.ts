@@ -67,6 +67,12 @@ function harness(initialView?: UsageModalView) {
   return { hook, modal, dispatch, query, showToast, setForegroundId, setProfileId }
 }
 
+function pagedView() {
+  const scrollBy = mock((rows: number) => { view.scrollTop += rows })
+  const view = Object.assign(Object.create(null), { ...fakeFrameHookHost(), scrollTop: 0, scrollHeight: 20, viewport: fakeScrollPart({ height: 4 }), scrollBy, scrollTo: () => {} })
+  return { scrollBy, renderable: view }
+}
+
 describe("useUsageModal unified usage protocol", () => {
   it("refreshes recorded activity while open without provider checks or scroll resets", async () => {
     const start = spyOn(globalThis, "setInterval")
@@ -334,8 +340,8 @@ describe("useUsageModal unified usage protocol", () => {
     fixture.modal.input({ name: "down" })
     expect(fixture.hook.selectedSourceId()).toBe("api:openai")
     expect(fixture.hook.selectedModel()).toBeUndefined()
-    const scrollBy = mock((_rows: number) => {})
-    fixture.hook.scrolls.spend.attach(Object.assign(Object.create(null), { ...fakeFrameHookHost(), scrollTop: 0, scrollHeight: 20, viewport: fakeScrollPart({ height: 4 }), scrollBy, scrollTo: () => {} }))
+    const { scrollBy, renderable } = pagedView()
+    fixture.hook.scrolls.spend.attach(renderable)
     fixture.modal.input({ name: "pagedown" }); fixture.modal.input({ name: "pageup" })
     expect(scrollBy.mock.calls).toEqual([[4], [-4]])
     for (let i = 0; i < 5; i++) fixture.modal.input({ name: "down" })
@@ -449,8 +455,7 @@ describe("useUsageModal unified usage protocol", () => {
   })
   it("pages the selected Account without moving the source", async () => {
     const fixture = harness()
-    const scrollBy = mock((_rows: number) => {})
-    const renderable: Parameters<typeof fixture.hook.scrolls.accounts.attach>[0] = Object.assign(Object.create(null), { ...fakeFrameHookHost(), scrollTop: 0, scrollHeight: 20, viewport: fakeScrollPart({ height: 4 }), scrollBy, scrollTo: () => {} })
+    const { scrollBy, renderable } = pagedView()
     fixture.hook.openUsageModal(); await tick(); fixture.hook.scrolls.accounts.attach(renderable)
     fixture.modal.input({ name: "pagedown" }); fixture.modal.input({ name: "pageup" })
     expect(scrollBy.mock.calls).toEqual([[4], [-4]])

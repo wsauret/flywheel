@@ -102,11 +102,9 @@ export function BackgroundModal(props: BackgroundModalProps) {
     revision: () => props.navigationRevision,
     layout: () => [props.result, props.result.rows.map((row) => row.kind === "option" ? props.tail(row.option.id) : undefined), modalWidth(), listMaxHeight()],
     elements: (scroll) => props.result.rows.flatMap((row) => { const element = scroll.content.findDescendantById(row.id); return element ? [element] : [] }),
-    reveal: (scroll) => {
+    selected: (scroll) => {
       const row = props.result.rows[props.cursor]
-      if (row?.kind !== "option") return false
-      scroll.scrollChildIntoView(`${row.option.id}:header`)
-      return true
+      return row?.kind === "option" ? scroll.content.findDescendantById(`${row.option.id}:header`) : undefined
     },
   })
 

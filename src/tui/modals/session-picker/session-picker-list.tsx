@@ -247,7 +247,6 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
       const start = starts[props.cursor]
       return start === undefined ? undefined : keys[start]
     },
-    elements: () => [],
     reveal: syncCursorScroll,
   })
 

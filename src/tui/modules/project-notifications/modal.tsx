@@ -45,11 +45,9 @@ export function NotificationsModal(props: TuiSurfaceProps) {
     revision: notificationNavigationRevision,
     layout: () => [notifications(), modalWidth(), listMaxHeight()],
     elements: (scroll) => notifications()?.flatMap((row) => { const element = scroll.content.findDescendantById(row.id); return element ? [element] : [] }) ?? [],
-    reveal: (scroll) => {
+    selected: (scroll) => {
       const row = notifications()?.[cursor()]
-      if (!row) return false
-      scroll.scrollChildIntoView(row.id)
-      return true
+      return row && scroll.content.findDescendantById(row.id)
     },
   })
 

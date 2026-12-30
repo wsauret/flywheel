@@ -2,6 +2,7 @@ import { createSignal, onCleanup } from "solid-js"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { mcpClientAction, mcpDescriptionLabel, mcpDescriptionProblem, mcpDomain, mcpEnabledAction, mcpProjectEnabledAction, mcpRemovable, mcpRepairAction, type McpStatusRow } from "../../../protocol/modules/mcp.js"
 import { projectNameOf } from "../../../protocol/client/format.js"
+import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
 import type { TuiControllerHost, TuiSurfaceHost } from "../../tui-module.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY } from "../../terminal/keymap/text-entry.js"
@@ -41,10 +42,11 @@ export function createMcpOperations(host: Pick<TuiSurfaceHost, "client" | "showT
 /** Each opening owns its cursor, review and description edit; protocol rows remain the authority. */
 export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "showToast" | "close"> & Pick<TuiControllerHost, "projectRoot">, operations = createMcpOperations(host)) {
   const [review, setReview] = createSignal<McpRemovalState>()
-  let reviewViewport: ScrollBoxRenderable | undefined
+  const rowsScroll = createModalScrollController()
+  const reviewScroll = createModalScrollController()
   const attachReview = (viewport: ScrollBoxRenderable) => {
-    reviewViewport = viewport
-    onCleanup(() => { reviewViewport = undefined })
+    reviewScroll.attach(viewport)
+    onCleanup(reviewScroll.detach)
   }
   const [editing, setEditing] = createSignal<McpDescriptionEdit>()
   const editor = createControlledTextEditor({
@@ -143,8 +145,8 @@ export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "sh
     if (state) {
       event.preventDefault?.()
       if (name === "escape" || name === "q") cancel()
-      else if (name === "up" || name === "k") reviewViewport?.scrollBy(-1)
-      else if (name === "down" || name === "j") reviewViewport?.scrollBy(1)
+      else if (name === "up" || name === "k") reviewScroll.scrollBy(-1)
+      else if (name === "down" || name === "j") reviewScroll.scrollBy(1)
       else if (name === "left" || name === "right" || name === "tab") setReview({ ...state, focus: state.focus === 0 ? 1 : 0 })
       else if (name === "return" || name === "enter") { if (state.focus === 0) cancel(); else confirm() }
       return true
@@ -152,6 +154,8 @@ export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "sh
     if (name === "up" || name === "k" || name === "down" || name === "j") {
       const count = rows()?.length ?? 0
       if (count) select((cursor() + (name === "up" || name === "k" ? count - 1 : 1)) % count)
+    } else if (name === "pageup" || name === "pagedown") {
+      rowsScroll.pageBy(name === "pageup" ? -1 : 1)
     } else if (name === "enter" || name === "return") repair()
     else if (name === "r") { const row = selected(); if (row && mcpRepairAction(row)?.kind === "reconnect") repair() }
     else if (name === "e") setEnabled()
@@ -165,7 +169,7 @@ export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "sh
     event.preventDefault?.()
     return true
   }
-  return { rows, project, claudeAiConnectors, cursor, selected, select, navigationRevision: selection.revision, pending, review, attachReview, repair, setEnabled, setClient, describe, description, cancelDescription, saveDescription, paste, toggleClaudeAiConnectors, remove, cancel, confirm, close, key }
+  return { rows, project, claudeAiConnectors, cursor, selected, select, navigationRevision: selection.revision, pending, review, attachReview, rowsScroll, repair, setEnabled, setClient, describe, description, cancelDescription, saveDescription, paste, toggleClaudeAiConnectors, remove, cancel, confirm, close, key }
 }
 
 export type McpList = ReturnType<typeof createMcpList>
