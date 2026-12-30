@@ -1,0 +1,122 @@
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 159-164
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 289-291,497-500,783-786,789,853,857-861
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 35-39,171
+src/infra/platform/files/paths.ts
+  h_4b47e9e4a8b456 358-363
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-home.ts
+  h_4b47e9e4a8b456 7,9,11-13,43-84,89-93,97-104
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-pool.ts
+  h_4b47e9e4a8b456 14,100-101,108
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 6,34,50,206,223,643-648,654-657,704,733
+src/orchestration/app-service/account/file-event-service-watch.ts
+  h_4b47e9e4a8b456 1-124
+src/orchestration/app-service/account/projects/project-control-runtime.ts
+  h_4b47e9e4a8b456 581-582
+src/orchestration/app-service/account/replacement-owner.ts
+  h_4b47e9e4a8b456 5-7,56-72
+src/orchestration/app-service/account/web-serving/account-web-addresses.ts
+  h_4b47e9e4a8b456 1-12
+src/orchestration/session/persistence/storage/session-artifacts.ts
+  h_4b47e9e4a8b456 33,318-319,326,331,344,367-383,400,421-441
+tests/integration/local/replacement-handover.test.ts
+  h_4b47e9e4a8b456 45-46,50
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/_bash-mutations-harness.ts
+  h_4b47e9e4a8b456 151,188-192
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-pool.test.ts
+  h_4b47e9e4a8b456 2,7,129-247
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-reuse.test.ts
+  h_4b47e9e4a8b456 484-485
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutation-evidence.test.ts
+  h_4b47e9e4a8b456 11,257
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutations-reuse.test.ts
+  h_4b47e9e4a8b456 20,49
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutations-uncaptured.test.ts
+  h_4b47e9e4a8b456 12,105
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutations.test.ts
+  h_4b47e9e4a8b456 20,51
+tests/unit/orchestration/app-service/account-service-hub-state.test.ts
+  h_4b47e9e4a8b456 5
+tests/unit/orchestration/app-service/account/file-event-service-watch.test.ts
+  h_4b47e9e4a8b456 1-197
+tests/unit/orchestration/session/scratch-retention.test.ts
+  h_4b47e9e4a8b456 1,9-10,109-171
+webview/editor/vscode-theme.css
+  h_4b47e9e4a8b456 70-72
+webview/local/theme.css
+  h_4b47e9e4a8b456 15-17
+webview/local/theme.test.ts
+  h_4b47e9e4a8b456 8,37-42
+webview/phone/host-theme.css
+  h_4b47e9e4a8b456 3-5,17,24,72,91
+webview/phone/main.tsx
+  h_4b47e9e4a8b456 138-139,157-159
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 14,44,163,527-535,542,589,618
+webview/src/app/sessions/account-arrival.test.ts
+  h_4b47e9e4a8b456 274,293-303,352,372,513,527
+webview/src/app/sessions/machine-title.test.ts
+  h_4b47e9e4a8b456 1-14
+webview/src/app/sessions/machine-title.ts
+  h_4b47e9e4a8b456 1-8
+webview/src/app/sessions/placement-button.tsx
+  h_4b47e9e4a8b456 12-13,23
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 7,290-297,299-300,307,311,314,316,320-321,328,397,400,432-448
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 18,21,205,218,234,279
+webview/src/app/sessions/project-chip.tsx
+  h_4b47e9e4a8b456 1-10
+webview/src/app/sessions/rows/account-items.test.ts
+  h_4b47e9e4a8b456 45-46,77,79-80
+webview/src/app/sessions/rows/account-items.ts
+  h_4b47e9e4a8b456 7,12-13,15,29,162,174
+webview/src/app/sessions/session-browser.tsx
+  h_4b47e9e4a8b456 2,14,16,56-58,63-65,142,152,166-168,184,230,241-244,246-249,251,253-254,264-268
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 5,71,77-81,98,127-128,280-281,309-315,341
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 6,15-16,166,175,186,244-245,270-272,292,312-314,339,343
+webview/src/app/sheets/settings/appearance.test.ts
+  h_4b47e9e4a8b456 97-102
+webview/src/app/sheets/settings/theme-style.ts
+  h_4b47e9e4a8b456 36,72-73,79-80,127
+webview/src/app/theme-continuity.test.ts
+  h_4b47e9e4a8b456 24,32
+webview/src/app/toolbar/session-mark.tsx
+  h_4b47e9e4a8b456 3-4
+webview/src/client/session/painted-frame.ts
+  h_4b47e9e4a8b456 1-38
+webview/src/client/session/view-state.test.ts
+  h_4b47e9e4a8b456 139
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 546-548,552
+webview/src/host.ts
+  h_4b47e9e4a8b456 219-223
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 74-75,115,126-128,447-448,455-467,470-498
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 3-30,54-59,66,68-69,71,73-88,98-119,135,140,152,156,158,161-162,166,168,175-177,180-182,190,192,194,197-205,208-233,236,240-241,245-248,251-252,260,262-265,283-298,328,333,335-336,339,344,346,348,350-353,367,373-414,473,499,502-520,522-524,527-534,537,541,547-549,552-555,562,564-565,567-569,575-579,606
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 270-273
+webview/src/styles/tokens.css
+  h_4b47e9e4a8b456 24-25,74-75,113-119
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 307,317,339
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 212-222
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "99d1d3caa31ef3da525a6191c456bd089aea02a8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
