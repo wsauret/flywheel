@@ -1,4 +1,4 @@
-import { batch, createMemo, createSignal, type Accessor } from "solid-js"
+import { batch, createComputed, createMemo, createSignal, type Accessor } from "solid-js"
 
 import { changeHeaderChoice } from "../../../../../src/protocol/client/session/header/header-choice.js"
 
@@ -15,15 +15,17 @@ interface Held {
  *
  *  While a drag runs, only the CSS `order` of the entries changes. Their nodes
  *  stay where they are, because a browser ends the touch of a node that moves.
- *  The release reports the move once, and a press without a drag stays a click. */
+ *  The release reports the move once, and a press without a drag stays a click.
+ *  While `waiting`, no drag starts, and one that runs ends without a move. */
 export function createReorder(options: {
   readonly axis: "x" | "y"
   readonly ids: Accessor<readonly string[]>
   /** The element of an entry on screen, or undefined for one that does not show. */
   readonly element: (id: string) => HTMLElement | undefined
+  readonly waiting: Accessor<boolean>
   readonly move: (id: string, before: string | null) => void
 }) {
-  const { axis, ids, element, move } = options
+  const { axis, ids, element, waiting, move } = options
   const [held, setHeld] = createSignal<Held | undefined>(undefined, { equals: (left, right) => left?.id === right?.id && left?.before === right?.before })
   const placed = createMemo(() => { const drag = held(); return drag && changeHeaderChoice(ids(), { kind: "move", ...drag }) })
   let press: { readonly id: string; readonly pointerId: number; readonly x: number; readonly y: number } | undefined
@@ -44,11 +46,12 @@ export function createReorder(options: {
     return rest[after + 1] ?? null
   }
   const end = () => { press = undefined; setHeld(undefined) }
+  createComputed(() => { if (waiting()) end() })
 
   return {
     /** Arms a drag of `id`, on what the person takes hold of. */
     press: (id: string, event: PointerEvent) => {
-      if (event.button !== 0 || held() !== undefined) return
+      if (waiting() || event.button !== 0 || held() !== undefined) return
       press = { id, pointerId: event.pointerId, x: event.clientX, y: event.clientY }
     },
     /** For the element that holds every entry. */
@@ -62,6 +65,8 @@ export function createReorder(options: {
         if (held() === undefined) {
           if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < DRAG_PX) return
           event.currentTarget.setPointerCapture(event.pointerId)
+          // Set here and not at the release, because a drag that a wait ended must not become a click.
+          dragged = true
         }
         setHeld({ id: press.id, before: landing(press.id, axis === "x" ? event.clientX : event.clientY) })
       },
@@ -70,9 +75,7 @@ export function createReorder(options: {
         const drag = held()
         batch(() => {
           end()
-          if (drag === undefined) return
-          dragged = true
-          move(drag.id, drag.before)
+          if (drag !== undefined) move(drag.id, drag.before)
         })
       },
       onPointerCancel: (event: PointerEvent) => { if (event.pointerId === press?.pointerId) end() },

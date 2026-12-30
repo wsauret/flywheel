@@ -1,7 +1,7 @@
-import { createComputed, createSignal, onCleanup, Show, type JSX } from "solid-js"
+import { createComputed, createEffect, createSignal, on, onCleanup, Show, useContext, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { useClient } from "../client-context.js"
-import { ScopeMark } from "./sheet.js"
+import { ReadingTakesAway, ScopeMark } from "./sheet.js"
 
 /** The in-place controls a settings row edits with.
  *
@@ -110,20 +110,23 @@ export function SheetSegment<T extends string>(props: {
 
 /** Edits a value on its row and commits once on Enter, Escape, blur, or disposal.
  * Invalid Enter keeps the draft for correction; leaving restores the saved value
- * and retains the reason. The action
- * owner reports write failures; its promise keeps the input mounted until settlement. */
+ * and retains the reason. While the field is `waiting`, a draft stays open and saves nothing; one that the person left
+ * saves when the wait ends. A field that leaves because the reading around it moved to another scope or lost its value
+ * saves nothing that the person was still typing. The action owner reports write failures; its promise keeps the input mounted until settlement. */
 export function SheetField(props: {
   readonly value: string
   readonly label: string
   readonly placeholder?: string
   readonly inputMode?: "numeric" | "text"
   readonly disabled?: boolean
+  readonly waiting?: boolean
   readonly working?: boolean
   readonly fullWidth?: boolean
   readonly validate?: (draft: string) => string | undefined
   readonly onCommit: (draft: string) => void | Promise<void | boolean>
 }) {
   const client = useClient()
+  const takenAway = useContext(ReadingTakesAway)
   const [editing, setEditing] = createSignal(false)
   const [draft, setDraft] = createSignal("")
   const [refusal, setRefusal] = createSignal<string>()
@@ -145,7 +148,7 @@ export function SheetField(props: {
   }
   const problem = () => editing() ? props.validate?.(draft()) : refusal()
   const begin = () => {
-    if (props.disabled || props.working) return
+    if (props.disabled || props.waiting || props.working) return
     save = props.onCommit
     setDraft(props.value)
     setRefusal(undefined)
@@ -154,7 +157,7 @@ export function SheetField(props: {
     setEditing(true)
   }
   const commit = (end: "enter" | "leave" = "leave") => {
-    if (!resident || !editing()) return
+    if (!resident || !editing() || props.waiting) return
     const invalid = props.validate?.(draft())
     if (invalid !== undefined) {
       if (end === "enter") return
@@ -172,6 +175,7 @@ export function SheetField(props: {
     if (pending === undefined) finish()
     else void pending.then(() => { if (resident) finish() })
   }
+  createEffect(on(() => props.waiting, (waiting) => { if (!waiting && left) commit() }, { defer: true }))
   // Disposal settles the draft inside a teardown, where reading a prop can run
   // the parent's stale memos, and one of them can be the owner disposing this
   // field. So while the person edits, this resolves what disposal would do into
@@ -189,10 +193,10 @@ export function SheetField(props: {
   createComputed(() => {
     settleOnClose = editing() ? closingSettlement(draft()) : undefined
   })
-  onCleanup(() => { resident = false; settleOnClose?.() })
+  onCleanup(() => { resident = false; if (left || !takenAway?.()) settleOnClose?.() })
   return (
     <span class="sheet-field" classList={{ "sheet-field-full": props.fullWidth }}>
-      <button ref={(element) => (shown = element)} class="sheet-field-value" classList={{ "sheet-field-placeholder": !props.value }} hidden={editing()} aria-disabled={props.disabled || props.working || undefined} aria-busy={props.working || undefined} aria-label={`${props.label}: ${props.value}. Tap to change.`} onClick={begin}>{props.value || props.placeholder}</button>
+      <button ref={(element) => (shown = element)} class="sheet-field-value" classList={{ "sheet-field-placeholder": !props.value }} hidden={editing()} aria-disabled={props.disabled || props.waiting || props.working || undefined} aria-busy={props.working || undefined} aria-label={`${props.label}: ${props.value}. Tap to change.`} onClick={begin}>{props.value || props.placeholder}</button>
       <Show when={editing()}>
         <input
           class="sheet-input sheet-field-input"
@@ -211,10 +215,10 @@ export function SheetField(props: {
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === "Escape") { event.preventDefault(); event.stopPropagation(); commit(event.key === "Enter" ? "enter" : "leave") }
           }}
+          onFocus={() => { left = false }}
           onBlur={() => { left = true; commit() }}
         />
       </Show>
-      <Show when={props.working}><span class="sheet-field-status" role="status">Saving…</span></Show>
       <Show when={problem()}>{(message) => <span class="sheet-field-problem" role="alert">{message()}</span>}</Show>
     </span>
   )

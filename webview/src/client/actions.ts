@@ -140,7 +140,7 @@ export interface ClientActions {
   /** Applies one setting change and reports its outcome, which is also
    *  returned so a surface that shows refusals in place can. */
   applySetting(action: InlineSettingAction): Promise<SettingOutcome>
-  /** Reads the shown chat's auth, seat and settings again now, as for Retry. */
+  /** Reads the auth of the shown chat and of the defaults, the seat, and the settings again now, as for Retry. */
   rereadShown(): Promise<void>
   reconnect(): void
   /** Host reach. Each is a no-op that reports nothing when the host lacks the
@@ -475,7 +475,10 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       const answer = session.recallQueued()
       return answer instanceof Promise ? join(key, () => recall(answer)) : say(answer)
     },
-    rereadShown: async () => { await Promise.all([session.refreshAuth(), session.refreshSettings()]) },
+    rereadShown: async () => {
+      const sessionId = session.sessionId
+      await Promise.all([session.refreshAuth(sessionId === undefined ? undefined : { kind: "defaults-and-session", sessionId }), session.refreshSettings()])
+    },
     applySetting(action) {
       const keys = ({ settings, seat }: SettingsTarget) => settingKeys(action, settings?.value, seat?.value)
       const { row, write } = keys(settingsTargetOf(session))

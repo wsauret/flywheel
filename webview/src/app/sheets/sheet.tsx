@@ -1,4 +1,4 @@
-import { createContext, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, useContext, type Accessor, type JSX } from "solid-js"
+import { createContext, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, untrack, useContext, type Accessor, type JSX } from "solid-js"
 
 import { trapFocus } from "../dialogs/focus-trap.js"
 import { scrollEdges } from "../controls/scroll-edges.js"
@@ -130,7 +130,7 @@ export function Sheet(props: {
         <Show when={props.search}>{search => <div class="sheet-filter">{search()}</div>}</Show>
         <div class="sheet-body scroll-edges" ref={(el) => { body = el; scrollEdges(el) }} onScroll={remember}><div ref={element => props.contentRef?.(element)}><ReadingMarks.Provider value={addMark}>{props.children}</ReadingMarks.Provider></div></div>
         <SheetNotUpdated marks={marks()} />
-        <Show when={props.footer}><footer class="sheet-footer">{props.footer}</footer></Show>
+        <Show when={props.footer}>{(footer) => <footer class="sheet-footer">{footer()}</footer>}</Show>
       </section>
     </div>
   )
@@ -262,6 +262,12 @@ function SheetNotUpdated(props: { readonly marks: readonly ReadingMark[] }) {
   )
 }
 
+/** Whether the `ReadingView` around a control takes it away: its content is another scope's, which leaves when the wanted
+ *  scope answers, or it has no content any more. For a cleanup, so it reads no reactive value. */
+export const ReadingTakesAway = createContext<() => boolean>()
+
+const isUnanswered = (held: Held<unknown>) => held.kind === "reading" || held.kind === "delayed"
+
 /** Draws one reading inside a `Sheet`. It alone decides between the content, the words of a first read, and the reason
  *  why a first read failed. Content stays mounted while the reading has a value, also another scope's, and the sheet's
  *  frame says that a newer one is on its way or why it did not come (PI-INTERACTION-298). */
@@ -269,6 +275,8 @@ export function ReadingView<Value>(props: {
   readonly of: Held<Value>
   /** What is read, which completes "Could not read". */
   readonly what: string
+  /** Names the wanted scope of a reading whose scope can change, because an unanswered reading names none. */
+  readonly scope?: string | undefined
   /** Shown while nothing is chosen. */
   readonly idle?: JSX.Element
   /** The class of the words of a first read and of its failure, for a region inside the body whose own remarks they
@@ -280,15 +288,40 @@ export function ReadingView<Value>(props: {
   // A memo, because the frame reads the mark, and `props.of` of a nested region can throw once the content around it left.
   const newer = createMemo(() => newerOf(props.of))
   useContext(ReadingMarks)?.({ newer, retry: () => props.onRetry() })
-  const ready = createMemo(() => props.of.kind === "ready" ? props.of : undefined)
-  const failure = createMemo(() => props.of.kind === "failed" ? describeFailure(props.of.cause) : undefined)
+  // A cleanup of the content runs before the effects of the update that removes it. So a reading that lost its value says
+  // so at once, and the end of a hold says so only after what left with it is gone.
+  let takesAway = false
+  const ready = createMemo(() => {
+    if (props.of.kind === "ready") return props.of
+    takesAway = true
+    return undefined
+  })
+  createEffect(() => { takesAway = ready()?.current !== true })
+  const outer = useContext(ReadingTakesAway)
+  // The reason stays while its Retry reads, so the pressed button keeps the focus and a second failure changes only the
+  // reason. A press lasts until its read ends, because the old failure can be published again before that read starts, or
+  // until another scope is wanted, whose own read has not failed.
+  let retry: "pressed" | "reads" | undefined
+  let wanted: string | undefined
+  const failure = createMemo<string | undefined>((last) => {
+    if (props.scope !== wanted) {
+      wanted = props.scope
+      retry = undefined
+    }
+    if (isUnanswered(props.of)) {
+      if (retry !== undefined) retry = "reads"
+      return retry && last
+    }
+    if (props.of.kind !== "failed" || retry === "reads") retry = undefined
+    return props.of.kind === "failed" ? describeFailure(props.of.cause) : undefined
+  })
   return <>
     <Show when={failure()}>{(reason) => (
-      <div class={props.remark ?? "sheet-empty"} role="alert">Could not read {props.what}: {reason()} <button class="ghost-text" onClick={() => props.onRetry()}>Retry</button></div>
+      <div class={props.remark ?? "sheet-empty"} role="alert">Could not read {props.what}: {reason()} <button class="ghost-text" aria-busy={isUnanswered(props.of) || undefined} onClick={() => { retry = "pressed"; props.onRetry() }}>Retry</button></div>
     )}</Show>
-    <Show when={props.of.kind === "reading" || props.of.kind === "delayed"}><SheetLoading class={props.remark} /></Show>
+    <Show when={isUnanswered(props.of) && failure() === undefined}><SheetLoading class={props.remark} /></Show>
     <Show when={props.of.kind === "idle"}>{props.idle}</Show>
-    <Show when={ready()}>{(held) => props.children(() => held().value)}</Show>
+    <Show when={ready()}>{(held) => <ReadingTakesAway.Provider value={() => takesAway || outer?.() === true}>{untrack(() => props.children(() => held().value))}</ReadingTakesAway.Provider>}</Show>
   </>
 }
 

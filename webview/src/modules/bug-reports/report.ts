@@ -1,4 +1,4 @@
-import { createSignal, onCleanup } from "solid-js"
+import { batch, createSignal, onCleanup } from "solid-js"
 import { AUTOMATIC_REPORTS_OFF_STATUS, bugReportCopyText, sanitizeBugReportInput, type BugReportConsentResult, type BugReportInput, type BugReportResult } from "../../../../src/protocol/modules/bug-reports.js"
 import type { ClientContextValue } from "../../app/client-context.js"
 import { describeFailure } from "../../client/format/failure-message.js"
@@ -32,7 +32,8 @@ export async function copyReport(client: ClientContextValue, text: string): Prom
  *  question a crash report raises while the person has not said whether crash reports send automatically:
  *  yes stores the answer and sends the captured report again, and no stores the answer and sends nothing. A
  *  failed save keeps the question open and says why in `answerFailure`. `keepLocal` holds a report that no
- *  project connection can take, so only Copy is offered. */
+ *  project connection can take, so only Copy is offered. A result stays with the report that it answers until the next
+ *  answer replaces both, so Copy always gives the report that failed. */
 export function createReportSubmission(client: ClientContextValue) {
   const [pending, setPending] = createSignal(false)
   const [answering, setAnswering] = createSignal(false)
@@ -44,9 +45,7 @@ export function createReportSubmission(client: ClientContextValue) {
   const send = async (next: BugReportInput): Promise<void> => {
     if (pending() || disposed || client.signal.aborted) return
     const sanitized = sanitizeBugReportInput(next)
-    setInput(sanitized)
     setPending(true)
-    setResult(undefined)
     let outcome: BugReportResult
     try {
       outcome = await client.connection.dispatch({
@@ -61,8 +60,11 @@ export function createReportSubmission(client: ClientContextValue) {
       outcome = { ok: false, kind: "unavailable", error: describeFailure(error) }
     }
     if (disposed || client.signal.aborted) return
-    setResult(outcome)
-    setPending(false)
+    batch(() => {
+      setInput(sanitized)
+      setResult(outcome)
+      setPending(false)
+    })
   }
   const answer = async (allow: boolean): Promise<void> => {
     const asked = result()

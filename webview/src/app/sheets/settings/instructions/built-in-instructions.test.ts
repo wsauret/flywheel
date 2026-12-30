@@ -186,8 +186,15 @@ test("the text and its count stay while the text of the next chat is read, also 
     ui.show("chat-c")
     await ui.settle()
     assert.match(ui.text(), /Could not read the text: The chat is not ready\./)
-    answer = previews
+    const late = Promise.withResolvers<readonly PromptSectionPreview[]>()
+    answer = () => late.promise
     ui.click("Retry")
+    await ui.settle()
+    assert.match(ui.text(), /Could not read the text/)
+    ui.show("chat-e")
+    await ui.settle()
+    assert.equal(ui.text(), "Reading…", "the reason belongs to the chat whose read failed")
+    late.resolve(previews())
     await ui.settle()
     assert.equal(ui.text(), text)
     answer = () => Promise.reject(new Error("The chat is not ready."))

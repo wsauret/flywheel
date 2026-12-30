@@ -8,7 +8,11 @@ import { useClient } from "../../client-context.js"
  *  not on the eligibility publications that discovery itself produces. */
 export function createModelCatalog(scope: Accessor<RuntimeAuthStatusScope>) {
   const client = useClient()
-  const auth = createMemo(() => (scope().kind === "defaults" ? client.state().defaultAuthStatus : currentOf(client.state().authStatus)?.value)?.auth)
+  const auth = createMemo(() => {
+    const { authStatus, defaultAuthStatus } = client.state()
+    if (scope().kind === "session") return currentOf(authStatus)?.value.auth
+    return defaultAuthStatus.kind === "ready" ? defaultAuthStatus.value.auth : undefined
+  })
   const profile = () => auth()?.profile
   const revision = createMemo(() => auth()?.eligibilityRevision)
   const profileId = createMemo(() => profile()?.id)

@@ -14,6 +14,7 @@ import type { ClientViewState } from "../../client/session/view-state.js"
 import { PersistentPane } from "../../app/screens/persistent-pane.js"
 import { createQuestionInteractions, QuestionPanel } from "../../app/composer/questions/question-panel.js"
 import { SessionNotices } from "../../app/sessions/session-notices.js"
+import { keepRowFocus } from "../../app/controls/row-focus.js"
 import { ProviderModelsSheet } from "../../app/sheets/providers/provider-models-sheet.js"
 import { AgentHeader } from "./screen/agent-header.js"
 import type { WorkflowAgentModel } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
@@ -30,7 +31,7 @@ import { actionOwner } from "../../app/action-owner-fixture.js"
 import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 
 const tick = async (): Promise<void> => {
-  for (let turn = 0; turn < 8; turn += 1) await Promise.resolve()
+  for (let turn = 0; turn < 30; turn += 1) await Promise.resolve()
 }
 
 const authFor = (providerId: string): RuntimeAuthView => ({
@@ -57,7 +58,7 @@ export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheet
     const root = createElement("root")
     let authStatus: RuntimeAuthStatusSnapshotResult = { snapshotPosition: 1, auth: initialAuth }
     const defaults = authFor("default-provider")
-    const defaultAuthStatus = { snapshotPosition: 1, auth: { ...defaults, profile: { ...defaults.profile, id: "work", displayName: "Work" } } }
+    const defaultAuthStatus = { kind: "ready", value: { snapshotPosition: 1, auth: { ...defaults, profile: { ...defaults.profile, id: "work", displayName: "Work" } } } } as const
     const [state, setState] = createSignal(fakeViewState({ authStatus: currentHeld(authStatus), defaultAuthStatus, sessionId: "chat" }))
     const publishAuth = (next: RuntimeAuthStatusSnapshotResult) => {
       authStatus = next
@@ -141,7 +142,7 @@ export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheet
       actions: fakeClientActions(actionOwner((message) => reports.push(message)), fakeRuntimeSession(), connection),
     })
     Reflect.set(globalThis, "__flywheelStabilityTestClient", client)
-    insert(root, createComponent(ProviderModelsSheet, {}))
+    insert(root, <div ref={keepRowFocus}><ProviderModelsSheet /></div>)
     return {
       dispose() { disposeRoot(); Reflect.deleteProperty(globalThis, "__flywheelStabilityTestClient") },
       ready: tick,

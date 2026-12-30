@@ -197,10 +197,12 @@ export function ModelSheet() {
 
   return (
     <Sheet title={heading()} fill onClose={client.closeSheet} onBack={picked() ? leavePicked : undefined}>
-      <ReadingView of={content()} what="the models" onRetry={retry}>{(shown) => {
+      <ReadingView of={content()} what="the models" scope={client.state().sessionId} onRetry={retry}>{(shown) => {
         const fast = () => shown().seat.seatSpeed === "fast"
         const waiting = () => standsIn(content())
         const working = () => client.actions.working(seatKey(shown().slot))
+        /** The scope that the content answers, which names one seat of one chat under one profile. */
+        const target = () => { const held = content(); return held.kind === "ready" ? held.scope : undefined }
         const optionOf = (model: ModelOptionRow["model"] | undefined) => shown().options.find((option) => option.model === model)
         /** The option row of the model in force, which says whether its route offers Fast. */
         const inForce = () => optionOf(shown().seat.seatModel ?? shown().assignment?.model)
@@ -210,7 +212,7 @@ export function ModelSheet() {
             when={picked()}
             fallback={
               <Show when={shown().assignment !== undefined} fallback={<SheetEmpty>No model is set. Connect a provider first.</SheetEmpty>}>
-                <ReadingView of={shown().efforts} what="the efforts" onRetry={() => { void client.actions.rereadShown() }}>{(stops) => {
+                <ReadingView of={shown().efforts} what="the efforts" scope={[target(), shown().seat.seatModel].join("/")} onRetry={() => { void client.actions.rereadShown() }}>{(stops) => {
                   const options = () => stops().flatMap((entry) => entry.selectable && entry.effort !== null ? [{ value: entry.effort, label: entry.label, current: entry.current }] : [])
                   return (
                     <Show when={options().length > 1}>
@@ -236,10 +238,8 @@ export function ModelSheet() {
           >
             {(chosen) => {
               const option = () => optionOf(chosen().model) ?? chosen()
-              /** The scope that the content answers, which names one seat of one chat under one profile. */
-              const target = () => { const held = content(); return held.kind === "ready" ? held.scope : undefined }
               return (
-                <ReadingView of={efforts.held()} what="the efforts" onRetry={() => { void efforts.refresh() }}>{(rows) => (
+                <ReadingView of={efforts.held()} what="the efforts" scope={wanted()} onRetry={() => { void efforts.refresh() }}>{(rows) => (
                   <EffortOptionList option={option()} efforts={rows()} fast={fast()} target={target()} waiting={waiting() || standsIn(efforts.held())}
                     working={(effort) => client.actions.working(effortKey(option(), effort.effort))} onChoose={(effort, speed) => chooseEffort(option(), effort, speed)} />
                 )}</ReadingView>

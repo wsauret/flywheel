@@ -16,6 +16,7 @@ export function mountAppearance(account = false) {
     const confirmations: ConfirmRequest[] = []
     const reports: string[] = []
     let answer = false
+    let fontFails = false
     const client = fakeClient({
       state,
       openLocalSheet: (component: Component) => setSheet(() => component),
@@ -24,7 +25,10 @@ export function mountAppearance(account = false) {
       confirm: async request => { confirmations.push(request); return answer },
       connection: fakeRuntimeConnection({
         onDispatch: request => { mutations.push(request) },
-        queries: { fontStatus: () => ({ installed: false, installable: true, message: "Not installed" }) },
+        queries: { fontStatus: () => {
+          if (fontFails) throw new Error("offline")
+          return { installed: false, installable: true, message: "Not installed" }
+        } },
         mutations: {
           "font.install": () => ({ ok: false, error: "Installation refused" }),
           "config.mutate": () => ({ kind: "stale", message: "The configuration changed before this update. Try again." }),
@@ -38,6 +42,7 @@ export function mountAppearance(account = false) {
       text: () => textContent(root),
       publish: (theme: string, fontTipDismissed = false) => publish({ ...state(), settings: fakePanelSettings({ theme, fontTipDismissed }) }),
       confirm: () => { answer = true },
+      failFont: (fails: boolean) => { fontFails = fails },
       search(query: string) {
         const input = nodes(root).find(node => node.properties.class === "sheet-search")?.properties.onInput
         if (typeof input !== "function") throw new TypeError("No search field")

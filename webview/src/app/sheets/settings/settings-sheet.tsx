@@ -1,16 +1,16 @@
-import { currentOf } from "../../../../../src/protocol/client/reading.js"
-import { createEffect, createSignal, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, on, Show } from "solid-js"
 
 import { useClient } from "../../client-context.js"
 import { SettingTopics } from "./setting-rows.js"
-import { Sheet, SheetLoading } from "../sheet.js"
+import { ReadingView, Sheet } from "../sheet.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 import type { SettingTopic } from "../../../../../src/protocol/settings/setting-catalog.js"
 
 /** Search always spans all topics. Clearing it returns to the page it started on. */
 export function SettingsSheet(props: { readonly suspended?: boolean } = {}) {
   const client = useClient()
-  const settings = () => currentOf(client.state().panelSettings)?.value
+  // A memo, because each publication of the page replaces its state.
+  const settings = createMemo(() => client.state().panelSettings)
   const focus = client.sheetFocus()
   const [query, setQuery] = createSignal(focus?.kind === "setting" ? focus.label : "")
   const [topic, setTopic] = createSignal<SettingTopic>()
@@ -38,7 +38,7 @@ export function SettingsSheet(props: { readonly suspended?: boolean } = {}) {
         data-autofocus={searchFirst ? true : undefined} />}
       tools={<Show when={topic() || query().trim()}><button ref={element => { backButton = element }} class="ghost-text" onClick={back}>Back</button></Show>}
     >
-      <Show when={settings()} fallback={<SheetLoading />}>
+      <ReadingView of={settings()} what="the settings" scope={client.state().sessionId} onRetry={() => { void client.actions.rereadShown() }}>
         {(current) => (
           <>
             <Show when={current().configStatus}>{(status) => <div class="sheet-problem">{status()}</div>}</Show>
@@ -46,7 +46,7 @@ export function SettingsSheet(props: { readonly suspended?: boolean } = {}) {
               topicRef={(title, element) => topics.set(title, element)} />
           </>
         )}
-      </Show>
+      </ReadingView>
     </Sheet>
   )
 }

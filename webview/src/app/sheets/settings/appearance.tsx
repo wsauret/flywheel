@@ -1,11 +1,13 @@
-import { createResource, createSignal, For, onCleanup, Show } from "solid-js"
+import { createSignal, For, onCleanup, Show } from "solid-js"
+import { newerOf } from "../../../../../src/protocol/client/reading.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 import type { RuntimeConfigMutation } from "../../../../../src/protocol/settings/runtime-config-protocol-types.js"
 import { namedTheme, THEME_NAMES } from "../../../../../src/protocol/settings/themes.js"
 import { actionKey } from "../../../client/action-key.js"
+import { createReading } from "../../../client/reading/create-reading.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import type { ClientContextValue } from "../../client-context.js"
-import { Sheet, SheetRow } from "../sheet.js"
+import { ReadingView, Sheet, SheetRow } from "../sheet.js"
 
 type Setting = Extract<RuntimeConfigMutation, { target?: { kind: "workspace" } }>["setting"]
 
@@ -90,18 +92,23 @@ export async function openFont(client: ClientContextValue, argument?: string): P
       return false
   }
   client.openLocalSheet(() => {
-    const [status, { refetch }] = createResource(() => client.connection.query({ type: "fontStatus" }))
+    const font = createReading(client.connection, () => ({ key: "font", read: () => client.connection.query({ type: "fontStatus" }) }))
     const question = new AbortController()
     onCleanup(() => question.abort())
     const settings = () => client.state().settings
-    const refresh = () => { void refetch() }
-    return <Sheet title={KERNEL_COMMAND_NAMES.font} onClose={client.closeSheet}>
+    const refresh = () => { void font.refresh() }
+    return <Sheet title={KERNEL_COMMAND_NAMES.font} fill onClose={client.closeSheet}>
       <SheetRow label="Monaspace Argon" detail={`Terminal font on ${target}.`} />
-      <SheetRow label="Check status" detail={status.error ? describeFailure(status.error) : status()?.message ?? "Checking..."}
-        tone={status.error ? "warn" : undefined} working={status.loading} disabled={status.loading} onClick={refresh} />
-      <SheetRow label="Install Monaspace Argon" working={client.actions.working(installKey)}
-        disabled={status.loading || !!status.error || !status()?.installable || status()?.installed}
-        onClick={() => install(client, question.signal, refresh)} />
+      <ReadingView of={font.held()} what="the font status" onRetry={refresh}>{(status) => {
+        const checking = () => newerOf(font.held())?.kind === "reading"
+        return <>
+          <SheetRow label="Check status" detail={status().message} working={checking()} disabled={checking()} onClick={refresh} />
+          {/* An install can make the status on screen out of date, so only the answer of the newest check allows one. */}
+          <SheetRow label="Install Monaspace Argon" working={client.actions.working(installKey)}
+            disabled={newerOf(font.held()) !== undefined || !status().installable || status().installed}
+            onClick={() => install(client, question.signal, refresh)} />
+        </>
+      }}</ReadingView>
       <SheetRow label={settings()?.fontTipDismissed ? "Reset terminal font tip" : "Dismiss terminal font tip"}
         disabled={!settings() || client.actions.working(actionKey("setting", "fontTipDismissed"))}
         onClick={() => setTipDismissed(client, !settings()?.fontTipDismissed)} />
