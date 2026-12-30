@@ -157,25 +157,28 @@ export function createSessionPlacementProjection(reader: AsyncEventReadSurface):
  * catalog. The session reducer remains the lifecycle authority: callers must
  * confirm these ids through the targeted metadata reader. */
 export async function listActiveSessionCandidateIds(reader: AsyncEventReadSurface): Promise<readonly string[]> {
-  const projection = heldProjection(reader, "session-active-candidates", () => {
-    const { moduleTypes, types } = storedDeletionFacts()
-    return createEventProjection(reader, {
-      name: "session-active-candidates",
-      factTypes: ["session.created", "session.lifecycle.changed", ...types],
-      initialState: (): ActiveSessionCandidateState => ({ candidates: {} }),
-      draft: (state): ActiveSessionCandidateState => ({ candidates: { ...state.candidates } }),
-      reduce: (state, event) => {
-        setEntry(state.candidates, event.sessionId, !moduleTypes.includes(event.type) && canBeActive(state, event) ? true : undefined)
-        return state
-      },
-      // A corrupt queried row cannot safely exclude a session. The targeted
-      // reducer read decides whether the candidate is actually active.
-      reduceCorruptRow: (state, corrupt) => {
-        state.candidates[corrupt.sessionId] = true
-        return state
-      },
-    })
-  })
+  const { moduleTypes, types } = storedDeletionFacts()
+  const factTypes = ["session.created", "session.lifecycle.changed", ...types].sort()
+  // The same history can select different rows after a module changes its deletion marks.
+  const key = `session-active-candidates:${JSON.stringify(factTypes)}`
+  const projection = heldProjection(reader, key, () => createEventProjection(reader, {
+    name: "session-active-candidates",
+    // Bump for changes to the state, candidate rules, metadata decoding or fact retirement.
+    foldVersion: 1,
+    factTypes,
+    initialState: (): ActiveSessionCandidateState => ({ candidates: {} }),
+    draft: (state): ActiveSessionCandidateState => ({ candidates: { ...state.candidates } }),
+    reduce: (state, event) => {
+      setEntry(state.candidates, event.sessionId, !moduleTypes.includes(event.type) && canBeActive(state, event) ? true : undefined)
+      return state
+    },
+    // A corrupt queried row cannot safely exclude a session. The targeted
+    // reducer read decides whether the candidate is actually active.
+    reduceCorruptRow: (state, corrupt) => {
+      state.candidates[corrupt.sessionId] = true
+      return state
+    },
+  }))
   return Object.keys((await projection.replay()).candidates)
 }
 

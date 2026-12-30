@@ -1,9 +1,10 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, spyOn, test } from "bun:test"
 import { join } from "node:path"
 import { asAsyncEventReadSurface, type AsyncEventStateReadSurface, type EventStoreAppend, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { attachProjectionFoldCache, openProjectionFoldCache, type FoldSavePolicy, type ProjectionFoldCache } from "../../../../../src/infra/substrate/projection/projection-fold-cache.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
-import { createSessionMetadataProjection, createSessionPlacementProjection } from "../../../../../src/orchestration/session/metadata/session-metadata-projection.js"
+import * as moduleCatalog from "../../../../../src/orchestration/module-contract/module-catalog.js"
+import { createSessionMetadataProjection, createSessionPlacementProjection, listActiveSessionCandidateIds } from "../../../../../src/orchestration/session/metadata/session-metadata-projection.js"
 import { createBudgetProjection } from "../../../../../src/orchestration/session/runtime-facts/budget-projection.js"
 import { createToolExecutionProjection } from "../../../../../src/orchestration/session/runtime-facts/tool-execution-projection.js"
 import { loadAgentInputProjection } from "../../../../../src/orchestration/session/agent-input/agent-input-projection.js"
@@ -177,6 +178,49 @@ const families: Family[] = [
     read: (reader) => readTerminalHandoff(reader, "wf"),
   },
 ]
+
+test("a later build reads only the active candidates tail unless the deletion types or history changed", async () => {
+  const root = directory("active-candidates-")
+  const store = createSqliteEventStore(join(root, "flywheel.sqlite"))
+  opened.push(store)
+  const replay = async (build: string) => {
+    const local = asAsyncEventReadSurface(store)
+    let facts = 0
+    const reader: AsyncEventStateReadSurface = {
+      ...local,
+      async readPage(...args) {
+        const page = await local.readPage(...args)
+        facts += page.facts.length
+        return page
+      },
+    }
+    const { cache, saved } = observedCache(openProjectionFoldCache(join(root, "folds.sqlite"), build, SAVE_AT_ONCE))
+    opened.push(cache)
+    attachProjectionFoldCache([reader], cache, "executor")
+    const ids = await listActiveSessionCandidateIds(reader)
+    await saved()
+    return { ids, facts }
+  }
+  const lastUpdated = "2026-01-01T00:00:00.000Z"
+  const created = (id: string) => sessionFact(id, "session.created", 6, "flywheel", minimalSession({ conversationId: id, lastUpdated }))
+  store.appendBatch([
+    created("wf"),
+    workflowFact({ type: "workflow.run.deleted", version: 1, actor: "flywheel", payload: { lastUpdated } }),
+    created("kept"),
+    created("closing"),
+  ])
+  expect((await replay("build-a")).ids).toEqual(["kept", "closing"])
+  store.append(sessionFact("closing", "session.lifecycle.changed", 1, "flywheel", { lifecycleState: "inactive", lastUpdated }))
+  const rebuilt = await listActiveSessionCandidateIds(asAsyncEventReadSurface(store))
+  expect(rebuilt).toEqual(["kept"])
+  expect(await replay("build-b")).toEqual({ ids: rebuilt, facts: 1 })
+
+  // Neither change moves the last folded row, so the anchor alone cannot detect it.
+  using _deletionTypes = spyOn(moduleCatalog, "installedConversationDeletionFacts").mockReturnValue([])
+  expect((await replay("build-c")).ids).toEqual(["wf", "kept"])
+  store.deleteAggregate("session:kept")
+  expect((await replay("build-d")).ids).toEqual(["wf"])
+})
 
 test("each cached family, restored and caught up, equals a full rebuild and reads no history", async () => {
   const root = directory("fold-cache-families-")
