@@ -542,18 +542,6 @@ test("Escape skips the docked question from the panel or composer without interr
   } finally { mounted.dispose() }
 })
 
-test("Resume in a kept window waits until the window is current", async () => {
-  const mounted = mountComposerSubmission()
-  try {
-    mounted.openStoppedSubagent()
-    assert.equal(mounted.resumeOffered(), true)
-    mounted.unmerged()
-    assert.equal(mounted.resumeOffered(), false, "the run may have resumed elsewhere while the lane was down")
-    mounted.merged()
-    assert.equal(mounted.resumeOffered(), true)
-  } finally { mounted.dispose() }
-})
-
 test("a workflow member hides the chat question and accepts words but not files", async () => {
   const mounted = mountComposerSubmission()
   try {

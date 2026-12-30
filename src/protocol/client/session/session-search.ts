@@ -36,6 +36,8 @@ export function contentSearchable(query: string): boolean {
 export interface ContentAnswer {
   readonly query: string
   readonly chats: readonly FoundChat[]
+  /** Why the search failed, for a list that says so in place of its chats. */
+  readonly failure?: { readonly cause: unknown }
 }
 
 interface ContentSearchDeps {
@@ -47,7 +49,7 @@ interface ContentSearchDeps {
    *  published answer stands. */
   readonly publish: (answer: ContentAnswer | undefined) => void
   /** Called with the failure of a search that is still current, after its empty answer. */
-  readonly fail: (cause: unknown) => void
+  readonly fail?: (cause: unknown) => void
   readonly delayMs?: number
 }
 
@@ -97,8 +99,8 @@ export function createContentSearch(deps: ContentSearchDeps): ContentSearch {
       if (mine !== generation) return
       // The same words, asked again, search again.
       asked = undefined
-      publish({ query, chats: [] })
-      deps.fail(cause)
+      publish({ query, chats: [], failure: { cause } })
+      deps.fail?.(cause)
     } finally {
       if (running === controller) running = undefined
     }

@@ -12,7 +12,7 @@ import "../../styles/workflow-card.css"
 import { keyedRows } from "../../app/controls/keyed-rows.js"
 import { focusUnconfirmed } from "../../app/controls/row-focus.js"
 import { AgentLineCells } from "../../app/transcript/blocks/agents/agent-line.js"
-import { createSessionReading, type SessionReadingSource } from "../../app/transcript/blocks/agents/session-reading.js"
+import { createSessionReading, type SessionReadingSource } from "../../client/reading/session-reading.js"
 import { sessionServingLabel, type RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 
 type AgentGroupBlock = Extract<FrontendOutputBlock, { kind: "agentGroup" }>

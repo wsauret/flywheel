@@ -137,7 +137,7 @@ Guard: "workflow summary publications keep their live subscription and label nod
 
 ## 5. Patch rendered Markdown and HTML in place
 
-Streaming Markdown grows on each token. Do not remove the live tail and insert new HTML. Parse the new HTML into a detached `<template>`, then patch the resident nodes with `patchMarkdownChildren` from `webview/src/app/transcript/blocks/text/markdown-dom.ts`. The patcher keeps an equal node, sets `nodeValue` on a text node, updates the attributes of an element with the same tag and patches its children, and replaces a node only when its node type or tag changed.
+Streaming Markdown grows on each token. Do not remove the live tail and insert new HTML. Parse the new HTML into a detached `<template>`, then patch the resident nodes with `patchMarkdownChildren` from `webview/src/app/controls/markdown-dom.ts`. The patcher keeps an equal node, sets `nodeValue` on a text node, updates the attributes of an element with the same tag and patches its children, and replaces a node only when its node type or tag changed.
 
 Incorrect. Each token removes the tail paragraph and inserts a new one:
 

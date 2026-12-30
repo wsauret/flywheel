@@ -1,4 +1,4 @@
-/** Copying from the transcript. The clipboard is the browser's, which can
+/** Copying text to the clipboard. The clipboard is the browser's, which can
  *  refuse a write. A button says "Copied" for a moment, or nothing changes
  *  when the browser refused; a command reports the outcome in words. */
 

@@ -19,7 +19,7 @@ import { WRITE_SYNTAX_THEME_OPTIONS } from "../../../../../src/protocol/settings
 import { namedTheme } from "../../../../../src/protocol/settings/themes.js"
 import { moduleRows, PROTOCOL_MODULE_DOMAINS, settingQuickAccess } from "../../../../../src/protocol/modules.js"
 import { pageDomainReader } from "../../../client/domains/module-domain-views.js"
-import { moduleMenuRows } from "../module-menu-rows.js"
+import { moduleMenuRows } from "../modules/module-menu-rows.js"
 import type { WebMenuRows } from "../../../web-module.js"
 import { sessionLocationOf } from "../../../client/session/view-state.js"
 import type { PanelModuleSetting, PanelProviderSetting, PanelSettings } from "../../../client/session-settings.js"

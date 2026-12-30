@@ -1,5 +1,4 @@
 import type { AccountTarget } from "../../host.js"
-import { describeFailure } from "../../client/format/failure-message.js"
 import { sessionNoun, summaryOf } from "../../client/session/view-state.js"
 import { useClient } from "../client-context.js"
 import { copySessionId } from "./copy/session-copy.js"
@@ -92,7 +91,6 @@ export function useSessionActions(): SessionListActions {
       onCopy: (sessionId: string) => { void copySessionId(writeClipboardText, client.report, sessionId) },
     }),
     searchChats: (request, signal) => client.actions.searchChats(request, signal),
-    onSearchFailed: (cause) => client.report("warning", `Flywheel could not search the messages of your sessions: ${describeFailure(cause)}`),
     onOpenAt: async (sessionId, entryId) => {
       if (client.stack) client.stack.openChat(sessionId)
       client.closeSheet()

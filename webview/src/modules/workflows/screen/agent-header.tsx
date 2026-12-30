@@ -7,7 +7,7 @@ import { sessionControls, type ControlRow } from "../../../../../src/protocol/cl
 import { workflowAgentAddress } from "../../../../../src/protocol/client/work/workflow/workflow-addresses.js"
 import type { WebModuleClientHost } from "../../../web-module-client.js"
 import { summaryOf } from "../../../client/session/view-state.js"
-import { createSessionReading } from "../../../app/transcript/blocks/agents/session-reading.js"
+import { createSessionReading } from "../../../client/reading/session-reading.js"
 import { sessionServingLabel } from "../../../../../src/protocol/auth/role-protocol-types.js"
 import { WORKFLOW_TEXT_GLYPH } from "../../../app/controls/icons.js"
 import { WorkflowPlanChits } from "../card.js"

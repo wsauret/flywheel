@@ -7,7 +7,7 @@ import { projectNotificationsDomain, visibleNotifications, type ProjectNotificat
 import { actionKey } from "../../client/action-key.js"
 import { describeFailure } from "../../client/format/failure-message.js"
 import { useClient } from "../../app/client-context.js"
-import { ModuleView } from "../../app/sheets/module-view.js"
+import { ModuleView } from "../../app/sheets/modules/module-view.js"
 import { Sheet, SheetEmpty } from "../../app/sheets/sheet.js"
 import "./sheet.css"
 

@@ -2,7 +2,7 @@ import { feedChat, feedProject } from "../../../../../tests/helpers/feed-project
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { jest } from "bun:test"
-import { readyCatalogRow } from "../../../../../tests/helpers/session-catalog.js"
+import { catalogRow, readyCatalogRow } from "../../../../../tests/helpers/session-catalog.js"
 import { buildMemoryHostFixture } from "../../../test-support/budget-render-test-loader.js"
 import { tap } from "../../../test-support/render-ownership-host-fixture.js"
 
@@ -96,6 +96,129 @@ test("a listed preview reads only its chat, keeps its scroll, targets controls a
     assert.deepEqual(mounted.listeners(), [0, false, false])
     mounted.lanes.open()
     assert.equal(mounted.reads.length, 1)
+  } finally { mounted.dispose() }
+})
+
+test("a preview keeps the steps on screen while new ones arrive, and follows again from its end", async () => {
+  const step = (index: number) => ({ kind: "text" as const, id: `s${index}`, content: `step ${index}.`, timestamp: index })
+  const mounted = mountPreview(readyCatalogRow("away", "away"), false, undefined, true, Array.from({ length: 32 }, (_, index) => step(index)))
+  try {
+    clickIn(mounted)("Preview away")
+    await Bun.sleep(1)
+    const pane = mounted.elements().find((node) => node.properties["aria-label"] === "Latest steps")!
+    const steps = () => pane.children.filter(node => String(node.properties.class).includes("peek-step"))
+    assert.equal(steps().length, 32)
+    Object.assign(pane, { scrollHeight: 640, clientHeight: 100, scrollTop: 120 })
+    Object.assign(pane.properties, { rectTop: 0, rectHeight: 100 })
+    for (const [index, node] of steps().entries()) Object.assign(node.properties, { rectTop: index * 20 - 120, rectHeight: 20 })
+    const read = steps()[6]!
+    for (let index = 32; index < 50; index += 1) mounted.step(step(index))
+    assert.ok(steps().includes(read), "a step that the person reads must stay")
+    assert.equal(pane.scrollTop, 120)
+    assert.doesNotMatch(pane.textContent, /step 49\./)
+    pane.scrollTop = 540
+    const scroll = pane.properties.onScroll
+    assert.ok(typeof scroll === "function")
+    scroll()
+    await Bun.sleep(1)
+    assert.match(pane.textContent, /step 49\./)
+    mounted.step(step(50))
+    assert.match(pane.textContent, /step 50\./)
+  } finally { mounted.dispose() }
+})
+
+test("a preview says once why its first read failed, and Retry shows the steps", async () => {
+  jest.useFakeTimers()
+  const mounted = mountPreview(readyCatalogRow("away", "away"))
+  const pane = () => mounted.elements().find((node) => node.properties["aria-label"] === "Latest steps")!
+  const settle = async () => {
+    for (let turn = 0; turn < 100; turn += 1) {
+      jest.advanceTimersByTime(1_000)
+      await Promise.resolve()
+    }
+  }
+  try {
+    mounted.failReads("the read timed out")
+    clickIn(mounted)("Preview away")
+    assert.equal(pane().textContent, "Reading…")
+    await settle()
+    assert.equal(pane().textContent, "Could not read this session: the read timed out Retry")
+    mounted.failReads(undefined)
+    const retry = mounted.elements().find((node) => node.tag === "button" && node.textContent === "Retry")
+    assert.ok(retry)
+    retry.click()
+    await settle()
+    assert.match(pane().textContent, /Last reply in away/)
+    assert.doesNotMatch(pane().textContent, /Could not read/)
+  } finally { mounted.dispose(); jest.useRealTimers() }
+})
+
+test("a preview keeps its steps and the reader's place through a failed reread and an equal answer", async () => {
+  jest.useFakeTimers()
+  const mounted = mountPreview(readyCatalogRow("away", "away"), false, undefined, true, Array.from({ length: 5 }, (_, index) => ({ kind: "text", id: `s${index}`, content: `step ${index}.`, timestamp: index })))
+  const settle = async () => {
+    for (let turn = 0; turn < 100; turn += 1) {
+      jest.advanceTimersByTime(1_000)
+      await Promise.resolve()
+    }
+  }
+  try {
+    clickIn(mounted)("Preview away")
+    await settle()
+    const pane = mounted.elements().find((node) => node.properties["aria-label"] === "Latest steps")!
+    const steps = () => pane.children.filter(node => String(node.properties.class).includes("peek-step"))
+    const shown = steps()
+    const bodies = shown.map((node) => node.children[0])
+    assert.equal(shown.length, 5)
+    Object.assign(pane, { scrollHeight: 500, clientHeight: 100, scrollTop: 120 })
+    Object.assign(pane.properties, { rectTop: 0, rectHeight: 100 })
+    for (const [index, node] of shown.entries()) Object.assign(node.properties, { rectTop: index * 100 - 120, rectHeight: 100 })
+    const kept = (when: string) => {
+      const now = steps()
+      assert.equal(now.length, 5, when)
+      assert.ok(now.every((node, index) => node === shown[index] && node.children[0] === bodies[index]), `${when} must keep the step nodes`)
+      assert.equal(pane.scrollTop, 120, when)
+    }
+    mounted.failReads("the read timed out")
+    mounted.lanes.end()
+    mounted.lanes.open()
+    await settle()
+    kept("a failed reread")
+    assert.match(mounted.sheet()!.textContent, /Not updated: the read timed out/)
+    mounted.failReads(undefined)
+    const reads = mounted.reads.length
+    const retry = mounted.elements().find((node) => node.tag === "button" && node.textContent === "Retry")
+    assert.ok(retry)
+    retry.click()
+    kept("a running reread")
+    await settle()
+    assert.equal(mounted.reads.length, reads + 1)
+    assert.doesNotMatch(mounted.sheet()!.textContent, /Not updated|Updating…/)
+    kept("an equal answer")
+  } finally { mounted.dispose(); jest.useRealTimers() }
+})
+
+test("a preview reads its first totals in the stats line and keeps them while they are read again", async () => {
+  const mounted = mountPreview(catalogRow("away", "away"))
+  try {
+    clickIn(mounted)("Preview away")
+    await Bun.sleep(1)
+    const stats = mounted.elements().find((node) => node.properties.class === "peek-stats")
+    assert.ok(stats)
+    assert.equal(stats.textContent, "Reading…")
+    assert.equal(stats.children.find((node) => node.textContent === "Reading…")?.properties["aria-busy"], "true")
+    mounted.update(readyCatalogRow("away", "away"))
+    assert.match(stats.textContent, /500 tokens · 12% context/)
+    assert.doesNotMatch(stats.textContent, /Reading/)
+    const line = stats.children.find((node) => node.textContent.includes("500 tokens"))
+    mounted.update(catalogRow("away", "away"))
+    assert.match(stats.textContent, /500 tokens/)
+    assert.match(mounted.sheet()!.textContent, /Updating…/)
+    mounted.update(readyCatalogRow("away", "away", { totalTokens: 900 }))
+    assert.match(stats.textContent, /900 tokens/)
+    assert.equal(stats.children.find((node) => node.textContent.includes("900 tokens")), line, "new totals change the words of the same node")
+    assert.ok(mounted.elements().includes(stats))
+    assert.doesNotMatch(mounted.sheet()!.textContent, /Updating…/)
   } finally { mounted.dispose() }
 })
 
@@ -197,7 +320,8 @@ test("foreign run requests use the destination and block repeat taps until a fai
   const mounted = mountPreview(readyCatalogRow("away", "away"), false, "rail", false)
   const click = clickIn(mounted)
   try {
-    assert.match(mounted.text(), /Loading projects/)
+    assert.match(mounted.text(), /Reading…/)
+    assert.doesNotMatch(mounted.text(), /Loading/)
     assert.doesNotMatch(mounted.text(), /No sessions yet/)
     const chat = feedChat("front", { title: "Elsewhere", working: true })
     mounted.setProjects([feedProject("remote", [chat])])
@@ -259,7 +383,7 @@ for (const surface of ["rail", "screen", "sheet"] as const) {
       assert.match(mounted.text(), /local.*away.*front.*remote.*Elsewhere/)
       assert.equal(preview.ownerDocument.activeElement, preview)
       assert.deepEqual(reveal(), open)
-      assert.doesNotMatch(mounted.text(), /Reading sessions/)
+      assert.doesNotMatch(mounted.text(), /Reading…/)
       const chats = [feedChat("away", { title: "Renamed away", lastActiveAt: 9 }), feedChat("front")]
       mounted.setProjects([feedProject("local", chats, { state: { kind: "open" }, attended: true }), other])
       await mounted.settle()

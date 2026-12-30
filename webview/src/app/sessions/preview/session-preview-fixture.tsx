@@ -3,7 +3,8 @@ import { Schema } from "effect"
 import { AccountTargetSchema } from "../../../../../src/protocol/client/projects/account-target.js"
 import { fakeLanes } from "../../../../../tests/helpers/fake-lanes.js"
 import { statusView, tailWindow } from "../../../../../tests/helpers/runtime-views.js"
-import type { FrontendEvent, FrontendMutation, RuntimeQuery, SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
+import type { FrontendEvent, FrontendMutation, FrontendOutputBlock, RuntimeQuery, SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 import { outputCursor } from "../../../../../src/protocol/transcript/output-protocol-types.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
@@ -20,9 +21,11 @@ import { SessionList } from "../session-list.js"
 import { SessionsSheet } from "../sessions-sheet.js"
 import { useSessionActions } from "../session-actions.js"
 
-export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail" | "screen" | "sheet", attached = true) {
+export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail" | "screen" | "sheet", attached = true, steps?: FrontendOutputBlock[]) {
   return createRoot((dispose) => {
     const lanes = fakeLanes()
+    let position = 0
+    let failure: string | undefined
     const reads: RuntimeQuery[] = []
     const writes: FrontendMutation[] = []
     const selected: string[] = []
@@ -33,10 +36,19 @@ export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail
       onQuery: (query) => { reads.push(query) },
       onDispatch: (mutation) => { writes.push(mutation) },
       queries: {
-        outputWindow: () => tailWindow([
-          { kind: "thinking", id: "thought", content: `Check sk-${"a".repeat(50)}`, status: "completed", timestamp: 1 },
-          { kind: "text", id: "last", content, timestamp: 1 },
-        ], { startBlockIndex: 3 }),
+        outputWindow: ({ request }) => {
+          if (failure !== undefined) return Promise.reject(new Error(failure))
+          if (!steps) return tailWindow([
+            { kind: "thinking", id: "thought", content: `Check sk-${"a".repeat(50)}`, status: "completed", timestamp: 1 },
+            { kind: "text", id: "last", content, timestamp: 1 },
+          ], { startBlockIndex: 3 })
+          const start = Math.max(0, steps.length - 32)
+          // Each answer holds fresh objects, as one decoded from the wire does.
+          const window = tailWindow(structuredClone(steps.slice(start)), { startBlockIndex: start, snapshotPosition: position })
+          const { anchor } = request.range
+          if (anchor.kind !== "residentSpan" || window.range.kind !== "ok") return window
+          return { ...window, range: { ...window.range, anchor, membership: window.range.blocks.map((block, offset) => ({ blockId: blockIdentity(block), index: start + offset })) } }
+        },
       },
       mutations: {
         "chat.interrupt": () => ({ ok: true }), "chat.resume": () => ({ ok: true }),
@@ -131,6 +143,8 @@ export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail
       /** Waits until the page's focus owner has seen the last change. */
       settle: () => Bun.sleep(1),
       failNextOpen() { failOpen = true },
+      /** Every transcript read fails for this reason until it is undefined. */
+      failReads(reason: string | undefined) { failure = reason },
       dispose, setShown, setProjects, opened, forgotten, colors, reports, reads, writes, selected, marked, lanes,
       elements: () => nodes(root), text: () => textContent(root),
       sheet: () => nodes(root).findLast(node => node.properties.role === "dialog"),
@@ -153,6 +167,15 @@ export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail
         return prevented
       },
       listeners: () => [lanes.listeners - baselineListeners, !!detail, !!status],
+      /** A new step of a preview over `steps`, as live output delivers it. */
+      step(block: FrontendOutputBlock) {
+        const index = steps!.push(block) - 1
+        position += 1
+        for (const listener of listeners) listener({ type: "patch", patch: {
+          cursor: outputCursor(row.id), position, prevPosition: position - 1,
+          payload: { kind: "output.delta", delta: { visibleMessageCount: index + 1, blocks: [{ kind: "insert", index, blockId: blockIdentity(block), block }] } },
+        } })
+      },
       append(text: string) {
         for (const listener of listeners) listener({ type: "patch", patch: {
           cursor: outputCursor(row.id), position: 1, prevPosition: 0,

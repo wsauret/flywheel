@@ -14,7 +14,7 @@ import type { WorkflowSurface } from "../../../../src/protocol/client/work/workf
 import { mountMarkdown, mountToolGroup } from "./render-ownership-loader-fixture.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createElement, createTextNode, MemoryElement, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
-import { patchMarkdownChildren } from "./blocks/text/markdown-dom.js"
+import { patchMarkdownChildren } from "../controls/markdown-dom.js"
 import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
 import type { LocalChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import type { ComposerCheckpoint } from "../../client/input/input-reload-checkpoint.js"

@@ -54,7 +54,7 @@ export function StatsSheet() {
   const ownRequests = createMemo(() => { const data = shownOf(held()); return data && ownRequestLines(data) })
   return (
     <Sheet fill title={USAGE_STATS_COMMAND_NAME} onClose={client.closeSheet}>
-      <ReadingView of={held()} what="the stats" idle={<SheetEmpty>No active session. Select a session to see its stats.</SheetEmpty>} onRetry={retry}>{(data) => (
+      <ReadingView of={held()} what="the stats" scope={sessionId()} idle={<SheetEmpty>No active session. Select a session to see its stats.</SheetEmpty>} onRetry={retry}>{(data) => (
         <>
           <Show when={costs()}>{cost => <>
             <div class="usage-summary">{cost().scope}</div>

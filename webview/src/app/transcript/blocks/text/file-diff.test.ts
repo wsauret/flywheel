@@ -270,11 +270,11 @@ test("the end of a file list keeps its node and says that it loads while each fu
       const listed = row.withClass("diff-file")
       assert.equal(listed.length, page)
       // The end comes into view, so the next page is asked for.
-      show(end)
+      show(end.parent)
       await flush()
       assert.deepEqual(pages().at(-1), page)
       same(row.withClass("omitted"), [end], "a page that loads must not replace the end of the list")
-      assert.match(row.text(), /Loading\.\.\./)
+      assert.match(row.text(), /Reading…/)
       same(row.withClass("diff-file"), listed, "a page that loads must not replace a listed file")
       fixture.holdFiles(undefined)
       held.resolve()
@@ -390,7 +390,7 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
     row.open()
     await flush()
     assert.doesNotMatch(row.text(), /Proposed changes/)
-    assert.match(row.text(), /Loading\.\.\./)
+    assert.match(row.text(), /Reading…/)
     assert.equal(requests.length, 0)
     ;[...observers][0]!.show()
     await flush()
@@ -446,10 +446,14 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
     assert.equal(requests.filter(request => request.type === "mutationPatchWindow").length, 1)
     assert.doesNotMatch(row.files()[0]!.html, /�/)
     const continued = requests.length
+    const ends = row.withClass("omitted")
+    const sameEnds = () => { const now = row.withClass("omitted"); return now.length === ends.length && now.every((node, index) => node === ends[index]) }
     ;[...observers].filter(observer => observer.tag === "div").at(-1)!.show()
+    assert.ok(sameEnds(), "a part that loads must not replace the end of the diff")
     await flush()
     await patchSettled(0)
     assert.ok(requests.length > continued)
+    assert.ok(sameEnds(), "a loaded part must not replace the end of a diff that goes on")
     while (!reader.open("edit", evidence.manifest).patch(entries[0]!)!.view.complete) {
       ;[...observers].filter(observer => observer.tag === "div").at(-1)!.show()
       await flush()
@@ -489,7 +493,7 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
     await flush()
     ;[...observers][0]!.show()
     await flush()
-    assert.match(row.text(), /Could not load change evidence.*Retry/)
+    assert.match(row.text(), /Could not read the changes: Read service disconnected Retry/)
     assert.doesNotMatch(row.text(), /Change evidence is unavailable/)
     const failedReads = requests.length
     await flush()
@@ -497,7 +501,7 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
     readError = false
     row.click("Retry")
     await flush()
-    assert.doesNotMatch(row.text(), /Could not load change evidence/)
+    assert.doesNotMatch(row.text(), /Could not read the changes/)
     assert.equal(requests.length, failedReads + 1)
     row.close()
     unavailable = true

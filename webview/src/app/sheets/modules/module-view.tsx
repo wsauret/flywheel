@@ -1,7 +1,7 @@
 import type { Accessor, JSX } from "solid-js"
 
-import { hold, IDLE, READING, type Held } from "../../../../src/protocol/client/reading.js"
-import { ReadingView } from "./sheet.js"
+import { hold, IDLE, READING, type Held } from "../../../../../src/protocol/client/reading.js"
+import { ReadingView } from "../sheet.js"
 
 /** Draws a module view that the page follows. Its monitor reads again by itself, so the view is here or still being
  *  read, and there is nothing to retry. */

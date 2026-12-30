@@ -1,7 +1,7 @@
 import { createSignal, onCleanup, type Accessor } from "solid-js"
 import type { ClientActions } from "../actions.js"
-import type { RuntimeSession } from "./session.js"
-import { createViewProjection, type ClientViewState } from "./view-state.js"
+import type { RuntimeSession } from "../session/session.js"
+import { createViewProjection, type ClientViewState } from "../session/view-state.js"
 
 /** The one frame of the session that every component reads, for the life of the Solid owner. `onPaint` runs after each
  *  later frame is in place.

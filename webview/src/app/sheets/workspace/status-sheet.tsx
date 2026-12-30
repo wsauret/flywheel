@@ -139,13 +139,18 @@ export function StatusSheet(props: { readonly place?: WorkspacePlace } = {}) {
  *  fails, changes no row of another. */
 function ModuleStatusRows(props: { readonly status: WebModuleStatus; readonly onAction: (action: ModuleRowAction) => void }) {
   const client = useClient()
+  const scope = () => {
+    if ("refresh" in props.status) return "workspace"
+    const auth = readingOf(client.state().authStatus)
+    return `${client.state().sessionId ?? ""}/${auth.kind === "ready" ? auth.value.auth.profile.id : ""}`
+  }
   const reading = createReading<readonly ModuleRow[]>(client.connection, () => {
     const { status } = props
-    if ("refresh" in status) return { key: "workspace", read: async () => { await status.refresh(client.connection); return [] } }
+    if ("refresh" in status) return { key: scope(), read: async () => { await status.refresh(client.connection); return [] } }
     const { sessionId, authStatus } = client.state()
     const auth = readingOf(authStatus)
     return {
-      key: `${sessionId ?? ""}/${auth.kind === "ready" ? auth.value.auth.profile.id : ""}`,
+      key: scope(),
       // The rows wait for the profile of a new session, or its answer would start a second read. A profile that cannot
       // be read holds nothing back.
       read: auth.kind === "reading" || auth.kind === "delayed" ? undefined : () => status.rows(client.connection, sessionId),
@@ -160,7 +165,7 @@ function ModuleStatusRows(props: { readonly status: WebModuleStatus; readonly on
   return (
     // The words of a first read or of its failure are the text of one row.
     <div classList={{ "sheet-row": remarks() }}>
-      <ReadingView of={shown()} what={props.status.what} remark="sheet-row-detail" onRetry={() => { void reading.refresh() }}>{(rows) =>
+      <ReadingView of={shown()} what={props.status.what} scope={scope()} remark="sheet-row-detail" onRetry={() => { void reading.refresh() }}>{(rows) =>
         <Key each={rows()} by="id">{(row) => <ModuleStatusRow row={row()} waiting={standsIn(shown())} onAction={props.onAction} />}</Key>
       }</ReadingView>
     </div>

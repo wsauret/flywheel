@@ -6,7 +6,7 @@ import { lingerNotice } from "../../../../src/protocol/client/copy/process-initi
 import { PAIR_FROM_INSTALLED_APP, remoteDomain, REMOTE_COMMAND_NAME } from "../../../../src/protocol/modules/remote.js"
 import { useClient } from "../../app/client-context.js"
 import { pageDomainReader } from "../../client/domains/module-domain-views.js"
-import { ModuleView } from "../../app/sheets/module-view.js"
+import { ModuleView } from "../../app/sheets/modules/module-view.js"
 import { Sheet, SheetEmpty, SheetRow } from "../../app/sheets/sheet.js"
 import { SheetField } from "../../app/sheets/controls.js"
 import { createRemoteMutation, FORGET_PROJECT_DETAIL, type RemoteMutation } from "./mutation.js"

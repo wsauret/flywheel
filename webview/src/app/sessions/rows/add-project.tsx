@@ -1,10 +1,12 @@
 import { Key } from "@solid-primitives/keyed"
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js"
 
 import { formatTimeAgo } from "../../../../../src/protocol/client/format.js"
-import { ADD_PROJECT_COPY, addProjectSections, offersInSearch, type AddProjectRow, type ProjectOffer, type ProjectOffers } from "../../../../../src/protocol/client/projects/add-project.js"
+import { ADD_PROJECT_COPY, addProjectSections, offersInSearch, type AddProjectRow, type ProjectOffers } from "../../../../../src/protocol/client/projects/add-project.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
-import { Sheet } from "../../sheets/sheet.js"
+import { currentOf } from "../../../../../src/protocol/client/reading.js"
+import { createReading } from "../../../client/reading/create-reading.js"
+import { ReadingView, Sheet } from "../../sheets/sheet.js"
 import { SessionMark } from "../../toolbar/session-mark.js"
 import "../../../styles/session-list.css"
 
@@ -15,20 +17,20 @@ interface ProjectPicker {
   readonly onAdded: (project: string, signal: AbortSignal) => Promise<boolean | void>
 }
 
-/** One read per visit, shared by session search and the full page. Only a choice
- *  that still belongs to this view can take the person to a new session. */
+/** One read per visit, shared by session search and the full page. A visit after a choice reads again over the rows of
+ *  the last read, which open nothing until it answers, because the machine may have spent their offers. Only a choice that
+ *  still belongs to this view can take the person to a new session. */
 export function ProjectChoices(props: ProjectPicker & { readonly query: string; readonly inSearch?: boolean; readonly shown?: boolean }) {
-  const [entries, setEntries] = createSignal<readonly ProjectOffer[] | "failed">()
+  const [visits, setVisits] = createSignal(0)
+  // The machine answers these reads, not the project's lane.
+  const catalog = createReading({ query: props.offers.read, onLane: () => () => {} }, () => ({ key: "offers", revision: visits(), read: props.offers.read }))
+  const offered = () => { const current = currentOf(catalog.held()); return current?.newer === undefined ? current?.value : undefined }
   const [opening, setOpening] = createSignal<string>()
   const [problem, setProblem] = createSignal<{ key: string; reason: string }>()
-  const read = async () => {
-    setEntries(undefined)
-    try { setEntries(await props.offers.read()) } catch { setEntries("failed") }
-  }
-  onMount(() => { void read() })
   const sections = createMemo(() => {
-    const list = entries()
-    if (!list || list === "failed") return []
+    const held = catalog.held()
+    if (held.kind !== "ready") return []
+    const list = held.value
     if (!props.inSearch) return addProjectSections(list, props.query)
     const rows = offersInSearch(list, props.query)
     return rows.length ? [{ key: "search", heading: ADD_PROJECT_COPY.notListed, rows }] : []
@@ -42,12 +44,12 @@ export function ProjectChoices(props: ProjectPicker & { readonly query: string; 
     // A choice may have expired or been spent even if its reply never arrived.
     if (current && visible !== "hidden") {
       current = undefined
-      void read()
+      setVisits(count => count + 1)
     }
     onCleanup(() => current?.abort())
   }))
   const choose = async (row: AddProjectRow) => {
-    if (opening()) return
+    if (opening() || offered() === undefined) return
     const request = new AbortController()
     current = request
     setProblem(undefined)
@@ -65,20 +67,18 @@ export function ProjectChoices(props: ProjectPicker & { readonly query: string; 
     }
   }
   return <div class="session-list">
-    <Show when={entries() === undefined}><div class="session-list-empty" role="status">{ADD_PROJECT_COPY.reading}</div></Show>
-    <Show when={entries() === "failed"}>
-      <div class="session-list-empty" role="alert">{ADD_PROJECT_COPY.unreadable} <button class="ghost-text" onClick={() => { void read() }}>{ADD_PROJECT_COPY.retry}</button></div>
-    </Show>
+    <ReadingView of={catalog.held()} what="the project list" remark="session-list-empty" onRetry={() => { void catalog.refresh() }}>{() => <>
     <Key each={sections()} by="key">{section => <>
       <div class="session-group-label">{section().heading}</div>
-      <Key each={section().rows} by="key">{row => {
+      {/* Each read gives an offer a new id, but one read names each project once. */}
+      <Key each={section().rows} by="name">{row => {
         const busy = () => opening() === row().key
         const reason = () => problem()?.key === row().key ? problem()?.reason : undefined
         const endLabel = () => {
           const { end, offer } = row()
           return end ?? (offer.lastActiveAt === undefined ? "" : formatTimeAgo(offer.lastActiveAt))
         }
-        return <button class="session-row add-offer" aria-busy={busy() || undefined} aria-disabled={!!opening() || undefined} onClick={() => { void choose(row()) }}>
+        return <button class="session-row add-offer" aria-busy={busy() || undefined} aria-disabled={!!opening() || offered() === undefined || undefined} onClick={() => { void choose(row()) }}>
           <span class="session-row-body">
             <SessionMark mark={busy() ? "working" : reason() ? "failed" : undefined} />
             <span class="session-title"><Show when={props.inSearch} fallback={row().name}>{ADD_PROJECT_COPY.action} <strong>{row().name}</strong></Show></span>
@@ -88,10 +88,11 @@ export function ProjectChoices(props: ProjectPicker & { readonly query: string; 
         </button>
       }}</Key>
     </>}</Key>
-    <Show when={!props.inSearch && entries() && entries() !== "failed"}>
+    <Show when={!props.inSearch}>
       <Show when={!sections().length && props.query.trim()}><div class="session-list-empty">{ADD_PROJECT_COPY.noMatch(props.query)}</div></Show>
       <p class="session-list-empty">{ADD_PROJECT_COPY.elsewhere(false)}</p>
     </Show>
+    </>}</ReadingView>
   </div>
 }
 

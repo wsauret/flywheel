@@ -10,8 +10,7 @@ import type { OutputView } from "../../../protocol/transcript/output-protocol-ty
 import { createTranscriptStore, type TranscriptChange, type TranscriptStore } from "../../../protocol/client/chat/transcript/transcript-store.js"
 import { createUnreadWatches, type UnreadWatch, type WatchReading } from "../../../protocol/client/chat/transcript/transcript-store-paging.js"
 import { isNotableRejoin } from "../../../protocol/client/chat/transcript/transcript-reads.js"
-import type { BlockReplacement, TranscriptView } from "../../../protocol/client/chat/transcript/transcript-view.js"
-import type { HydratedOutputBlockBody } from "../../../protocol/transcript/transcript-protocol-types.js"
+import type { BlockReplacement, ResidentBody, TranscriptView } from "../../../protocol/client/chat/transcript/transcript-view.js"
 import { estimateAppendedBlockRows, estimateFrontendOutputBlockRows, heightEstimatesFromBlocks } from "./output-height-estimates.js"
 import { RESIDENT_BLOCK_BUDGET, type LoadDirection, type LoadPageResult, type OutputTranscriptCache, type OutputTranscriptView, type TranscriptFreshness, type TranscriptSnapshot, type TranscriptStatus } from "./output-transcript-cache-types.js"
 import { transcriptIdentitySample } from "../../../protocol/client/chat/transcript/transcript-delta.js"
@@ -193,7 +192,8 @@ export function createOutputTranscriptCache(deps: {
   }
 
   /** A block as this client shows it: a fetched body replaces the wire's
-   *  preview and its omission markers; fetched children replace the bounded
+   *  preview and its omission markers, which stay while the body only stands
+   *  in, so the row still asks for its own; fetched children replace the bounded
    *  tail a group arrived with, the live tail kept on top. */
   function presentBlock(block: FrontendOutputBlock, view: TranscriptView): FrontendOutputBlock {
     if (block.kind === "agentGroup") {
@@ -211,13 +211,15 @@ export function createOutputTranscriptCache(deps: {
     return body === undefined ? block : withBody(block, body)
   }
 
-  function withBody(block: Extract<FrontendOutputBlock, { kind: "tool" | "system" }>, body: HydratedOutputBlockBody): FrontendOutputBlock {
+  function withBody(block: Extract<FrontendOutputBlock, { kind: "tool" | "system" }>, body: ResidentBody): FrontendOutputBlock {
     if (block.kind === "system") {
       return { ...block, ...(body.mutationEvidence !== undefined ? { mutationEvidence: body.mutationEvidence } : {}) }
     }
-    const { invocationBodyOmittedBytes: _invocationOmitted, contentOmittedLines: _contentOmitted, proposedDiff: _proposal, ...shell } = block
+    const { invocationBodyOmittedBytes, contentOmittedLines, proposedDiff: _proposal, ...shell } = block
     return {
       ...shell,
+      ...(body.newer !== undefined && invocationBodyOmittedBytes !== undefined ? { invocationBodyOmittedBytes } : {}),
+      ...(body.newer !== undefined && contentOmittedLines !== undefined ? { contentOmittedLines } : {}),
       ...(body.images !== undefined ? { images: body.images } : {}),
       ...(body.invocationBody !== undefined ? { invocationBody: body.invocationBody } : {}),
       ...(body.content !== undefined ? { content: body.content } : {}),

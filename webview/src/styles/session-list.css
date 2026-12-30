@@ -35,6 +35,8 @@
   z-index: var(--fw-z-popover);
   pointer-events: none;
 }
+/* These words show while the person types, so they cover only the end of the first row. */
+.session-updating > div { width: fit-content; margin-inline-start: auto; }
 .session-opening > div {
   padding: var(--fw-s2) var(--fw-s3);
   background: var(--fw-bg-raised);

@@ -6,11 +6,12 @@ import { createEffect, createMemo, createSignal, on, Show } from "solid-js"
 
 import type { BuiltInCommandDescriptor } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { CAPABILITIES_DETAIL } from "../../../../../src/protocol/client/capabilities.js"
-import { moduleMenuRows } from "../../sheets/module-menu-rows.js"
+import { moduleMenuRows } from "../../sheets/modules/module-menu-rows.js"
 import { catalogSummary, commandDetail, COMMAND_MENU_SECTIONS } from "../../../client/commands/command-choices.js"
 import { searchCommands } from "../../../../../src/protocol/settings/setting-catalog.js"
 import type { PanelSettings } from "../../../client/session-settings.js"
-import { offeredControls, sessionNoun, summaryOf } from "../../../client/session/view-state.js"
+import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"
+import { offeredSessionControls } from "../../../../../src/protocol/client/work/session-controls.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { copySessionId } from "../../sessions/copy/session-copy.js"
 import { childCancelRequest } from "../../controls/child-cancel.js"
@@ -135,7 +136,7 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
   const state = client.state()
   const sessionId = state.sessionId
   const selectedSession = summaryOf(state, sessionId)
-  const offered = offeredControls(state, selectedSession)
+  const offered = offeredSessionControls(selectedSession, state.interruptible)
   // A child's rows differ from a listed session's; its actions are read as
   // one list so the row checks stay string checks.
   const childActions: readonly string[] | undefined = selectedSession && selectedSession.kind !== "chat" ? selectedSession.admittedActions ?? [] : undefined

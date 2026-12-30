@@ -58,6 +58,7 @@ function state(budget: BudgetSummary = LOADING_BUDGET, health: RuntimeHealth = {
     budget,
     notices: [],
     groups: {},
+    groupRequests: {},
     health,
     status: "idle",
     sessionId: "session-a",
@@ -252,6 +253,7 @@ export function mountSessionListSearch(found: (query: string, signal: AbortSigna
   return createRoot((dispose) => {
     const [filter, setFilter] = createSignal("")
     const opened: string[] = []
+    const selected: string[] = []
     let prepared = 0
     const root = createElement("root")
     insert(root, createComponent(SessionList, {
@@ -262,7 +264,7 @@ export function mountSessionListSearch(found: (query: string, signal: AbortSigna
       selected: undefined,
       get filter() { return filter() },
       contentSearchDelayMs: 0,
-      actions: { onSelect() {}, working: () => false, searchChats: ({ query }, signal) => {
+      actions: { onSelect(id) { selected.push(id) }, working: () => false, searchChats: ({ query }, signal) => {
         if (query !== "") return found(query, signal)
         prepared++
         return Promise.resolve({ chats: [] })
@@ -272,6 +274,19 @@ export function mountSessionListSearch(found: (query: string, signal: AbortSigna
       dispose,
       setFilter,
       opened,
+      selected,
+      /** The words over the top of the list, which take no room from its rows. */
+      updating: () => {
+        const mark = nodes(root).find((node) => node.properties.class === "session-list")?.children.find((node) => String(node.properties.class).startsWith("session-opening"))
+        return mark && textContent(mark)
+      },
+      /** Whether the list says that its rows answer the search before this one. */
+      busy: () => nodes(root).some((node) => node.properties.class === "session-list" && node.properties["aria-busy"] === true),
+      press(label: string) {
+        const button = nodes(root).find((node) => node.tag === "button" && textContent(node) === label)
+        if (!button) throw new Error(`No ${label} button`)
+        button.click()
+      },
       prepared: () => prepared,
       text: () => textContent(root),
       click(id: string) {

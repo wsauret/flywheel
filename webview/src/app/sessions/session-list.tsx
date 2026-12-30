@@ -10,15 +10,17 @@ import type { FoundChat } from "../../../../src/protocol/transcript/transcript-p
 import { formatTimeAgo } from "../../../../src/protocol/client/format.js"
 import { sessionMark, type MarkSource, type SessionSummary } from "../../client/session/view-state.js"
 import { useClient } from "../client-context.js"
+import { describeFailure } from "../../client/format/failure-message.js"
 import { ProjectChoices } from "./rows/add-project.js"
-import { accountItems, attachedItem } from "./rows/account-items.js"
+import { accountItems, attachedItem, hasTitleMatch } from "./rows/account-items.js"
 import { ProjectChip } from "./project-chip.js"
-import { ProjectHeading, type SessionBrowser } from "./session-browser.js"
+import { firstRead, ProjectHeading, type SessionBrowser } from "./session-browser.js"
 import type { FeedProjectChats } from "../../../../src/protocol/client/session/account-feed-reader.js"
 import { RunButton, SessionButtons } from "./preview/session-preview.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { showsUnread, stopWords } from "../../../../src/protocol/client/session/row-marks.js"
 import { bindRowSwipe, type Tray } from "./rows/row-swipe.js"
+import { ReadingView } from "../sheets/sheet.js"
 import { SessionMark } from "../toolbar/session-mark.js"
 import { layoutSessionRows, type SessionRow as Row, type SessionListActions } from "./rows/session-rows.js"
 import "../../styles/session-list.css"
@@ -73,9 +75,37 @@ export function SessionList(props: {
   readonly contentSearchDelayMs?: number
 }) {
   const browser = props.browser
+  const attached = () => browser === undefined || browser.attached()
+  const messageFilter = () => browser?.localVisible() === false ? "" : props.filter ?? ""
+  const [contentAnswer, setContentAnswer] = createSignal<ContentAnswer | undefined>()
+  const failedSearch = () => { const answer = contentAnswer(); return answer?.query === messageFilter().trim() ? answer.failure : undefined }
+  const [retried, setRetried] = createSignal<ContentAnswer["failure"]>()
+  /** Whether Retry still searches: the failure that it answers stands for this filter until the new answer replaces it. */
+  const retrying = () => { const failure = failedSearch(); return failure !== undefined && failure === retried() }
+  /** Chats among this list's sessions that the last answer found, which a newer filter keeps until its own answer. */
+  const answeredChats = createMemo(() => {
+    const listed = new Set(props.sessions.map(({ id }) => id))
+    return contentAnswer()?.chats.some(({ sessionId }) => listed.has(sessionId)) === true
+  })
+  const awaitsMessages = () => props.actions.searchChats !== undefined && attached() && (retrying() || contentResults(contentAnswer(), messageFilter(), new Set()).searching)
+  const titlesMatch = (filter: string) => {
+    if (browser?.account && hasTitleMatch(browser, filter)) return true
+    if (browser?.unnamed() === false) return false
+    const matches = sessionTitleMatcher(filter)
+    return props.sessions.some((session) => matches([session.title, session.shortTitle, session.id]))
+  }
+  /** The search that the rows answer. One that only messages can match has no rows until they are searched, so the rows of
+   *  the search before it stay (PI-INTERACTION-298). A row acts on its own session, so its actions stay too. */
+  const shownSearch = createMemo<{ readonly filter: string; readonly scope: string | undefined } | undefined>((last) => {
+    const next = { filter: props.filter ?? "", scope: browser?.scope() }
+    const holds = last !== undefined && last.scope === next.scope && awaitsMessages() && !answeredChats() && !titlesMatch(next.filter)
+    return holds ? last : next
+  }, undefined, { equals: (a, b) => a?.filter === b?.filter && a?.scope === b?.scope })
+  const shownFilter = () => shownSearch()?.filter ?? ""
+  const holding = () => shownFilter() !== (props.filter ?? "")
   const rows = createMemo((previous: readonly Row[]) => {
     if (browser?.unnamed() === false) return []
-    const query = props.filter?.trim() ?? ""
+    const query = shownFilter().trim()
     const matches = sessionTitleMatcher(query)
     const visible = query.length === 0 ? props.sessions : props.sessions.filter((session) => matches([session.title, session.shortTitle, session.id]))
     return layoutSessionRows(visible, props.needsYou, props.turns, props.grouped === true, previous)
@@ -88,31 +118,35 @@ export function SessionList(props: {
   })
   const selected = createMemo(() => props.selected)
   const attachedItems = mapArray(rows, row => attachedItem(row, browser?.projectId))
-  const items = createMemo(() => [...attachedItems(), ...browser?.account ? accountItems(browser, selected()) : []])
+  const items = createMemo(() => [...attachedItems(), ...browser?.account ? accountItems(browser, selected(), shownFilter()) : []])
   const localMatches = createMemo(() => items().flatMap(item => item.kind === "chat" && (!item.project || item.project.id === browser?.local) ? [item.row.session.id] : []))
-  const messageFilter = () => browser?.localVisible() === false ? "" : props.filter ?? ""
 
   // Title matches show at once; chats found by what was said in them come
   // after a pause in typing and go below every title match, so an answer
   // never moves a row above the reader (PI-INTERACTION-178).
-  const [contentAnswer, setContentAnswer] = createSignal<ContentAnswer | undefined>()
   const contentSearch = createContentSearch({
     search: (request, signal) => props.actions.searchChats?.(request, signal) ?? Promise.resolve({ chats: [] }),
-    publish: setContentAnswer,
-    fail: (cause) => props.actions.onSearchFailed?.(cause),
+    publish: (answer) => { setContentAnswer(answer) },
     ...(props.contentSearchDelayMs === undefined ? {} : { delayMs: props.contentSearchDelayMs }),
   })
   onCleanup(contentSearch.dispose)
   // A list that comes into view brings the message index current, so the first search does not wait for it.
   createEffect(() => {
-    if (props.shown === false || browser?.localVisible() === false || props.actions.searchChats === undefined) return
+    if (props.shown === false || !attached() || browser?.localVisible() === false || props.actions.searchChats === undefined) return
     untrack(contentSearch.prepare)
   })
   createEffect(() => {
     const query = messageFilter()
-    if (props.actions.searchChats === undefined) return
-    contentSearch.update(query, untrack(localMatches))
+    // A refused connection searches nothing, and the last answer stays.
+    if (props.actions.searchChats === undefined || !attached()) return
+    contentSearch.update(query, untrack(() => holding() ? [] : localMatches()))
   })
+  const retrySearch = () => {
+    if (retrying() || !attached()) return
+    setRetried(failedSearch())
+    contentSearch.update(messageFilter(), untrack(localMatches))
+  }
+  const unsearched = () => props.actions.searchChats !== undefined && !attached() && contentResults(contentAnswer(), messageFilter(), new Set()).searching
   const content = createMemo(() => contentResults(contentAnswer(), messageFilter(), new Set(localMatches())))
   const found = createMemo(() => {
     if (!content().chats.length || browser?.localVisible() === false) return []
@@ -122,7 +156,18 @@ export function SessionList(props: {
       return session ? [{ chat, session }] : []
     })
   })
-  const searchingMessages = () => props.actions.searchChats !== undefined && content().searching
+
+  /** Whether rows of an earlier search stay while the messages are searched for this one. */
+  const updating = () => awaitsMessages() && (found().length > 0 || (holding() && items().length > 0))
+  const status = () => {
+    const name = opening()
+    return name !== undefined ? `Opening ${name}...` : updating() ? "Searching messages..." : undefined
+  }
+  const emptyWords = () => firstRead(browser?.loading() || awaitsMessages() ? undefined : props.filter?.trim() ? "No sessions match." : "No sessions yet.")
+
+  /** The project to switch to when a found message opens while its own connection is refused. */
+  const refusedProject = () => browser?.account && !attached() ? browser.projectId : undefined
+  const foundActions = createMemo(() => { const id = refusedProject(); return id === undefined ? props.actions : browser!.actionsFor(props.actions, id) })
 
   // One clock for every age label. Only the labels read it, so a tick
   // changes the text of a label whose age changed and nothing else. Past
@@ -149,13 +194,15 @@ export function SessionList(props: {
 
   const stops = createMemo(() => new Map(props.needsYou.rows.flatMap(row => row.kind === "stopped" ? [[row.sessionId, row.stopped] as const] : [])))
   return (
-    <div class="session-list" hidden={browser?.adding()} data-behind={props.shown === false || undefined} ref={(root) => { onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
-      <Show when={opening()}>{name => <div class="session-opening" role="status"><div>Opening {name()}...</div></div>}</Show>
-      <Show when={items().length === 0 && found().length === 0 && (props.errors.length === 0 || browser?.scope())}>
-        <div class="session-list-empty">{browser?.loading() ? "Loading projects..." : searchingMessages() ? "Searching messages..." : (props.filter?.trim().length ?? 0) > 0 ? "No sessions match." : "No sessions yet."}</div>
-        <Show when={browser?.scope() && !browser.loading() && props.filter?.trim() && !searchingMessages()}>
-          <button class="session-more" aria-label="Search all projects" onClick={() => browser?.searchAll()}>Search all projects</button>
-        </Show>
+    <div class="session-list" hidden={browser?.adding()} aria-busy={updating()} data-behind={props.shown === false || undefined} ref={(root) => { onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
+      <Show when={status()}>{words => <div class="session-opening" classList={{ "session-updating": opening() === undefined }} role="status"><div>{words()}</div></div>}</Show>
+      <Show when={items().length === 0 && found().length === 0 && (props.errors.length === 0 || browser?.scope()) && !failedSearch() && !unsearched()}>
+        <ReadingView of={emptyWords()} what="the sessions" remark="session-list-empty" onRetry={retrySearch}>{words => <>
+          <div class="session-list-empty">{words()}</div>
+          <Show when={browser?.scope() && props.filter?.trim()}>
+            <button class="session-more" aria-label="Search all projects" onClick={() => browser?.searchAll()}>Search all projects</button>
+          </Show>
+        </>}</ReadingView>
       </Show>
       {/* Keyed by the chat, not by row reference: a row object is minted
           whenever the tree is laid out again, and a reference-keyed list would
@@ -168,7 +215,8 @@ export function SessionList(props: {
         const row = () => item().row!
         const id = first.project?.id ?? browser?.projectId
         const local = createMemo(() => id === browser?.local)
-        const actions = createMemo(() => id === undefined || local() ? props.actions : browser!.actionsFor(props.actions, id))
+        const own = () => local() && attached()
+        const actions = createMemo(() => id === undefined || own() ? props.actions : browser!.actionsFor(props.actions, id))
         const key = first.key
         return <>
           <Show when={row().heading}>{label => <div class="session-group-label">{label()}</div>}</Show>
@@ -176,11 +224,15 @@ export function SessionList(props: {
             selected={local() && row().session.id === selected()} shown={props.shown !== false} revealSelected={revealSelected}
             reveal={revealOf(key)} dragging={draggingOf(key)} actions={actions()} dismissTray={dismissTray}
             unread={row().unread} onOpen={() => actions().onSelect(row().session.id)}
-            foreign={!local()} resumable={item().resumable} projectId={id} rowKey={id === undefined ? undefined : key}>
+            foreign={id !== undefined && !own()} resumable={item().resumable} projectId={id} rowKey={id === undefined ? undefined : key}>
             <SessionBody row={row()} project={item().named ? item().project : undefined} />
           </RowFrame>
         </>
       }}</Key>
+      <Show when={failedSearch()}>{failure =>
+        <div class="session-list-empty" role="alert">Could not search messages: {describeFailure(failure().cause)} <button class="ghost-text" aria-busy={retrying() || undefined} onClick={retrySearch}>Retry</button></div>
+      }</Show>
+      <Show when={unsearched()}><div class="session-list-empty" role="status">Messages cannot be searched until this project is connected.</div></Show>
       <Show when={found().length > 0}>
         <div class="session-group-label">In messages<Show when={browser?.account && !browser.scope()}>
           {" · "}<ProjectChip label={localProject()?.label ?? "Current project"} slot={localProject()?.colorSlot} />
@@ -193,8 +245,8 @@ export function SessionList(props: {
             row={{ session: entry().session, stopped: stops().get(entry().session.id) }} selected={entry().session.id === props.selected}
             shown={props.shown !== false} found
             reveal={revealOf(entry().session.id)} dragging={draggingOf(entry().session.id)}
-            actions={props.actions} dismissTray={dismissTray} unread={props.needsYou.unread.has(entry().session.id)}
-            onOpen={() => props.actions.onOpenAt?.(entry().chat.sessionId, entry().chat.entryId)}
+            actions={foundActions()} foreign={refusedProject() !== undefined} projectId={refusedProject()} dismissTray={dismissTray} unread={props.needsYou.unread.has(entry().session.id)}
+            onOpen={() => { if (refusedProject() === undefined) props.actions.onOpenAt?.(entry().chat.sessionId, entry().chat.entryId); else foundActions().onSelect(entry().chat.sessionId) }}
           >
             <FoundBody chat={entry().chat} />
           </RowFrame>
@@ -225,7 +277,7 @@ export function SessionList(props: {
                   </button>
                 </Show>
                 <Show when={props.actions.onDelete}>
-                  <button class="row-action danger-action" title="Delete permanently" aria-label={`Delete ${error().sessionId}`} aria-busy={props.actions.working(error().sessionId) || undefined} onClick={() => { dismissTray(); props.actions.onDelete?.(error().sessionId) }}>
+                  <button class="row-action danger-action" title="Delete permanently" aria-label={`Delete ${error().sessionId}`} aria-busy={props.actions.working(error().sessionId) || undefined} aria-disabled={!attached() || undefined} onClick={() => { dismissTray(); if (attached()) props.actions.onDelete?.(error().sessionId) }}>
                     <Icon path={ICONS.trash} size={13} />
                     <span class="row-action-label">Delete</span>
                   </button>

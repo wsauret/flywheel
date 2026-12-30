@@ -18,8 +18,8 @@ import { actionKey } from "../../../client/action-key.js"
 import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"
 import { useClient } from "../../client-context.js"
 import { childCancelRequest } from "../../controls/child-cancel.js"
-import { GrowingText } from "../../transcript/blocks/text/growing-text.js"
-import { createSessionReading } from "../../transcript/blocks/agents/session-reading.js"
+import { GrowingText } from "../../controls/growing-text.js"
+import { createSessionReading } from "../../../client/reading/session-reading.js"
 import { ReadingView, SheetEmpty, SheetRow } from "../sheet.js"
 import type { WorkspacePlace } from "../../screens/workspace-navigation.js"
 import { WorkspaceSurface } from "./workspace-surface.js"
@@ -167,7 +167,7 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
         <button class="ghost-text" aria-pressed={filter() === "all"} onClick={() => choose("all")}>All</button>
       </div>
     } contentRef={(parent) => keyedRows(parent, entries, entry => entry.row.id, renderEntry)}>
-      <ReadingView of={held()} what="the background work" idle={<SheetEmpty>Select a session to see its background work.</SheetEmpty>} onRetry={client.actions.rereadBackground}>
+      <ReadingView of={held()} what="the background work" scope={state().sessionId} idle={<SheetEmpty>Select a session to see its background work.</SheetEmpty>} onRetry={client.actions.rereadBackground}>
         {() => <Show when={entries().length === 0}><SheetEmpty>{empty()}</SheetEmpty></Show>}
       </ReadingView>
     </WorkspaceSurface>

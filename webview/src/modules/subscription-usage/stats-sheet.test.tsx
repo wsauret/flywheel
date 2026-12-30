@@ -215,6 +215,13 @@ test("Stats keeps its rows and open sections while another session is read, with
     await mounted.settle()
     assert.equal(mounted.row("Input"), undefined)
     assert.match(mounted.text(), /Could not read the stats: Stats read failed/)
+    mounted.elements().find(node => node.tag === "button" && node.textContent === "Retry")!.click()
+    await mounted.settle()
+    assert.match(mounted.text(), /Stats read failed/, "the reason stays while its Retry reads")
+    mounted.setSession("session-e")
+    await mounted.settle()
+    assert.doesNotMatch(mounted.text(), /Stats read failed/, "the reason belongs to the session whose read failed")
+    assert.match(mounted.text(), /Reading…/)
   } finally { mounted.dispose() }
 })
 
