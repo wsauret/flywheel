@@ -63,7 +63,18 @@ export async function maintainSkillLifecycleIfAdmitted(input: Pick<ModuleMainten
 }
 
 async function maintainSkillLifecycle(input: Pick<ModuleMaintenanceInput, "directories" | "reader" | "writer" | "signal">, skillsConfig: typeof skillsConfigSection.schema.Type): Promise<void> {
-  const { directories, reader: history, signal } = input
+  const { directories, reader, signal } = input
+  // One reader for this job's snapshot, activity fold and locked rechecks.
+  // A withdrawal during a page must also stop publication of its result.
+  const history: ModuleMaintenanceInput["reader"] = {
+    ...reader,
+    async readPage(...args) {
+      signal.throwIfAborted()
+      const page = await reader.readPage(...args)
+      signal.throwIfAborted()
+      return page
+    },
+  }
   log.info("startup skill lifecycle maintenance start")
   const writer = createSessionFactWriter({ sessionId: "skill-pruner", writer: input.writer })
   let report: SkillPruneReport

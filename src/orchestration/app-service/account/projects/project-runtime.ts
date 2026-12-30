@@ -1,6 +1,7 @@
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { ProjectReleaseStore } from "../account-project-registry.js"
+import { PROJECT_IDLE_GRACE_MS } from "../serve-lifetime.js"
 import type { ProjectServingClaim } from "../../runtime/project-serving-lane.js"
 import type { ReplacementBlocker } from "../../executor/replacement-blockers.js"
 
@@ -10,6 +11,8 @@ export interface ProjectRuntimeOptions {
   /** The project this runtime serves, which its records name. */
   readonly projectRoot: string
   readonly idleGraceMs: number
+  /** Both lanes allow the installed idle period for a client to arrive unless explicitly overridden. */
+  readonly handoffGraceMs?: number
   readonly claim?: ProjectServingClaim
   /** What keeps this project from closing: empty means idle. */
   readonly blockers: () => Promise<readonly ReplacementBlocker[]>
@@ -50,6 +53,8 @@ export interface ProjectRuntime {
   attended(): boolean
   /** Calls the listener after each change of `attended`, until the returned call. */
   watchAttended(listener: () => void): () => void
+  /** Protect an incoming connection and its retries without registering a client or a durable return. */
+  expectClient(): void
   /** Starts or cancels the return period without taking a client hold. */
   expectReturn(until: number | undefined): void
   /** Records the settled stop in the serving claim. Only work, an attached
@@ -98,6 +103,7 @@ export function createProjectRuntime(options: ProjectRuntimeOptions): ProjectRun
   let disposal: Promise<void> | undefined
   let disposalStep = 0
   let until = options.claim?.returnUntil
+  let handoffUntil = 0
 
   const clear = (): void => {
     if (timer) clearTimeout(timer)
@@ -122,7 +128,10 @@ export function createProjectRuntime(options: ProjectRuntimeOptions): ProjectRun
       deferring = false
       return
     }
-    const delay = until === undefined ? options.idleGraceMs : Math.max(0, until - Date.now())
+    // The first connection can be transient. Keep the original handoff deadline
+    // across disconnects and work changes, without restarting its clock.
+    const now = Date.now()
+    const delay = Math.max(handoffUntil - now, until === undefined ? options.idleGraceMs : until - now, 0)
     const check = setTimeout(() => {
       // A surface can come and go during a blocker read. Only this timer's
       // answer can close the project, never an answer from an earlier wait.
@@ -221,6 +230,10 @@ export function createProjectRuntime(options: ProjectRuntimeOptions): ProjectRun
     watchAttended(listener) {
       attendedListeners.add(listener)
       return () => { attendedListeners.delete(listener) }
+    },
+    expectClient() {
+      handoffUntil = Date.now() + (options.handoffGraceMs ?? PROJECT_IDLE_GRACE_MS)
+      arm()
     },
     expectReturn(deadline) {
       if (disposed || until === deadline) return

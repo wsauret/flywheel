@@ -56,6 +56,8 @@ type ProjectCloseReason = "lane release" | "idle" | "account service stopping" |
 type AccountProjectState = "opening" | "open" | "closing" | "failed"
 
 interface AccountProjectRuntime {
+  /** Allow time for a separate connection after a successful open. */
+  expectClient?(): void
   dispose(): Promise<void>
 }
 
@@ -135,7 +137,7 @@ export type ProjectSlot<Runtime> =
   | { readonly state: "failed"; readonly error: unknown; readonly runtime?: Runtime }
 
 type OpeningProjectSlot<Runtime> = Extract<ProjectSlot<Runtime>, { state: "opening" }> & {
-  explicit: boolean
+  handoff: "explicit open" | "device wake" | undefined
   runtime?: Runtime
   reached?: StartupReached
   readonly stepListeners: Set<(reached: StartupReached) => void>
@@ -240,16 +242,17 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
       const reopen = (): Promise<Runtime> => openProject(id, requester, onStartupStep)
       return closeProject(id, "project folder moved").then(reopen, reopen)
     }
-    const explicit = requester === "explicit open"
+    const handoff = requester === "explicit open" || requester === "device wake" ? requester : undefined
     if (current?.state === "opening") {
-      // A person may join the open that continues saved work.
-      current.explicit ||= explicit
+      // A device can join a background open. Only an explicit open also lists the project.
+      if (handoff && current.handoff !== "explicit open") current.handoff = handoff
       return awaitOpening(current, onStartupStep)
     }
     if (current?.state === "open") {
-      if (explicit) {
+      if (handoff === "explicit open") {
         try { options.recordTrustedAttach(id) } catch (error) { return Promise.reject(error) }
       }
+      if (handoff) current.runtime.expectClient?.()
       return Promise.resolve(current.runtime)
     }
     if (current?.state === "closing") {
@@ -263,7 +266,7 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
     const opening = openingCompletion.promise
     // The slot is published before the open runs, so a claim or open that
     // fails synchronously still finds the slot it must mark failed.
-    const slot: OpeningProjectSlot<Runtime> = { state: "opening", opening, explicit, stepListeners: new Set(), ...(current === undefined ? {} : { refused: current.error }) }
+    const slot: OpeningProjectSlot<Runtime> = { state: "opening", opening, handoff, stepListeners: new Set(), ...(current === undefined ? {} : { refused: current.error }) }
     transition(id, slot)
     const waiting = awaitOpening(slot, onStartupStep)
     void (async (): Promise<void> => {
@@ -284,10 +287,11 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
           for (const listener of slot.stepListeners) listener(reached)
         }, openingClaim, (owned) => { slot.runtime = owned })
         slot.runtime = runtime
-        const committed = releases.opened(id, slot.explicit ? options.recordTrustedAttach : undefined)
+        const committed = releases.opened(id, slot.handoff === "explicit open" ? options.recordTrustedAttach : undefined)
         if (committed) await committed
         opened = true
         if (projects.get(id) === slot) {
+          if (slot.handoff) runtime.expectClient?.()
           transition(id, { state: "open", runtime })
           DebugLog.record({ type: "account.project.open.ready", payload: named(id) })
         }

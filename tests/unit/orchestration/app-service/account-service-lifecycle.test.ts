@@ -9,6 +9,7 @@ import { createRuntimeOwnership } from "../../../../src/orchestration/app-servic
 import { runRuntimeShutdownBarrier } from "../../../../src/orchestration/app-service/runtime/runtime-shutdown.js"
 import { encodeAccountAttach, newAccountAttachCredential } from "../../../../src/protocol/runtime/account-attach.js"
 import { claimedAt, projectAt, testDirectories } from "../../../helpers/directories.js"
+import { onFakeClock } from "../../../helpers/fake-clock.js"
 
 const deferred = <T>() => Promise.withResolvers<T>()
 
@@ -213,6 +214,48 @@ describe("AccountService monotonic lifecycle", () => {
     expect(releases).toBe(1)
     await service.open(projectAt("/project"))
     expect({ opens, disposals }).toEqual({ opens: 2, disposals: 2 })
+  })
+
+  test.each(["explicit open", "device wake"] as const)("%s survives delayed and transient connections but expires without a client", async (requester) => {
+    await onFakeClock(async () => {
+      const id = projectAt("/project")
+      const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+      const service = createAccountService<ProjectRuntime>({
+        selectDirectories: testDirectories,
+        isAt: () => true,
+        openProject: async (_, { projectRoot }) => createProjectRuntime({
+          projectRoot, idleGraceMs: 1_000,
+          blockers: async () => [],
+          onIdle: (): Promise<void> => service.close(id, "idle"),
+          closeEndpoint: async () => {}, closeTransports: async () => {}, runShutdownBarrier: async () => {},
+        }),
+        recordTrustedAttach: () => {},
+      })
+      service.openAdmission()
+      try {
+        const runtime = await service.open(id, requester)
+        await wait(requester === "explicit open" ? 1_260 : 485)
+        expect(service.state(id)).toBe("open")
+        runtime.holdClient()()
+        runtime.liveWorkChanged()
+        await wait(1_500)
+        expect(service.state(id)).toBe("open")
+        expect(runtime.held()).toBe(false)
+        const leave = runtime.holdClient()
+        await wait(31_000)
+        expect(service.state(id)).toBe("open")
+        leave()
+        await wait(1_001)
+        expect(service.state(id)).toBeUndefined()
+
+        const opening = service.open(id, "saved work")
+        expect(await service.open(id, requester)).toBe(await opening)
+        await wait(1_500)
+        expect(service.state(id)).toBe("open")
+        await wait(31_000)
+        expect(service.state(id)).toBeUndefined()
+      } finally { await service.dispose() }
+    })
   })
 
   test("only the project whose last socket closed expires, and the next attach holds a new runtime", async () => {

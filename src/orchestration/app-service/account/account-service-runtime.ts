@@ -68,7 +68,7 @@ const log = Log.create({ service: "account-service-runtime" })
 
 interface ProjectRuntimeHolder { current?: ProjectRuntime }
 
-interface ProjectComposition extends Pick<ProjectRuntime, "held" | "attended" | "watchAttended" | "holdClient" | "holdIfOpen" | "onEnd" | "dispose"> {
+interface ProjectComposition extends Pick<ProjectRuntime, "held" | "attended" | "watchAttended" | "holdClient" | "holdIfOpen" | "expectClient" | "onEnd" | "dispose"> {
   readonly composition: ProjectControlRuntime
   readonly continues: boolean
   readonly browserState: ProjectBrowserState | undefined
@@ -127,7 +127,7 @@ export interface AccountServiceRuntimeOptions extends AccountDirectories {
   readonly stateStandby?: ProjectControlRuntimeOptions["stateStandby"]
   readonly registry: AccountProjectRegistry & ReleasedHandoffStore & CapacityWakeStore & AccountReleaseStore
   readonly version: string
-  /** Explicit override of both the idle and session return periods. Zero
+  /** Explicit override of idle, connection handoff and session return periods. Zero
    *  disables idle close. */
   readonly projectIdleGraceMs?: number
   /** Decides whether this service can retire after a newer installed build activates. */
@@ -362,14 +362,14 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       let transportStart: Promise<void> | undefined
       let restoringPhoneHold: Promise<void> | undefined
       const projectRuntime = createProjectRuntime({
-        projectRoot,
-        claim,
+        projectRoot, claim,
         idleGraceMs: options.projectIdleGraceMs ?? (options.lane === "dev" ? DEV_SERVE_PROJECT_IDLE_GRACE_MS : PROJECT_IDLE_GRACE_MS),
+        handoffGraceMs: options.projectIdleGraceMs,
         blockers: () => composition.blockers(),
         async onIdle() {
-          // A pending release needs fresh proof of idle. Do not let the
-          // ordinary reaper close on an earlier report while it waits.
-          if (releases.read(id) === "waiting") projectRuntime.liveWorkChanged()
+          // Transports can still be starting before the client gets its
+          // handoff. A pending release also needs its own fresh proof of idle.
+          if (projects.state(id) === "opening" || releases.read(id) === "waiting") projectRuntime.liveWorkChanged()
           else await projects.close(id, "idle")
         },
         async closeEndpoint() {

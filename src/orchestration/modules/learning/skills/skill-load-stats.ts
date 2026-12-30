@@ -166,29 +166,35 @@ export async function skillActivitySource(store: AsyncEventStateReadSurface, loa
   };
 }
 
+function advanceSkillActivity(activity: Map<string, number>, event: StoredFact) {
+  let skillId: string | undefined;
+  if (event.type === "tool.input.completed") {
+    skillId = skillLoadId(event);
+  } else if (event.type === "skill.loaded") {
+    skillId = parseProjectionFact(event, parseSessionFact<SkillLoadedFact>).payload.name;
+  } else {
+    const { payload } = parseProjectionFact(event, parseSessionFact<SkillWrittenFact>);
+    if (payload.origin.kind !== "pruner") skillId = payload.name;
+  }
+  if (skillId) activity.set(skillId, Math.max(activity.get(skillId) ?? 0, event.timestamp));
+  return activity;
+}
+
 function skillActivityProjection(store: AsyncEventStateReadSurface) {
   return heldProjection(store, "learning-skill-activity", () => createEventProjection(store, {
     factTypes: ["tool.input.completed", "skill.loaded", "skill.written"],
     initialState: () => new Map<string, number>(),
     seed: async () => {
-      const { stats } = await latestSkillLoadProjection(store);
-      // Load snapshots may retain timestamps from a compacted telemetry prefix.
-      // Writes and direct loads have no such snapshot, so their cursor starts at zero.
-      return { state: new Map([...stats].map(([id, entry]) => [id, entry.lastLoadedAt])), position: 0 };
-    },
-    reduce(activity, event) {
-      let skillId: string | undefined;
-      if (event.type === "tool.input.completed") {
-        skillId = skillLoadId(event);
-      } else if (event.type === "skill.loaded") {
-        skillId = parseProjectionFact(event, parseSessionFact<SkillLoadedFact>).payload.name;
-      } else {
-        const { payload } = parseProjectionFact(event, parseSessionFact<SkillWrittenFact>);
-        if (payload.origin.kind !== "pruner") skillId = payload.name;
+      const { stats, throughPosition } = await latestSkillLoadProjection(store);
+      const state = new Map([...stats].map(([id, entry]) => [id, entry.lastLoadedAt]));
+      // Only tool inputs are snapshotted. Complete the same prefix with the
+      // direct loads and writes that survive session erasure, then advance all three together.
+      for await (const event of capturedFacts(store, { types: ["skill.loaded", "skill.written"] }, { upperPosition: throughPosition })) {
+        advanceSkillActivity(state, event);
       }
-      if (skillId) activity.set(skillId, Math.max(activity.get(skillId) ?? 0, event.timestamp));
-      return activity;
+      return { state, position: throughPosition };
     },
+    reduce: advanceSkillActivity,
   }));
 }
 

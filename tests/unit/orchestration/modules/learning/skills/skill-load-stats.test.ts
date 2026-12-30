@@ -21,7 +21,8 @@ import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-read
 import { countStateRequests, factsRead } from "../../../../../helpers/state-requests.js";
 import { cleanupTmpRoot, finalizeTestSessionDeletion, makeDepsWithStore, makeTmpDir } from "../../../session/_session-manager-fixtures.js";
 import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js";
-import { projectFolders } from "../../../../../helpers/directories.js";
+import { maintainSkillLifecycleIfAdmitted } from "../../../../../../src/orchestration/modules/learning/maintenance/maintenance.js";
+import { projectFolders, temporaryDirectories, testDirectories } from "../../../../../helpers/directories.js";
 
 interface UnknownObject {
   [key: string]: unknown;
@@ -230,7 +231,13 @@ describe("incremental skill load stats", () => {
       };
       expect((await collectSkillLoadStats(cold)).get("planning")).toEqual({ loads: 22_000, lastLoadedAt: 22_000 });
       expect(readAfter[0]).toBeGreaterThanOrEqual(20_000);
-      expect((await refreshSkillLoadStatsSnapshot(surface, reopenedWriter, reopenedEvents)).get("planning")?.loads).toBe(22_000);
+      const counter = countStateRequests(surface);
+      const loads = await refreshSkillLoadStatsSnapshot(counter.reader, reopenedWriter, reopenedEvents);
+      expect(loads.get("planning")?.loads).toBe(22_000);
+      const source = await skillActivitySource(counter.reader, loads);
+      expect(source.activity.get("planning")).toBe(22_000);
+      expect(await source.latestActivity("planning")).toBe(22_000);
+      expect(factsRead(counter.take())).toBe(2_000);
       expect(reopened.read({ aggregateId: "session:skill-pruner", types: ["skill.loads.snapshotted"] })).toHaveLength(1);
     } finally {
       reopenedWriter.dispose();
@@ -281,6 +288,40 @@ function appendLoads(store: ReturnType<typeof createSqliteEventStore>, start: nu
 }
 
 describe("skillActivitySource", () => {
+  const temporaryDirectory = temporaryDirectories();
+
+  it.each(["tool.input.completed", "skill.loaded"])("stops maintenance after the in-flight %s page on shutdown", async (type) => {
+    const root = temporaryDirectory("skill-shutdown-");
+    const store = createSqliteEventStore(join(root, "events.sqlite"));
+    try {
+      if (type === "tool.input.completed") appendLoads(store, 0, 600);
+      else store.appendBatch(Array.from({ length: 600 }, (_, index) => ({
+        aggregateId: "session:s-1", sessionId: "s-1", timestamp: index + 1, ...skillLoadedFact({ name: "planning" }),
+      })));
+      const job = new AbortController();
+      const surface = asAsyncEventReadSurface(store);
+      let pages = 0;
+      const history: AsyncEventStateReadSurface = {
+        ...surface,
+        async readPage(...args) {
+          const page = await surface.readPage(...args);
+          if (args[0].types?.includes(type)) {
+            pages += 1;
+            if (pages === 1) job.abort(new Error("withdrawn"));
+          }
+          return page;
+        },
+      };
+      await expect(maintainSkillLifecycleIfAdmitted({
+        directories: testDirectories(root), reader: history, writer: asAsyncEventWriter(store), signal: job.signal,
+      })).rejects.toThrow("withdrawn");
+      expect(pages).toBe(1);
+      if (type === "tool.input.completed") expect(store.read({ types: ["skill.loads.snapshotted"] })).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
+
   it.each([3, 60])("reads only changed activity while rechecking %i retained skills", async (history) => {
     const events = Array.from({ length: history }, (_, index) => stored("skill.loaded", {
       name: `skill-${index}`,
@@ -302,26 +343,35 @@ describe("skillActivitySource", () => {
   });
 
   it("advances snapshot loads and non-pruner writes without changing the opening map", async () => {
-    const events = [stored("skill.loads.snapshotted", {
-      throughPosition: 1, stats: [{ skillId: "alpha", loads: 1, lastLoadedAt: 1000 }],
-    }, { aggregateId: "session:skill-pruner", position: 2, actor: "flywheel" })];
-    const source = await skillActivitySource(reader(events));
-
-    expect(source.activity.get("alpha")).toBe(1000);
-
-    // The load a live session records after the pass opened.
-    events.push(toolInput({ action: "load", skill_id: "alpha" }, { position: 3, seq: 2, timestamp: 5000 }));
-
-    expect(await source.latestActivity("alpha")).toBe(5000);
     const write = {
       name: "alpha", action: "patched", reach: "project",
       origin: { kind: "user" },
       identity: { kind: "recorded", writeId: "write", proposalId: "proposal", packageIdentity: { sha256: "hash", bytes: 10 } },
       contentHash: "hash", description: "description",
     };
-    events.push(stored("skill.written", write, { ...WRITTEN_V2, position: 4, timestamp: 6000 }));
+    const events = [
+      stored("skill.loaded", { name: "direct" }, { position: 1, timestamp: 2000 }),
+      stored("skill.written", { ...write, name: "written" }, { ...WRITTEN_V2, position: 2, timestamp: 3000 }),
+      // A load committed between the snapshot's capture and its publication.
+      toolInput({ action: "load", skill_id: "late" }, { position: 3, timestamp: 4000 }),
+      stored("skill.loads.snapshotted", {
+        throughPosition: 2, stats: [{ skillId: "alpha", loads: 1, lastLoadedAt: 1000 }],
+      }, { aggregateId: "session:skill-pruner", position: 4, actor: "flywheel" }),
+    ];
+    const source = await skillActivitySource(reader(events));
+
+    expect(source.activity.get("alpha")).toBe(1000);
+    expect(source.activity.get("direct")).toBe(2000);
+    expect(await source.latestActivity("written")).toBe(3000);
+    expect(source.activity.get("late")).toBe(4000);
+
+    // The load a live session records after the pass opened.
+    events.push(toolInput({ action: "load", skill_id: "alpha" }, { position: 5, seq: 2, timestamp: 5000 }));
+
+    expect(await source.latestActivity("alpha")).toBe(5000);
+    events.push(stored("skill.written", write, { ...WRITTEN_V2, position: 6, timestamp: 6000 }));
     expect(await source.latestActivity("alpha")).toBe(6000);
-    events.push(stored("skill.written", { ...write, action: "archived", origin: { kind: "pruner" } }, { ...WRITTEN_V2, position: 5, timestamp: 7000 }));
+    events.push(stored("skill.written", { ...write, action: "archived", origin: { kind: "pruner" } }, { ...WRITTEN_V2, position: 7, timestamp: 7000 }));
     expect(await source.latestActivity("alpha")).toBe(6000);
     // The opening map stays the plan the pass was measured against.
     expect(source.activity.get("alpha")).toBe(1000);
