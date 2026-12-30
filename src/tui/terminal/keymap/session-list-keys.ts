@@ -40,6 +40,7 @@ export const SESSION_LIST_KEYS = {
   searchMore: { key: "enter", label: "search more projects" },
   joinWaiting: { key: "enter", label: "join the waiting sessions", shortLabel: "join sessions" },
   addProject: { key: "ctrl+a", label: "add project" },
+  retryPreview: { key: "ctrl+f", label: "read the preview again after a failure" },
   complete: { key: "tab", label: "complete a folder path", shortLabel: "complete folder" },
   close: { key: "esc", label: "close" },
   back: { key: "left arrow (right for a left drawer)", label: "back to projects or close the overview when search is empty" },

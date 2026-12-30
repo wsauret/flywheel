@@ -54,7 +54,7 @@ interface LoadedList {
 interface Handoff {
   /** Whether the chat that opens is in front. The list closes with it, and a refused open leaves the list as it is. */
   readonly arrived: Accessor<boolean>
-  /** The row whose preview already shows that chat, and stays until the chat is drawn. */
+  /** The row of that chat under the cursor. Its preview stays until the chat is drawn, if it shows the chat's own messages. */
   readonly cover: PickerRow | undefined
 }
 
@@ -101,7 +101,7 @@ export function createSessionDrawer(deps: {
     const list = createList(code)
     const cursorRow = createMemo(() => {
       const row = list.isOpen() ? list.sessionModalResult().rows[list.modalCursor()] : undefined
-      return row?.kind === "note" || row?.kind === "header" ? undefined : row
+      return row?.kind === "note" || row?.kind === "header" || row?.kind === "reading" ? undefined : row
     })
     setLoaded({ code, list, drawn: drawnList(list), row: code.createRestingRow(cursorRow) })
     return list
@@ -188,9 +188,11 @@ export function createSessionDrawer(deps: {
   const chat = createMemo(() => extent(beside() && isOpen() && slide.shown() === DRAWER_COLUMNS), undefined, { equals: sameExtent })
   /** Where a preview stands: beside the list from its first frame on. */
   const free = createMemo(() => extent(beside() && isOpen()), undefined, { equals: sameExtent })
-  /** The row whose chat the preview shows. Beside the list, a chat with a tab shows itself. */
+  /** The row whose own messages the preview shows now. */
+  const [messagesOf, setMessagesOf] = createSignal<string | undefined>()
+  /** The row that the preview is at. Beside the list, a chat with a tab shows itself. */
   const preview = createMemo(() => {
-    if (arrived()) return handoff()?.cover
+    if (arrived()) { const cover = handoff()?.cover; return cover?.id === messagesOf() ? cover : undefined }
     const row = loaded()?.row()
     return beside() && row !== undefined && loaded()?.list.tabRows().has(row.id) ? undefined : row
   })
@@ -249,12 +251,11 @@ export function createSessionDrawer(deps: {
     }
   }
 
-  /** The preview on the screen, when it shows the transcript of that chat and the chat itself is not under it already. */
+  /** The row that the preview is at, when it is that chat's and the chat itself is not under it already. */
   function coverOf(project: string, sessionId: string): PickerRow | undefined {
     const row = untrack(preview)
     if (row?.kind !== "session" && row?.kind !== "found") return undefined
-    const shows = row.project.id === project && row.chat.id === sessionId && !isFront(project, sessionId)
-    return shows && loaded()?.list.previewClient(row.project) !== undefined ? row : undefined
+    return row.project.id === project && row.chat.id === sessionId && !isFront(project, sessionId) ? row : undefined
   }
 
   /** Whether a key goes elsewhere while the project of the chat in front still starts, which can take minutes. */
@@ -313,7 +314,7 @@ export function createSessionDrawer(deps: {
       <OpaqueBox position="absolute" top={top()} left={chat().left} width={chat().width} height={rows()} zIndex={DRAWER_Z_INDEX - 1} {...(beside() ? dismissal.handlers : {})}>
         <TerminalSizeScope value={free}>
           <box position="absolute" top={0} left={free().left - chat().left} width={free().width} height={rows()}>
-            <SessionReadingPane list={props.ui.list} row={props.row} width={free().width} height={rows()} compact={!beside()}
+            <SessionReadingPane list={props.ui.list} row={props.row} onMessagesOf={setMessagesOf} width={free().width} height={rows()} compact={!beside()}
               frontProject={deps.front().project} showThinking={settings()?.showThinking ?? false} diffColors={() => settings()?.diffColors ?? "theme"}
               onFollowLink={(project, uri) => { projects.find(project)?.view()?.followLink(uri) }} />
           </box>

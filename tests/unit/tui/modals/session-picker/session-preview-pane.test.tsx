@@ -56,11 +56,12 @@ async function readingPane() {
     const list: ReadingPaneProps["list"] = {
       previewClient: () => { const { client } = props; return client && (() => client) },
       openFromPreview: (row, open) => { props.onOpen?.(row, open) },
+      onPreviewRetry: () => {},
       pickerNow: () => props.now ?? 0,
     }
     return <ThemeProvider mode="dark"><TickPoolProvider>
       <SessionReadingPane list={list} row={props.row} frontProject={props.frontProject ?? project.id} width={props.width} height={props.height} compact={props.compact ?? false}
-        showThinking={false} diffColors={() => "theme"} onFollowLink={(id, uri) => { props.onFollowLink?.(id, uri) }} />
+        showThinking={false} diffColors={() => "theme"} onMessagesOf={() => {}} onFollowLink={(id, uri) => { props.onFollowLink?.(id, uri) }} />
     </TickPoolProvider></ThemeProvider>
   }
 }
@@ -170,7 +171,7 @@ describe("SessionPreviewPane", () => {
       await Promise.resolve()
       await paint()
       expect(descendants(rendered.renderer.root).includes(preview)).toBe(true)
-      expect(rendered.captureCharFrame()).toContain("Preview · project · out of date")
+      expect(rendered.captureCharFrame()).toContain("Preview · project · Not updated: recovery failed · ctrl+f retry")
       expect(rendered.captureCharFrame()).toContain("reading line 9")
       expect(preview.scrollTop).toBe(readingOffset)
       lanes.open()
@@ -229,6 +230,160 @@ describe("SessionPreviewPane", () => {
     } finally {
       rendered.renderer.destroy()
     }
+  })
+
+  /** A pane whose reads wait for the test, over chats that end in a card after `lines` lines of their own. */
+  async function heldPane(first: PickerRow) {
+    const Pane = await readingPane()
+    const lanes = fakeLanes()
+    const calls: { readonly sessionId: string; readonly request: OutputRangeRequest; readonly resolve: (range: HydratedOutputRange) => void; readonly reject: (error: Error) => void }[] = []
+    const client: SessionPreviewAppService = { onLane: lanes.onLane, query: ({ sessionId, request }) => new Promise((resolve, reject) => { calls.push({ sessionId, request, resolve, reject }) }) }
+    const [row, setRow] = createSignal(first)
+    const [reached, setReached] = createSignal<SessionPreviewAppService | undefined>(client)
+    const opened: string[] = []
+    const rendered = await testRender(() => <Pane row={row()} client={reached()} width={100} height={24} onOpen={({ chat }) => { opened.push(chat.id) }} />, { width: 100, height: 24 })
+    const settle = async (): Promise<void> => { for (let i = 0; i < 6; i++) { await Bun.sleep(1); await rendered.flush() } }
+    const press = async (label: string): Promise<void> => {
+      const lines = rendered.captureCharFrame().split("\n")
+      const y = lines.findIndex((line) => line.includes(label))
+      await rendered.mockMouse.click((lines[y] ?? "").indexOf(label) + 1, y)
+      await settle()
+    }
+    await settle()
+    return { lanes, calls, opened, setRow, settle, press, frame: () => rendered.captureCharFrame(),
+      scroller: () => descendants(rendered.renderer.root).find((node) => node instanceof ScrollBoxRenderable),
+      setReachable: (reachable: boolean) => { setReached(reachable ? client : undefined) },
+      async answer(index: number, lines = 60): Promise<void> {
+        const call = calls.at(index)
+        if (call === undefined) throw new Error(`missing read ${index}`)
+        const blocks: AnyBlock[] = [
+          ...Array.from({ length: lines }, (_, i): AnyBlock => ({ kind: "text", id: `${call.sessionId}-${i}`, timestamp: i, content: `${call.sessionId} line ${i}` })),
+          { kind: "agentGroup", containerKind: "subagent", id: "child", toolUseId: "tool-7", status: "completed", label: "Explorer", description: "Trace", model: "model high",
+            totalToolCount: 1, duration: 7_000, children: [], timestamp: 61, linkUri: "flywheel://session/child" },
+        ]
+        call.resolve(await hydrateDerivedOutputRange({ ...indexOutputBlocks(blocks), consistencyToken: "v1" }, call.request))
+        await settle()
+      },
+      [Symbol.dispose]: () => { rendered.renderer.destroy() } }
+  }
+  const titled = (id: string) => pickerRow(catalogSession({ id, title: `Chat ${id}` }))
+  /** The transcript and the heading, without the two lines that say what opens. */
+  const wordsOf = (frame: string): string[] => frame.split("\n").filter((line) => !line.startsWith("╭") && !line.includes("esc to close"))
+
+  it("keeps the chat before under its own name until the messages of the chat under the cursor arrive, and opens nothing from it", async () => {
+    using t = await heldPane(titled("a"))
+    await t.answer(0)
+    const [scroller, before] = [t.scroller(), wordsOf(t.frame())]
+    expect(t.frame()).toContain("Chat a")
+
+    t.setRow(titled("b"))
+    await t.settle()
+    expect(wordsOf(t.frame())).toEqual(before)
+    expect(t.frame()).toContain("Preview · project · opening Chat b")
+    expect(t.frame()).toContain("│  enter to open Chat b, esc to close ")
+    expect(t.scroller() === scroller).toBe(true)
+    await t.press("Explorer")
+    expect(t.opened).toEqual([])
+
+    // A second change drops the answer of the first.
+    t.setRow(titled("c"))
+    await t.settle()
+    await t.answer(1)
+    expect(wordsOf(t.frame())).toEqual(before)
+    expect(t.frame()).toContain("opening Chat c")
+    await t.answer(2)
+    expect(t.calls.map(({ sessionId, request }) => [sessionId, request.anchor.kind])).toEqual([["a", "tail"], ["b", "tail"], ["c", "tail"]])
+    expect(t.frame()).toContain("c line 59")
+    expect(t.frame()).toContain("Chat c")
+    expect(t.frame()).not.toMatch(/Chat a|a line|opening/)
+    // The row still answers an earlier search than the typed one.
+    t.setRow({ ...titled("c"), waits: true })
+    await t.press("Explorer")
+    expect(t.frame()).toContain("│  esc to close ")
+    expect(t.opened).toEqual([])
+    t.setRow(titled("c"))
+    await t.press("Explorer")
+    expect(t.opened).toEqual(["c"])
+  })
+
+  it("takes the chat before away when the chat under the cursor cannot be read, says why, and reads it again on Retry", async () => {
+    using t = await heldPane(titled("a"))
+    await t.answer(0)
+    t.setRow(titled("b"))
+    await t.settle()
+    t.calls[1]?.reject(new Error("no tree"))
+    await t.settle()
+    expect(t.frame()).toContain("Could not read the messages: no tree")
+    expect(t.frame()).toContain("Preview · project · unavailable")
+    expect(t.frame()).toContain("Chat b")
+    expect(t.frame()).not.toContain("a line")
+    await t.press("Retry")
+    expect(t.frame()).toContain("Loading the messages")
+    await t.answer(2)
+    expect(t.frame()).toContain("b line 59")
+  })
+
+  it("keeps the rows of a chat that a reread answers with the same messages", async () => {
+    using t = await heldPane(titled("a"))
+    await t.answer(0, 3)
+    const nodes = descendants(t.scroller()!)
+    t.lanes.open()
+    await Bun.sleep(160)
+    expect(t.calls).toHaveLength(2)
+    await t.answer(1, 3)
+    const after = descendants(t.scroller()!)
+    expect(after.length === nodes.length && after.every((node, i) => node === nodes[i])).toBe(true)
+  })
+
+  it("keeps the facts of the row before until the first messages arrive", async () => {
+    using t = await heldPane({ kind: "new", id: "new", project })
+    expect(t.frame()).toContain("Starts a session in project.")
+    t.setRow(titled("a"))
+    await t.settle()
+    expect(t.frame()).toContain("Starts a session in project.")
+    expect(t.frame()).toContain("opening Chat a")
+    expect(t.frame()).toContain("│  enter to open Chat a, esc to close ")
+    await t.answer(0)
+    expect(t.frame()).toContain("│  enter to open, esc to close ")
+    expect(t.frame()).toContain("a line 59")
+    expect(t.frame()).not.toContain("Starts a session")
+  })
+
+  it("keeps the messages and the reading place of a chat whose project cannot be reached, and reads again in place once it can", async () => {
+    using t = await heldPane(titled("a"))
+    await t.answer(0)
+    const scroller = t.scroller()
+    if (!(scroller instanceof ScrollBoxRenderable)) throw new TypeError("missing the messages")
+    scroller.scrollTo(3)
+    await t.settle()
+    const before = wordsOf(t.frame())
+    t.setReachable(false)
+    await t.settle()
+    t.lanes.open()
+    await Bun.sleep(160)
+    expect(t.frame()).toContain("Preview · project · out of date")
+    expect(wordsOf(t.frame())).toEqual(before)
+    expect(t.scroller() === scroller).toBe(true)
+    expect(t.calls).toHaveLength(1)
+
+    t.setReachable(true)
+    await t.settle()
+    expect(wordsOf(t.frame())).toEqual(before)
+    expect(t.calls[1]?.request.anchor.kind).toBe("residentSpan")
+    await t.answer(1)
+    // The answer can hold other rows above and below, which only the scrollbar shows.
+    const words = (lines: readonly string[]) => lines.map((line) => line.replaceAll(/[▀▄█]/g, "").trimEnd())
+    expect(words(wordsOf(t.frame()))).toEqual(words(before))
+    expect(t.scroller() === scroller).toBe(true)
+    expect(t.frame()).not.toContain("out of date")
+
+    // A chat that was never read has only the facts of its project.
+    t.setReachable(false)
+    t.setRow(titled("b"))
+    await t.settle()
+    expect(t.frame()).toContain("Opening this session starts project.")
+    expect(t.frame()).not.toContain("a line")
+    expect(t.calls).toHaveLength(2)
   })
 
   it("shows what the feed knows of a chat whose project a read would start, and what Enter does there, and reads nothing", async () => {
@@ -306,7 +461,7 @@ describe("SessionPreviewPane", () => {
         details: { retain: () => ({ release() {} }), view: () => detail },
         client: { dispatch: () => { throw new Error("nothing was clicked") } }, report: (message) => { throw new Error(message) },
       }}>
-        <SessionPreviewPane subject="chat" project={project.id} foreign={false} onFollowLink={() => { throw new Error("nothing was clicked") }} preview={{ status: "ready", sessionId: "chat", blocks: blocks(), streamingToolText: {} }} width={90} height={12} />
+        <SessionPreviewPane subject="chat" project={project.id} foreign={false} onFollowLink={() => { throw new Error("nothing was clicked") }} onRetry={() => { throw new Error("nothing failed") }} preview={{ kind: "ready", scope: "chat", current: true, value: { sessionId: "chat", blocks: blocks(), streamingToolText: {} } }} width={90} height={12} />
       </SubagentControlsProvider>
     </ThemeProvider></TickPoolProvider>, { width: 90, height: 12 })
     try {

@@ -3,6 +3,8 @@ import { createTextAttributes, link, type StylableInput, type TextChunk } from "
 export const BOLD = createTextAttributes({ bold: true })
 export const ITALIC = createTextAttributes({ italic: true })
 export const UNDERLINE = createTextAttributes({ underline: true })
+/** Draws nothing and keeps the cells, so words that do not apply for now leave without moving anything. */
+export const HIDDEN = createTextAttributes({ hidden: true })
 const STRIKETHROUGH = createTextAttributes({ strikethrough: true })
 
 /** Total character count across chunks. Char count, not terminal display

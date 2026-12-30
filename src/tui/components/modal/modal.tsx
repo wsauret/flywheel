@@ -2,7 +2,8 @@
 
 import { useRenderer } from "@opentui/solid"
 import { useTerminalSize } from "@tui/context/terminal-size.js"
-import { createContext, createEffect, For, Show, type JSX, type ParentProps, untrack, useContext } from "solid-js"
+import type { BoxRenderable, Renderable } from "@opentui/core"
+import { createContext, createEffect, createMemo, For, on, onCleanup, type Accessor, type JSX, type ParentProps, untrack, useContext } from "solid-js"
 import { createOverlayLayers, type ModalContext, type OverlayLayers } from "../modal-stack.js"
 import { useCopySelection } from "../use-copy-selection.js"
 import type { Clipboard } from "../../terminal/clipboard.js"
@@ -25,16 +26,42 @@ export function useOverlay(): OverlayLayers {
   return ctx
 }
 
+/** Takes the native focus from what is inside `box` while it is covered, and gives it back after. A focused element
+ *  hears every key that the top dialog leaves alone. The renderer focuses what a press hit only after the press ran, so
+ *  a press that opens a dialog focuses the list that this dialog has just covered. */
+function useCoveredFocus(box: Accessor<BoxRenderable | undefined>, covered: Accessor<boolean>): void {
+  const renderer = useRenderer()
+  let held: Renderable | undefined
+  const release = (): void => {
+    const focused = renderer.currentFocusedRenderable
+    if (focused === null || !untrack(covered) || !box()?.hasFocusedDescendant) return
+    held = focused
+    focused.blur()
+  }
+  createEffect(on(covered, (isCovered) => {
+    if (isCovered) { release(); return }
+    held?.focus()
+    held = undefined
+  }))
+  renderer.on("focused_renderable", release)
+  onCleanup(() => { renderer.off("focused_renderable", release) })
+}
+
 /** The transparent backdrop owns hit testing without repainting the transcript.
  *  Centered dialogs require explicit dismissal; anchored popovers also close
- *  on a click on the backdrop, which starts under the uncovered rows. */
-function Backdrop(props: ParentProps<{ clipboard: Clipboard; anchor: (() => { left: number; top: number }) | undefined; uncoveredRows: number | undefined; onDismiss: () => void }>) {
+ *  on a click on the backdrop, which starts under the uncovered rows. A covered
+ *  layer stays mounted and hidden, so it keeps its scroll places and folds. */
+function Backdrop(props: ParentProps<{ clipboard: Clipboard; anchor: (() => { left: number; top: number }) | undefined; uncoveredRows: number | undefined; covered: boolean; onDismiss: () => void }>) {
+  let layer: BoxRenderable | undefined
+  useCoveredFocus(() => layer, () => props.covered)
   const dimensions = useTerminalSize()
   const copySelection = useCopySelection(untrack(() => props.clipboard))
   const top = () => props.uncoveredRows ?? 0
 
   return (
     <box
+      ref={(box: BoxRenderable) => { layer = box }}
+      visible={!props.covered}
       onMouseDown={() => { if (props.anchor) props.onDismiss() }}
       onMouseUp={() => {
         copySelection()
@@ -114,31 +141,30 @@ export function OverlayScope(props: ParentProps<{ readonly layers: OverlayLayers
   )
 }
 
-/** Renders the viewer layer and the top dialog of the enclosing
- *  `ModalProvider` above everything else on the screen. */
+/** Renders the viewer layer and the dialogs of the enclosing `ModalProvider`
+ *  above everything else on the screen. Only the top dialog shows, and the
+ *  ones under it stay mounted. */
 export function OverlayHost(props: { clipboard: Clipboard }) {
   const overlay = useOverlay()
   const openImage = (image: UserMessageImage, label: string) => openImageViewer(overlay.viewer, image, label)
-  const topDialog = () => {
-    const top = overlay.dialog.stack.at(-1)
-    return top?.drawnByOpener ? undefined : top
-  }
+  const drawnDialogs = createMemo(() => overlay.dialog.stack.filter((entry) => !entry.drawnByOpener))
   return (
     <box position="absolute" zIndex={3000}>
       <For each={overlay.viewer.stack}>{(entry) =>
         <AttachmentImagesProvider value={{ visible: () => overlay.viewer.stack.at(-1) === entry && overlay.dialog.stack.length === 0, open: openImage }}>
-        <Backdrop clipboard={props.clipboard} anchor={entry.anchor} uncoveredRows={entry.uncoveredRows} onDismiss={() => { if (overlay.viewer.stack.at(-1) === entry) overlay.viewer.pop() }}>
+        <Backdrop clipboard={props.clipboard} anchor={entry.anchor} uncoveredRows={entry.uncoveredRows} covered={false} onDismiss={() => { if (overlay.viewer.stack.at(-1) === entry) overlay.viewer.pop() }}>
           {renderEntry(entry.element)}
         </Backdrop>
         </AttachmentImagesProvider>
       }</For>
-      <Show when={topDialog()} keyed>{(entry) =>
-        <AttachmentImagesProvider value={{ visible: () => true, open: openImage }}>
-        <Backdrop clipboard={props.clipboard} anchor={entry.anchor} uncoveredRows={entry.uncoveredRows} onDismiss={() => { if (overlay.dialog.stack.at(-1) === entry) overlay.dialog.pop() }}>
+      <For each={drawnDialogs()}>{(entry) => {
+        const isTop = () => overlay.dialog.stack.at(-1) === entry
+        return <AttachmentImagesProvider value={{ visible: isTop, open: openImage }}>
+        <Backdrop clipboard={props.clipboard} anchor={entry.anchor} uncoveredRows={entry.uncoveredRows} covered={!isTop()} onDismiss={() => { if (isTop()) overlay.dialog.pop() }}>
           {renderEntry(entry.element)}
         </Backdrop>
         </AttachmentImagesProvider>
-      }</Show>
+      }}</For>
     </box>
   )
 }

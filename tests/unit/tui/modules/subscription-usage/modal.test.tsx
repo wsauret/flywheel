@@ -2,13 +2,15 @@
 import { currentHeld } from "../../../../helpers/current-held.js"
 import { describe, expect, it, mock } from "bun:test"
 import { Renderable, ScrollBoxRenderable, TextAttributes } from "@opentui/core"
-import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
-const [{ testRender }, { createComponent }, { createStore }, { ThemeProvider }, { UsageModal }, { createModalScrollController }, fixtures] = await Promise.all([import("../../../../helpers/tui-render.js"), import("solid-js/web"), import("solid-js/store"), import("../../../../../src/tui/context/theme.js"), import("../../../../../src/tui/modules/subscription-usage/modal.js"), import("../../../../../src/tui/components/modal/scroll/modal-scroll-controller.js"), import("../../usage-fixtures.js")])
-type Props = Parameters<typeof UsageModal>[0]
+const [{ testRender }, { createComponent, mergeProps }, { createStore }, { ThemeProvider }, { UsageModal }, { createModalScrollController }, fixtures] = await Promise.all([import("../../../../helpers/tui-render.js"), import("solid-js/web"), import("solid-js/store"), import("../../../../../src/tui/context/theme.js"), import("../../../../../src/tui/modules/subscription-usage/modal.js"), import("../../../../../src/tui/components/modal/scroll/modal-scroll-controller.js"), import("../../usage-fixtures.js")])
+type ModalProps = Parameters<typeof UsageModal>[0]
+/** The view's props, with the highlight and the state of the reading as plain values. */
+type Props = Omit<ModalProps, "shownView" | "body" | "selected"> & { selectedSourceId?: string; selectedModel?: string }
 const noop = () => {}
-const defaults: Props = { view: "accounts", accounts: fixtures.usageAccounts, loading: false, spendRange: "Month", historyRange: "24h", showDetailMetrics: false, selectedSourceId: "chatgpt:work", currentScroll: createModalScrollController(), spendScroll: createModalScrollController(), onClose: noop, onRefresh: noop, onViewChange: noop, onSourceChange: noop, onSpendRangeChange: noop, onHistoryRangeChange: noop, onBeginReset: noop, onConfirmReset: noop, onCancelReset: noop }
+const scrollControllers = () => ({ accounts: createModalScrollController(), spend: createModalScrollController(), history: createModalScrollController() })
+const defaults: Props = { view: "accounts", accounts: fixtures.usageAccounts, loading: false, spendRange: "Month", historyRange: "24h", showDetailMetrics: false, selectedSourceId: "chatgpt:work", scrolls: scrollControllers(), onClose: noop, onRefresh: noop, onViewChange: noop, onSourceChange: noop, onSpendRangeChange: noop, onHistoryRangeChange: noop, onBeginReset: noop, onConfirmReset: noop, onCancelReset: noop }
 const reviewing = { kind: "reviewing", sourceId: "chatgpt:work", authorityIncarnation: "authority", revision: 4, scope: { kind: "defaults" }, profileId: "profile", selected: { title: "Weekly reset" }, logicalKey: "key", modalGeneration: 1 } as const
 const busy = { ...reviewing, kind: "busy" } as const
 function accountsWithNoExpiry(): NonNullable<Props["accounts"]> {
@@ -18,7 +20,11 @@ function accountsWithNoExpiry(): NonNullable<Props["accounts"]> {
 }
 async function renderUsage(overrides: Partial<Props> = {}, width = 120, height = 40) {
   const [props, setProps] = createStore<Props>({ ...defaults, ...overrides })
-  const result = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() { return createComponent(UsageModal, props) } }), { width, height })
+  const result = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() { return createComponent(UsageModal, mergeProps(props, {
+    get shownView() { return props.view },
+    get body() { return currentHeld(props.view === "accounts" ? props.accounts : props.view === "spend" ? props.spend : props.history) },
+    selected: () => ({ sourceId: props.selectedSourceId, model: props.selectedModel }),
+  })) } }), { width, height })
   await result.renderOnce(); await Promise.resolve(); await result.renderOnce()
   return { result, setProps }
 }
@@ -39,9 +45,8 @@ describe("Usage account browser", () => {
     if (source.kind !== "subscription" || source.observation.state !== "supported") throw new Error("Expected a supported subscription")
     const detail = { ...fixtures.usageMetric("extra", "Extra", 0.2), detail: true as const }
     const accounts = { ...fixtures.usageAccounts, sources: [{ ...source, observation: { ...source.observation, metrics: [detail] } }, fixtures.usageAccounts.sources[2]!] }
-    const currentScroll = createModalScrollController()
     const onRefresh = mock(() => {})
-    const { result, setProps } = await renderUsage({ accounts, history: fixtures.usageHistory, spend: structuredClone(fixtures.usageSpend), currentScroll, spendScroll: createModalScrollController(), onRefresh }, width, 24)
+    const { result, setProps } = await renderUsage({ accounts, history: fixtures.usageHistory, spend: structuredClone(fixtures.usageSpend), scrolls: scrollControllers(), onRefresh }, width, 24)
     try {
       const initial = result.captureCharFrame().split("\n")
       const bottom = initial.findIndex(line => line.includes("╰"))
@@ -127,8 +132,8 @@ describe("Usage account browser", () => {
     } finally { result.renderer.destroy() }
   })
   it("uses a wide rail and ordered flat detail sections", async () => {
-    const currentScroll = createModalScrollController()
-    const { result, setProps } = await renderUsage({ currentScroll })
+    const scrolls = scrollControllers()
+    const { result, setProps } = await renderUsage({ scrolls })
     try {
       const rendered = result.captureCharFrame()
       const tabsLine = rendered.split("\n").find((line) => line.includes("[Accounts]  Spend  History"))!
@@ -145,7 +150,7 @@ describe("Usage account browser", () => {
       expect(rendered).toMatch(/Money spent +\$0\.00/)
       expect(rendered).toMatch(/Subscription value +~\$42\.00/)
       expect(rendered).toContain("Apply reset")
-      currentScroll.pageBy(1)
+      scrolls.accounts.pageBy(1)
       await result.renderOnce()
       const scrolled = result.captureCharFrame()
       expect(scrolled).not.toContain("Current usage windows")
@@ -160,7 +165,7 @@ describe("Usage account browser", () => {
     const account = fixtures.usageSpend.sources[1]!
     const model = "long-model-name-that-extends-beyond-the-entire-table-and-must-not-wrap"
     const spend = { ...fixtures.usageSpend, sources: [{ ...account, label: "OpenAI API account", identity: "robin@example.com", models: [fixtures.usageModel(model, 500, 2.5, 0, true)] }] }
-    const { result } = await renderUsage({ view: "spend", spend, spendScroll: createModalScrollController(), selectedSourceId: account.sourceId }, width)
+    const { result } = await renderUsage({ view: "spend", spend, scrolls: scrollControllers(), selectedSourceId: account.sourceId }, width)
     try {
       const rendered = result.captureCharFrame()
       expect(rendered).toMatch(/> Open.* · rob/)
@@ -174,7 +179,7 @@ describe("Usage account browser", () => {
     } finally { result.renderer.destroy() }
   })
   it.each([44, 60, 80, 100])("keeps Spend detail fixed as selection scrolls through models at %s columns", async width => {
-    const { result, setProps } = await renderUsage({ view: "spend", spend: fixtures.usageSpend, spendScroll: createModalScrollController() }, width, 24)
+    const { result, setProps } = await renderUsage({ view: "spend", spend: fixtures.usageSpend, scrolls: scrollControllers() }, width, 24)
     try {
       const before = result.captureCharFrame()
       expect(before).toContain("~$21.00")
@@ -296,14 +301,6 @@ describe("Usage account browser", () => {
     const narrow = await frame({ failure: { kind: "failed", cause: "provider check failed" } }, 40)
     expect(narrow.split("\n").find((line) => line.includes(tabs))).toMatch(/\[Accounts\] {2}Spend {2}History +As o[^·]*\.\.\. +│$/)
   })
-  it("shows a failed first read as a short status and the cause's first line in the body", async () => {
-    const rendered = await frame({ accounts: undefined, failure: { kind: "failed", cause: "Usage ledger is locked\n    at read (ledger.ts:1)" } })
-    expect(rendered.split("\n").find((line) => line.includes("[Accounts]  Spend  History"))).toContain("Could not read usage")
-    expect(rendered).toContain("Usage ledger is locked")
-    expect(rendered).not.toContain("ledger.ts")
-    expect(rendered).not.toContain("No active usage sources")
-    expect(await frame({ accounts: undefined, failure: { kind: "delayed" } })).toContain("Fetching usage...")
-  })
   it("dispatches both reset choices and disables close while applying the reset", async () => {
     const onConfirmReset = mock(noop); const onCancelReset = mock(noop); const onClose = mock(noop)
     const { result, setProps } = await renderUsage({ resetAttempt: reviewing, onConfirmReset, onCancelReset, onClose })
@@ -402,11 +399,6 @@ const [{ createUsageSurface }, { createModalStack }, { createSignal, For }, { ru
 describe("Usage selection through new readings", () => {
   const base = fixtures.usageAccounts.sources[0]!
   const accountsOf = (ids: readonly string[]) => ({ ...fixtures.usageAccounts, sources: ids.map((sourceId) => ({ ...base, sourceId, label: `Account ${sourceId}` })) })
-  const AUTH: RuntimeAuthView = {
-    providers: [], warnings: [],
-    subscriptionSpendConsent: { kind: "unavailable", profileId: "profile", message: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can." },
-    profile: { id: "profile", displayName: "Profile", source: "sticky", availableProfiles: [] },
-  }
   const names = Array.from({ length: 20 }, (_, index) => `n${index}.`)
 
   async function open(initial: readonly string[]) {
@@ -414,7 +406,7 @@ describe("Usage selection through new readings", () => {
     const [ids, setIds] = createSignal(initial)
     const applied: string[] = []
     const host = {
-      modal, foregroundId: () => undefined, auth: () => currentHeld(AUTH),
+      modal, foregroundId: () => undefined, auth: () => currentHeld(fixtures.usageAuth("profile")), onLane: () => () => {},
       client: {
         query: runtimeQuery({ "usage.accounts": async () => accountsOf(ids()), "usage.metadata": async () => ({ ...fixtures.usageOpenResult.usage, kind: "usage.metadata" }) }),
         dispatch: runtimeDispatch({ "usage.open": async () => fixtures.usageOpenResult, "usage.refresh": async () => fixtures.usageRefreshResult, "usage.apply_reset": async ({ sourceId }) => { applied.push(sourceId); return { kind: "reset" } } }),

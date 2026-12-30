@@ -21,7 +21,7 @@ describe("useSessionModal search by what was said", () => {
         })
         hook.openSessionsModal()
         type(modals, "ka")
-        await Promise.resolve()
+        await pause()
         type(modals, "fka")
         const selected = () => hook.sessionModalResult().rows[hook.modalCursor()]?.kind
         expect(hook.sessionModalResult().rows.some(row => row.kind === "offer")).toBe(true)

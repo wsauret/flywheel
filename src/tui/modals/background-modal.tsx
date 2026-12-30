@@ -7,6 +7,7 @@ import { createMemo, createSignal, For, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { useListSelectionReveal } from "../components/modal/scroll/use-list-selection-reveal.js"
 import { backgroundStopWord, canStopBackgroundRow, type BackgroundIndexEntry, type BackgroundIndexFilter } from "../../protocol/client/work/background-index.js"
+import type { BackgroundWorkRow } from "../../protocol/session/background-index-protocol-types.js"
 import type { FilteredResult } from "../components/modal/select/modal-select-types.js"
 import { Button } from "../components/controls/button.js"
 import { MODAL_FRAME_HORIZONTAL_INSET, ModalFrame } from "../components/modal/modal-frame.js"
@@ -24,11 +25,12 @@ interface BackgroundModalProps {
   cursor: number
   navigationRevision: number
   hasWork: boolean
-  hasOutput: boolean
   filter: BackgroundIndexFilter
   /** What the list says when it shows no row. */
   empty: string
   tail: (rowId: string) => readonly string[] | undefined
+  /** Whether Space shows or hides the output of `row`. */
+  togglesOutput: (row: BackgroundWorkRow) => boolean
   onClose: () => void
   onRowClick: (rowIndex: number) => void
   onStopClick: (rowIndex: number) => void
@@ -78,7 +80,7 @@ export function BackgroundModal(props: BackgroundModalProps) {
   const footer = createMemo(() => {
     const selected = props.result.rows[props.cursor]
     const row = selected?.kind === "option" ? selected.option.value.row : undefined
-    return backgroundFooter(row !== undefined, props.hasOutput, row && canStopBackgroundRow(row) ? backgroundStopWord(row) : undefined)
+    return backgroundFooter(row !== undefined, row !== undefined && props.togglesOutput(row), row && canStopBackgroundRow(row) ? backgroundStopWord(row) : undefined)
   })
   const wrappedLineCount = useWrappedLineCount()
   // A Cancel question takes the footer's place with its title, its detail,
@@ -140,7 +142,6 @@ export function BackgroundModal(props: BackgroundModalProps) {
               {(row) => {
                 const entry = () => row().option.value
                 const tail = createMemo(() => props.tail(row().option.id))
-                const expandable = () => entry().row.kind === "command" && entry().row.status === "running"
                 const selected = () => props.cursor === row().rowIndex
                 return (
                   <box
@@ -162,7 +163,7 @@ export function BackgroundModal(props: BackgroundModalProps) {
                           before this row's handler runs; the click then closes the modal and
                           scrolls the transcript under that live selection. */}
                       <text selectable={false} width={2} flexShrink={0} fg={theme.primary}>{selected() ? ">" : " "}</text>
-                      <text selectable={false} width={2} flexShrink={0} fg={theme.textMuted}>{expandable() ? tail() === undefined ? "▸" : "▾" : " "}</text>
+                      <text selectable={false} width={2} flexShrink={0} fg={theme.textMuted}>{props.togglesOutput(entry().row) ? tail() === undefined ? "▸" : "▾" : " "}</text>
                       <box flexDirection="column" flexGrow={1} flexShrink={1}>
                         <text selectable={false} fg={entry().dimmed ? theme.textMuted : theme.text} attributes={selected() ? BOLD : undefined} wrapMode="word">{row().option.title}</text>
                         {/* The status line is muted in every row; the title alone carries the

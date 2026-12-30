@@ -167,6 +167,7 @@ export function rowLabels(hook: ReturnType<typeof useSessionModal>): string[] {
     switch (row.kind) {
       case "header": return [row.label, row.path].filter(Boolean).join("  ")
       case "note": return row.text
+      case "reading": return `reading ${row.what}`
       case "corrupt": return `corrupt:${row.sessionId}`
       case "found": return `found:${row.chat.id}`
       case "session": return row.chat.id

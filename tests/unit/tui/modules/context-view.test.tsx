@@ -2,16 +2,19 @@
 /** The terminal view of what a chat sends (PI-INTERACTION-253). reader.test.ts proves what the runtime answers. */
 import { afterEach, expect, it } from "bun:test"
 import { ScrollBoxRenderable, type Renderable } from "@opentui/core"
-import { createRoot, createSignal, For } from "solid-js"
+import { createRoot, createSignal } from "solid-js"
 import { CONTEXT_GROUP_TITLES, CONTEXT_NOTES, type ContextRequest, type ContextText, type ContextView } from "../../../../src/protocol/modules/context-view.js"
 import type { RuntimeQuery } from "../../../../src/protocol/runtime/app-service-types.js"
 import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
-import { createModalStack } from "../../../../src/tui/components/modal-stack.js"
+import { createOverlayLayers } from "../../../../src/tui/components/modal-stack.js"
+import { OverlayHost, OverlayScope } from "../../../../src/tui/components/modal/modal.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
+import { ToastProvider } from "../../../../src/tui/context/toast.js"
 import type { SettingsDestination } from "../../../../src/tui/modals/settings/settings-destination.js"
 import { createContextViewSurface } from "../../../../src/tui/modules/context-view/surface.js"
 import { BOLD } from "../../../../src/tui/terminal/text-attributes.js"
+import { fakeLanes } from "../../../helpers/fake-lanes.js"
 import { recordedQuery, runtimeQuery } from "../../../helpers/runtime-dispatch.js"
 import { testRender } from "../../../helpers/tui-render.js"
 
@@ -42,34 +45,37 @@ const VIEW: ContextView = {
 
 async function openView(options: {
   readonly view?: ContextView | (() => ContextView)
-  readonly text?: (part: string, offset: number) => ContextText | Promise<ContextText>
+  readonly text?: (part: string, offset: number, requestId: string) => ContextText | Promise<ContextText>
+  readonly own?: () => ContextRequest | Promise<ContextRequest>
   readonly width?: number
   readonly height?: number
 } = {}) {
   let answer: () => ContextView | Promise<ContextView> = () => typeof options.view === "function" ? options.view() : options.view ?? VIEW
   const queries: RuntimeQuery[] = []
   const destinations: SettingsDestination[] = []
-  const modal = createModalStack()
+  const layers = createOverlayLayers()
+  const modal = layers.dialog
+  const lanes = fakeLanes()
   const [header, setHeader] = createSignal(VIEW.reading)
   const [front, setFront] = createSignal<string | undefined>("chat")
   const { open, dispose } = createRoot((release) => ({ dispose: release, open: createContextViewSurface({
-    modal, foregroundId: front, contextTokens: header,
+    modal, foregroundId: front, contextTokens: header, onLane: lanes.onLane,
     navigate: { openSettings: async (destination) => { destinations.push(destination) }, openSurface: () => {}, navigateSession: () => {} },
     client: { query: recordedQuery((query) => { queries.push(query) }, runtimeQuery({
-      "context.request": ({ requestId }) => requestId === undefined ? answer() : { ...VIEW, own: [], request: TITLE },
-      "context.text": ({ part, offset }) => options.text?.(part, offset) ?? { text: `text of ${part}`, next: null },
+      "context.request": async ({ requestId }) => requestId === undefined ? answer() : { ...VIEW, own: [], request: await (options.own?.() ?? TITLE) },
+      "context.text": ({ part, offset, requestId }) => options.text?.(part, offset, requestId) ?? { text: `text of ${part}`, next: null },
     })) },
   }) }))
   expect(queries, "nothing is read before the view opens").toEqual([])
   open()
-  const result = await testRender(() => <ThemeProvider mode="dark"><For each={modal.stack.slice(-1)}>{(entry) => typeof entry.element === "function" ? entry.element() : entry.element}</For></ThemeProvider>, { width: options.width ?? 100, height: options.height ?? 40 })
+  const result = await testRender(() => <ThemeProvider mode="dark"><ToastProvider><OverlayScope layers={layers}><OverlayHost clipboard={{ copy: async () => "clipboard", readImage: async () => null }} /></OverlayScope></ToastProvider></ThemeProvider>, { width: options.width ?? 100, height: options.height ?? 40 })
   cleanups.push(() => { result.renderer.destroy(); dispose() })
   const settle = async () => { for (let turn = 0; turn < 8; turn++) await Promise.resolve(); await result.flush() }
   await settle()
   const lines = () => result.captureCharFrame().split("\n")
   const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
   return {
-    modal, queries, destinations, lines, settle, setHeader, setFront, open,
+    modal, lanes, queries, destinations, lines, settle, setHeader, setFront, open,
     frame: () => lines().join("\n"),
     /** The text of the frame without its borders and wraps. */
     words: () => lines().map((line) => line.replace(/[│╭╮╰╯─]/g, "").trim()).filter(Boolean).join(" "),
@@ -244,7 +250,82 @@ it("changes nothing under the reader when the chat sends another request, and on
   await view.settle()
   expect(view.words()).toContain("40,000 tokens")
   expect(view.frame()).not.toContain(CONTEXT_NOTES.moved)
-  expect(view.frame()).not.toContain("Logging")
+  expect(view.row("Logging")).toContain("› ▾")
+})
+
+const newerView = (requestId: string, total: number): ContextView => ({ ...VIEW, reading: total, request: { ...REQUEST, requestId, total } })
+const numbered = (name: string) => Array.from({ length: 60 }, (_, index) => `${name} line ${index}`).join("\n")
+
+it("keeps the open rows, their nodes, the place and the old text until the text of the newer request arrives", async () => {
+  const texts = new Map<string, PromiseWithResolvers<ContextText>>()
+  const view = await openView({ height: 30, text: (_part, offset, requestId) => {
+    if (requestId === "r1") return { text: numbered("old"), next: 700 }
+    const answer = Promise.withResolvers<ContextText>()
+    texts.set(`${requestId}@${offset}`, answer)
+    return answer.promise
+  } })
+  await view.key("return", "down", "down", "return", "pagedown")
+  const nodes = view.list().getChildren()
+  const top = view.list().scrollTop
+  expect(top).toBeGreaterThan(5)
+  const read = () => view.lines().filter((line) => line.includes("line "))
+  const reading = read()
+
+  view.answerWith(() => newerView("r2", 40_000))
+  await view.key("r")
+  expect(view.words()).toContain("40,000 tokens")
+  expect(read(), "the old text stays in its place").toEqual(reading)
+  expect(view.list().scrollTop).toBe(top)
+  expect(view.list().getChildren()).toEqual(nodes)
+  expect(view.frame()).toContain("Updating...")
+  expect(view.queries.at(-1)).toEqual({ type: "context.text", sessionId: "chat", requestId: "r2", part: "section:tools", offset: 0 })
+
+  // "Show more" would add a page of one request to the text of another.
+  const queries = view.queries.length
+  await view.key("down", "return")
+  expect(view.row("Show more")).toContain("›")
+  expect(view.queries).toHaveLength(queries)
+
+  view.answerWith(() => newerView("r3", 50_000))
+  await view.key("r")
+  texts.get("r2@0")?.resolve({ text: numbered("second"), next: null })
+  await view.settle()
+  expect(view.frame(), "a text of an older request is dropped").not.toContain("second line")
+  expect(view.frame()).toContain("old line")
+  texts.get("r3@0")?.resolve({ text: numbered("third"), next: null })
+  await view.settle()
+  expect(view.frame()).toContain("third line")
+  expect(view.frame()).not.toContain("old line")
+  expect(view.frame()).not.toContain("Updating...")
+  expect(view.list().getChildren().every((node) => nodes.includes(node)), "the text changes in its own node").toBe(true)
+})
+
+it("takes the old text away when the text of the newer request cannot be read, and offers another try", async () => {
+  let fail = true
+  const view = await openView({ text: (_part, _offset, requestId) => {
+    if (requestId === "r2" && fail) throw new Error("The record is gone.")
+    return { text: `text of ${requestId}`, next: null }
+  } })
+  await view.key("return", "down", "return")
+  expect(view.frame()).toContain("text of r1")
+  view.answerWith(() => newerView("r2", 40_000))
+  await view.key("r")
+  expect(view.words()).toContain("Could not read the text: The record is gone.")
+  expect(view.frame()).not.toContain("text of r1")
+  fail = false
+  await view.key("down", "return")
+  expect(view.frame()).toContain("text of r2")
+})
+
+it("reads nothing again on a new connection, because only the person asks for a newer request", async () => {
+  const view = await openView()
+  await view.key("return", "down", "return")
+  const [before, queries] = [view.lines(), view.queries.length]
+  view.answerWith(() => newerView("r2", 40_000))
+  view.lanes.open()
+  await view.settle()
+  expect(view.queries).toHaveLength(queries)
+  expect(view.lines()).toEqual(before)
 })
 
 it("says that nothing was sent yet, and offers the first request once it left", async () => {
@@ -290,29 +371,85 @@ it("offers another try after a failed read, for the view and for a text", async 
 
   view.answerWith(() => { throw new Error("The project is closed.") })
   await view.key("r")
-  expect(view.words()).toContain("Could not read the request: The project is closed.")
+  expect(view.words()).toContain("Not updated: The project is closed. · r retry")
   expect(view.frame(), "the earlier reading stays").toContain("the text")
   view.answerWith(() => VIEW)
-  await view.press("Try again")
-  expect(view.words()).not.toContain("Could not read the request")
+  await view.key("r")
+  expect(view.words()).not.toContain("The project is closed.")
+})
+
+it.each([
+  { what: "the text", row: "▾ bash", open: ["down", "return", "down", "return"], content: "text of the part" },
+  { what: "the request", row: "▾ Title", open: ["down", "down", "down", "down", "return"], content: "gpt-6-mini" },
+])("draws a late and a failed first read of $what under its row as every modal does, and reads again by key and by press", async ({ what, row, open, content }) => {
+  const reads: { readonly resolve: () => void; readonly reject: (cause: Error) => void }[] = []
+  const late = <Value,>(value: Value): Promise<Value> => {
+    const { promise, resolve, reject } = Promise.withResolvers<Value>()
+    reads.push({ resolve: () => { resolve(value) }, reject })
+    return promise
+  }
+  const view = await openView({ text: () => late({ text: "text of the part", next: null }), own: () => late(TITLE) })
+  const fail = async () => { reads.at(-1)?.reject(new Error("The record is locked.")); await view.settle() }
+  await view.key(...open, "down")
+  expect(view.row(`Loading ${what}...`)).toContain("›")
+  await view.key("return")
+  expect(view.row(row), "Enter on the line that waits leaves its row open").not.toBe("")
+  expect(reads).toHaveLength(1)
+
+  await fail()
+  expect(view.words()).toContain(`Could not read ${what}: The record is locked.`)
+  expect(view.span(`Could not read ${what}`)?.fg).toEqual(theme.error)
+  expect(view.frame()).toContain("Retry enter")
+  await view.key("up")
+  expect(view.frame(), "the key is named only where it retries").not.toContain("Retry enter")
+  await view.key("down", "return", "return")
+  expect(reads).toHaveLength(2)
+  expect(view.row(`Loading ${what}...`)).toContain("›")
+
+  await fail()
+  await view.key("up")
+  await view.press("Retry")
+  expect(reads).toHaveLength(3)
+  expect(view.row(`Loading ${what}...`)).toContain("›")
+  reads.at(-1)?.resolve()
+  await view.settle()
+  expect(view.words()).toContain(content)
+  expect(view.words()).not.toMatch(/Loading|Could not read|Retry/)
+})
+
+it("keeps the pages that it read when the next page fails, and reads that page again", async () => {
+  let fail = true
+  const view = await openView({ text: (_part, offset) => {
+    if (offset === 0) return { text: "first page", next: 1 }
+    if (fail) throw new Error("The record is locked.")
+    return { text: " last page", next: null }
+  } })
+  await view.key("return", "down", "return", "down", "return")
+  expect(view.words()).toContain("first page")
+  expect(view.words()).toContain("Could not read the rest of the text: The record is locked.")
+  expect(view.frame()).toContain("Retry enter")
+  fail = false
+  await view.key("return")
+  expect(view.words()).toContain("first page last page")
+  expect(view.queries.filter(({ type }) => type === "context.text").map((query) => "offset" in query && query.offset)).toEqual([0, 1, 1])
 })
 
 it("gives the whole reason of a failed first read, and keeps the way to try again inside the frame", async () => {
   const reason = "The runtime didn't respond within 12s - it may be busy or starting up. Try again in a moment."
   const view = await openView({ width: 80, height: 24, view: () => { throw new Error(reason) } })
-  const button = () => view.lines().find((line) => /Try again r/.test(line))
+  const button = () => view.lines().find((line) => /Retry r/.test(line))
   expect(view.words()).toContain(`Could not read the request: ${reason}`)
   expect(view.span("Could not read the request")?.fg).toEqual(theme.error)
-  expect(button()).toMatch(/Try again r .*│/)
+  expect(button()).toMatch(/Retry r .*│/)
   view.answerWith(() => VIEW)
-  await view.press("Try again r")
+  await view.press("Retry r")
   expect(view.words()).toContain("23,457 tokens")
 
   const rows = view.lines()
   view.answerWith(() => { throw new Error(reason) })
   await view.key("r")
-  expect(view.lines().filter((line, index) => line !== rows[index]), "a failed refresh takes one line").toHaveLength(1)
-  expect(button()).toMatch(/Could not read the request: .*Try again r .*│/)
+  expect(view.lines().filter((line, index) => line !== rows[index]), "a failed refresh changes the border alone").toHaveLength(1)
+  expect(view.row("Not updated: ")).toMatch(/╭.* · r retry .*╮/)
 })
 
 it("closes with its chat and on escape", async () => {

@@ -35,7 +35,7 @@ export function createSideQuestionModel(host: Host, sessionId: string, closeModa
   let displayedPending = untrack(running)
   createEffect(on(running, (id) => { displayedPending = id }))
   const report = (message: string) => {
-    if (active) { setError(message); scroll.scrollTo(0) }
+    if (active) setError(message)
     else host.showToast({ message, variant: "error" })
   }
   const cancel = () => {
@@ -124,7 +124,8 @@ export function createSideQuestionModel(host: Host, sessionId: string, closeModa
     { label: "Close", show: () => true, press: close },
   ].map((action, offset) => ({ ...action, id: offset + 3 }))
   const visibleActions = createMemo(() => actions.filter((action) => action.show()))
-  const controls = createMemo(() => [0, ...(canBrowse(-1) ? [1] : []), ...(canBrowse(1) ? [2] : []), ...visibleActions().filter(action => !action.mutation || !pending()).map(action => action.id)])
+  /** An action that waits for an answer keeps its place here, so the focus stays on the button that was pressed. */
+  const controls = createMemo(() => [0, ...(canBrowse(-1) ? [1] : []), ...(canBrowse(1) ? [2] : []), ...visibleActions().map(action => action.id)])
   createEffect(on(controls, (ids) => {
     if (ids.includes(focus())) return
     setFocus(0)

@@ -443,6 +443,29 @@ describe("useBackgroundModal", () => {
     })
   })
 
+  it("keeps the last lines of an expanded command after it ends, until Space collapses them for good", () => {
+    createRoot((dispose) => {
+      const { modal, setState, setStreamingToolText, press } = createModal({ streamingToolText: { "tool-a": { content: "one\ntwo\n" } } })
+      const commandAt = (index: number) => ROWS[index]!
+      modal.openBackgroundModal()
+      press("a")
+      press("space")
+      // The runtime takes the live text away first, and the row ends after.
+      setStreamingToolText({})
+      expect(modal.backgroundModalTail("tool-a")).toEqual(["one", "two"])
+      const ended = { ...commandAt(0), status: "completed" } as const
+      setState({ status: "ready", rows: [ended, ...ROWS.slice(1)] })
+      expect(modal.backgroundModalTail("tool-a")).toEqual(["one", "two"])
+      expect(modal.backgroundModalTogglesOutput(ended)).toBe(true)
+      press("space")
+      expect(modal.backgroundModalTail("tool-a")).toBeUndefined()
+      expect(modal.backgroundModalTogglesOutput(ended)).toBe(false)
+      press("space")
+      expect(modal.backgroundModalTail("tool-a")).toBeUndefined()
+      dispose()
+    })
+  })
+
   it("expands the live tail of a running command with Space, never of a child, and resets on reopen", () => {
     createRoot((dispose) => {
       const { modal, dispatch, navigateToProcess, setStreamingToolText, press } = createModal()
@@ -450,7 +473,6 @@ describe("useBackgroundModal", () => {
 
       setStreamingToolText({ "tool-a": { content: "one\ntwo\nthree\n" } })
       expect(modal.backgroundModalTail("tool-a")).toBeUndefined()
-      expect(modal.backgroundModalHasOutput()).toBe(true)
       press("space")
       expect(modal.backgroundModalTail("tool-a")).toEqual(["one", "two", "three"])
 
@@ -460,7 +482,6 @@ describe("useBackgroundModal", () => {
       press("down")
       press("space")
       expect(modal.backgroundModalTail("tool-b")).toEqual([])
-      expect(modal.backgroundModalHasOutput()).toBe(false)
 
       const long = Array.from({ length: 20 }, (_, i) => `line-${i}`).join("\n")
       setStreamingToolText({ "tool-a": { content: "updated\n" }, "tool-b": { content: long } })

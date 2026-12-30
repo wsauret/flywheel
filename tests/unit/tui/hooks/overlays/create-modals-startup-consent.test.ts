@@ -15,6 +15,7 @@ import { kernelModalControllers } from "../../../../../src/tui/modals/lazy-modal
 import { signInPage } from "../../../../../src/tui/terminal-attach.js"
 import { testDirectories } from "../../../../helpers/directories.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
+import { NO_MODULE_STATUS } from "../../../../helpers/module-status.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import { onePlace } from "../../../../helpers/terminal-places.js"
 import { headerDisplay } from "../../header-fixtures.js"
@@ -141,7 +142,7 @@ function startModals(published: Accessor<RuntimeAuthView | undefined>, inFront: 
     sessionList, projectsView: undefined,
     settings: services.settings, header: headerDisplay(), runtimeConfig, settingsOperations: { getFontStatus: () => fontStatus, installBundledFont: refuse, fontInstallSummary: () => "" },
     signInPage: signInPage({ kind: "local" }), onPaletteActivate: () => {}, commands: () => [],
-    moduleStatusRows: () => [], refreshModuleStatus: () => {}, moduleSettingsRows: () => [], activateModuleRow: () => {},
+    followModuleStatus: () => NO_MODULE_STATUS, moduleSettingsRows: () => [], activateModuleRow: () => {},
     navigateToProcess: () => {}, openTarget: refuse,
   })
   return { modal, modals, dispatched, toasts }

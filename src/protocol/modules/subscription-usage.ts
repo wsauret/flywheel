@@ -1,5 +1,5 @@
 import { MONEY_SPENT, SUBSCRIPTION_VALUE } from "../session/budget-protocol-types.js"
-import type { RuntimeAuthStatusScope, RuntimeAuthView } from "../auth/auth-status-protocol-types.js"
+import type { RuntimeAuthView } from "../auth/auth-status-protocol-types.js"
 import { paidModeAwaitsAnswer } from "../auth/subscription-spend-consent-protocol-types.js"
 import { Schema } from "effect"
 import { reportedUsageFraction, SubscriptionUsageMetricSchema, SubscriptionUsageSpendSourceSchema } from "../../infra/providers/llm/usage/subscription-usage.js"
@@ -260,12 +260,7 @@ export interface UsageHistoryResult extends UsageProtocolMetadata {
   readonly sources: readonly UsageHistorySource[]
 }
 
-export interface UsageAccountsQuery { readonly scope: RuntimeAuthStatusScope; readonly asOf?: number; readonly freshnessMs?: number }
-export interface UsageSpendQuery { readonly scope: RuntimeAuthStatusScope; readonly range?: UsageHistoryRange; readonly asOf?: number }
-export interface UsageHistoryQuery { readonly scope: RuntimeAuthStatusScope; readonly range: UsageHistoryRange; readonly asOf?: number }
-export interface UsageOpenMutation { readonly scope: RuntimeAuthStatusScope; readonly freshnessMs?: number }
 export type UsageMutationResult = { readonly ok: true; readonly usage: UsageProtocolMetadata } | { readonly ok: false; readonly error: string }
-export interface UsageApplyResetMutation { readonly scope: RuntimeAuthStatusScope; readonly sourceId: string; readonly authorityIncarnation: string; readonly revision: number; readonly redeemRequestId: string }
 export type UsageApplyResetResult = { readonly kind: "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed" | "uncertain" | "stale" }
 
 

@@ -1,3 +1,5 @@
+import { errorMessage } from "../../infra/diagnostics/error-message.js"
+
 /** The newest attempt runs, waits for the connection, whose next lane reads again, or failed on its own. */
 export type Unanswered =
   | { readonly kind: "reading" }
@@ -88,6 +90,10 @@ export function readingOf<Value>(held: Held<Value>): Reading<Value> {
   if (held.kind === "idle") return READING
   return held.kind === "ready" && !held.current ? held.newer ?? READING : held
 }
+
+/** The words for a first read that failed, whose content `what` names. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a rejection can carry any value.
+export const firstReadFailure = (what: string, cause: unknown): string => `Could not read ${what}: ${errorMessage(cause)}`
 
 /** `next`, or `previous` when both hold the same data, so an equal answer under a fresh identity rebuilds nothing. */
 export function keepEqual<Value>(previous: Value | undefined, next: Value): Value {

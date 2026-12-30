@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { describe, expect, it } from "bun:test"
+import { TextAttributes } from "@opentui/core"
 import { createSignal } from "solid-js"
 import { testRender } from "../../../helpers/tui-render.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
@@ -37,6 +38,41 @@ describe("StatusModal", () => {
       expect(spans.find((span) => span.text.includes("/papercuts"))?.fg.equals(theme.primary)).toBe(true)
       expect(spans.find((span) => span.text.includes("Definitions"))?.fg.equals(theme.warning)).toBe(true)
       expect(spans.find((span) => span.text.includes("Papercuts"))?.fg.equals(theme.text)).toBe(true)
+    } finally {
+      rendered.renderer.destroy()
+      await rendered.renderer.closed
+    }
+  })
+
+  // At 62 columns the row breaks inside its command, and at 58 before it, so a command that gave up its cells would move the hint.
+  it.each([100, 62, 58])("mutes a row that waits and withholds its command, and moves nothing at %s columns", async (width) => {
+    const value = "3 waiting for an answer from a person"
+    const rowsOf = (waits: boolean): readonly StatusRow[] => [
+      { label: "Session", value: "s1" },
+      { label: "Papercuts", value, hint: "Pick this.", tone: "warning", action: { kind: "command", id: "papercuts" }, waits },
+      { label: "Usage", value: "$3.00", action: { kind: "surface", id: "usage" }, waits },
+    ]
+    const [rows, setRows] = createSignal(rowsOf(false))
+    const rendered = await testRender(() => (
+      <ThemeProvider mode="dark">
+        <StatusModal rows={rows()} cursor={1} onClose={() => {}} onRowClick={() => {}} />
+      </ThemeProvider>
+    ), { width, height: 20 })
+    const spanOf = (text: string) => rendered.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes(text))
+    const colourOf = (text: string) => spanOf(text)?.fg
+    const commandHidden = () => ((spanOf("papercuts")?.attributes ?? 0) & TextAttributes.HIDDEN) !== 0
+    const frame = async () => { await rendered.renderOnce(); await rendered.renderOnce(); return rendered.captureCharFrame() }
+    try {
+      const current = await frame()
+      expect(commandHidden()).toBe(false)
+      expect([colourOf("Papercuts"), colourOf("Usage")]).toEqual([theme.warning, theme.text])
+      setRows(rowsOf(true))
+      expect(await frame()).toBe(current)
+      expect(commandHidden()).toBe(true)
+      expect([colourOf("Papercuts"), colourOf("Usage"), colourOf("Session")]).toEqual([theme.textMuted, theme.textMuted, theme.text])
+      setRows(rowsOf(false))
+      expect(await frame()).toBe(current)
+      expect([colourOf("Papercuts"), commandHidden()]).toEqual([theme.warning, false])
     } finally {
       rendered.renderer.destroy()
       await rendered.renderer.closed
