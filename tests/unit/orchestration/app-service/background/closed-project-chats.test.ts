@@ -482,11 +482,17 @@ describe("the closed projects that the feed follows", () => {
       ? async () => { await release.promise; return { projectRoot: large, chats: { kind: "whole", version: "v1", position: 1, rows: [] } } }
       : createClosedProjectChats(project, signal))
     const requests = [ask(large), ask(small.projectRoot)]
-    const first = await projects.read(requests)
-    expect(first.map((answer) => answer.chats.kind)).toEqual(["reading", "whole"])
-    release.resolve()
-    expect((await projects.read([ask(large)])).map((answer) => answer.chats.kind)).toEqual(["whole"])
-    projects.dispose()
+    try {
+      // The feed asks again if even the small project needed more than one slice.
+      let answers = await projects.read(requests)
+      while (answers[1]?.chats.kind === "reading") answers = await projects.read(requests)
+      expect(answers.map((answer) => answer.chats.kind)).toEqual(["reading", "whole"])
+      release.resolve()
+      expect((await projects.read([ask(large)])).map((answer) => answer.chats.kind)).toEqual(["whole"])
+    } finally {
+      release.resolve()
+      projects.dispose()
+    }
   })
 
   test("a replacement folder is reported even if the account store has not changed", async () => {

@@ -114,14 +114,14 @@ describe("a named folder for the data of a project", () => {
 
   test("a run makes the folder and nothing among the entries, and the first project of a new account still starts in the Flywheel folder", async () => {
     /** An account that a named run used first, after what `before` did there. */
-    async function used(before: (dbFile: string) => void) {
+    async function used(before: (userDataRoot: string) => void) {
       const base = realpathSync(temporaryDirectory("flywheel-named-new-"))
       const project = join(base, "project")
       const userDataRoot = join(base, "home", ".flywheel")
       const dbFile = availabilityAuthorityDbFile(userDataRoot, AVAILABILITY_PROTOCOL_VERSION)
       mkdirSync(project)
       mkdirSync(userDataRoot, { recursive: true })
-      before(dbFile)
+      before(userDataRoot)
       const { directories } = await select(["--headless", "--task", "go", "--project-data", join(base, "runs", "a")], { base, project })
       expect(await madeNamedData(directories)).toBe(directories)
       await runs(dbFile)
@@ -139,7 +139,7 @@ describe("a named folder for the data of a project", () => {
     const fresh = await used(() => {})
     expect<string>(fresh.stateDir).toBe(fresh.entry)
     // An earlier release that ran a project there first leaves the choice to the person.
-    const earlier = await used((dbFile) => { writeFileSync(dbFile.replace(/v\d+/, "v1"), "") })
+    const earlier = await used((userDataRoot) => { writeFileSync(availabilityAuthorityDbFile(userDataRoot, 1), "") })
     expect<string>(earlier.stateDir).toBe(earlier.own)
   })
 
