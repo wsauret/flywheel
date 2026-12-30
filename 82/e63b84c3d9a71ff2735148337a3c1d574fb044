@@ -1,0 +1,54 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 724
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 423,431-435
+docs/terminology.md
+  h_4b47e9e4a8b456 95
+src/infra/substrate/events/chat-input.ts
+  h_4b47e9e4a8b456 27-29,34
+src/orchestration/agent-runtime/llm/history/provider-history.ts
+  h_4b47e9e4a8b456 32-34,43
+src/orchestration/agent-runtime/request/prompt/session-identity-prompt.ts
+  h_4b47e9e4a8b456 10-20,36,39
+src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
+  h_4b47e9e4a8b456 372-374
+src/orchestration/agent-runtime/tools/dispatch/tool-registry.ts
+  h_4b47e9e4a8b456 84-86
+src/orchestration/agent-runtime/tools/sessions/message-session.ts
+  h_4b47e9e4a8b456 107,113
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 6,752-754
+src/orchestration/session/control/messaging/session-messaging.ts
+  h_4b47e9e4a8b456 146-152,427
+src/orchestration/session/conversation/conversation-entry-schemas.ts
+  h_4b47e9e4a8b456 121,128-131,137-145,164-181,186,189-190,193-194,204,207-209,212-213,357-358,406,408,418-420
+src/orchestration/session/conversation/conversation-facts.ts
+  h_4b47e9e4a8b456 6,113-126,218,233,355-356,361-362
+src/orchestration/session/conversation/queued-user-inputs.ts
+  h_4b47e9e4a8b456 205-206
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 986
+tests/unit/orchestration/agent-runtime/llm/llm-converters.test.ts
+  h_4b47e9e4a8b456 87-88,95-96
+tests/unit/orchestration/agent-runtime/request/prompt/system-prompt-assembler.test.ts
+  h_4b47e9e4a8b456 478-479,495-513
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.test.ts
+  h_4b47e9e4a8b456 389
+tests/unit/orchestration/session/control/messaging/same-workflow-run-message.test.ts
+  h_4b47e9e4a8b456 1-44
+tests/unit/orchestration/session/control/messaging/session-messaging.test.ts
+  h_4b47e9e4a8b456 108-110
+tests/unit/orchestration/session/conversation-image-content.test.ts
+  h_4b47e9e4a8b456 112-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "82e63b84c3d9a71ff2735148337a3c1d574fb044",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
