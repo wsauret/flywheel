@@ -12,6 +12,9 @@ import { formatGenerationSpeed, GenerationStatisticsSchema, type GenerationStati
 export const USAGE_HISTORY_RANGES = ["24h", "7d", "Month", "All"] as const
 export type UsageHistoryRange = (typeof USAGE_HISTORY_RANGES)[number]
 
+/** The authority incarnation that metadata states while the ledger does not open, which no ledger has. */
+export const USAGE_LEDGER_UNAVAILABLE = "unavailable"
+
 export type UsageProtocolMetadata = typeof UsageProtocolMetadataSchema.Type
 
 /** Current usage revision without aggregating recorded activity or checking providers. */
@@ -41,6 +44,9 @@ export type UsageAccountSource = typeof UsageAccountSourceSchema.Type
 
 export interface UsageAccountsResult extends UsageProtocolMetadata {
   readonly kind: "usage.accounts"
+  /** The ledger does not open now, and the activity and quota accounting are those that it gave at this time. Absent while
+   *  it answers, and when it never did, which reads `ledger-unavailable`. */
+  readonly ledgerHeldFrom?: number
   readonly sources: readonly UsageAccountSource[]
 }
 
@@ -310,7 +316,9 @@ const UsageQuotaAccountingSchema = Schema.Union([
   Schema.Struct({ state: Schema.Literal("ledger-unavailable") }),
   Schema.Struct({ state: Schema.Literal("window-unavailable") }),
 ])
-const UsageSubscriptionObservationBaseSchema = Schema.Struct({ plan: Schema.optionalKey(Schema.String), tier: Schema.optionalKey(Schema.String), providerStatus: ProviderStatusSchema, observedAtMs: NonNegativeInt, metrics: Schema.Array(SubscriptionUsageMetricSchema), spendSources: Schema.Array(SubscriptionUsageSpendSourceSchema) })
+const UsageSubscriptionObservationBaseSchema = Schema.Struct({ plan: Schema.optionalKey(Schema.String), tier: Schema.optionalKey(Schema.String), providerStatus: ProviderStatusSchema, observedAtMs: NonNegativeInt, metrics: Schema.Array(SubscriptionUsageMetricSchema), spendSources: Schema.Array(SubscriptionUsageSpendSourceSchema),
+  /** The last saved reading, which no check has confirmed since the profile's accounts changed. A reset waits for that check. */
+  checking: Schema.optionalKey(Schema.Literal(true)) })
 const UsageSubscriptionObservationSchema = Schema.Union([
   UsageSubscriptionObservationBaseSchema.pipe(Schema.fieldsAssign({ state: Schema.Literal("supported") })),
   UsageSubscriptionObservationBaseSchema.pipe(Schema.fieldsAssign({ state: Schema.Literal("stale"), message: Schema.optionalKey(Schema.String) })),
@@ -329,7 +337,7 @@ const UsageAccountSourceSchema = Schema.Union([
   UsageAccountSourceBaseSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("subscription"), quotaAccounting: UsageQuotaAccountingSchema, observation: UsageSubscriptionObservationSchema, bankedResets: Schema.optionalKey(UsageBankedResetsSchema), allowanceCap: Schema.optionalKey(UsageAllowanceCapSchema) })),
   UsageAccountSourceBaseSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("metered"), spendMode: Schema.Literals(["direct_api", "aggregator"]), observation: Schema.optionalKey(UsageSubscriptionObservationSchema) })),
 ])
-const UsageAccountsResultSchema: Schema.Codec<UsageAccountsResult> = UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("usage.accounts"), sources: Schema.Array(UsageAccountSourceSchema) }))
+const UsageAccountsResultSchema: Schema.Codec<UsageAccountsResult> = UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("usage.accounts"), ledgerHeldFrom: Schema.optionalKey(NonNegativeInt), sources: Schema.Array(UsageAccountSourceSchema) }))
 
 const UsageSpendSourceBaseSchema = Schema.Struct({ identity: Schema.optionalKey(Schema.NonEmptyString), sourceId: Schema.NonEmptyString, label: Schema.NonEmptyString, active: Schema.Boolean, spendModes: Schema.Array(SpendModeSchema), ...UsageCoverageCountsFields, tokens: UsageTokensSchema, estimatedBilledUsd: NonNegativeFinite, includedValueUsd: NonNegativeFinite, priceUnavailable: Schema.Boolean, models: Schema.Array(UsageModelSummarySchema) })
 const UsageSpendSourceSchema = Schema.Union([
@@ -394,7 +402,7 @@ export const subscriptionUsageProtocol = defineProtocolModule({
 /** Current-month spend as one declarative status row. A missing authority
  *  contributes no reading, so unavailable accounting never appears as zero. */
 export function subscriptionUsageStatusRows(result: UsageSpendResult | undefined): readonly ModuleRow[] {
-  if (!result || result.authorityIncarnation === "unavailable") return []
+  if (!result || result.authorityIncarnation === USAGE_LEDGER_UNAVAILABLE) return []
   return [{ id: "subscription-usage", label: "Usage", value: `$${result.estimatedBilledUsd.toFixed(2)} this month`, action: { kind: "surface", id: USAGE_SURFACE } }]
 }
 

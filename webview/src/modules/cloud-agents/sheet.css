@@ -22,6 +22,10 @@
 }
 .cloud-agents-actions { display: flex; flex-wrap: wrap; gap: var(--fw-s2); padding: var(--fw-s3) var(--fw-s2) var(--fw-s1); }
 .cloud-agents .sheet-row-value { white-space: pre-wrap; }
+/* The ways on of a failed reread, joined to the strip that states the reason. The page gives up the room, not they. */
+.sheet-footer:has(> .cloud-agents-ways) { flex: none; padding-block-start: 0; border-top: 0; }
+.cloud-agents-ways { flex: 1 1 auto; min-width: 0; }
+.cloud-agents-ways .cloud-agents-block { max-height: 6rem; }
 @media (pointer: coarse) {
   .cloud-agents-actions > button { min-height: 44px; }
 }

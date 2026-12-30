@@ -1,12 +1,13 @@
 import { Key } from "@solid-primitives/keyed"
 import { createEffect, createMemo, createSignal, Index, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { formatClock, formatDateTime } from "../../../../src/protocol/client/format.js"
-import { CLOUD_AGENTS_COMMAND_NAME, cloudAgentsDomain } from "../../../../src/protocol/modules/cloud-agents.js"
-import { type CloudAgentsAction, cloudAgentsCountsTime, type CloudAgentsItem, cloudAgentsRows, cloudAgentsScreen, cloudAgentsStart } from "../../../../src/protocol/modules/cloud-agents/surface.js"
+import { READING, shownOf } from "../../../../src/protocol/client/reading.js"
+import { CLOUD_AGENTS_COMMAND_NAME, cloudAgentsDomain, type CloudAgentsView } from "../../../../src/protocol/modules/cloud-agents.js"
+import { type CloudAgentsAction, cloudAgentsCountsTime, type CloudAgentsItem, cloudAgentsRows, cloudAgentsScreen, cloudAgentsStart, keepCloudAgentsView } from "../../../../src/protocol/modules/cloud-agents/surface.js"
 import { type CloudAgentsSurfaceDriver, driveCloudAgentsSurface } from "../../../../src/protocol/modules/cloud-agents/surface-driver.js"
 import { useClient } from "../../app/client-context.js"
 import { SettingRow, SheetSegment, SheetSwitch } from "../../app/sheets/controls.js"
-import { Sheet, SheetLoading, SheetRow } from "../../app/sheets/sheet.js"
+import { ReadingView, Sheet, SheetRow } from "../../app/sheets/sheet.js"
 import { copyText } from "../../app/transcript/reading/copy.js"
 import { pageDomainReader } from "../../client/domains/module-domain-views.js"
 import { describeFailure } from "../../client/format/failure-message.js"
@@ -18,7 +19,7 @@ export function CloudAgentsSheet(props: { readonly argument?: string }) {
   const client = useClient()
   const [now, setNow] = createSignal(Date.now())
   const read = pageDomainReader(client.state)
-  const view = createMemo(() => read(cloudAgentsDomain) ?? undefined)
+  const view = createMemo<CloudAgentsView | undefined>((last) => keepCloudAgentsView(last, read(cloudAgentsDomain) ?? undefined))
   const argument = untrack(() => props.argument)
   const [state, setState] = createSignal(cloudAgentsStart(argument, untrack(view)))
 
@@ -43,35 +44,42 @@ export function CloudAgentsSheet(props: { readonly argument?: string }) {
 
   // The runtime opens the browser of its own computer, which a page that comes through the relay is not at.
   const opensBrowser = client.host.capabilities.remote === undefined
-  const screen = createMemo(() => { const current = view(); return current && cloudAgentsScreen(current, state(), { now: now(), formatClock, formatDateTime, opensBrowser }) })
+  const reading = createMemo(() => cloudAgentsScreen(view(), state(), { now: now(), formatClock, formatDateTime, opensBrowser }))
+  const screen = () => shownOf(reading())
   const page = createMemo(() => screen()?.page)
-  const rows = createMemo(() => cloudAgentsRows(screen()?.items ?? []))
+  const ways = createMemo(() => screen()?.notUpdated?.ways ?? [])
   const back = createMemo(() => screen()?.back !== undefined)
   const goBack = () => { const to = screen()?.back; if (to !== undefined) driver.act("back", to) }
 
+  // Built once, so the footer keeps its nodes while its state changes. The strip above it states the reason.
+  const waysOn = <div class="cloud-agents-ways"><Rows items={ways()} driver={driver} /></div>
+
   return (
     // The full height holds the sheet still while what a page reads arrives. The short first page reads nothing.
-    <Sheet title={screen()?.title ?? CLOUD_AGENTS_COMMAND_NAME} onClose={client.closeSheet} onBack={back() ? goBack : undefined} place={page()} fill={page() !== undefined && page() !== "intro"}>
-      <Show when={screen()} fallback={<SheetLoading />}>
-        <div class="cloud-agents">
-          <Key each={rows()} by="key">{(row) => <>
-            <Show when={row().actions}>{(actions) =>
-              <div class="cloud-agents-actions">
-                <Key each={actions()} by="id">{(action) => <ActionButton action={action()} driver={driver} />}</Key>
-              </div>
-            }</Show>
-            <Show when={row().item}>{(item) => <ItemView item={item()} driver={driver} />}</Show>
-          </>}</Key>
-        </div>
-      </Show>
+    <Sheet title={screen()?.title ?? CLOUD_AGENTS_COMMAND_NAME} onClose={client.closeSheet} onBack={back() ? goBack : undefined} place={page()} fill={page() !== undefined && page() !== "intro"} footer={ways().length > 0 ? waysOn : undefined}>
+      <ReadingView of={reading()} what="cloud agents" onRetry={() => { driver.act("retry", { type: "again" }) }}>{() =>
+        <div class="cloud-agents"><Rows items={screen()?.items ?? []} driver={driver} /></div>
+      }</ReadingView>
     </Sheet>
   )
+}
+
+function Rows(props: { readonly items: readonly CloudAgentsItem[]; readonly driver: CloudAgentsSurfaceDriver }) {
+  const rows = createMemo(() => cloudAgentsRows(props.items))
+  return <Key each={rows()} by="key">{(row) => <>
+    <Show when={row().actions}>{(actions) =>
+      <div class="cloud-agents-actions">
+        <Key each={actions()} by="id">{(action) => <ActionButton action={action()} driver={props.driver} />}</Key>
+      </div>
+    }</Show>
+    <Show when={row().item}>{(item) => <ItemView item={item()} driver={props.driver} />}</Show>
+  </>}</Key>
 }
 
 const LOOK = { primary: "primary", plain: "secondary", danger: "danger" } as const
 
 function ActionButton(props: { readonly action: CloudAgentsAction; readonly driver: CloudAgentsSurfaceDriver }) {
-  return <button class={LOOK[props.action.look]} aria-busy={props.action.working || undefined} onClick={() => { props.driver.act(props.action.id, props.action.act) }}>{props.action.label}</button>
+  return <button class={LOOK[props.action.look]} aria-busy={props.action.working || undefined} aria-disabled={props.action.act === undefined || undefined} onClick={() => { props.driver.act(props.action.id, props.action.act) }}>{props.action.label}</button>
 }
 
 type Shown<Kind extends CloudAgentsItem["kind"]> = Extract<CloudAgentsItem, { readonly kind: Kind }>
@@ -82,6 +90,7 @@ function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAc
   return <>
     <Show when={as("heading")}>{(item) => <div class="sheet-section">{item().text}</div>}</Show>
     <Show when={as("text")}>{(item) => <p class={`cloud-agents-text tone-${item().tone ?? "plain"}`} role={item().tone === "error" ? "alert" : undefined}>{item().text}</p>}</Show>
+    <Show when={as("reading")}>{(item) => <ReadingView of={READING} what={item().what} remark="cloud-agents-text tone-muted" onRetry={() => {}}>{() => <></>}</ReadingView>}</Show>
     <Show when={as("list")}>{(item) => <ul class="cloud-agents-list"><Index each={item().entries}>{(entry) => <li>{entry()}</li>}</Index></ul>}</Show>
     <Show when={as("block")}>{(item) => <pre class="cloud-agents-block" tabIndex={0}>{item().text}</pre>}</Show>
     <Show when={as("fact")}>{(item) => <SheetRow label={item().label} value={item().value} detail={item().detail} tone={item().tone === "error" ? "error" : undefined} />}</Show>
@@ -90,7 +99,7 @@ function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAc
       <SheetSegment picker={item().id !== "scope"} label={item().label} value={item().value ?? item().placeholder} options={item().options.map((value) => ({ value, label: value }))} onChange={(value) => { props.driver.choose(item().id, value) }} />
     </SettingRow>}</Show>
     <Show when={as("switch")}>{(item) => <SettingRow label={item().label} detail={item().detail}>
-      <SheetSwitch label={item().label} on={item().on} working={item().working} onChange={() => { props.driver.act(item().id, item().act) }} />
+      <SheetSwitch label={item().label} on={item().on} working={item().working} waiting={item().act === undefined} onChange={() => { props.driver.act(item().id, item().act) }} />
     </SettingRow>}</Show>
   </>
 }

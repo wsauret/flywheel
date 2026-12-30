@@ -1,8 +1,9 @@
 import { createComponent, createRoot, createSignal } from "solid-js"
-import type { CloudAgentsAccountPlan, CloudAgentsView } from "../../../../src/protocol/modules/cloud-agents.js"
+import type { CloudAgentsAccountPlan, CloudAgentsProjectFiles, CloudAgentsView } from "../../../../src/protocol/modules/cloud-agents.js"
 import type { FrontendMutation } from "../../../../src/protocol/runtime/app-service-types.js"
 import { planAnswer, profilesAnswer, projectFilesAnswer, removalAnswer } from "../../../../tests/fixtures/cloud-agents.js"
 import { fakeLanes } from "../../../../tests/helpers/fake-lanes.js"
+import { lateAnswers } from "../../../../tests/helpers/late-answers.js"
 import type { RemoteHostCapability } from "../../host.js"
 import { ClientContext } from "../../app/client-context.js"
 import { fakeClient, fakeClientActions, fakeClientHost, fakeViewState } from "../../app/client-context-fixture.js"
@@ -11,7 +12,8 @@ import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fix
 import { CloudAgentsSheet } from "./sheet.js"
 
 /** Runs the real sheet over scripted answers, with the module's view published through `publish`. */
-export function mountCloudAgents(initial: CloudAgentsView, options: { readonly plan?: CloudAgentsAccountPlan; readonly relay?: true; readonly argument?: string } = {}) {
+export function mountCloudAgents(initial: CloudAgentsView, options: { readonly plan?: CloudAgentsAccountPlan; readonly files?: CloudAgentsProjectFiles; readonly refusal?: string; readonly relay?: true; readonly argument?: string } = {}) {
+  const late = lateAnswers()
   return createRoot((dispose) => {
     const root = createElement("root")
     const lanes = fakeLanes()
@@ -29,23 +31,25 @@ export function mountCloudAgents(initial: CloudAgentsView, options: { readonly p
         onDispatch: (mutation) => { mutations.push(mutation) },
         queries: { "cloud_agents.build_log": () => ({ log: "E: Unable to locate package libfoo" }) },
         mutations: {
-          "cloud_agents.watch": () => ({ ok: true }), "cloud_agents.profiles": () => profilesAnswer, "cloud_agents.account_plan": () => options.plan ?? planAnswer,
-          "cloud_agents.project_files": () => projectFilesAnswer, "cloud_agents.removal_plan": () => removalAnswer,
+          "cloud_agents.watch": () => ({ ok: true }), "cloud_agents.profiles": () => profilesAnswer, "cloud_agents.account_plan": () => late.reply("cloud_agents.account_plan", () => options.plan ?? planAnswer),
+          "cloud_agents.project_files": () => late.reply("cloud_agents.project_files", () => options.files ?? projectFilesAnswer), "cloud_agents.removal_plan": () => late.reply("cloud_agents.removal_plan", () => removalAnswer),
           "cloud_agents.automatic": () => ({ ok: true }), "cloud_agents.open_project": () => ({ ok: true }),
           "cloud_agents.sign_in": () => ({ ok: true }), "cloud_agents.set_up": () => ({ ok: true }), "cloud_agents.start_setup": () => ({ ok: true }), "cloud_agents.place": () => ({ ok: true }),
-          "cloud_agents.allow_file": () => ({ ok: true }), "cloud_agents.build": () => ({ ok: true }), "cloud_agents.remove": () => ({ ok: true }),
+          "cloud_agents.allow_file": () => options.refusal === undefined ? { ok: true } : { ok: false, error: options.refusal }, "cloud_agents.build": () => ({ ok: true }), "cloud_agents.remove": () => ({ ok: true }),
         },
       }, lanes.client),
     })
     insert(root, createComponent(ClientContext.Provider, { value: client, get children() { return createComponent(CloudAgentsSheet, options.argument === undefined ? {} : { argument: options.argument }) } }))
     const named = (label: string) => nodes(root).find((item) => item.tag === "button" && (textContent(item) === label || String(item.properties["aria-label"]).startsWith(label)))
     return {
-      mutations, invoked, named, lanes,
+      mutations, invoked, named, lanes, late,
       closed: () => closed,
       sent: () => mutations.filter(({ type }) => !["cloud_agents.watch", "cloud_agents.profiles", "cloud_agents.account_plan", "cloud_agents.project_files", "cloud_agents.removal_plan"].includes(type)),
       row: (label: string) => nodes(root).find((item) => String(item.properties.class).split(" ").includes("sheet-row") && textContent(item).startsWith(label)),
       paragraph: (start: string) => nodes(root).find((item) => item.tag === "p" && textContent(item).startsWith(start)),
       text: () => textContent(root),
+      /** The text of the part of the sheet with the class `name`, or nothing while the part is absent. */
+      part: (name: string) => nodes(root).filter((item) => String(item.properties.class).split(" ").includes(name)).map(textContent).join(""),
       publish: setView,
       async click(label: string) {
         const run = named(label)?.properties.onClick

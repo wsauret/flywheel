@@ -37,6 +37,10 @@ export function machinesView(rows: readonly CloudAgentsMachine[]): CloudAgentsVi
   return { ...runningView, machines: runningView.machines && { ...runningView.machines, rows } }
 }
 
+/** `runningView` after a build of the time `at` failed. */
+export const failedAgainView = (at: number): CloudAgentsView =>
+  ({ ...runningView, image: { state: "failed", builtAt: 1, failure: { at, message: `Build ${at} failed.`, hasLog: true } } })
+
 export const failedBuildView: CloudAgentsView = {
   ...accountReadyView,
   image: { state: "failed", failure: { at: CLOUD_AGENTS_NOW - 60_000, message: "The setup script failed: apt-get could not find libfoo.", hasLog: true } },
@@ -49,13 +53,16 @@ export function setupView(setup: Omit<NonNullable<CloudAgentsView["setup"]>, "st
 
 export const profilesAnswer: CloudAgentsProfiles = { kind: "profiles", profiles: ["default", "sandbox"], chosen: "default", regions: ["us-east-1", "us-west-2"] }
 
-export const planAnswer: CloudAgentsAccountPlan = {
+export const planAnswer = {
   kind: "plan", region: "us-west-2", account: CLOUD_AGENTS_ACCOUNT, usdPerMachineHour: 0.08,
   objects: [
     { purpose: "Bucket for the project files, which it keeps for one day", name: "S3 bucket flywheel-111122223333", state: "new" },
     { purpose: "Role that builds the machine image", name: "IAM role flywheel-build", state: "kept" },
   ],
-}
+} satisfies CloudAgentsAccountPlan
+
+/** The plan for another account and region than those of the project. */
+export const otherAccountPlan = { ...planAnswer, account: "999900001111", region: "us-east-1" }
 
 export const projectFilesAnswer: CloudAgentsProjectFiles = {
   kind: "files", files: 1_234, bytes: 12 * 1024 * 1024, setupScript: true, model: "gpt-6",

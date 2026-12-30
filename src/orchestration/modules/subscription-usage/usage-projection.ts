@@ -18,6 +18,8 @@ interface CurrentUsageObservation {
   readonly tier?: string
   readonly providerStatus: "ok" | "warning" | "exhausted" | "unknown"
   readonly observedAtMs: number
+  /** No check has confirmed the reading for the present accounts yet. */
+  readonly checking?: true
   readonly readerGeneration: number
   readonly metrics: readonly SubscriptionUsageMetric[]
   readonly spendSources: readonly SubscriptionUsageSpendSource[]
@@ -252,6 +254,7 @@ function observation(account: CurrentUsageAccount, metricDetail: MetricDetail): 
   const observed = {
     ...(account.plan === undefined ? {} : { plan: account.plan }), ...(account.tier === undefined ? {} : { tier: account.tier }),
     providerStatus: account.providerStatus, observedAtMs: account.observedAtMs, metrics: withDetail(account.metrics, account.providerId, metricDetail), spendSources: account.spendSources,
+    ...(account.checking === undefined ? {} : { checking: account.checking }),
   }
   if (account.state === "supported") return { ...observed, state: "supported" }
   if (account.state === "stale") return { ...observed, state: "stale", ...(account.message === undefined ? {} : { message: account.message }) }
@@ -297,6 +300,22 @@ export function projectUsageAccounts(input: UsageSourceInputs & {
   })
   const { accounts: _accounts, ...metadata } = input.current
   return { kind: "usage.accounts", ...metadata, sources }
+}
+
+/** Gives `answer`, which was made without the ledger, the activity and quota accounting of `last`, the newest answer that
+ *  had it. A source that `last` does not state for the same identity stays `ledger-unavailable`. */
+export function holdLedgerParts(answer: UsageAccountsResult, last: UsageAccountsResult): UsageAccountsResult {
+  const lastBySource = new Map(last.sources.map((source) => [source.sourceId, source]))
+  return {
+    ...answer, ledgerHeldFrom: last.asOf,
+    sources: answer.sources.map((source): UsageAccountSource => {
+      const kept = lastBySource.get(source.sourceId)
+      if (kept === undefined || kept.identity !== source.identity) return source
+      return source.kind === "subscription" && kept.kind === "subscription"
+        ? { ...source, activity: kept.activity, quotaAccounting: kept.quotaAccounting }
+        : { ...source, activity: kept.activity }
+    }),
+  }
 }
 
 /** Spend by hour for every source of the range, keyed by source id. */
