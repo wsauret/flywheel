@@ -657,8 +657,9 @@ export function App(props: AppProps) {
                   </Show>
 
                   <Show when={finding()} keyed>{(find) => <FindBar query={find.query} onClose={closeFind} onTranscriptChange={props.session.onTranscriptChange} />}</Show>
+                  <For each={clients}>{client => client.header()}</For>
                   <BackgroundNotice />
-                  <For each={clients}>{client => <>{client.header()}{client.surface()}</>}</For>
+                  <For each={clients}>{client => client.surface()}</For>
                 </>}
               />
             </FindProvider>

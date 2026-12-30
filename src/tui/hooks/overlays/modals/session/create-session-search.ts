@@ -81,12 +81,14 @@ export function createSessionSearch(deps: SessionSearchDeps) {
     // One chat has one row, and a title match that waits keeps it until every project answered.
     const titled = new Set(titleRows().rows.map((row) => row.id))
     const paths = new Map(projects().map(({ project, path }) => [project.id, path]))
-    for (const { project, chats, answers, failure } of results()) {
-      if (failure) {
-        rows.push({
-          kind: "retry", id: `messages:${project.id}`, what: several() ? `messages in ${project.label}` : "messages",
-          of: { kind: "failed", scope: typedQuery(), cause: failure.cause }, retry: () => active().update(project.id),
-        })
+    for (const { project, chats, answers, issue } of results()) {
+      if (issue) {
+        const id = `messages:${project.id}` as const
+        const what = several() ? `messages in ${project.label}` : "messages"
+        const scope = typedQuery()
+        rows.push(issue.kind === "failed"
+          ? { kind: "retry", id, what, of: { ...issue, scope }, retry: () => active().update(project.id) }
+          : { kind: "reading", id, what, of: { ...issue, scope } })
       }
       if (chats.length === 0) continue
       const byId = new Map(project.listed.map((chat) => [chat.id, chat]))

@@ -76,9 +76,17 @@ export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
 
   // A profile can have the id of a scope, so the key says which of the two pages holds the row.
   const pageKey = (scopes: boolean, id: string) => `${scopes ? "scope" : "profile"}:${id}`
-  const selection = createKeyedListSelection(() => { const { rows, scopeFor } = result(); return rows.map((row) => pageKey(scopeFor !== undefined, row.id)) })
+  const selection = createKeyedListSelection(() => {
+    const { rows, scopeFor } = result()
+    return rows.map((row) => pageKey(scopeFor !== undefined, row.id))
+  }, {
+    initial: () => {
+      const profile = shownProfile()
+      return profile && pageKey(false, profile.id)
+    },
+  })
 
-  function showProfiles(currentId: string | undefined): void {
+  function showProfiles(currentId?: string): void {
     batch(() => {
       setTargetId(undefined)
       selection.choose(currentId === undefined ? undefined : pageKey(false, currentId))
@@ -104,7 +112,7 @@ export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
     const wanted = arg?.trim().toLowerCase()
     const match = wanted ? profile?.availableProfiles.find(item => item.displayName.toLowerCase() === wanted) : undefined
     if (match) showScopes(match.id)
-    else showProfiles(profile?.id)
+    else showProfiles()
     const options = { onKey: handleKey, onClose: () => setOpen(false) }
     entry = nested ? deps.modal.push(deps.renderModal, options) : deps.modal.replace(deps.renderModal, options)
     setOpen(true)

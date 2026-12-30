@@ -60,7 +60,7 @@ function harness(
     const authProfileSelection = createAuthProfileSelection({ reviewActiveProfile, appService: { dispatch: runtimeDispatch({ "auth.profile.select": dispatch }) }, foregroundSessionId: foreground, showToast })
     const modal: ProfileModalHook = useProfileModal({
       auth,
-      refreshAuth: () => setAuth(currentHeld(authView())),
+      refreshAuth: () => setAuth(currentHeld(authView({ id: "work", displayName: "Work Account" }))),
       appService: {
         onLane: fakeLanes().onLane,
         subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener) } },
@@ -194,6 +194,10 @@ describe("useProfileModal", () => {
         await result.flush()
         expect(result.captureCharFrame()).toContain("Work Account")
         expect(modals.stack[0]).toBe(entry)
+        expect(modal.profileModalCursor()).toBe(rowIndexOf(modal, "work"))
+        modals.input({ name: "up" })
+        setAuth(currentHeld(authView({ id: "work", displayName: "Work Account" })))
+        expect(modal.profileModalCursor()).toBe(rowIndexOf(modal, "default"))
       } finally { result.renderer.destroy() }
     })
   })

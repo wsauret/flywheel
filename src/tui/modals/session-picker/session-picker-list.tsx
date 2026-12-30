@@ -129,6 +129,8 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
   const wrappedLineCount = useWrappedLineCount()
   /** `ReadingView` wraps its own words, so only the renderer's measure agrees with it. Its Retry takes one more line. */
   function measure(row: PickerRow, layout: PickerRowLayout, before: MeasuredPickerRow | undefined): MeasuredPickerRow {
+    // A project that retries above other results keeps the space of its reason and button.
+    if (row.kind === "reading" && row.id !== "read" && before) return { row, layout, lines: before.lines }
     if (row.kind !== "retry") return measurePickerRow(row, layout, before)
     return { row, layout, lines: wrappedLineCount(firstReadFailure(row.what, row.of.cause), footerWidth(layout.rowWidth)) + 1 }
   }

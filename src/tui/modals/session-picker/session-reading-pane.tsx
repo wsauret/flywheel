@@ -138,7 +138,7 @@ export function SessionReadingPane(props: SessionReadingPaneProps): JSX.Element 
   const placeWidth = () => Math.max(1, props.width - BORDER_WORDS_INSET)
   const placeName = createMemo(() => {
     const { row } = shown()
-    if (row.kind === "retry" && row.id !== "read") return "Message search"
+    if ((row.kind === "retry" || row.kind === "reading") && row.id !== "read") return "Message search"
     return (row.kind === "retry" || row.kind === "add" || row.kind === "offer" ? [ADD_PROJECT_COPY.action] : ["Preview", rowProject(row)]).filter(Boolean).join(HINT_SEPARATOR)
   })
   /** The reason and the key of a reread that failed keep two thirds of the border, however long the name is. */
@@ -228,6 +228,7 @@ function rowProject(row: PickerRow): string | undefined {
 /** What Enter does on a row that acts, and what Escape does, each in words. */
 function rowKeys(row: PickerRow): readonly string[] {
   switch (row.kind) {
+    case "reading":
     case "corrupt": return [ESCAPE_WORDS]
     case "new": return ["enter to start a session", ESCAPE_WORDS]
     case "more": return ["enter to view all", ESCAPE_WORDS]

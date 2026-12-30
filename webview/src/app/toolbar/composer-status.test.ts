@@ -25,7 +25,9 @@ const { renderComposerStatus }: typeof import("./composer-status-fixture.js") = 
 
 test("the same status line announces a background failure and clears on recovery", async () => {
   const fixture: typeof import("../app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
-  const mounted = fixture.mountAppReadiness({ chat: true, notices: [{ scope: "session", severity: "warning", title: "Session notice", message: "Check settings" }] })
+  const agent = { kind: "agent", workflowId: "run", chatSessionId: "chat", origin: "chat", target: { agentNodeId: "a", follow: true } }
+  const historyState = { flywheelScreen: "chat", flywheelSession: "chat", flywheelDepth: 2, flywheelPlace: agent }
+  const mounted = fixture.mountAppReadiness({ chat: true, moduleIds: ["workflows"], historyState, notices: [{ scope: "session", severity: "warning", title: "Session notice", message: "Check settings" }] })
   const read = mounted.backgroundRead()
   try {
     const line = () => mounted.elements().find(node => node.tag === "p" && node.properties.role === "status")
@@ -34,7 +36,13 @@ test("the same status line announces a background failure and clears on recovery
     assert.equal(mounted.textOf(initial), "")
     const dismiss = mounted.elements().find(node => node.properties["aria-label"] === "Dismiss Session notice")
     assert.ok(dismiss)
-    assert.ok(mounted.elements().indexOf(dismiss) < mounted.elements().indexOf(initial))
+    const elements = mounted.elements()
+    const header = elements.find(node => node.properties.class === "workflow-agent-chrome")
+    const surface = elements.find(node => node.properties.class === "workflow-agent-sessionless")
+    assert.ok(header && surface)
+    assert.ok(elements.indexOf(dismiss) < elements.indexOf(initial))
+    assert.ok(elements.indexOf(header) < elements.indexOf(initial))
+    assert.ok(elements.indexOf(initial) < elements.indexOf(surface))
     read.failed(new Error("offline"))
     assert.equal(line(), initial)
     assert.match(mounted.textOf(initial), /Some views could not load/)

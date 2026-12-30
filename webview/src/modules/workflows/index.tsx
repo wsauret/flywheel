@@ -45,6 +45,7 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
   const shownAgent = createMemo(() => { const place = visible(); return place?.kind === "agent" ? place : undefined })
   const agentPlace = createMemo(() => { const place = navigation.place(); return place?.kind === "agent" ? place : undefined })
   const agent = createWorkflowAgentDescription({ host, place: agentPlace, reading, model: navigation.model })
+  const headerPlace = createWorkflowAgentHeaderPlace({ state: host.state, place: agentPlace, reading, agent, navigation })
   /** Whether the open agent has no conversation to show: its plan is unread, or it has no session yet or failed before it got one. */
   const sessionless = createMemo(() => shownAgent() !== undefined && navigation.sessionId() === undefined)
   /** The run of the full-size card that is open, or that waits under an agent's view opened from it. */
@@ -86,8 +87,8 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
   }
   return {
     provide: children => <WorkflowsProvider value={context}>{children()}</WorkflowsProvider>,
-    header: () => <Show when={shownAgent()}><AgentHeader agent={agent} back={navigation.back} move={navigation.move} history={navigation.history} /></Show>,
-    headerPlace: createWorkflowAgentHeaderPlace({ state: host.state, place: agentPlace, reading, agent, navigation }),
+    header: () => <Show when={shownAgent()}><AgentHeader agent={agent} place={headerPlace()} back={navigation.back} move={navigation.move} history={navigation.history} /></Show>,
+    headerPlace,
     surface: () => <>
       <Show when={cardRun()}>{id =>
         <WorkflowCardScreen workflowId={id()} reading={reading} covered={navigation.place()?.kind === "agent"} onRetry={retryPlan} onOpen={target => context.open(id(), target)} onBack={navigation.back} />
