@@ -244,12 +244,17 @@ export interface LoadedWorkflowView {
   readonly name?: string
 }
 
-/** Unreadable history has no operational hierarchy or attempt rows. Clients
- *  narrow this discriminator before rendering a workflow. */
-export type FrontendWorkflowView = LoadedWorkflowView | {
-  readonly attempts: readonly []
-  readonly attemptsStatus: "unavailable"
+/** The runtime's answer for a workflow whose recorded history it could not
+ *  read. It is no view: a client keeps the last view that it has and gives
+ *  the reason (ARCH-PROTOCOL-086). */
+interface FailedWorkflowView {
+  readonly attemptsStatus: "failed"
+  /** The cause in words, which completes a sentence such as "Not updated". */
+  readonly reason: string
 }
+
+/** What the runtime answers for a workflow's view. */
+export type FrontendWorkflowView = LoadedWorkflowView | FailedWorkflowView
 
 /** What one agent of a workflow does now, beyond what its attempt row
  *  holds: how many tools and subagents it has run, its newest call, when an

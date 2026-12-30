@@ -15,7 +15,10 @@ import { readingsLine } from "../components/chrome/reading-text.js"
 import { displayWidth } from "../terminal/text.js"
 import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET, sessionViewerBodyHeight, sessionViewerWidth } from "../components/modal/modal-frame.js"
 import { bindStyledTextContent } from "../context/find/reactive-text.js"
-import { ChildSessionBody, type ChildMessaging, type ChildSessionBodyInput, type ChildSessionBodyProps } from "./child-session-body.js"
+import { ChildSessionBody, type ChildMessaging, type ChildSessionBodyInput, type ChildSessionBodyProps, type ChildSessionViewProps } from "./child-session-body.js"
+import { hold, IDLE, type Held } from "../../protocol/client/reading.js"
+import { asksRetry, READING_RETRY_HOTKEY } from "../components/modal/reading-retry.js"
+import { rowReading, transcriptReading } from "./child-readings.js"
 import type { ChatInput } from "../../infra/substrate/events/chat-input.js"
 import { handleComposerDown, handleComposerUp } from "../components/composer/composer-recall.js"
 import type { ChatSubmissions } from "../../protocol/client/chat/chat-submissions.js"
@@ -45,6 +48,9 @@ export interface ChildSessionViewerInput extends ChildSessionBodyInput {
    *  previous agent of a workflow, which answers true when the view has
    *  agents to move through. */
   bindAgentMove(move: (direction: 1 | -1) => boolean): void
+  /** The viewer reads what failed again when the key asks for it, which
+   *  answers true. */
+  bindRetry(retry: (event: KeyEvent) => boolean): void
 }
 
 /** The shell supplies the agent catalog and shares history, files and clipboard with chat. */
@@ -81,6 +87,7 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
   let messaging = NO_MESSAGING
   let back: () => "close" | "none" = () => "none"
   let moveAgent: (direction: 1 | -1) => boolean = () => false
+  let retry: (event: KeyEvent) => boolean = () => false
   let submitting = false
   let finished = false
   // A rewrite of the whole draft passes through an empty buffer; its markers
@@ -144,9 +151,16 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
     }
     return messaging.send(input, to)
   }
+  /** Whether the shown composer's agent takes an action now. While the agent
+   *  is not read yet, the draft stays and the person hears why. */
+  function admitted(): boolean {
+    if (messaging.admits()) return true
+    deps.report("This agent is not ready yet. Your text stays here.")
+    return false
+  }
   function submit(): void {
-    if (!messaging.admits()) return
     if (!messaging.shown()) return
+    if (draftText().trim() === "" || !admitted()) return
     const raw = draftText()
     if (personShellCommand(raw) !== undefined) {
       deps.report("Run shell commands in a session, not in an agent view.")
@@ -195,6 +209,7 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
     focus() { prompt?.focus() },
     onKey(event) {
       event.preventDefault?.()
+      if (retry(event)) return
       if (messaging.shown() && prompt && editor?.handleKey(event, prompt)) return
       if (event.name === "escape") { deps.onClose(); return }
       if (event.name === "left" && (!messaging.shown() || untrack(text) === "") && back() === "close") {
@@ -210,6 +225,7 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
       finished = false
       const shortcut = deps.keymap.resolve(event)
       if (shortcut && deps.slashCatalog().some(command => command.id === shortcut)) {
+        if (!admitted()) return
         void deps.dispatchCommand(`/${shortcut}`)
         return
       }
@@ -267,11 +283,12 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
     bindMessaging(value) { messaging = value },
     bindBack(value) { back = value },
     bindAgentMove(value) { moveAgent = value },
+    bindRetry(value) { retry = value },
   }
 }
 
-export interface ChildSessionViewerProps extends Omit<ChildSessionBodyProps,
-  "surface" | "width" | "height" | "header" | "navigation" | "messaging" | "placeholder" | "controls" | "input" | "agentKind" | "recalledSubmissions"> {
+export interface ChildSessionViewerProps extends ChildSessionViewProps, Pick<ChildSessionBodyProps, "active" | "focused"> {
+  readonly sessionId: string
   createSurface: (sessionId: () => string | undefined) => SessionSurface
   input: ChildSessionViewerInput
   appService: Pick<RuntimeClient, "dispatch" | "query">
@@ -349,8 +366,16 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
     if (notice) props.showToast({ message: notice, variant: "info" })
     return true
   }
-  return <ModalFrame title={summary()?.title || "Subagent"} width={width()} onClose={props.onClose}>
-    <ChildSessionBody {...props} recalledSubmissions={props.submissions.recalled()} agentKind="subagent" surface={surface} width={contentWidth()} height={height()}
+  const row = createMemo(() => rowReading(surface))
+  const transcript = createMemo<Held<string>>((shown) => hold(shown, props.sessionId, transcriptReading(surface)), IDLE)
+  untrack(() => props.input.bindRetry(retryKey))
+  function retryKey(event: KeyEvent): boolean {
+    const asked = asksRetry(event, row()) || asksRetry(event, transcript())
+    if (asked) surface.retry()
+    return asked
+  }
+  return <ModalFrame title={summary()?.title || "Subagent"} width={width()} onClose={props.onClose} reading={{ of: row(), what: "this subagent", retryHotkey: READING_RETRY_HOTKEY }}>
+    <ChildSessionBody {...props} transcript={transcript()} transcriptOf={() => ({ surface, layoutSlot: props.layoutSlot, sessionIntro: props.sessionIntro })} onRetry={surface.retry} recalledSubmissions={props.submissions.recalled()} agentKind="subagent" surface={surface} width={contentWidth()} height={height()}
       messaging={{ admits: messageable, shown: messageable, send, sessionId: () => props.sessionId,
         ready: props.inputReady,
         returnDraft: props.returnDraft ? (input) => {

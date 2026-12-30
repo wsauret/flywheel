@@ -89,6 +89,9 @@ export interface HeldSessionDetails {
   /** Holds the session and then its parent chain to its chat, and answers
    *  what the session's own read came to. */
   hold(sessionId: string): Promise<HoldOutcome>
+  /** Reads a held session again now, as for Retry. Its failure stops showing
+   *  until the new read answers. */
+  refresh(sessionId: string): void
   forget(sessionId: string): void
   /** Keeps each of `sessionIds` and its parent chain, and forgets every
    *  other hold. */
@@ -218,6 +221,11 @@ export function createHeldSessionDetails(options: HeldSessionDetailsOptions): He
         return pending
       },
       refresh,
+      retry() {
+        failure = undefined
+        options.onChange(sessionId)
+        void refresh()
+      },
       accept: (patch: RuntimeUiPatch) => intake.accept(patch),
       dispose() { retired = true; generation += 1; intake.reset(); reread.resolve() },
       /** A detail snapshot holds the session's detail for this connection
@@ -296,6 +304,7 @@ export function createHeldSessionDetails(options: HeldSessionDetailsOptions): He
     lost: (sessionId) => readings.get(sessionId)?.lost,
     holdSession: (sessionId) => holdReading(sessionId, false),
     hold: (sessionId) => holdReading(sessionId, true),
+    refresh: (sessionId) => { readings.get(sessionId)?.retry() },
     forget,
     retainChains(sessionIds) {
       const retained = new Set<string>()

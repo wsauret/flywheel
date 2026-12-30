@@ -264,7 +264,8 @@ async function sessionRow(client: RuntimeClient, sessionId: string): Promise<{ r
 async function workflowState(client: RuntimeClient, workflowId: string) {
   const view = (await client.query({ type: "workflowDetail", workflowId })).view
   if (!view) throw new Error(`workflow ${workflowId} has no detail`)
-  const attempts = (await client.query({ type: "workflowViewSnapshot", workflowId })).view?.attempts
+  const plan = (await client.query({ type: "workflowViewSnapshot", workflowId })).view
+  const attempts = plan?.attemptsStatus === "loaded" ? plan.attempts : undefined
   const member = attempts?.find((attempt) => attempt.sessionId !== undefined)?.sessionId
   const memberLifecycleState = member ? (await sessionRow(client, member)).lifecycleState : undefined
   return { state: view.workflowState, admittedActions: view.admittedActions, memberLifecycleState, attempts }

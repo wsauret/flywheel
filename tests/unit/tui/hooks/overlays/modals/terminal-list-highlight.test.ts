@@ -3,6 +3,7 @@ import { createComputed, createRoot, createSignal, type Accessor, type JSX } fro
 import { createComponent } from "solid-js/web"
 import type { RuntimeAuthView } from "../../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { moduleDomainReader } from "../../../../../../src/protocol/client/modules/module-domain.js"
+import { READING } from "../../../../../../src/protocol/client/reading.js"
 import type { CloudAgentsProjectFiles, CloudAgentsView } from "../../../../../../src/protocol/modules/cloud-agents.js"
 import type { ContextText, ContextView } from "../../../../../../src/protocol/modules/context-view.js"
 import type { FrontendMutation } from "../../../../../../src/protocol/runtime/app-service-types.js"
@@ -18,6 +19,7 @@ import { createHeaderEditor } from "../../../../../../src/tui/hooks/overlays/mod
 import { useBackgroundModal } from "../../../../../../src/tui/hooks/overlays/modals/use-background-modal.js"
 import { useCommandPalette } from "../../../../../../src/tui/hooks/overlays/modals/use-command-palette.js"
 import { useStatusModal } from "../../../../../../src/tui/hooks/overlays/modals/use-status-modal.js"
+import { workflowInspection } from "../../../modules/_workflow-inspection-fixtures.js"
 import { currentHeld } from "../../../../../helpers/current-held.js"
 import { createAuthProfileSelection } from "../../../../../../src/tui/hooks/overlays/modals/profile/auth-profile-selection.js"
 import { useProfileModal } from "../../../../../../src/tui/hooks/overlays/modals/profile/use-profile-modal.js"
@@ -547,8 +549,8 @@ async function workflowCardViewer(first: LoadedWorkflowView) {
   const opened: string[] = []
   const detail = workflowDetail({ admittedActions: [] })
   const shown = await draw(() => createComponent(TickPoolProvider, { get children() { return createComponent(WorkflowCardViewer, {
-    workflowId: "run", inspectWorkflow: () => ({ detail: () => detail, view, live: () => [] }), input, active: () => true, roleView: () => undefined,
-    models: { pendingLabel: () => undefined }, appService: { dispatch: runtimeDispatch({}) }, returnsTo: () => "Chat", showToast: () => {}, confirmCancel: async () => false,
+    workflowId: "run", inspectWorkflow: () => workflowInspection({ detail: () => detail, view, live: () => [] }), input, active: () => true, roleView: () => undefined,
+    models: { pendingLabel: () => READING }, appService: { dispatch: runtimeDispatch({}) }, returnsTo: () => "Chat", showToast: () => {}, confirmCancel: async () => false,
     onClose: () => { opened.push("close") }, onOpenAgent: ({ agentNodeId }) => { opened.push(agentNodeId) }, onOpenModels: (agentNodeId) => { opened.push(`models ${agentNodeId}`) },
   }) } }))
   const selected = () => shown.lines().find((line) => line.includes("> ")) ?? ""

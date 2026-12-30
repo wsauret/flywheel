@@ -1,15 +1,23 @@
 import { MODULE_DOMAIN_BINDINGS } from "../../../../src/protocol/client/modules/module-domain.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import type { WorkflowDetail } from "../../../../src/protocol/modules/workflows.js"
-import type { FrontendWorkflowView, WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
+import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
+import { hold, IDLE, shownOf, type Held } from "../../../../src/protocol/client/reading.js"
 import { createWorkflowReadings } from "../../../../src/protocol/client/work/workflow/workflow-readings.js"
 import { WORKFLOW_SURFACE_DOMAINS, workflowSurfaceReads, type WorkflowSurface } from "../../../../src/protocol/client/work/workflow/workflow-surface.js"
 
 export interface WorkflowReading {
   readonly detail: WorkflowDetail | undefined
-  readonly view: FrontendWorkflowView | undefined
+  /** The run's plan. A ready null means that the runtime has none. */
+  readonly plan: Held<LoadedWorkflowView | null>
   readonly live: readonly WorkflowAgentLive[]
 }
+
+/** What a surface shows before any answer. */
+export const NO_READING: WorkflowReading = { detail: undefined, plan: IDLE, live: [] }
+
+/** The plan to draw, or undefined while there is none. */
+export const planOf = (reading: WorkflowReading): LoadedWorkflowView | undefined => shownOf(reading.plan) ?? undefined
 
 /** Releases a resident subscriber, or changes its read demand without losing loaded values. */
 export interface WorkflowInspectionSubscription {
@@ -35,10 +43,13 @@ export function createWorkflowInspections(client: Pick<RuntimeConnection, "query
 
   /** `reading` with the domain's kept value, or as it is before the first answer. */
   function withDomain(reading: WorkflowReading, workflowId: string, domain: Domain): WorkflowReading {
+    if (domain === "view") {
+      const plan = hold(reading.plan, workflowId, readings.view.reading(workflowId))
+      return plan === reading.plan ? reading : { ...reading, plan }
+    }
     if (readings[domain].view(workflowId) === undefined) return reading
     switch (domain) {
       case "detail": return { ...reading, detail: readings.detail.view(workflowId) ?? undefined }
-      case "view": return { ...reading, view: readings.view.view(workflowId) ?? undefined }
       case "live": return { ...reading, live: readings.live.view(workflowId)?.agents ?? [] }
     }
   }
@@ -47,7 +58,7 @@ export function createWorkflowInspections(client: Pick<RuntimeConnection, "query
     readings,
     subscribe(workflowId: string, listener: (reading: WorkflowReading) => void, surface: WorkflowSurface = { kind: "page" }): WorkflowInspectionSubscription {
       const holds = new Map<Domain, { release(): void }>()
-      let reading: WorkflowReading = { detail: undefined, view: undefined, live: [] }
+      let reading = NO_READING
       function demand(next: WorkflowSurface): void {
         const reads = workflowSurfaceReads(next)
         for (const domain of WORKFLOW_SURFACE_DOMAINS) {
@@ -73,7 +84,7 @@ export function createWorkflowInspections(client: Pick<RuntimeConnection, "query
       const release = () => {
         watching.delete(changed)
         if (watching.size === 0 && subscribers.get(workflowId) === watching) subscribers.delete(workflowId)
-        for (const hold of holds.values()) hold.release()
+        for (const held of holds.values()) held.release()
         holds.clear()
       }
       return Object.assign(release, { update: demand })

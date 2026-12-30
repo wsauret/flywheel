@@ -337,6 +337,22 @@ describe("held session details", () => {
     } finally { held.dispose() }
   })
 
+  test("Retry reads a failed session at once, and its failure stops showing while that read runs", async () => {
+    const clock = manualClock()
+    const runtime = failingClient()
+    const held = createHeldSessionDetails({ client: runtime.client, onChange() {}, timers: clock.timers })
+    try {
+      await held.holdSession("leaf")
+      runtime.control.failing = false
+      held.refresh("leaf")
+      expect(held.state("leaf")).toEqual({ loaded: false })
+      await settled()
+      expect(runtime.reads).toEqual(["leaf", "leaf"])
+      expect(held.state("leaf")).toEqual({ loaded: true })
+      expect(clock.pending).toBe(0)
+    } finally { held.dispose() }
+  })
+
   test("a lane break cancels the pending retry", async () => {
     const clock = manualClock()
     const runtime = failingClient()

@@ -4,6 +4,8 @@ import type { RuntimeUiPatchPayload } from "../../../runtime/runtime-ui-protocol
 import { isGlobalRuntimeInvalidation } from "../../../rpc/runtime-invalidation.js"
 import type { ModuleDomainBinding, ModuleDomainSnapshot } from "../../modules/module-domain.js"
 import { createFamilyIntake } from "../../runtime/family-intake.js"
+import { failedReading, lostWithLane } from "../../runtime/connection-failures.js"
+import { keepEqual, READING, type Reading, type Unanswered } from "../../reading.js"
 
 /** How many workflows that no surface shows keep their reading. */
 const KEPT_WORKFLOWS = 32
@@ -19,9 +21,15 @@ const KEPT_WORKFLOWS = 32
  *  can prove. The shown workflows read again at once. Any other keeps its last
  *  value and takes no patch until `retain` or `prepare` reads it again. */
 export interface WorkflowReadings<View> {
-  /** The kept value: null when the runtime answered that it has none, and
-   *  undefined before the first answer and after the reading was dropped. */
+  /** What the runtime has answered for the workflow. A real "none" is a ready
+   *  null. An answer that says that the runtime could not read the value, or
+   *  a read that failed, keeps the last value and stands behind it. */
+  reading(workflowId: string): Reading<View | null>
+  /** The kept value of `reading`, or undefined while there is none. */
   view(workflowId: string): View | null | undefined
+  /** Reads the workflow again now, as for Retry. A failure stops showing
+   *  until the new read answers. */
+  refresh(workflowId: string): void
   /** Shows the workflow until the release: reads it unless its reading is
    *  current, and never drops it. */
   retain(workflowId: string): { release(): void }
@@ -33,11 +41,11 @@ export interface WorkflowReadings<View> {
   dispose(): void
 }
 
-interface Reading<View> {
+interface KeptReading<View> {
   holds: number
   /** Whether a read on this lane covers the value, so its patches apply. */
   current: boolean
-  view: View | null | undefined
+  answered: Reading<View | null>
 }
 
 export function createWorkflowReadings<View>(options: {
@@ -45,7 +53,7 @@ export function createWorkflowReadings<View>(options: {
   readonly client: Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane">
 }): WorkflowReadings<View> {
   const { binding, client } = options
-  const readings = new Map<string, Reading<View>>()
+  const readings = new Map<string, KeptReading<View>>()
   /** The kept workflows that no surface shows, least recently used first. */
   const unshown = new Set<string>()
   const listeners = new Set<(workflowId: string) => void>()
@@ -75,28 +83,46 @@ export function createWorkflowReadings<View>(options: {
     },
     loadSnapshot: (id) => binding.read(client, id),
     applySnapshot(snapshot, id) {
-      write(id, snapshot.view)
+      const { view, failure } = snapshot
+      if (failure === undefined) write(id, { kind: "ready", value: keepEqual(viewOf(id), view) })
+      else fail(id, { kind: "failed", cause: failure })
       return { snapshotPosition: snapshot.snapshotPosition, cursors: [binding.cursor(id)] }
     },
     applyPayload({ payload }, { scope: id }) {
-      if (binding.isPayload(payload)) write(id, binding.payloadView(payload, readings.get(id)?.view ?? undefined))
+      if (!binding.isPayload(payload)) return
+      const failure = binding.payloadFailure(payload)
+      if (failure === undefined) write(id, { kind: "ready", value: binding.payloadView(payload, viewOf(id) ?? undefined) })
+      else fail(id, { kind: "failed", cause: failure })
     },
   })
 
-  function write(id: string, view: View | null): void {
+  const answeredFor = (id: string): Reading<View | null> => readings.get(id)?.answered ?? READING
+  function viewOf(id: string): View | null | undefined {
+    const answered = answeredFor(id)
+    return answered.kind === "ready" ? answered.value : undefined
+  }
+
+  function write(id: string, answered: Reading<View | null>): void {
     const reading = readings.get(id)
     if (reading === undefined) return
-    reading.view = view
+    reading.answered = answered
     changed(id)
+  }
+  /** Keeps the last value beside a newer attempt that has none. */
+  function fail(id: string, newer: Unanswered): void {
+    const answered = answeredFor(id)
+    write(id, answered.kind === "ready" ? { ...answered, newer } : newer)
   }
 
   /** The intake owns the retry of a failed read, and the next lane reads
    *  again what was lost with this one. */
-  function read(id: string): void { void intake.resnapshot(id).catch(() => {}) }
+  function read(id: string): void {
+    void intake.resnapshot(id).catch((cause: unknown) => { if (!lostWithLane(cause)) fail(id, failedReading(cause)) })
+  }
 
-  function currentReading(id: string): Reading<View> {
+  function currentReading(id: string): KeptReading<View> {
     let reading = readings.get(id)
-    if (reading === undefined) readings.set(id, reading = { holds: 0, current: false, view: undefined })
+    if (reading === undefined) readings.set(id, reading = { holds: 0, current: false, answered: READING })
     if (!reading.current) {
       reading.current = true
       read(id)
@@ -119,7 +145,13 @@ export function createWorkflowReadings<View>(options: {
   }
 
   return {
-    view: (id) => readings.get(id)?.view,
+    reading: answeredFor,
+    view: viewOf,
+    refresh(id) {
+      if (!readings.has(id)) return
+      fail(id, READING)
+      read(id)
+    },
     retain(id) {
       const reading = currentReading(id)
       reading.holds++

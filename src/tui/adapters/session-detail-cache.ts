@@ -9,6 +9,8 @@ export interface SessionDetailCache {
   /** Whether a held session's read has answered, and why its last read failed. */
   state(sessionId: string): { readonly loaded: boolean; readonly error?: string } | undefined
   view(sessionId: string): RuntimeSessionDetailView | undefined
+  /** Reads a held session again now, as for Retry. */
+  refresh(sessionId: string): void
 }
 
 /** The terminal's binding of the shared held detail (`createHeldSessionDetails`),
@@ -66,5 +68,6 @@ export function createSessionDetailCache(
     },
     state: (sessionId) => { track(sessionId); return held.state(sessionId) },
     view: (sessionId) => { track(sessionId); return held.view(sessionId) },
+    refresh: held.refresh,
   }
 }

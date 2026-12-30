@@ -1,7 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
-import type { LoadedWorkflowView } from "../../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { formatCostSplit, formatElapsed } from "../../../../../src/protocol/client/format.js"
 import { activeTimeMs } from "../../../../../src/protocol/client/work/session-time.js"
 import { childCardFinal, workflowCardControls, workflowResumeBesideTitle, workflowResumeTitle } from "../../../../../src/protocol/client/work/session-controls.js"
@@ -16,7 +15,8 @@ import { childCancelRequest } from "../../../app/controls/child-cancel.js"
 import { Icon, ICONS } from "../../../app/controls/icons.js"
 import { CARD_ACTION_COPY, CardActionButton, createCardActionMenu, type CardAction } from "../../../app/transcript/blocks/agents/card-action-header.js"
 import { useWorkflows } from "../context.js"
-import type { WorkflowReading } from "../inspection.js"
+import { planOf, type WorkflowReading } from "../inspection.js"
+import { ReadingNotUpdated, ReadingView } from "../../../app/sheets/sheet.js"
 
 /** A workflow's full-size card: its whole plan, in place of a transcript,
  *  in the pane of the selected workflow. The header names the workflow, its
@@ -28,25 +28,30 @@ import type { WorkflowReading } from "../inspection.js"
  *  scroller. The card is one tree that the keys move through; a selection
  *  of an agent opens its agent view. */
 export function WorkflowCardScreen(props: {
-  /** The workflow's view, or undefined when its plan is unavailable, such
-   *  as saved progress that cannot be read. The header, its controls, and
-   *  the notice still show, so Restart stays in reach. */
-  readonly view: Accessor<LoadedWorkflowView | undefined>
   /** Opens an agent's view over the card. */
   readonly onOpen: (target: WorkflowAgentViewTarget) => void
   readonly workflowId: string
+  /** The run's readings. While its plan is unavailable, such as saved
+   *  progress that cannot be read, the header, its controls, and the notice
+   *  still show, so Restart stays in reach. */
   readonly reading: Accessor<WorkflowReading>
+  /** Whether an agent's view that opened from the card shows over it. The
+   *  card stays mounted, so its folds, its selection, and its scroll stay. */
+  readonly covered: boolean
+  /** Reads the plan again after a failure. */
+  readonly onRetry: () => void
   readonly onBack: () => void
 }) {
   const client = useWorkflows()
   const sessionId = () => props.workflowId
   const row = () => props.reading().detail
   const live = () => props.reading().live
-  const run = createMemo(() => workflowRunState(props.view()?.state, row(), live()))
+  const view = createMemo(() => planOf(props.reading()))
+  const run = createMemo(() => workflowRunState(view()?.state, row(), live()))
   const parked = () => run().parked
   const status = () => run().status
   const stateWord = () => run().label
-  const outline = createMemo(() => { const view = props.view(); return view === undefined ? undefined : workflowOutline(view, stateWord(), live(), row() ?? undefined) })
+  const outline = createMemo(() => { const plan = view(); return plan === undefined ? undefined : workflowOutline(plan, stateWord(), live(), row() ?? undefined) })
   const [choices, setChoices] = createSignal<WorkflowCardChoices>()
   const card = createMemo(() => {
     const folded = outline()
@@ -65,7 +70,7 @@ export function WorkflowCardScreen(props: {
   // The time ticks while the run goes on.
   const [now, setNow] = createSignal(Date.now())
   createEffect(() => {
-    if (status() !== "active") return
+    if (status() !== "active" || props.covered) return
     setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), 1000)
     onCleanup(() => clearInterval(timer))
@@ -82,13 +87,13 @@ export function WorkflowCardScreen(props: {
     const detail = row()
     return detail === undefined || detail.totalsLoading ? "" : formatCostSplit(detail.totals.totalCost, detail.totals.totalBilledCost)
   })
-  const name = () => workflowRunName(props.view(), row()?.title)
+  const name = () => workflowRunName(view(), row()?.title)
   // A final run offers nothing, whatever an older held row still admits.
-  const controls = () => workflowCardControls(childCardFinal(status()) ? undefined : row(), false, parked(), props.view())
+  const controls = () => workflowCardControls(childCardFinal(status()) ? undefined : row(), false, parked(), view())
   const working = (key: string) => client.host.actions.working(key)
   const primary = (): CardAction | undefined => {
     const kind = controls().primary
-    return kind && { kind, ...CARD_ACTION_COPY[kind], title: kind === "resume" ? workflowResumeTitle(props.view()?.state) : WORKFLOW_CONTROL_TITLES[kind],
+    return kind && { kind, ...CARD_ACTION_COPY[kind], title: kind === "resume" ? workflowResumeTitle(view()?.state) : WORKFLOW_CONTROL_TITLES[kind],
       busyKey: controlActionKey(kind, sessionId()), run: () => client.control(sessionId(), kind) }
   }
   /** The actions beside the main one: buttons where the header has room, and
@@ -111,13 +116,13 @@ export function WorkflowCardScreen(props: {
   const menu = createCardActionMenu({ get actions() { return others() }, working, root: () => menuRoot })
 
   return (
-    <div class="workflow-card-screen">
+    <div class="workflow-card-screen" inert={props.covered}>
       <div class="workflow-card-screen-head">
         <div class="workflow-card-screen-title">
           <button type="button" class="workflow-agent-back" aria-label="Back to session" onClick={props.onBack}>
             <span class="workflow-card-screen-arrow"><Icon path={ICONS.chevronLeft} /></span><span class="control-word">Back to session</span>
           </button>
-          <strong>{row() === undefined && props.view() === undefined ? "Loading workflow…" : name()}</strong>
+          <strong>{name()}</strong>
           <Show when={others().length > 0}>
             <div class="workflow-card-screen-menu" ref={element => { menuRoot = element }}>{menu.trigger()}{menu.view()}</div>
           </Show>
@@ -132,12 +137,9 @@ export function WorkflowCardScreen(props: {
         </div>
       </div>
       <div class="workflow-card-screen-scroll">
-        <Show when={card() !== undefined && outline() !== undefined ? { card: card()!, outline: outline()! } : undefined} fallback={
-          <>
-            <Show when={workflowCardNotice(row(), { status: status() }, undefined)}>{(notice) => <div class="workflow-card-notice" role="status">{notice()}</div>}</Show>
-            <p class="workflow-agent-empty workflow-card-screen-unavailable">This workflow's plan is unavailable.</p>
-          </>
-        }>{(shown) => <WorkflowCard
+        <Show when={card() === undefined && workflowCardNotice(row(), { status: status() }, undefined)}>{(notice) => <div class="workflow-card-notice" role="status">{notice()}</div>}</Show>
+        <ReadingView quiet of={props.reading().plan} what="this workflow's plan" scope={props.workflowId} remark="workflow-agent-empty" onRetry={props.onRetry}>{() => <Show when={card() !== undefined && outline() !== undefined ? { card: card()!, outline: outline()! } : undefined}
+          fallback={<p class="workflow-agent-empty workflow-card-screen-unavailable">This workflow's plan is unavailable.</p>}>{(shown) => <WorkflowCard
           card={shown().card}
           status={status()}
           live={live()}
@@ -155,13 +157,14 @@ export function WorkflowCardScreen(props: {
           onAction={(action) => {
             switch (action.kind) {
               case "agent": props.onOpen(workflowAgentOpenTarget(action)); return
-              case "configure": client.configure(props.workflowId, workflowAgentRecord(props.view()?.tree, action.agentNodeId)); return
+              case "configure": client.configure(props.workflowId, workflowAgentRecord(view()?.tree, action.agentNodeId)); return
               case "phase":
               case "counted": setChoices(workflowCardChoice(choices(), action, shown().card, status()))
             }
           }}
-        />}</Show>
+        />}</Show>}</ReadingView>
       </div>
+      <ReadingNotUpdated of={props.reading().plan} onRetry={props.onRetry} />
     </div>
   )
 }

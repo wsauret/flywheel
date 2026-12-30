@@ -6,7 +6,8 @@ import { accountPinsKey, createAccountPins } from "../../../webview/src/client/s
 import { fakeBrowserStorage } from "../../../webview/src/test-support/browser-storage-fixture.js"
 import { createAddressFollower, pathForSession, sessionFromPath } from "../../../webview/local/route.js"
 import { createWorkflowAgentAdoption, createWorkflowNavigation, type HistoryPort } from "../../../webview/src/modules/workflows/navigation.js"
-import type { WorkflowReading } from "../../../webview/src/modules/workflows/inspection.js"
+import { currentHeld } from "../../helpers/current-held.js"
+import { NO_READING, type WorkflowReading } from "../../../webview/src/modules/workflows/inspection.js"
 import type { FrontendAttempt, LoadedWorkflowView } from "../../../src/protocol/session/workflow-view-protocol-types.js"
 import { plainAgentTree } from "../../helpers/workflow-view.js"
 import { importBuiltModule } from "../../../webview/src/test-support/import-built-module.js"
@@ -316,7 +317,7 @@ const detail: WorkflowReading["detail"] = {
 }
 const plain = (id = "agent"): WorkflowReading => {
   const attempts: readonly FrontendAttempt[] = [{ id, definitionId: id, briefId: id, name: "Agent", status: "running", sessionId: "member" }]
-  return { detail, view: { attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }, live: [] }
+  return { detail, plan: currentHeld({ attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }), live: [] }
 }
 
 /** One item that moves from its draft agent to its review agent. */
@@ -334,7 +335,7 @@ function item(later: boolean): WorkflowReading {
       { id: "review-node", kind: "agent", definitionId: "review", label: "Review", parentId: "review-phase", disposition: later ? "running" : "pending", attempts: later ? 1 : 0, ...(later ? { currentAttemptId: "review-1" } : {}), item: { nodeId: "item", key: "a", label: "A", ordinal: 1, text: "a" } },
     ] },
   }
-  return { detail, view, live: [] }
+  return { detail, plan: currentHeld(view), live: [] }
 }
 const members = new Map([["member", "agent"], ["member-draft", "draft-1"], ["member-review", "review-1"]])
 
@@ -371,7 +372,7 @@ function loadPage(tab: ReturnType<typeof memoryTab>, connection: ReturnType<type
     const session = createRuntimeSession({ connection, recordedWayBack: places.recorded, reuseHistoryEntry: places.reuse, ...(initialSessionId === undefined ? {} : { initialSessionId }) })
     const project = createViewProjection()
     const [frame, setFrame] = createSignal(project(session))
-    const [reading, setReading] = createSignal<WorkflowReading>({ detail: undefined, view: undefined, live: [] })
+    const [reading, setReading] = createSignal<WorkflowReading>(NO_READING)
     const popped = () => { const id = address.popped(); if (id !== undefined) void session.select(id) }
     tab.listeners.add(popped)
     const agents = createWorkflowNavigation({ reading, selected: () => frame().sessionId, select: (id, link) => { void session.select(id, link) } }, tab.port)
@@ -533,7 +534,7 @@ describe("Back from a workflow agent view on the local browser page", () => {
 
     // The page opens its address once the lane is up, and the workflow's
     // view arrives after that.
-    const reloaded = mountPage(tab, undefined, { detail: undefined, view: undefined, live: [] })
+    const reloaded = mountPage(tab, undefined, NO_READING)
     try {
       reloaded.select("member")
       reloaded.setReading(plain())

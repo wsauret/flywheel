@@ -33,7 +33,7 @@ export function WorkflowAgentHeader(props: {
   readonly model: Accessor<WorkflowAgentModel | undefined>
   readonly seat: Accessor<string | undefined>
   readonly now: Accessor<number>
-  readonly control: Accessor<{ readonly label: string; readonly onPress: () => void } | undefined>
+  readonly control: Accessor<{ readonly label: string; readonly onPress: () => void; readonly disabled?: boolean } | undefined>
 }) {
   const { theme } = useTheme()
   const width = createMeasuredWidth()
@@ -42,6 +42,6 @@ export function WorkflowAgentHeader(props: {
     <box ref={width.ref} flexGrow={1} flexShrink={1} flexBasis={0} minWidth={0} height={1}>
       <text ref={bindStyledTextContent(line)} overflow="hidden" wrapMode="none" />
     </box>
-    <Show when={props.control()}>{(shown) => <box flexShrink={0} paddingLeft={2}><Button label={shown().label} onPress={shown().onPress} /></box>}</Show>
+    <Show when={props.control()}>{(shown) => <box flexShrink={0} paddingLeft={2}><Button label={shown().label} disabled={shown().disabled === true} onPress={shown().onPress} /></box>}</Show>
   </box>
 }

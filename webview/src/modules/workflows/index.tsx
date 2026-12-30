@@ -10,11 +10,12 @@ import { AgentFailure, AgentHeader, agentInput } from "./screen/agent-header.js"
 import { WorkflowActivity } from "./activity.js"
 import { WorkflowCardScreen } from "./screen/card-screen.js"
 import { WorkflowsProvider, type WorkflowsClient } from "./context.js"
-import { createWorkflowInspections, type WorkflowReading } from "./inspection.js"
+import { createWorkflowInspections, NO_READING, type WorkflowReading } from "./inspection.js"
 import { createWorkflowAgentAdoption, createWorkflowNavigation } from "./navigation.js"
 import type { WorkflowCardChoices } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { createWorkflowCardPreparation } from "../../../../src/protocol/client/work/workflow/workflow-card-preparation.js"
 import { createWorkflowModelSettingsCache } from "../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
+import { ReadingView } from "../../app/sheets/sheet.js"
 import { WorkflowModelsSheet } from "./screen/models-sheet.js"
 
 function createClient(host: WebModuleClientHost): WebModuleClient {
@@ -26,33 +27,31 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
   const preparation = createWorkflowCardPreparation({ readings: inspections.readings, keepRoles: host.session.keepRoleAssignments, settings: models })
   onCleanup(host.session.onTranscriptChange?.((_sessionId, change) => preparation.observe(change)) ?? (() => {}))
   onCleanup(() => { preparation.dispose(); inspections.dispose() })
-  const [reading, setReading] = createSignal<WorkflowReading>({ detail: undefined, view: undefined, live: [] })
+  const [reading, setReading] = createSignal<WorkflowReading>(NO_READING)
   const navigation = createWorkflowNavigation({ reading, selected: () => host.state().sessionId, select: host.selectSession })
   const selectedRow = createMemo(() => summaryOf(host.state(), host.state().sessionId))
   const workflowId = createMemo(() => navigation.place()?.workflowId ?? selectedRow()?.workflowMembership?.workflowId)
   createEffect(on(workflowId, id => {
-    setReading({ detail: undefined, view: undefined, live: [] })
-    if (id !== undefined) onCleanup(inspections.subscribe(id, setReading))
+    if (id === undefined) setReading(NO_READING)
+    else onCleanup(inspections.subscribe(id, setReading))
   }))
+  const retryPlan = () => { const id = workflowId(); if (id !== undefined) inspections.readings.view.refresh(id) }
   createWorkflowAgentAdoption(navigation, selectedRow, reading, () => host.session.destination.openedFrom?.[0])
   const visible = createMemo(() => {
     const place = navigation.place()
-    if (!place) return undefined
-    const selected = host.state().sessionId
-    return selected === (place.kind === "card" ? place.chatSessionId : navigation.sessionId()) ? place : undefined
+    return place !== undefined && host.state().sessionId === navigation.named() ? place : undefined
   })
-  /** The open agent, when it failed before it got a session: its view has no conversation to select. */
-  const sessionless = createMemo(() => {
-    const place = navigation.place()
-    return place?.kind === "agent" && navigation.sessionId() === undefined && navigation.model()?.failure ? place : undefined
-  })
-  const shownAgent = createMemo(() => { const place = visible(); return place?.kind === "agent" ? place : sessionless() })
+  const shownAgent = createMemo(() => { const place = visible(); return place?.kind === "agent" ? place : undefined })
+  /** Whether the open agent has no conversation to show: its plan is unread, or it has no session yet or failed before it got one. */
+  const sessionless = createMemo(() => shownAgent() !== undefined && navigation.sessionId() === undefined)
+  /** The run of the full-size card that is open, or that waits under an agent's view opened from it. */
+  const cardRun = createMemo(() => { const place = navigation.place(); return place && (place.kind === "card" ? visible() : place.origin === "card") ? place.workflowId : undefined })
   /** Why the shown agent failed. An earlier session of it is not the one that failed last. */
   const failure = createMemo(() => {
     const place = shownAgent()
     const model = navigation.model()
     const past = place?.target.historySessionId
-    return place && (past === undefined || past === model?.sessionId) ? model?.failure : undefined
+    return place && (past === undefined || past === model?.shownSessionId) ? model?.failure : undefined
   })
   const configure = (id: string, definitionId?: string): void => {
     host.openSheet(() => <WorkflowModelsSheet host={host} workflowId={id} definitionId={definitionId} inspect={inspections.subscribe} onClose={host.closeSheet} />)
@@ -88,14 +87,20 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
       <AgentHeader host={host} place={place} reading={reading} model={navigation.model} back={navigation.back} move={navigation.move} history={navigation.history} />
     }</Show>,
     surface: () => <>
-      <Show when={visible()?.kind === "card" ? visible() : undefined}>{place =>
-        <WorkflowCardScreen workflowId={place().workflowId} reading={reading} view={() => { const view = reading().view; return view?.attemptsStatus === "loaded" ? view : undefined }} onOpen={target => context.open(place().workflowId, target)} onBack={navigation.back} />
+      <Show when={cardRun()}>{id =>
+        <WorkflowCardScreen workflowId={id()} reading={reading} covered={navigation.place()?.kind === "agent"} onRetry={retryPlan} onOpen={target => context.open(id(), target)} onBack={navigation.back} />
       }</Show>
-      <Show when={sessionless() && failure()}>{failed => <div class="workflow-agent-sessionless"><AgentFailure failure={failed()} /></div>}</Show>
+      <Show when={sessionless()}>
+        <div class="workflow-agent-sessionless">
+          <ReadingView quiet of={reading().plan} what="this workflow's plan" scope={workflowId()} remark="workflow-agent-empty" onRetry={retryPlan}>{() =>
+            <Show when={failure()} fallback={<p class="workflow-agent-empty">{navigation.model()?.emptyText ?? "The transcript of this agent is unavailable."}</p>}>{failed => <AgentFailure failure={failed()} />}</Show>
+          }</ReadingView>
+        </div>
+      </Show>
     </>,
     transcriptEnd: () => <Show when={!sessionless() && failure()}>{failed => <AgentFailure failure={failed()} />}</Show>,
-    coversConversation: () => visible()?.kind === "card" || (navigation.place()?.kind === "agent" && navigation.sessionId() === undefined),
-    input: createMemo(() => agentInput(reading(), visible(), navigation.model(), selectedRow())),
+    coversConversation: () => visible()?.kind === "card" || sessionless(),
+    input: createMemo(() => agentInput(reading(), visible(), navigation.model(), selectedRow(), retryPlan)),
     openUri(uri) {
       const link = parseWorkflowLink(uri)
       if (!link) return false

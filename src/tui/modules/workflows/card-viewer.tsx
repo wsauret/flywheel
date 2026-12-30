@@ -12,6 +12,9 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { workflowCard, workflowCardChoice, workflowCardNotice, workflowCardSettled, workflowRunConfigurable, workflowRunName, workflowRunState, type WorkflowCardChoices } from "../../../protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
 import { workflowAgentOpenTarget, type WorkflowAgentTarget } from "../../../protocol/client/work/workflow/workflow-agent.js"
+import { shownOf } from "../../../protocol/client/reading.js"
+import { ReadingView } from "../../components/modal/reading-view.js"
+import { asksRetry, READING_RETRY_HOTKEY } from "../../components/modal/reading-retry.js"
 import type { WorkflowInspection } from "./inspection.js"
 import { createWorkflowServingLabels, type WorkflowRoleReadings } from "./serving-labels.js"
 import type { WorkflowModelSettingsCache } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
@@ -36,21 +39,21 @@ import { Button } from "@tui/components/controls/button.js"
 import { ModalFooter } from "@tui/components/modal/modal-footer.js"
 import { ModalFrame, MODAL_FRAME_CLOSE_WIDTH, MODAL_FRAME_HORIZONTAL_INSET, modalFrameBackWidth, sessionViewerBodyHeight, sessionViewerWidth } from "@tui/components/modal/modal-frame.js"
 
-type KeyEvent = { name: string; ctrl?: boolean; meta?: boolean; shift?: boolean; preventDefault?: () => void }
+type KeyEvent = { readonly name: string; ctrl?: boolean; meta?: boolean; shift?: boolean; preventDefault?: () => void }
 
 /** The keys of the full-size card. The viewer binds what each does once it
  *  mounts. */
 export interface WorkflowCardViewerInput {
   onKey(event: KeyEvent): void
-  bind(handlers: { readonly key: (name: string) => void }): void
+  bind(handlers: { readonly key: (event: KeyEvent) => void }): void
 }
 
 export function createWorkflowCardViewerInput(): WorkflowCardViewerInput {
-  let key: (name: string) => void = () => {}
+  let key: (event: KeyEvent) => void = () => {}
   return {
     onKey(event) {
       event.preventDefault?.()
-      key(event.name)
+      key(event)
     },
     bind(handlers) { key = handlers.key },
   }
@@ -95,7 +98,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
   const height = createMemo(() => sessionViewerBodyHeight(dimensions().height))
   const row = surface.detail
   const live = surface.live
-  const view = createMemo(() => { const loaded = surface.view(); return loaded?.attemptsStatus === "loaded" ? loaded : undefined })
+  const view = createMemo(() => shownOf(surface.plan()) ?? undefined)
   const run = createMemo(() => workflowRunState(view()?.state, row(), live()))
   const parked = () => run().parked
   const status = () => run().status
@@ -206,9 +209,10 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
     const next = all[Math.max(0, Math.min(all.length - 1, at + offset))]
     if (next !== undefined) setChosenKey(next)
   }
-  const onKey = (name: string): void => {
+  const onKey = (event: KeyEvent): void => {
+    if (asksRetry(event, surface.plan())) { surface.retryPlan(); return }
     const selected = selectedRow()
-    switch (name) {
+    switch (event.name) {
       case "escape": props.onClose(); return
       case "m": if (configurable()) props.onOpenModels(); return
       case "up": move(-1); return
@@ -225,7 +229,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
       case "left":
         if (selected?.phaseKey !== undefined) setChosenKey(`phase:${selected.phaseKey}`)
         else if (selected?.action?.kind === "phase" && selected.expanded) { if (selection.claim()) act(selected.action) }
-        else props.onClose()
+        else if (selection.claim()) props.onClose()
         return
     }
   }
@@ -290,11 +294,15 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
         <text fg={theme.warning} wrapMode="word" flexGrow={1} flexShrink={1} minWidth={0}>{text()}</text>
       </box>}</Show>
       <box height={1} flexShrink={0} />
-      <Show when={view() !== undefined || surface.view() === undefined} fallback={<text fg={theme.textMuted}>{"  This workflow's plan is unavailable."}</text>}>
-        <scrollbox ref={setScrollbox} flexGrow={1} minHeight={0}>
-          <Key each={rows().rows} by="key">{(line) => <CardLine id={`${props.workflowId}:${line().key}`} row={line} onPress={(action) => { if (selection.claim(keys().indexOf(line().key))) act(action) }} />}</Key>
-        </scrollbox>
-      </Show>
+      <box flexGrow={1} minHeight={0} flexDirection="column">
+        <ReadingView of={surface.plan()} what="this workflow's plan" retry={{ hotkey: READING_RETRY_HOTKEY, run: surface.retryPlan }}>{() =>
+          <Show when={view()} fallback={<text fg={theme.textMuted}>This workflow's plan is unavailable.</text>}>
+            <scrollbox ref={setScrollbox} flexGrow={1} minHeight={0}>
+              <Key each={rows().rows} by="key">{(line) => <CardLine id={`${props.workflowId}:${line().key}`} row={line} onPress={(action) => { if (selection.claim(keys().indexOf(line().key))) act(action) }} />}</Key>
+            </scrollbox>
+          </Show>
+        }</ReadingView>
+      </box>
       <box height={1} flexShrink={0} />
       {/* The run's model settings sit with its plan, so the header keeps
           its room for the run's state and its controls. */}

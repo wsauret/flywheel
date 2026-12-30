@@ -58,6 +58,14 @@
   box-shadow: var(--fw-shadow-tooltip);
   transition: border-color var(--fw-motion) ease, box-shadow var(--fw-motion) ease;
 }
+/* Why what the box rests on was not updated. The transcript can pass under it, so it has its own ground. */
+.composer-notice > .sheet-notice {
+  margin-bottom: var(--fw-s1);
+  padding-inline-start: var(--fw-s3);
+  border: 1px solid var(--fw-hairline);
+  border-radius: var(--fw-radius);
+  background: var(--fw-menu-bg);
+}
 .composer-finished-notice {
   padding: var(--fw-s3);
   font-size: var(--fw-text-sm);

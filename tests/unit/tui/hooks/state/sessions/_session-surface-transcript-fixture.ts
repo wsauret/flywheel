@@ -22,7 +22,7 @@ export function transcriptCache() {
           hydrateBlockBody: () => {},
         },
         outputView: () => undefined,
-        streamingOutputChars: () => undefined,
+        streamingOutputChars: () => undefined, retry: () => {},
       }),
       loadPage: async () => "skipped",
     } satisfies SessionSurfaceDeps["transcriptCache"],

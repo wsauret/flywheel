@@ -190,7 +190,7 @@ export async function launchWorkflow(client: RuntimeClient, key: TaskKey, projec
 export async function workflowMember(client: RuntimeClient, workflowId: string): Promise<string> {
   const id = await until("workflow member", async () => {
     const view = (await client.query({ type: "workflowViewSnapshot", workflowId })).view
-    return view?.attempts.find((attempt) => attempt.sessionId !== undefined)?.sessionId
+    return view?.attemptsStatus !== "loaded" ? undefined : view.attempts.find((attempt) => attempt.sessionId !== undefined)?.sessionId
   }, (value) => value !== undefined)
   if (!id) throw new Error("The workflow has no started member")
   return id

@@ -6,6 +6,8 @@ import { runtimeQuery } from "../../../../tests/helpers/runtime-dispatch.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import { fakeLanes, LANE_BREAK } from "../../../../tests/helpers/fake-lanes.js"
 import { plainAgentTree } from "../../../../tests/helpers/workflow-view.js"
+import { hold, IDLE } from "../../../../src/protocol/client/reading.js"
+import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import { createWorkflowInspections, type WorkflowReading } from "./inspection.js"
 import { workflowCardControls } from "../../../../src/protocol/client/work/session-controls.js"
 import { workflowCard as foldWorkflowCard } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
@@ -15,9 +17,7 @@ import assert from "node:assert/strict"
 import { rendered } from "../../app/transcript/blocks/blocks-render-loader-fixture.js"
 import { loadSemanticRowsFixture } from "../../test-support/semantic-rows-loader-fixture.js"
 import { ACTIVE_REVIEWS, fanoutView, REVIEW_KEYS } from "../../../../tests/unit/protocol/client/work/workflow/_workflow-card-fixtures.js"
-import { fileURLToPath } from "node:url"
-import { loadSolidFixture } from "../../test-support/solid-transform.js"
-import { importBuiltModule } from "../../test-support/import-built-module.js"
+import { loadActivityFixture } from "./activity-fixture-loader.js"
 
 const settle = () => new Promise<void>(resolve => { setImmediate(resolve) })
 
@@ -146,21 +146,6 @@ const detail: WorkflowDetail = {
   roleAssignments: { defaults: {}, overrides: {} }, launchedFrom: { parentSessionId: "chat", conversationId: "conversation", toolUseId: "call" },
   auth: null, workflowState: "failed", readability: "readable", admittedActions: ["workflow.resume", "workflow.delete"],
   totals, policyUsage: totals, attribution: "available", durationMs: 0, streamingStartedAt: null, activeIntervals: [], totalsLoading: false,
-}
-
-async function loadActivityFixture(): Promise<typeof import("./activity-fixture.js")> {
-  const build = await Bun.build({
-    entrypoints: [fileURLToPath(new URL("activity-fixture.tsx", import.meta.url))],
-    target: "bun", conditions: ["browser"], format: "esm",
-    plugins: [{ name: "workflow-menu-memory-host", setup(builder) {
-      builder.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }))
-      builder.onLoad({ filter: /\.tsx$/ }, loadSolidFixture("memory-host"))
-    } }],
-  })
-  if (!build.success) throw new Error(build.logs.map(String).join("\n"))
-  const output = build.outputs.find(candidate => candidate.kind === "entry-point")
-  if (!output) throw new Error("Activity fixture build produced no JavaScript")
-  return await importBuiltModule(output)
 }
 
 test("a workflow that starts and moves while its chat is hidden is complete when the chat first shows, and again on each return", async () => {
@@ -313,7 +298,7 @@ test("inline workflow menus keep admitted controls and dispatch the selected act
     control: (id, kind) => { sent.push(`${id}:${kind}`) },
     subscribe: (_id, notify) => {
       publish = notify
-      notify({ detail: { ...detail, workflowState: "running", admittedActions: ["workflow.interrupt"] }, view: undefined, live: [] })
+      notify({ detail: { ...detail, workflowState: "running", admittedActions: ["workflow.interrupt"] }, plan: currentHeld(null), live: [] })
       return Object.assign(() => {}, { update() {} })
     },
   })
@@ -333,13 +318,13 @@ test("inline workflow menus keep admitted controls and dispatch the selected act
     await Promise.resolve()
     assert.deepEqual(mounted.terminated, ["workflow-call"])
     mounted.setBlock({ ...block, status: "paused", pausedBy: "person" })
-    publish?.({ detail: { ...detail, workflowState: "paused", admittedActions: ["workflow.resume"] }, view: undefined, live: [] })
+    publish?.({ detail: { ...detail, workflowState: "paused", admittedActions: ["workflow.resume"] }, plan: currentHeld(null), live: [] })
     mounted.click("Actions")
     assert.deepEqual(menuWords(), ["Resume"])
     mounted.click("Resume", true)
     assert.deepEqual(sent.at(-1), "run:resume")
     mounted.setBlock({ ...block, status: "error", failure: { title: "Failed", message: "The run failed.", guidance: "" } })
-    publish?.({ detail: { ...detail, admittedActions: ["workflow.restart"] }, view: undefined, live: [] })
+    publish?.({ detail: { ...detail, admittedActions: ["workflow.restart"] }, plan: currentHeld(null), live: [] })
     mounted.click("Actions")
     assert.deepEqual(menuWords(), ["Restart"])
     assert.match(mounted.text(), /Run it again from its request\./)
@@ -363,7 +348,7 @@ test("an inline workflow card says in place that an interrupt holds agents, and 
   const mounted = mountWorkflowActivity({
     kind: "agentGroup", id: "held-card", toolUseId: "workflow-call", containerKind: "workflow", status: "active", label: "Review", description: "Review files",
     children: [], totalToolCount: 1, timestamp: 0, linkUri: "flywheel://workflow/run",
-  }, { subscribe: (_id, notify) => { publish = notify; notify({ detail: running, view: plan, live: [] }); return Object.assign(() => {}, { update() {} }) } })
+  }, { subscribe: (_id, notify) => { publish = notify; notify({ detail: running, plan: currentHeld(plan), live: [] }); return Object.assign(() => {}, { update() {} }) } })
   const notices = () => mounted.text().match(/An interrupt holds.*?(?:them|again)\./g) ?? []
   const resumeTitles = () => mounted.elements().filter(node => node.properties["aria-label"] === "Resume").map(node => node.properties.title)
   const held = "Start every agent that an interrupt holds and run any failed agent again, with no new message."
@@ -371,11 +356,11 @@ test("an inline workflow card says in place that an interrupt holds agents, and 
     const card = mounted.elements().find(node => String(node.properties.class).split(" ").includes("workflow-card"))
     assert.ok(card)
     assert.deepEqual([notices(), resumeTitles()], [[], []])
-    publish?.({ detail: { ...beside, startsHeld: true }, view: plan, live: [] })
+    publish?.({ detail: { ...beside, startsHeld: true }, plan: currentHeld(plan), live: [] })
     assert.deepEqual([notices(), resumeTitles()], [["An interrupt holds the agents still to start. Resume starts them."], [held]])
-    publish?.({ detail: { ...beside, startsHeld: true }, view: failing, live: [] })
+    publish?.({ detail: { ...beside, startsHeld: true }, plan: currentHeld(failing), live: [] })
     assert.deepEqual([notices(), resumeTitles()], [["An interrupt holds the agents still to start. Resume starts them and runs failed agents again."], [held]])
-    publish?.({ detail: beside, view: failing, live: [] })
+    publish?.({ detail: beside, plan: currentHeld(failing), live: [] })
     assert.deepEqual([notices(), resumeTitles()], [[], ["Run the failed agents again, with no new message. Every finished agent that does not read a failed agent's output keeps its result."]])
     assert.ok(mounted.elements().includes(card), "the hold must not replace the card")
   } finally { mounted.dispose() }
@@ -394,7 +379,7 @@ test("a forked chat's copy of a workflow card draws from its block alone, and op
   const mount = (initial: Parameters<typeof mountWorkflowActivity>[0]) => mountWorkflowActivity(initial, {
     subscribe: (_id, notify) => {
       if (initial.copied) throw new Error("The copy read its run")
-      notify({ detail, view: plan, live: [] })
+      notify({ detail, plan: currentHeld(plan), live: [] })
       return Object.assign(() => {}, { update() {} })
     },
   })
@@ -453,6 +438,7 @@ test("a forked chat's copy of a workflow card draws from its block alone, and op
 test("a resident transcript card keeps its values across demand changes and new lanes, and reads only the domains it demands", async () => {
   const reads: string[] = []
   const populated = view("running")
+  const answered = (plan: LoadedWorkflowView | null, live = agents) => ({ detail, plan: hold<LoadedWorkflowView | null>(IDLE, "run", { kind: "ready", value: plan }), live })
   const agents = [{ sessionId: "agent", attemptId: "attempt", operations: 1, duration: 0, revision: 1 }]
   /** Answers a deferred read at `snapshotPosition`, with its domain's view or with none. */
   const resumed = new Map<string, (snapshotPosition: number, present: boolean) => void>()
@@ -484,9 +470,9 @@ test("a resident transcript card keeps its values across demand changes and new 
     const card = inspections.subscribe("run", reading => { publications.push(reading) }, { kind: "card", status: "active", hasChoices: false })
     await settle()
     expect(reads).toEqual(["workflowDetail", "workflowViewSnapshot", "workflowLiveSnapshot"])
-    expect(publications.at(-1)).toEqual({ detail, view: populated, live: agents })
+    expect(publications.at(-1)).toEqual(answered(populated))
     const beforePause = publications.length
-    const held = { detail, view: populated, live: agents }
+    const held = answered(populated)
     card.update({ kind: "card", status: "paused", hasChoices: false })
     card.update({ kind: "card", status: "active", hasChoices: false })
     await settle()
@@ -520,10 +506,10 @@ test("a resident transcript card keeps its values across demand changes and new 
     await resumeOnNewLane()
     resumed.get("workflowViewSnapshot")!(3, false)
     await settle()
-    expect(publications.at(-1)).toEqual({ detail, view: undefined, live: agents })
+    expect(publications.at(-1)).toEqual(answered(null))
     resumed.get("workflowLiveSnapshot")!(3, false)
     await settle()
-    expect(publications.at(-1)).toEqual({ detail, view: undefined, live: [] })
+    expect(publications.at(-1)).toEqual(answered(null, []))
     card()
   } finally { inspections.dispose() }
   expect(listeners.size).toBe(0)

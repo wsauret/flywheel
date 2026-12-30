@@ -23,6 +23,8 @@ import { BlockFrame, BLOCK_GUTTER_WIDTH } from "@tui/transcript/output-blocks/bl
 import { childProcessControl, primaryProcessControl, processControlChunks, useProcessToggle, type RowProcessControl, type RowProcessControls } from "@tui/transcript/output-blocks/stop-affordance.js"
 import { chunkDisplayWidth, truncateChunks } from "@tui/transcript/output-blocks/tools/tool-row-wrap.js"
 import { isNarrowWorkflowCard, WorkflowCardBox, type WorkflowCardAction } from "@tui/transcript/output-blocks/agents/workflow-card.js"
+import { hold, IDLE, READING, shownOf, type Held } from "../../../protocol/client/reading.js"
+import type { LoadedWorkflowView } from "../../../protocol/session/workflow-view-protocol-types.js"
 import { workflowSurfaceReads } from "../../../protocol/client/work/workflow/workflow-surface.js"
 
 interface AgentGroupBlockProps {
@@ -66,8 +68,8 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   const followedWorkflow = createMemo(() => reads().view ? ownRun() : undefined)
   createEffect(on(followedWorkflow, (id) => {
     if (id === undefined || cards === undefined) return
-    const hold = cards.follow(id)
-    onCleanup(() => hold.release())
+    const followed = cards.follow(id)
+    onCleanup(() => followed.release())
   }))
   // The held detail admits the header's Interrupt or Resume and names a
   // changed definition, so a card holds it while its run can still act.
@@ -78,11 +80,18 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
     onCleanup(() => held.release())
   }))
   const workflowRow = () => { const id = heldWorkflow(); return id === undefined ? undefined : cards?.row(id) }
-  const workflowView = () => { const id = followedWorkflow(); return id === undefined ? undefined : cards?.view(id) }
+  // A card that stops following its run, as when the run completes, keeps the
+  // plan that it last read, which names the model of each phase.
+  const plan = createMemo<Held<LoadedWorkflowView>>((shown) => {
+    const id = followedWorkflow()
+    const view = id === undefined ? undefined : cards?.view(id)
+    return hold(shown, ownRun(), view === undefined ? READING : { kind: "ready", value: view })
+  }, IDLE)
+  const workflowView = () => shownOf(plan())
   const workflowLive = () => { const id = followedWorkflow(); return id === undefined || cards === undefined ? [] : cards.live(id) }
   const outline = createMemo(() => {
     const view = workflowView()
-    return view?.attemptsStatus === "loaded" ? workflowOutline(view, workflowCardCut(props.block.status), workflowLive(), workflowRow() ?? undefined) : undefined
+    return view ? workflowOutline(view, workflowCardCut(props.block.status), workflowLive(), workflowRow() ?? undefined) : undefined
   })
   const workflowCardModel = createMemo(() => {
     const folded = outline()

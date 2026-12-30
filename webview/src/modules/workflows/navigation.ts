@@ -4,7 +4,7 @@ import { workflowRunState } from "../../../../src/protocol/client/work/workflow/
 import { entryShowing, sessionOf } from "../../client/session/navigation/history-place.js"
 import { LEVEL_KEY, pushedOver, type HistoryEntryState } from "../../app/screens/screen-stack.js"
 import type { SessionLink } from "../../client/session/navigation/session-navigation.js"
-import type { WorkflowReading } from "./inspection.js"
+import { planOf, type WorkflowReading } from "./inspection.js"
 import type { SessionSummary } from "../../client/session/view-state.js"
 
 export interface WorkflowAgentViewTarget extends WorkflowAgentTarget {
@@ -41,9 +41,10 @@ export function createWorkflowAgentAdoption(
     const row = selected()
     const member = row?.workflowMembership
     const current = reading()
-    if (!member || !current.detail || current.view?.attemptsStatus !== "loaded" || row?.id === undefined) return
-    const attempt = current.view.attempts.find(candidate => candidate.id === member.attemptId)
-    const nodeId = attempt?.agentNodeId ?? current.view.tree.nodes.find(node => node.kind === "agent" && node.currentAttemptId === member.attemptId)?.id
+    const plan = planOf(current)
+    if (!member || !current.detail || plan === undefined || row?.id === undefined) return
+    const attempt = plan.attempts.find(candidate => candidate.id === member.attemptId)
+    const nodeId = attempt?.agentNodeId ?? plan.tree.nodes.find(node => node.kind === "agent" && node.currentAttemptId === member.attemptId)?.id
     if (!nodeId) return
     navigation.adoptAgent(member.workflowId, openedFrom() ?? current.detail.launchedFrom.parentSessionId, {
       agentNodeId: nodeId, follow: false, historySessionId: row.id,
@@ -71,7 +72,7 @@ const browserHistory = (): HistoryPort => ({
   removePopStateListener: listener => window.removeEventListener("popstate", listener),
 })
 export function workflowCut(reading: WorkflowReading) {
-  return workflowRunState(reading.view?.attemptsStatus === "loaded" ? reading.view.state : undefined, reading.detail, reading.live).label
+  return workflowRunState(planOf(reading)?.state, reading.detail, reading.live).label
 }
 
 /** Where the person is in a workflow's views: the place of the history entry
@@ -104,13 +105,15 @@ export function createWorkflowNavigation(options: {
   const place = createMemo(() => here()?.place)
   const modelOf = (target: WorkflowAgentTarget) => {
     const reading = options.reading()
-    return reading.view?.attemptsStatus === "loaded" ? workflowAgentModel(reading.view, target, workflowCut(reading), reading.live) : undefined
+    const plan = planOf(reading)
+    return plan ? workflowAgentModel(plan, target, workflowCut(reading), reading.live) : undefined
   }
   const model = createMemo(() => { const current = place(); return current?.kind === "agent" ? modelOf(current.target) : undefined })
-  /** The session that `current` shows; `agent` resolves its agent's model. */
-  function shownSession(current: WorkflowPlace, agent: (target: WorkflowAgentTarget) => { readonly sessionId?: string } | undefined): string | undefined {
+  /** The session that `current` shows; `agent` resolves its agent's model. A
+   *  new attempt that waits for its session keeps the agent's earlier one. */
+  function shownSession(current: WorkflowPlace, agent: (target: WorkflowAgentTarget) => { readonly shownSessionId?: string } | undefined): string | undefined {
     if (current.kind === "card") return current.chatSessionId
-    return current.target.historySessionId ?? agent(current.target)?.sessionId
+    return current.target.historySessionId ?? agent(current.target)?.shownSessionId
   }
   const sessionId = createMemo(() => { const current = place(); return current?.kind === "agent" ? shownSession(current, model) : undefined })
   const modelAt = (next: WorkflowPlace) => next.kind === "agent" ? modelOf(next.target) : undefined
@@ -176,7 +179,11 @@ export function createWorkflowNavigation(options: {
       // Chat, leaves it, so nothing the place follows can move the selection
       // or rewrite the entry of the session the person went to.
       case "selected":
-        if (at && event.sessionId !== at.named) setHere(undefined)
+        if (!at || event.sessionId === at.named) return
+        // The local page selects a popped entry's session before this module
+        // hears the pop, so the person is at that entry's place already.
+        if (placeOf(port.state) && sessionOf(port.state) === event.sessionId) step({ kind: "pop", state: port.state })
+        else setHere(undefined)
         return
       // The view moved: a following agent's item reached its next agent, or
       // an agent's session became known.
@@ -198,6 +205,8 @@ export function createWorkflowNavigation(options: {
   createEffect(on(options.selected, id => transition({ kind: "selected", sessionId: id }), { defer: true }))
   return {
     place, model, sessionId,
+    /** The session that the page shows while the person is at the place. */
+    named: () => here()?.named,
     openCard(workflowId: string, chatSessionId: string) { transition({ kind: "open", place: { kind: "card", workflowId, chatSessionId }, history: "push" }) },
     openAgent(workflowId: string, chatSessionId: string, target: WorkflowAgentViewTarget, origin: "chat" | "card") {
       transition({ kind: "open", place: { kind: "agent", workflowId, chatSessionId, target, origin }, history: place()?.kind === "agent" ? "replace" : "push" })
@@ -211,8 +220,9 @@ export function createWorkflowNavigation(options: {
     move(direction: 1 | -1) {
       const current = place()
       const reading = options.reading()
-      if (current?.kind !== "agent" || reading.view?.attemptsStatus !== "loaded") return false
-      const next = workflowAgentMove(reading.view, model(), direction, workflowCut(reading), reading.live)
+      const plan = planOf(reading)
+      if (current?.kind !== "agent" || plan === undefined) return false
+      const next = workflowAgentMove(plan, model(), direction, workflowCut(reading), reading.live)
       if (!next) return false
       transition({ kind: "open", place: { ...current, target: next }, history: "replace" })
       return true

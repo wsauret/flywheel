@@ -13,7 +13,9 @@ import { keyedRows } from "../../app/controls/keyed-rows.js"
 import { focusUnconfirmed } from "../../app/controls/row-focus.js"
 import { AgentLineCells } from "../../app/transcript/blocks/agents/agent-line.js"
 import { createSessionReading, type SessionReadingSource } from "../../client/reading/session-reading.js"
-import { sessionServingLabel, type RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
+import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
+import { READING, type Reading } from "../../../../src/protocol/client/reading.js"
+import { createAgentModelLabels } from "../../../../src/protocol/client/work/workflow/workflow-agent-labels.js"
 
 type AgentGroupBlock = Extract<FrontendOutputBlock, { kind: "agentGroup" }>
 type WorkflowCardModel = NonNullable<AgentGroupBlock["card"]>
@@ -297,7 +299,7 @@ export function WorkflowCard(props: {
   readonly roles: SessionReadingSource<RoleAssignmentView>
   /** The pair that an agent that has not started starts with, by agent
    *  node id, which a line asks for only while its agent `configures`. */
-  readonly pendingModel?: (agentNodeId: string) => string | undefined
+  readonly pendingModel?: (agentNodeId: string) => Reading<string | undefined>
   /** Opens the workflow. The full-size card passes none, since the
    *  workflow is open, and neither does a card whose run is gone. */
   readonly onOpen?: (() => void) | undefined
@@ -320,10 +322,10 @@ export function WorkflowCard(props: {
     return [...ids]
   }
   const readings = mapArray(shownSessions, id => {
-    const view = createSessionReading(() => id, props.roles)
-    return [id, createMemo(() => sessionServingLabel(view()))] as const
+    return [id, createSessionReading(() => id, props.roles)] as const
   })
   const bySession = createMemo(() => new Map(readings()))
+  const labels = createAgentModelLabels()
   const lines = createMemo(() => workflowCardLines(props.card, {
     status: props.status,
     live: props.live,
@@ -331,11 +333,11 @@ export function WorkflowCard(props: {
     copy: props.copy,
     ...(props.choices === undefined ? {} : { choices: props.choices }),
     outline: props.full?.outline ?? props.outline,
-    modelLabel: (id, configures) => {
-      const session = props.sessions.get(id)
-      if (session !== undefined) return bySession().get(session)?.()
-      return configures ? props.pendingModel?.(id) : undefined
-    },
+    modelLabel: (id, configures) => labels(id, {
+      sessionId: props.sessions.get(id),
+      roles: (session) => bySession().get(session)?.(),
+      pending: () => configures && props.pendingModel ? props.pendingModel(id) : READING,
+    }),
   }))
   const upcoming = createMemo(() => {
     if (props.full || workflowCardSettled(props.status)) return

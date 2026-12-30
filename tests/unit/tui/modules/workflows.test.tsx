@@ -6,6 +6,8 @@ import { createRuntimeUiPatchSequencer } from "../../../../src/orchestration/app
 import { rolesCursor, type RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { MODULE_DOMAIN_BINDINGS } from "../../../../src/protocol/client/modules/module-domain.js"
+import { workflowCard } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
+import { workflowOutline } from "../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowLiveCursor, workflowViewCursor } from "../../../../src/protocol/modules/workflows.js"
 import { normalizeChatInput } from "../../../../src/infra/substrate/events/chat-input.js"
 import type { LaunchModalRoute } from "../../../../src/infra/update/distribution/launch-state.js"
@@ -51,7 +53,9 @@ function runtime(initial: LoadedWorkflowView) {
   const reads: RuntimeQuery[] = []
   let view = initial
   let live: readonly WorkflowAgentLive[] = []
-  const run = workflowDetail({ workflowId: "run", workflowState: "running", admittedActions: ["workflow.interrupt", "workflow.stop"] })
+  let rolesHeld = Promise.resolve()
+  let modelRowsAnswer: Promise<boolean> = Promise.resolve(true)
+  let run = workflowDetail({ workflowId: "run", workflowState: "running", admittedActions: ["workflow.interrupt", "workflow.stop"] })
   const member = viewerSurface("workflow-agent").summary()!
   if (member.kind !== "workflow-agent") throw new Error("expected a workflow agent row")
   const memberRow = { ...member, id: "scout-session", workflowMembership: { kind: "attempt" as const, workflowId: "run", attemptId: "scout" } }
@@ -66,9 +70,9 @@ function runtime(initial: LoadedWorkflowView) {
     workflowDetail: () => ({ snapshotPosition: at(MODULE_DOMAIN_BINDINGS.workflow_detail.cursor("run")), view: run }),
     workflowViewSnapshot: () => ({ snapshotPosition: at(workflowViewCursor("run")), view }),
     workflowLiveSnapshot: () => ({ snapshotPosition: at(workflowLiveCursor("run")), view: { agents: live } }),
-    roleSnapshot: ({ sessionIds }) => ({ snapshotPosition: 0, views: sessionIds.map((sessionId) => ({ sessionId, view: serving("serving-model") })) }),
+    roleSnapshot: async ({ sessionIds }) => { await rolesHeld; return { snapshotPosition: 0, views: sessionIds.map((sessionId) => ({ sessionId, view: serving("serving-model") })) } },
     "workflow.modelRecords": () => ({ records: view.attempts.map(({ definitionId }) => ({ phaseId: definitionId, definitionId, roleId: definitionId })) }),
-    modelAssignments: ({ slots }) => slots.map((slot) => ({ slot, label: "Agent", model: "pending-model", effort: "low", modelSource: "default", matchesInheritedPair: true, configured: { kind: "absent" } })),
+    modelAssignments: async ({ slots }) => !await modelRowsAnswer ? [] : slots.map((slot) => ({ slot, label: "Agent", model: "pending-model", effort: "low", modelSource: "default", matchesInheritedPair: true, configured: { kind: "absent" } })),
   })
   const scripted = new Set<RuntimeQuery["type"]>(["sessionDetail", "workflowDetail", "workflowViewSnapshot", "workflowLiveSnapshot", "roleSnapshot", "workflow.modelRecords", "modelAssignments"])
   const client: Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane"> = {
@@ -83,6 +87,20 @@ function runtime(initial: LoadedWorkflowView) {
   }
   return {
     client, reads, publish,
+    /** Keeps each later role reading unanswered until the returned call. */
+    holdRoles() { const roles = Promise.withResolvers<void>(); rolesHeld = roles.promise; return roles.resolve },
+    /** Changes the models that the profile can use, and keeps the settings that are read again unanswered until the
+     *  returned call says whether the agents have a row. */
+    changeCatalog(eligibilityRevision: number) {
+      const rows = Promise.withResolvers<boolean>()
+      modelRowsAnswer = rows.promise
+      run = { ...run, auth: {
+        eligibilityRevision, providers: [], warnings: [], profile: { id: "work", displayName: "Work", source: "default", availableProfiles: [] },
+        subscriptionSpendConsent: { kind: "available", profileId: "work", usageGeneration: 0, authorityIncarnation: "test", authorityRevision: 0, accounts: [] },
+      } }
+      publish({ cursor: MODULE_DOMAIN_BINDINGS.workflow_detail.cursor("run"), payload: { kind: "workflow_detail.changed", view: run } })
+      return rows.resolve
+    },
     setPlan(next: LoadedWorkflowView) { view = next; publish({ cursor: workflowViewCursor("run"), payload: { kind: "workflow_view.updated", workflowView: next } }) },
     setLive(next: WorkflowAgentLive) { live = [next]; publish({ cursor: workflowLiveCursor("run"), payload: { kind: "workflow_live.changed", agents: [next], order: [next.sessionId] } }) },
   }
@@ -90,7 +108,7 @@ function runtime(initial: LoadedWorkflowView) {
 
 /** Mounts the module's real client over real caches, with one chat, `sessionId`,
  *  that holds the card and one that does not. An open viewer covers both. */
-async function mountChats(fake: ReturnType<typeof runtime>, front: "card" | "other", { block = card, sessionId = "chat" }: { readonly block?: AgentGroupBlock; readonly sessionId?: string } = {}) {
+async function mountChats(fake: ReturnType<typeof runtime>, front: "card" | "other", { block: initial = card, sessionId = "chat" }: { readonly block?: AgentGroupBlock; readonly sessionId?: string } = {}) {
   const observers = new Set<(sessionId: string, change: TranscriptChange) => void>()
   return createRoot(async (dispose) => {
     const roles = createRoleCache({ appService: fake.client })
@@ -114,10 +132,11 @@ async function mountChats(fake: ReturnType<typeof runtime>, front: "card" | "oth
       composer: viewerComposer(), openWorkflowModels: refuse,
     })
     const [tab, setTab] = createSignal(front)
+    const [block, setBlock] = createSignal(initial)
     const viewer = () => { const element = layers.viewer.stack.at(-1)?.element; return typeof element === "function" ? element() : element }
     const render = await testRender(() => <TickPoolProvider><ThemeProvider mode="dark"><RowWidthProvider value={{ width: () => 100, report: () => {} }}>
       <NavigationProvider value={(uri) => { void client.openUri(uri) }}><Show when={layers.viewer.stack.length === 0} fallback={viewer()}>
-        {client.provide(() => <Show when={tab() === "card"} fallback={<text>other chat</text>}>{client.activity!.render({ block })}</Show>)}
+        {client.provide(() => <Show when={tab() === "card"} fallback={<text>other chat</text>}>{client.activity!.render({ get block() { return block() } })}</Show>)}
       </Show></NavigationProvider>
     </RowWidthProvider></ThemeProvider></TickPoolProvider>, { width: 102, height: 30 })
     const frame = async () => { await Bun.sleep(0); await render.renderOnce(); return render.captureCharFrame() }
@@ -125,7 +144,7 @@ async function mountChats(fake: ReturnType<typeof runtime>, front: "card" | "oth
       deliver(change: TranscriptChange) { for (const observe of observers) observe("chat", change) },
       /** Shows a chat and answers its first frame. */
       async show(next: "card" | "other") { setTab(next); await render.renderOnce(); return render.captureCharFrame() },
-      navigated, client, frame, toasts, returned,
+      navigated, client, frame, toasts, returned, setBlock,
       /** Puts another chat in front, as a tab does. */
       switchTo(id: string) { inView = id },
       type(text: string) { layers.viewer.paste(text) },
@@ -185,6 +204,97 @@ it("a workflow and an agent that start while their chat is hidden are complete i
     await Bun.sleep(0)
     expect(await chats.show("card")).toBe(first)
     expect(fake.reads).toEqual([])
+  } finally { chats.dispose() }
+})
+
+it("an agent that starts or gets a new attempt keeps the model that its line showed until the reading of its new session lands", async () => {
+  const fake = runtime(plan(agent("scout", "scout-session"), agent("report")))
+  const chats = await mountChats(fake, "card")
+  try {
+    await Bun.sleep(0)
+    expect(await chats.frame()).toMatch(/report\s+pending-model low/)
+    const release = fake.holdRoles()
+    fake.setPlan(plan(agent("scout", "scout-again"), agent("report", "report-session")))
+    const during = await chats.frame()
+    expect(during).toMatch(/scout\s+serving-model high/)
+    expect(during).toMatch(/report\s+pending-model low/)
+    release()
+    await Bun.sleep(0)
+    expect(await chats.frame()).toMatch(/report\s+serving-model high/)
+  } finally { chats.dispose() }
+})
+
+it("a card keeps the model of each agent when its run completes", async () => {
+  const fake = runtime(plan(agent("scout", "scout-session"), agent("report", "report-session")))
+  const chats = await mountChats(fake, "card")
+  try {
+    await Bun.sleep(0)
+    expect(await chats.frame()).toMatch(/report\s+serving-model high/)
+    chats.setBlock({ ...copy("completed"), copied: undefined })
+    expect(await chats.frame()).toMatch(/✓ scout\s+serving-model high/)
+  } finally { chats.dispose() }
+})
+
+it.each(["cancelled", "stopped", "completed", "skipped"] as const)("an agent that can no longer start loses the model that it waited with: %s", async (end) => {
+  const start = plan(agent("scout", "scout-session"), agent("report"))
+  const fake = runtime(start)
+  const chats = await mountChats(fake, "card")
+  try {
+    await Bun.sleep(0)
+    expect(await chats.frame()).toMatch(/report\s+pending-model low/)
+    if (end === "skipped") fake.setPlan({ ...start, tree: { ...start.tree, nodes: start.tree.nodes.map((node) => node.id === "report" ? { ...node, disposition: "skipped" } : node) } })
+    else chats.setBlock({ ...card, status: end, card: workflowCard(workflowOutline(start), { settled: true }) })
+    const after = await chats.frame()
+    expect(after).toMatch(/scout\s+serving-model high/)
+    expect(after).toContain("report")
+    expect(after).not.toContain("pending-model")
+  } finally { chats.dispose() }
+})
+
+it("an agent that has started but has no session yet keeps the model that it waited with", async () => {
+  const fake = runtime(plan(agent("scout", "scout-session"), agent("report")))
+  const chats = await mountChats(fake, "card")
+  try {
+    await Bun.sleep(0)
+    expect(await chats.frame()).toMatch(/report\s+pending-model low/)
+    fake.setPlan(plan(agent("scout", "scout-session"), { ...agent("report"), status: "running", startedAt: 1_000 }))
+    expect(await chats.frame()).toMatch(/report\s+pending-model low/)
+  } finally { chats.dispose() }
+})
+
+it("an agent that waits keeps its model while the run's settings are read again, and loses it when they name none", async () => {
+  const fake = runtime(plan(agent("scout", "scout-session"), agent("report")))
+  const chats = await mountChats(fake, "card")
+  try {
+    await Bun.sleep(0)
+    expect(await chats.frame()).toMatch(/report\s+pending-model low/)
+    const asked = fake.reads.filter(({ type }) => type === "modelAssignments").length
+    const answerRows = fake.changeCatalog(2)
+    expect(await chats.frame()).toMatch(/report\s+pending-model low/)
+    expect(fake.reads.filter(({ type }) => type === "modelAssignments")).toHaveLength(asked + 1)
+    answerRows(false)
+    await Bun.sleep(0)
+    const after = await chats.frame()
+    expect(after).toMatch(/scout\s+serving-model high/)
+    expect(after).toContain("report")
+    expect(after).not.toContain("pending-model")
+  } finally { chats.dispose() }
+})
+
+it("a phase that folds as its run completes keeps the model that its agents share", async () => {
+  const attempts = [agent("lint", "lint-session"), agent("types", "types-session")]
+  const fake = runtime({ ...plan(...attempts), tree: { nodes: [
+    { id: "gates", kind: "phase", form: "parallel", phaseId: "gates", label: "Gates", parentId: null, disposition: "running" },
+    ...attempts.map(({ id }) => ({ id, kind: "agent" as const, definitionId: id, label: id, parentId: "gates", disposition: "running" as const, attempts: 1, currentAttemptId: id })),
+  ] } })
+  const chats = await mountChats(fake, "card")
+  try {
+    await Bun.sleep(0)
+    expect(await chats.frame()).toMatch(/gates.*serving-model high/)
+    chats.setBlock({ ...card, status: "completed", card: { done: 2, total: 2, failed: 0, finishedFailed: 0, running: 0, parked: 0, before: 0, after: 0, phases: [
+      { key: "gates", phaseId: "gates", name: "Gates", form: "parallel", state: "done", done: 2, total: 2, failed: 0, agentCount: 2 },
+    ] } })
+    expect(await chats.frame()).toMatch(/✓ gates.*serving-model high/)
   } finally { chats.dispose() }
 })
 

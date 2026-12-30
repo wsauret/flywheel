@@ -247,6 +247,8 @@ export function mountWorkflowIdentity(inline = false) {
     let reading: RoleAssignmentView = { assignments: { chat: { model: "wrong-chat", effort: "low" } }, serving: { slot: { kind: "role", roleId: "brief.x.at.agent" }, selection: { model: "worker-model", effort: "high" } } }
     const roleListeners = new Set<(view: RoleAssignmentView | undefined) => void>()
     const [mixed, setMixed] = createSignal(false)
+    /** The readings that a session's roles wait for. */
+    const unread = new Map<string, Set<(view: RoleAssignmentView | undefined) => void>>()
     const actions: unknown[] = []
     insert(root, createComponent(WorkflowCard, {
       get card() { return workflowCard(outline(), { settled: false, size: inline ? "inline" : "full" }) },
@@ -255,11 +257,12 @@ export function mountWorkflowIdentity(inline = false) {
       now: () => 0,
       get sessions() { return new Map(outline().phases.flatMap(phase => phase.agents.flatMap(agent => agent.sessionId === undefined ? [] : [[agent.agentNodeId, agent.sessionId] as const]))) },
       roles: {
-        get: () => reading,
-        subscribe: (id, listener) => { if (id !== "leaf-2") roleListeners.add(listener); listener(reading); return () => { roleListeners.delete(listener) } },
+        get: id => unread.has(id) ? undefined : reading,
+        subscribe: (id, listener) => { const waiting = unread.get(id); if (waiting) { waiting.add(listener); return () => { waiting.delete(listener) } } if (id !== "leaf-2") roleListeners.add(listener); listener(reading); return () => { roleListeners.delete(listener) } },
       },
       get full() { return inline ? undefined : { outline: outline(), chosen: () => undefined, onSelect() {} } },
       onAction(action) { actions.push(action) },
+      pendingModel: () => ({ kind: "ready", value: "pending-model low" }),
     }))
     const row = () => nodes(root).find((node) => String(node.properties.class).startsWith("workflow-card-phase state-running") && textContent(node).includes("survey"))
     return {
@@ -278,6 +281,21 @@ export function mountWorkflowIdentity(inline = false) {
       refresh: async () => { setView((current) => structuredClone(current)); await tick() },
       completeCell: async () => {
         setView((current) => ({ ...current, tree: { ...current.tree, nodes: current.tree.nodes.map((node) => node.id === "leaf" ? { ...node, disposition: "completed" } : node) } }))
+        await tick()
+      },
+      /** Puts the first listed agent at an attempt that waits, or that runs in a session whose roles no one read yet. */
+      attempt: async (sessionId?: string) => {
+        if (sessionId !== undefined) unread.set(sessionId, new Set())
+        const { sessionId: _last, ...base } = attempt
+        const next = { ...base, id: "leaf", definitionId: "survey", briefId: "survey", ...(sessionId === undefined ? { status: "pending" as const } : { sessionId }) }
+        setView((current) => ({ ...current, attempts: current.attempts.map((entry) => entry.id === "leaf" ? next : entry),
+          tree: { ...current.tree, nodes: current.tree.nodes.map((node) => node.id === "leaf" ? { ...node, disposition: sessionId === undefined ? "pending" : "running" } : node) } }))
+        await tick()
+      },
+      answerRoles: async (sessionId: string) => {
+        const waiting = unread.get(sessionId)
+        unread.delete(sessionId)
+        for (const listener of waiting ?? []) listener(reading)
         await tick()
       },
       attention: async (id: string) => {
@@ -460,8 +478,8 @@ export function mountWorkflowAgent() {
     } })
     insert(root, createComponent(AgentHeader, {
       host, place: () => ({ kind: "agent", workflowId: "workflow", chatSessionId: "chat", target: { agentNodeId: "leaf", follow: true }, origin: "card" }), model,
-      reading: () => ({ detail: undefined, view: { attemptsStatus: "loaded", name: "Map Run", attempts: [], tree: { nodes: [] } }, live: live() }),
-      back() {}, move() {}, history() {},
+      reading: () => ({ detail: undefined, plan: currentHeld({ attemptsStatus: "loaded", name: "Map Run", attempts: [], tree: { nodes: [] } }), live: live() }),
+      back() {}, move() {}, history() {}, onRetry() {},
     }))
     return {
       dispose() {

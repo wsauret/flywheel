@@ -11,6 +11,8 @@ import { stringDiscriminatorLiterals } from "../../rpc/schema-union.js"
 export interface ModuleDomainSnapshot<View> {
   readonly snapshotPosition: RuntimePosition
   readonly view: View | null
+  /** Why the runtime could not read the view, when that is its answer. */
+  readonly failure?: string | undefined
 }
 
 export interface ModuleDomainBinding<Domain extends string, Scope extends "session" | "workspace" | "workflow", Patch, View> {
@@ -25,6 +27,8 @@ export interface ModuleDomainBinding<Domain extends string, Scope extends "sessi
   isPayload(payload: RuntimeUiPatchPayload): payload is RuntimeUiPatchPayload & Patch
   /** Folds one patch into the view the client holds. */
   payloadView(payload: Patch, current: View | undefined): View | null
+  /** Why the runtime could not read the view, when a patch says so. */
+  payloadFailure(payload: Patch): string | undefined
 }
 
 export type ModuleDomainBindingOf<D extends AnyProtocolDomain> = D extends ProtocolDomain<infer Domain, infer Scope, infer _Spec, infer _Snapshot, infer Patch, infer View>
@@ -50,10 +54,11 @@ function bindModuleDomain(domain: ProtocolModuleDomain): ModuleDomainBindingOf<A
     },
     async read(client, sessionId) {
       const snapshot = await client.query(protocolModuleQuery(domain, sessionId))
-      return { snapshotPosition: snapshot.snapshotPosition, view: entry.view.snapshot(snapshot) }
+      return { snapshotPosition: snapshot.snapshotPosition, view: entry.view.snapshot(snapshot), failure: entry.view.failure?.(snapshot) }
     },
     isPayload: (payload): payload is typeof payload => kinds.has(payload.kind),
     payloadView: (payload, current) => entry.view.patch(payload, current),
+    payloadFailure: (payload) => entry.view.failure?.(payload),
   }
 }
 

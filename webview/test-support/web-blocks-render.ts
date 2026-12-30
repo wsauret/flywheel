@@ -10,6 +10,7 @@ import { Block, createToolPresentation, TurnFoldBlock } from "../src/app/transcr
 import { foldWebTurns } from "../src/client/session/residents/turn-folds.js"
 import { CompactToolRow } from "../src/app/transcript/blocks/compact-tool-row.js"
 import type { RunRow } from "../../src/protocol/client/chat/transcript/tool-run-category.js"
+import { READING } from "../../src/protocol/client/reading.js"
 import { foldTranscript } from "../../src/protocol/client/chat/transcript/transcript-model.js"
 import { isReviewNotice } from "../../src/protocol/transcript/review-notice.js"
 import { blockEndTimes, presentWebTranscript } from "../src/client/session/residents/tool-runs.js"
@@ -29,7 +30,7 @@ import type { WebModuleClient } from "../src/web-module-client.js"
 
 const workflows: WorkflowsClient = {
   host: fakeWebModuleHost(), choices: () => undefined, choose() {}, place: () => undefined, control() {}, open() {},
-  configure() {}, models: { pendingLabel: () => undefined },
+  configure() {}, models: { pendingLabel: () => READING },
   subscribe: () => Object.assign(() => {}, { update() {} }),
 }
 const workflowExtension: WebModuleClient = {

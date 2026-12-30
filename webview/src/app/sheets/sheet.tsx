@@ -271,6 +271,13 @@ function SheetNotUpdated(props: { readonly marks: readonly ReadingMark[] }) {
   )
 }
 
+/** Says why the reading of a page outside a sheet was not updated, with Retry. The page places it where it moves no
+ *  row. */
+export function ReadingNotUpdated(props: { readonly of: Held<unknown>; readonly onRetry: () => void }) {
+  const newer = createMemo(() => newerOf(props.of))
+  return <SheetNotUpdated marks={[{ newer, retry: () => props.onRetry() }]} />
+}
+
 /** Whether the `ReadingView` around a control takes it away: its content is another scope's, which leaves when the wanted
  *  scope answers, or it has no content any more. For a cleanup, so it reads no reactive value. */
 export const ReadingTakesAway = createContext<() => boolean>()
