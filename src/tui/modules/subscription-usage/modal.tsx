@@ -154,7 +154,7 @@ function TabsRow(props: { status: UsageStatusLine; width: number; children: JSX.
 function Choices<T extends string>(props: { items: readonly T[]; active: T | undefined; label?: (item: T) => string; disabled?: boolean; onSelect: (item: T) => void }) {
   const { theme } = useTheme()
   const label = (item: T) => props.label?.(item) ?? item
-  return <box flexDirection="row" gap={2}><For each={props.items}>{(item) => <box onMouseDown={() => !props.disabled && props.onSelect(item)}><text fg={item === props.active ? theme.primary : theme.textMuted} attributes={item === props.active ? BOLD : undefined}>{item === props.active ? `[${label(item)}]` : label(item)}</text></box>}</For></box>
+  return <box flexDirection="row" gap={2}><For each={props.items}>{(item) => <box onMouseDown={() => !props.disabled && props.onSelect(item)}><text selectable={false} fg={item === props.active ? theme.primary : theme.textMuted} attributes={item === props.active ? BOLD : undefined}>{item === props.active ? `[${label(item)}]` : label(item)}</text></box>}</For></box>
 }
 /** A metered key has no allowance: its reading is the balance its provider reports, else why there is none. */
 function meteredStatus(observation: UsageSubscriptionObservation | undefined): string { return observation === undefined ? "Pay per use" : "metrics" in observation ? prepaidBalances(observation)[0] ?? "Pay per use" : observationStatus(observation) }
@@ -308,7 +308,7 @@ function AccountsView(props: Pick<UsageModalProps, "accounts" | "auth" | "showDe
         <scrollbox ref={attachRail} width={MIN_ACCOUNT_RAIL_WIDTH} maxHeight={props.maxHeight} viewportCulling={true}><box width={MIN_ACCOUNT_RAIL_WIDTH} flexDirection="column" gap={1}><Key each={sources()} by="sourceId">{(source) => <RailItem source={source()} />}</Key></box></scrollbox>
         <Detail />
       </box>}>
-        <box flexDirection="column"><box flexDirection="row" justifyContent="space-between"><box onMouseDown={selectPrevious}><text fg={theme.textMuted} overflow="hidden" wrapMode="none" truncate>{previous() ? "↑ previous" : ""}</text></box><text fg={theme.primary} attributes={BOLD} overflow="hidden" wrapMode="none" truncate>{`${selectedIndex() + 1}/${sources().length} ${selected()?.label ?? ""}`}</text><box onMouseDown={selectNext}><text fg={theme.textMuted} overflow="hidden" wrapMode="none" truncate>{nextSource() ? "↓ next" : ""}</text></box></box><Detail /></box>
+        <box flexDirection="column"><box flexDirection="row" justifyContent="space-between"><box onMouseDown={selectPrevious}><text selectable={false} fg={theme.textMuted} overflow="hidden" wrapMode="none" truncate>{previous() ? "↑ previous" : ""}</text></box><text fg={theme.primary} attributes={BOLD} overflow="hidden" wrapMode="none" truncate>{`${selectedIndex() + 1}/${sources().length} ${selected()?.label ?? ""}`}</text><box onMouseDown={selectNext}><text selectable={false} fg={theme.textMuted} overflow="hidden" wrapMode="none" truncate>{nextSource() ? "↓ next" : ""}</text></box></box><Detail /></box>
       </Show>
     </Show>
   </box>
@@ -447,7 +447,7 @@ function UsageFooter(props: UsageModalProps & { width: number; height: number })
       const parts = createMemo(() => line().split("r refresh"))
       return <box flexDirection="row">
         <text fg={theme.textMuted} content={parts()[0] ?? ""} />
-        <box onMouseDown={props.onRefresh}><text fg={theme.primary} content={parts()[1] === undefined ? "" : "r refresh"} /></box>
+        <box onMouseDown={props.onRefresh}><text selectable={false} fg={theme.primary} content={parts()[1] === undefined ? "" : "r refresh"} /></box>
         <text fg={theme.textMuted} content={parts()[1] ?? ""} />
       </box>
     }}</Index>

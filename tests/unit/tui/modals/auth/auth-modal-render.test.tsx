@@ -9,7 +9,7 @@ import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { createSignal } from "solid-js"
 import type { AuthView } from "../../../../../src/tui/modals/auth/auth-modal-options.js"
 
-const [{ testRender }, { createComponent }, { ThemeProvider }, { AuthModal }, { buildAuthRows }] = await Promise.all([
+const [{ testRender, clickControl }, { createComponent }, { ThemeProvider }, { AuthModal }, { buildAuthRows }] = await Promise.all([
   import("../../../../helpers/tui-render.js"),
   import("solid-js/web"),
   import("../../../../../src/tui/context/theme.js"),
@@ -264,7 +264,8 @@ describe("AuthModal provider settings", () => {
     }
   })
 
-  it("renders the exact-account OpenRouter free-route preference", async () => {
+  it("toggles the exact-account OpenRouter free-route preference without selecting its label", async () => {
+    let toggles = 0
     const option = {
       id: "openrouter" as const, label: "OpenRouter API Key", kind: "singleton" as const, source: "stored_key" as const, expired: false,
       loginMethod: "api-key" as const, modelSelectionAvailable: true, accounts: [], capabilityAccounts: [], group: "model" as const,
@@ -279,11 +280,9 @@ describe("AuthModal provider settings", () => {
             target: { kind: "provider", modelTarget: { kind: "singleton", providerId: option.id } },
             freeRoutes: { enabled: true, eligibilityRevision: 2, changing: false },
           },
-          rows: [],
-          cursor: 0,
-          inputPresentation: EMPTY_PRESENTATION,
-          onSelect: noOp,
-          onClose: noOp,
+          onToggleFreeRoutes: () => { toggles++ },
+          rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION,
+          onSelect: noOp, onClose: noOp,
         })
       },
     }), { width: 80, height: 20 })
@@ -293,6 +292,10 @@ describe("AuthModal provider settings", () => {
       expect(frame).toContain("Routing")
       expect(frame).toContain("[x] Include and prefer free routes")
       expect(frame).toContain("f free routes · r replace key")
+      const lines = frame.split("\n")
+      const y = lines.findIndex(line => line.includes("Include and prefer free routes"))
+      await clickControl(result, lines[y]!.indexOf("prefer"), y)
+      expect(toggles).toBe(1)
     } finally {
       result.renderer.destroy()
     }

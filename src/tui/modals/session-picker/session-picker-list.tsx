@@ -336,9 +336,9 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
       <Show when={addRow() && !props.renaming}>
         <box flexShrink={0} height={addProjectLines(props.result, props.rowWidth, props.renaming)} width={props.rowWidth} selectable={false} onMouseDown={chooseAdd}>
           <box position="absolute" top={0} left={1} width={props.rowWidth - 2} height={1} backgroundColor={addSelected() ? props.theme.backgroundDrawerSelected : quietBlock(props.theme)} />
-          <text position="absolute" top={0} left={0} fg={props.theme.primary}>{addSelected() ? ">" : " "}</text>
-          <text position="absolute" top={0} left={LIST_MARGIN} fg={addSelected() ? props.theme.selectedListItemText : props.theme.text} attributes={BOLD}>{ADD_PROJECT_COPY.action}</text>
-          <text position="absolute" top={0} right={LIST_MARGIN} fg={props.theme.textMuted}>{SESSION_LIST_KEYS.addProject.key}</text>
+          <text selectable={false} position="absolute" top={0} left={0} fg={props.theme.primary}>{addSelected() ? ">" : " "}</text>
+          <text selectable={false} position="absolute" top={0} left={LIST_MARGIN} fg={addSelected() ? props.theme.selectedListItemText : props.theme.text} attributes={BOLD}>{ADD_PROJECT_COPY.action}</text>
+          <text selectable={false} position="absolute" top={0} right={LIST_MARGIN} fg={props.theme.textMuted}>{SESSION_LIST_KEYS.addProject.key}</text>
           <Show when={props.result.meaning}>{(meaning) => <text position="absolute" top={1} left={LIST_MARGIN} width={footerWidth(props.rowWidth)} overflow="hidden" wrapMode="word" fg={props.theme.textMuted}>{meaning()}</text>}</Show>
         </box>
       </Show>

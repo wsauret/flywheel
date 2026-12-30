@@ -4,7 +4,7 @@ import { describe, expect, it, mock } from "bun:test"
 import { Renderable, ScrollBoxRenderable, TextAttributes } from "@opentui/core"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
-const [{ testRender }, { createComponent, mergeProps }, { createStore }, { ThemeProvider }, { UsageModal }, { createModalScrollController }, fixtures] = await Promise.all([import("../../../../helpers/tui-render.js"), import("solid-js/web"), import("solid-js/store"), import("../../../../../src/tui/context/theme.js"), import("../../../../../src/tui/modules/subscription-usage/modal.js"), import("../../../../../src/tui/components/modal/scroll/modal-scroll-controller.js"), import("../../usage-fixtures.js")])
+const [{ testRender, clickControl }, { createComponent, mergeProps }, { createStore }, { ThemeProvider }, { UsageModal }, { createModalScrollController }, fixtures] = await Promise.all([import("../../../../helpers/tui-render.js"), import("solid-js/web"), import("solid-js/store"), import("../../../../../src/tui/context/theme.js"), import("../../../../../src/tui/modules/subscription-usage/modal.js"), import("../../../../../src/tui/components/modal/scroll/modal-scroll-controller.js"), import("../../usage-fixtures.js")])
 type ModalProps = Parameters<typeof UsageModal>[0]
 /** The view's props, with the highlight and the state of the reading as plain values. */
 type Props = Omit<ModalProps, "shownView" | "body" | "selected"> & { selectedSourceId?: string; selectedModel?: string }
@@ -32,14 +32,39 @@ async function frame(overrides: Partial<Props> = {}, width = 120, height = 40): 
   const { result } = await renderUsage(overrides, width, height)
   try { return result.captureCharFrame() } finally { result.renderer.destroy() }
 }
-async function clickText(result: Awaited<ReturnType<typeof testRender>>, text: string): Promise<void> {
+function target(result: Awaited<ReturnType<typeof testRender>>, text: string) {
   const lines = result.captureCharFrame().split("\n")
   const y = lines.findIndex((line) => line.includes(text))
   const x = y < 0 ? -1 : lines[y]?.indexOf(text) ?? -1
   if (x < 0 || y < 0) throw new Error(`Missing mouse target: ${text}`)
+  return { x, y }
+}
+async function clickText(result: Awaited<ReturnType<typeof testRender>>, text: string): Promise<void> {
+  const { x, y } = target(result, text)
   await result.mockMouse.click(x, y)
 }
 describe("Usage account browser", () => {
+  it("moves the brackets without selecting a label and keeps the adjacent status copyable", async () => {
+    const { result, setProps } = await renderUsage({
+      history: fixtures.usageHistory, scrolls: scrollControllers(),
+      onViewChange: view => setProps("view", view),
+      onHistoryRangeChange: range => setProps("historyRange", range),
+    })
+    try {
+      for (const label of ["History", "History", "7d", "Accounts"]) {
+        const { x, y } = target(result, label)
+        await clickControl(result, x + 1, y)
+        const active = result.captureSpans().lines[y]?.spans.find(span => span.text.includes(`[${label}]`))
+        expect(active?.fg.equals(resolveTheme(flywheelTheme, "dark").primary)).toBe(true)
+        expect(active!.attributes & TextAttributes.BOLD).toBe(TextAttributes.BOLD)
+      }
+      const { x, y } = target(result, "As of")
+      await result.mockMouse.pressDown(x, y)
+      await result.mockMouse.moveTo(x + 5, y)
+      await result.mockMouse.release(x + 5, y)
+      expect(result.renderer.getSelection()?.getSelectedText()).toStartWith("As of")
+    } finally { result.renderer.destroy() }
+  })
   it.each([44, 120])("shows only available account actions across views at %s columns", async width => {
     const source = fixtures.usageAccounts.sources[0]!
     if (source.kind !== "subscription" || source.observation.state !== "supported") throw new Error("Expected a supported subscription")
@@ -61,7 +86,8 @@ describe("Usage account browser", () => {
       expect(await footer()).toBe("↑↓ account · pgup/pgdn scroll · c details · tab view · r refresh · esc close")
       setProps("selectedSourceId", "api:openai")
       expect(await footer()).toBe("↑↓ account · tab view · r refresh · esc close")
-      await clickText(result, "r refresh")
+      const refresh = target(result, "r refresh")
+      await clickControl(result, refresh.x, refresh.y)
       expect(onRefresh).toHaveBeenCalledTimes(1)
       setProps("selectedSourceId", "chatgpt:work")
       expect(await footer()).toBe("↑↓ account · pgup/pgdn scroll · c details · tab view · r refresh · esc close")
@@ -225,11 +251,20 @@ describe("Usage account browser", () => {
     expect(await frame({ accounts })).toContain("Window usage unavailable")
   })
   it("uses a bounded narrow account indicator without hiding detail", async () => {
-    const rendered = await frame({}, 36)
-    expect(rendered).toContain("1/4 ChatGPT Work")
-    expect(rendered).toContain("↓ next")
-    expect(rendered).toContain("5-hour limit")
-    expect(rendered.split("\n").every((line) => line.length <= 36)).toBe(true)
+    const { result, setProps } = await renderUsage({ onSourceChange: id => setProps("selectedSourceId", id) }, 36)
+    try {
+      const rendered = result.captureCharFrame()
+      expect(rendered).toContain("1/4 ChatGPT Work")
+      expect(rendered).toContain("↓ next")
+      expect(rendered).toContain("5-hour limit")
+      expect(rendered.split("\n").every((line) => line.length <= 36)).toBe(true)
+      const next = target(result, "↓ next")
+      await clickControl(result, next.x + 2, next.y)
+      expect(result.captureCharFrame()).toContain("2/4")
+      const previous = target(result, "↑")
+      await clickControl(result, previous.x, previous.y)
+      expect(result.captureCharFrame()).toContain("1/4 ChatGPT Work")
+    } finally { result.renderer.destroy() }
   })
   it("reads a metered key's reported balance in its rail row, or that none is left", async () => {
     const metered = fixtures.usageAccounts.sources.find((source) => source.sourceId === "api:openai")
@@ -311,7 +346,7 @@ describe("Usage account browser", () => {
       const y = lines.findIndex((line) => line.includes("Usage") && line.includes("x"))
       const x = y < 0 ? -1 : lines[y]?.lastIndexOf("x") ?? -1
       if (x < 0 || y < 0) throw new Error("Missing close affordance")
-      await result.mockMouse.click(x, y)
+      await clickControl(result, x, y)
       expect(onClose).not.toHaveBeenCalled()
     } finally { result.renderer.destroy() }
   })

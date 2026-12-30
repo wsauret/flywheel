@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { accountReadyView, allowingView, CLOUD_AGENTS_ACCOUNT, CLOUD_AGENTS_NOW, failedBuildView, machinesView, newProjectView, runningView, setupView } from "../../../../fixtures/cloud-agents.js"
+import { clickControl } from "../../../../helpers/tui-render.js"
 import { open } from "./_surface-harness.js"
 
 const theme = resolveTheme(flywheelTheme, "dark")
@@ -19,7 +20,8 @@ test("one confirmation names the account, the price, the files, and the model, a
   await surface.press("return")
   expect(surface.text()).toContain("New AWS resources 1 ▾ S3 bucket flywheel-111122223333 Bucket for the project files, which it keeps for one day")
   expect(surface.text()).not.toContain("IAM role flywheel-build")
-  await surface.press("return")
+  const resources = surface.lines().findIndex(line => line.includes("New AWS resources"))
+  await clickControl(surface.rendered, surface.lines()[resources]!.indexOf("resources"), resources)
   expect(surface.text()).not.toContain("S3 bucket flywheel")
   await surface.goTo("AWS profile")
   // The person chooses another profile from the list of the AWS CLI.
@@ -58,6 +60,12 @@ test("one confirmation names the account, the price, the files, and the model, a
 test("Project scope limits the confirmation to this project", async () => {
   using surface = await open(newProjectView, {}, undefined, "setup")
   await surface.goTo("Projects")
+  const y = surface.lines().findIndex(line => line.includes("This project"))
+  const x = surface.lines()[y]!.indexOf("This project") + 2
+  await clickControl(surface.rendered, x, y)
+  expect(surface.text()).toContain("Projects Each project you open / [This project]")
+  await surface.press("return")
+  expect(surface.text()).toContain("Projects [Each project you open] / This project")
   await surface.press("return")
   expect(surface.text()).toContain("Projects Each project you open / [This project]")
   expect(surface.sent()).toEqual([])

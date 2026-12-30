@@ -232,7 +232,7 @@ function HeadingRow(props: { label: string; first: boolean }) {
 function AddServerRow(props: { active: boolean; onSelect: () => void }) {
   const { theme } = useTheme()
   return <box selectable={false} backgroundColor={props.active ? theme.backgroundElement : undefined} paddingLeft={2} paddingRight={1} onMouseDown={() => props.onSelect()}>
-    <text fg={props.active ? theme.primary : theme.textMuted} overflow="hidden" wrapMode="none">{`${props.active ? ">" : " "} + ${SERVER_COPY.action}`}</text>
+    <text selectable={false} fg={props.active ? theme.primary : theme.textMuted} overflow="hidden" wrapMode="none">{`${props.active ? ">" : " "} + ${SERVER_COPY.action}`}</text>
   </box>
 }
 
@@ -361,7 +361,7 @@ function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider
     <Show when={capability()}>{(cap) => <PaidUse title="Paid use in Flywheel" capability={cap()} detail={detail()} waits={props.waits} onToggle={props.onToggle} />}</Show>
     <Show when={props.view.freeRoutes}>{(freeRoutes) => <Section title="Routing">
       <box onMouseDown={() => { if (!freeRoutes().changing) props.onToggleFreeRoutes() }}>
-        <text fg={freeRoutes().changing || props.waits ? theme.textMuted : freeRoutes().enabled ? theme.success : theme.text}>{`  [${freeRoutes().enabled ? "x" : " "}] Include and prefer free routes`}</text>
+        <text selectable={false} fg={freeRoutes().changing || props.waits ? theme.textMuted : freeRoutes().enabled ? theme.success : theme.text}>{`  [${freeRoutes().enabled ? "x" : " "}] Include and prefer free routes`}</text>
       </box>
       <Feedback of={freeRoutes().feedback} />
     </Section>}</Show>

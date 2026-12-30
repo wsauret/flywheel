@@ -248,11 +248,11 @@ function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAc
     <Show when={line()}>{(shown) =>
       <box id={controlId(props.item.id)} flexDirection="column" backgroundColor={selected() ? theme.backgroundElement : undefined} onMouseDown={() => { const id = control(); if (id !== undefined) props.model.activate(id) }}>
         <box flexDirection="row" justifyContent="space-between" gap={2}>
-          <text flexShrink={1} minWidth={0} overflow="hidden" wrapMode="none" truncate>
+          <text selectable={props.item.kind === "fact" || props.item.id.startsWith("file-")} flexShrink={1} minWidth={0} overflow="hidden" wrapMode="none" truncate>
             <span style={{ fg: theme.primary }}>{selected() ? "> " : "  "}</span>
             <span style={{ fg: theme.text }}>{shown().label}</span>
           </text>
-          <text flexShrink={0} wrapMode="none" fg={shown().valueColor}>{shown().value}</text>
+          <text selectable={props.item.kind !== "switch" && control() !== "scope"} flexShrink={0} wrapMode="none" fg={shown().valueColor}>{shown().value}</text>
         </box>
         <Show when={shown().detail}>{(detail) => <box paddingLeft={GUTTER}><text fg={theme.textMuted} wrapMode="word">{detail()}</text></box>}</Show>
       </box>

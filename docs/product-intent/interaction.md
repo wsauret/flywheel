@@ -342,6 +342,10 @@ On every client, a command opens one view of the session's latest model request,
 
 Ordinary terminal action buttons have consistent padding, readable default styling, and visible hover and keyboard-focus feedback. Terminal prompt-bar controls share the context control's subtle background highlight on hover, and their clickable areas include the adjacent spacing without changing the bar's layout. Remote Control opens its modal, and New, Close tab, Switch, and Sessions perform their displayed actions. The tab-close control reads "close tab", never plain "close". Dots separate terminal header readings. Short border segments separate labels in the prompt frame.
 
+## PI-INTERACTION-306: Control labels stay unselected
+
+Clicking a terminal button, tab, or header control does not select its label.
+
 ## PI-INTERACTION-022: Workflows belong to their parent session
 
 Every workflow belongs to the session whose agent launches it, including a headless session, and clients offer no direct workflow launch. A workflow is not a session, but each agent attempt that starts has its own conversation directly under the session that launched the workflow. Earlier workflows stay reachable from the parent session with their history and statistics intact, and a completed or canceled workflow is read-only. Follow-up conversation happens in the parent, where unfinished follow-up input waits for the person to continue it explicitly.

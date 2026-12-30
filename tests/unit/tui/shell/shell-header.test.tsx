@@ -19,7 +19,7 @@ import { createShellState, ShellStateProvider } from "../../../../src/tui/hooks/
 import { createHeaderEditor } from "../../../../src/tui/hooks/overlays/modals/header-editor.js"
 import { ShellHeader, ShellReadings } from "../../../../src/tui/shell/shell-header.js"
 import { chat, onePlace, placed } from "../../../helpers/terminal-places.js"
-import { testRender } from "../../../helpers/tui-render.js"
+import { clickControl, testRender } from "../../../helpers/tui-render.js"
 import { chatRow, countedClient, headerDisplay, headerSettings, readyBudget } from "../header-fixtures.js"
 
 const theme = resolveTheme(flywheelTheme, "dark")
@@ -194,7 +194,7 @@ describe("the terminal header", () => {
 
   it("opens the context explanation under the header without compacting", async () => {
     const view = await renderHeader({ choice: ["context"] })
-    await view.click(view.text().indexOf("24% ctx"))
+    await clickControl(view.result, view.text().indexOf("24% ctx"), 1)
     expect(view.lines()[3]).toContain("╭")
     expect(view.text()).toContain("24% ctx")
     expect(view.result.captureCharFrame()).toContain("64,800 tokens used.")
