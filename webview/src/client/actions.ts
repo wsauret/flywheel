@@ -19,6 +19,7 @@ import type { SessionLink } from "./session/navigation/session-navigation.js"
 import { desktopPermissionRefusal } from "./notifications/desktop-notifier.js"
 import { DraftKeptRefusal } from "./session/session-input.js"
 import { applyInlineSetting, settingKeys, type InlineSettingAction, type SettingOutcome } from "./settings-actions.js"
+import { settingsTargetOf, type SettingsTarget } from "./session-settings.js"
 import type { MutationEvidenceReader } from "../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 
 /** What owns a typed slash token: a command the catalog lists, or a refusal
@@ -56,6 +57,10 @@ export interface ClientActions {
   /** Whether an action under `key`, or any action of the queue `key`, is
    *  running. Reactive, and a reader wakes only when its own answer changes. */
   working(key: string): boolean
+  /** Calls `listener` each time an action ends, before the control that started
+   *  it hears of the end or stops to read working. The page paints what the
+   *  action changed there, so no control closes on the value before it. */
+  onSettled(listener: () => void): () => void
   /** Sends text and files, returning whether the runtime accepted them. Reports a failure once.
    *  Empty text is allowed when files are attached. */
   send(text: string, attachments?: readonly ProtocolChatAttachment[]): Promise<boolean>
@@ -94,8 +99,9 @@ export interface ClientActions {
   jumpToLatest(): void
   searchTranscripts(request: TranscriptSearchRequest): Promise<TranscriptSearchResult>
   searchChats(request: ChatSearchRequest, signal?: AbortSignal): Promise<ChatSearchResult>
-  /** Project files and folders matching `query`, best first, for a mention. */
-  projectFiles(query: string, limit: number): Promise<readonly ProjectFileEntry[]>
+  /** Project files and folders matching `query`, best first, for a mention.
+   *  A failure is reported, and answers its message instead of no files. */
+  projectFiles(query: string, limit: number): Promise<ProjectFilesAnswer>
   /** Answers the identity of the block the transcript landed on, if any. */
   openAround: RuntimeSession["openAround"]
   compact(): void
@@ -134,6 +140,8 @@ export interface ClientActions {
   /** Applies one setting change and reports its outcome, which is also
    *  returned so a surface that shows refusals in place can. */
   applySetting(action: InlineSettingAction): Promise<SettingOutcome>
+  /** Reads the shown chat's auth, seat and settings again now, as for Retry. */
+  rereadShown(): Promise<void>
   reconnect(): void
   /** Host reach. Each is a no-op that reports nothing when the host lacks the
    *  capability, because the components already hide the control. */
@@ -151,6 +159,10 @@ export interface ClientActions {
    *  client, after which no reader wakes again. */
   dispose(): void
 }
+
+type ProjectFilesAnswer =
+  | { readonly kind: "found"; readonly entries: readonly ProjectFileEntry[] }
+  | { readonly kind: "failed"; readonly message: string }
 
 export interface ClientActionDeps {
   readonly session: RuntimeSession
@@ -192,6 +204,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
   interface Running { readonly queue: string | undefined; readonly work: Promise<unknown> }
   const ledger = new Map<string, Running>()
   const [running, setRunning] = createSignal<ReadonlySet<string>>(new Set())
+  const settledListeners = new Set<() => void>()
   const publish = () => setRunning(new Set([...ledger].flatMap(([key, { queue }]) => (queue === undefined ? [key] : [key, queue]))))
   // Per key, so a start or an end wakes only the readers whose answer
   // changed. The root lives as long as the client that owns the actions.
@@ -215,6 +228,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
   function track<T>(key: string, begun: Promise<T>, queue?: string): Promise<T> {
     const work: Promise<T> = begun.finally(() => {
       if (ledger.get(key)?.work === work) ledger.delete(key)
+      for (const listener of settledListeners) listener()
       publish()
     })
     // Deleted first so a replaced key moves to the end of the start order.
@@ -321,6 +335,10 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     run: perform,
     runInOrder: (queue, key, work, onFailure) => join(key, () => attempt(work, onFailure), queue),
     working: isRunning,
+    onSettled(listener) {
+      settledListeners.add(listener)
+      return () => { settledListeners.delete(listener) }
+    },
     send: (text, attachments) => attempt(() => session.send(text, attachments), (cause) => {
       if (cause instanceof DraftKeptRefusal) deps.report("warning", cause.message)
       else reportFailure(cause)
@@ -387,10 +405,11 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     searchChats: (request, signal) => session.searchChats(request, signal),
     projectFiles: async (query, limit) => {
       try {
-        return (await session.projectFiles({ query, limit })).entries
+        return { kind: "found", entries: (await session.projectFiles({ query, limit })).entries }
       } catch (cause) {
-        deps.report("warning", `Flywheel could not list the project's files: ${describeFailure(cause)}`)
-        return []
+        const message = describeFailure(cause)
+        deps.report("warning", `Flywheel could not list the project's files: ${message}`)
+        return { kind: "failed", message }
       }
     },
     openAround: async (sessionId, id, mode) => {
@@ -456,8 +475,10 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       const answer = session.recallQueued()
       return answer instanceof Promise ? join(key, () => recall(answer)) : say(answer)
     },
+    rereadShown: async () => { await Promise.all([session.refreshAuth(), session.refreshSettings()]) },
     applySetting(action) {
-      const { row, write } = settingKeys(action, session.panelSettings)
+      const keys = ({ settings, seat }: SettingsTarget) => settingKeys(action, settings?.value, seat?.value)
+      const { row, write } = keys(settingsTargetOf(session))
       const sessionId = session.sessionId
       const scope = action.kind === "set-profile" ? action.scope
         : action.kind === "set-project-profile" || sessionId === undefined ? { kind: "defaults" } as const
@@ -469,9 +490,9 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
           // target. Request desktop permission inside the tap before awaiting.
           const permission = desktopPermissionRefusal(action, session.desktopNotifier)
           const refusal = permission && await permission
-          const current = session.panelSettings
-          outcome = refusal ?? (write === settingKeys(action, current).write
-            ? await applyInlineSetting(deps.connection, action, current, session.update?.autoInstall)
+          const target = settingsTargetOf(session)
+          outcome = refusal ?? (write === keys(target).write
+            ? await applyInlineSetting(deps.connection, action, target, session.update?.autoInstall)
             : { kind: "notice", severity: "warning", message: "The setting's target changed. Check the selected session and profile before trying again." })
         } catch (cause) {
           outcome = { kind: "notice", severity: "warning", message: `Flywheel did not change that setting: ${describeFailure(cause)}` }

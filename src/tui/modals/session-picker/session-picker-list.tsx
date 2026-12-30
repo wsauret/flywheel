@@ -12,7 +12,7 @@ import { createMemo, createSignal, onCleanup, Show, untrack, type JSX } from "so
 import { useListSelectionReveal } from "../../components/modal/scroll/use-list-selection-reveal.js"
 import { Key } from "@solid-primitives/keyed"
 import { LIST_MARGIN, quietBlock, measurePickerRow, SessionPickerRow, type PickerRowLayout, type MeasuredPickerRow } from "./session-picker-row.js"
-import type { DrawnSessionList, PickerRow, SelectablePickerRow, SessionPickerResult } from "./picker-types.js"
+import type { DrawnSessionList, HeadingMark, PickerRow, SelectablePickerRow, SessionPickerResult } from "./picker-types.js"
 import { mayHaveEnded } from "./waiting-chats.js"
 import { projectNameToWidth } from "./picker-helpers.js"
 import { isSelectablePickerRow } from "./picker-rows.js"
@@ -54,7 +54,7 @@ interface SessionPickerListProps {
   renaming: boolean
   renameField?: "title" | "shortTitle"
   renamePresentation: (field: "title" | "shortTitle") => TextEditorPresentation
-  onRowClick: (rowIndex: number, start?: boolean) => void
+  onRowClick: (rowIndex: number, mark?: HeadingMark) => void
 }
 
 /** The lines around the scrollbox of a list `width` columns wide: search
@@ -351,7 +351,7 @@ function PickerListRow(props: {
   theme: TuiTheme
   confirmDeleteRow?: string
   deletingRows?: ReadonlySet<string>
-  onRowClick: (rowIndex: number, start?: boolean) => void
+  onRowClick: (rowIndex: number, mark?: HeadingMark) => void
 }): JSX.Element {
   const selectable = () => isSelectable(props.measured) ? props.measured : undefined
   // Only the two mounted rows that the cursor moves between draw again.

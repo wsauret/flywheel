@@ -9,6 +9,8 @@ import { useAuthModal } from "../../../../../src/tui/hooks/overlays/modals/auth/
 import type { AuthModalDeps, AuthModalHook } from "../../../../../src/tui/hooks/overlays/modals/auth/auth-modal-types.js"
 import type { ProviderModelView } from "../../../../../src/protocol/auth/provider-model-preference-protocol-types.js"
 import type { CopyOutcome } from "../../../../../src/tui/terminal/clipboard.js"
+import { currentHeld } from "../../../../helpers/current-held.js"
+import { shownOf } from "../../../../../src/protocol/client/reading.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery, type DispatchAnswer, type DispatchAnswers, type QueryAnswer, type QueryAnswers } from "../../../../helpers/runtime-dispatch.js"
 
@@ -124,7 +126,7 @@ function queryAnswers(auth: AuthModalDeps["auth"]) {
   return {
     "provider_models.query": mock<QueryAnswer<"provider_models.query">>(async () => providerModelView),
     "authStatusSnapshot": mock<QueryAnswer<"authStatusSnapshot">>(async () => {
-      const view = auth()
+      const view = shownOf(auth())
       if (view === undefined) throw new Error("The auth status has no view to answer with")
       return { auth: view, snapshotPosition: 0 }
     }),
@@ -136,7 +138,7 @@ function queryAnswers(auth: AuthModalDeps["auth"]) {
  *  kind; `settle` and `progress` publish a
  *  login's end or progress message on the auth view, and `refuse` an input that
  *  the login refused, as the runtime does while a long flow runs. */
-export function createModal(profileId: "default" | "work" = "default", authOverride?: AuthModalDeps["auth"], overrides?: Partial<Pick<AuthModalDeps, "appService" | "openBrowser" | "signInPage" | "openProfileSwitcher" | "authProfileSelection">>) {
+export function createModal(profileId: "default" | "work" = "default", authOverride?: () => RuntimeAuthView | undefined, overrides?: Partial<Pick<AuthModalDeps, "auth" | "appService" | "openBrowser" | "signInPage" | "openProfileSwitcher" | "authProfileSelection">>) {
   const modals = createModalStack()
   const showToast = mock((_toast: Parameters<AuthModalDeps["showToast"]>[0]) => {})
   const dispatch = mock((_request: FrontendMutation) => {})
@@ -144,11 +146,13 @@ export function createModal(profileId: "default" | "work" = "default", authOverr
   const dispatchRuntime = recordedDispatch(dispatch, runtimeDispatch(runtime))
   const clipboard = { copy: mock(async (): Promise<CopyOutcome> => "clipboard"), readImage: mock(async () => null) }
   const [notice, setNotice] = createSignal<AuthOperationNotice | undefined>()
-  const auth = authOverride ?? (() => ({ providers: mockAuthStatuses, warnings: [], authFilePath: "/scratch/auth/auth.json", profile: { id: profileId, displayName: profileId === "default" ? "Default" : "Work", source: profileId === "default" ? "default" as const : "sticky" as const, availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] }, subscriptionSpendConsent: { kind: "available" as const, profileId, usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] }, ...noticeFields(notice()) }))
+  const view = authOverride ?? (() => ({ providers: mockAuthStatuses, warnings: [], authFilePath: "/scratch/auth/auth.json", profile: { id: profileId, displayName: profileId === "default" ? "Default" : "Work", source: profileId === "default" ? "default" as const : "sticky" as const, availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] }, subscriptionSpendConsent: { kind: "available" as const, profileId, usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] }, ...noticeFields(notice()) }))
+  const auth = overrides?.auth ?? (() => currentHeld<RuntimeAuthView>(view()))
   const queries = queryAnswers(auth)
   const queryRuntime = runtimeQuery(queries)
   const modal = useAuthModal({
     auth,
+    refreshAuth: () => {},
     authProfileSelection: overrides?.authProfileSelection,
     openProfileSwitcher: overrides?.openProfileSwitcher,
     modal: modals,

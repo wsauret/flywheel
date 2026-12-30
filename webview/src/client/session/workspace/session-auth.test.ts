@@ -1,3 +1,4 @@
+import { currentOf, shownOf } from "../../../../../src/protocol/client/reading.js"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createRuntimeSession } from "../session.js"
@@ -39,7 +40,7 @@ test("the shown chat owns auth and profile settings across late reads, patches a
   try {
     await settle()
     assert.equal(session.sessionId, "cold-chat")
-    const current = () => session.panelSettings
+    const current = () => currentOf(session.panelSettings)?.value
     assert.equal(current(), undefined, "never show defaults while chat auth is pending")
     assert.equal(session.settings?.theme, "nord", "what holds for every chat waits for no login")
     await session.select("cold-workflow")
@@ -53,7 +54,7 @@ test("the shown chat owns auth and profile settings across late reads, patches a
     assert.equal(current()?.profile.displayName, "Work")
     assert.equal(current()?.gitAiAttribution, true)
     const frame = createViewProjection()(session)
-    assert.equal(frame.authStatus?.auth.subscriptionSpendConsent.profileId, "work")
+    assert.equal(shownOf(frame.authStatus)?.auth.subscriptionSpendConsent.profileId, "work")
     assert.equal(frame.defaultAuthStatus?.auth.profile.id, "default")
     assert.equal(session.providerSetup, "usable")
     for (const listener of listeners) listener({ type: "patch", patch: {
@@ -66,7 +67,7 @@ test("the shown chat owns auth and profile settings across late reads, patches a
     assert.deepEqual(reads, ["defaults", "cold-chat", "cold-workflow"])
     await session.refreshAuth({ kind: "session", sessionId: "cold-workflow" })
     assert.equal(reads.at(-1), "cold-workflow", "a late save refreshes the original tab")
-    assert.equal(session.authStatus?.snapshotPosition, 1)
+    assert.equal(shownOf(session.authStatus)?.snapshotPosition, 1)
   } finally { session.dispose() }
 })
 
@@ -88,7 +89,7 @@ test("auth intake holds early settlement patches and rejects stale ones", async 
     },
   }
   const session = createRuntimeSession({ connection })
-  const status = () => session.authStatus
+  const status = () => shownOf(session.authStatus)
   const settlement = { kind: "failed" as const, operationId: "oauth-operation", providerId: "chatgpt", message: "OAuth state mismatch" }
   const auth = { ...authView([]), settlement }
 
@@ -138,7 +139,7 @@ test("a login's notice outlives the views that follow it before the next paint, 
   } })
   try {
     await settle()
-    let position = session.authStatus?.snapshotPosition ?? 0
+    let position = shownOf(session.authStatus)?.snapshotPosition ?? 0
     const publish = (auth: RuntimeAuthStatusSnapshotResult["auth"]) => {
       for (const listener of listeners) listener({ type: "patch", patch: {
         cursor: { scope: "workspace", domain: "auth" }, position: position + 1, prevPosition: position, payload: { kind: "auth.changed", auth },
@@ -152,10 +153,10 @@ test("a login's notice outlives the views that follow it before the next paint, 
     publish({ ...authView([]), settlement })
     // The runtime publishes the login's end and the renewed provider list within a few milliseconds.
     publish(authView([provider({ providerId: "chatgpt" })]))
-    assert.equal(session.authStatus?.snapshotPosition, position)
-    assert.deepEqual(session.authStatus?.auth.providers.map(({ providerId }) => providerId), ["chatgpt"])
-    assert.deepEqual(session.authStatus?.auth.settlement, settlement)
-    assert.equal(session.authStatus?.auth.inputRefusal, undefined)
+    assert.equal(shownOf(session.authStatus)?.snapshotPosition, position)
+    assert.deepEqual(shownOf(session.authStatus)?.auth.providers.map(({ providerId }) => providerId), ["chatgpt"])
+    assert.deepEqual(shownOf(session.authStatus)?.auth.settlement, settlement)
+    assert.equal(shownOf(session.authStatus)?.auth.inputRefusal, undefined)
   } finally { session.dispose() }
 })
 

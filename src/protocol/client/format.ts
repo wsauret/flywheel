@@ -50,11 +50,14 @@ export function modelScopeNote(scope: RuntimeAuthProfileWriteScope["kind"] | "pr
   return `Applies to ${target}${name ? ` in the ${name} profile` : ""}`
 }
 
+/** Why one model write cannot reach a chat and new sessions that run on two profiles. */
+export const PROFILES_DIFFER = "This session and new sessions use different profiles. Change them separately."
+
 /** A compound model write uses the chat profile, not a second profile's defaults. */
 export function modelScopeRestriction(workflowAgent: boolean, chatId: string | undefined, defaultId: string | undefined) {
   if (workflowAgent) return "Workflow agents cannot update both scopes."
   if (!chatId || !defaultId) return "Reading profiles…"
-  if (chatId !== defaultId) return "This session and new sessions use different profiles. Change them separately."
+  if (chatId !== defaultId) return PROFILES_DIFFER
   return undefined
 }
 

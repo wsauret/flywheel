@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createMemo, createSignal, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import type { EffortOptionRow, ModelOptionRow, ModelTier, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
@@ -29,6 +29,8 @@ export function ModelOptionList(props: {
   /** A live seat reading takes precedence over the speed of the option snapshot. */
   readonly fast?: boolean
   readonly scope?: string
+  /** The rows of another seat stand in, so no row acts. */
+  readonly waiting?: boolean
   readonly working: (option: ModelOptionRow) => boolean
   readonly onChoose: (option: ModelOptionRow) => void
 }) {
@@ -58,7 +60,7 @@ export function ModelOptionList(props: {
               value={cost(option())}
               tone={option().selectable ? undefined : "warn"}
               working={props.working(option())}
-              disabled={!option().selectable}
+              disabled={!option().selectable || props.waiting === true}
               onClick={() => props.onChoose(option())}
             />
           </>
@@ -74,6 +76,7 @@ export function ModelOptionList(props: {
 export function FastRow(props: {
   readonly option: Pick<ModelOptionRow, "fast" | "cost"> | undefined
   readonly on: boolean
+  readonly waiting?: boolean
   readonly working?: boolean
   readonly onChange: (on: boolean) => void
 }) {
@@ -86,7 +89,7 @@ export function FastRow(props: {
     <div class="fast-row">
       <SettingRow label="Fast" detail={detail()}>
         <Show when={props.option?.fast !== undefined}>
-          <SheetSwitch label="Fast" on={props.on} working={props.working} onChange={props.onChange} />
+          <SheetSwitch label="Fast" on={props.on} waiting={props.waiting === true} working={props.working} onChange={props.onChange} />
         </Show>
       </SettingRow>
     </div>
@@ -113,10 +116,16 @@ export function EffortOptionList(props: {
   readonly efforts: readonly EffortOptionRow[]
   /** The seat asks for Fast now. */
   readonly fast: boolean
+  /** Names the seat that the rows are for, where it can change while they stay mounted. A moved switch counts
+   *  only for the seat that it was moved for, so another seat starts from its own speed. */
+  readonly target?: string | undefined
+  /** The efforts of another seat stand in, so no control acts. */
+  readonly waiting?: boolean
   readonly working: (effort: EffortOptionRow) => boolean
   readonly onChoose: (effort: EffortOptionRow, speed: RuntimeSaveModelEffortMutation["speed"]) => void
 }) {
-  const [picked, setPicked] = createSignal<boolean>()
+  const [moved, setMoved] = createSignal<{ readonly target: string | undefined; readonly on: boolean }>()
+  const picked = () => { const last = moved(); return last?.target === props.target ? last?.on : undefined }
   const fast = () => picked() ?? props.fast
   const speed = () => {
     const on = picked()
@@ -130,14 +139,14 @@ export function EffortOptionList(props: {
   }
   return (
     <>
-      <For each={props.efforts}>
+      <Key each={props.efforts} by="effort">
         {(effort) => (
-          <SheetRow label={<>{effort.current === true ? "✓ " : ""}{effort.label}</>} working={props.working(effort)} onClick={() => props.onChoose(effort, speed())} />
+          <SheetRow label={<>{effort().current === true ? "✓ " : ""}{effort().label}</>} disabled={props.waiting === true} working={props.working(effort())} onClick={() => props.onChoose(effort(), speed())} />
         )}
-      </For>
+      </Key>
       <Show when={props.option.fast !== undefined || fast()}>
         <Show when={props.option.fast !== undefined}><div class="sheet-section">Speed · saved with the effort you pick</div></Show>
-        <FastRow option={props.option} on={fast()} onChange={setPicked} />
+        <FastRow option={props.option} on={fast()} waiting={props.waiting === true} onChange={(on) => setMoved({ target: props.target, on })} />
         <SheetRow label="Price" detail="Per million tokens" value={price()} />
       </Show>
     </>

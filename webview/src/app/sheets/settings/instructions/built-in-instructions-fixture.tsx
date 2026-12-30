@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../../../tests/helpers/current-held.js"
 import { createRoot, createSignal, Show, type Component } from "solid-js"
 
 import { PROMPT_SECTION_SWITCHES, type PromptSectionPreview } from "../../../../../../src/protocol/settings/prompt-sections.js"
@@ -21,8 +22,9 @@ export function mountInstructions({ answer, narrow = false, noChat = false }: {
   return createRoot((dispose) => {
     const root = createElement("root")
     const [sheet, setSheet] = createSignal<Component>()
+    let chat = noChat ? undefined : "chat"
     const frame = (disabledPromptSections: readonly string[]) =>
-      fakeViewState({ ...(noChat ? {} : { sessionId: "agent", rootSessionId: "chat" }), panelSettings: fakePanelSettings({ disabledPromptSections }) })
+      fakeViewState({ ...(chat === undefined ? {} : { sessionId: "agent", rootSessionId: chat }), panelSettings: currentHeld(fakePanelSettings({ disabledPromptSections })) })
     const [state, setState] = createSignal(frame([]))
     const writes: InlineSettingAction[] = []
     const reads: string[] = []
@@ -80,6 +82,8 @@ export function mountInstructions({ answer, narrow = false, noChat = false }: {
       }),
       button: (label: string) => nodes(root).find((node) => node.tag === "button" && textContent(node) === label),
       click: (label: string) => fire(nodes(root).find((node) => node.tag === "button" && textContent(node) === label), "onClick"),
+      /** Brings another chat to the front, or none. */
+      show: (next: string | undefined) => { chat = next; setState(frame([])) },
       publish: (disabled: readonly string[]) => setState(frame(disabled)),
       detail: (label: string) => nodes(row(label) ?? root).filter((node) => classes(node).includes("sheet-row-detail")).map(textContent)[0],
       preview: () => find("instructions-preview"),
@@ -91,7 +95,14 @@ export function mountInstructions({ answer, narrow = false, noChat = false }: {
       textBox: () => find("instructions-text"),
       page: () => nodes(root).findLast((node) => classes(node).includes("sheet-body")),
       passages: () => nodes(root).filter((node) => classes(node).includes("instructions-passage")).map(textContent),
+      passageNodes: () => nodes(root).filter((node) => classes(node).includes("instructions-passage")),
       all: () => textContent(root),
+      /** The strip of the front sheet that says why its content was not updated. */
+      notice: () => find("sheet-notice"),
+      noticeText: () => textContent(find("sheet-notice") ?? createElement("none")),
+      header: () => textContent(nodes(root).findLast((node) => classes(node).includes("sheet-header")) ?? root),
+      /** The classes of the first element in the text pane: the place and type of its words. */
+      wordsClass: () => { const pane = find("instructions-text")?.children[0]; return pane === undefined ? undefined : nodes(pane).filter((node) => node !== pane).map(({ properties }) => properties.class).find((name) => name !== undefined) },
     }
   })
 }

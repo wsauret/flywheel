@@ -150,7 +150,7 @@ describe("useStatusModal", () => {
     h.dispose()
   })
 
-  it("follows a highlighted action through row changes and clears a removed pick", async () => {
+  it("follows a highlighted action through row changes, and confirms the neighbour of a removed one before it acts", async () => {
     const storage = { id: "reclaim-storage", label: "Storage", value: "1 MB", action: { kind: "surface", id: "reclaim-storage" } } as const
     const [rows, publish] = createSignal<readonly StatusRow[]>([PAPERCUTS, storage, ...ROWS])
     const h = harness(rows)
@@ -170,13 +170,12 @@ describe("useStatusModal", () => {
       h.hook.openStatusModal()
       h.sendKey("down")
       publish([storage, ...ROWS])
-      expect(h.hook.statusCursor()).toBe(-1)
-      publish([PAPERCUTS, storage, ...ROWS])
+      expect(h.hook.statusCursor()).toBe(0)
       h.sendKey("c")
-      h.sendKey("return")
       await settle()
       expect(h.copied).toEqual(["2 MB"])
-      expect(h.activated).toEqual([storage.action])
+      h.sendKey("return")
+      expect(h.activated).toEqual([storage.action, storage.action])
     } finally { h.dispose() }
   })
 

@@ -1,8 +1,9 @@
 import { type Accessor, createEffect, createMemo, createSignal, type JSX, on, untrack } from "solid-js"
+import { createKeyedListSelection } from "../../../../components/modal/select/create-keyed-list-selection.js"
 import { createTerminalSettingEdit } from "./terminal-setting-edit.js"
 import { createListModalKeys, type ListModalKeyEvent } from "../../../../components/modal/select/modal-list-keys.js"
 import { searchSettings } from "./settings-row-tree.js"
-import { filterOptions, firstSelectableRow, flattenWithCategories } from "../../../../components/modal/select/modal-select-helpers.js"
+import { filterOptions, flattenWithCategories } from "../../../../components/modal/select/modal-select-helpers.js"
 import type { ModalSelectOption, FilteredResult, FlatRow } from "../../../../components/modal/select/modal-select-types.js"
 import type { ModalContext, ModalHandle } from "../../../../components/modal-stack.js"
 import { refusalReason, type SettingsEditSpec, type SettingsRow, type SettingsSelectionConfirmation, type SettingsView, type SettingsVisibleRow } from "../../../../modals/settings/settings-modal-types.js"
@@ -17,6 +18,8 @@ interface SettingsModalControllerDeps {
   /** True while a pending durable write owns the modal. Keys and activations
    *  are ignored until it settles. */
   blocked: Accessor<boolean>
+  /** Runs Retry when the key asks for it, and says whether it did. */
+  retry?: (event: ListModalKeyEvent) => boolean
   onError?: (message: string) => void
 }
 
@@ -48,7 +51,7 @@ type ActiveView =
   | { kind: "edit-action"; rowId: string; optionId: string }
   | { kind: "multiselect"; rowId: string }
   | { kind: "single-select"; rowId: string }
-  | { kind: "confirmation"; label?: string; message?: string; actionLabel?: string; onConfirm: () => void; details?: () => SettingsSelectionConfirmation; select?: (id: string) => void }
+  | { kind: "confirmation"; waiting?: Accessor<boolean>; label?: string; message?: string; actionLabel?: string; onConfirm: () => void; details?: () => SettingsSelectionConfirmation; select?: (id: string) => void }
   | { kind: "edit-choice"; rowId: string; label: string; edit: SettingsEditSpec }
 
 const EMPTY_RESULT: FilteredResult<string> = { rows: [], totalMatches: 0, capped: false }
@@ -70,14 +73,12 @@ function formattedDraftOffset(raw: string, formatted: string, offset: number): n
  *  active subview, one draft, one option filter. Row semantics live entirely
  *  in the row callbacks, so a new setting is a new row and never a new view. */
 export function createSettingsModalController(deps: SettingsModalControllerDeps): SettingsModalController {
-  const [selectedId, setSelectedId] = createSignal<string>()
   const [active, setActive] = createSignal<ActiveView>({ kind: "list" })
   const [listGroupId, setListGroupId] = createSignal<string | undefined>()
   const [listQuery, setListQuery] = createSignal("")
   const [draft, setDraft] = createSignal("")
   const [draftError, setDraftError] = createSignal<string | undefined>()
   const [query, setQuery] = createSignal("")
-  const [optionCursor, setOptionCursor] = createSignal(0)
   const [confirmationChoice, setConfirmationChoice] = createSignal<"confirm" | "cancel">("cancel")
   let entry: ModalHandle | undefined
 
@@ -91,14 +92,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     if (search) return searchSettings(deps.rows(), search)
     return group()?.rows() ?? deps.rows()
   })
-  // A live module change can insert or remove options before the cursor.
-  const cursor = createMemo(() => {
-    const id = selectedId()
-    return Math.max(0, visibleRows().findIndex((row) => row.id === id))
-  })
-  function setCursor(index: number): void {
-    setSelectedId(visibleRows()[index]?.id)
-  }
+  const listSelection = createKeyedListSelection(() => visibleRows().map((row) => row.id))
 
   function rowById(id: string): SettingsRow | undefined {
     for (const row of deps.rows()) {
@@ -163,6 +157,9 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     return flattenWithCategories(filterOptions(options, query()), true)
   })
 
+  const optionSelection = createKeyedListSelection(() =>
+    (active().kind === "multiselect" ? multiselectResult() : singleSelectResult()).rows.map((row) => row.kind === "option" ? row.id : undefined))
+
   function interactionBlocked(): boolean {
     return deps.blocked()
   }
@@ -186,7 +183,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
   function beginMultiselect(row: Extract<SettingsRow, { kind: "multiselect" }>): void {
     resetOptionQuery()
     setActive({ kind: "multiselect", rowId: row.id })
-    setOptionCursor(firstSelectableRow(multiselectResult().rows))
+    optionSelection.reset()
   }
 
   /** A picker opens on the option in force, as every list picker does, so a
@@ -194,10 +191,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
   function beginSingleSelect(row: Extract<SettingsRow, { kind: "single-select" }>): void {
     resetOptionQuery()
     setActive({ kind: "single-select", rowId: row.id })
-    const rows = singleSelectResult().rows
-    const current = row.currentId()
-    const index = current === undefined ? -1 : rows.findIndex((candidate) => candidate.kind === "option" && candidate.option.value === current)
-    setOptionCursor(index >= 0 ? index : firstSelectableRow(rows))
+    optionSelection.choose(row.currentId())
   }
   function beginConfirmation(row: Extract<SettingsRow, { kind: "confirmation" }>): void {
     setConfirmationChoice("cancel")
@@ -231,16 +225,14 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
       if (interactionBlocked()) return
     }
     const row = visibleRows()[index]
-    if (!row) return
-    setCursor(index)
-    if (refusalReason(row)) return
+    if (!row || !listSelection.claim(index) || row.waiting?.() || refusalReason(row)) return
     switch (row.kind) {
       case "cycle":
       case "action": row.onActivate(); return
       case "group":
         setListGroupId(row.id)
         setActive({ kind: "list" })
-        setCursor(0)
+        listSelection.select(0)
         return
       // A settings-tree child pushes itself above this entry; Sessions
       // replaces the whole stack. Either way this entry needs no close here.
@@ -258,18 +250,17 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     const owner = multiselectRow()
     if (owner && refusalReason(owner)) { returnToList(); return }
     const row = multiselectResult().rows[rowIndex]
-    if (row?.kind !== "option") return
-    setOptionCursor(rowIndex)
+    if (row?.kind !== "option" || !optionSelection.claim(rowIndex)) return
     owner?.onToggle(row.option.value)
   }
 
   function selectOption(rowIndex: number): void {
     if (interactionBlocked()) return
     const owner = singleSelectRow()
+    if (owner?.waiting?.()) return
     if (owner && refusalReason(owner)) { returnToList(); return }
     const resultRow = singleSelectResult().rows[rowIndex]
-    if (!owner || resultRow?.kind !== "option") return
-    setOptionCursor(rowIndex)
+    if (!owner || resultRow?.kind !== "option" || !optionSelection.claim(rowIndex)) return
     const option = owner.options().find((candidate) => candidate.id === resultRow.option.value)
     if (!option) return
     if (option.kind === "choice") {
@@ -285,7 +276,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
   function editChoice(optionId: string, label: string, edit: SettingsEditSpec): void {
     if (interactionBlocked()) return
     const owner = singleSelectRow()
-    const resultRow = singleSelectResult().rows[optionCursor()]
+    const resultRow = singleSelectResult().rows[optionSelection.cursor()]
     const option = owner?.options().find((candidate) => candidate.id === optionId)
     if (!owner || resultRow?.kind !== "option" || resultRow.option.value !== optionId || option?.kind !== "choice") return
     beginEditTarget(edit)
@@ -317,23 +308,23 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     const groupId = listGroupId()
     if (groupId === undefined) return
     setListGroupId(undefined)
-    setSelectedId(groupId)
+    listSelection.choose(groupId)
   }
 
   const listKeys = createListModalKeys<SettingsRow>({
     rows: visibleRows,
-    cursor,
-    setCursor,
+    cursor: listSelection.cursor,
+    setCursor: listSelection.select,
     onSelect: activateRow,
     onClose: close,
     selectable: () => true,
     extra: (event) => {
       const name = event.name.toLowerCase()
-      const row = visibleRows()[cursor()]
+      const row = visibleRows()[listSelection.cursor()]
       if ((name === "left" || name === "right") && row?.kind === "cycle" && row.onStep !== undefined) {
         if (refusalReason(row)) return false
         event.preventDefault?.()
-        row.onStep(name === "left" ? -1 : 1)
+        if (listSelection.claim() && !row.waiting?.()) row.onStep(name === "left" ? -1 : 1)
         return true
       }
       return false
@@ -350,13 +341,8 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
 
   function setFilterValue(setValue: (value: string) => void, value: string): void {
     setValue(value)
-    const current = active()
-    if (current.kind === "list") {
-      setCursor(0)
-      return
-    }
-    if (current.kind === "single-select") setOptionCursor(firstSelectableRow(singleSelectResult().rows))
-    else setOptionCursor(firstSelectableRow(multiselectResult().rows))
+    if (active().kind === "list") listSelection.select(0)
+    else optionSelection.choose(undefined)
   }
 
   const listEditor = createControlledTextEditor({ value: listQuery, setValue: (value) => setFilterValue(setListQuery, value), policy: SINGLE_LINE_TEXT_ENTRY_POLICY })
@@ -387,8 +373,8 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
 
   const multiselectKeys = createListModalKeys<FlatRow<string>>({
     rows: () => multiselectResult().rows,
-    cursor: optionCursor,
-    setCursor: setOptionCursor,
+    cursor: optionSelection.cursor,
+    setCursor: optionSelection.select,
     onSelect: toggleOption,
     onClose: close,
     extra: (event) => {
@@ -399,7 +385,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
       }
       if (event.name.toLowerCase() !== "space") return false
       event.preventDefault?.()
-      toggleOption(optionCursor())
+      toggleOption(optionSelection.cursor())
       return true
     },
     textInput: (event) => runFilterEditor(optionEditor, event),
@@ -407,8 +393,8 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
 
   const singleSelectKeys = createListModalKeys<FlatRow<string>>({
     rows: () => singleSelectResult().rows,
-    cursor: optionCursor,
-    setCursor: setOptionCursor,
+    cursor: optionSelection.cursor,
+    setCursor: optionSelection.select,
     onSelect: selectOption,
     onClose: close,
     extra: (event) => {
@@ -419,13 +405,13 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
       }
       const owner = singleSelectRow()
       if (event.ctrl || event.meta) return false
-      const resultRow = singleSelectResult().rows[optionCursor()]
+      const resultRow = singleSelectResult().rows[optionSelection.cursor()]
       const hotkey = owner?.hotkeys?.find((candidate) => candidate.key.toLowerCase() === event.name.toLowerCase() && (candidate.available?.(resultRow?.kind === "option" ? resultRow.option.value : "") ?? true))
       if (!hotkey || resultRow?.kind !== "option") return false
       const option = owner?.options().find((candidate) => candidate.id === resultRow.option.value)
       if (option?.kind !== "choice") return false
       event.preventDefault?.()
-      hotkey.run(option.id)
+      if (optionSelection.claim() && !owner?.waiting?.()) hotkey.run(option.id)
       return true
     },
     textInput: (event) => {
@@ -464,13 +450,14 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     event.preventDefault?.()
     if (confirmationChoice() === "cancel") { returnToList(); return }
     const current = active()
-    if (current.kind !== "confirmation") return
+    if (current.kind !== "confirmation" || current.waiting?.()) return
     current.onConfirm()
   }
 
 
   function handleKey(event: ListModalKeyEvent): void {
     if (interactionBlocked()) return
+    if (deps.retry?.(event)) { event.preventDefault?.(); return }
     const current = active()
     if (current.kind === "list") listKeys(event)
     else if (current.kind === "edit-row" || current.kind === "edit-action" || current.kind === "edit-choice") runDraftEditor(event)
@@ -505,7 +492,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     setDraftError(undefined)
     completion.begin()
     resetOptionQuery()
-    setCursor(0)
+    listSelection.select(0)
     entry = deps.modal.replace(deps.renderModal, {
       onKey: handleKey,
       onPaste: handlePaste,
@@ -523,6 +510,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     const topic = listQuery().trim() ? undefined : group()
     return {
       kind: "list",
+      navigationRevision: listSelection.revision(),
       presentation: listEditor.presentation(),
       rows: visibleRows().map((row) => "value" in row && completion.saving(row.id, row.kind === "edit" ? row.edit.profileId : undefined) ? { ...row, value: () => "Saving..." } : row),
       ...(topic ? { label: topic.label, back: stepBackFromList } : {}),
@@ -550,16 +538,16 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     if (current.kind === "multiselect") {
       const row = multiselectRow()
       if (!row) return listView()
-      return { kind: "multiselect", label: row.label, presentation: optionEditor.presentation(), result: multiselectResult(), cursor: optionCursor(), selectedIds: row.selectedIds() }
+      return { kind: "multiselect", navigationRevision: optionSelection.revision(), label: row.label, presentation: optionEditor.presentation(), result: multiselectResult(), cursor: optionSelection.cursor(), selectedIds: row.selectedIds() }
     }
     if (current.kind === "single-select") {
       const row = singleSelectRow()
       if (!row) return listView()
       const currentId = row.currentId()
       const result = singleSelectResult()
-      const selectedRow = result.rows[optionCursor()]
+      const selectedRow = result.rows[optionSelection.cursor()]
       const selectedOptionId = selectedRow?.kind === "option" ? selectedRow.option.value : ""
-      return { kind: "single-select", label: row.label, presentation: optionEditor.presentation(), filterable: row.filterable !== false, result, cursor: optionCursor(), ...(currentId === undefined ? {} : { currentId }), ...(row.hotkeys === undefined ? {} : { hotkeyHint: row.hotkeys.filter((hotkey) => hotkey.available?.(selectedOptionId) ?? true).map((hotkey) => hotkey.hint).join(" · ") }) }
+      return { kind: "single-select", navigationRevision: optionSelection.revision(), label: row.label, presentation: optionEditor.presentation(), filterable: row.filterable !== false, result, cursor: optionSelection.cursor(), ...(currentId === undefined ? {} : { currentId }), ...(row.hotkeys === undefined ? {} : { hotkeyHint: row.hotkeys.filter((hotkey) => hotkey.available?.(selectedOptionId) ?? true).map((hotkey) => hotkey.hint).join(" · ") }) }
     }
     if (current.kind === "confirmation") {
       if (current.details) return { ...current.details(), choice: confirmationChoice() }
@@ -569,7 +557,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
   })
 
   return {
-    view, cursor, open, close, handle: () => entry,
+    view, cursor: listSelection.cursor, open, close, handle: () => entry,
     finishEdit: () => { if (active().kind !== "edit-action") submitEdit(true) },
     activateRow, toggleOption, selectOption,
     editChoice, confirmAction, confirmSelection,

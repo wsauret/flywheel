@@ -1,3 +1,4 @@
+import { shownOf } from "../../../src/protocol/client/reading.js"
 import { Layer } from "effect"
 import { Socket } from "effect/socket"
 import { getOwner, runWithOwner } from "solid-js"
@@ -50,7 +51,7 @@ export function fakeViewState(fields: Partial<ClientViewState> = {}): ClientView
   const session = fakeRuntimeSession()
   const idle = createViewProjection()(session)
   session.dispose()
-  return { ...idle, ...(fields.panelSettings === undefined ? {} : { settings: fields.panelSettings }), ...fields }
+  return { ...idle, ...(fields.panelSettings === undefined ? {} : { settings: shownOf(fields.panelSettings) }), ...fields }
 }
 
 /** Settings as a runtime with one profile and no module, provider, or
@@ -66,7 +67,6 @@ export function fakePanelSettings(fields: Partial<PanelSettings> = {}): PanelSet
     compatibleRendering: "auto", sessionListPreview: 5, sessionListSide: "right", reduceMotion: false, fontTipDismissed: false,
     profileId: "default", providerSettings: [], gitAiAttribution: false, allowTrainingRoutes: false, problems: [],
     profile: { displayName: "Default", count: 1 }, configProblems: [],
-    seatSlot: { kind: "role", roleId: "chat" }, seatEfforts: [],
     ...fields,
   }
 }

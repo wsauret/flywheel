@@ -24,7 +24,8 @@ import type { AuthModalHook } from "./modals/auth/auth-modal-types.js"
 import { paidModeAwaitsAnswer, subscriptionSpendConsentNeedsReview } from "../../../protocol/auth/subscription-spend-consent-protocol-types.js"
 import { PAID_USE_SETTINGS_LOAD_FAILURE } from "../../../protocol/client/auth/provider-account-copy.js"
 import type { BackgroundModalTarget, useBackgroundModal } from "./modals/use-background-modal.js"
-import type { ModelModalHook, WorkflowModelsTarget } from "./modals/model/use-model-modal.js"
+import type { ModelModalHook } from "./modals/model/use-model-modal.js"
+import type { WorkflowModelsTarget } from "./modals/model/model-readings.js"
 import { createSettingsTree } from "./modals/settings/settings-tree.js"
 import { createAuthProfileSelection } from "./modals/profile/auth-profile-selection.js"
 import { automaticDialogsEnabled } from "./questions/automatic-dialogs.js"
@@ -35,12 +36,14 @@ import { PROJECTS_ELSEWHERE } from "../../../protocol/client/projects/project-da
 import { chatRowOf } from "../state/chat-row-of.js"
 import { settingsPlace, type SettingsDestination } from "../../modals/settings/settings-destination.js"
 import { kernelModalControllers, LazyAuthModal, LazyBackgroundModal, LazyCommandPalette, LazyModalHelp, LazyModelModal, LazyProfileModal, LazySettingsModal, LazyStatusModal, LazyThemeModal } from "../../modals/lazy-modal-registry.js"
+import { currentOf } from "../../../protocol/client/reading.js"
 import { effectiveSessionShortTitle } from "../../../protocol/runtime/app-service-types.js"
 
 const log = Log.create({ service: "modals" })
 
 interface ActiveProfileConsentInspection {
   appService: Pick<RuntimeClient, "query" | "dispatch">
+  /** The auth of the scope that `authScope` names, or undefined until it is known. */
   auth: Accessor<RuntimeAuthView | undefined>
   authScope: () => RuntimeAuthProfileScope
   agentState: Accessor<"idle" | "active">
@@ -188,21 +191,23 @@ export function createModalModals(deps: ModalsDeps) {
     const sessionId = signals.foregroundId()
     return sessionId === undefined ? { kind: "defaults" as const } : { kind: "session" as const, sessionId }
   }
+  const currentAuth = () => currentOf(signals.auth())?.value
+  const refreshAuth = () => { void signals.refreshAuth() }
   const inspectActiveProfile = (refresh: boolean, automatic = false) => inspectActiveProfileConsent({
     appService: deps.appService,
-    auth: signals.auth,
+    auth: currentAuth,
     authScope,
     agentState: signals.agentState,
     showRefreshFailure: () => services.showToast({ message: PAID_USE_SETTINGS_LOAD_FAILURE, variant: "warning" }),
     openPaidUseQuestion: async (...args) => (await auth.open((controller) => controller.openPaidUseQuestion(...args))) === true,
   }, refresh, automatic)
   async function openAuthAccountDestination(destination: Extract<SettingsDestination, { readonly kind: "auth-account" }>, isCurrent?: () => boolean): Promise<void> {
-    const current = signals.auth()
+    const current = currentAuth()
     if (!current) return
     const profileId = current.profile.id
     const scope = authScope()
     const snapshot = await deps.appService.query({ type: "authStatusSnapshot", scope })
-    const published = signals.auth()
+    const published = currentAuth()
     const sameScope = scope.kind === "defaults" ? signals.foregroundId() === undefined : signals.foregroundId() === scope.sessionId
     if (!sameScope || published?.profile.id !== profileId || snapshot.auth.profile.id !== profileId) return
     const consent = snapshot.auth.subscriptionSpendConsent
@@ -217,7 +222,7 @@ export function createModalModals(deps: ModalsDeps) {
   const reviewActiveProfile = () => inspectActiveProfile(true, true)
   const reviewCachedActiveProfile = () => inspectActiveProfile(false)
   function openSubscriptionSpendReview(): boolean {
-    const consent = signals.auth()?.subscriptionSpendConsent
+    const consent = currentAuth()?.subscriptionSpendConsent
     if (signals.agentState() === "active" || !consent || !subscriptionSpendConsentNeedsReview(consent)) return false
     void inspectActiveProfile(false)
     return true
@@ -255,7 +260,7 @@ export function createModalModals(deps: ModalsDeps) {
       modal: treeModal,
       workflowAgent: () => signals.sessionKind() === "workflow-agent",
       openAvailableModels: defaults => { void auth.open((controller) => controller.openAvailableModels(true, defaults), stillOnParent()) },
-      renderModal: () => <LazyModelModal state={modelModal.modelModalState()} onClose={modelModal.closeModelModal} onSelect={modelModal.selectModelItem} onToggleFast={modelModal.toggleFast} />,
+      renderModal: () => <LazyModelModal state={modelModal.modelModalState()} onClose={modelModal.closeModelModal} onSelect={modelModal.selectModelItem} onToggleFast={modelModal.toggleFast} onRetry={modelModal.retryRead} />,
       showToast: services.showToast,
       appService: deps.appService,
       foregroundSessionId: signals.foregroundId,
@@ -289,9 +294,10 @@ export function createModalModals(deps: ModalsDeps) {
     const profileModal = useProfileModal({
       modal: treeModal,
       auth: signals.auth,
+      refreshAuth,
       appService: deps.appService,
       authProfileSelection,
-      renderModal: () => <LazyProfileModal result={profileModal.profileModalResult()} cursor={profileModal.profileModalCursor()} current={profileModal.profileModalCurrent()} onClose={() => modal.clear()} onRowClick={profileModal.selectProfileRow} />,
+      renderModal: () => <LazyProfileModal auth={signals.auth()} result={profileModal.profileModalResult()} cursor={profileModal.profileModalCursor()} current={profileModal.profileModalCurrent()} onClose={() => modal.clear()} onRowClick={profileModal.selectProfileRow} />,
       showToast: services.showToast,
     })
     return profileModal
@@ -389,11 +395,13 @@ export function createModalModals(deps: ModalsDeps) {
   const auth = kernelModal("auth", () => Promise.all([kernelModalControllers.auth(), settings.load()]), ([{ useAuthModal }]) => {
     const authModal = useAuthModal({
       auth: signals.auth,
+      refreshAuth,
       authProfileSelection,
       openProfileSwitcher: () => { void profile.open((controller) => controller.openProfileSwitcher(undefined, true), stillOnParent()) },
       modal: treeModal,
       renderModal: () => <LazyAuthModal
         view={authModal.authView()}
+        auth={authModal.auth()}
         disconnect={authModal.disconnectConfirmation()}
         serverDialog={authModal.serverDialog()}
         onConfirmServerRemove={authModal.confirmServerRemove}
@@ -435,6 +443,7 @@ export function createModalModals(deps: ModalsDeps) {
         <LazySettingsModal
           cursor={settingsModal.settingsModalCursor()}
           view={settingsModal.settingsView()}
+          auth={signals.auth()}
           onClose={() => settingsModal.closeSettingsModal()}
           onEditBlur={settingsModal.finishSettingsEdit}
           onActivate={settingsModal.activateSettingsRow}
@@ -456,6 +465,7 @@ export function createModalModals(deps: ModalsDeps) {
       operations: deps.settingsOperations,
       updateStatus: signals.updateStatus,
       auth: signals.auth,
+      refreshAuth,
       appService: deps.appService,
       gitAiAttributionStatus: signals.gitAiAttribution,
       setUpdateAutoInstall: async (expected, value) => {

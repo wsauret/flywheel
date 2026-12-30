@@ -1,3 +1,4 @@
+import { currentOf } from "../../../../../src/protocol/client/reading.js"
 import { HOST_ACTION_NAMES } from "../../../../../src/protocol/client/host/host-action-names.js"
 import { Key } from "@solid-primitives/keyed"
 import { scrollEdges } from "../../controls/scroll-edges.js"
@@ -174,7 +175,7 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
   // A shortcut supplies the position and current setting, not a second
   // route around the command's availability, invocation and usage count.
   const shortcuts = new Set<string>()
-  const settings = state.panelSettings === undefined ? [] : settingRows().flatMap(entry => {
+  const settings = currentOf(state.panelSettings) === undefined ? [] : settingRows().flatMap(entry => {
     const row = settingRow(entry, client)
     const tokens = row.tokens
     if (!tokens) return [row]
@@ -294,7 +295,7 @@ export function createCommandPanel(deps: PanelDeps) {
   let moved = false
   const settingState = createSettingRowState(deps.client)
   const current = (): PanelSettings => {
-    const settings = deps.client.state().panelSettings
+    const settings = currentOf(deps.client.state().panelSettings)?.value
     if (settings === undefined) throw new Error("The command menu lists settings only once they are read")
     return settings
   }

@@ -53,6 +53,8 @@
 /* The text as it is sent, with its own lines and indents. */
 .instructions-passage { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .instructions-remark { margin: 0; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-weight: 600; }
+/* Retry stands in the line of its remark and does not make that line taller. */
+.instructions-remark > .ghost-text { margin-block: calc(-1 * var(--fw-s2)); font-size: inherit; }
 .instructions-replacement > .instructions-remark { color: var(--fw-warning); }
 
 .sheet-footer:has(> .instructions-note) { flex: none; }

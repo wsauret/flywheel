@@ -9,7 +9,7 @@ import {
   type AccountHubProject,
 } from "../../../../src/orchestration/app-service/account/web-serving/hub"
 import { createHubKey } from "../../../../src/orchestration/app-service/account/web-serving/hub-key"
-import { brandTileSvg } from "../../../../src/protocol/client/brand"
+import { brandTileSvg } from "../../../../src/protocol/client/host/brand"
 import { temporaryDirectories } from "../../../helpers/directories"
 
 const ORIGIN = "http://127.0.0.1:41000"

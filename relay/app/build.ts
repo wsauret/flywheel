@@ -13,7 +13,7 @@
 import { mkdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { buildWebview } from "../../webview/build.js"
-import { brandTileSvg } from "../../src/protocol/client/brand.js"
+import { brandTileSvg } from "../../src/protocol/client/host/brand.js"
 import { stageLegalPayload } from "../../scripts/legal-payload.js"
 import { renderAppIcon } from "./icon.js"
 

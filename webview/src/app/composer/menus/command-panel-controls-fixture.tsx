@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import { mixedPanelSettings } from "../../../../test-support/mixed-panel-settings.js"
 import { createComponent, createRoot, createSignal } from "solid-js"
 
@@ -113,8 +114,8 @@ export async function mountChildCommandPanel(options: {
       return {
         ...view,
         ...(settingsLoaded() ? {
-          settings, panelSettings: settings,
-          authStatus: { snapshotPosition: 1, auth: { ...authView([]), profile: { id: "personal", displayName: "Personal", source: "default", availableProfiles: [{ id: "personal", displayName: "Personal" }] } } },
+          settings, panelSettings: currentHeld(settings),
+          authStatus: currentHeld({ snapshotPosition: 1, auth: { ...authView([]), profile: { id: "personal", displayName: "Personal", source: "default" as const, availableProfiles: [{ id: "personal", displayName: "Personal" }] } } }),
           update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status: { kind: "installed", version: "1.0.0" } },
         } : {}),
         ...(options.background === undefined ? {} : {

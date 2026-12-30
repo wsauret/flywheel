@@ -75,7 +75,7 @@ A small `git.exe` that Flywheel puts first on PATH for one mutating command on W
 
 The program that launchd runs for the account service on macOS. It starts `flywheel serve` as a child process and waits for it. macOS privacy consent attaches to this program, which does not change between releases. Thus, an update does not ask the user again for access to protected folders. The program ships in a minimal application bundle, so that macOS shows it with the Flywheel name and icon.
 
-- Source: `launcher.c`. The icon comes from the brand tile in `src/protocol/client/brand.ts`.
+- Source: `launcher.c`. The icon comes from the brand tile in `src/protocol/client/host/brand.ts`.
 - Artifacts: the `Flywheel.app` bundle (the universal executable, `Info.plist`, `PkgInfo`, `Flywheel.icns`, and the ad-hoc code signature), and `launcher-prebuilt.json`.
 - Fingerprint: `launcher-prebuilt.json` holds the `sourceSha256` of `launcher.c` and the hash and size of every file in the bundle. A file that is missing or not in the manifest is also an error.
 - Rebuild: `bun run build:macos-launcher`.

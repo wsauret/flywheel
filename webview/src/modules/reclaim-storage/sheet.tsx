@@ -93,8 +93,9 @@ export function ReclaimStorageSheet() {
     setFailure(result.ok ? "" : result.error)
   }
 
-  // Built once, so the footer keeps this node while its state changes.
-  const confirm = <button class={preview()?.reclaimableBytes ? "primary" : "secondary"} disabled={pending() || started()} aria-busy={pending() || undefined} onClick={() => { void reclaim() }}>{RECLAIM_STORAGE_COMMAND_NAME}</button>
+  // Built once, so the footer keeps this node while its state changes. A run holds the button without the native
+  // attribute, which would take the focus from it.
+  const confirm = <button class={preview()?.reclaimableBytes ? "primary" : "secondary"} aria-disabled={pending() || started() || undefined} aria-busy={pending() || undefined} onClick={() => { void reclaim() }}>{RECLAIM_STORAGE_COMMAND_NAME}</button>
 
   return (
     <Sheet title={RECLAIM_STORAGE_COMMAND_NAME} onClose={client.closeSheet} footer={confirmable() ? confirm : undefined}>

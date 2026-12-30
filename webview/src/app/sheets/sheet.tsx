@@ -1,8 +1,10 @@
-import { createContext, createEffect, createMemo, createUniqueId, on, onCleanup, Show, useContext, type JSX } from "solid-js"
+import { createContext, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, useContext, type Accessor, type JSX } from "solid-js"
 
 import { trapFocus } from "../dialogs/focus-trap.js"
 import { scrollEdges } from "../controls/scroll-edges.js"
 import { Icon, ICONS } from "../controls/icons.js"
+import { newerOf, type Held, type Unanswered } from "../../../../src/protocol/client/reading.js"
+import { describeFailure } from "../../client/format/failure-message.js"
 import type { ModuleRow, ModuleRowAction } from "../../../../src/protocol/protocol-module.js"
 import "../../styles/sheets.css"
 
@@ -64,6 +66,11 @@ export function Sheet(props: {
   readonly place?: string
   readonly backdrop?: SheetBackdrop | undefined
 }) {
+  const [marks, setMarks] = createSignal<readonly ReadingMark[]>([])
+  const addMark = (mark: ReadingMark) => {
+    setMarks((all) => [...all, mark])
+    onCleanup(() => setMarks((all) => all.filter((entry) => entry !== mark)))
+  }
   let root: HTMLElement | undefined
   let body: HTMLDivElement | undefined
   const titleId = createUniqueId()
@@ -107,6 +114,7 @@ export function Sheet(props: {
       >
         <header class="sheet-header">
           <h2 class="sheet-title" id={titleId}>{props.title}<ScopeMark mark={props.mark} /></h2>
+          <SheetUpdating marks={marks()} />
           <Show when={origin || props.onBack || props.tools}>
             <div class="sheet-tools">
               <Show when={props.onBack || origin}>
@@ -120,7 +128,8 @@ export function Sheet(props: {
           </button>
         </header>
         <Show when={props.search}>{search => <div class="sheet-filter">{search()}</div>}</Show>
-        <div class="sheet-body scroll-edges" ref={(el) => { body = el; scrollEdges(el) }} onScroll={remember}><div ref={element => props.contentRef?.(element)}>{props.children}</div></div>
+        <div class="sheet-body scroll-edges" ref={(el) => { body = el; scrollEdges(el) }} onScroll={remember}><div ref={element => props.contentRef?.(element)}><ReadingMarks.Provider value={addMark}>{props.children}</ReadingMarks.Provider></div></div>
+        <SheetNotUpdated marks={marks()} />
         <Show when={props.footer}><footer class="sheet-footer">{props.footer}</footer></Show>
       </section>
     </div>
@@ -213,8 +222,74 @@ export function SheetEmpty(props: { readonly children: JSX.Element }) {
   return <div class="sheet-empty">{props.children}</div>
 }
 
-export function SheetLoading() {
-  return <div class="sheet-empty" aria-busy="true">Reading…</div>
+/** The words of a first read. A surface that shows a `Held` value leaves them to `ReadingView`. */
+export function SheetLoading(props: { readonly class?: string | undefined }) {
+  return <div class={props.class ?? "sheet-empty"} aria-busy="true">Reading…</div>
+}
+
+/** What one reading of a sheet says beside its content. */
+interface ReadingMark {
+  readonly newer: Accessor<Unanswered | undefined>
+  readonly retry: () => void
+}
+const ReadingMarks = createContext<(mark: ReadingMark) => void>()
+
+/** The one place where a sheet says that its content updates. The words lie over the header's lower edge, so they take
+ *  no room from the title and move no row. */
+function SheetUpdating(props: { readonly marks: readonly ReadingMark[] }) {
+  const says = (kind: Unanswered["kind"]) => props.marks.some(({ newer }) => newer()?.kind === kind)
+  return <span class="sheet-updating" aria-live="polite">{says("reading") ? "Updating…" : says("delayed") ? "Update delayed" : ""}</span>
+}
+
+/** The one place where a sheet says why its content was not updated. The strip stands under the scrolling body, so it
+ *  has room for the reason and a whole Retry, and in a sheet with `fill` it moves no row. It stays while Retry reads, so
+ *  the pressed button keeps the focus and a second failure only changes the reason. */
+function SheetNotUpdated(props: { readonly marks: readonly ReadingMark[] }) {
+  const failure = createMemo<{ readonly mark: ReadingMark; readonly reason: string } | undefined>((last) => {
+    for (const mark of props.marks) {
+      const newer = mark.newer()
+      if (newer?.kind === "failed") return { mark, reason: describeFailure(newer.cause) }
+    }
+    return last !== undefined && props.marks.includes(last.mark) && last.mark.newer() !== undefined ? last : undefined
+  })
+  return (
+    <Show when={failure()}>{(shown) => (
+      <div class="sheet-notice">
+        <span class="sheet-notice-text" role="alert">Not updated: {shown().reason}</span>
+        <button class="ghost-text" aria-busy={shown().mark.newer()?.kind === "reading" || undefined} onClick={() => shown().mark.retry()}>Retry</button>
+      </div>
+    )}</Show>
+  )
+}
+
+/** Draws one reading inside a `Sheet`. It alone decides between the content, the words of a first read, and the reason
+ *  why a first read failed. Content stays mounted while the reading has a value, also another scope's, and the sheet's
+ *  frame says that a newer one is on its way or why it did not come (PI-INTERACTION-298). */
+export function ReadingView<Value>(props: {
+  readonly of: Held<Value>
+  /** What is read, which completes "Could not read". */
+  readonly what: string
+  /** Shown while nothing is chosen. */
+  readonly idle?: JSX.Element
+  /** The class of the words of a first read and of its failure, for a region inside the body whose own remarks they
+   *  replace. Without it they are the empty state of the whole body. */
+  readonly remark?: string
+  readonly onRetry: () => void
+  readonly children: (value: Accessor<Value>) => JSX.Element
+}) {
+  // A memo, because the frame reads the mark, and `props.of` of a nested region can throw once the content around it left.
+  const newer = createMemo(() => newerOf(props.of))
+  useContext(ReadingMarks)?.({ newer, retry: () => props.onRetry() })
+  const ready = createMemo(() => props.of.kind === "ready" ? props.of : undefined)
+  const failure = createMemo(() => props.of.kind === "failed" ? describeFailure(props.of.cause) : undefined)
+  return <>
+    <Show when={failure()}>{(reason) => (
+      <div class={props.remark ?? "sheet-empty"} role="alert">Could not read {props.what}: {reason()} <button class="ghost-text" onClick={() => props.onRetry()}>Retry</button></div>
+    )}</Show>
+    <Show when={props.of.kind === "reading" || props.of.kind === "delayed"}><SheetLoading class={props.remark} /></Show>
+    <Show when={props.of.kind === "idle"}>{props.idle}</Show>
+    <Show when={ready()}>{(held) => props.children(() => held().value)}</Show>
+  </>
 }
 
 /** What a settings row or a sheet of settings applies to, after its name

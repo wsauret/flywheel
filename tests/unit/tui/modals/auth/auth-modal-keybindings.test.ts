@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../helpers/current-held.js"
 import { LOCAL_SIGN_IN } from "./auth-modal-test-harness.js"
 import { describe, expect, it, mock } from "bun:test"
 import { createRoot } from "solid-js"
@@ -29,7 +30,8 @@ function createModal(providers: readonly AuthProviderStatus[], profileId: "defau
   })
   const modals = createModalStack()
   const modal = useAuthModal({
-    auth: () => ({
+    refreshAuth: () => {},
+    auth: () => currentHeld({
       providers,
       warnings: [],
       profile: { id: profileId, displayName: profileId === "default" ? "Default" : "Work", source: profileId === "default" ? "default" : "sticky", availableProfiles: [{ id: "default", displayName: "Default" }, ...(profileAvailable ? [{ id: "work", displayName: "Work" }] : [])] },

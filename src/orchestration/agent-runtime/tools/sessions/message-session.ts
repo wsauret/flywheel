@@ -104,12 +104,13 @@ export function messageSessionToolDefinition(unattendedChat: boolean, has: Capab
     "ask a question that blocks your work and that your own tools cannot answer",
     "answer a question that a session asked you",
     ...(children ? ["revise the instructions of your own child"] : []),
+    ...(workflowTargets ? ["tell an agent of your own workflow run a specific fact that changes what it should do"] : []),
     ...(unattendedChat ? [] : ["deliver what your person asked you to send", "tell another root chat once that a check fails in a file that it owns"]),
   ];
   const rules = [
     "A message is not a conversation. Put everything the recipient needs in one message. A question gets one answer, and an answer ends the exchange: do not reply to it unless it asks you a new question.",
     'Do not send acknowledgements, thanks, confirmations, status or progress reports, promises such as "I will notify you when", requests such as "tell me when it lands", "are you done?" checks, or news that you finished: a completion notice tells your parent.',
-    `Do not pass on a message to a session that already has it, or send one message to several sessions${children ? " other than your own children" : ""}.`,
+    `Do not pass on a message to a session that already has it, or send one message to several sessions${children ? " other than your own children" : ""}${workflowTargets ? ", or the agents of your own workflow run that one fact affects" : ""}.`,
     ...(unattendedChat ? [] : ["Your person sees every message that you send or receive, so do not quote or restate one to your person unless your person asks."]),
     ...(!children ? [] : [unattendedChat
       ? "When you cannot answer a question that your child asked, ask your parent only that question, in your own words."

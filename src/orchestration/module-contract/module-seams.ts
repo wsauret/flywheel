@@ -3,6 +3,7 @@ import type { ProjectDirectories, ProjectFolders, StartupDirectories } from "../
 import type { ProjectStateDir } from "../../infra/platform/files/project-state-directory.js"
 import type { LauncherScope } from "../../infra/process-supervisor.js"
 import type { AsyncEventReadSurface, AsyncEventStateReadSurface, AsyncEventWriter, EventPayload, EventStoreAppend, GuardedEventStoreAppend, StoredFact } from "../../infra/substrate/store/event-store-types.js"
+import type { CapabilityCheck } from "../../infra/definitions/capability-text.js"
 import type { ModuleRuntimes } from "../../infra/definitions/modules/module-runtime.js"
 import type { TurnBudget } from "../../infra/definitions/turn-budget.js"
 import type { ModuleHosts } from "../../infra/definitions/modules/retained-operation-hosts.js"
@@ -748,8 +749,9 @@ export interface ToolPolicy {
    *  fix: `always`, in every tree; `unattended`, to every agent of an unattended tree; `except-attended-root`, to
    *  every agent of an unattended tree and to every agent and side call below the root of an attended tree, which the
    *  tree's one agent host serves (`KernelToolDeps.treeHosted`), so only the root of an attended tree keeps the full
-   *  form. `summary` is the one line that the short form carries. Absent: always in full form. */
-  readonly shortForm?: { readonly trees: "always" | "unattended" | "except-attended-root"; readonly summary: string }
+   *  form. `summary` is the one line that the short form carries; a line that names an optional
+   *  capability renders from the tree check (ARCH-CONTEXT-033). Absent: always in full form. */
+  readonly shortForm?: { readonly trees: "always" | "unattended" | "except-attended-root"; readonly summary: string | ((has: CapabilityCheck) => string) }
 }
 
 /** One executable form of a tool. Its id is the registration id that

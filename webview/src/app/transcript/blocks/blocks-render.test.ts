@@ -500,7 +500,7 @@ test("a person's message answers the tap: it never rises in, a queue dims only i
   // A rise would flash the queued copy and replay when the runtime's own copy replaces it.
   assert.match(css, /\.block\.user\s*\{[^}]*animation:\s*none;/)
   assert.doesNotMatch(css, /\.block\.user\.pending\s*\{[^}]*opacity/)
-  assert.match(css, /\.block\.user\.pending \.user-text,\s*\.block\.user\.pending \.user-images\s*\{[^}]*opacity:/)
+  assert.match(css, /\.block\.user\.pending \.user-text,\s*\.block\.user\.pending \.image-boxes\s*\{[^}]*opacity:/)
   const coarse = [...css.matchAll(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n?\}\s*\}/g)].map((match) => match[1]).join("\n")
   assert.match(coarse, /\.user-delivery-edit\s*\{[^}]*min-height:\s*calc\(2 \* var\(--fw-s5\)\)/)
 })

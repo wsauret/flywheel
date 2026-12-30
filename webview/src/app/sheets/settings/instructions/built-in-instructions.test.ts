@@ -139,7 +139,7 @@ test("a section without text gives its reason, a failed read can run again, and 
     await ui.settle()
     assert.match(ui.text(), /^Could not read the text: The chat is not ready\./)
     fails = false
-    ui.click("Try again")
+    ui.click("Retry")
     await ui.settle()
     ui.hover("Model tuning")
     assert.deepEqual([ui.head(), ui.text()], ["Model tuningOn", reason])
@@ -151,4 +151,102 @@ test("a section without text gives its reason, a failed read can run again, and 
     assert.equal(empty.text(), "Open a session to read the text that it sends.")
     assert.deepEqual(empty.reads, [])
   } finally { empty.dispose() }
+})
+
+/** Compares nodes by identity, because two mounts of one row are deeply equal. */
+const assertSame = (actual: readonly unknown[], expected: readonly unknown[], message?: string): void => {
+  assert.deepEqual(actual.map((node, index) => node === expected[index]), expected.map(() => true), message)
+}
+
+test("the text and its count stay while the text of the next chat is read, also through no chat, and leave with the reason when it cannot be read", async () => {
+  let answer: () => readonly PromptSectionPreview[] | Promise<readonly PromptSectionPreview[]> = previews
+  const ui = mountInstructions({ answer: () => answer() })
+  try {
+    ui.open(...ROW)
+    await ui.settle()
+    const [head, text, nodes] = [ui.head(), ui.text(), ui.passageNodes()]
+    assert.match(head, /characters/)
+    assert.ok(nodes.length > 0)
+    const next = Promise.withResolvers<readonly PromptSectionPreview[]>()
+    answer = () => next.promise
+    ui.show("chat-b")
+    await ui.settle()
+    assert.deepEqual([ui.head(), ui.text()], [head, text])
+    assertSame(ui.passageNodes(), nodes)
+    assert.match(ui.all(), /Updating…/)
+    next.resolve(structuredClone(previews()))
+    await ui.settle()
+    assert.deepEqual([ui.head(), ui.text()], [head, text])
+    assertSame(ui.passageNodes(), nodes)
+    assert.doesNotMatch(ui.all(), /Updating…/)
+
+    ui.show(undefined)
+    assert.equal(ui.text(), "Open a session to read the text that it sends.")
+    answer = () => Promise.reject(new Error("The chat is not ready."))
+    ui.show("chat-c")
+    await ui.settle()
+    assert.match(ui.text(), /Could not read the text: The chat is not ready\./)
+    answer = previews
+    ui.click("Retry")
+    await ui.settle()
+    assert.equal(ui.text(), text)
+    answer = () => Promise.reject(new Error("The chat is not ready."))
+    ui.show("chat-d")
+    await ui.settle()
+    assert.doesNotMatch(ui.text(), new RegExp(text.slice(0, 20)))
+    assert.match(ui.text(), /Could not read the text/)
+  } finally { ui.dispose() }
+})
+
+test("a failed reread keeps the text and says why in words, and its strip keeps its node while Retry reads and fails again", async () => {
+  let answer: () => readonly PromptSectionPreview[] | Promise<readonly PromptSectionPreview[]> = previews
+  const ui = mountInstructions({ answer: () => answer() })
+  try {
+    ui.open(...ROW)
+    await ui.settle()
+    const nodes = ui.passageNodes()
+    const header = ui.header()
+    assert.equal(ui.notice(), undefined)
+    answer = () => Promise.reject(new Error("The chat is not ready."))
+    ui.publish(["design"])
+    await ui.settle()
+    assertSame(ui.passageNodes(), nodes)
+    assert.match(ui.noticeText(), /Not updated: The chat is not ready\. ?Retry$/)
+    assert.equal(ui.header(), header, "the failure takes no room beside the title")
+    const [notice, retry] = [ui.notice(), ui.button("Retry")]
+    const again = Promise.withResolvers<readonly PromptSectionPreview[]>()
+    answer = () => again.promise
+    ui.click("Retry")
+    await ui.settle()
+    assert.match(ui.header(), /Updating…/)
+    assertSame([ui.notice(), ui.button("Retry")], [notice, retry], "the pressed button keeps its node and the focus")
+    again.reject(new Error("The chat is gone."))
+    await ui.settle()
+    assertSame([ui.notice(), ui.button("Retry")], [notice, retry])
+    assert.match(ui.noticeText(), /The chat is gone\./)
+    answer = () => previews("second")
+    ui.click("Retry")
+    await ui.settle()
+    assert.equal(ui.notice(), undefined)
+    assert.deepEqual(ui.passages(), passagesOf("second").get("publishing"))
+  } finally { ui.dispose() }
+})
+
+test("the words of a first read and of its failure stand where the remark of no chat stood", async () => {
+  const first = Promise.withResolvers<readonly PromptSectionPreview[]>()
+  const ui = mountInstructions({ answer: () => first.promise, noChat: true })
+  try {
+    ui.open(...ROW)
+    await ui.settle()
+    const remark = ui.wordsClass()
+    assert.equal(remark, "instructions-remark")
+    ui.show("chat")
+    await ui.settle()
+    assert.match(ui.text(), /Reading…/)
+    assert.equal(ui.wordsClass(), remark)
+    first.reject(new Error("The chat is not ready."))
+    await ui.settle()
+    assert.match(ui.text(), /Could not read the text/)
+    assert.equal(ui.wordsClass(), remark)
+  } finally { ui.dispose() }
 })

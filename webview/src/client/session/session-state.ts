@@ -16,10 +16,10 @@ import type { TranscriptStore } from "../../../../src/protocol/client/chat/trans
 import type { ProviderSetup } from "../../../../src/protocol/client/providers/provider-setup.js"
 import type { LocalChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import type { CommandRoster } from "../commands/command-choices.js"
-import type { PanelSettings, WorkspaceSettings } from "../session-settings.js"
+import type { WorkspaceSettings } from "../session-settings.js"
 import type { DesktopNotifier } from "../notifications/desktop-notifier.js"
 import type { ModuleDomainViews } from "../domains/module-domain-views.js"
-import type { ActiveModel } from "./residents/active-model.js"
+import type { ShownReadings } from "./residents/shown-readings.js"
 import type { SessionDestination } from "./navigation/session-navigation.js"
 
 /** One thing the runtime wants the user to know about the current session. */
@@ -35,7 +35,7 @@ export interface SessionNoticeSummary {
 /** The state a runtime session publishes for the frame projection
  *  (`view-state.ts`) to read. `RuntimeSession` assembles it with the
  *  session's commands. */
-export interface SessionState {
+export interface SessionState extends ShownReadings {
   /** The browser's notification surface, which pages the person when a
    *  session asks a question or a chat stops for the person unread, while the
    *  desktop notifications setting is on. */
@@ -61,11 +61,6 @@ export interface SessionState {
    *  a message with nothing connected has only one outcome, and it is a failure
    *  they cannot act on from where they are standing. */
   readonly providers: readonly ProviderSummary[]
-  /** The whole auth snapshot the providers summary is cut from: accounts, the
-   *  profile, paid-use consent, the settlement of the last login, and the
-   *  position a consent write must echo. The sheets that manage providers
-   *  read this; the panel reads the summary. */
-  readonly authStatus: RuntimeAuthStatusSnapshotResult | undefined
   /** The effective profile for new chats, independent of the open chat. */
   readonly defaultAuthStatus: RuntimeAuthStatusSnapshotResult | undefined
   /** Whether a model provider can serve a send, by the one shared rule. */
@@ -109,10 +104,6 @@ export interface SessionState {
   /** The workspace's settings, or undefined before the first read. They hold
    *  for every chat, so a move to another one never withdraws them. */
   readonly settings: WorkspaceSettings | undefined
-  /** The command panel's settings snapshot: the workspace's settings with
-   *  those of the shown chat's login and seat, or undefined until that login
-   *  is read. */
-  readonly panelSettings: PanelSettings | undefined
   /** The runtime's update view, live on the workspace `updates` cursor, or
    *  undefined before the first read. */
   readonly update: UpdateStatusView | undefined
@@ -133,9 +124,6 @@ export interface SessionState {
   readonly runtimeBuildId: string | null | undefined
   /** Git metadata for the project and attached sessions' execution directories. */
   readonly git: GitView
-  /** The model and effort of the seat in use: the running agent's while an
-   *  agent of a workflow runs, otherwise the chat's. Undefined until read. */
-  readonly activeModel: ActiveModel | undefined
   /** The question that the shown session, or a session the page keeps for
    *  a return, waits on, by its id, from the durable question projection,
    *  for the dock. A session that is only listed reads no question. */

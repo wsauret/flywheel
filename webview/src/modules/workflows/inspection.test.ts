@@ -112,6 +112,33 @@ test("a card subscribes to hidden agents of shown phases but not to omitted phas
   } finally { mounted.dispose() }
 })
 
+test("a card folded at both ends keeps both fold lines in place through equal updates and an advance", async () => {
+  const { mountWorkflowTree } = await loadSemanticRowsFixture<typeof import("./semantic-rows-fixture.js")>(new URL("semantic-rows-fixture.tsx", import.meta.url))
+  const phase = (index: number, running: number) => ({ key: `p${index}`, phaseId: `p${index}`, name: `P${index}`, form: "single" as const, state: index < running ? "done" as const : index === running ? "running" as const : "queued" as const, done: index < running ? 1 : 0, total: 1, failed: 0 })
+  const card = (before: number) => ({
+    done: before + 2, total: 14, failed: 0, finishedFailed: 0, running: 1, parked: 0, before, after: 8 - before,
+    phases: [0, 1, 2, 3, 4, 5].map(offset => phase(before + offset, before + 2)),
+  })
+  const mounted = mountWorkflowTree(card(5))
+  try {
+    const lines = () => mounted.elements().filter(node => /^workflow-card-(fold|phase)/.test(String(node.properties.class)))
+    const folds = () => lines().filter(node => String(node.properties.class).startsWith("workflow-card-fold"))
+    const shown = lines()
+    const ends = folds()
+    assert.equal(ends.length, 2)
+    assert.match(shown[0]!.textContent, /5 done/)
+    assert.match(shown.at(-1)!.textContent, /3 more/)
+    mounted.publish(structuredClone(card(5)))
+    assert.deepEqual(lines(), shown)
+    mounted.publish(card(6))
+    assert.deepEqual(folds(), ends)
+    assert.equal(lines()[0], ends[0])
+    assert.match(ends[0]!.textContent, /6 done/)
+    assert.equal(lines().at(-1), ends[1])
+    assert.match(ends[1]!.textContent, /2 more/)
+  } finally { mounted.dispose() }
+})
+
 const view = (state: LoadedWorkflowView["state"]): LoadedWorkflowView => ({ attemptsStatus: "loaded", state, attempts: [], tree: plainAgentTree([]) })
 const totals = { totalCost: 0, totalBilledCost: 0, priceUnavailable: false, totalInputTokens: 0, totalOutputTokens: 0 }
 const detail: WorkflowDetail = {

@@ -40,7 +40,7 @@ export function BrowserLoginStep(props: {
             not disabled, so it keeps the focus for another try. */}
         <input class="sheet-input" type="password" aria-label={BROWSER_LOGIN_COPY.placeholder} autocomplete="off" spellcheck={false} placeholder={BROWSER_LOGIN_COPY.placeholder} value={input()} readOnly={locked()} onInput={(event) => setInput(event.currentTarget.value)} />
         <div class="login-actions">
-          <button class="primary" type="submit" disabled={locked() || input().trim().length === 0}>Finish login</button>
+          <button class="primary" type="submit" aria-disabled={locked() || input().trim().length === 0 || undefined}>Finish login</button>
         </div>
       </form>
       <p classList={{ "card-problem": refusal() !== undefined, "login-wait": refusal() === undefined }} role="status" aria-busy={refusal() === undefined || undefined}>

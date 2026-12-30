@@ -1,3 +1,4 @@
+import { currentOf, shownOf } from "../../../../../src/protocol/client/reading.js"
 import { Key } from "@solid-primitives/keyed"
 import { createMemo, createSignal, Show, untrack, type Accessor, type JSX } from "solid-js"
 
@@ -57,7 +58,7 @@ export interface SettingRowState {
 }
 
 export function createSettingRowState(client: ClientContextValue): SettingRowState {
-  const settings = () => client.state().panelSettings
+  const settings = () => currentOf(client.state().panelSettings)?.value
   const [refusals, setRefusals] = createSignal<ReadonlyMap<SettingId, string>>(new Map())
   const record = (rowId: SettingId, outcome: SettingOutcome | undefined) => {
     setRefusals((current) => {
@@ -191,7 +192,7 @@ function moduleSwitchModel(client: ClientContextValue, view: () => RuntimeModule
     const on = view().moduleIds.includes(id)
     const provider = setting?.providerId === undefined || !on
       ? undefined
-      : accountStateReading(client.state().authStatus?.auth, setting.providerId)
+      : accountStateReading(currentOf(client.state().authStatus)?.value.auth, setting.providerId)
     return {
       label: setting?.label ?? id,
       detail: provider?.text ?? setting?.description,
@@ -252,8 +253,8 @@ function hasKind<K extends SettingResult["kind"]>(item: Accessor<SettingResult>,
 /** The same controls, writes and readings serve the sheet and the slash panel. */
 function browserSettingParts(client: ClientContextValue, state: SettingRowState, current: () => PanelSettings, index: Accessor<boolean> = () => false) {
   const named = (id: SettingRowId) => settingCatalogRow(id)
-  const profile = () => client.state().authStatus?.auth.profile
-  const settings = createMemo(() => client.state().panelSettings)
+  const profile = () => currentOf(client.state().authStatus)?.value.auth.profile
+  const settings = createMemo(() => currentOf(client.state().panelSettings)?.value)
   const profileName = createMemo(() => settings()?.profile.displayName)
   const projectName = createMemo(() => sessionLocationOf(client.state(), client.stack?.placement()?.project).project)
   const target = createMemo(() => client.state().sessionId ? "session" : "defaults")
@@ -441,7 +442,7 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     "project-profile": inPlace("project-profile"),
     "show-build": inPlace("show-build"),
     "git-ai-attribution": inPlace("git-ai-attribution"),
-    models: () => [<SheetRow label={named("models").label} mark={mark(named("models").scope)} detail={named("models").description} value={current().seatModel} onClick={() => client.openSheet("models")} />],
+    models: () => [<SheetRow label={named("models").label} mark={mark(named("models").scope)} detail={named("models").description} value={shownOf(client.state().seat)?.seatModel} onClick={() => client.openSheet("models")} />],
     "available-models": entry => [<SheetRow label={entry.label} mark={mark(entry.scope)} detail={!index() && entry.description} onClick={() => client.openSheet("provider-models")} />],
     authentication: entry => [<SheetRow label={entry.label} mark={mark(entry.scope)} detail={!index() && entry.description} onClick={() => client.openSheet("providers")} />],
     "auth-profiles": () => [<SheetRow label={named("auth-profiles").label} mark={mark(named("auth-profiles").scope)} detail={named("auth-profiles").description} value={current().profile.displayName} onClick={() => client.openSheet("profiles")} />],

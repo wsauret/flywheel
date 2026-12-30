@@ -6,11 +6,14 @@ import { Button } from "@tui/components/controls/button"
 import { OpaqueBox } from "@tui/components/layout/opaque-box"
 import { BOLD } from "@tui/terminal/text-attributes"
 import { displayWidth } from "@tui/terminal/text"
+import { createReadingMarks, type FrameReading } from "./reading-view.js"
 
 const MODAL_SIDE_PADDING = 2
 /** The rows of the frame around its body: the border, the padding, and the title. */
 export const MODAL_FRAME_CHROME_ROWS = 5
 const TERMINAL_VERTICAL_MARGIN_ROWS = 2
+/** The columns of the top border that its words leave free: two at each end, and the space around the words. */
+const BORDER_WORDS_INSET = 6
 export const MODAL_FRAME_HORIZONTAL_INSET = 2 * (1 + MODAL_SIDE_PADDING)
 /** The columns between the title row's content and the close affordance,
  *  the same for every caller, so the close affordance never touches a
@@ -81,13 +84,22 @@ export function ModalFrame(props: {
   /** Drawn in place of the title's text, such as styled chits. It gives up
    *  columns before the accessory does. */
   titleContent?: JSX.Element
+  /** A write that runs, such as "Saving...". It takes the place in the border where a `ReadingView` of the body says
+   *  that its content updates. */
+  busy?: string | undefined
+  /** The reading behind a body that draws content without it. The border alone says that it is read, or why it failed, so
+   *  the body keeps its rows. A body that is one reading uses `ReadingView`. */
+  reading?: FrameReading | undefined
   children: JSX.Element
 }) {
   const { theme } = useTheme()
   const accent = () => props.accentColor ?? theme.primary
   const contentWidth = createMemo(() => props.width - MODAL_FRAME_HORIZONTAL_INSET)
+  const marks = createReadingMarks(() => props.width - BORDER_WORDS_INSET, () => props.reading)
+  // In the border, which every frame draws, so the words take no row and no column from the title.
+  const status = () => { const words = props.busy ?? marks.words(); return words && ` ${words} ` }
   return (
-    <OpaqueBox flexDirection="column" borderColor={accent()} border={["top", "bottom", "left", "right"]} borderStyle="rounded" paddingLeft={MODAL_SIDE_PADDING} paddingRight={MODAL_SIDE_PADDING} paddingTop={1} paddingBottom={1} width={props.width} height={props.height} maxHeight={props.maxHeight} gap={props.gap} onMouseDown={props.onMouseDown}>
+    <OpaqueBox title={status()} titleAlignment="right" flexDirection="column" borderColor={accent()} border={["top", "bottom", "left", "right"]} borderStyle="rounded" paddingLeft={MODAL_SIDE_PADDING} paddingRight={MODAL_SIDE_PADDING} paddingTop={1} paddingBottom={1} width={props.width} height={props.height} maxHeight={props.maxHeight} gap={props.gap} onMouseDown={props.onMouseDown}>
       <box flexDirection="row" flexShrink={props.height === undefined && props.maxHeight === undefined ? undefined : 0} justifyContent="space-between">
         <Show when={props.back}>{(back) => <box flexShrink={0} paddingRight={1}><Button label={backText(back().label)} muted onPress={() => back().onPress()} /></box>}</Show>
         <Show when={props.titleContent} fallback={<text fg={accent()} attributes={BOLD} flexShrink={1} minWidth={0} overflow="hidden" wrapMode="none">{props.title}</text>}>
@@ -96,7 +108,7 @@ export function ModalFrame(props: {
         <Show when={props.titleAccessory}><box flexDirection="row" flexGrow={1} flexShrink={0} justifyContent="flex-end" gap={1} paddingLeft={1}>{props.titleAccessory}</box></Show>
         <box selectable={false} flexShrink={0} paddingLeft={CLOSE_GAP} onMouseDown={() => { if (!props.closeDisabled) props.onClose() }}><text selectable={false} fg={theme.textMuted}>x</text></box>
       </box>
-      <ModalContentWidth.Provider value={contentWidth}>{props.children}</ModalContentWidth.Provider>
+      <ModalContentWidth.Provider value={contentWidth}><marks.Provider>{props.children}</marks.Provider></ModalContentWidth.Provider>
     </OpaqueBox>
   )
 }

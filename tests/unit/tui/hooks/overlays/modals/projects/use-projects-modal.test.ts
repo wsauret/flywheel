@@ -76,6 +76,26 @@ describe("the Projects view", () => {
     })
   })
 
+  it("asks and starts nothing on the first key after the selected project left, and opens again on the first project", async () => {
+    await withView((t) => {
+      t.list(alpha, beta, gone)
+      t.press("down")
+      t.send({ kind: "project.removed", project: "beta" })
+      expect(t.selected()).toBe("gone")
+      t.ctrl("d")
+      expect([t.view.pane(), t.view.isOpen()]).toEqual([undefined, true])
+      t.ctrl("d")
+      expect(t.question()?.title).toContain("gone")
+      t.press("escape")
+      t.press("escape")
+      t.view.openProjectsModal()
+      t.list(alpha, gone)
+      expect(t.selected()).toBe("alpha")
+      t.press("return")
+      expect(t.started).toEqual(["alpha"])
+    })
+  })
+
   it("reads only while it is open, whatever closes it, and keeps nothing afterwards", async () => {
     await withView((t) => {
       for (const close of [() => t.press("escape"), () => t.modals.clear(), t.view.closeProjectsModal]) {

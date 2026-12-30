@@ -1,12 +1,13 @@
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
+import { currentOf, shownOf, type Held } from "../../../../../protocol/client/reading.js"
 import type { RuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import type { SettingsEditResult, SettingsEditSpec } from "../../../../modals/settings/settings-modal-types.js"
 import { AUTH_PROFILE_PENDING } from "./auth-profile-selection.js"
 import type { RuntimeAuthProfileWriteScope } from "../../../../../protocol/auth/auth-profile-selection-protocol-types.js"
 
 interface AuthProfileEditDeps {
-  auth: () => RuntimeAuthView | undefined
+  auth: () => Held<RuntimeAuthView>
   appService: Pick<RuntimeClient, "dispatch">
   onWarning?: (message: string) => void
 }
@@ -32,7 +33,7 @@ async function submitProfileEdit(
 export function createProfileEdit(deps: AuthProfileEditDeps, scope: RuntimeAuthProfileWriteScope = { kind: "defaults" }): SettingsEditSpec {
   return {
     hint: "Enter a display name for the new profile.",
-    current: () => deps.auth()?.profile.displayName ?? "",
+    current: () => shownOf(deps.auth())?.profile.displayName ?? "",
     initialDraft: () => "",
     submit: (draft: string): SettingsEditResult | Promise<SettingsEditResult> => {
       const displayName = draft.trim()
@@ -50,7 +51,7 @@ export function renameProfileEdit(deps: AuthProfileEditDeps, id: string, current
     submit: (draft: string): SettingsEditResult | Promise<SettingsEditResult> => {
       const displayName = draft.trim()
       if (!displayName) return { ok: false, error: "Enter a profile name" }
-      if (!deps.auth()) return { ok: false, error: AUTH_PROFILE_PENDING }
+      if (!currentOf(deps.auth())) return { ok: false, error: AUTH_PROFILE_PENDING }
       return submitProfileEdit(deps, { type: "auth.profile.rename", scope: { kind: "defaults" }, id, displayName })
     },
   }

@@ -5,7 +5,9 @@ import { holdsTargetAccount } from "../../../../../protocol/client/auth-login.js
 import type { AuthView } from "../../../../modals/auth/auth-modal-options.js"
 import type { SettingsEditSpec, SettingsEditResult } from "../../../../modals/settings/settings-modal-types.js"
 
-type AuthModalAccountActionDeps = Pick<AuthModalDeps, "auth" | "appService" | "showToast"> & {
+type AuthModalAccountActionDeps = Pick<AuthModalDeps, "appService" | "showToast"> & {
+  /** The auth of the scope that the modal is for, or undefined while another one stands in. */
+  auth: () => RuntimeAuthView | undefined
   beginAttempt: () => { id: number }
   settleAttempt: (id: number) => boolean
 }

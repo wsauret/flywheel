@@ -14,11 +14,11 @@ import { commandNotice } from "../../../../context/toast.js"
 import { chooseProjectColor } from "../../../../modals/session-picker/project-color-picker.js"
 import { chatName } from "../../../../modals/session-picker/picker-helpers.js"
 import { chatRowId, firstHiddenChat, firstPreview, heldProjectAdvice, isSelectablePickerRow, pickerRowsFor, shownPickerRows, type ConnectedCatalog, type PickerRows } from "../../../../modals/session-picker/picker-rows.js"
-import type { PickerChatRow, PickerCorruptRow, PickerFoundRow, PickerRow, SelectablePickerRow, SessionPickerResult, SessionRenameState } from "../../../../modals/session-picker/picker-types.js"
+import type { HeadingMark, PickerChatRow, PickerCorruptRow, PickerFoundRow, PickerRow, SelectablePickerRow, SessionPickerResult, SessionRenameState } from "../../../../modals/session-picker/picker-types.js"
 import { copyNotice } from "../../../../terminal/clipboard.js"
 import { ADD_PROJECT_KEYS, SESSION_LIST_KEYS, SESSION_ROW_KEYS } from "../../../../terminal/keymap/session-list-keys.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY, type TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
-import { createKeyedListSelection } from "../create-keyed-list-selection.js"
+import { createKeyedListSelection } from "../../../../components/modal/select/create-keyed-list-selection.js"
 import { createSessionPins } from "./create-session-pins.js"
 import { ADD_PROJECT_COPY } from "../../../../../protocol/client/projects/add-project.js"
 import { createAddProject, removeProject } from "./create-add-project.js"
@@ -205,6 +205,9 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     selection.choose(isSelectablePickerRow(row) ? row.id : undefined)
   }
 
+  /** Whether a key may act on the highlighted row. Add project has its own place, which no update takes away. */
+  const claimHighlight = (): boolean => projectAction() === "add" || selection.claim()
+
   function projectAt(id: string): FeedProjectChats | undefined {
     return projects().find((project) => project.id === id)
   }
@@ -252,11 +255,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   }
 
   function selectModalItem(rowIndex: number): void {
-    batch(() => {
-      setModalCursor(rowIndex)
-      setModalConfirmDelete(undefined)
-      setRenameState(undefined)
-    })
+    batch(() => { setModalCursor(rowIndex); setModalConfirmDelete(undefined); setRenameState(undefined) })
   }
 
   /** Says who has the project open, and answers true, when another Flywheel
@@ -375,14 +374,20 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     })
   }
 
-  function activateRow(row: SelectablePickerRow): void {
+  function activateRow(rowIndex: number, mark?: HeadingMark): void {
+    const row = currentResult().rows[rowIndex]
+    if (!isSelectablePickerRow(row)) return
+    const claimed = claimHighlight()
+    // Add project returns to the highlight that it left, so a press on it moves none. A project's rows leave the list.
+    if (!claimed || row.kind === "offer" || row.kind === "retry") selectModalItem(rowIndex)
+    if (!claimed) return
     switch (row.kind) {
       case "add": return showAdd()
       case "retry": return adding?.retry()
       case "offer": void adding?.choose(row.row); return
       case "session":
       case "found": return openChat(row)
-      case "new": return startChat(row.project)
+      case "new": return mark === "remove" || mark === "color" ? row[mark]?.() : startChat(row.project)
       case "more": return viewAll(row)
       case "waiting": return deps.joinWaiting(row.project)
       case "search": return globalSearch.extend(row.projects.filter((project) => !heldElsewhere(project)).map((project) => project.id))
@@ -581,7 +586,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     const action = row ? matchAction(`ctrl+${evt.name.toLowerCase()}`, actionsForRow(row)) : undefined
     if (!action) return false
     evt.preventDefault?.()
-    action.onTrigger()
+    if (claimHighlight()) action.onTrigger()
     return true
   }
 
@@ -597,7 +602,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     const plain = !evt.ctrl && !evt.meta && !evt.shift && !evt.super
     if (plain && evt.name === keys.closingArrow() && filterQuery() === "") return take(addPage() ? leaveAdd : scope() ? backToProjects : close)
     switch (keys.resolve(evt)) {
-      case "new": return take(newSession()?.start)
+      case "new": return take(selectedPickerRow() === undefined || claimHighlight() ? newSession()?.start : undefined)
       case "sessions": return take(close)
       case "chat.last": return take(keys.lastChat)
       case "chat.needs-you": return take(keys.nextNeedsYou)
@@ -621,14 +626,11 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   const handleKey = createListModalKeys({
     rows: () => currentResult().rows,
     cursor: modalCursor,
-    setCursor: (index) => {
-      setModalCursor(index)
-      setModalConfirmDelete(undefined)
-    },
+    setCursor: selectModalItem,
     selectable: isSelectablePickerRow,
     onSelect: () => {
       const row = selectedPickerRow()
-      if (row) activateRow(row)
+      if (row) activateRow(modalCursor())
       else if (adding?.page()) void adding.resolvePath(false)
       else openUnlisted()
     },

@@ -1,7 +1,8 @@
 import { THEME_NAMES } from "../../../../protocol/settings/themes.js"
 import { useTheme } from "@tui/context/theme"
-import { createMemo, createSignal, type Accessor, type JSX } from "solid-js"
+import { createMemo, type Accessor, type JSX } from "solid-js"
 import type { RuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
+import { createKeyedListSelection } from "../../../components/modal/select/create-keyed-list-selection.js"
 import { createListModalKeys } from "../../../components/modal/select/modal-list-keys.js"
 import { filterOptions, flattenWithCategories } from "../../../components/modal/select/modal-select-helpers.js"
 import type { ModalSelectOption, FilteredResult } from "../../../components/modal/select/modal-select-types.js"
@@ -30,7 +31,6 @@ export interface ThemeModalHook {
 
 export function useThemeModal(deps: ThemeModalDeps): ThemeModalHook {
   const themeCtx = useTheme()
-  const [cursor, setCursor] = createSignal(0)
 
   const options = createMemo<ModalSelectOption<string>[]>(() =>
     THEME_NAMES.map((name) => ({ id: name, title: name, value: name })),
@@ -39,6 +39,8 @@ export function useThemeModal(deps: ThemeModalDeps): ThemeModalHook {
   const currentResult = createMemo<FilteredResult<string>>(() => {
     return flattenWithCategories(filterOptions(options(), ""), false)
   })
+
+  const selection = createKeyedListSelection(() => currentResult().rows.map((row) => row.id))
 
   let entry: ModalHandle | undefined
   let pendingName: string | undefined
@@ -49,8 +51,7 @@ export function useThemeModal(deps: ThemeModalDeps): ThemeModalHook {
   }
 
   function openThemeModal(): void {
-    const current = themeCtx.themeName
-    setCursor(currentResult().rows.find((row) => row.kind === "option" && row.option.value === current)?.rowIndex ?? 0)
+    selection.choose(themeCtx.themeName)
     entry = deps.modal.replace(deps.renderModal, {
       onKey: handleKey,
       route: { kind: "theme" },
@@ -60,7 +61,7 @@ export function useThemeModal(deps: ThemeModalDeps): ThemeModalHook {
   function changeTheme(rowIndex: number): void {
     const row = currentResult().rows[rowIndex]
     if (row?.kind !== "option") return
-    setCursor(rowIndex)
+    selection.select(rowIndex)
     pendingName = row.option.value
     if (!saving) void persistThemeSelection()
   }
@@ -91,7 +92,7 @@ export function useThemeModal(deps: ThemeModalDeps): ThemeModalHook {
         else if (result.kind === "committed-with-degraded-application") deps.showToast({ message: result.durabilityWarning === undefined ? "Flywheel saved the theme but could not apply it everywhere." : `Flywheel could not apply the theme everywhere. ${result.durabilityWarning}`, variant: "warning" })
       } catch (error) {
         deps.showToast({ message: `Theme selection failed: ${errorMessage(error)}`, variant: "error" })
-        if (pendingName === undefined) setCursor(currentResult().rows.find((row) => row.kind === "option" && row.option.value === themeCtx.themeName)?.rowIndex ?? 0)
+        if (pendingName === undefined) selection.choose(themeCtx.themeName)
       }
     }
     saving = false
@@ -99,7 +100,7 @@ export function useThemeModal(deps: ThemeModalDeps): ThemeModalHook {
 
   const handleKey = createListModalKeys({
     rows: () => currentResult().rows,
-    cursor,
+    cursor: selection.cursor,
     setCursor: changeTheme,
     onSelect: selectThemeRow,
     onClose: () => deps.modal.clear(),
@@ -113,7 +114,7 @@ export function useThemeModal(deps: ThemeModalDeps): ThemeModalHook {
 
   return {
     themeModalResult: currentResult,
-    themeModalCursor: cursor,
+    themeModalCursor: selection.cursor,
     currentThemeName: () => themeCtx.themeName,
     openThemeModal,
     selectThemeRow,

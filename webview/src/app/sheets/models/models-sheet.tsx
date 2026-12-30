@@ -1,3 +1,4 @@
+import { currentOf } from "../../../../../src/protocol/client/reading.js"
 import { createEffect, createMemo, createResource, createSignal, on, onCleanup, Show, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
@@ -33,7 +34,7 @@ export function ModelsSheet() {
   const client = useClient()
   const sessionId = createMemo(() => client.state().sessionId)
   const sessionKind = createMemo(() => summaryOf(client.state(), sessionId())?.kind)
-  const chatProfile = () => client.state().authStatus?.auth.profile
+  const chatProfile = () => currentOf(client.state().authStatus)?.value.auth.profile
   const defaultProfile = () => client.state().defaultAuthStatus?.auth.profile
   const bothRestriction = createMemo(() => modelScopeRestriction(sessionKind() === "workflow-agent", chatProfile()?.id, defaultProfile()?.id))
   const choices = createMemo(() => chatScopeChoices(sessionId()).filter(({ scope }) => scope.kind !== "defaults-and-session" || !bothRestriction()))

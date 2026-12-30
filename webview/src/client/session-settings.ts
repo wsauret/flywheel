@@ -1,12 +1,13 @@
 import type { RuntimeConfigValues } from "../../../src/protocol/settings/runtime-config-protocol-types.js"
 import type { ModuleId } from "../../../src/protocol/runtime/module-ids.js"
 import { configProblemText } from "../../../src/protocol/client/runtime/copy/config-problem-copy.js"
+import { currentOf, type Current, type Held } from "../../../src/protocol/client/reading.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { ModelSelectionSlot } from "../../../src/protocol/auth/model-assignment-protocol-types.js"
 import type { ModuleConfigBooleanControl, ModuleConfigNumberListControl, ModuleProtocolRow, RuntimeModulesView } from "../../../src/protocol/runtime/module-protocol-types.js"
 import { capabilityPreset, type CapabilityPresetReading } from "../../../src/protocol/client/capabilities.js"
 import type { WriteSyntaxThemeId } from "../../../src/protocol/settings/write-syntax-theme.js"
-import type { RuntimeRoleAssignmentEntry, RuntimeServingSeat } from "../../../src/protocol/auth/role-protocol-types.js"
+import type { RuntimeRoleAssignmentEntry } from "../../../src/protocol/auth/role-protocol-types.js"
 import type { RuntimeAuthProfileView } from "../../../src/protocol/auth/auth-status-protocol-types.js"
 
 /** The modules a person can turn on or off here: installed, with a control. */
@@ -15,7 +16,7 @@ function switchableModules(view: Pick<RuntimeModulesView, "modules">): readonly 
 }
 
 /** One effort stop the chat seat can be set to, as the panel's slider shows it. */
-interface PanelEffortOption {
+export interface PanelEffortOption {
   readonly effort: string | null
   readonly label: string
   readonly current: boolean
@@ -124,45 +125,50 @@ export interface PanelSeat {
   readonly seatSpeed?: RuntimeRoleAssignmentEntry["speed"]
   /** The seat runs fast now, as the runtime derives it. */
   readonly seatRunsFast?: true
-  /** Effort stops the seat offers on its current model. Empty when the model
-   *  has no effort choice. */
-  readonly seatEfforts: readonly PanelEffortOption[]
   /** The session the seat was read for. Present means the inline rows steer
    *  this session's own override; absent means they edit the defaults. */
   readonly seatSessionId?: string
 }
 
-/** Everything the panel's settings rows read: the workspace's settings and
- *  the seat of the session the panel steers. */
-export type PanelSettings = WorkspaceSettings & ProfileSettings & PanelSeat
+/** What the settings rows show: the workspace's settings with those of the shown chat's profile. */
+export type PanelSettings = WorkspaceSettings & ProfileSettings
 
-const DEFAULTS = { kind: "defaults" } as const
+/** What a settings write states and targets: the settings in force, and the seat of the session that the panel steers.
+ *  Each is undefined until it is known for that session, also while the last chat's stands in. */
+export interface SettingsTarget {
+  readonly settings: Current<PanelSettings> | undefined
+  readonly seat: Current<PanelSeat> | undefined
+}
 
-/** The fields of a seat reading that its serving selection decides. */
-export function seatSelection(seat: RuntimeRoleAssignmentEntry | undefined): Pick<PanelSeat, "seatModel" | "seatEffort" | "seatSpeed" | "seatRunsFast"> {
-  if (seat === undefined) return {}
+/** The target of a settings write now. */
+export function settingsTargetOf({ panelSettings, seat }: { readonly panelSettings: Held<PanelSettings>; readonly seat: Held<PanelSeat> }): SettingsTarget {
+  return { settings: currentOf(panelSettings), seat: currentOf(seat) }
+}
+
+/** The seat that `entry` serves, scoped to `sessionId` when there is one: the panel's inline rows steer this
+ *  conversation, and only the Models browser edits the defaults every new session inherits. */
+export function panelSeat(sessionId: string | undefined, slot: ModelSelectionSlot, entry: RuntimeRoleAssignmentEntry | undefined): PanelSeat {
   return {
-    seatModel: seat.model, ...(seat.effort === undefined ? {} : { seatEffort: seat.effort }),
-    ...(seat.speed === undefined ? {} : { seatSpeed: seat.speed }),
-    ...(seat.runsFast === undefined ? {} : { seatRunsFast: seat.runsFast }),
+    seatSlot: slot, ...(sessionId === undefined ? {} : { seatSessionId: sessionId }),
+    ...(entry === undefined ? {} : {
+      seatModel: entry.model, ...(entry.effort === undefined ? {} : { seatEffort: entry.effort }),
+      ...(entry.speed === undefined ? {} : { seatSpeed: entry.speed }),
+      ...(entry.runsFast === undefined ? {} : { seatRunsFast: entry.runsFast }),
+    }),
   }
 }
 
-/** The seat in use and its effort stops, scoped to `sessionId` when there is
- *  one: the panel's inline rows steer this conversation, and only the Models
- *  browser edits the defaults every new session inherits. Empty rather than
- *  failed when no provider is connected yet. */
-export async function readSeat(connection: Pick<RuntimeConnection, "query">, sessionId: string | undefined, slot: ModelSelectionSlot, serving?: RuntimeServingSeat): Promise<PanelSeat> {
-  const scoped = { seatSlot: slot, seatEfforts: [], ...(sessionId === undefined ? {} : { seatSessionId: sessionId }) }
-  const scope = sessionId === undefined ? DEFAULTS : { kind: "session", sessionId } as const
-  const seat = serving === undefined ? (await connection.query({ type: "modelAssignments", scope, slots: [slot] }))[0] : serving.selection
-  if (!seat) return scoped
-  const efforts = await connection.query({ type: "effortOptions", scope, slot, model: seat.model })
-  return {
-    ...scoped,
-    ...seatSelection(seat),
-    seatEfforts: efforts.map((entry) => ({ effort: entry.effort, label: entry.label, current: entry.current === true, selectable: entry.selectable })),
-  }
+const scopeOf = (sessionId: string | undefined) => sessionId === undefined ? { kind: "defaults" } as const : { kind: "session", sessionId } as const
+
+/** What serves `slot`, or undefined when no provider is connected yet. */
+export async function readServingEntry(connection: Pick<RuntimeConnection, "query">, sessionId: string | undefined, slot: ModelSelectionSlot): Promise<RuntimeRoleAssignmentEntry | undefined> {
+  return (await connection.query({ type: "modelAssignments", scope: scopeOf(sessionId), slots: [slot] }))[0]
+}
+
+/** The effort stops that `model` offers in the seat. Empty when the model has no effort choice. */
+export async function readEffortStops(connection: Pick<RuntimeConnection, "query">, sessionId: string | undefined, slot: ModelSelectionSlot, model: string): Promise<readonly PanelEffortOption[]> {
+  const efforts = await connection.query({ type: "effortOptions", scope: scopeOf(sessionId), slot, model })
+  return efforts.map((entry) => ({ effort: entry.effort, label: entry.label, current: entry.current === true, selectable: entry.selectable }))
 }
 
 /** Apply the held auth profile to this configuration without reading again on a tab change. */

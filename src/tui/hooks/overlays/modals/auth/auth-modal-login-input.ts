@@ -1,6 +1,6 @@
 import type { RuntimeAuthLoginPrompt } from "../../../../../protocol/auth/auth-login-protocol-types.js"
 import { listenForBrowserReturn } from "../../../../../infra/platform/browser-login-return.js"
-import type { AuthProviderAccountStatus } from "../../../../../protocol/auth/auth-status-protocol-types.js"
+import type { AuthProviderAccountStatus, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
 import type { AuthModalDeps, AuthModalState, ManualLogin } from "./auth-modal-types.js"
 import type { AuthView, ProviderOption } from "../../../../modals/auth/auth-modal-options.js"
 
@@ -15,7 +15,7 @@ export async function prepareBrowserLogin(page: AuthModalDeps["signInPage"], url
 /** Owns the one outstanding login answer. Leaving its attempt aborts the
  * wait; browser codes are credentials, not settings edits. */
 export function createAuthModalLoginInput(deps: {
-  auth: AuthModalDeps["auth"]
+  auth: () => RuntimeAuthView | undefined
   scope: () => ManualLogin["scope"]
   state: Pick<AuthModalState, "login" | "apiKeyDraft" | "attemptKind">
   setLogin: (login: ManualLogin) => void
@@ -51,7 +51,7 @@ export function createAuthModalLoginInput(deps: {
   }
   function submitApiKey(): void {
     const { login, apiKeyDraft, attemptKind } = deps.state
-    if (deps.view().kind !== "api-key-input" || !login || attemptKind !== undefined) return
+    if (deps.view().kind !== "api-key-input" || !login || attemptKind !== undefined || deps.auth() === undefined) return
     const key = apiKeyDraft.trim()
     if (key) void deps.run(login, key)
   }

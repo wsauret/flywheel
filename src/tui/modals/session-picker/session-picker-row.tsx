@@ -13,7 +13,7 @@ import { chatName, commandRowParts, commandRowText, pickerRowMark, projectNameTo
 import { hitsLabel } from "../../terminal/content-hit.js"
 import { MARK_GLYPHS, markColor } from "../../components/notices/chat-marks.js"
 import { ROW_MARK_GLYPHS, showsUnread, stopWords, type RowMark } from "../../../protocol/client/session/row-marks.js"
-import type { PickerChatRow, PickerCommandRow, PickerRow, SelectablePickerRow } from "./picker-types.js"
+import type { HeadingMark, PickerChatRow, PickerCommandRow, PickerRow, SelectablePickerRow } from "./picker-types.js"
 
 /** The columns before and after the text of the list: the search field, a heading, a mark, and the footer start and end here. */
 export const LIST_MARGIN = 2
@@ -79,7 +79,7 @@ interface BuildSessionRowChunksInput {
 
 interface SessionPickerRowProps extends Omit<BuildSessionRowChunksInput, "hovered"> {
   rowIndex: number
-  onRowClick: (rowIndex: number, start?: boolean) => void
+  onRowClick: (rowIndex: number, mark?: HeadingMark) => void
 }
 
 /** Where the parts of a chat stand. The title is never cut (PI-INTERACTION-282). */
@@ -246,11 +246,11 @@ export function SessionPickerRow(props: SessionPickerRowProps): JSX.Element {
         const { row, heading, layout } = props.measured
         if (row.kind === "new" && heading && event.y === firstLine?.screenY) {
           const fromEnd = layout.rowWidth - (event.x - firstLine.screenX)
-          if (fromEnd <= 4) { props.onRowClick(props.rowIndex, true); return }
-          if (row.remove && fromEnd <= 7) { row.remove(); return }
-          if (row.color && onName(event)) { row.color(); return }
+          if (fromEnd <= 4) { props.onRowClick(props.rowIndex, "start"); return }
+          if (row.remove && fromEnd <= 7) { props.onRowClick(props.rowIndex, "remove"); return }
+          if (row.color && onName(event)) { props.onRowClick(props.rowIndex, "color"); return }
         }
-        props.onRowClick(props.rowIndex, false)
+        props.onRowClick(props.rowIndex)
       }}>
       <For each={Array.from({ length: height() }, (_, line) => line)}>
         {(line) => <text ref={(el: TextRenderable) => {

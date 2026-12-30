@@ -84,7 +84,9 @@ export function StatsSheet() {
                 </div>
               )}</Show>
               <details class="usage-details"><summary class="sheet-row sheet-row-button"><span class="sheet-row-main sheet-row-label">Models</span><span class="sheet-row-value">{data().models.length}</span></summary>
-                <Key each={data().models} by="model" fallback={<div class="usage-summary">No models recorded</div>}>{(model) => (
+                {/* A list's own fallback is made again by each reading that is still empty. */}
+                <Show when={data().models.length === 0}><div class="usage-summary">No models recorded</div></Show>
+                <Key each={data().models} by="model">{(model) => (
                   <div class="usage-detail-group">
                     <div class="sheet-section">{model().model}</div>
                     <Key each={statsTokenLines(model())} by="label">{(line) => <SheetRow label={line().label} value={line().value} />}</Key>
@@ -95,7 +97,8 @@ export function StatsSheet() {
                 )}</Key>
               </details>
               <details class="usage-details"><summary class="sheet-row sheet-row-button"><span class="sheet-row-main sheet-row-label">Tools</span><span class="sheet-row-value">{data().tools.length}</span></summary>
-                <Key each={data().tools} by="name" fallback={<div class="usage-summary">No tools recorded</div>}>{(tool) => (
+                <Show when={data().tools.length === 0}><div class="usage-summary">No tools recorded</div></Show>
+                <Key each={data().tools} by="name">{(tool) => (
                   <div class="usage-detail-group">
                     <div class="sheet-section">{tool().name}</div>
                     <SheetRow label="Calls" value={tool().calls.toLocaleString()} />

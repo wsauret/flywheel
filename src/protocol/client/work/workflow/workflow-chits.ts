@@ -33,9 +33,6 @@ export const CHIT_SLOTS = {
   web: { plan: 40, phase: 12 },
   /** A phone, at both sizes. */
   phone: { plan: 20, phase: 8 },
-  /** The agent view's workflow band on a phone, where the plan's chits
-   *  share one line with the word `workflow` and the count. */
-  phoneBand: { plan: 12 },
 } as const
 
 /** The units of an outline by where they stand, one for each agent. A

@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import { createComponent, createRoot, createSignal } from "solid-js"
 import { Redacted } from "effect"
 
@@ -66,7 +67,7 @@ export function mountProfileDeletion(preview: RuntimeAuthProfileDeletionPreview,
       state: () => ({
         sessionId: options.sessionId,
         sessions: [], children: [],
-        authStatus: { auth: { ...initialAuth, profile: profile() } },
+        authStatus: currentHeld({ snapshotPosition: 1, auth: { ...initialAuth, profile: profile() } }),
         defaultAuthStatus: { auth: { ...initialAuth, profile: options.defaults ?? profile() } },
       }),
       connection: {
@@ -132,8 +133,9 @@ export function mountProfileDeletion(preview: RuntimeAuthProfileDeletionPreview,
 
 /** Mounts the real shared Authentication sheet against an in-memory Solid host.
  *  Pass `deviceCode` to answer the login with a device-code step; its `userCode` is optional as on the wire.
+ *  Its `held` keeps the answer to a pre-flight question waiting until it resolves.
  *  Pass `prompt` to answer the login first with that pre-flight question. */
-export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: string }, providers?: readonly AuthProviderStatus[], recovery?: {
+export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: string; readonly held?: Promise<void> }, providers?: readonly AuthProviderStatus[], recovery?: {
   readonly question: RuntimeAuthLoginQuestion
   readonly response?: Promise<RuntimeAuthLoginResult>
   readonly manualResponse?: Promise<RuntimeAuthLoginResult>
@@ -171,7 +173,7 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
     const client = fakeClient({
       state: () => {
         const current = defaults()
-        return { ...idle, sessionId: "chat", authStatus: { snapshotPosition: 1, auth: auth() },
+        return { ...idle, sessionId: "chat", authStatus: currentHeld({ snapshotPosition: 1, auth: auth() }),
           ...(current === undefined ? {} : { defaultAuthStatus: { snapshotPosition: 2, auth: current } }) }
       },
       openSheet: (...args) => { sheets.push(args) },
@@ -200,8 +202,9 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
           "auth.server.add": (mutation) => server?.add(mutation.address, mutation.apiKey === undefined ? undefined : Redacted.value(mutation.apiKey)) ?? { ok: false, error: "Unexpected mutation: auth.server.add" },
           "auth.server.remove": () => ({ ok: true }),
           "auth.account.rename": () => renameResponse ? renameResponse() : { ok: true },
-          "auth.login.answer": (mutation) => {
+          "auth.login.answer": async (mutation) => {
             if (mutation.answer === "confirm") return { kind: "completed", providerId: "chatgpt" }
+            await deviceCode?.held
             if (deviceCode !== undefined) return deviceCodeStep(deviceCode)
             throw new Error("Unexpected mutation: auth.login.answer")
           },
@@ -285,7 +288,7 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
       retried: () => retried,
       completionInputs: () => completionInputs,
       inputLabel: () => find("input", BROWSER_LOGIN_COPY.placeholder).properties["aria-label"],
-      finishDisabled: () => finishButton().properties.disabled === true,
+      finishDisabled: () => finishButton().properties["aria-disabled"] === true,
       /** Types into the field of the login's pre-flight question, which is labelled by the question. */
       typePromptAnswer(value: string): void {
         invoke(find("input", prompt?.message), "onInput", { currentTarget: { value } })

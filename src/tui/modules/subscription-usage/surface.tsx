@@ -1,22 +1,26 @@
 /** @jsxImportSource @opentui/solid */
+import { currentOf, shownOf } from "../../../protocol/client/reading.js"
 import type { TuiControllerHost } from "../../tui-module.js"
 import type { ModalContext } from "../../components/modal-stack.js"
 import { UsageModal } from "./modal.js"
 import { useUsageModal, type UsageModalView } from "./use-usage-modal.js"
 
-export function createUsageSurface(host: TuiControllerHost, initialView: UsageModalView = "accounts") {
+type Host = Pick<TuiControllerHost, "modal" | "foregroundId" | "auth"> & { readonly client: Pick<TuiControllerHost["client"], "query" | "dispatch"> }
+
+export function createUsageSurface(host: Host, initialView: UsageModalView = "accounts") {
+  const currentAuth = () => currentOf(host.auth())?.value
   const usageModal = useUsageModal({
     initialView,
     modal: host.modal,
     appService: host.client,
     foregroundId: host.foregroundId,
-    effectiveProfileId: () => host.auth()?.profile.id,
-    auth: host.auth,
+    effectiveProfileId: () => currentAuth()?.profile.id,
+    auth: currentAuth,
     renderModal: (back) => (
       <UsageModal
         onBack={back}
         view={usageModal.usageView()}
-        auth={host.auth()}
+        auth={shownOf(host.auth())}
         accounts={usageModal.usageAccounts()}
         selectedModel={usageModal.selectedModel()}
         onSpendSelect={usageModal.selectSpendRow}

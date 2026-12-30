@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../helpers/current-held.js"
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
@@ -69,7 +70,7 @@ describe("paid-use question (PI-MODEL-018)", () => {
       const [auth, setAuth] = createSignal<RuntimeAuthView>()
       const review = mock(async () => true)
       try {
-        usePaidUseQuestion({ signals: { auth, foregroundId: () => "chat", agentState: () => "idle" }, overlayOpen: () => false, review })
+        usePaidUseQuestion({ signals: { auth: () => currentHeld(auth()), foregroundId: () => "chat", agentState: () => "idle" }, overlayOpen: () => false, review })
         await Bun.sleep(0)
         setAuth(authView())
         await Bun.sleep(0)

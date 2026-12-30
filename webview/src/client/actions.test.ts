@@ -1,3 +1,5 @@
+import { READING } from "../../../src/protocol/client/reading.js"
+import { currentHeld } from "../../../tests/helpers/current-held.js"
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { createMemo, createRoot } from "solid-js"
@@ -12,6 +14,7 @@ import { createCommandRoster } from "./commands/command-choices.js"
 import type { RuntimeSession } from "./session/session.js"
 import { fakePanelSettings, fakeRuntimeSession } from "../app/client-context-fixture.js"
 import { fakeRuntimeConnection } from "../test-support/runtime-connection-fixture.js"
+import type { PanelSeat } from "./session-settings.js"
 import { settingKeys } from "./settings-actions.js"
 import { createSurfaceOpener, type CaptureSurfaceOpener } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { CommandOutcome } from "../../../src/protocol/commands/command-catalog-protocol-types.js"
@@ -53,6 +56,9 @@ function actionsFixture(session: Partial<RuntimeSession> = {}, connection: Runti
   })
   return { actions, reports }
 }
+
+/** The chat seat of the session `seatSessionId`, as the panel steers it. */
+const seatOf = (seatSessionId: string) => currentHeld<PanelSeat>({ seatSlot: { kind: "role", roleId: "chat" }, seatSessionId })
 
 const flush = async () => { for (let index = 0; index < 20; index += 1) await Promise.resolve() }
 
@@ -305,7 +311,7 @@ describe("action owner", () => {
     // write must read the value the one before it left.
     let threshold = 50_000
     const { actions } = actionsFixture({
-      get panelSettings() { return fakePanelSettings({ compactionThreshold: threshold }) },
+      get panelSettings() { return currentHeld(fakePanelSettings({ compactionThreshold: threshold })) },
       refreshSettings: async () => { threshold = writes.at(-1) ?? threshold },
     }, fakeRuntimeConnection({
       onDispatch: async (mutation) => {
@@ -361,7 +367,8 @@ describe("action owner", () => {
     const refreshed: unknown[] = []
     let tab = "first"
     const { actions } = actionsFixture({
-      get panelSettings() { return fakePanelSettings({ seatSessionId: tab }) },
+      get panelSettings() { return currentHeld(fakePanelSettings()) },
+      get seat() { return seatOf(tab) },
       refreshAuth: async (scope) => { refreshed.push(scope) },
       refreshSettings: async () => {},
     }, fakeRuntimeConnection({
@@ -382,9 +389,11 @@ describe("action owner", () => {
   test("a queued profile toggle cannot write another profile after a tab change", async () => {
     const gate = deferred()
     const writes: FrontendMutation[] = []
-    let settings = fakePanelSettings({ profileId: "first", seatSessionId: "one" })
+    let tab = "one"
+    let settings = fakePanelSettings({ profileId: "first" })
     const { actions } = actionsFixture({
-      get panelSettings() { return settings },
+      get panelSettings() { return currentHeld(settings) },
+      get seat() { return seatOf(tab) },
       refreshSettings: async () => {},
     }, fakeRuntimeConnection({
       onDispatch: async (mutation) => { writes.push(mutation); await gate.promise },
@@ -392,7 +401,8 @@ describe("action owner", () => {
     }))
     const first = actions.applySetting({ kind: "set-allow-training-routes", on: true })
     const second = actions.applySetting({ kind: "set-allow-training-routes", on: false })
-    settings = fakePanelSettings({ profileId: "second", seatSessionId: "two", allowTrainingRoutes: true })
+    tab = "two"
+    settings = fakePanelSettings({ profileId: "second", allowTrainingRoutes: true })
     gate.resolve()
     await first
     assert.equal((await second).kind, "notice")
@@ -406,7 +416,7 @@ describe("action owner", () => {
     const gate = deferred()
     const dispatched: FrontendMutation[] = []
     const { actions } = actionsFixture({
-      panelSettings: fakePanelSettings({ persistentProcesses: { persisted: false, effective: false, forcedByCli: false } }),
+      panelSettings: currentHeld(fakePanelSettings({ persistentProcesses: { persisted: false, effective: false, forcedByCli: false } })),
       refreshSettings: async () => {},
     }, fakeRuntimeConnection({
       onDispatch: async (mutation) => { dispatched.push(mutation); await gate.promise },
@@ -604,7 +614,7 @@ describe("action owner", () => {
 
   test("a setting change before the settings are read says why and reads them, instead of doing nothing", async () => {
     let refreshes = 0
-    const { actions, reports } = actionsFixture({ panelSettings: undefined, refreshSettings: async () => { refreshes += 1 } })
+    const { actions, reports } = actionsFixture({ panelSettings: READING, refreshSettings: async () => { refreshes += 1 } })
     const outcome = await actions.applySetting({ kind: "set-workflow-mode", mode: "on" })
     const message = "Flywheel did not change that setting: it has not read the settings yet. Try again in a moment."
     assert.deepEqual(outcome, { kind: "notice", severity: "warning", message })

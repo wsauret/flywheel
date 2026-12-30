@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../helpers/current-held.js"
 import { describe, expect, it } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
@@ -40,7 +41,7 @@ describe("auth modal provider model selection", () => {
         ...openRouterAuthView, profile: { ...openRouterAuthView.profile, id: "chat" }, providers: [],
       }))
       const models = modals.replace("Models")
-      modal.openAvailableModels(true, () => openRouterAuthView)
+      modal.openAvailableModels(true, { held: () => currentHeld(openRouterAuthView), refresh: async () => {} })
       await settle()
       expect(query).toHaveBeenCalledWith(expect.objectContaining({ profileId: "default" }))
       expect(modal.authView()).toMatchObject({ kind: "provider-models", target: { providerId: "openrouter" } })

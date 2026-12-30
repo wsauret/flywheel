@@ -1,5 +1,6 @@
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import { createHeldView, type HeldViewSource } from "../../../../../src/protocol/client/runtime/held-view.js"
+import type { Reading } from "../../../../../src/protocol/client/reading.js"
 import { providerSetup, type ProviderSetup } from "../../../../../src/protocol/client/providers/provider-setup.js"
 import { summarizeProviders, type ProviderSummary } from "../../../../../src/protocol/client/providers/provider-summary.js"
 import { authStatusCursor, type RuntimeAuthStatusScope, type RuntimeAuthStatusSnapshotResult, type RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
@@ -11,6 +12,8 @@ import { authStatusCursor, type RuntimeAuthStatusScope, type RuntimeAuthStatusSn
  *  it. The held view reads it on each lane and replaces it on each patch. */
 export interface AuthMonitor {
   readonly status: RuntimeAuthStatusSnapshotResult | undefined
+  /** The snapshot with what it is worth, which says why there is none. */
+  readonly reading: Reading<RuntimeAuthStatusSnapshotResult>
   readonly providers: readonly ProviderSummary[]
   /** Whether any model provider is usable, by the one shared rule. Unknown
    *  is not the same as none: a setup screen shown because the first read has
@@ -41,7 +44,8 @@ function withLastNotice(auth: RuntimeAuthView, last: RuntimeAuthView | undefined
 export function createAuthMonitor(deps: {
   readonly connection: Pick<RuntimeConnection, "query" | "subscribe" | "onLane">
   readonly scope: RuntimeAuthStatusScope
-  readonly changed: (source: HeldViewSource) => void
+  /** Hears each snapshot, and each change of a reading that brings none. */
+  readonly changed: (source: HeldViewSource | "unanswered") => void
 }): AuthMonitor {
   let providers: readonly ProviderSummary[] = []
   const held = createHeldView<RuntimeAuthStatusSnapshotResult>({
@@ -56,11 +60,13 @@ export function createAuthMonitor(deps: {
       providers = summarizeProviders(view.auth)
       deps.changed(source)
     },
+    onReading: (reading) => { if (reading.kind !== "ready" || reading.newer !== undefined) deps.changed("unanswered") },
     label: "provider status",
   })
 
   return {
     get status() { return held.view },
+    get reading() { return held.reading },
     get providers() { return providers },
     get providerSetup() { return providerSetup(held.view?.auth) },
     ready: held.ready,

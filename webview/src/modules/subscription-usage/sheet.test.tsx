@@ -7,6 +7,7 @@ import { usageAccounts, usageMetric, usageSpend } from "../../../../tests/unit/t
 import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
 
 const fixture: Promise<typeof import("./usage-render-fixture.js")> = buildMemoryHostFixture(new URL("usage-render-fixture.tsx", import.meta.url))
+type SpendSources = Extract<NonNullable<UsageAccountsResult["sources"][number]["observation"]>, { state: "supported" }>["spendSources"]
 const time = new Date(usageAccounts.asOf).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
 
 test("Usage updates the rendered allowance and its color in place", async () => {
@@ -169,4 +170,35 @@ test("Usage names the cause of an initial failure without showing the stack", as
     assert.match(failed.text(), /Usage ledger is locked/)
     assert.doesNotMatch(failed.text(), /ledger\.ts/)
   } finally { failed.dispose() }
+})
+
+test("Usage keeps the pay-per-use line of an API key through an equal reading and replaces it with a balance", async () => {
+  const { mountUsageSheet } = await fixture
+  const account = usageAccounts.sources.find(source => source.kind === "metered")
+  assert.ok(account)
+  const reading = (revision: number, spendSources: SpendSources): UsageAccountsResult => ({ ...usageAccounts, revision, sources: [{
+    ...structuredClone(account), observation: { state: "supported", providerStatus: "ok", observedAtMs: usageAccounts.asOf, metrics: [], spendSources },
+  }] })
+  let current = reading(usageAccounts.revision, [])
+  let reads = 0
+  const mounted = mountUsageSheet({ accounts: async () => { reads += 1; return current } })
+  const reread = async (next: UsageAccountsResult) => {
+    const before = reads
+    current = next
+    mounted.refresh(); await mounted.settle()
+    assert.ok(reads > before)
+  }
+  try {
+    await mounted.settle()
+    const click = mounted.row("OpenAI API")?.properties.onClick
+    if (typeof click !== "function") throw new TypeError("Expected the account to open")
+    click()
+    const line = mounted.elements().find(node => node.properties.class === "usage-summary" && node.textContent === "Pay per use, no plan limit")
+    assert.ok(line)
+    await reread(reading(current.revision + 1, []))
+    assert.ok(mounted.elements().includes(line), "an equal reading must not replace the line")
+    await reread(reading(current.revision + 1, [{ kind: "prepaid", availability: "empty" }]))
+    assert.match(mounted.text(), /No balance left/)
+    assert.doesNotMatch(mounted.text(), /Pay per use, no plan limit/)
+  } finally { mounted.dispose() }
 })

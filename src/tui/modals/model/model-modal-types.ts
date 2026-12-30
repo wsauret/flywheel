@@ -3,12 +3,11 @@ import type {
   ModelOptionRow,
   ModelSelectionEffort,
   ModelSelectionSlot,
-  RuntimeModelAssignmentScope,
   RuntimeModelAssignmentWriteScope,
   RuntimeSaveModelEffortMutation,
 } from "../../../protocol/auth/model-assignment-protocol-types.js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
-import type { WorkflowModelSettings } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
+import type { Held } from "../../../protocol/client/reading.js"
 import type { ModalDisclosureItem } from "./modal-disclosure.js"
 
 export type ModelAssignmentContent =
@@ -28,9 +27,12 @@ export type ModelModalView =
 
 export interface ModelModalState {
   view: ModelModalView
+  /** The scope that the person chose. */
   scope: RuntimeModelAssignmentWriteScope["kind"]
+  /** The scope that the rows on screen belong to, which names them. It follows `scope` when the rows of that arrive. */
+  contentScope: RuntimeModelAssignmentWriteScope["kind"]
   scopeRestriction?: string
-  scopeChoices?: readonly { label: string; selected: boolean; select: () => void }[]
+  scopeChoices?: readonly { label: string; selected: boolean; waiting: boolean; select: () => void }[]
   profileOwned?: boolean
   savedModel?: string
   subagent?: boolean
@@ -48,25 +50,27 @@ export interface ModelModalState {
   /** The Fast switch as the person left it, before a confirm saves it. One value for the role, unlike an effort,
    *  because the speed stays when the model changes (PI-MODEL-106). Absent while the switch shows the saved speed. */
   pendingSpeed?: RuntimeSaveModelEffortMutation["speed"]
+  /** The highlighted row, or -1 while no row can take the highlight. */
   cursor: number
-  loading: boolean
+  /** Changes on each navigation by the person, which brings the highlight into view. */
+  navigationRevision: number
+  /** What the open view shows, with what its frame says beside it. */
+  reading: Held<unknown>
+  /** The write that runs. */
+  busy?: "Saving..." | "Resetting..."
   confirmReset: boolean
   auth?: RuntimeAuthView
 }
 
-/** The controller owns one store. ModelModalState adds the derived display rows and actions. */
-export interface ModelModalStore extends Pick<ModelModalState, "scope" | "view" | "cursor" | "modelOptions" | "query" | "pendingEfforts" | "pendingSpeed" | "confirmReset"> {
+/** What the person set in the modal. Every row comes from a reading (`createModelReadings`), never from here. */
+export interface ModelModalStore extends Pick<ModelModalState, "scope" | "view" | "query" | "pendingEfforts" | "pendingSpeed" | "confirmReset"> {
+  /** Whether the modal opened over an agent or a run, which has no other scope. */
   nested: boolean
-  sessionId: string | undefined
-  workflow: ({ readonly workflowId: string } & Pick<WorkflowModelSettings, "phases" | "declares">) | undefined
-  assignments: readonly ModelAssignmentRow[]
-  /** The scope that `assignments` were read from. After a scope change it differs from the open scope until the new rows arrive. */
-  assignmentsScope: RuntimeModelAssignmentScope["kind"]
-  activeSlot: ModelSelectionSlot | undefined
-  /** Only the current operation can install its result, navigate or show feedback. */
-  operation: { kind: "idle" } | {
-    kind: "loading_assignments" | "loading_models" | "saving" | "resetting"
-    operationId: number
-  }
+  /** Whether the list was on screen since the modal opened. */
+  listed: boolean
+  /** The seat whose picker is open. */
+  slot: ModelSelectionSlot | undefined
+  /** Only the current write can navigate or show feedback. */
+  operation: { readonly kind: "saving" | "resetting" } | undefined
   expandedGroups: readonly string[]
 }

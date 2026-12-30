@@ -15,6 +15,7 @@ import type { ToastInput } from "../../context/toast.js"
 import type { TuiComponentSurface, TuiControllerHost, TuiModule, TuiNavigation, TuiPresenceProps, TuiSurface, TuiSurfaceHost } from "../../tui-module.js"
 import { createDomainReader, type ModuleDomainIntakes } from "../state/domains/create-module-domain-intakes.js"
 import { createLazyController } from "./lazy-controller.js"
+import { currentOf } from "../../../protocol/client/reading.js"
 import type { SurfaceRequest } from "../../commands/command-surfaces.js"
 
 const log = Log.create({ service: "module-slots" })
@@ -71,7 +72,7 @@ export function createModuleSlots(deps: ModuleSlotDeps): ModuleSlots {
   const settingsRows = createMemo(() => moduleRows("settings", foreground, deps.enabled()))
   // Until the runtime publishes a selection, every module counts as enabled.
   const enabled = (module: TuiModule): boolean => deps.enabled()?.includes(module.id) ?? true
-  const statusScope = createMemo<ModuleStatusScope, undefined>(() => ({ sessionId: deps.foregroundId(), profileId: deps.auth()?.profile.id, moduleIds: deps.enabled() ?? deps.modules.map((module) => module.id) }), undefined, { equals: sameModuleStatusScope })
+  const statusScope = createMemo<ModuleStatusScope, undefined>(() => ({ sessionId: deps.foregroundId(), profileId: currentOf(deps.auth())?.value.profile.id, moduleIds: deps.enabled() ?? deps.modules.map((module) => module.id) }), undefined, { equals: sameModuleStatusScope })
   const [queriedRows, setQueriedRows] = createSignal<{ readonly scope: ModuleStatusScope; readonly rows: readonly ModuleRow[] }>()
   const statusRows = createMemo(() => {
     const result = queriedRows()

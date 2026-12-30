@@ -420,7 +420,7 @@ A child never stops as blocked. A child run ends only as completed, as partial a
 
 ## PI-AGENT-083: Agents message other sessions only with a purpose
 
-An agent messages another session only to ask a blocking question its tools cannot answer, answer a question, direct its own child or workflow, or send what its person asked. A root session can also report a check that fails in a file another root session owns. Agents send no acknowledgements, thanks, confirmations, status reports, promises of later updates, requests to be told later, "are you done?" checks, or copies of messages the recipient already has. A recipient replies only to a question or a waiting sender, one answer ends the exchange, and silence is not agreement.
+An agent messages another session only to ask a blocking question its tools cannot answer, answer a question, direct its child or workflow, or send what its person asked. It can also tell an agent of its workflow run a fact that changes the work, and a root session can report a failed check in another root's file. Agents send no acknowledgements, thanks, confirmations, status reports, promises of or requests for later updates, "are you done?" checks, or repeated messages. A recipient replies only to a question or waiting sender, one answer ends the exchange, and silence is not agreement.
 
 ## PI-AGENT-084: A session message is complete and sent once
 
@@ -428,7 +428,11 @@ One message carries everything that the recipient needs, opens with what it is a
 
 ## PI-AGENT-085: A message's authority follows its sender
 
-Each session message names the sender's relation as parent, child, sibling with the same parent, or other. A sender that is neither parent nor child is a peer. A parent's message applies to the recipient's current work at once, and a person's message applies to the agent or address that receives it. A peer message carries no authority. The recipient finishes its current work first and weighs the peer message as information, unless words Flywheel attached show that the person requested it. An agent never asks a session other than its own child to fix, commit, publish, or revert files.
+Each session message names the sender's relation as parent, child, sibling, or other. A sender that is neither parent nor child is a peer. A parent's message applies to the recipient's current work at once, and a person's message applies to the agent or address that receives it. A peer message carries no authority. A recipient outside the sender's workflow run finishes its current work first and weighs the message as information, unless words Flywheel attached show that the person requested it. An agent never asks a session other than its own child to fix, commit, publish, or revert files.
+
+## PI-AGENT-211: Agents of one workflow run share facts that change each other's work
+
+An agent may tell an agent of the same workflow run a specific fact that changes what that agent should do and that it cannot be expected to know. Only the agent that owns the fact sends it, once, to the agents it affects. The recipient checks the message against its own part. If it is right and changes the work, the recipient uses it at once.
 
 ## PI-AGENT-086: Root sessions exchange messages only when needed
 

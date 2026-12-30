@@ -17,7 +17,7 @@ interface RuntimeRoleAssignments {
 }
 
 /** The next-request selection and session-local edit target, resolved by the runtime. */
-export interface RuntimeServingSeat {
+interface RuntimeServingSeat {
   readonly slot: ModelSelectionSlot
   readonly selection?: RuntimeRoleAssignmentEntry
 }

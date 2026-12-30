@@ -1,5 +1,5 @@
 import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
-import { brandTileSvg } from "../../../../protocol/client/brand.js"
+import { brandTileSvg } from "../../../../protocol/client/host/brand.js"
 import { applyControlUiSecurityHeaders } from "./control-ui-csp.js"
 import startScript from "./project-start.page.js" with { type: "text" }
 

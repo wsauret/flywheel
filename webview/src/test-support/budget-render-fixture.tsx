@@ -1,3 +1,4 @@
+import { READING } from "../../../src/protocol/client/reading.js"
 import { createComponent, createRoot, createSignal, type JSX } from "solid-js"
 
 import type { MutationResult, RuntimeHealth, RuntimeRestartReadiness } from "../../../src/protocol/runtime/app-service-types.js"
@@ -49,7 +50,7 @@ const READY_BUDGET = {
 
 function state(budget: BudgetSummary = LOADING_BUDGET, health: RuntimeHealth = { kind: "healthy" }): ClientViewState {
   return {
-    stage: "ready",
+    stage: "ready", authStatus: READING, panelSettings: READING, seat: READING, seatEfforts: READING,
     desktopPermission: "unsupported",
     providers: [],
     builtInCommands: [],

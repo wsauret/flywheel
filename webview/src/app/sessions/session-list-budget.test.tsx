@@ -242,6 +242,33 @@ test("search matches title prefixes immediately and adds message results for lon
   } finally { mounted.dispose() }
 })
 
+test("a found message keeps its marked words through an equal answer and updates them in place", async () => {
+  let snippet = "the [kafka] lag"
+  const mounted = (await loadBudgetRenderFixture()).mountSessionListSearch(async () => ({ chats: [{ sessionId: "other", entryId: "e1", snippet }] }))
+  const search = async (query: string) => {
+    mounted.setFilter(query)
+    await new Promise<void>((resolve) => { setTimeout(resolve, 1) })
+  }
+  const passage = () => {
+    const row = mounted.row("other")
+    return row && nodes(row).find(node => node.properties.class === "session-found-snippet")
+  }
+  try {
+    await search("lagg")
+    const shown = passage()
+    const mark = shown && nodes(shown).find(node => node.tag === "mark")
+    assert.ok(shown && mark)
+    assert.equal(textContent(shown), "the kafka lag")
+    await search("laggi")
+    assert.ok(passage() === shown && nodes(shown).includes(mark), "an equal answer must not replace the marked words")
+    snippet = "the [relay] is slow"
+    await search("laggin")
+    assert.equal(textContent(shown), "the relay is slow")
+    assert.ok(nodes(shown).includes(mark))
+    assert.equal(textContent(mark), "relay")
+  } finally { mounted.dispose() }
+})
+
 test("a stopped unread chat lists under Needs you after a question and moves to Recent in its own row once read", async () => {
   const now = Date.now()
   const chat = (id: string, overrides: { readonly awaitingAnswer?: true; readonly working?: true } = {}) => ({ id, title: id, shortTitle: `${id} tab`, kind: "chat" as const, lifecycleState: "inactive" as const, active: false, working: false, lastUpdated: new Date(now).toISOString(), totalsLoading: false, ...overrides })

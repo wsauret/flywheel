@@ -26,12 +26,8 @@ import { Icon, ICONS } from "../controls/icons.js"
 import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
 import { createQuestionAttention, createQuestionInteractions, QuestionPanel } from "./questions/question-panel.js"
 import { publishPaneHeight } from "../transcript/transcript-scroll.js"
-import { createSessionReading } from "../transcript/blocks/agents/session-reading.js"
-import { sessionServingSelection, type RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
-import type { ActiveModel } from "../../client/session/residents/active-model.js"
 import type { SessionDrafts } from "../../client/session/residents/session-holds.js"
 import { ModelButton } from "../sheets/models/model-button.js"
-import type { SessionRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import "../../styles/composer.css"
 import { ComposerCheckpointSchema, type ComposerCheckpointSource } from "../../client/input/input-reload-checkpoint.js"
 import { Schema } from "effect"
@@ -58,11 +54,6 @@ export interface ComposerHandle extends ComposerCheckpointSource {
    *  editing, after any draft. A message that waits for the connection
    *  stays, and the page says why. */
   recallLocal(entryId?: string): void
-}
-
-/** Child viewers name the runtime's serving reading, never a sibling or Chat role. */
-function composerModel(kind: SessionRow["kind"] | undefined, childRoles: RoleAssignmentView | undefined, activeModel: ActiveModel | undefined): ActiveModel | undefined {
-  return kind === "subagent" || kind === "workflow-agent" ? sessionServingSelection(childRoles) : activeModel
 }
 
 /** The composer: the primary affordance, and the one place the keyboard lives.
@@ -150,7 +141,8 @@ export function Composer(props: {
       { id: "history", label: "History", description: "Recall messages and commands from this project on this device", run: openHistory },
     ],
   })
-  createEffect(on(() => state().sessionId, attachMenu.close, { defer: true }))
+  // A memo, because every repaint publishes the session's id again and only another session closes the menu.
+  createEffect(on(createMemo(() => state().sessionId), attachMenu.close, { defer: true }))
 
   function openHistory(): void {
     const rows = historyRows(history.read(), handle.insertText, state().busy || state().localSubmissions.length ? () => {
@@ -162,13 +154,6 @@ export function Composer(props: {
 
   const selectedRow = () => summaryOf(state(), state().sessionId)
   const child = () => selectedRow()?.kind === "subagent" || selectedRow()?.kind === "workflow-agent"
-  const childSessionId = createMemo(() => child() ? state().sessionId : undefined)
-  const roleAssignments = untrack(() => ({
-    get: state().roleAssignments,
-    subscribe: state().subscribeRoleAssignments,
-  }))
-  const childRoles = createSessionReading(childSessionId, roleAssignments)
-  const displayedModel = () => composerModel(selectedRow()?.kind, childRoles(), state().activeModel)
   // Interrupt, Resume, and Cancel for the open session, whatever its kind,
   // from its row, the one reader of what the runtime admits (ARCH-PROTOCOL-050,
   // PI-INTERACTION-043, PI-INTERACTION-103, PI-INTERACTION-044, PI-INTERACTION-115, PI-AGENT-020); the composer
@@ -657,7 +642,7 @@ export function Composer(props: {
           </button>
           </Show>
           <Show when={editable() && !shell.active()}>{autocorrect.button()}</Show>
-          <ModelButton model={displayedModel()} focusKey={focusKey("model")} />
+          <ModelButton focusKey={focusKey("model")} />
           {/* One slot, the TUI's rule: Send whenever there is something to send,
               which during a turn queues it for the next tool boundary, and
               Interrupt only while the box is empty during a turn. Interrupting

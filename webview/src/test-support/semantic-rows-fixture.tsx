@@ -2,6 +2,7 @@ import { createComponent, createRoot, createSignal, Show, type JSX } from "solid
 import type { PromptRequest } from "../app/client-context.js"
 import { fakeClient, fakeClientActions, fakeViewState } from "../app/client-context-fixture.js"
 import { PromptDialog } from "../app/dialogs/dialogs.js"
+import { keepRowFocus } from "../app/controls/row-focus.js"
 import { createElement, insert, nodes, textContent } from "./render-ownership-host-fixture.js"
 import type { ModuleDomainViews } from "../client/domains/module-domain-views.js"
 import { fakeRuntimeConnection, type FakeConnectionScript } from "./runtime-connection-fixture.js"
@@ -21,7 +22,7 @@ export function mountSemanticRows(kind: "commands" | "profiles" | "settings" | "
   return mountSemanticComponent({ commands: () => <CommandsSheet />, profiles: ProfilesSheet, settings: () => <SettingsSheet />, intro: IntroCard, providers: NeedsProviderStage }[kind], initial, connection)
 }
 
-/** Mounts a surface with client publications, actions, and the real prompt
+/** Mounts a surface with client publications, actions, the page's focus owner, and the real prompt
  *  dialog. Every mutation is recorded in `calls` before `connection` answers it. */
 export function mountSemanticComponent<P extends object>(Component: (props: { readonly sessionId: string } & P) => JSX.Element, initial: SemanticPublication, connection: FakeConnectionScript = {}, props?: P) {
   return createRoot((dispose) => {
@@ -52,8 +53,10 @@ export function mountSemanticComponent<P extends object>(Component: (props: { re
     Reflect.set(globalThis, "__flywheelSemanticRowsClient", client)
     // Object.assign types an optional generic source as `{ sessionId } & P`; a spread of `P | undefined` loses P.
     const sessionProps = { sessionId: "chat" }
-    insert(root, createComponent(Component, Object.assign(sessionProps, props)))
-    insert(root, () => <Show when={prompt()}>{pending => <PromptDialog request={pending().request} onSettle={value => { pending().resolve(value); setPrompt(undefined) }} />}</Show>)
+    insert(root, <div ref={keepRowFocus}>
+      {createComponent(Component, Object.assign(sessionProps, props))}
+      <Show when={prompt()}>{pending => <PromptDialog request={pending().request} onSettle={value => { pending().resolve(value); setPrompt(undefined) }} />}</Show>
+    </div>)
     return {
       dispose() { dispose(); Reflect.deleteProperty(globalThis, "__flywheelSemanticRowsClient") },
       publish: (next: SemanticPublication) => setState(() => frame(next)),
@@ -65,6 +68,8 @@ export function mountSemanticComponent<P extends object>(Component: (props: { re
         if (!resolve) throw new Error("No confirmation is pending")
         resolve(value)
       },
+      /** Lets promises, observers and held keys settle. */
+      settle: () => new Promise<void>(resolve => { setTimeout(resolve, 1) }),
       elements: () => nodes(root),
       text: () => textContent(root),
       button: (label: string) => nodes(root).find(node => node.tag === "button" && textContent(node).includes(label)),

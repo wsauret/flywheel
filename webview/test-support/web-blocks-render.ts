@@ -17,7 +17,8 @@ import { presentedBlock } from "../src/client/session/residents/presented-block-
 import { fakeClient, fakeWebModuleHost } from "../src/app/client-context-fixture.js"
 import { ClientContext } from "../src/app/client-context.js"
 import { ToolGroupBlock } from "../src/app/transcript/blocks/tools/tool-group.js"
-import { LocalUserMessage } from "../src/app/transcript/blocks/message/message.js"
+import { UserMessage } from "../src/app/transcript/blocks/message/message.js"
+import { localMessage } from "../src/app/transcript/blocks/message/local-message.js"
 import type { LocalChatSubmission } from "../../src/protocol/client/chat/chat-submissions.js"
 import { TranscriptClock } from "../src/app/transcript/reading/row-time.js"
 import type { MutationEvidenceReader } from "../../src/protocol/client/chat/transcript/mutation-evidence.js"
@@ -177,5 +178,6 @@ export function renderTurnFold(blocks: readonly FrontendOutputBlock[], open = tr
 
 /** Renders a message this client sent that the runtime has not shown back yet. */
 export function renderLocalMessage(entry: LocalChatSubmission): string {
-  return renderToString(() => createComponent(LocalUserMessage, { entry, onEdit() {}, sessionId: "session-1", disclosure: createBlockDisclosure() }))
+  const { block, body, notice } = localMessage(entry)
+  return renderToString(() => createComponent(UserMessage, { block, body, onHydrate() {}, delivery: { notice, onEdit() {} }, sessionId: "session-1", disclosure: createBlockDisclosure() }))
 }

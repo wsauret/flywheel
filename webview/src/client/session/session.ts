@@ -11,7 +11,7 @@ import { UNKNOWN_COMMAND_NOTICE } from "../../../../src/protocol/client/commands
 import { offCommandRefusal } from "../../../../src/protocol/client/commands/off-command.js"
 import { isGlobalRuntimeInvalidation } from "../../../../src/protocol/rpc/runtime-invalidation.js"
 import { createCommandRoster, handlerRefusal } from "../commands/command-choices.js"
-import { readWorkspaceSettings, type PanelSettings, type WorkspaceReading } from "../session-settings.js"
+import { readWorkspaceSettings, type WorkspaceReading } from "../session-settings.js"
 import type { RuntimeAuthProfileWriteScope } from "../../../../src/protocol/auth/auth-profile-selection-protocol-types.js"
 import { browserDesktopNotifier, type DesktopNotifier } from "../notifications/desktop-notifier.js"
 import { createSessionCatalog } from "./workspace/session-catalog.js"
@@ -21,6 +21,7 @@ import { createHeldRoles } from "./residents/session-roles.js"
 import { createSessionReadings } from "./session-readings.js"
 import { createAuthMonitor } from "./workspace/auth-monitor.js"
 import { createModuleDomainMonitors } from "../domains/module-domain-views.js"
+import { createShownReadings } from "./residents/shown-readings.js"
 import { CHAT_SLOT } from "./residents/active-model.js"
 import { createResidentHolds, type SessionDrafts } from "./residents/session-holds.js"
 import { createUnusedSessions } from "./residents/unused-sessions.js"
@@ -514,19 +515,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
       scope.kind === "defaults" ? undefined : residents.get(scope.sessionId)?.[field].refresh(),
     ])
   }
-  /** The panel's settings keep their identity until a source changes. */
-  let settings: { readonly workspace: WorkspaceReading; readonly seat: SeatReading["seat"]; readonly value: PanelSettings } | undefined
-  function panelSettings(): PanelSettings | undefined {
-    const workspace = workspaceSettings
-    const profile = currentAuth().status?.auth.profile
-    if (workspace === undefined || profile === undefined) return undefined
-    const { seat } = currentSeat()
-    if (settings?.workspace === workspace && settings.seat === seat && settings.value.profileId === profile.id
-      && settings.value.profile.displayName === profile.displayName && settings.value.profile.count === profile.availableProfiles.length) return settings.value
-    const { forProfile, ...shared } = workspace
-    settings = { workspace, seat, value: { ...shared, ...forProfile(profile), ...seat } }
-    return settings.value
-  }
+  const readingsShown = createShownReadings({ sessionId: () => shown?.id, auth: currentAuth, seat: currentSeat, workspace: () => workspaceSettings })
 
   const refreshCommands = () => readWorkspace("command catalog", () => connection.query({ type: "commandCatalog" }), (published) => commands.accept(published))
 
@@ -612,13 +601,14 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     get runtimeVersion() { return catalog.runtimeVersion },
     get runtimeBuildId() { return catalog.runtimeBuildId },
     get git() { return git },
-    get activeModel() { return currentSeat().activeModel },
+    get seat() { return readingsShown.seat },
+    get seatEfforts() { return readingsShown.seatEfforts },
     async recordCommandUse(name) {
       await connection.dispatch({ type: "command_usage.record", name })
     },
     get budget() { return readings.budgetSummary(workspaceSettings?.compactionThreshold, rowOf) },
     get settings() { return workspaceSettings },
-    get panelSettings() { return panelSettings() },
+    get panelSettings() { return readingsShown.panelSettings },
     get update() { return statusViews.update },
     get gitAiAttribution() { return statusViews.gitAiAttribution },
     async refreshSettings(scope) { await Promise.all([refreshWorkspaceSettings(), refreshScope(scope, "seat")]) },
@@ -645,7 +635,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
       }))]
     },
     get providers() { return currentAuth().providers },
-    get authStatus() { return currentAuth().status },
+    get authStatus() { return readingsShown.authStatus },
     get defaultAuthStatus() { return defaultsAuth.status },
     get providerSetup() { return currentAuth().providerSetup },
     get sessionId() { return sessionId },

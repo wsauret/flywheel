@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { batch, createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor } from "solid-js"
+import { batch, createMemo, createRoot, createSignal, For, onCleanup, onMount, Show, type Accessor } from "solid-js"
 import { projectNameOf, settingScopeMark } from "../../../../protocol/client/format.js"
 import { DEFAULT_HEADER_TABS } from "../../../../protocol/client/session/header/header-choice.js"
 import { headerRowWords, type HeaderRow } from "../../../../protocol/client/session/header/header-composition.js"
@@ -16,10 +16,10 @@ import { ModalFooter } from "../../../components/modal/modal-footer.js"
 import { MODAL_FRAME_CHROME_ROWS, MODAL_FRAME_CLOSE_WIDTH, MODAL_FRAME_HORIZONTAL_INSET, ModalFrame, useModalContentWidth } from "../../../components/modal/modal-frame.js"
 import { useKeyedListScroll } from "../../../components/modal/scroll/use-keyed-list-scroll.js"
 import { createListModalKeys } from "../../../components/modal/select/modal-list-keys.js"
-import { firstSelectableRow } from "../../../components/modal/select/modal-select-helpers.js"
 import { useTerminalSize } from "../../../context/terminal-size.js"
 import { useTheme } from "../../../context/theme.js"
 import { fittedScopeMark } from "../../../modals/settings/scope-mark.js"
+import { createKeyedListSelection } from "../../../components/modal/select/create-keyed-list-selection.js"
 import type { HeaderDisplay } from "../../state/create-header-display.js"
 import { wrapHintRows } from "../../../terminal/hint-lines.js"
 import { BOLD } from "../../../terminal/text-attributes.js"
@@ -63,19 +63,13 @@ export function createHeaderEditor(deps: { readonly modal: Pick<ModalContext, "r
   const { header } = deps
   const dimensions = useTerminalSize()
   const width = () => Math.min(MODAL_FRAME_WIDTHS.header, dimensions().width - 2)
-  return ({ push = deps.modal.replace }) => {
-    const lines = () => editorLines(header)
-    // The selection names a line, so it stays with a reading that an edit or a drag in the header moves.
-    const [selected, setSelected] = createSignal(lines()[firstSelectableRow(lines(), isControl)]?.key)
-    const cursor = () => {
-      const at = lines().findIndex((line) => line.key === selected())
-      return at === -1 ? firstSelectableRow(lines(), isControl) : at
-    }
+  return ({ push = deps.modal.replace }) => createRoot((dispose) => {
+    const lines = createMemo(() => editorLines(header))
+    const selection = createKeyedListSelection(() => lines().map((line) => isControl(line) ? line.key : undefined))
 
     function activate(index: number): void {
       const line = lines()[index]
-      if (line === undefined || !isControl(line)) return
-      setSelected(line.key)
+      if (line === undefined || !isControl(line) || !selection.claim(index)) return
       if (line.kind === "reading") void header.save({ kind: line.shown ? "remove" : "add", id: line.row.id })
       if (line.kind === "reset") batch(() => {
         void header.save({ kind: "reset" })
@@ -85,8 +79,7 @@ export function createHeaderEditor(deps: { readonly modal: Pick<ModalContext, "r
 
     function step(index: number, by: 1 | -1): void {
       const line = lines()[index]
-      if (line === undefined || !isControl(line)) return
-      setSelected(line.key)
+      if (line === undefined || !isControl(line) || !selection.claim(index)) return
       if (line.kind === "tabs") {
         const count = Math.max(0, header.keptTabs() + by)
         if (count !== header.keptTabs()) void header.save({ kind: "tabs", count })
@@ -99,23 +92,24 @@ export function createHeaderEditor(deps: { readonly modal: Pick<ModalContext, "r
     }
 
     const handle: ModalHandle = push(() => (
-      <HeaderEditor header={header} project={projectNameOf(deps.projectRoot())} lines={lines} cursor={cursor()} width={width()} onActivate={activate} onStep={step} onClose={() => handle.close()} />
+      <HeaderEditor header={header} project={projectNameOf(deps.projectRoot())} lines={lines} cursor={selection.cursor()} width={width()} onActivate={activate} onStep={step} onClose={() => handle.close()} />
     ), {
       anchor: () => ({ left: Math.max(0, dimensions().width - width() - 1), top: HEADER_ROWS }),
       uncoveredRows: HEADER_ROWS,
+      onClose: dispose,
       onKey: createListModalKeys({
-        rows: lines, cursor, setCursor: (index) => setSelected(lines()[index]?.key), onSelect: activate, onClose: () => handle.close(), selectable: isControl,
+        rows: lines, cursor: selection.cursor, setCursor: selection.select, onSelect: activate, onClose: () => handle.close(), selectable: isControl,
         extra: (event) => {
           const { name } = event
           if (name !== "space" && name !== "left" && name !== "right") return false
           event.preventDefault?.()
-          if (name === "space") activate(cursor())
-          else step(cursor(), name === "left" ? -1 : 1)
+          if (name === "space") activate(selection.cursor())
+          else step(selection.cursor(), name === "left" ? -1 : 1)
           return true
         },
       }),
     })
-  }
+  })
 }
 
 function HeaderEditor(props: {

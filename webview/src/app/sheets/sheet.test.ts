@@ -5,6 +5,7 @@ import type { DoctorSection } from "../../../../src/protocol/commands/command-ca
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import { commandCatalogs } from "../../../../tests/helpers/command-catalog.js"
 import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
+import { pressKey } from "../../test-support/render-ownership-host-fixture.js"
 import { settle } from "../../test-support/session-connection-fixture.js"
 
 const { mountAppReadiness }: typeof import("../app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
@@ -69,6 +70,37 @@ test("a width change leaves the input with the sheet over Settings, and Back ret
   } finally { mounted.dispose() }
 })
 
+test("a row that leaves under its confirmation hands the returning focus to its neighbour, which waits for a second key", async () => {
+  const mounted = mountAppReadiness({ chat: true, moduleIds: ["remote"] })
+  try {
+    const remote = (...ids: string[]) => mounted.views({ remote: { relayUrl: "", connection: "connected", attachedClients: 1, pairing: null, lastError: null, pushPublicKey: null, projects: [],
+      devices: ids.map(id => ({ id, label: id, pairedAt: 0, notifies: true, attached: false })) } })
+    remote("phone", "tablet")
+    await settle()
+    mounted.command({ type: "openSurface", surface: "remote" })
+    await new Promise(resolve => { setTimeout(resolve, 20) })
+    const button = (label: string) => mounted.elements().filter(node => node.tag === "button" && mounted.textOf(node) === label)
+    const dialogs = () => mounted.elements().filter(node => node.properties.role === "dialog" || node.properties.role === "alertdialog")
+    const [leaving, neighbour] = button("Unpair")
+    assert.ok(leaving && neighbour)
+    leaving.focus()
+    leaving.click()
+    assert.equal(dialogs().length, 2)
+    remote("tablet")
+    await new Promise(resolve => { setTimeout(resolve, 20) })
+    assert.ok(!leaving.isConnected)
+    button("Cancel")[0]?.click()
+    await settle()
+    assert.equal(dialogs().length, 1)
+    assert.equal(neighbour.ownerDocument.activeElement, neighbour)
+    pressKey(neighbour, "Enter")
+    assert.equal(dialogs().length, 1, "the person has not seen that the focus names another device")
+    await new Promise(resolve => { setTimeout(resolve, 1) })
+    pressKey(neighbour, "Enter")
+    assert.equal(dialogs().length, 2)
+  } finally { mounted.dispose() }
+})
+
 test("Doctor stays open on the phone through a slow read, a disconnect and a retry, and ignores a late answer after close", async () => {
   const reads: PromiseWithResolvers<readonly DoctorSection[]>[] = []
   const connection = fakeRuntimeConnection({ queries: { doctorReport: () => {
@@ -129,5 +161,30 @@ test("Doctor stays open on the phone through a slow read, a disconnect and a ret
     await settle()
     assert.ok(!sheet.isConnected)
     assert.ok(!mounted.elements().some(node => node.tag === "code" && mounted.textOf(node) === "flywheel skills doctor"))
+  } finally { mounted.dispose() }
+})
+
+test("Doctor keeps the empty line of a section through an equal report and replaces it with a new finding", async () => {
+  let findings: string[] = []
+  const connection = fakeRuntimeConnection({ queries: { doctorReport: async () => [{ title: "Logins", attention: false, findings, details: [] }] } })
+  const mounted = mountAppReadiness({ chat: true, connection })
+  try {
+    await settle()
+    mounted.command({ type: "openSurface", surface: "doctor" })
+    await settle()
+    const empty = () => mounted.elements().find(node => node.tag === "div" && mounted.textOf(node) === "Nothing to report.")
+    const again = mounted.elements().find(node => node.tag === "button" && mounted.textOf(node) === "Check again")
+    const line = empty()
+    assert.ok(line && again)
+    again.click()
+    assert.equal(mounted.textOf(again), "Checking…")
+    await settle()
+    assert.equal(mounted.textOf(again), "Check again")
+    assert.ok(empty() === line, "an equal report must not replace the line")
+    findings = ["Sign in again."]
+    again.click()
+    await settle()
+    assert.equal(empty(), undefined)
+    assert.ok(mounted.elements().some(node => node.tag === "div" && mounted.textOf(node) === "Sign in again."))
   } finally { mounted.dispose() }
 })

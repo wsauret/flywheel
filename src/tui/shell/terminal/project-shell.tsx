@@ -19,6 +19,7 @@ import { cardProfileName } from "../../../protocol/client/chat/new-chat-card.js"
 import { questionImageReads } from "../../../protocol/client/chat/questions/question-images.js"
 import { providerSetupAction } from "../../../protocol/client/providers/provider-summary.js"
 import { providerSetup } from "../../../protocol/client/providers/provider-setup.js"
+import { currentOf, shownOf } from "../../../protocol/client/reading.js"
 import type { AccountProjects } from "../../../protocol/client/projects/account-projects-reader.js"
 import type { BackgroundWorkTarget } from "../../../protocol/session/background-index-protocol-types.js"
 import { ErrorComponent } from "../../components/error-boundary.js"
@@ -173,7 +174,9 @@ function ProjectLayout(props: ProjectShellProps) {
   startWhenReady(ready, services.startDeferredReadings)
   const processControls = createSessionProcessControls({ appService, signals, showToast: services.showToast, confirmCancel: (name, options) => confirmChildCancel(overlay.dialog, name, options) })
   const transcriptLayout = createTranscriptLayoutCache(() => signals.sessionCatalogRows().filter((row) => row.lifecycleState === "active").length)
-  const setup = createMemo(() => providerSetup(signals.auth()))
+  // A send waits for the auth of the chat in front. The card draws the last auth meanwhile.
+  const setup = createMemo(() => providerSetup(currentOf(signals.auth())?.value))
+  const shownAuth = createMemo(() => shownOf(signals.auth()))
 
   const openTarget = createLateBinding<[target: BackgroundWorkTarget], Promise<void>>("target navigation")
   const dispatchCommand = createLateBinding<[text: string], Promise<boolean>>("command dispatch")
@@ -209,7 +212,7 @@ function ProjectLayout(props: ProjectShellProps) {
     showBuild: () => signals.display.showBuild,
     projectRoot: signals.projectRoot,
     ...directories,
-    profileName: () => { const profile = signals.auth()?.profile; return cardProfileName(profile && { displayName: profile.displayName, count: profile.availableProfiles.length }) },
+    profileName: () => { const profile = shownAuth()?.profile; return cardProfileName(profile && { displayName: profile.displayName, count: profile.availableProfiles.length }) },
     moduleRows: overlays.slots.introRows,
     fontTipDismissed: () => signals.display.fontTipDismissed,
     onDismissFontTip: () => { void dispatchCommand.call("/font dismiss") },
@@ -363,8 +366,8 @@ function ProjectLayout(props: ProjectShellProps) {
                 sessionKind: () => "chat",
                 modelLabel: signals.activeModelLabel,
                 availableWidth: () => Math.max(1, dimensions().width - 4),
-                setupAction: () => providerSetupAction(signals.auth()),
-                noProviderReady: () => setup() === "none",
+                setupAction: () => providerSetupAction(shownAuth()),
+                noProviderReady: () => providerSetup(shownAuth()) === "none",
                 earlierChats: () => folderQuestion.earlierChats(id),
                 releaseNotice: { notice: releaseNotice, dismiss: () => { void releaseNoticeActions.dismiss() }}
               }}

@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js"
+import { createSignal, Index, Show } from "solid-js"
 
 import type { InstallGuide as InstallGuideSnapshot, InstallStep } from "../../host.js"
 import "./install-guide.css"
@@ -53,7 +53,7 @@ export function InstallGuide(props: { readonly guide: InstallGuideSnapshot; read
   const [dismissed, setDismissed] = createSignal(readDismissed())
   const [busy, setBusy] = createSignal(false)
   const prompt = async () => {
-    if (!props.onPrompt) return
+    if (!props.onPrompt || busy()) return
     setBusy(true)
     try {
       if (await props.onPrompt()) setDismissed(true)
@@ -84,22 +84,23 @@ export function InstallGuide(props: { readonly guide: InstallGuideSnapshot; read
           <div class="install-browser">In {props.guide.browser}</div>
         </Show>
         <ol class="install-steps" style={{ "--install-cycle": cycle(), "--install-steps": String(props.guide.steps.length) }}>
-          <For each={props.guide.steps}>
+          {/* The host states equal steps as new objects with each publication, and a new node would start the loop again. */}
+          <Index each={props.guide.steps}>
             {(step, index) => (
-              <li class="install-step" style={{ "--install-delay": `${index() * STEP_MS}ms` }}>
+              <li class="install-step" style={{ "--install-delay": `${index * STEP_MS}ms` }}>
                 <span class="install-tile" aria-hidden="true">
                   <span class="install-ring" />
-                  <Glyph glyph={step.glyph} />
+                  <Glyph glyph={step().glyph} />
                 </span>
-                <span class="install-label"><span class="install-number">{index() + 1}</span>{step.label}</span>
+                <span class="install-label"><span class="install-number">{index + 1}</span>{step().label}</span>
               </li>
             )}
-          </For>
+          </Index>
         </ol>
         <div class="install-actions">
           <button class="ghost-text" onClick={later}>Later</button>
           <Show when={props.guide.canPrompt && props.onPrompt}>
-            <button class="primary" disabled={busy()} onClick={() => { void prompt() }}>{busy() ? "Installing…" : "Install"}</button>
+            <button class="primary" aria-disabled={busy() || undefined} onClick={() => { void prompt() }}>{busy() ? "Installing…" : "Install"}</button>
           </Show>
         </div>
       </section>

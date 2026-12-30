@@ -1,3 +1,4 @@
+import { currentOf } from "../../../src/protocol/client/reading.js"
 import { createEffect, createMemo, createSignal, ErrorBoundary, For, on, onCleanup, onMount, Show, type Component, type JSX } from "solid-js"
 
 import { Dynamic } from "solid-js/web"
@@ -10,7 +11,7 @@ import type { ClientActions } from "../client/actions.js"
 import { actionKey } from "../client/action-key.js"
 import type { ReadingPlaces } from "../client/reading/reading-place.js"
 import type { RuntimeSession } from "../client/session/session.js"
-import { createViewProjection, summaryOf } from "../client/session/view-state.js"
+import { summaryOf } from "../client/session/view-state.js"
 import { followPresence } from "../client/session/navigation/presence.js"
 import { createDesktopPager } from "../client/notifications/desktop-pager.js"
 import type { ClientCommand, ClientSheetId } from "../../../src/protocol/client/host/host-contract.js"
@@ -39,6 +40,8 @@ import { SessionRail } from "./sessions/session-rail.js"
 import { AccountArrival } from "./sessions/account-arrival.js"
 import { createAccountSessions } from "../client/session/account/account-sessions.js"
 import { createWorkspaceNavigation } from "./screens/workspace-navigation.js"
+import { keepRowFocus } from "./controls/row-focus.js"
+import { createPaintedFrame } from "../client/session/painted-frame.js"
 import { SessionNotices } from "./sessions/session-notices.js"
 import { SessionsScreen } from "./sessions/sessions-screen.js"
 import { BackgroundSheet } from "./sheets/workspace/background-sheet.js"
@@ -157,38 +160,10 @@ export function App(props: AppProps) {
   const [attention, setAttention] = createSignal<{ readonly sessionId: string; readonly sequence: number } | undefined>(props.host.initialAtNewest && props.host.initialSessionId ? { sessionId: props.host.initialSessionId, sequence: 1 } : undefined)
   const keyboardDismissal = dismissKeyboardOutside()
   onCleanup(() => lifetime.abort())
-  const projectFrame = createViewProjection()
-  const [state, setState] = createSignal(projectFrame(props.session))
+  const state = createPaintedFrame(props.session, props.actions, () => { publishSummary() })
   const accountHost = props.host.capabilities.account
   const account = accountHost && createAccountSessions(accountHost, props.host.initialAccountTarget)
   const themeStyle = createThemeStyle(createShownTheme(() => state().settings), !!account)
-  // Coalesces bursts into one paint. A streaming turn publishes a delta per
-  // token, and rebuilding the frame for each one spends more time in the
-  // projection than in the renderer.
-  let pending: ReturnType<typeof setTimeout> | undefined
-  const immediate = () => ({ sessionId: props.session.sessionId, opening: props.session.opening, localSubmissions: props.session.localSubmissions, recalledSubmissions: props.session.recalledSubmissions })
-  let painted = immediate()
-  const paint = (): void => {
-    if (pending !== undefined) clearTimeout(pending)
-    pending = undefined
-    painted = immediate()
-    setState(projectFrame(props.session))
-    publishSummary()
-  }
-  const stopWatching = props.session.onChange(() => {
-    // A move to another destination, and a message sent or taken back, paint
-    // in the tap that asked for it, so the pane answers in the frame the
-    // finger lifts.
-    const moved = props.session.sessionId !== painted.sessionId || props.session.opening !== painted.opening
-    if (moved || props.session.localSubmissions !== painted.localSubmissions || props.session.recalledSubmissions !== painted.recalledSubmissions) { paint(); return }
-    if (pending !== undefined) return
-    pending = setTimeout(paint, 16)
-  })
-  onCleanup(() => {
-    stopWatching()
-    if (pending !== undefined) clearTimeout(pending)
-  })
-
   // The host paints a status bar or a title from this. Published from the same
   // frame the components render, never diffed and never from a separate
   // listener, because the host's own state is a projection of the client's and
@@ -450,7 +425,7 @@ export function App(props: AppProps) {
   }
 
   const loginQuestions = observeLoginQuestions({
-    auth: () => state().authStatus?.auth,
+    auth: () => currentOf(state().authStatus)?.value.auth,
     confirm: context.confirm,
     open: (question) => openSheet("providers", { kind: "reconnect-account", question }),
     decline: async (question) => { await props.connection.dispatch({ type: "auth.login.decline", providerId: question.providerId, loginQuestionId: question.questionId }) },
@@ -610,7 +585,7 @@ export function App(props: AppProps) {
       {provide(0, () =>
       <div
         class="client"
-        ref={(el) => { root = el }}
+        ref={(el) => { root = el; keepRowFocus(el) }}
         classList={{ wide: wide(), stack: stacked(), "list-in-front": listInFront(), dragging: stack()?.dragX() !== undefined, "standard-diffs": state().settings?.diffColors === "standard" }}
         data-theme={themeStyle()?.["--fw-bg"] ? "named" : undefined}
         style={{ ...themeStyle(), "--fw-stack-x": stackX(), "--fw-rail-width": rail().width === undefined ? undefined : `${rail().width}px` }}

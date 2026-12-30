@@ -3,13 +3,17 @@ import { test } from "node:test"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { ModuleProtocolRow } from "../../../src/protocol/runtime/module-protocol-types.js"
 import { readWorkspaceSettings } from "./session-settings.js"
-import { createSeatReading } from "./session/residents/session-seat.js"
+import { createSeatReading, type SeatReading } from "./session/residents/session-seat.js"
+import { activeModelOf } from "./session/residents/active-model.js"
 import { backgroundReads } from "../../../src/protocol/client/runtime/background-reads.js"
 import type { RoleAssignmentView } from "../../../src/protocol/auth/role-protocol-types.js"
 import type { RuntimeQuery } from "../../../src/protocol/runtime/app-service-types.js"
 import type { EffortOptionRow, ModelSelectionEffort } from "../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { configView, modulesView } from "../../../tests/helpers/runtime-views.js"
 import { runtimeQuery } from "../../../tests/helpers/runtime-dispatch.js"
+
+const shown = ({ seat }: SeatReading) => seat.kind === "ready" ? seat.value : undefined
+const stopsOf = ({ efforts }: SeatReading) => efforts.reading.kind === "ready" ? efforts.reading.value : undefined
 
 function connection(modules: readonly ModuleProtocolRow[], idleCompaction = true, autoDeleteSessionDays = 0): Pick<RuntimeConnection, "query"> {
   const capabilities = { ...modulesView(), modules }
@@ -68,8 +72,8 @@ test("the seat of a new chat says fast only while its route offers Fast, and kee
     })
     try {
       await seat.refresh()
-      assert.equal(seat.seat.seatSpeed, "fast")
-      assert.deepEqual(seat.activeModel, { model: "gpt-6", effort: "high", ...(runsFast ? { runsFast } : {}) })
+      assert.equal(shown(seat)?.seatSpeed, "fast")
+      assert.deepEqual(activeModelOf(shown(seat)), { model: "gpt-6", effort: "high", ...(runsFast ? { runsFast } : {}) })
     } finally { seat.dispose() }
   }
 })
@@ -97,36 +101,36 @@ test("the shown agent seat follows published selection, keeps its model's effort
   })
   try {
     seat.show(true)
-    assert.deepEqual(seat.activeModel, view.serving?.selection)
-    assert.equal(seat.seat.seatSlot.roleId, "brief.build.at.worker")
-    assert.equal(seat.seat.seatSessionId, "worker")
+    assert.deepEqual(activeModelOf(shown(seat)), view.serving?.selection)
+    assert.equal(shown(seat)?.seatSlot.roleId, "brief.build.at.worker")
+    assert.equal(shown(seat)?.seatSessionId, "worker")
     view = { ...view, serving: { ...view.serving!, selection: { model: "edited-model", effort: "medium" } } }
     notify?.(view)
-    assert.deepEqual(seat.activeModel, view.serving?.selection)
+    assert.deepEqual(activeModelOf(shown(seat)), view.serving?.selection)
     assert.deepEqual(reads.at(-1)?.request, { type: "effortOptions", scope: { kind: "session", sessionId: "worker" }, slot: view.serving?.slot, model: "edited-model" })
     reads.at(-1)?.answer.resolve(stops("medium"))
     await settle()
-    assert.equal(seat.seat.seatModel, "edited-model")
-    const options = seat.seat.seatEfforts
-    assert.equal(options.length, 2)
+    assert.equal(shown(seat)?.seatModel, "edited-model")
+    const options = stopsOf(seat)
+    assert.equal(options?.length, 2)
 
     view = { ...view, serving: { ...view.serving!, selection: { model: "edited-model", effort: "high" } } }
     const before = changes
     notify?.(view)
     assert.equal(changes, before + 1, "the new selection publishes before its read returns")
-    assert.equal(seat.seat.seatEffort, "high")
-    assert.equal(seat.seat.seatEfforts, options, "the same model keeps its stops while the read runs")
+    assert.equal(shown(seat)?.seatEffort, "high")
+    assert.equal(stopsOf(seat), options, "the same model keeps its stops while the read runs")
     reads.at(-1)?.answer.resolve(stops("high"))
     await settle()
-    assert.deepEqual(seat.seat.seatEfforts.map((entry) => entry.current), [false, true])
+    assert.deepEqual(stopsOf(seat)?.map((entry) => entry.current), [false, true])
 
     view = { ...view, serving: { ...view.serving!, selection: { model: "edited-model", effort: "high", speed: "fast", runsFast: true } } }
     notify?.(view)
-    assert.equal(seat.seat.seatSpeed, "fast")
+    assert.equal(shown(seat)?.seatSpeed, "fast")
     reads.at(-1)?.answer.resolve(stops("high"))
     await settle()
-    assert.equal(seat.seat.seatSpeed, "fast")
-    assert.equal(seat.activeModel?.runsFast, true, "the read of the effort stops keeps the seat's speed")
+    assert.equal(shown(seat)?.seatSpeed, "fast")
+    assert.equal(activeModelOf(shown(seat))?.runsFast, true, "the read of the effort stops keeps the seat's speed")
 
     seat.show(false)
     const count = reads.length
@@ -134,8 +138,25 @@ test("the shown agent seat follows published selection, keeps its model's effort
     notify?.(view)
     assert.equal(reads.length, count)
     seat.show(true)
-    assert.deepEqual(seat.activeModel, view.serving?.selection)
-    assert.deepEqual(seat.seat.seatEfforts, [], "another model's stops are not shown for it")
+    assert.deepEqual(activeModelOf(shown(seat)), view.serving?.selection)
+    assert.equal(stopsOf(seat), undefined, "another model's stops are not its own")
   } finally { seat.dispose() }
   assert.equal(notify, undefined)
+})
+
+test("roles that name no serving seat answer with a seat that no model serves, and unread roles answer nothing", async () => {
+  let view: RoleAssignmentView | undefined
+  let notify = () => {}
+  const seat = createSeatReading({
+    connection: { query: runtimeQuery({}) }, sessionId: "chat", slot: () => ({ kind: "role", roleId: "chat" }), changed() {},
+    roles: { get: () => view, subscribe: (_id, listener) => { notify = () => listener(view); return () => {} } },
+  })
+  try {
+    seat.show(true)
+    assert.equal(seat.seat.kind, "reading")
+    view = { assignments: {} }
+    notify()
+    assert.deepEqual(shown(seat), { seatSlot: { kind: "role", roleId: "chat" }, seatSessionId: "chat" })
+    assert.deepEqual(stopsOf(seat), [])
+  } finally { seat.dispose() }
 })

@@ -2,9 +2,9 @@
 
 import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { bold as stBold, fg as stFg, StyledText, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core"
-import { createMemo, createSignal, For, Show, untrack, type Accessor } from "solid-js"
+import { createMemo, createSignal, Show, untrack, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
-import { createKeyedListSelection } from "../../hooks/overlays/modals/create-keyed-list-selection.js"
+import { createKeyedListSelection } from "../../components/modal/select/create-keyed-list-selection.js"
 import { useListSelectionReveal } from "../../components/modal/scroll/use-list-selection-reveal.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import { childCardFinal, dispatchInterrupt, resumeMutation, resumeNotice, workflowCardControls, type ChildCancelOptions, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
@@ -140,9 +140,16 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
   })
   const keys = createMemo(() => rows().rows.filter(({ heading }) => !heading).map(({ key }) => key))
   // Lines read selection as they draw, after row membership is available.
-  const selection = createKeyedListSelection(() => keys(), () => {
-    const running = outline()?.phases.find(({ state }) => state === "running" || state === "parked")
-    return running === undefined ? keys()[0] : `phase:${running.key}`
+  const selection = createKeyedListSelection(() => keys(), {
+    initial: () => {
+      const running = outline()?.phases.find(({ state }) => state === "running" || state === "parked")
+      return running && `phase:${running.key}`
+    },
+    // A phase that ends folds its agents, so the highlight goes to the phase.
+    parent: (key) => {
+      const phase = outline()?.phases.find(({ agents }) => agents.some(({ agentNodeId }) => key === `agent:${agentNodeId}`))
+      return phase && `phase:${phase.key}`
+    },
   })
   const selectedKey = selection.key
   const setChosenKey = selection.choose
@@ -211,13 +218,13 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
       case "pageup": move(-Math.max(1, height() - 6)); return
       case "pagedown": move(Math.max(1, height() - 6)); return
       case "return":
-      case "enter": if (selected?.action !== undefined) act(selected.action); return
+      case "enter": if (selected?.action !== undefined && selection.claim()) act(selected.action); return
       case "right":
-        if (selected?.action?.kind === "phase" && !selected.expanded) act(selected.action)
+        if (selected?.action?.kind === "phase" && !selected.expanded && selection.claim()) act(selected.action)
         return
       case "left":
         if (selected?.phaseKey !== undefined) setChosenKey(`phase:${selected.phaseKey}`)
-        else if (selected?.action?.kind === "phase" && selected.expanded) act(selected.action)
+        else if (selected?.action?.kind === "phase" && selected.expanded) { if (selection.claim()) act(selected.action) }
         else props.onClose()
         return
     }
@@ -228,6 +235,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
     revision: selection.revision,
     layout: () => [rows(), width(), height()],
     fixedKeys: () => rows().rows.map(({ key }) => key),
+    selectedKey: selection.key,
     elements: () => [],
     reveal: (scroll) => {
       const key = selectedKey()
@@ -274,7 +282,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
     return { back: truncateToWidth(back, backWidth, "…"), title, colored: colored(title) }
   })
   return <ModalFrame title={header().title} titleContent={<text ref={bindStyledTextContent(() => header().colored)} wrapMode="none" overflow="hidden" />} width={width()} onClose={props.onClose} back={{ label: header().back, onPress: props.onClose }}
-    titleAccessory={<box flexDirection="row" gap={1} flexShrink={0}><For each={controls()}>{(control) => <Button label={control.label} onPress={control.press} />}</For></box>}>
+    titleAccessory={<box flexDirection="row" gap={1} flexShrink={0}><Key each={controls()} by="label">{(control) => <Button label={control().label} onPress={() => control().press()} />}</Key></box>}>
     <box flexDirection="column" width={contentWidth()} height={height()} gap={0}>
       {/* A notice's later lines start under its first word. */}
       <Show when={notice()}>{(text) => <box flexDirection="row" paddingLeft={2} flexShrink={0}>
@@ -284,7 +292,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
       <box height={1} flexShrink={0} />
       <Show when={view() !== undefined || surface.view() === undefined} fallback={<text fg={theme.textMuted}>{"  This workflow's plan is unavailable."}</text>}>
         <scrollbox ref={setScrollbox} flexGrow={1} minHeight={0}>
-          <Key each={rows().rows} by="key">{(line) => <CardLine id={`${props.workflowId}:${line().key}`} row={line} onPress={(action) => { setChosenKey(line().key); act(action) }} />}</Key>
+          <Key each={rows().rows} by="key">{(line) => <CardLine id={`${props.workflowId}:${line().key}`} row={line} onPress={(action) => { if (selection.claim(keys().indexOf(line().key))) act(action) }} />}</Key>
         </scrollbox>
       </Show>
       <box height={1} flexShrink={0} />

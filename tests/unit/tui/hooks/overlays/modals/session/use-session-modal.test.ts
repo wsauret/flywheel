@@ -376,7 +376,7 @@ describe("useSessionModal", () => {
 
         expect(rowLabels(hook)).toEqual(["Recent", "beta-id"])
         expect(hook.sessionModalResult().effectiveHighlightQuery).toBe("")
-        hook.activateRow(firstSessionRow(hook))
+        hook.activateRow(hook.sessionModalResult().rows.indexOf(firstSessionRow(hook)))
         await Promise.resolve()
 
         expect(openChat).toHaveBeenCalledWith(LIST_PROJECT, "beta-id", "beta-id", undefined)

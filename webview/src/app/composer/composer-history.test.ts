@@ -60,6 +60,29 @@ test("History recalls this device's project submissions across chats and launche
   }
 })
 
+test("the add menu and its History stay open through a repaint of the same session, and close when another opens", async () => {
+  const mounted = mountComposerSubmission({ inputScope: "machine:project" })
+  try {
+    mounted.type("first message")
+    mounted.send()
+    await mounted.accept()
+    mounted.openAttachments()
+    const menu = () => mounted.elements().find(node => node.properties.role === "menu")
+    const shown = menu()
+    assert.ok(shown)
+    mounted.publish({ streamingOutputChars: 40 })
+    assert.equal(menu(), shown)
+    mounted.pickMenu("History")
+    assert.ok(mounted.menuItems().includes("first message"))
+    const history = menu()
+    mounted.publish({ streamingOutputChars: 80 })
+    assert.equal(menu(), history)
+    assert.ok(history)
+    mounted.openChat("second")
+    assert.equal(menu(), undefined)
+  } finally { mounted.dispose() }
+})
+
 for (const switched of [false, true]) test(`History restores a queued file beside newer typing and files (switched=${switched})`, async () => {
   const mounted = mountComposerSubmission()
   try {

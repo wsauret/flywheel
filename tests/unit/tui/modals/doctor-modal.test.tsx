@@ -75,3 +75,56 @@ test("Doctor wraps and scrolls at 44 columns, checks again on r, and closes even
     await rendered.renderer.closed
   }
 })
+
+test.each([[44, 24], [60, 24], [100, 24], [60, 12]])("Doctor at %i by %i holds the reader's place, its button and its hints through a check, a failed check, and the check after it", async (width, height) => {
+  const modal = createModalStack()
+  const reads: PromiseWithResolvers<readonly DoctorSection[]>[] = []
+  openDoctorModal(modal, { query: runtimeQuery({ doctorReport: () => {
+    const read = Promise.withResolvers<readonly DoctorSection[]>()
+    reads.push(read)
+    return read.promise
+  } }) })
+  const rendered = await testRender(() => (
+    <ThemeProvider mode="dark">
+      <box width="100%" height="100%" justifyContent="center" alignItems="center">
+        <For each={modal.stack.slice(-1)}>{(entry) => typeof entry.element === "function" ? entry.element() : entry.element}</For>
+      </box>
+    </ThemeProvider>
+  ), { width, height })
+  const sections = Array.from({ length: 18 }, (_, index) => ({ title: "Check " + index, attention: false, findings: [], details: [] }))
+  const rows = () => rendered.captureCharFrame().split("\n").map((line) => line.replace(/[│█▀▄]/g, "").trim())
+  /** Each line of the report with its screen row, and the rows of the button and the hints. */
+  const report = () => rows().flatMap((line, row) => /Check \d|Nothing to report|esc close/.test(line) ? [`${row} ${line.replace(/^(Check again|Checking…)\s+r/, "button")}`] : [])
+  const reason = "Flywheel did not respond within 12s. It may be busy or starting up. Try again in a moment."
+  try {
+    await rendered.flush()
+    reads[0]!.resolve(sections)
+    await rendered.flush()
+    for (let line = 0; line < 15; line++) modal.input({ name: "down" })
+    await rendered.flush()
+    const place = report()
+    expect(place.join("\n")).not.toContain("Check 0")
+    expect(place.at(-1)).toMatch(width < 48 ? /button\s+esc close$/ : /button\s+↑↓ scroll · esc close$/)
+    // The whole frame is on screen, also with little height.
+    expect([rows().some((line) => line.startsWith("╭")), rows().some((line) => line.startsWith("╰"))]).toEqual([true, true])
+    modal.input({ name: "r" })
+    await rendered.flush()
+    expect(report()).toEqual(place)
+    reads[1]!.reject(new Error(reason))
+    await rendered.flush()
+    expect(report()).toEqual(place)
+    expect(rows().join(" ")).toContain(`Could not check: ${reason}`)
+    modal.input({ name: "r" })
+    await rendered.flush()
+    expect(report()).toEqual(place)
+    expect(rows().join(" ")).toContain(`Could not check: ${reason}`)
+    reads[2]!.resolve(sections.map((section) => ({ ...section })))
+    await rendered.flush()
+    expect(report()).toEqual(place)
+    expect(rendered.captureCharFrame()).not.toContain("Could not check")
+  } finally {
+    modal.clear()
+    rendered.renderer.destroy()
+    await rendered.renderer.closed
+  }
+})

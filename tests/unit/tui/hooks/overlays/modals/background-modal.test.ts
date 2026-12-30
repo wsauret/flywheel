@@ -85,6 +85,55 @@ function createModal(options: {
 }
 
 describe("useBackgroundModal", () => {
+  it("keeps the highlighted work through a filter change, and gives it back after a filter that hid it", async () => {
+    await createRoot(async (dispose) => {
+      const { modal, press, ids, dispatch } = createModal()
+      const highlighted = () => ids()[modal.backgroundModalCursor()]
+      modal.openBackgroundModal()
+      while (highlighted() !== "tool-b") press("down")
+      const revision = modal.backgroundModalNavigationRevision()
+      press("a")
+      expect([modal.backgroundModalFilter(), highlighted()]).toEqual(["all", "tool-b"])
+      // The list shows the highlight again, because the rows around it changed.
+      expect(modal.backgroundModalNavigationRevision()).toBeGreaterThan(revision)
+      press("g")
+      expect(ids()).not.toContain("tool-b")
+      expect(highlighted()).toBe("workflow")
+      press("x")
+      expect(modal.backgroundModalCancelQuestion()).toBeUndefined()
+      press("a")
+      expect(highlighted()).toBe("workflow")
+      press("g")
+      press("down")
+      modal.setBackgroundFilter("active")
+      while (highlighted() !== "tool-b") press("down")
+      modal.setBackgroundFilter("agents")
+      modal.setBackgroundFilter("active")
+      expect(highlighted()).toBe("tool-b")
+      press("x")
+      await flush()
+      expect(dispatch).toHaveBeenCalledTimes(1)
+      dispose()
+    })
+  })
+
+  it("confirms the neighbour of removed work before a click on it lands, opens or shows output", () => {
+    createRoot((dispose) => {
+      const { modal, modals, press, ids, setState, navigateToProcess, openTarget } = createModal()
+      const remove = (id: string) => setState({ status: "ready", rows: ROWS.filter((candidate) => candidate.id !== id) })
+      for (const act of [() => modal.landBackgroundRow(ids().indexOf("workflow")), () => press("return"), () => press("space")]) {
+        setState({ status: "ready", rows: ROWS })
+        modal.openBackgroundModal()
+        remove("tool-a")
+        act()
+        expect(modals.stack).toHaveLength(1)
+        expect([navigateToProcess.mock.calls, openTarget.mock.calls]).toEqual([[], []])
+      }
+      press("return")
+      expect(openTarget).toHaveBeenCalledTimes(1)
+      dispose()
+    })
+  })
   it("opens a viewer's index, reads its output, and lands on its own transcript", () => {
     createRoot((dispose) => {
       const fixture = createModal({ streamingToolText: { "tool-a": { content: "parent output" } } })

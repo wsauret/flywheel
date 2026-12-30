@@ -132,6 +132,20 @@ describe("transcript store", () => {
       store.dispose()
     }
   })
+  test("keeps the fetched images of a queued message that the agent takes up", async () => {
+    const queued = { kind: "userMessage" as const, id: "u1", content: "[Image #1]", timestamp: 0, pending: true, injected: false, imageCount: 1 }
+    const body = { blockId: "userMessage:u1", images: [{ mediaType: "image/png", data: "aGk=" }] }
+    const fake = fakeConnection({ windows: [{ blocks: [queued], startBlockIndex: 0, totalBlocks: 1 }], body: async () => body })
+    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
+    try {
+      await settle()
+      await store.hydrateBody("u1")
+      const taken = { ...queued, pending: false }
+      fake.emit({ type: "patch", patch: deltaPatch(101, 100, 0, taken) })
+      assert.deepEqual(store.view.blocks, [taken])
+      assert.deepEqual(store.view.bodies["u1"], body)
+    } finally { store.dispose() }
+  })
   test("drops the fetched body of a call whose images arrive after it", async () => {
     const block = { kind: "tool" as const, id: "code-1#1", name: "capture", action: "shell_exec" as const, presentation: { name: "Capture", detail: "" }, content: "page text", status: "completed" as const, timestamp: 0 }
     const fake = fakeConnection({ windows: [{ blocks: [block], startBlockIndex: 0, totalBlocks: 1 }], body: async (id) => ({ blockId: id, content: "page text" }) })

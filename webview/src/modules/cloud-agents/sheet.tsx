@@ -21,7 +21,6 @@ export function CloudAgentsSheet(props: { readonly argument?: string }) {
   const view = createMemo(() => read(cloudAgentsDomain) ?? undefined)
   const argument = untrack(() => props.argument)
   const [state, setState] = createSignal(cloudAgentsStart(argument, untrack(view)))
-  let content: HTMLDivElement | undefined
 
   const driver = driveCloudAgentsSurface({
     argument, view, client: client.connection, show: setState,
@@ -47,18 +46,12 @@ export function CloudAgentsSheet(props: { readonly argument?: string }) {
   const screen = createMemo(() => { const current = view(); return current && cloudAgentsScreen(current, state(), { now: now(), formatClock, formatDateTime, opensBrowser }) })
   const page = createMemo(() => screen()?.page)
   const rows = createMemo(() => cloudAgentsRows(screen()?.items ?? []))
-  // When the focused action goes away, keep Escape working by focusing Back or Close in the sheet header.
-  const controls = createMemo(() => screen()?.items.flatMap(({ kind, id }) => kind === "action" || kind === "switch" ? [id] : []).join(" ") ?? "")
-  createEffect(on(controls, () => {
-    const sheet = content?.closest("[role=dialog]")
-    if (sheet && sheet.ownerDocument.activeElement === sheet.ownerDocument.body) sheet.querySelector("button")?.focus({ preventScroll: true })
-  }, { defer: true }))
   const back = createMemo(() => screen()?.back !== undefined)
   const goBack = () => { const to = screen()?.back; if (to !== undefined) driver.act("back", to) }
 
   return (
     // The full height holds the sheet still while what a page reads arrives. The short first page reads nothing.
-    <Sheet title={screen()?.title ?? CLOUD_AGENTS_COMMAND_NAME} onClose={client.closeSheet} onBack={back() ? goBack : undefined} place={page()} fill={page() !== undefined && page() !== "intro"} contentRef={(element) => { content = element }}>
+    <Sheet title={screen()?.title ?? CLOUD_AGENTS_COMMAND_NAME} onClose={client.closeSheet} onBack={back() ? goBack : undefined} place={page()} fill={page() !== undefined && page() !== "intro"}>
       <Show when={screen()} fallback={<SheetLoading />}>
         <div class="cloud-agents">
           <Key each={rows()} by="key">{(row) => <>

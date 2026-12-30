@@ -27,6 +27,31 @@ function harness(initial: string) {
 }
 
 describe("createMentionSuggestions", () => {
+  it("starts each answer on its first file, and follows the file that the person chose before the answer", async () => {
+    await createRoot(async (dispose) => {
+      const [text, setText] = createSignal("@a")
+      const answers = new Map([["a", ["one", "two", "three"]], ["ab", ["four", "one", "two"]], ["abc", ["five", "four"]]])
+      const hook = createMentionSuggestions({ textBeforeCursor: text, inputText: text, cursorOffset: () => text().length, projectFiles: async (query) => (answers.get(query) ?? []).map((path) => ({ path, directory: false })), debounceMs: 0 })
+      try {
+        await settle()
+        setText("@ab")
+        await settle()
+        expect(hook.completedText()).toBe("@four ")
+        setText("@a")
+        await settle()
+        setText("@ab")
+        hook.moveSelection(1)
+        expect(hook.completedText()).toBe("@two ")
+        await settle()
+        expect(hook.completedText()).toBe("@two ")
+        hook.moveSelection(1)
+        setText("@abc")
+        await settle()
+        expect(hook.completedText()).toBe("@five ")
+      } finally { dispose() }
+    })
+  })
+
   it("ignores email, completes file and directory mentions, and dismisses only the current token", async () => {
     const { hook, queries, setText, dispose } = harness("mail me@example.com")
     try {

@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
 
@@ -27,16 +28,17 @@ test("the same prompt button opens Authentication when no provider can serve, th
     const button = mounted.modelButton()
     assert.ok(button)
     assert.equal(button.properties.disabled, true)
-    mounted.publish({ stage: "needs_provider", authStatus: { snapshotPosition: 1, auth: authView([]) } })
+    mounted.publish({ stage: "needs_provider", authStatus: currentHeld({ snapshotPosition: 1, auth: authView([]) }) })
     assert.equal(mounted.modelText(), "Connect a model provider")
     const click = button.properties.onClick
     assert.ok(typeof click === "function")
     click()
-    mounted.publish({ authStatus: { snapshotPosition: 2, auth: authView([provider({ source: "oauth", expired: true })]) } })
+    mounted.publish({ authStatus: currentHeld({ snapshotPosition: 2, auth: authView([provider({ source: "oauth", expired: true })]) }) })
     assert.equal(mounted.model(), "Reconnect Anthropic")
-    mounted.publish({ authStatus: { snapshotPosition: 3, auth: authView([provider({ catalog: { kind: "unavailable", reason: "authentication-invalid" } })]) } })
+    mounted.publish({ authStatus: currentHeld({ snapshotPosition: 3, auth: authView([provider({ catalog: { kind: "unavailable", reason: "authentication-invalid" } })]) }) })
     assert.equal(mounted.model(), "Reconnect Anthropic")
-    mounted.publish({ stage: "ready", authStatus: { snapshotPosition: 4, auth: authView([provider()]) }, activeModel: { model: "new-model" } })
+    mounted.publish({ stage: "ready", authStatus: currentHeld({ snapshotPosition: 4, auth: authView([provider()]) }) })
+    mounted.setActiveModel({ model: "new-model" })
     assert.equal(mounted.modelButton(), button)
     assert.equal(mounted.modelText(), "new-model")
     click()
@@ -44,13 +46,14 @@ test("the same prompt button opens Authentication when no provider can serve, th
   } finally { mounted.dispose() }
 })
 
-test("the workflow model follows the selected agent and clears for an unread assignment", () => {
+test("the workflow model follows the selected agent, and keeps its label and waits for an assignment that is not read", () => {
   const mounted = mountComposerSubmission({ activeModel: { model: "session-model", effort: "low" } })
   try {
     mounted.openWorkflow(true)
     mounted.openAgent("json")
     assert.equal(mounted.model(), "Model: gpt-6-luna, high effort")
     mounted.openAgent("unread")
-    assert.equal(mounted.model(), undefined)
+    assert.equal(mounted.model(), "Model: gpt-6-luna, high effort")
+    assert.equal(mounted.modelButton()?.properties["aria-disabled"], true)
   } finally { mounted.dispose() }
 })

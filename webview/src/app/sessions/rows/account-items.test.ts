@@ -3,6 +3,9 @@ import { test } from "node:test"
 import { createRoot, createSignal } from "solid-js"
 import { feedChat, feedProject } from "../../../../../tests/helpers/feed-projects.js"
 import { countStateRequests } from "../../../../../tests/helpers/state-requests.js"
+import { selectNeedsYou } from "../../../../../src/protocol/client/session/needs-you.js"
+import type { SessionSummary } from "../../../client/session/view-state.js"
+import { fakeSessionSummary } from "../../client-context-fixture.js"
 import { accountItems, createAccountGroups } from "./account-items.js"
 
 for (const size of [30, 300]) {
@@ -21,14 +24,14 @@ for (const size of [30, 300]) {
         const other = feedChat("same")
         const remote = (step: string) => feedProject("remote", [other, feedChat("busy", { working: true, step })], { label: "app" })
         const [projects, setProjects] = createSignal([local, remote("Start")])
-        const groups = createAccountGroups({ projects, pinned: reads.reader.pinned }, () => "local")
+        const groups = createAccountGroups({ projects, pinned: reads.reader.pinned }, () => "local", () => { throw new Error("A listed project needs no catalog") })
         const browser = { groups, local: "local", previewSize: () => 2, scope: () => undefined, filter: () => "" }
         const first = accountItems(browser, undefined)
         const visible = first.find(item => item.key === "chat:local/0")
         const sibling = first.find(item => item.key === "chat:remote/same")?.row
         assert.ok(sibling)
         assert.ok(visible)
-        assert.equal(visible.project.label, "local · app")
+        assert.equal(visible.project?.label, "local · app")
         reads.take()
         for (const step of ["Read", "Write"]) {
           setProjects([local, remote(step)])
@@ -54,3 +57,36 @@ for (const size of [30, 300]) {
     })
   })
 }
+
+test("the attached project's own chats file like listed ones until the feed lists them, and a publication reworks only what changed", () => {
+  createRoot(dispose => {
+    try {
+      const chat = (id: string, fields: Partial<Omit<SessionSummary, "id" | "kind">> = {}): SessionSummary => fakeSessionSummary({ id, kind: "chat", title: id, active: false, ...fields })
+      const sessions = [chat("asks", { awaitingAnswer: true, step: "Which one?" }), chat("busy", { working: true, step: "Read" }), chat("a"), chat("b"), chat("c")]
+      const needsYou = selectNeedsYou({ listed: sessions, waiting: { sessions: [{ sessionId: "asks", openedAt: 5 }] }, unread: undefined })
+      const [catalog, setCatalog] = createSignal({ sessions, needsYou, turns: { a: 9, b: 8, c: 7 } })
+      const reading = feedProject("local", [], { chats: { kind: "reading" } })
+      const remote = feedProject("remote", [feedChat("old", { question: { openedAt: 2 } }), feedChat("new", { question: { openedAt: 9 } })])
+      const [projects, setProjects] = createSignal([reading, remote])
+      const [local, setLocal] = createSignal<string>()
+      const groups = createAccountGroups({ projects, pinned: () => false }, local, catalog)
+      const items = (filter = "") => accountItems({ groups, local: local(), previewSize: () => 2, scope: () => undefined, filter: () => filter }, undefined)
+      assert.ok(!items().some(item => item.key.startsWith("chat:local")), "a project that is not attached has no own rows")
+      setLocal("local")
+      const first = items()
+      assert.deepEqual(first.map(item => item.key), ["chat:remote/new", "chat:local/asks", "chat:remote/old", "chat:local/busy", "project:local", "chat:local/a", "chat:local/b", "project:remote"])
+      assert.equal(first[1]?.row?.session.step, "Which one?")
+      const heading = first.find(item => item.key === "project:local")
+      assert.deepEqual([heading?.project?.listedCount, heading?.more], [5, true])
+      assert.deepEqual(items("c").map(item => item.key), ["chat:local/c"])
+      setCatalog(held => ({ ...held, sessions: [...held.sessions], needsYou: { ...held.needsYou } }))
+      assert.ok(items().every((item, index) => item.kind !== "chat" || item === first[index]), "an equal catalog reworks nothing")
+      setCatalog(held => ({ ...held, sessions: held.sessions.map(session => session.id === "a" ? { ...session, title: "Renamed" } : session) }))
+      const next = items()
+      assert.equal(next.find(item => item.key === "chat:local/a")?.row?.session.title, "Renamed")
+      assert.deepEqual(next.flatMap((item, index) => item.row && item.row !== first[index]?.row ? [item.key] : []), ["chat:local/a"])
+      setProjects([feedProject("local", [feedChat("a", { title: "Listed" })]), remote])
+      assert.deepEqual(items().flatMap(item => item.project?.id === "local" && item.row ? [item.row.session.title] : []), ["Listed"])
+    } finally { dispose() }
+  })
+})

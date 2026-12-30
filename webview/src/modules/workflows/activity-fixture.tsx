@@ -1,6 +1,6 @@
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import { mountAgentGroup } from "../../app/transcript/render-ownership-fixture.js"
-import { fakeRuntimeSession, fakeWebModuleHost } from "../../app/client-context-fixture.js"
+import { fakeClient, fakeRuntimeSession, fakeWebModuleHost } from "../../app/client-context-fixture.js"
 import type { WebModuleClient, WebModuleClientHost } from "../../web-module-client.js"
 import { WorkflowsProvider, type WorkflowsClient } from "./context.js"
 import { WorkflowActivity } from "./activity.js"
@@ -12,15 +12,23 @@ import { createViewProjection } from "../../client/session/view-state.js"
 import { memoryNavigation } from "../../test-support/browser-history-fixture.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
-import { createElement, insert, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
+import { createElement, insert, MemoryElement, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
+import { ClientContext } from "../../app/client-context.js"
+import { ClientExtensionsProvider } from "../../app/client-extensions.js"
+import { Toolbar } from "../../app/toolbar/toolbar.js"
 import { workflowsWeb } from "./index.js"
 import type { WorkflowCardChoices } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
 
 type PopListener = Parameters<ScreenStackNavigation["addPopStateListener"]>[0]
 type PopRegistration = (type: string, listener: PopListener) => void
 
+interface PageGlobals {
+  readonly history: Partial<ScreenStackNavigation>
+  readonly window: { readonly addEventListener: PopRegistration; readonly removeEventListener: PopRegistration }
+}
+
 /** Puts `values` in place of the globals of the same names, until the returned call. */
-function replaceGlobals(values: { readonly history: Partial<ScreenStackNavigation>; readonly window: { readonly addEventListener: PopRegistration; readonly removeEventListener: PopRegistration } }): () => void {
+function replaceGlobals(values: PageGlobals | { readonly document: object; readonly Node: object }): () => void {
   const replaced = Object.keys(values).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
   for (const [name, value] of Object.entries(values)) Object.defineProperty(globalThis, name, { configurable: true, value })
   return () => {
@@ -101,6 +109,27 @@ export function mountWorkflowPlaces(connection: RuntimeConnection) {
             if (typeof click !== "function") throw new TypeError(`Missing button: ${label}`)
             click()
           },
+        }
+      },
+      /** Draws the page's session header over the module, in a pane too narrow for the module's own header. */
+      drawNarrowHeader() {
+        const root = createElement("pane")
+        const restoreDocument = replaceGlobals({ document: root.ownerDocument, Node: MemoryElement })
+        runWithOwner(owner, () => {
+          onCleanup(restoreDocument)
+          insert(root, <ClientContext.Provider value={fakeClient({ state, connection })}><ClientExtensionsProvider value={[client]}>
+            <Toolbar wide={false} nested={client.coversConversation() || client.input() !== undefined} />
+          </ClientExtensionsProvider></ClientContext.Provider>)
+        })
+        const withClass = (name: string) => nodes(root).filter(node => String(node.properties.class).split(" ").includes(name))
+        return {
+          title: () => withClass("toolbar-title-text")[0],
+          mark: () => withClass("session-mark")[0],
+          backs: () => withClass("toolbar-back"),
+          more: () => withClass("toolbar-more")[0],
+          rows: () => withClass("toolbar-more-row"),
+          row: (label: string) => withClass("toolbar-more-row").find(node => textContent(node).includes(label)),
+          facts: () => withClass("toolbar-more-facts").flatMap(list => nodes(list)).filter(node => node.tag === "dt" || node.tag === "dd"),
         }
       },
       /** The chat or view that the workflow's view goes back to. */

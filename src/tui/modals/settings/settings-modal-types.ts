@@ -90,6 +90,9 @@ interface InteractiveRow {
    *  known. A locked row shows its value without step arrows, states this
    *  reason in the footer, and refuses activation. */
   lockedReason?: Accessor<string | undefined>
+  /** True while the row shows the value of the previous chat's profile. It looks unchanged, because the frame says that
+   *  the modal updates, and every action on it waits. */
+  waiting?: Accessor<boolean>
 }
 
 /** Why this row refuses activation now, if it does. */
@@ -145,11 +148,12 @@ export type SettingsSelectionConfirmation = {
   | { phase: "ready"; pending: boolean; candidates?: readonly { id: string; displayName: string }[]; selectedId?: string; error?: string }
 )
 
+/** What a view with a list shows: `navigationRevision` changes when the person moves its highlight or edits its query. */
 export type SettingsView =
-  | { kind: "list"; label?: string; back?: () => void; presentation: TextEditorPresentation; rows: readonly SettingsVisibleRow[] }
+  | { kind: "list"; navigationRevision?: number; label?: string; back?: () => void; presentation: TextEditorPresentation; rows: readonly SettingsVisibleRow[] }
   | { kind: "edit"; label: string; hint: string; presentation: TextEditorPresentation; current: string; action?: boolean; saving?: boolean; error?: string }
-  | { kind: "multiselect"; label: string; presentation: TextEditorPresentation; result: FilteredResult<string>; cursor: number; selectedIds: readonly string[] }
-  | { kind: "single-select"; label: string; presentation: TextEditorPresentation; filterable: boolean; result: FilteredResult<string>; cursor: number; currentId?: string; hotkeyHint?: string }
+  | { kind: "multiselect"; navigationRevision?: number; label: string; presentation: TextEditorPresentation; result: FilteredResult<string>; cursor: number; selectedIds: readonly string[] }
+  | { kind: "single-select"; navigationRevision?: number; label: string; presentation: TextEditorPresentation; filterable: boolean; result: FilteredResult<string>; cursor: number; currentId?: string; hotkeyHint?: string }
   | { kind: "confirmation"; label: string; message: string; actionLabel: string; choice: "confirm" | "cancel" }
   | SettingsSelectionConfirmation
 

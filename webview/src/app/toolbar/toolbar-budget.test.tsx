@@ -71,6 +71,52 @@ test("a nested view with its own named back replaces only the toolbar back", () 
   } finally { mounted.dispose() }
 })
 
+test("a module's place gives the narrow header its name, Back, and first menu rows, also with room for every reading, and a wide header none of them", () => {
+  for (const layout of ["phone", "narrow", "wide"] as const) {
+    const mounted = fixture.mountToolbarBudget(layout, ["token-speed"])
+    try {
+      mounted.setBudget({ ...ready, averageGenerationTokensPerSecond: 18 })
+      mounted.setLocation(undefined, { directories: {} })
+      mounted.setFrame({ projectRoot: undefined, destinationName: "Session A" })
+      mounted.setRoom(1000)
+      const runs: string[] = []
+      const place = {
+        id: "run", title: "Agent", back: { label: "Back to All agents", run: () => { runs.push("back") } },
+        actions: [{ id: "next", label: "Next agent", staysOpen: true, run: () => { runs.push("next") } }, { id: "card", label: "Run", value: "1/2", run: () => { runs.push("card") } }],
+        facts: [{ id: "state", label: "State", text: "Running" }],
+      }
+      mounted.setNested(true)
+      mounted.setPlace(place)
+      const back = () => mounted.controls().find((node) => node.properties["aria-label"] === place.back.label)
+      if (layout === "wide") {
+        assert.deepEqual([mounted.titleText()?.textContent, back(), mounted.isOut(mounted.more())], ["Session A", undefined, true])
+        continue
+      }
+      assert.deepEqual([mounted.titleText()?.textContent, mounted.hidden(), mounted.isOut(mounted.more())], ["Agent", [], false])
+      mounted.click(back())
+      mounted.click(mounted.more())
+      const menu = mounted.popover("More")
+      assert.ok(menu)
+      const [next] = mounted.moreRows()
+      mounted.click(next)
+      mounted.setSession("session-b", ready)
+      mounted.setPlace({ ...place, title: "Other", facts: [{ id: "state", label: "State", text: "Failed" }] })
+      assert.equal(mounted.popover("More"), menu, "the menu stays with the place through a move to another session")
+      assert.equal(mounted.moreRows()[0], next)
+      assert.ok(mounted.lines(menu).includes("Failed"))
+      mounted.click(mounted.moreRows()[1])
+      assert.deepEqual(mounted.moreRows(), [])
+      assert.deepEqual(runs, ["back", "next", "card"])
+      mounted.setPlace({ ...place, sessionless: { mark: "failed" } })
+      assert.equal(mounted.mark()?.properties["aria-label"], "Error")
+      assert.deepEqual(mounted.texts(), [], "the readings are of the session under the place")
+      mounted.click(mounted.more())
+      mounted.setPlace(undefined)
+      assert.deepEqual(mounted.moreRows(), [], "the menu goes with its place")
+    } finally { mounted.dispose() }
+  }
+})
+
 const ready = {
   totalsLoading: false as const, totalTokens: 12345, contextPromptTokens: 4000,
   cost: 1.25, billedCost: 0.5, priceUnavailable: false, contextPercent: 25, compactionThreshold: 100_000,

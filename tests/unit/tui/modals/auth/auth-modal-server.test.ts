@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../helpers/current-held.js"
 import { describe, expect, it, mock } from "bun:test"
 import { Redacted } from "effect"
 import { createRoot } from "solid-js"
@@ -25,7 +26,8 @@ function createModal(providers: readonly AuthProviderStatus[], suggestion: Promi
   const remove = mock<DispatchAnswer<"auth.server.remove">>(async () => ({ ok: true }))
   const modals = createModalStack()
   const modal = useAuthModal({
-    auth: () => ({
+    refreshAuth: () => {},
+    auth: () => currentHeld({
       providers,
       warnings: [],
       profile: { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] },

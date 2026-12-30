@@ -2,6 +2,7 @@ import type { Accessor } from "solid-js"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type { RuntimeAuthProfileWriteScope } from "../../../../../protocol/auth/auth-profile-selection-protocol-types.js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
+import type { Held } from "../../../../../protocol/client/reading.js"
 import type { RuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import { createProfileEdit, renameProfileEdit } from "../profile/auth-profile-edits.js"
 import type { AuthRow, AuthView } from "../../../../modals/auth/auth-modal-options.js"
@@ -9,6 +10,7 @@ import type { ShellServices } from "../../../state/shell-state.js"
 
 interface AuthModalProfileControlDeps {
   auth: Accessor<RuntimeAuthView | undefined>
+  heldAuth: Accessor<Held<RuntimeAuthView>>
   appService: Pick<RuntimeClient, "query" | "dispatch">
   showToast: ShellServices["showToast"]
   rows: Accessor<readonly AuthRow[]>
@@ -51,7 +53,7 @@ export function createAuthModalProfileControls(deps: AuthModalProfileControlDeps
     return false
   }
 
-  const profileEditDeps = { auth: deps.auth, appService: deps.appService }
+  const profileEditDeps = { auth: deps.heldAuth, appService: deps.appService }
 
   function beginProfileCreate(): void {
     if (!profileControlsAvailable() || currentProfileRow() === undefined) return

@@ -849,12 +849,18 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
       // viewport here can remount rows and cycle layout before their
       // measurements reach the index.
       onResize: () => untrack(() => {
-        // A viewport that changed size since the decision needs the height-index
-        // rescale of the next decision first: a new offset can unmount the anchor.
-        if (Number.isFinite(frameExtent) && decidedFrameId === e.ctx.frameId && e.viewport.width === state.lastViewportWidth && e.viewport.height === state.lastViewportRows && !landOnLayout(e) && e.scrollHeight !== frameExtent) {
-          frameExtent = e.scrollHeight
-          if (tailingNow && follow().kind === "following") state.offset = maxScrollTop(e)
-          else resolveMountedReadingAnchor()
+        if (Number.isFinite(frameExtent) && decidedFrameId === e.ctx.frameId) {
+          // A followed tail needs no reading anchor, so it goes to the end also when
+          // the scrollbar that late rows bring in narrows the viewport in this frame.
+          if (tailingNow && follow().kind === "following") {
+            frameExtent = e.scrollHeight
+            state.offset = maxScrollTop(e)
+          // For a reader, a viewport that changed size since the decision needs the
+          // height-index rescale of the next decision first: a new offset can unmount the anchor.
+          } else if (e.viewport.width === state.lastViewportWidth && e.viewport.height === state.lastViewportRows && !landOnLayout(e) && e.scrollHeight !== frameExtent) {
+            frameExtent = e.scrollHeight
+            resolveMountedReadingAnchor()
+          }
         }
         writeScroll(e, state.offset, "resize.reassert")
       }),

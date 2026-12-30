@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test"
 import { createRoot } from "solid-js"
-import type { AuthModalDeps } from "../../../../../src/tui/hooks/overlays/modals/auth/auth-modal-types.js"
 import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { openRouterAuthView, providerModelView } from "./_auth-modal-model-fixtures.js"
 import { createModal, settle } from "./_auth-modal-model-harness.js"
@@ -174,7 +173,7 @@ describe("auth modal provider model read and mutation ordering", () => {
 
   it("drops a queued deselect-all after navigation changes the exact provider", async () => {
     await createRoot(async (dispose) => {
-      const auth: AuthModalDeps["auth"] = () => ({
+      const auth = (): RuntimeAuthView => ({
         providers: [
           { providerId: "anthropic_api", kind: "singleton", source: "stored_key", expired: false, modelCapable: true, loginMethod: "api-key", statusRank: 10, group: "model", displayName: "Anthropic API Key", accounts: [] },
           { providerId: "openrouter", kind: "singleton", source: "stored_key", expired: false, modelCapable: true, loginMethod: "api-key", statusRank: 80, group: "model", displayName: "OpenRouter API Key", accounts: [] },

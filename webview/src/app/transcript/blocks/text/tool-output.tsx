@@ -1,7 +1,8 @@
-import { type Accessor, createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from "solid-js"
+import { type Accessor, createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { sameToolBody } from "../../../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
 import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { renderCode } from "./markdown.js"
+import { patchMarkup } from "./markdown-dom.js"
 
 /** Observe the browser's clipped viewport, including the transcript's scroll region. */
 export function observeVisibility(element: Element, change: (visible: boolean) => void): void {
@@ -75,7 +76,7 @@ export function ToolText(props: {
   const language = createMemo(() => props.filetype)
   const html = createMemo(() => renderCode(source(), language()))
   return <>
-    <pre class="code" innerHTML={html()} onClick={previewClick(canExpand, toggle)} />
+    <pre class="code" innerHTML={untrack(html)} ref={element => patchMarkup(element, html)} onClick={previewClick(canExpand, toggle)} />
     <Show when={canExpand()}>
       <div class="omitted">
         <button class="hydrate" aria-expanded={full()} onClick={toggle}>

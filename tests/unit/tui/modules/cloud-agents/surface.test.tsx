@@ -19,6 +19,7 @@ interface Answers {
   readonly plan?: CloudAgentsAccountPlan
   readonly files?: CloudAgentsProjectFiles
   readonly refusal?: string
+  readonly regions?: readonly string[]
   /** The runtime answers no act, as after a lost connection. */
   readonly silent?: true
 }
@@ -42,7 +43,7 @@ async function open(initial: CloudAgentsView, answers: Answers = {}, size = { wi
         query: runtimeQuery({ "cloud_agents.build_log": async () => ({ log: "E: Unable to locate package libfoo" }) }),
         dispatch: recordedDispatch((command) => commands.push(command), runtimeDispatch({
           "cloud_agents.watch": async () => ({ ok: true }),
-          "cloud_agents.profiles": async () => profilesAnswer,
+          "cloud_agents.profiles": async () => answers.regions === undefined ? profilesAnswer : { ...profilesAnswer, regions: answers.regions },
           "cloud_agents.account_plan": async () => answers.plan ?? planAnswer,
           "cloud_agents.project_files": async () => answers.files ?? projectFilesAnswer,
           "cloud_agents.removal_plan": async () => removalAnswer,
@@ -61,7 +62,7 @@ async function open(initial: CloudAgentsView, answers: Answers = {}, size = { wi
   await settle()
   const spans = () => rendered.captureSpans().lines.flatMap((line) => line.spans)
   return {
-    commands, copied, toasts, modal, lanes, settle, spans,
+    commands, copied, toasts, modal, lanes, settle, spans, rendered,
     /** Without the frame, so a check reads wrapped sentences whole. */
     text: () => rendered.captureCharFrame().split("\n").map((line) => line.replace(/[│╭╮╰╯─]/g, "").trim()).filter(Boolean).join(" ").replace(/ +/g, " "),
     lines: () => rendered.captureCharFrame().split("\n"),
@@ -471,4 +472,31 @@ test("a live update moves no line and keeps the cursor, and the machines are wat
   expect(surface.commands.at(-1)).toEqual({ type: "cloud_agents.watch", open: false })
   surface.lanes.open()
   expect(watches()).toHaveLength(4)
+})
+
+test("the list of regions keeps the reader's place through equal views", async () => {
+  using surface = await open(newProjectView, { regions: Array.from({ length: 17 }, (_, index) => `region-${index}.`) }, { width: 80, height: 18 })
+  await surface.press("return")
+  await surface.goTo("Region")
+  await surface.press("return")
+  for (let step = 0; step < 5; step++) await surface.rendered.mockMouse.scroll(20, 8, "down")
+  await surface.settle()
+  const shown = () => surface.lines().filter((line) => line.includes("region-"))
+  const place = shown()
+  expect(place.join("\n")).not.toContain("region-0.")
+  await surface.publish({ ...newProjectView })
+  expect(shown()).toEqual(place)
+})
+
+test("the first key after the highlighted control left opens nothing", async () => {
+  using surface = await open(accountReadyView)
+  for (let step = 0; step < 12 && !surface.text().includes("> Change account"); step++) await surface.press("down")
+  expect(surface.text()).toContain("> Change account")
+  await surface.publish(setupView({ state: "preparing", builds: 0 }))
+  expect(surface.text()).not.toContain("Change account")
+  const shown = surface.text()
+  await surface.press("return")
+  expect([surface.text(), surface.sent()]).toEqual([shown, []])
+  await surface.publish(accountReadyView)
+  expect(surface.text()).not.toContain("> Change account")
 })

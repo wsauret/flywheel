@@ -3,6 +3,8 @@ import { cursorKey, type RuntimeCursorIdentity, type RuntimePosition, type Runti
 import { isGlobalRuntimeInvalidation } from "../../rpc/runtime-invalidation.js"
 import { createReadRetry } from "./background-reads.js"
 import { createCursorIntake, isLaneBreak } from "./cursor-intake.js"
+import { failedReading } from "./connection-failures.js"
+import { keepEqual, READING, type Reading } from "../reading.js"
 
 /** One whole view the runtime publishes on one cursor, held live.
  *
@@ -11,13 +13,17 @@ import { createCursorIntake, isLaneBreak } from "./cursor-intake.js"
  *  The view is read once for each lane, when the lane opens: a lane break
  *  voids the cursor and reads nothing, because the next lane's read answers
  *  for it. A read that fails with its lane is silent; the next lane reads
- *  again. Other failures retry with backoff, and the last view stays. */
+ *  again. Other failures retry with backoff, and the last view stays. A read
+ *  that answers with equal data keeps the held view's reference. */
 export interface HeldView<View> {
   /** The last view read or published, or undefined until the first one. */
   readonly view: View | undefined
+  /** The view with what it is worth: not read yet, failed, or ready with a failed reread behind it. */
+  readonly reading: Reading<View>
   /** Settles once the first read has answered or failed. */
   readonly ready: Promise<void>
-  /** Reads the view again now, as after a write this client made. */
+  /** Reads the view again now, without the wait of a failed read, as for Retry or after a write this client made. A
+   *  reading that failed says that it is read again. */
   refresh(): Promise<void>
   dispose(): void
 }
@@ -35,7 +41,9 @@ export interface HeldViewOptions<View> {
    *  `current` is the view held before the patch, for a payload that folds
    *  into it instead of carrying the whole view. */
   readonly adopt: (payload: RuntimeUiPatchPayload, position: RuntimePosition, current: View | undefined) => View | undefined
-  readonly changed: (view: View, source: HeldViewSource) => void
+  readonly changed?: (view: View, source: HeldViewSource) => void
+  /** Hears each new `reading`, before `changed` hears the view in it. */
+  readonly onReading?: (reading: Reading<View>) => void
   /** Names the view in a read failure's diagnostic. */
   readonly label: string
   readonly onDiagnostic?: (message: string, cause: unknown) => void
@@ -44,6 +52,8 @@ export interface HeldViewOptions<View> {
 export function createHeldView<View>(options: HeldViewOptions<View>): HeldView<View> {
   const key = cursorKey(options.cursor)
   let view: View | undefined
+  let reading: Reading<View> = READING
+  const publish = (next: Reading<View>): void => { reading = next; options.onReading?.(next) }
   let generation = 0
   let disposed = false
   let laneOpen = true
@@ -58,7 +68,8 @@ export function createHeldView<View>(options: HeldViewOptions<View>): HeldView<V
       if (next === undefined) return
       view = next
       retry.succeeded()
-      options.changed(next, "patch")
+      publish({ kind: "ready", value: next })
+      options.changed?.(next, "patch")
     },
     onRecover() { void refresh() },
   })
@@ -70,14 +81,19 @@ export function createHeldView<View>(options: HeldViewOptions<View>): HeldView<V
     try {
       const answer = await retry.read(() => disposed || read !== generation ? Promise.resolve(undefined) : options.read())
       if (disposed || read !== generation || answer === undefined) return
-      view = answer.view
+      const next = keepEqual(view, answer.view)
+      view = next
       retry.succeeded()
-      options.changed(answer.view, "read")
+      publish({ kind: "ready", value: next })
+      options.changed?.(next, "read")
       // Seeding applies the patches held while the read was out, which are
       // newer than the view it answered with.
       intake.seed(answer.position)
     } catch (cause) {
-      if (!disposed && laneOpen && read === generation) retry.failed(cause)
+      if (disposed || !laneOpen || read !== generation) return
+      retry.failed(cause)
+      const newer = failedReading(cause)
+      publish(reading.kind === "ready" ? { ...reading, newer } : newer)
     } finally {
       first.resolve()
     }
@@ -106,8 +122,14 @@ export function createHeldView<View>(options: HeldViewOptions<View>): HeldView<V
 
   return {
     get view() { return view },
+    get reading() { return reading },
     ready: first.promise,
-    refresh,
+    refresh() {
+      if (reading.kind === "failed") publish(READING)
+      else if (reading.kind === "ready" && reading.newer?.kind === "failed") publish({ ...reading, newer: READING })
+      retry.expedite()
+      return refresh()
+    },
     dispose() {
       if (disposed) return
       disposed = true

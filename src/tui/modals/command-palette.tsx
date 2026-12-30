@@ -44,6 +44,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       <ModalSelect
         result={result()}
         cursor={props.state.cursor}
+        navigationRevision={props.state.navigationRevision}
         theme={theme}
         listMaxHeight={listMaxHeight()}
         onRowClick={props.onRowClick}

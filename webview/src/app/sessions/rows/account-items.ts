@@ -4,14 +4,25 @@ import type { AccountFeedChat } from "../../../../../src/protocol/rpc/account-fe
 import type { FeedProjectChats } from "../../../../../src/protocol/client/session/account-feed-reader.js"
 import { combineAccountSessions, groupAccountProject, type AccountListedChat } from "../../../../../src/protocol/client/session/session-list-groups.js"
 import { SESSION_LIST_PREVIEWS } from "../../../../../src/protocol/settings/setting-catalog.js"
-import { QUESTION_WITHOUT_TEXT, type SessionSummary } from "../../../client/session/view-state.js"
+import { QUESTION_WITHOUT_TEXT, type ClientViewState, type SessionSummary } from "../../../client/session/view-state.js"
 import type { AccountSessions } from "../../../client/session/account/account-sessions.js"
-import type { SessionRow } from "./session-rows.js"
+import { layoutSessionRows, type SessionRow } from "./session-rows.js"
 
-type AccountItem =
+type ListItem =
   /** `more` says that the project holds sessions that its preview leaves out. */
   | { key: string; kind: "project"; project: FeedProjectChats; more: boolean; row?: never; named?: never; resumable?: never }
-  | { key: string; kind: "chat"; project: FeedProjectChats; row: SessionRow; named: boolean; resumable: boolean; more?: never }
+  /** Only a row that the account feed named has a project. */
+  | { key: string; kind: "chat"; project: FeedProjectChats | undefined; row: SessionRow; named: boolean; resumable: boolean; more?: never }
+
+const chatKey = (listed: string) => `chat:${listed}`
+
+/** A row of the attached project's own catalog while the feed does not name the
+ *  project. It has the key of the feed's row for the same chat, so the feed
+ *  patches the row in place when it arrives. */
+export function attachedItem(row: SessionRow, projectId: string | undefined): ListItem {
+  const { id } = row.session
+  return { key: projectId === undefined ? id : chatKey(`${projectId}/${id}`), kind: "chat", project: undefined, row, named: false, resumable: false }
+}
 
 /** Feed rows have no authority to admit a run action or to name a transcript. */
 export function feedSummary(chat: AccountFeedChat): SessionSummary {
@@ -26,17 +37,61 @@ export function feedSummary(chat: AccountFeedChat): SessionSummary {
 }
 
 type GroupSource = Pick<AccountSessions, "projects" | "pinned">
+type OwnCatalog = Pick<ClientViewState, "sessions" | "needsYou" | "turns">
+
+/** A row of the attached project's own catalog as the feed states a chat. */
+function ownChat({ session, stopped, unread, lastActiveAt }: SessionRow, openedAt: number | undefined): AccountFeedChat {
+  const { id, title, shortTitle, active, working, step, diffStats, notices } = session
+  return {
+    id, title, active, working, unread, lastActiveAt,
+    ...(shortTitle === undefined ? {} : { shortTitle }),
+    ...(diffStats === undefined ? {} : { diffStats }),
+    ...(stopped === undefined ? {} : { stopped }),
+    ...(notices?.some(notice => notice.severity === "error") ? { error: true as const } : {}),
+    ...(openedAt === undefined ? step === undefined ? {} : { step } : { question: { openedAt, ...(step === undefined ? {} : { line: step }) } }),
+  }
+}
+
+const sameRows = (held: readonly SessionRow[], next: readonly SessionRow[]) => held.length === next.length && held.every((row, index) => row === next[index])
+
+/** The attached project with the chats of its own catalog, for as long as the
+ *  feed names the project and has not listed them. Its rows are on screen
+ *  then, so the list keeps them under their project. */
+function createOwnProject(attached: () => FeedProjectChats | undefined, catalog: () => OwnCatalog) {
+  const unlisted = createMemo(() => { const project = attached(); return project !== undefined && project.chats.kind !== "listed" })
+  const rows = createMemo<readonly SessionRow[]>(held => {
+    if (!unlisted()) return []
+    const { sessions, needsYou, turns } = catalog()
+    return layoutSessionRows(sessions, needsYou, turns, false, held)
+  }, [], { equals: sameRows })
+  const opened = createMemo(() => new Map(unlisted() ? catalog().needsYou.rows.flatMap(need => need.kind === "question" ? [[need.sessionId, need.since] as const] : []) : []))
+  const chats = mapArray(rows, row => {
+    const openedAt = createMemo(() => opened().get(row.session.id))
+    return createMemo(() => ownChat(row, openedAt()))
+  })
+  return createMemo((): FeedProjectChats | undefined => {
+    const project = attached()
+    const listed = chats().map(read => read())
+    return project && listed.length > 0 ? { ...project, chats: { kind: "listed" }, listed, listedCount: listed.length } : undefined
+  })
+}
 
 /** Each retained project view owns its pin subscription, so replacing a
  *  sibling cannot unsubscribe it. */
-export function createAccountGroups(account: GroupSource | undefined, local: () => string | undefined) {
+export function createAccountGroups(account: GroupSource | undefined, local: () => string | undefined, catalog: () => OwnCatalog) {
   if (!account) return () => undefined
+  const attached = createMemo(() => account.projects().find(({ id }) => id === local()))
+  const own = createOwnProject(attached, catalog)
+  const projects = createMemo(() => {
+    const standIn = own()
+    return standIn ? account.projects().map(project => project.id === standIn.id ? standIn : project) : account.projects()
+  })
   const labels = createMemo(() => {
     const counts = new Map<string, number>()
-    for (const { label } of account.projects()) counts.set(label, (counts.get(label) ?? 0) + 1)
+    for (const { label } of projects()) counts.set(label, (counts.get(label) ?? 0) + 1)
     return counts
   })
-  const filed = mapArray(account.projects, project => {
+  const filed = mapArray(projects, project => {
     const duplicate = createMemo(() => labels().get(project.label) !== 1)
     // Roots never reach this client. Distinguish equal names by stable IDs.
     return createMemo(() => groupAccountProject(duplicate()
@@ -49,7 +104,7 @@ export function createAccountGroups(account: GroupSource | undefined, local: () 
   // An unchanged chat can outlive many project snapshots. Only its filed
   // entry can retain the whole project, never the chat itself.
   const rows = new WeakMap<AccountFeedChat, SessionRow>()
-  const chats = new WeakMap<AccountListedChat, Extract<AccountItem, { kind: "chat" }>>()
+  const chats = new WeakMap<AccountListedChat, Extract<ListItem, { kind: "chat" }>>()
   return createMemo(() => Object.assign(combineAccountSessions(groups(), true), { positions: positions(), rows, chats }))
 }
 
@@ -62,13 +117,13 @@ interface ItemSource {
 }
 
 /** A single keyed sequence lets a chat move between sections without remounting. */
-export function accountItems(browser: ItemSource, selected: string | undefined): AccountItem[] {
+export function accountItems(browser: ItemSource, selected: string | undefined): ListItem[] {
   const groups = browser.groups()
   if (!groups) return []
   const scope = browser.scope()
   const query = browser.filter().trim()
   const matches = sessionTitleMatcher(query)
-  const items: AccountItem[] = []
+  const items: ListItem[] = []
   const add = (entry: AccountListedChat, heading?: string) => {
     const { project, row: chat, stopped, group, lastActiveAt } = entry
     const named = !scope && (!!query || group !== "Recent")
@@ -82,7 +137,7 @@ export function accountItems(browser: ItemSource, selected: string | undefined):
       session: feedSummary(chat), group, heading, stopped, lastActiveAt, unread: chat.unread,
       error: chat.error,
     }
-    const item = { key: `chat:${entry.key}`, kind: "chat" as const, project, row, named, resumable: chat.resumable === true }
+    const item = { key: chatKey(entry.key), kind: "chat" as const, project, row, named, resumable: chat.resumable === true }
     groups.rows.set(chat, row)
     groups.chats.set(entry, item)
     items.push(item)

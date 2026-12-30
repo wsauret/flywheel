@@ -45,7 +45,7 @@ export function useSessionBrowser(newLocal: () => void) {
     return project === current ? account?.host.projectId : project
   }
   const [picker, setPicker] = createSignal<"new" | "search" | { project: string }>()
-  const groups = createAccountGroups(account, local)
+  const groups = createAccountGroups(account, local, client.state)
   const projects = createMemo(() => groups()?.projects.map(group => group.project) ?? [])
   const scoped = createMemo(() => projects().find(project => project.id === scope()))
   // Presence can disappear while the page is open. Keep its query and rows;
@@ -66,6 +66,8 @@ export function useSessionBrowser(newLocal: () => void) {
   }
   const searchLabel = () => adding() ? ADD_PROJECT_COPY.placeholder(false) : scoped() ? "Search this project" : "Search sessions"
   const localVisible = () => !account || (local() !== undefined && (!scope() || scope() === local()))
+  // The attached project's own rows need no heading until the feed names the project.
+  const unnamed = createMemo(() => !account || (localVisible() && !account.projects().some(({ id }) => id === local())))
   let scrollTop = 0
   let list!: HTMLElement
   let scroller: HTMLElement | null = null
@@ -214,7 +216,8 @@ export function useSessionBrowser(newLocal: () => void) {
     listRef: (node: HTMLElement) => { list = node },
     get account() { return loading() && local() ? undefined : account },
     get local() { return local() },
-    localVisible, loading, groups, scope, title, subtitle, filter, viewAll: enter, back, searchAll, messages, forget, more,
+    projectId: account?.host.projectId,
+    localVisible, unnamed, loading, groups, scope, title, subtitle, filter, viewAll: enter, back, searchAll, messages, forget, more,
     chooseColor: account?.host.setProjectColor && ((project: string) => setPicker({ project })),
     changingColor: (id: string) => client.actions.working(colorKey(id)),
     focusSearch: () => search.focus({ preventScroll: true }),

@@ -1,7 +1,7 @@
 import { collapseHome } from "../../../../infra/platform/files/home-path.js"
 import type { RuntimeSessionDetailView } from "../../../../protocol/session/session-detail-protocol-types.js"
 import type { Accessor, JSX } from "solid-js"
-import { createComputed, createMemo, createSignal, on } from "solid-js"
+import { createMemo, createSignal } from "solid-js"
 import type { FrontendActivity } from "../../../../protocol/runtime/app-service-types.js"
 import type { ContextGaugeCopy } from "../../../../protocol/client/chat/context-compaction.js"
 import { formatSpend, sessionStatusMark } from "../../../../protocol/client/format.js"
@@ -10,11 +10,12 @@ import { describeUpdateStatus } from "../../../../protocol/client/runtime/copy/u
 import type { BudgetView } from "../../../../protocol/session/budget-protocol-types.js"
 import type { UpdateStatusView } from "../../../../protocol/runtime/update-protocol-types.js"
 import type { ModuleRowAction } from "../../../../protocol/protocol-module.js"
+import { createKeyedListSelection } from "../../../components/modal/select/create-keyed-list-selection.js"
 import { createListModalKeys } from "../../../components/modal/select/modal-list-keys.js"
 import type { ModalContext, ModalHandle } from "../../../components/modal-stack.js"
 import { copyNotice, type Clipboard } from "../../../terminal/clipboard.js"
 import type { ShellServices } from "../../state/shell-state.js"
-import type { StatusRow } from "../../../modals/status-modal-types.js"
+import { statusRowKey, type StatusRow } from "../../../modals/status-modal-types.js"
 
 export interface StatusRowsInput {
   sessionId?: string
@@ -97,27 +98,14 @@ export interface StatusModalHook {
   openStatusModal: () => void
   closeStatusModal: () => void
   statusCursor: Accessor<number>
-  /** Click handler: highlight a row and copy its payload to the clipboard. */
+  /** A click: highlights the row, then runs its action or copies its value. */
   selectStatusRow: (rowIndex: number) => void
 }
 
 export function useStatusModal(deps: StatusModalDeps): StatusModalHook {
   const [entry, setEntry] = createSignal<ModalHandle>()
-  const [selected, setSelected] = createSignal<string>()
-  const rowKey = (row: StatusRow) => row.id ?? row.label
   const rows = createMemo(() => entry()?.isOpen() ? deps.rows() : [])
-  const cursor = createMemo(() => {
-    const key = selected()
-    return key === undefined ? -1 : rows().findIndex((row) => rowKey(row) === key)
-  })
-  function setCursor(index: number): void {
-    const row = rows()[index]
-    setSelected(row && rowKey(row))
-  }
-  // A removed pick must not return when a conditional row reappears.
-  createComputed(on(rows, () => {
-    if (cursor() < 0) setSelected(undefined)
-  }))
+  const selection = createKeyedListSelection(() => rows().map(statusRowKey), { startsEmpty: true })
   // Serialize copies so rapid input cannot land an earlier row's payload
   // on the clipboard after a later one.
   let copyChain: Promise<void> = Promise.resolve()
@@ -127,7 +115,7 @@ export function useStatusModal(deps: StatusModalDeps): StatusModalHook {
    *  a modal that closed before the copy settled reports nothing. */
   function copyRow(rowIndex: number): void {
     const row = rows()[rowIndex]
-    if (!row) return
+    if (!row || !selection.claim(rowIndex)) return
     const owner = entry()
     copyChain = copyChain
       .then(() => deps.copy(row.copy ?? row.value))
@@ -142,14 +130,9 @@ export function useStatusModal(deps: StatusModalDeps): StatusModalHook {
       copyRow(rowIndex)
       return
     }
+    if (!selection.claim(rowIndex)) return
     closeStatusModal()
     deps.activate(action)
-  }
-
-  function selectStatusRow(rowIndex: number): void {
-    if (!rows()[rowIndex]) return
-    setCursor(rowIndex)
-    activateRow(rowIndex)
   }
 
   // The modal opens with no highlight (cursor -1): return closes until an
@@ -157,8 +140,8 @@ export function useStatusModal(deps: StatusModalDeps): StatusModalHook {
   // runs the row's action when it has one.
   const handleKey = createListModalKeys({
     rows,
-    cursor,
-    setCursor,
+    cursor: selection.cursor,
+    setCursor: selection.select,
     selectable: () => true,
     onSelect: (index) => {
       if (index >= 0) activateRow(index)
@@ -168,7 +151,7 @@ export function useStatusModal(deps: StatusModalDeps): StatusModalHook {
     extra: (evt) => {
       if (evt.name !== "c") return false
       evt.preventDefault?.()
-      copyRow(cursor())
+      copyRow(selection.cursor())
       return true
     },
   })
@@ -176,12 +159,12 @@ export function useStatusModal(deps: StatusModalDeps): StatusModalHook {
   return {
     openStatusModal: () => {
       deps.onOpen?.()
-      setSelected(undefined)
+      selection.reset()
       // oxlint-disable-next-line solid/reactivity -- boundary: the modal stack renders this callback inside its own tracked root.
       setEntry(deps.modal.replace(() => deps.renderModal(rows), { onKey: handleKey }))
     },
     closeStatusModal,
-    statusCursor: cursor,
-    selectStatusRow,
+    statusCursor: selection.cursor,
+    selectStatusRow: activateRow,
   }
 }

@@ -23,7 +23,10 @@ export interface CapabilityRowDeps {
     setModules: (preset: "minimal" | "full", expected: { readonly moduleIds: readonly BinaryModule[]; readonly requireWorkflowConfirmation: boolean; readonly descriptorIdentity: string }) => Promise<RuntimePolicyResult>
     setWorkflowMode: (expected: WorkflowsMode, mode: WorkflowsMode) => Promise<RuntimePolicyResult>
   }
+  /** The auth that the rows show. */
   readonly auth: Accessor<RuntimeAuthView | undefined>
+  /** True while `auth` is the previous chat's, so the rows of a profile setting wait. */
+  readonly authWaits: Accessor<boolean>
   readonly config: {
     numberList: SettingsStore["configNumberList"]
     updateNumberList: SettingsStore["updateConfigNumberList"]
@@ -42,6 +45,7 @@ function configRow(module: ModuleProtocolRow, control: ModuleConfigSettingContro
     return {
       kind: "edit", id: `${module.id}:${control.section}:${control.key}`, label: control.label, description: control.description,
       value: () => formatModuleNumberList(current ?? [], control),
+      ...(control.scope === "profile" ? { waiting: deps.authWaits } : {}),
       unavailableReason: () => control.scope === "profile" && profileId === undefined ? AUTH_PROFILE_PENDING : current === undefined ? "Configuration is still loading" : undefined,
       edit: {
         ...(profileId === undefined ? {} : { profileId }),

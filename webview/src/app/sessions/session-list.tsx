@@ -1,5 +1,5 @@
 import { Key } from "@solid-primitives/keyed"
-import { createComputed, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, Index, mapArray, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 
 import type { SessionCatalogError } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { NeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
@@ -11,7 +11,7 @@ import { formatTimeAgo } from "../../../../src/protocol/client/format.js"
 import { sessionMark, type MarkSource, type SessionSummary } from "../../client/session/view-state.js"
 import { useClient } from "../client-context.js"
 import { ProjectChoices } from "./rows/add-project.js"
-import { accountItems } from "./rows/account-items.js"
+import { accountItems, attachedItem } from "./rows/account-items.js"
 import { ProjectChip } from "./project-chip.js"
 import { ProjectHeading, type SessionBrowser } from "./session-browser.js"
 import type { FeedProjectChats } from "../../../../src/protocol/client/session/account-feed-reader.js"
@@ -61,9 +61,6 @@ export function SessionList(props: {
   readonly selected: string | undefined
   /** False while the phone's list is behind its chat screen. */
   readonly shown?: boolean
-  /** Highlighted row for keyboard navigation, by index into the visible rows. */
-  readonly active?: number
-  readonly onActive?: (index: number) => void
   /** Group headings for the long-form list. */
   readonly grouped?: boolean
   readonly filter?: string
@@ -75,39 +72,25 @@ export function SessionList(props: {
   /** The pause in typing before the messages are searched; the shared default when absent. */
   readonly contentSearchDelayMs?: number
 }) {
+  const browser = props.browser
   const rows = createMemo((previous: readonly Row[]) => {
-    if (props.browser?.account) return []
+    if (browser?.unnamed() === false) return []
     const query = props.filter?.trim() ?? ""
     const matches = sessionTitleMatcher(query)
     const visible = query.length === 0 ? props.sessions : props.sessions.filter((session) => matches([session.title, session.shortTitle, session.id]))
     return layoutSessionRows(visible, props.needsYou, props.turns, props.grouped === true, previous)
   }, [])
 
-  const browser = props.browser
   const localProject = () => browser?.groups()?.projects.find(group => group.project.id === browser.local)?.project
   const opening = createMemo(() => {
     const id = browser?.account?.opening()
     return id === undefined ? undefined : browser?.groups()?.projects.find(group => group.project.id === id)?.project.label
   })
   const selected = createMemo(() => props.selected)
-  const items = createMemo(() => browser?.account ? accountItems(browser, selected()) : undefined)
-  const localMatches = createMemo(() => items()?.flatMap(item => item.kind === "chat" && item.project.id === browser?.local ? [item.row.session.id] : [])
-    ?? rows().map(row => row.session.id))
+  const attachedItems = mapArray(rows, row => attachedItem(row, browser?.projectId))
+  const items = createMemo(() => [...attachedItems(), ...browser?.account ? accountItems(browser, selected()) : []])
+  const localMatches = createMemo(() => items().flatMap(item => item.kind === "chat" && (!item.project || item.project.id === browser?.local) ? [item.row.session.id] : []))
   const messageFilter = () => browser?.localVisible() === false ? "" : props.filter ?? ""
-  const layout = () => items() ?? rows()
-  // A keyed move inserts a row's node again, and a browser drops the focus
-  // of a node it moves, such as a row's Rename button when a read patch
-  // moves the row to Recent. So the control that held the focus before a
-  // layout is focused again after it, without a scroll (PI-INTERACTION-062).
-  // The computation runs before the list's nodes move and the effect after.
-  let listRoot: HTMLElement | undefined
-  let focusedBefore: HTMLElement | undefined
-  createComputed(on(layout, () => { focusedBefore = listRoot?.querySelector<HTMLElement>(":focus") ?? undefined }))
-  createEffect(on(layout, () => {
-    const control = focusedBefore
-    focusedBefore = undefined
-    if (control?.isConnected && control.ownerDocument.activeElement !== control) control.focus({ preventScroll: true })
-  }))
 
   // Title matches show at once; chats found by what was said in them come
   // after a pause in typing and go below every title match, so an answer
@@ -166,57 +149,38 @@ export function SessionList(props: {
 
   const stops = createMemo(() => new Map(props.needsYou.rows.flatMap(row => row.kind === "stopped" ? [[row.sessionId, row.stopped] as const] : [])))
   return (
-    <div class="session-list" hidden={browser?.adding()} data-behind={props.shown === false || undefined} ref={(root) => { listRoot = root; onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
+    <div class="session-list" hidden={browser?.adding()} data-behind={props.shown === false || undefined} ref={(root) => { onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
       <Show when={opening()}>{name => <div class="session-opening" role="status"><div>Opening {name()}...</div></div>}</Show>
-      <Show when={layout().length === 0 && found().length === 0 && (props.errors.length === 0 || browser?.scope())}>
+      <Show when={items().length === 0 && found().length === 0 && (props.errors.length === 0 || browser?.scope())}>
         <div class="session-list-empty">{browser?.loading() ? "Loading projects..." : searchingMessages() ? "Searching messages..." : (props.filter?.trim().length ?? 0) > 0 ? "No sessions match." : "No sessions yet."}</div>
         <Show when={browser?.scope() && !browser.loading() && props.filter?.trim() && !searchingMessages()}>
           <button class="session-more" aria-label="Search all projects" onClick={() => browser?.searchAll()}>Search all projects</button>
         </Show>
       </Show>
+      {/* Keyed by the chat, not by row reference: a row object is minted
+          whenever the tree is laid out again, and a reference-keyed list would
+          rebuild every row's markup for a change to one of them. The attached
+          project's rows and the account feed's share this list and its keys. */}
       <Key each={items()} by="key">{item => {
-        const view = browser!
         const first = item()
-        const project = () => item().project
-        if (first.kind === "project") return <ProjectHeading browser={view} project={project()} more={item().more} />
-        const id = first.project.id
+        if (first.kind === "project") return <ProjectHeading browser={browser!} project={item().project!} more={item().more} />
         // The key includes the item kind, so this accessor always holds a chat.
         const row = () => item().row!
-        const local = createMemo(() => id === view.local)
-        const actions = createMemo(() => local() ? props.actions : view.actionsFor(props.actions, id))
+        const id = first.project?.id ?? browser?.projectId
+        const local = createMemo(() => id === browser?.local)
+        const actions = createMemo(() => id === undefined || local() ? props.actions : browser!.actionsFor(props.actions, id))
         const key = first.key
         return <>
           <Show when={row().heading}>{label => <div class="session-group-label">{label()}</div>}</Show>
-          <RowFrame now={now} lastActiveAt={row().lastActiveAt} row={row()} group={row().group}
+          <RowFrame now={now} lastActiveAt={row().lastActiveAt} row={row()} group={item().project || props.grouped ? row().group : undefined}
             selected={local() && row().session.id === selected()} shown={props.shown !== false} revealSelected={revealSelected}
             reveal={revealOf(key)} dragging={draggingOf(key)} actions={actions()} dismissTray={dismissTray}
             unread={row().unread} onOpen={() => actions().onSelect(row().session.id)}
-            foreign={!local()} resumable={item().resumable} projectId={id} rowKey={key}>
-            <SessionBody row={row()} project={item().named ? project() : undefined} />
+            foreign={!local()} resumable={item().resumable} projectId={id} rowKey={id === undefined ? undefined : key}>
+            <SessionBody row={row()} project={item().named ? item().project : undefined} />
           </RowFrame>
         </>
       }}</Key>
-      {/* Keyed by the session's id, not by row reference: a row object is
-          minted whenever the tree is laid out again, and a reference-keyed
-          list would rebuild every row's markup for a change to one of them. */}
-      <Key each={rows()} by={(row) => row.session.id}>
-        {(row, index) => (
-          <>
-            <Show when={row().heading}>{(label) => <div class="session-group-label">{label()}</div>}</Show>
-            <RowFrame
-              now={now} lastActiveAt={row().lastActiveAt} group={props.grouped ? row().group : undefined}
-              row={row()} selected={row().session.id === props.selected}
-              shown={props.shown !== false} revealSelected={revealSelected}
-              active={props.active === index()} onActive={() => props.onActive?.(index())}
-              reveal={revealOf(row().session.id)} dragging={draggingOf(row().session.id)}
-              actions={props.actions} dismissTray={dismissTray} unread={row().unread}
-              onOpen={() => props.actions.onSelect(row().session.id)}
-            >
-              <SessionBody row={row()} />
-            </RowFrame>
-          </>
-        )}
-      </Key>
       <Show when={found().length > 0}>
         <div class="session-group-label">In messages<Show when={browser?.account && !browser.scope()}>
           {" · "}<ProjectChip label={localProject()?.label ?? "Current project"} slot={localProject()?.colorSlot} />
@@ -281,17 +245,15 @@ function RowFrame(props: {
   readonly group?: SessionListGroup | undefined
   readonly foreign?: boolean
   readonly resumable?: boolean | undefined
-  readonly rowKey?: string
-  readonly projectId?: string
+  readonly rowKey?: string | undefined
+  readonly projectId?: string | undefined
   readonly now: () => number
   readonly lastActiveAt: number | undefined
   readonly selected: boolean
   readonly shown: boolean
   readonly revealSelected?: (row: HTMLElement) => void
-  readonly active?: boolean
   readonly reveal: number
   readonly dragging: boolean
-  readonly onActive?: () => void
   readonly actions: SessionListActions
   readonly dismissTray: () => void
   readonly unread: boolean
@@ -324,7 +286,6 @@ function RowFrame(props: {
       role="option"
       aria-selected={props.selected}
       aria-busy={props.actions.working(session().id) || undefined}
-      data-active={props.active}
       data-session={session().id}
       data-row-key={props.rowKey}
       data-project-id={props.projectId}
@@ -333,7 +294,6 @@ function RowFrame(props: {
       tabIndex={props.found || props.rowKey ? 0 : undefined}
       classList={{ dragging: props.dragging, revealed: props.reveal > 0 }}
       style={{ "--session-reveal": `${props.reveal}px` }}
-      onMouseEnter={props.onActive}
       onPointerEnter={event => { if (event.pointerType !== "touch") setHovered(true) }}
       onPointerLeave={() => setHovered(false)}
       onFocusIn={() => setFocused(true)}
@@ -411,7 +371,7 @@ function FoundBody(props: { chat: FoundChat }) {
   return (
     <>
       <span ref={(el) => { passage = el }} class="session-found-snippet">
-        <For each={snippetParts(props.chat.snippet)}>{(part) => part.match ? <mark>{part.text}</mark> : <>{part.text}</>}</For>
+        <Index each={snippetParts(props.chat.snippet)}>{(part) => <Show when={part().match} fallback={part().text}><mark>{part().text}</mark></Show>}</Index>
       </span>
       <Show when={excerpt()}>{(line) => <span class="session-found-excerpt">{line()}</span>}</Show>
     </>

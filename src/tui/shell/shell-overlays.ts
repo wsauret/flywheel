@@ -32,6 +32,7 @@ import type { RuntimeConfigCache } from "../hooks/state/runtime/create-runtime-c
 import { createTranscriptInView } from "../hooks/transcript/transcript-in-view.js"
 import { useLoginQuestion } from "../hooks/overlays/questions/use-login-question.js"
 import { usePaidUseQuestion } from "../hooks/overlays/questions/use-paid-use-question.js"
+import { currentOf } from "../../protocol/client/reading.js"
 import { copyAnswerSurface } from "./copy-answer-surface.js"
 import type { ShellComposerCore } from "./shell-composer-core.js"
 import type { ShellPlaces } from "./shell-places.js"
@@ -147,9 +148,11 @@ export function createShellOverlays(deps: ShellOverlaysDeps) {
   // a modal whose controller still loads occupies the screen like an open one.
   // A project behind asks when one of its chats comes to the front.
   const occupied = (): boolean => !deps.inFront() || overlay.isOpen() || modals.opening()
-  useAutomaticAuth({ auth: signals.auth, overlayOpen: occupied, open: modals.openAuthModal })
+  // A question or a dialog that opens by itself is about the chat in front, never about the one that was.
+  const currentAuth = () => currentOf(signals.auth())?.value
+  useAutomaticAuth({ auth: currentAuth, overlayOpen: occupied, open: modals.openAuthModal })
   usePaidUseQuestion({ signals, overlayOpen: occupied, review: modals.reviewCachedActiveProfile })
-  useLoginQuestion({ auth: signals.auth, overlayOpen: occupied, open: modals.openLoginQuestion })
+  useLoginQuestion({ auth: currentAuth, overlayOpen: occupied, open: modals.openLoginQuestion })
   return { slots, modals, transcriptInView, occupied, openSurface: router, captureSurfaceOpener, activateModuleRow }
 }
 

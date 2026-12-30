@@ -1,4 +1,4 @@
-import { createComponent, createRoot } from "solid-js"
+import { createComponent, createRoot, createSignal } from "solid-js"
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../../src/protocol/session/workflow-view-protocol-types.js"
 import type { WorkflowDetail } from "../../../../../src/protocol/modules/workflows.js"
 import { fakeClientActions, fakeWebModuleHost } from "../../../app/client-context-fixture.js"
@@ -39,15 +39,16 @@ export function mountRunModels(script: FakeConnectionScript, initial?: WorkflowD
 }
 
 /** Mounts the passive aggregate card, with no selected session or session hold. */
-export function mountCardScreen(view: LoadedWorkflowView | undefined, overrides: Partial<WorkflowDetail> = {}, pending?: ReadonlyMap<string, string>, live: readonly WorkflowAgentLive[] = []) {
+export function mountCardScreen(initial: LoadedWorkflowView | undefined, overrides: Partial<WorkflowDetail> = {}, pending?: ReadonlyMap<string, string>, live: readonly WorkflowAgentLive[] = []) {
   return createRoot(dispose => {
+    const [view, publish] = createSignal(initial)
     const opened: WorkflowAgentViewTarget[] = []
     /** The record of each agent, or the workflow, whose model settings opened. */
     const configured: string[] = []
     const controls: { readonly workflowId: string; readonly control: string }[] = []
     const detail = workflowDetail({
       workflowId: "workflow", title: "Probe each surface", workflowDefinitionId: "probe", executionCwd: "/scratch",
-      launchedFrom: { parentSessionId: "chat", conversationId: "conversation", toolUseId: "toolu_run" }, readability: view ? "readable" : "unavailable",
+      launchedFrom: { parentSessionId: "chat", conversationId: "conversation", toolUseId: "toolu_run" }, readability: initial ? "readable" : "unavailable",
       admittedActions: ["workflow.interrupt", "workflow.stop"], ...overrides,
     })
     // Each question the card asks waits until the test answers it.
@@ -56,12 +57,25 @@ export function mountCardScreen(view: LoadedWorkflowView | undefined, overrides:
     const context: WorkflowsClient = { host, subscribe: () => Object.assign(() => {}, { update() {} }), open: (_id, target) => { if (target) opened.push(target) }, place: () => undefined, control: (workflowId, control) => { controls.push({ workflowId, control }) }, choices: () => undefined, choose() {},
       configure: (workflowId, definitionId) => { configured.push(definitionId ?? workflowId) }, models: { pendingLabel: (_run, definitionId) => definitionId === undefined ? undefined : pending?.get(definitionId) } }
     const root = createElement("root")
-    insert(root, createComponent(WorkflowsProvider, { value: context, get children() { return <WorkflowCardScreen workflowId="workflow" reading={() => ({ detail, view, live })} view={() => view} onOpen={target => opened.push(target)} onBack={() => {}} /> } }))
+    insert(root, createComponent(WorkflowsProvider, { value: context, get children() { return <WorkflowCardScreen workflowId="workflow" reading={() => ({ detail, view: view(), live })} view={view} onOpen={target => opened.push(target)} onBack={() => {}} /> } }))
     const tree = () => nodes(root).find(node => node.properties.role === "tree")
     return {
-      opened, controls, configured, confirmations, dispose, text: () => textContent(root),
+      publish, opened, controls, configured, confirmations, dispose, text: () => textContent(root),
       selected: () => nodes(root).filter(node => node.properties["aria-selected"] === true).map(textContent),
-      key(key: string) { const handler = tree()?.properties.onKeyDown; if (typeof handler !== "function") throw new TypeError("No tree"); handler({ key, preventDefault() {} }) },
+      /** Sends a key as the page does: the focused line hears it first, then the tree. */
+      key(key: string) {
+        const handler = tree()?.properties.onKeyDown
+        if (typeof handler !== "function") throw new TypeError("No tree")
+        let stopped = false
+        const event = { key, preventDefault() {}, stopImmediatePropagation() { stopped = true } }
+        const target = root.ownerDocument.activeElement
+        target?.dispatch("keydown", event)
+        if (!stopped) handler(event)
+        target?.dispatch("keyup", event)
+      },
+      focusSelected: () => nodes(root).find(node => node.properties["aria-selected"] === true)?.focus(),
+      focusedLine: () => { const line = root.ownerDocument.activeElement; return line?.isConnected ? textContent(line) : undefined },
+      tabStops: () => nodes(root).filter(node => node.properties.role === "treeitem" && node.properties.tabindex === 0).length,
       /** Opens the header's menu and names its rows. */
       openMenu() {
         const trigger = nodes(root).find(node => node.properties["aria-label"] === "Actions")

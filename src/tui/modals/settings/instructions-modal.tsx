@@ -1,15 +1,17 @@
 /** @jsxImportSource @opentui/solid */
 
 import type { BoxRenderable, MouseEvent, ScrollBoxRenderable } from "@opentui/core"
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show, type JSX } from "solid-js"
 import { PROMPT_SECTIONS_ALL_ON, PROMPT_SECTIONS_APPLY, PROMPT_SECTIONS_NO_CHAT, promptSectionHead, promptSectionOffHeading, promptSectionReaderHeading, promptSectionState } from "../../../protocol/settings/prompt-section-copy.js"
-import { PROMPT_SECTION_SWITCHES, promptSectionsOff, type PromptSectionSwitch } from "../../../protocol/settings/prompt-sections.js"
+import { PROMPT_SECTION_SWITCHES, promptSectionsOff, type PromptSectionPreview, type PromptSectionSwitch } from "../../../protocol/settings/prompt-sections.js"
+import { shownOf, type Held } from "../../../protocol/client/reading.js"
 import { settingCatalogRow } from "../../../protocol/settings/setting-catalog.js"
 import { Button } from "../../components/controls/button.js"
 import { useHoverHighlight } from "../../components/controls/use-hover-highlight.js"
 import { MODAL_CONTROL_COPY, MODAL_FRAME_WIDTHS } from "../../components/modal/modal-copy.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { MODAL_FRAME_CHROME_ROWS, MODAL_FRAME_HORIZONTAL_INSET, ModalFrame } from "../../components/modal/modal-frame.js"
+import { ReadingView } from "../../components/modal/reading-view.js"
 import { computeResponsivePaneLayout } from "../../components/modal/modal-layout.js"
 import { createModalScrollController, type ModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 import { useModalDimensions } from "../../components/modal/use-modal-dimensions.js"
@@ -17,7 +19,6 @@ import { useTheme } from "../../context/theme.js"
 import type { TuiTheme } from "../../context/theme/tui-theme.js"
 import { BOLD } from "../../terminal/text-attributes.js"
 import { useWrappedLineCount } from "../../terminal/text.js"
-import type { InstructionTexts } from "./use-instruction-texts.js"
 
 type Section = (typeof PROMPT_SECTION_SWITCHES)[number]
 
@@ -27,7 +28,9 @@ interface InstructionsModalProps {
   readonly disabled: readonly string[]
   /** Whether a change of this section is being saved. */
   readonly saving: (id: PromptSectionSwitch) => boolean
-  readonly texts: InstructionTexts
+  readonly texts: Held<readonly PromptSectionPreview[]>
+  /** Reads the text again after a failure. */
+  readonly onRetry: () => void
   /** Scrolls the preview, also from the keys of the view. */
   readonly textScroll: ModalScrollController
   readonly onSelect: (id: PromptSectionSwitch) => void
@@ -36,6 +39,9 @@ interface InstructionsModalProps {
   readonly onBack: () => void
   readonly onClose: () => void
 }
+
+/** The key that reads the text again after a failure. */
+export const INSTRUCTIONS_RETRY_KEY = "r"
 
 /** The rows outside the panes and the footer: the frame, the line on when a change applies, and two blank rows. */
 const RESERVED_ROWS = MODAL_FRAME_CHROME_ROWS + 3
@@ -76,7 +82,7 @@ export function InstructionsModal(props: InstructionsModalProps): JSX.Element {
           )}</For>
         </scrollbox>
         <Show when={PROMPT_SECTION_SWITCHES.find(({ id }) => id === props.selected)} keyed>{(section) => (
-          <TextPane section={section} disabled={props.disabled} texts={props.texts} width={layout().previewWidth} height={layout().previewHeight} stacked={stacked()} scroll={props.textScroll} />
+          <TextPane section={section} disabled={props.disabled} texts={props.texts} onRetry={props.onRetry} width={layout().previewWidth} height={layout().previewHeight} stacked={stacked()} scroll={props.textScroll} />
         )}</Show>
       </box>
       <box height={1} />
@@ -130,14 +136,15 @@ function SwitchRow(props: {
 function TextPane(props: {
   readonly section: Section
   readonly disabled: readonly string[]
-  readonly texts: InstructionTexts
+  readonly texts: Held<readonly PromptSectionPreview[]>
+  readonly onRetry: () => void
   readonly width: number
   readonly height: number
   readonly stacked: boolean
   readonly scroll: ModalScrollController
 }): JSX.Element {
   const { theme } = useTheme()
-  const preview = createMemo(() => props.texts.kind === "ready" ? props.texts.previews.get(props.section.id) : undefined)
+  const preview = createMemo(() => shownOf(props.texts)?.find(({ id }) => id === props.section.id))
   const state = () => promptSectionState(props.section.id, props.disabled)
   onCleanup(() => props.scroll.detach())
   return (
@@ -154,38 +161,27 @@ function TextPane(props: {
         viewportOptions={{ paddingRight: 1 }}
         verticalScrollbarOptions={scrollbarStyle(theme)}
       >
-        <Show when={preview()} fallback={<Message texts={props.texts} />}>
-          {(shown) => <>
-            <For each={shown().texts}>{({ reader, passages }, index) => (
-              <box flexDirection="column" gap={1} paddingTop={index() === 0 ? 0 : 1}>
-                <Show when={promptSectionReaderHeading(reader)}>{(heading) => <text fg={theme.secondary} attributes={BOLD} wrapMode="word">{heading()}</text>}</Show>
-                <For each={passages}>{(passage) => <>
-                  <Show when={passage.on}><text fg={theme.text} wrapMode="word">{passage.on}</text></Show>
-                  <Show when={passage.off}>
+        <ReadingView of={props.texts} what="the text" idle={<text fg={theme.textMuted} wrapMode="word">{PROMPT_SECTIONS_NO_CHAT}</text>} retry={{ hotkey: INSTRUCTIONS_RETRY_KEY, run: () => props.onRetry() }}>
+          {() => <Show when={preview()}>{(shown) => <>
+            <Index each={shown().texts}>{(text, index) => (
+              <box flexDirection="column" gap={1} paddingTop={index === 0 ? 0 : 1}>
+                <Show when={promptSectionReaderHeading(text().reader)}>{(heading) => <text fg={theme.secondary} attributes={BOLD} wrapMode="word">{heading()}</text>}</Show>
+                <Index each={text().passages}>{(passage) => <>
+                  <Show when={passage().on}><text fg={theme.text} wrapMode="word">{passage().on}</text></Show>
+                  <Show when={passage().off}>
                     {/* The indent and the color end where the next passage of the prompt starts. */}
                     <box flexDirection="column" paddingLeft={2}>
-                      <text fg={theme.secondary} wrapMode="word">{promptSectionOffHeading(passage)}</text>
-                      <text fg={theme.textMuted} wrapMode="word">{passage.off}</text>
+                      <text fg={theme.secondary} wrapMode="word">{promptSectionOffHeading(passage())}</text>
+                      <text fg={theme.textMuted} wrapMode="word">{passage().off}</text>
                     </box>
                   </Show>
-                </>}</For>
+                </>}</Index>
               </box>
-            )}</For>
+            )}</Index>
             <Show when={shown().reason}><text fg={theme.textMuted} wrapMode="word">{shown().reason}</text></Show>
-          </>}
-        </Show>
+          </>}</Show>}
+        </ReadingView>
       </scrollbox>
     </box>
-  )
-}
-
-/** What the pane says while it holds no text. */
-function Message(props: { readonly texts: InstructionTexts }): JSX.Element {
-  const { theme } = useTheme()
-  return (
-    <Switch fallback={<text fg={theme.textMuted}>Loading...</text>}>
-      <Match when={props.texts.kind === "no-chat"}><text fg={theme.textMuted} wrapMode="word">{PROMPT_SECTIONS_NO_CHAT}</text></Match>
-      <Match when={props.texts.kind === "failed" && props.texts}>{(failed) => <text fg={theme.error} wrapMode="word">{`Could not read the text: ${failed().message}`}</text>}</Match>
-    </Switch>
   )
 }

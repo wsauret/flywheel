@@ -1,3 +1,4 @@
+import { currentOf } from "../../../../../src/protocol/client/reading.js"
 import type { RuntimeAuthStatusSnapshotResult, RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { authProviderSections, compareAuthProviders } from "../../../../../src/protocol/client/providers/provider-summary.js"
@@ -25,7 +26,7 @@ export function providerSheetSource(client: ClientContextValue) {
   const { sessionId, authStatus, defaultAuthStatus } = client.state()
   const review = focus?.kind === "review-paid-use"
   const scope = origin?.scope ?? (review || sessionId === undefined ? { kind: "defaults" } as const : { kind: "session", sessionId } as const)
-  const snapshot = review || origin?.scope.kind === "defaults" ? defaultAuthStatus : authStatus
+  const snapshot = review || origin?.scope.kind === "defaults" ? defaultAuthStatus : currentOf(authStatus)?.value
   const changed = (scope.kind === "session" && scope.sessionId !== sessionId)
     || (origin !== undefined && snapshot !== undefined && origin.profileId !== snapshot.auth.profile.id)
   return { origin, scope, changed, snapshot: changed ? undefined : snapshot }

@@ -15,9 +15,11 @@ import { ScopeMark } from "./sheet.js"
  *  never race. `working` says a write of the row's setting is in flight.
  *  The value the control shows is then the one before that write, so a
  *  choice equal to it is the person's latest choice, not a tap on the value
- *  in force, and the control passes it on. */
+ *  in force, and the control passes it on. `waiting` says that the control
+ *  shows another scope's value until its own arrives: it keeps its place and
+ *  the focus, and a press does nothing (PI-INTERACTION-298). */
 
-export function SheetSwitch(props: { readonly on: boolean; readonly label: string; readonly disabled?: boolean; readonly working?: boolean; readonly onChange: (on: boolean) => void }) {
+export function SheetSwitch(props: { readonly on: boolean; readonly label: string; readonly disabled?: boolean; readonly waiting?: boolean; readonly working?: boolean; readonly onChange: (on: boolean) => void }) {
   return (
     <button
       class="sheet-switch"
@@ -26,8 +28,9 @@ export function SheetSwitch(props: { readonly on: boolean; readonly label: strin
       aria-checked={props.on}
       aria-label={props.label}
       disabled={props.disabled}
+      aria-disabled={props.waiting || undefined}
       aria-busy={props.working || undefined}
-      onClick={() => props.onChange(!props.on)}
+      onClick={() => { if (!props.waiting) props.onChange(!props.on) }}
     >
       <span class="sheet-switch-thumb" />
     </button>
@@ -48,6 +51,7 @@ export function SheetSegment<T extends string>(props: {
   /** Use a picker even for a short list, for example when profiles can be added or renamed. */
   readonly picker?: boolean
   readonly disabled?: boolean
+  readonly waiting?: boolean
   readonly working?: boolean
   readonly writing?: (value: T) => boolean
   readonly onChange: (value: T) => void
@@ -69,8 +73,8 @@ export function SheetSegment<T extends string>(props: {
     }}>
       <Show when={picker()}>
         <button type="button" class="sheet-picker-trigger" ref={element => { trigger = element }}
-          aria-label={`${props.label}: ${current()}`} aria-expanded={expanded()} disabled={props.disabled}
-          aria-busy={props.working || undefined} onClick={() => setExpanded(!expanded())}>
+          aria-label={`${props.label}: ${current()}`} aria-expanded={expanded()} disabled={props.disabled} aria-disabled={props.waiting || undefined}
+          aria-busy={props.working || undefined} onClick={() => { if (!props.waiting) setExpanded(!expanded()) }}>
           {current()}
         </button>
       </Show>
@@ -86,8 +90,10 @@ export function SheetSegment<T extends string>(props: {
                 aria-checked={picker() ? undefined : option().value === props.value}
                 aria-pressed={picker() ? option().value === props.value : undefined}
                 disabled={props.disabled}
+                aria-disabled={props.waiting || undefined}
                 aria-busy={props.writing?.(option().value) || undefined}
                 onClick={() => {
+                  if (props.waiting) return
                   if (picker()) close()
                   if (option().value !== props.value || props.working) props.onChange(option().value)
                 }}

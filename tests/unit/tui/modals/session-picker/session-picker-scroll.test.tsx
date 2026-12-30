@@ -7,7 +7,9 @@
 import { ScrollBoxRenderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { describe, expect, it, spyOn } from "bun:test"
-import { batch, createSignal } from "solid-js"
+import { batch, createRoot, createSignal } from "solid-js"
+import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"
+import { useSessionModal } from "../../../../../src/tui/hooks/overlays/modals/session/use-session-modal.js"
 import type { PickerRow, PickerSessionRow } from "../../../../../src/tui/modals/session-picker/picker-types.js"
 import { feedChat, feedProject } from "../../../../helpers/feed-projects.js"
 
@@ -388,5 +390,72 @@ describe("session picker scroll ownership", () => {
     } finally {
       rendered.renderer.destroy()
     }
+  })
+})
+
+/** The real Sessions list in its column, over idle projects that hold no chats. */
+async function renderProjects(...labels: string[]) {
+  const [{ SessionListColumn }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
+    import("../../../../../src/tui/modals/session-picker/session-list-column.js"),
+    import("../../../../../src/tui/context/theme.js"),
+    import("../../../../../src/tui/context/tick-pool-context.js"),
+  ])
+  const idle = (names: readonly string[]) => names.map((name) => feedProject(name, [], { colorSlot: 0 }))
+  const [projects, setProjects] = createSignal(idle(labels))
+  const modals = createModalStack()
+  const acted: string[] = []
+  const unused = () => { throw new Error("not part of this test") }
+  const { list, dispose } = createRoot((release) => ({ dispose: release, list: useSessionModal({
+    userDataRoot: "/scratch/account", modal: modals, now: () => 1_000_000,
+    keys: { resolve: () => null, closingArrow: () => "left", lastChat: unused, nextNeedsYou: unused },
+    chats: { projects, setProjectColor: async () => {}, forget: async (id) => { acted.push(`remove ${id}`); return "removed" } },
+    connected: () => new Map(), connections: { client: unused, look: () => undefined, keep: () => {}, release: () => {} },
+    front: () => ({ project: "none", sessionId: undefined }), tabs: () => [],
+    openChat: unused, newChat: async (id) => { acted.push(`new ${id}`) }, joinWaiting: unused, openById: unused, closeChat: unused, removeTab: unused,
+    toastAbout: () => () => {}, showToast: () => {}, clipboard: { copy: unused, readImage: unused },
+  }) }))
+  list.openSessionsModal()
+  const rendered = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider><SessionListColumn list={list} width={60} height={24} /></TickPoolProvider></ThemeProvider>, { width: 60, height: 24 })
+  await rendered.flush()
+  const lines = () => rendered.captureCharFrame().split("\n")
+  return {
+    acted,
+    highlighted: () => lines().find((line) => line.startsWith(">"))?.split(/\s+/)[1],
+    choosesColor: () => modals.stack.length > 1,
+    /** Presses `mark` on the heading of a project. */
+    async press(label: string, mark: string) {
+      const y = lines().findIndex((line) => line.slice(1).trimStart().startsWith(label))
+      await rendered.mockMouse.click(lines()[y]!.lastIndexOf(mark), y)
+      await rendered.flush()
+    },
+    async publish(...names: string[]) { setProjects(idle(names)); await rendered.flush() },
+    [Symbol.dispose]() { rendered.renderer.destroy(); dispose() },
+  }
+}
+
+describe("a press on a project heading", () => {
+  const presses = [
+    { does: "removes the project", mark: "×", acted: ["remove gamma"], color: false },
+    { does: "starts a chat", mark: "+", acted: ["new gamma"], color: false },
+    { does: "chooses a color", mark: "gamma", acted: [], color: true },
+  ]
+
+  it.each(presses)("$does only after a first press confirms the heading that took the highlight", async ({ mark, acted, color }) => {
+    using list = await renderProjects("alpha", "beta", "gamma")
+    await list.press("beta", "Asleep")
+    expect(list.highlighted()).toBe("beta")
+    await list.publish("alpha", "gamma")
+    expect(list.highlighted()).toBe("gamma")
+    await list.press("gamma", mark)
+    expect([list.acted, list.choosesColor(), list.highlighted()]).toEqual([[], false, "gamma"])
+    await list.press("gamma", mark)
+    expect([list.acted, list.choosesColor()]).toEqual([acted, color])
+  })
+
+  it.each(presses)("$does at once while the highlight stands on the person's row", async ({ mark, acted, color }) => {
+    using list = await renderProjects("alpha", "beta", "gamma")
+    await list.press("beta", "Asleep")
+    await list.press("gamma", mark)
+    expect([list.acted, list.choosesColor(), list.highlighted()]).toEqual([acted, color, "beta"])
   })
 })

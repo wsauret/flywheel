@@ -69,7 +69,9 @@ button {
   -webkit-user-select: none;
   user-select: none;
 }
-button:disabled { cursor: default; opacity: 0.4; }
+/* A control that waits for its own action keeps its focus, so it is held with aria-disabled and looks the same. */
+button:disabled,
+:where(.primary, .secondary, .danger, .ghost, .ghost-text, .notice-action, .placement, .placement-trigger)[aria-disabled="true"] { cursor: default; opacity: 0.4; }
 
 /* The press state: a control answers the moment a finger or pointer goes down,
    before any handler runs. It is an inset tint over the control's own ground,
@@ -108,10 +110,12 @@ button:disabled { cursor: default; opacity: 0.4; }
   50% { box-shadow: inset 0 0 0 100vmax transparent; }
 }
 
+/* A control that stands in for one that left shows the ring after a pointer press too, because its next press only confirms it. */
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
-[tabindex]:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 1px; }
+[tabindex]:focus-visible,
+[data-unconfirmed] { outline: 2px solid var(--fw-focus); outline-offset: 1px; }
 
 /* A sheet focuses its list before the person moves to a control. */
 :is([role="list"], [role="listbox"])[tabindex="-1"]:focus-visible { outline: none; }
@@ -125,7 +129,7 @@ textarea:focus-visible,
   padding: 5px 14px;
   font-weight: 500;
 }
-.primary:hover:not(:disabled) { background: var(--fw-accent-hover); }
+.primary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--fw-accent-hover); }
 
 /* A filled action beside the primary one, or a destructive one that the
    surrounding copy names. */
@@ -136,8 +140,8 @@ textarea:focus-visible,
   padding: 5px 14px;
   font-weight: 500;
 }
-.secondary:hover:not(:disabled),
-.danger:hover:not(:disabled) { background: var(--fw-secondary-hover); }
+.secondary:hover:not(:disabled, [aria-disabled="true"]),
+.danger:hover:not(:disabled, [aria-disabled="true"]) { background: var(--fw-secondary-hover); }
 
 /* A square icon button that shows its ground only on hover. */
 .ghost {
@@ -153,7 +157,7 @@ textarea:focus-visible,
   line-height: 1;
   opacity: 0.75;
 }
-.ghost:hover:not(:disabled) { background: var(--fw-bg-raised-strong); opacity: 1; }
+.ghost:hover:not(:disabled, [aria-disabled="true"]) { background: var(--fw-bg-raised-strong); opacity: 1; }
 
 /* A text button that reads as a secondary choice beside a primary one. */
 .ghost-text {
@@ -161,7 +165,7 @@ textarea:focus-visible,
   color: var(--fw-fg-muted);
   padding: 5px var(--fw-s3);
 }
-.ghost-text:hover:not(:disabled) { background: var(--fw-bg-raised); color: var(--fw-fg); }
+.ghost-text:hover:not(:disabled, [aria-disabled="true"]) { background: var(--fw-bg-raised); color: var(--fw-fg); }
 
 .link {
   background: none;

@@ -152,6 +152,30 @@ describe("held view", () => {
     expect(h.changes.at(-1)).toEqual({ revision: 4, source: "patch" })
   })
 
+  test("an equal reread keeps the held view's reference, and still settles a failed reread", async () => {
+    const h = harness()
+    try {
+      const first = update(1)
+      h.reads[0]!.resolve({ view: first, position: h.position() })
+      await h.held.ready
+      const failed = h.held.refresh()
+      h.reads[1]!.reject(new Error("offline"))
+      await failed
+      expect(h.held.reading).toMatchObject({ kind: "ready", newer: { kind: "failed" } })
+      const equal = h.held.refresh()
+      h.reads[2]!.resolve({ view: update(1), position: h.position() })
+      await equal
+      expect(h.held.view).toBe(first)
+      const { reading } = h.held
+      expect(reading).toEqual({ kind: "ready", value: first })
+      expect(reading.kind === "ready" && reading.value).toBe(first)
+      const changed = h.held.refresh()
+      h.reads[3]!.resolve({ view: update(2), position: h.position() })
+      await changed
+      expect(h.held.view).toEqual(update(2))
+    } finally { h.held.dispose() }
+  })
+
   test("an overflow invalidation reads again at once", async () => {
     const h = harness()
     h.reads[0]!.resolve({ view: update(1), position: h.position() })

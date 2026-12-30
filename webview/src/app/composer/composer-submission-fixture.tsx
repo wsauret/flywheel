@@ -1,3 +1,5 @@
+import { hold, IDLE, READING, readingOf, shownOf, type Held } from "../../../../src/protocol/client/reading.js"
+import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import { batch, createComponent, createRoot, createSignal } from "solid-js"
 import type { FrontendActivity, FrontendMutation, ProtocolChatAttachment } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
@@ -7,7 +9,8 @@ import { DraftKeptRefusal } from "../../client/session/session-input.js"
 import { createCommandRoster } from "../../client/commands/command-choices.js"
 import type { RuntimeCommandCatalog } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import type { InlineSettingAction } from "../../client/settings-actions.js"
-import type { ActiveModel } from "../../client/session/residents/active-model.js"
+import { CHAT_SLOT, type ActiveModel } from "../../client/session/residents/active-model.js"
+import { panelSeat, type PanelSeat } from "../../client/session-settings.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
@@ -22,6 +25,8 @@ import { PersistentPane } from "../screens/persistent-pane.js"
 import type { WorkflowAgentAddress } from "../../../../src/protocol/client/work/workflow/workflow-addresses.js"
 import type { WorkflowAgentModel } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import { createElement, insert, nodes, textContent, type FixtureEvent } from "../../test-support/render-ownership-host-fixture.js"
+
+const heldSeat = (model: ActiveModel | undefined) => currentHeld(model && panelSeat(undefined, CHAT_SLOT, model))
 
 const settle = async () => {
   for (let turn = 0; turn < 12; turn += 1) await Promise.resolve()
@@ -54,7 +59,6 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
   })
   if (options.question !== undefined) projectQuestion("chat", options.question)
   const [attention, setAttention] = createSignal(options.attentionAtMount ? { sessionId: "chat", sequence: 1 } : undefined)
-  const roleSubscriptions: string[] = []
   const openSession = (): string | undefined => "chat"
   const published: RuntimeCommandCatalog = options.catalog ?? {
     revision: 1,
@@ -97,11 +101,11 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       const assignments: RoleAssignmentView["assignments"] = sessionId === "child" ? { chat: { model: "wrong-chat", effort: "low" } } : {}
       return selection === undefined ? undefined : { assignments, serving: { slot: { kind: "role", roleId: "chat" }, selection } }
     },
-    subscribeRoleAssignments: (sessionId) => { roleSubscriptions.push(sessionId); return () => {} },
+    subscribeRoleAssignments: () => () => {},
     subscribeStatus: () => () => {},
     projectRoot: "/work/store", projectShell: "Bash", executionCwd: "/work/store",
-    panelSettings: fakePanelSettings({ seatModel: options.activeModel?.model, seatEffort: options.activeModel?.effort, moduleIds: ["bash"], compactionThreshold: 270_000, workflowMode: "ask" }),
-    ...(options.activeModel === undefined ? {} : { activeModel: options.activeModel }),
+    panelSettings: currentHeld(fakePanelSettings({ moduleIds: ["bash"], compactionThreshold: 270_000, workflowMode: "ask" })),
+    seat: heldSeat(options.activeModel),
   }))
   /** A selected workflow child, which no catalog lists (ARCH-PROTOCOL-048), with a
    *  agent running or with none, as the runtime reports it. */
@@ -113,24 +117,31 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
   /** The sessions of the open workflow whose agents completed, as its module reports them. */
   const [completedMembers, setCompletedMembers] = createSignal<readonly string[]>([])
   const budget: BudgetSummary = { totalsLoading: true, compactionThreshold: 100_000 }
+  let shownSeat: Held<PanelSeat> = IDLE
+  /** The seat as the page's session store reads it: an agent's from its roles, a chat's as the test names it. */
+  const seatInView = (sessionId: string | undefined): Held<PanelSeat> => {
+    const followsRoles = sessionId !== undefined && (sessionId.startsWith("member-") || listed().children.some(({ id }) => id === sessionId))
+    const serving = followsRoles ? listed().roleAssignments(sessionId)?.serving : undefined
+    const reading = !followsRoles ? readingOf(listed().seat) : serving === undefined ? READING : { kind: "ready" as const, value: panelSeat(sessionId, serving.slot, serving.selection) }
+    shownSeat = hold(shownSeat, sessionId ?? "defaults", reading)
+    return shownSeat
+  }
   const state = (): ClientViewState => {
     const pendingQuestion = pendingQuestions().get(listed().sessionId ?? "")
     const current = { ...listed(), ...(pendingQuestion === undefined ? {} : { pendingQuestion }), budget, activity: activity(), transcriptAvailable: true }
     const selected = workflow()
-    if (selected === undefined) return current
+    if (selected === undefined) return { ...current, seat: seatInView(current.sessionId) }
     const memberId = `member-${agent()?.agentNodeId ?? "json"}`
     const memberState = agent()?.state
     return {
       ...current,
       sessionId: memberId,
+      seat: seatInView(memberId),
       children: [fakeSessionSummary({
         id: memberId, kind: "workflow-agent", title: "Debug", parentSessionId: "chat",
         admittedActions: memberState === "done" ? [] : ["session.send", "chat.interrupt", "chat.resume", "session.delete"],
       })],
       interruptible: selected.running && (memberState === undefined || memberState === "running"),
-      // The session's reading of the seat in use: the running agent's,
-      // unless the test names another resolved model.
-      activeModel: options.activeModel ?? { model: "gpt-6-luna", effort: "high" },
     }
   }
   let accept = () => {}
@@ -324,7 +335,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     if (!file) throw new Error("Composer has no file input")
     Object.defineProperty(file, "click", { value() { filePicks += 1 } })
     return {
-      sent, reports, commands, opened, prompts, confirmations, settings, rows, key, roleSubscriptions, questionAnswers, questionSkips,
+      sent, reports, commands, opened, prompts, confirmations, settings, rows, key, questionAnswers, questionSkips,
       shells,
       shellFailure: (message: string) => { shellFailure = message },
       reconnect() {
@@ -397,7 +408,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       selected: () => rows().filter((node) => node.properties["aria-selected"] === true).map(label),
       sections: () => nodes(root).filter((node) => node.properties.class === "panel-section").map(textContent),
       values: () => nodes(root).filter((node) => node.properties.class === "panel-value").map(textContent),
-      refresh: () => setState((current) => ({ ...current, panelSettings: fakePanelSettings({ ...current.panelSettings, compactionThreshold: 300_000 }) })),
+      refresh: () => setState((current) => ({ ...current, panelSettings: currentHeld(fakePanelSettings({ ...shownOf(current.panelSettings), compactionThreshold: 300_000 })) })),
       interrupts,
       interruptTargets,
       interruptCommand: () => { if (client.state().interruptible) actions.interrupt() },
@@ -418,7 +429,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       model: () => modelButton()?.properties["aria-label"],
       modelButton,
       modelText: () => { const button = modelButton(); return button === undefined ? "" : textContent(button) },
-      setActiveModel: (activeModel: ActiveModel) => setState((current) => ({ ...current, activeModel })),
+      setActiveModel: (activeModel: ActiveModel) => setState((current) => ({ ...current, seat: heldSeat(activeModel) })),
       /** Opens another listed chat in the pane. */
       openChat: (sessionId: string) => setState((current) => ({ ...current, sessionId })),
       /** The runtime answers the new chat's first message with its chat. */

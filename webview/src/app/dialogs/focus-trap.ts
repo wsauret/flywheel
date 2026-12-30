@@ -1,10 +1,10 @@
 import { createEffect, on, onCleanup } from "solid-js"
-
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+import { FOCUSABLE, focusUnconfirmed, holdFocus } from "../controls/row-focus.js"
 
 interface Overlay {
   readonly scrim: HTMLElement
-  previous: HTMLElement | undefined
+  /** The control that gets the focus back, or the one that stands in for it. */
+  previous: ReturnType<typeof holdFocus>
 }
 
 // A notification can dismiss a sheet below an unrelated confirmation.
@@ -30,7 +30,7 @@ function enterOverlay(element: HTMLElement) {
   if (!scrim || !parent) return
   const stack = stacks.get(parent) ?? []
   stacks.set(parent, stack)
-  const entry = { scrim, previous: document.activeElement instanceof HTMLElement ? document.activeElement : undefined }
+  const entry = { scrim, previous: holdFocus(document.activeElement instanceof HTMLElement ? document.activeElement : undefined) }
   stack.push(entry)
   isolate(parent, scrim)
   return () => {
@@ -38,11 +38,16 @@ function enterOverlay(element: HTMLElement) {
     stack.splice(index, 1)
     const above = stack[index]
     if (above) {
+      above.previous.release()
       above.previous = entry.previous
       return
     }
     isolate(parent, stack.at(-1)?.scrim)
-    if (entry.previous?.isConnected && !entry.previous.closest("[inert]")) entry.previous.focus()
+    entry.previous.release()
+    const { element: opener, unconfirmed } = entry.previous.focus
+    if (!opener?.isConnected || opener.closest("[inert]")) return
+    if (unconfirmed) focusUnconfirmed(opener)
+    else opener.focus()
   }
 }
 

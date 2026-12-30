@@ -3,6 +3,22 @@ import { createControlledTextEditor, maskedPresentation, SINGLE_LINE_TEXT_ENTRY_
 import type { ListModalKeyEvent } from "../../../../components/modal/select/modal-list-keys.js"
 import type { AuthView } from "../../../../modals/auth/auth-modal-options.js"
 
+/** The steps of a login that runs. Each answers one named operation of the runtime, whichever chat is in front. */
+const LOGIN_STEPS: ReadonlySet<AuthView["kind"]> = new Set(["login-question", "login-confirmation", "login-prompt", "browser-auth", "device-code"])
+/** The views whose letters type into a field. */
+const TEXT_VIEWS: ReadonlySet<AuthView["kind"]> = new Set(["api-key-input", "rename-input", "profile-create-input", "profile-rename-input", "provider-models"])
+const MOVING_KEYS: ReadonlySet<string> = new Set(["up", "down", "left", "right", "tab", "home", "end", "pageup", "pagedown", "escape"])
+
+/** Whether `event` can write to, or read for, the scope that `view` is about. Such a key waits while the auth of the
+ *  previous chat stands in. Moving, leaving and typing do not. */
+export function actsOnScope(view: AuthView, event: ListModalKeyEvent, typing: boolean): boolean {
+  const key = event.name.toLowerCase()
+  if (LOGIN_STEPS.has(view.kind) || MOVING_KEYS.has(key)) return false
+  if (key === "enter" || key === "return") return true
+  if (view.kind === "provider-models") return event.ctrl === true || key === "space"
+  return !typing && !TEXT_VIEWS.has(view.kind)
+}
+
 interface AuthModalInputDeps {
   view: () => AuthView
   draft: () => { apiKey: string; text: string }

@@ -1,16 +1,43 @@
+import { createRenderEffect, on, type Accessor } from "solid-js"
+
 /** The node members the patcher compares and replaces before an element check. */
 interface PatchedNode<Child> {
   readonly nodeType: number
   readonly nodeName: string
-  nodeValue: string | null
+  readonly nodeValue: string | null
   isEqualNode(other: Child): boolean
   replaceWith(other: Child): void
+  /** Only a node that holds text has it. */
+  replaceData?(offset: number, count: number, data: string): void
 }
 
 interface PatchedParent<Child> {
   readonly childNodes: ArrayLike<Child>
   readonly lastChild: { remove(): void } | null | undefined
   append(child: Child): void
+}
+
+/** Writes `next` into a text node and edits only the span that changed. A
+ *  browser moves a selection out of the span that it edits, so the words that
+ *  a person selected stay selected while text grows after them. */
+export function writeText(node: Pick<PatchedNode<never>, "nodeValue" | "replaceData">, next: string): void {
+  const shown = node.nodeValue ?? ""
+  if (shown === next) return
+  const shorter = Math.min(shown.length, next.length)
+  let start = next.startsWith(shown) ? shown.length : 0
+  while (start < shorter && shown[start] === next[start]) start++
+  let kept = 0
+  while (kept < shorter - start && shown[shown.length - 1 - kept] === next[next.length - 1 - kept]) kept++
+  node.replaceData?.(start, shown.length - start - kept, next.slice(start, next.length - kept))
+}
+
+/** Keeps the nodes of `element` while the safe markup that it renders changes. The caller renders the first markup itself. */
+export function patchMarkup(element: HTMLElement, markup: Accessor<string>): void {
+  const template = element.ownerDocument.createElement("template")
+  createRenderEffect(on(markup, (html) => {
+    template.innerHTML = html
+    patchMarkdownChildren(element, [...template.content.childNodes])
+  }, { defer: true }))
 }
 
 /** Patches parsed Markdown after a settled prefix. Compatible elements and text
@@ -27,7 +54,7 @@ export function patchMarkdownChildren<Child extends PatchedNode<Child>>(parent: 
     } else if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName) {
       current.replaceWith(next)
     } else if (current.nodeType === 3) {
-      current.nodeValue = next.nodeValue
+      writeText(current, next.nodeValue ?? "")
     } else if (current instanceof Element && next instanceof Element) {
       for (const name of current.getAttributeNames()) {
         if (!next.hasAttribute(name)) current.removeAttribute(name)

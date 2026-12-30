@@ -212,6 +212,8 @@ describe("Composer draft loading", () => {
       if (gesture === "catalog-change") {
         setCatalog(catalog().filter(row => row.id !== "config"))
         expect(promptPopupKeySlot.input({ name: "return" })).toBe(true)
+        // The highlighted command left, so this Enter only confirms its neighbour.
+        result.mockInput.pressEnter()
       }
       if (gesture === "hover" || gesture === "click" || gesture === "down-wheel") {
         const lines = result.captureCharFrame().split("\n")

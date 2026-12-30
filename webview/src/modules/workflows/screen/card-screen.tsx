@@ -60,14 +60,7 @@ export function WorkflowCardScreen(props: {
   const pendingModel = (agentNodeId: string) => client.models.pendingLabel(row(), agents().get(agentNodeId)?.definitionId)
   const roles = untrack(() => ({ get: client.host.state().roleAssignments, subscribe: client.host.state().subscribeRoleAssignments }))
 
-  // The selected line. With none chosen yet, the phase that runs, else the
-  // first phase.
-  const [chosenKey, setChosenKey] = createSignal<string>()
-  const selected = () => chosenKey() ?? (() => {
-    const phases = outline()?.phases ?? []
-    const running = phases.find(({ state: phase }) => phase === "running" || phase === "parked") ?? phases[0]
-    return running === undefined ? undefined : `phase:${running.key}`
-  })()
+  const [chosen, setChosen] = createSignal<string>()
 
   // The time ticks while the run goes on.
   const [now, setNow] = createSignal(Date.now())
@@ -156,8 +149,8 @@ export function WorkflowCardScreen(props: {
           pendingModel={pendingModel}
           full={{
             outline: shown().outline,
-            selected,
-            onSelect: setChosenKey,
+            chosen,
+            onSelect: setChosen,
           }}
           onAction={(action) => {
             switch (action.kind) {

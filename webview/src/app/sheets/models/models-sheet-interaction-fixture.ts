@@ -1,10 +1,12 @@
+import { shownOf } from "../../../../../src/protocol/client/reading.js"
+import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import { createComponent, createRoot, createSignal } from "solid-js"
 import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, ModelSelectionSlot } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 
 import { fakeClient, fakePanelSettings, fakeSessionSummary, fakeViewState } from "../../client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import type { InlineSettingAction } from "../../../client/settings-actions.js"
-import type { PanelSeat } from "../../../client/session-settings.js"
+import type { PanelEffortOption, PanelSeat } from "../../../client/session-settings.js"
 import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
 import { ModelsSheet } from "./models-sheet.js"
 import { ModelSheet } from "./model-sheet.js"
@@ -30,13 +32,12 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
     }
     const [state, setState] = createSignal(fakeViewState({
       sessionId: "session-a",
-      ...(held.auth ? {} : { authStatus: { snapshotPosition: 1, auth: auth(1) } }),
+      ...(held.auth ? {} : { authStatus: currentHeld({ snapshotPosition: 1, auth: auth(1) }) }),
       defaultAuthStatus: { snapshotPosition: 1, auth: auth(1, held.differentProfiles) },
-      panelSettings: fakePanelSettings({
-        seatSlot: { kind: "role", roleId },
-        ...(held.efforts ? { seatEfforts: [{ effort: "low", label: "Low", current: true, selectable: true }, { effort: "max", label: "Max", current: false, selectable: true }] } : {}),
-      }),
-      sessions: [fakeSessionSummary({ id: "session-a", kind: held.sessionKind ?? "chat", title: "Session A" })],
+      panelSettings: currentHeld(fakePanelSettings()),
+      seat: currentHeld<PanelSeat>({ seatSlot: { kind: "role", roleId } }),
+      seatEfforts: currentHeld<readonly PanelEffortOption[]>(held.efforts ? [{ effort: "low", label: "Low", current: true, selectable: true }, { effort: "max", label: "Max", current: false, selectable: true }] : []),
+      sessions: [fakeSessionSummary({ id: "session-a", kind: held.sessionKind ?? "chat", title: "Session A" }), fakeSessionSummary({ id: "session-b", kind: "chat", title: "Session B" })],
     }))
     const queries: { readonly type: string; readonly scope?: unknown }[] = []
     const pendingOptions: Array<{
@@ -110,13 +111,14 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
       opened, prompts, queries,
       settingWrites,
       text: () => textContent(root),
+      title: () => textContent(nodes(root).find((node) => node.properties.class === "sheet-title")!),
       queryCount: () => queries.length,
       row: (label: string) => nodes(root).find((node) => node.tag === "button" && textContent(node).includes(label)),
       body: () => nodes(root).find((node) => typeof node.properties.class === "string" && node.properties.class.split(" ").includes("sheet-body")),
       async publishAuth(revision: number, scope: "session" | "defaults" = "session", position = revision, work = false): Promise<void> {
         setState((current) => {
           const snapshot = { snapshotPosition: position, auth: auth(revision, work) }
-          return scope === "defaults" ? { ...current, defaultAuthStatus: snapshot } : { ...current, authStatus: snapshot }
+          return scope === "defaults" ? { ...current, defaultAuthStatus: snapshot } : { ...current, authStatus: currentHeld(snapshot) }
         })
         await tick()
       },
@@ -149,11 +151,17 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
       configure(entry: ModelAssignmentRow["configured"]): void { configured = entry },
       /** The Fast switch on screen, if there is one. */
       fastSwitch: () => nodes(root).find((node) => node.properties.role === "switch"),
+      flipFast(): void {
+        const toggle = nodes(root).find((node) => node.properties.role === "switch")
+        const flip = toggle?.properties.onClick
+        if (typeof flip !== "function") throw new TypeError("Missing Fast switch")
+        flip({ currentTarget: toggle })
+      },
       /** The setting row that holds the switch, or says why there is none. */
       fastRow: () => nodes(root).find((node) => typeof node.properties.class === "string" && node.properties.class.split(" ").includes("fast-row")),
       /** Publishes a change of the seat in use, as another client or the serving route makes it. */
       async publishSeat(seat: Partial<PanelSeat>): Promise<void> {
-        setState((current) => ({ ...current, panelSettings: { ...current.panelSettings!, ...seat } }))
+        setState((current) => ({ ...current, seat: currentHeld({ ...shownOf(current.seat)!, ...seat }) }))
         await tick()
       },
       rejectOptions(): void { pendingOptions.shift()?.reject(new Error("offline")) },

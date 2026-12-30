@@ -1,5 +1,6 @@
 import { createEffect } from "solid-js"
 import { paidModeAwaitsAnswer } from "../../../../protocol/auth/subscription-spend-consent-protocol-types.js"
+import { currentOf } from "../../../../protocol/client/reading.js"
 import type { ShellSignals } from "../../state/shell-state.js"
 import { automaticDialogsEnabled } from "./automatic-dialogs.js"
 
@@ -21,7 +22,7 @@ export function usePaidUseQuestion(deps: PaidUseQuestionDeps): void {
   const asked = new Set<string>()
   createEffect(() => {
     if (!automaticDialogsEnabled()) return
-    const auth = deps.signals.auth()
+    const auth = currentOf(deps.signals.auth())?.value
     if (deps.signals.foregroundId() === undefined || auth === undefined || deps.signals.agentState() === "active" || deps.overlayOpen()) return
     const consent = auth.subscriptionSpendConsent
     if (consent.kind !== "available") return

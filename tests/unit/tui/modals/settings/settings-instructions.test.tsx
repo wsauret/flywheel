@@ -65,6 +65,7 @@ async function openView(options: { readonly width?: number; readonly height?: nu
     row: (name: string) => lines().find((line) => line.includes(`] ${name}`)) ?? "",
     /** Every text in the preview below its head, in order. */
     texts: () => descendants(pane()).filter((node) => node instanceof TextRenderable).map((node) => node.plainText),
+    textNodes: () => descendants(pane()).filter((node) => node instanceof TextRenderable),
     colorOf: (text: string) => result.captureSpans().lines.flatMap(({ spans }) => spans).find((span) => span.text.includes(text))?.fg,
   }
 }
@@ -94,6 +95,36 @@ describe("the built-in instructions in Settings", () => {
     expect(view.lines().join("\n")).toContain(PROMPT_SECTIONS_APPLY)
   })
 
+  it("keeps the text, its count and its place while the text of the next chat is read, and says why when that read fails", async () => {
+    const view = await openView()
+    await view.key("down", "down", "pagedown")
+    const place = view.pane().scrollTop
+    const nodes = view.textNodes()
+    const before = view.lines()
+    expect(place).toBeGreaterThan(5)
+    const answer = Promise.withResolvers<readonly PromptSectionPreview[]>()
+    view.settings.promptSections.mockImplementationOnce(() => answer.promise)
+    view.settings.setForegroundSessionId("other")
+    await view.settle()
+    expect(view.settings.promptSections).toHaveBeenLastCalledWith({ type: "promptSections", sessionId: "other" })
+    expect(view.pane().scrollTop).toBe(place)
+    expect(view.lines().slice(view.lines().findIndex((line) => line.includes("╭")) + 1)).toEqual(before.slice(before.findIndex((line) => line.includes("╭")) + 1))
+    expect(view.lines().find((line) => line.includes("╭"))).toContain("Updating...")
+    // A real answer holds new objects.
+    answer.resolve(structuredClone(await previews))
+    await view.settle()
+    expect(view.lines()).toEqual(before)
+    expect(view.textNodes()).toEqual(nodes)
+
+    view.settings.promptSections.mockImplementation(async () => { throw new Error("The connection closed.") })
+    view.settings.setForegroundSessionId("third")
+    await view.settle()
+    expect(view.lines().join("\n")).toContain("Could not read the text: The connection closed.")
+    expect(view.texts().join("\n")).not.toContain((await previews)[2]!.texts[0]!.passages[0]!.on.slice(0, 40))
+    view.settings.promptSections.mockImplementation(async () => previews)
+    await view.key("r")
+    expect(view.texts()).toEqual([...shownTexts((await previews)[2]!)])
+  })
   it("scrolls the text by its keys and by the wheel, and leaves the list in place", async () => {
     const view = await openView()
     await view.key("down", "down", "down")
@@ -186,6 +217,15 @@ describe("the built-in instructions in Settings", () => {
     await view.settle()
     expect(view.settings.promptSections).toHaveBeenCalledTimes(3)
     expect(view.texts()).toEqual(texts)
+    const failed = new Error("The text service is busy.")
+    view.settings.promptSections.mockRejectedValueOnce(failed)
+    view.settings.lanes.open()
+    await view.settle()
+    expect(view.texts()).toEqual(texts)
+    expect(view.lines().find((line) => line.includes("╭"))).toContain("Not updated: The text service is busy. · r retry")
+    await view.key("r")
+    expect(view.settings.promptSections).toHaveBeenCalledTimes(5)
+    expect(view.lines().join("\n")).not.toContain("Not updated")
     view.settings.setForegroundSessionId("other")
     await view.settle()
     expect(view.settings.promptSections).toHaveBeenLastCalledWith({ type: "promptSections", sessionId: "other" })

@@ -1,3 +1,5 @@
+import { activeModelOf } from "./active-model.js"
+import { shownOf } from "../../../../../src/protocol/client/reading.js"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { jest } from "bun:test"
@@ -186,7 +188,7 @@ test("a switch reads only session data and a return shows hidden output and the 
     void session.select("chat-0")
     assert.equal(session.transcript?.status, "ready")
     assert.deepEqual(blockIds(session), ["chat-0-1", "chat-0-2"])
-    assert.deepEqual(session.activeModel, { model: "model-a", effort: "high" })
+    assert.deepEqual(activeModelOf(shownOf(session.seat)), { model: "model-a", effort: "high" })
     await settle()
     assert.deepEqual(fake.readsSince(from), [])
     assert.equal(fake.claims().length, claims, "the runner of a resident session is already held")

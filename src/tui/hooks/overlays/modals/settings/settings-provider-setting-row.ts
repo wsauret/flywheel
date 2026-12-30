@@ -13,6 +13,8 @@ interface SettingsMutationResult {
 interface ProviderSettingRowInput {
   readonly setting: ModuleProviderSetting
   readonly profileId: Accessor<string | undefined>
+  /** True while `profileId` is the previous chat's. */
+  readonly waiting: Accessor<boolean>
   readonly value: Accessor<number | undefined>
   readonly profilePendingReason: string
   readonly update: (profileId: string, setting: ModuleProviderSetting, value: number) => Promise<SettingsMutationResult>
@@ -51,6 +53,7 @@ export function createProviderSettingRow(input: ProviderSettingRowInput): Settin
     label: setting.label,
     description: setting.description,
     value,
+    waiting: input.waiting,
     valueTone: () => input.value() === setting.off ? "textMuted" : undefined,
     edit: {
       ...(profileId === undefined ? {} : { profileId }),
