@@ -62,7 +62,7 @@ interface PickerNoteRow {
 /** A read of the list's own that `ReadingView` draws in the place of a row. */
 interface ReadRow {
   /** One id through the read, its failure and the next read, so all of them stand in one place. */
-  readonly id: "read"
+  readonly id: "read" | `messages:${string}`
   /** What is read, as `ReadingView` names it. */
   readonly what: string
 }
@@ -76,6 +76,7 @@ interface PickerReadingRow extends ReadRow {
 /** A read that failed. Enter reads again. */
 interface PickerRetryRow extends ReadRow {
   readonly kind: "retry"
+  readonly retry: () => void
   readonly of: Extract<Held<unknown>, { readonly kind: "failed" }>
 }
 

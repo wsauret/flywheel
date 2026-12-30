@@ -161,7 +161,6 @@ function ProjectLayout(props: ProjectShellProps) {
     sessionId: signals.foregroundId,
     includeThinking: () => signals.display.showThinking,
     transcript: signals.outputTranscript,
-    report: (message) => services.showToast({ message, variant: "error" }),
   })
   let scrollbox: ScrollBoxRenderable | undefined
   const [outputCommand, setOutputCommand] = createSignal<OutputWindowCommand | undefined>()

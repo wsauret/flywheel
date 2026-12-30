@@ -79,6 +79,10 @@
    answer, and the scrim's placement then moves the field and every row above
    the change: a centred sheet re-centres, a bottom sheet rises. */
 .sheet-fill { height: var(--sheet-height); }
+/* Four settings rows and room for a failed check and its Retry. */
+.sheet[data-size="compact"] { height: 18rem; }
+@container client (min-width: 40rem) { .sheet[data-size="compact"] { height: 17rem; } }
+@media (pointer: coarse) { .sheet[data-size="compact"] { height: 21rem; } }
 
 .sheet-header {
   position: relative;

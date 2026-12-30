@@ -533,6 +533,28 @@
   .toolbar .connection-update { min-height: var(--toolbar-control-height); border-block-width: 8px; background-clip: padding-box; }
   .toolbar .toolbar-update > .ghost { width: var(--toolbar-control-height); height: var(--toolbar-control-height); }
 }
+/* It comes and goes by itself, so it hangs over the top edge of the content: it
+   moves no row, takes no press, and costs no room while there is nothing to say. */
+.background-notice {
+  position: relative;
+  z-index: var(--fw-z-popover);
+  flex: none;
+  height: 0;
+  margin: 0;
+  text-align: center;
+  pointer-events: none;
+}
+.background-notice > span {
+  display: inline-block;
+  padding: var(--fw-s1) var(--fw-s3);
+  border: 1px solid var(--fw-hairline);
+  border-top: 0;
+  background: var(--fw-bg-raised);
+  font-size: var(--fw-text-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 /* The runtime's notice: a row under the toolbar that wraps at any width. */
 .runtime-fault, .action-notice {
   margin: 0;

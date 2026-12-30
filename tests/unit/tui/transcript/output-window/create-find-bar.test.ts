@@ -194,7 +194,12 @@ describe("createFindBar", () => {
 
   it.each([true, false])("retains output during the first scan only if it succeeds (success: %s)", async success => {
     const initial = Promise.withResolvers<TranscriptFindResult>()
-    const h = harness(request => request.fromBlockIndex === 0 ? initial.promise : result([match(1)], 1, 2))
+    let first = true
+    const h = harness(() => {
+      if (!first) return result([match(1)], 1, 2)
+      first = false
+      return initial.promise
+    })
     try {
       await h.seed()
       h.bar.open()
@@ -210,7 +215,16 @@ describe("createFindBar", () => {
       h.stream("x")
       await settle()
       expect(h.requests).toHaveLength(success ? 3 : 1)
-      expect(h.reports).toEqual(success ? [] : ["Find failed: worker failed"])
+      if (!success) {
+        expect(h.bar.status()).toBe("Find failed")
+        expect(h.bar.failure(36)).toContain("worker failed · enter retry")
+        expect(h.reports).toEqual([])
+        h.key("return")
+        expect(h.bar.failure(36)).toBeUndefined()
+        await settle()
+        expect(h.requests).toHaveLength(2)
+        expect(h.bar.status()).toBe("1 match")
+      }
     } finally { h.dispose() }
   })
 })

@@ -307,6 +307,8 @@ test.each([
     const act = () => { if (focus === 0) void ask(); else key({ name: "enter" }) }
     scroll.scrollTo(30)
     await settle()
+    const visible = () => rows().filter((line) => line.includes("Answer line"))
+    const before = visible()
     const [place, buttons, controls] = [firstLine(), row(" Close "), row("esc close")]
     expect(place).not.toContain("Answer line 0 ")
     act()
@@ -318,10 +320,12 @@ test.each([
     await settle()
     expect(rendered.captureCharFrame()).toContain("The request was refused.")
     expect([firstLine(), row(" Close "), focused()], "after the refusal").toEqual([place, buttons, focus])
+    expect(visible()).toEqual(before)
     reply = Promise.withResolvers()
     act()
     await settle()
     expect(requests.map((request) => request.type)).toEqual([type, type])
+    expect(visible()).toEqual(before)
   } finally { rendered.renderer.destroy() }
 })
 

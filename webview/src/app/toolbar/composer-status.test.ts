@@ -1,3 +1,4 @@
+import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
 import { fileURLToPath } from "node:url"
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
@@ -22,6 +23,24 @@ const javascript = build.outputs.find((output) => output.kind === "entry-point")
 if (javascript === undefined) throw new Error("SSR build produced no JavaScript entry point")
 const { renderComposerStatus }: typeof import("./composer-status-fixture.js") = await importBuiltModule(javascript)
 
+test("the same status line announces a background failure and clears on recovery", async () => {
+  const fixture: typeof import("../app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
+  const mounted = fixture.mountAppReadiness({ chat: true })
+  const read = mounted.backgroundRead()
+  try {
+    const line = () => mounted.elements().find(node => node.tag === "p" && node.properties.role === "status")
+    const initial = line()
+    assert.ok(initial)
+    assert.equal(mounted.textOf(initial), "")
+    read.failed(new Error("offline"))
+    assert.equal(line(), initial)
+    assert.match(mounted.textOf(initial), /Some views could not load/)
+    read.succeeded()
+    assert.equal(line(), initial)
+    assert.equal(mounted.textOf(initial), "")
+  } finally { read.dispose(); mounted.dispose() }
+})
+
 describe("composer status", () => {
   test("web headers omit active Persistent and remote module readings", () => {
     const html = renderComposerStatus(["persistent-mode", "remote"], { kind: "healthy" }, {
@@ -34,7 +53,7 @@ describe("composer status", () => {
     const html = renderComposerStatus([], { kind: "healthy" }, undefined, 3)
     assert.equal(html.match(/Some views could not load\. Flywheel keeps trying\./g)?.length, 1)
     assert.equal(html.match(/role="status"/g)?.length, 1)
-    assert.doesNotMatch(renderComposerStatus([], { kind: "healthy" }), /Some views could not load/)
+    assert.match(renderComposerStatus([], { kind: "healthy" }), /role="status"[^>]*><\/p>/)
   })
   test("a process Flywheel is restarting shows one warning with its cause and no reset", () => {
     const html = renderComposerStatus([], { kind: "restarting", since: 1, cause: "stopped by signal SIGKILL" })

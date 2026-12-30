@@ -24,10 +24,10 @@ type Section = (typeof PROMPT_SECTION_SWITCHES)[number]
 
 interface InstructionsModalProps {
   readonly selected: PromptSectionSwitch
-  /** The saved list of the sections that are off. */
+  /** The intended list of the sections that are off. */
   readonly disabled: readonly string[]
-  /** Whether a change of this section is being saved. */
-  readonly saving: (id: PromptSectionSwitch) => boolean
+  /** Whether any change is being saved. */
+  readonly saving: boolean
   readonly texts: Held<readonly PromptSectionPreview[]>
   /** Reads the text again after a failure. */
   readonly onRetry: () => void
@@ -70,7 +70,7 @@ export function InstructionsModal(props: InstructionsModalProps): JSX.Element {
 
   return (
     <ModalFrame title={settingCatalogRow("disabled-prompt-sections").label} width={modalWidth()} onClose={() => props.onClose()}
-      busy={PROMPT_SECTION_SWITCHES.some(({ id }) => props.saving(id)) ? "Saving..." : undefined}
+      busy={props.saving ? "Saving..." : undefined}
       back={{ label: "Back", onPress: () => props.onBack() }}
       titleAccessory={<Button label={PROMPT_SECTIONS_ALL_ON} hotkey="a" disabled={promptSectionsOff(props.disabled).length === 0} onPress={() => props.onAllOn()} />}>
       <text fg={theme.textMuted} wrapMode="word">{PROMPT_SECTIONS_APPLY}</text>

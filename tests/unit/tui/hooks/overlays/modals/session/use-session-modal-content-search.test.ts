@@ -147,7 +147,7 @@ describe("useSessionModal search by what was said", () => {
       await pause()
       answers.get("lagx")?.reject(new Error("index closed"))
       await pause()
-      expect(rowLabels(hook)).toEqual([])
+      expect(rowLabels(hook)).toEqual(["Try again"])
       expect(hook.sessionModalResult().searchingMessages).toBe(false)
 
       // The same words, asked again after a failure, search again.

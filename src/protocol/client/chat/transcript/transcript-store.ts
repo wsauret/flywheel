@@ -11,7 +11,7 @@ import { createCursorIntake, isLaneBreak, type CursorIntake } from "../../runtim
 import type { RuntimeConnection } from "../../runtime/connection.js"
 import { bodyId, boundedWindow, coversResidentSpan, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, protectedWindow, readerAccepts, recoveredSpan, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, tailUpserts, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowDelta, windowFromRead, withPage, type AroundTarget, type ReadWindow, type TranscriptPage, type WatchLineListener } from "./transcript-store-paging.js"
 import { createTranscriptHistory, type PageLoadResult } from "./paging/history.js"
-import type { BlockReplacement, TranscriptReader, TranscriptStatus, TranscriptView } from "./transcript-view.js"
+import type { BlockReplacement, ResidentBody, TranscriptReader, TranscriptStatus, TranscriptView } from "./transcript-view.js"
 import { readTranscriptGroupChildren } from "./paging/group-children.js"
 import { createEmptyRenderEpisodes } from "./transcript-empty-render.js"
 import { createMutationEvidenceReader, type MutationEvidenceReader } from "./mutation-evidence.js"
@@ -725,6 +725,10 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
       pending?.read.dispose()
       const block = view.blocks.find((candidate) => bodyId(candidate) === blockId)
       if (!block) return Promise.resolve()
+      const publish = (body: ResidentBody) => {
+        view = { ...view, bodies: { ...view.bodies, [blockId]: body } }
+        emit({ kind: "body", blockId })
+      }
       const read = readBlockBody({
         connection: options.connection, ...lanes,
         // The runtime resolves this through `blockIdentity` and throws when it
@@ -734,12 +738,11 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
         query: () => options.connection.query({ type: "outputBlockBody", sessionId: options.sessionId, request: { blockId: blockIdentity(block) } }),
         // Live deltas can evict or replace the owner while the read is pending.
         owned: () => unchangedOwner(view, blockIndex, block),
-        adopt: (body) => {
-          if (body.missing) return rejoin("attach")
-          view = { ...view, bodies: { ...view.bodies, [blockId]: body } }
-          emit({ kind: "body", blockId })
+        adopt: (body) => body.missing ? rejoin("attach") : publish(body),
+        failed: (cause) => {
+          options.onDiagnostic?.("block body read failed", cause)
+          if (held?.newer && view.bodies[blockId] === held) publish({ ...held, newer: { kind: "failed", cause } })
         },
-        failed: (cause) => options.onDiagnostic?.("block body read failed", cause),
       })
       const promise = read.settled.finally(() => { if (pendingBodies.get(blockId)?.read === read) pendingBodies.delete(blockId) })
       pendingBodies.set(blockId, { owner: block, read, promise })

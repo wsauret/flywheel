@@ -60,8 +60,8 @@ export function Sheet(props: {
   readonly wide?: boolean
   /** Holds the frame's full height whatever the body shows, for a body whose
    *  rows come and go under a search field, so the field and the rows above a
-   *  change keep their place on the screen. */
-  readonly fill?: boolean
+   *  change keep their place on the screen. A compact frame holds a short fixed set of rows and a notice. */
+  readonly fill?: boolean | "compact"
   /** Names the page a sheet with several pages shows. The body keeps each
    *  page's scroll position, so a return from a sub-page lands where the
    *  person left. */
@@ -109,6 +109,7 @@ export function Sheet(props: {
       <section
         class="sheet"
         classList={{ "sheet-wide": props.wide === true, "sheet-fill": props.fill === true }}
+        data-size={props.fill === "compact" ? "compact" : undefined}
         role={props.docked ? "complementary" : "dialog"}
         aria-modal={props.docked ? undefined : "true"}
         aria-labelledby={titleId}

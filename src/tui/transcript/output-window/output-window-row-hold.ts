@@ -1,3 +1,4 @@
+import { untrack } from "solid-js"
 import type { Renderable, ScrollBoxRenderable } from "@opentui/core"
 import type { ScrollPreserveChannel } from "../../context/transcript/scroll-preserve.js"
 import type { HeightIndex } from "./create-height-index.js"
@@ -5,7 +6,8 @@ import type { MountedRowRegistry, TranscriptScrollState } from "./output-window-
 
 type ReadingPosition = Pick<TranscriptScrollState, "offset" | "anchor" | "textPosition" | "textDepth">
 
-interface RowHold extends Pick<ScrollPreserveChannel, "holdRow" | "standIn"> {
+interface RowHold {
+  readonly channel: Omit<ScrollPreserveChannel, "preserveScroll">
   /** Ends the pending requests: the reader or a landing chose another place. */
   clear(): void
   /** Ends the pending requests and, when `apply` holds, places `reading` for
@@ -40,18 +42,24 @@ export function createRowHold(mounted: MountedRowRegistry | undefined, reading: 
 
   return {
     clear,
-    holdRow(row) {
-      const rows = viewRows()
-      const depth = depthOf(row)
-      // Above the view, the reader's own text holds the place: rows of `row`
-      // that wrap anew above the top would move it.
-      if (rows !== undefined && depth !== undefined && depth >= 0 && depth < rows) held = { row, depth }
-    },
-    standIn(row, covers) {
-      if (viewRows() === undefined) return
-      const text = reading.textPosition?.text?.deref()
-      // Several headings can form at once. Use the one that took this call.
-      if (text && covers(text) && readingStands()) heading = row
+    channel: {
+      readingLine: (text) => viewRows() !== undefined && reading.textPosition?.text?.deref() === text ? reading.textPosition.sourceLine : undefined,
+      moveReadingLine(text, line) {
+        if (reading.textPosition?.text?.deref() === text) reading.textPosition = { ...reading.textPosition, sourceLine: line }
+      },
+      holdRow(row) {
+        const rows = untrack(viewRows)
+        const depth = depthOf(row)
+        // Above the view, the reader's own text holds the place: rows of `row`
+        // that wrap anew above the top would move it.
+        if (rows !== undefined && depth !== undefined && depth >= 0 && depth < rows) held = { row, depth }
+      },
+      standIn(row, covers) {
+        if (untrack(viewRows) === undefined) return
+        const text = reading.textPosition?.text?.deref()
+        // Several headings can form at once. Use the one that took this call.
+        if (text && covers(text) && readingStands()) heading = row
+      },
     },
     take(apply) {
       const above = heading

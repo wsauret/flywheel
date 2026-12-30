@@ -119,7 +119,7 @@ export function createAddProject(offers: ProjectOffers, query: Accessor<string>,
   /** Below the offers, so a repeat read that fails moves none of them. */
   function retryRows(held: Held<unknown>): PickerRow[] {
     const newest = newestAttempt(held)
-    return newest?.kind === "failed" ? [{ kind: "retry", id: "read", of: { ...newest, scope: "offers" }, what: OFFERS }] : []
+    return newest?.kind === "failed" ? [{ kind: "retry", id: "read", of: { ...newest, scope: "offers" }, what: OFFERS, retry: readOffers }] : []
   }
 
   function sectionRows(sections: ReturnType<typeof addProjectSections>): PickerRow[] {
@@ -212,7 +212,6 @@ export function createAddProject(offers: ProjectOffers, query: Accessor<string>,
       expired = true
       needOffers()
     },
-    retry: readOffers,
     change(): void {
       reset("edit")
       needOffers()

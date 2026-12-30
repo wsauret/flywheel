@@ -155,20 +155,19 @@ describe("the built-in instructions in Settings", () => {
     expect(view.settings.configDispatch).not.toHaveBeenCalled()
   })
 
-  it("shows the saved state and stays in place while a switch saves, and turns a quick second press back", async () => {
+  it("shows the intended state and stays in place while a switch saves, and turns a quick second press back", async () => {
     const view = await openView()
     await view.key("down", "down", "down", "pagedown")
     const pane = view.pane()
     const top = pane.scrollTop
     const committed = Promise.withResolvers<RuntimeConfigMutationResult>()
     view.settings.configDispatch.mockImplementationOnce(() => committed.promise)
-    const before = view.lines()
     await view.key("space")
-    expect(view.row("Working method")).toMatch(/› \[x\] Working method +│?/)
+    expect(view.row("Working method")).toMatch(/› \[ \] Working method +│?/)
     expect(view.lines().find((line) => line.includes("╭"))).toContain("Saving...")
-    expect(view.lines().filter((line, index) => line !== before[index])).toHaveLength(1)
+    expect(pane.scrollTop).toBe(top)
     await view.key("space")
-    expect(view.lines().join("\n")).not.toContain("Saving...")
+    expect(view.lines().join("\n")).toContain("Saving...")
     view.publish(["method"])
     committed.resolve({ kind: "committed", revision: 2 })
     await view.settle()
@@ -178,6 +177,24 @@ describe("the built-in instructions in Settings", () => {
     ])
     expect(view.pane()).toBe(pane)
     expect(pane.scrollTop).toBe(top)
+  })
+
+  it("keeps both switches on through the publication of a superseded choice", async () => {
+    const view = await openView()
+    const first = Promise.withResolvers<RuntimeConfigMutationResult>()
+    const second = Promise.withResolvers<RuntimeConfigMutationResult>()
+    view.settings.configDispatch.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise)
+    await view.key("space", "space")
+    view.publish(["publishing"])
+    first.resolve({ kind: "committed", revision: 2 })
+    await view.settle()
+    expect(view.row("Commit and push")).toContain("[x]")
+    expect(view.row("Worktrees")).toContain("[x]")
+    view.publish([])
+    second.resolve({ kind: "committed", revision: 2 })
+    await view.settle()
+    expect(view.row("Commit and push")).toContain("[x]")
+    expect(view.row("Worktrees")).not.toContain("Off while")
   })
 
   it("returns a refused change to the saved value with a notice", async () => {

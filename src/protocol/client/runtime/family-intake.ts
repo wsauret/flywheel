@@ -34,8 +34,8 @@ interface FamilySnapshotSeed {
 }
 
 interface FamilyIntakeContext<Scope> {
-  /** Read one scope; a request while that scope is being read joins the read. */
-  resnapshot(scope: Scope): Promise<void>
+  /** Read one scope or join its read. A person pressing Retry ends the family backoff. */
+  resnapshot(scope: Scope, urgency?: "now"): Promise<void>
   /** Forget a cursor; its next patch anchors at the family baseline. */
   release(cursor: RuntimeCursorIdentity): void
 }
@@ -213,7 +213,12 @@ export function createFamilyIntake<Scope, Snapshot, Patch extends RuntimeUiPatch
     void startSnapshot(entry.scope, false)
   }
 
-  function resnapshot(scope: Scope): Promise<void> {
+  function resnapshot(scope: Scope, urgency?: "now"): Promise<void> {
+    if (urgency === "now") {
+      retry.expedite()
+      // The timer was shared: admit all its scopes or the others lose their retry.
+      retrySnapshots()
+    }
     return startSnapshot(scope, false)
   }
 

@@ -11,7 +11,6 @@ interface MessageSearchDeps {
   readonly projects: () => readonly FeedProjectChats[]
   /** The chats of a project that the list shows for the query by their titles. */
   readonly titleMatches: (id: string) => readonly string[]
-  readonly fail: (id: string, cause: unknown) => void
   readonly delayMs?: number
 }
 
@@ -19,6 +18,7 @@ interface ProjectResults extends ContentResults {
   readonly project: FeedProjectChats
   /** The query that the chats answer. */
   readonly answers: string | undefined
+  readonly failure: ContentAnswer["failure"]
 }
 
 /** The search of the messages of several projects, each through its own
@@ -27,16 +27,19 @@ export function createMessageSearch(deps: MessageSearchDeps) {
   const [searches, setSearches] = createSignal<ReadonlyMap<string, ContentSearch>>(new Map())
   const [answers, setAnswers] = createSignal<ReadonlyMap<string, ContentAnswer>>(new Map())
 
+  function publish(id: string, answer: ContentAnswer | undefined): void {
+    setAnswers((held) => {
+      const next = new Map(held)
+      if (answer === undefined) next.delete(id)
+      else next.set(id, answer)
+      return next
+    })
+  }
+
   function add(id: string): ContentSearch {
     const search = createContentSearch({
       search: (request, signal) => deps.client(id).query({ type: "chatSearch", request }, { signal }),
-      publish: (answer) => setAnswers((held) => {
-        const next = new Map(held)
-        if (answer === undefined) next.delete(id)
-        else next.set(id, answer)
-        return next
-      }),
-      fail: (cause) => deps.fail(id, cause),
+      publish: (answer) => publish(id, answer),
       ...(deps.delayMs === undefined ? {} : { delayMs: deps.delayMs }),
     })
     setSearches((held) => new Map(held).set(id, search))
@@ -62,7 +65,8 @@ export function createMessageSearch(deps: MessageSearchDeps) {
     return new Map(ids.map((id, index) => {
       const latest = answers().get(id)
       waits ||= !answered(latest)
-      return [id, (index <= lastOlder ? switching : !waits) ? latest : before.get(id)]
+      const previous = before.get(id)
+      return [id, (index <= lastOlder ? switching : !waits) ? latest : previous?.failure ? undefined : previous]
     }))
   }, new Map())
 
@@ -70,7 +74,7 @@ export function createMessageSearch(deps: MessageSearchDeps) {
     const projects = new Map(deps.projects().map((project) => [project.id, project]))
     return [...shown()].flatMap(([id, answer]) => {
       const project = projects.get(id)
-      return project ? [{ project, answers: answer?.query, ...contentResults(answer, deps.query(), new Set(deps.titleMatches(id))) }] : []
+      return project ? [{ project, answers: answer?.query, failure: answer?.query === deps.query().trim() ? answer.failure : undefined, ...contentResults(answer, deps.query(), new Set(deps.titleMatches(id))) }] : []
     })
   })
 
@@ -86,8 +90,12 @@ export function createMessageSearch(deps: MessageSearchDeps) {
     extend(ids: readonly string[]): void {
       for (const id of ids) add(id).update(deps.query(), deps.titleMatches(id))
     },
-    update(): void {
-      for (const [id, search] of searches()) search.update(deps.query(), deps.titleMatches(id))
+    update(only?: string): void {
+      for (const [id, search] of searches()) {
+        if (only !== undefined && id !== only) continue
+        if (answers().get(id)?.failure) publish(id, undefined)
+        search.update(deps.query(), deps.titleMatches(id))
+      }
     },
     stop(): void {
       for (const search of searches().values()) search.dispose()

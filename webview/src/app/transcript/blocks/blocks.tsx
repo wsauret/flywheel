@@ -28,7 +28,7 @@ import type { PresentedWebBlock, TurnFold } from "../../../client/session/reside
 import { turnFoldSummary } from "../../../client/session/residents/turn-folds.js"
 import type { SessionReadingSource } from "../../../client/reading/session-reading.js"
 import { ProcessActions } from "./process-actions.js"
-import { createToolHydration, ToolText } from "./text/tool-output.js"
+import { createToolHydration, ToolBodyNotice, ToolText } from "./text/tool-output.js"
 import { GrowingText } from "../../controls/growing-text.js"
 import { PersonShellRow } from "./text/person-shell.js"
 import { Markdown } from "./text/markdown-view.js"
@@ -656,14 +656,7 @@ export function createToolPresentation(props: ToolProps) {
           </Show>
           {/* What is missing is stated where the reader is looking, not left to
               be inferred from a body that simply stops. */}
-          <Show when={hydration.retryable()}>
-            <div class="omitted">
-              <Show when={omitted().contentLines > 0}><span>{omitted().contentLines} more output lines</span></Show>
-              <Show when={omitted().invocationBytes > 0}><span>{omitted().invocationBytes} more bytes</span></Show>
-              <Show when={imageCount() > 0}><span>{imageCount()} {imageCount() === 1 ? "image" : "images"}</span></Show>
-              <button class="hydrate" onClick={hydration.request}>Load the rest</button>
-            </div>
-          </Show>
+          <ToolBodyNotice body={props.body} hydration={hydration} omitted={omitted()} imageCount={imageCount()} />
         </div>
       </Show>
     },

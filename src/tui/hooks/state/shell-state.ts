@@ -554,7 +554,11 @@ export function createShellState(deps: {
     toasts.present("transcript.load_failed", { message: extractErrorMessage(cause), variant: "error", duration: 7000 })
   }
   function showMountedTranscriptFailure(sessionId: string, cause: unknown): void {
-    toasts.present("transcript.load_failed", { message: extractErrorMessage(cause), variant: "error", duration: 7000, dedupeKey: sessionId })
+    // The child viewer already shows a failed read with Retry. A failed jump or page still needs a notice.
+    const status = transcriptCache.visibleRange(sessionId)?.status
+    const message = extractErrorMessage(cause)
+    if (status?.kind === "recovery-failed" && status.message === message) return
+    toasts.present("transcript.load_failed", { message, variant: "error", duration: 7000, dedupeKey: sessionId })
   }
 
   createTranscriptVisibilityRefresh({

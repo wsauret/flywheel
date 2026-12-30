@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, it, mock, spyOn } from "bun:test"
 import { testRender } from "@opentui/solid"
-import { createRoot, createSignal } from "solid-js"
+import { batch, createRoot, createSignal } from "solid-js"
 import { marked } from "marked"
 import { createComponent } from "solid-js/web"
 import type { AgentGroupBlock, AnyBlock, TextBlock, ToolEntry, ToolStreamingText } from "../../../../../src/infra/substrate/events/output-blocks.js"
@@ -10,7 +10,7 @@ import type { OutputTranscriptView, TranscriptSnapshot } from "../../../../../sr
 import type { RowProcessControls } from "../../../../../src/tui/transcript/output-blocks/stop-affordance.js"
 import { createOutputTranscriptCache } from "../../../../../src/tui/transcript/transcript-store/create-output-transcript-cache.js"
 import { fakeRuntimeClient } from "../../hooks/_output-transcript-cache-fixtures.js"
-import { renderWindow, transcriptOf } from "./_output-window-transcript.js"
+import { makeView, renderWindow, transcriptOf } from "./_output-window-transcript.js"
 import { heightEstimatesFromBlocks } from "../../../../../src/tui/transcript/transcript-store/output-height-estimates.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
@@ -46,6 +46,7 @@ async function mountOutputWindow(
       get children() {
         return createComponent(TickPoolProvider, { get children() { return createComponent(OutputWindow, {
           layoutSlot: {},
+          wheel: { baseRows: 1, frameShare: 1 },
           sessionIntro: {
             moduleRows: () => [],
             runtimeIdentity: () => ({ version: "0.0.1", buildId: null }), showBuild: () => false,
@@ -108,6 +109,44 @@ function pendingBash(id = "bash-live"): ToolEntry {
 }
 
 describe("OutputWindow", () => {
+  it("keeps a reader on the same output through the last live tail and the full result", async () => {
+    const tool = pendingBash()
+    const output = Array.from({ length: 160 }, (_, index) => `output line ${index + 1}`)
+    // The line at the top repeats later, but its neighbours distinguish it.
+    output[126] = "output line 27"
+    const [streaming, setStreaming] = createSignal<StreamingText>({ [tool.id]: { content: output.slice(0, 120).join("\n") } })
+    const snapshot = (entry: ToolEntry) => transcriptOf([entry]).visibleRange()
+    const { view, set } = makeView(snapshot(tool))
+    const result = await mountOutputWindow([], 12, streaming, "chat", undefined, view)
+    const lines = () => result.captureCharFrame().split("\n").map(line => line.match(/output line \d+/)?.[0])
+    try {
+      await result.flush()
+      const row = result.captureCharFrame().split("\n").findIndex(line => line.includes("bun run test"))
+      expect(row).toBeGreaterThanOrEqual(0)
+      await result.mockMouse.click(8, row)
+      await result.flush()
+      for (let i = 0; i < 18; i++) await result.mockMouse.scroll(2, 2, "down")
+      await result.flush()
+      const before = lines()
+      expect(before[0]).toBe("output line 27")
+      setStreaming({ [tool.id]: { content: output.join("\n") } })
+      await result.renderOnce()
+      expect(lines()).toEqual(before)
+      const settled = { ...tool, status: "completed" as const, content: output.slice(10).join("\n") }
+      batch(() => {
+        setStreaming({})
+        set(snapshot({ ...settled, content: output.join("\n"), contentOmittedLines: output.length - 10 }))
+      })
+      await result.renderOnce()
+      expect(lines()).toEqual(before)
+      set(snapshot(settled))
+      await result.renderOnce()
+      expect(lines()).toEqual(before)
+      await result.flush()
+      expect(lines()).toEqual(before)
+    } finally { result.renderer.destroy() }
+  })
+
   it("clips a growing image sibling in the first painted frame without losing transcript extent", async () => {
     const { chunks, stdout, nativeSession } = captureNativeOutput(20, 12)
     const [height, setHeight] = createSignal(2)

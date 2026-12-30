@@ -41,8 +41,14 @@ describe("a tool body on screen stays until the text that replaces it is read", 
       assert.deepEqual(row.body(), { blockId: `tool:${id}`, content: "live tail", newer: { kind: "reading" } })
       const read = row.store.hydrateBody(id)
       assert.equal(row.answers.length, 1, "text that stands in must not answer for the result")
+      const cause = new Error("output unavailable")
+      row.answers[0]!.reject(cause)
+      await settle()
+      assert.deepEqual(row.body(), { blockId: `tool:${id}`, content: "live tail", newer: { kind: "failed", cause } })
+      void row.store.hydrateBody(id)
+      await settle()
       const body = { blockId: `tool:${id}`, content: "the whole result" }
-      row.answers[0]!.resolve(body)
+      row.answers[1]!.resolve(body)
       await read
       assert.deepEqual(row.body(), body)
     } finally { row.store.dispose() }

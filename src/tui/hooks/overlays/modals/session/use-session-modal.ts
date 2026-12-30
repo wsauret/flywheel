@@ -96,21 +96,13 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   const [projectAction, setProjectAction] = createSignal<"add" | "below">()
 
   const search = createSessionSearch({
-    query: filterQuery, list, scoped: () => scope() !== undefined, catalogs, pinned: pins.pinned, client: connections.client, fail: reportSearchFailure, delayMs: contentSearchDelayMs,
+    query: filterQuery, list, scoped: () => scope() !== undefined, catalogs, pinned: pins.pinned, client: connections.client, delayMs: contentSearchDelayMs,
     rowsFor: (query, waits) => pickerRowsFor({
       list: list(), removalFor, colorFor, catalogOf: (id) => catalogs().get(id), query, waits, tabRows: tabRows(),
       scoped: scope() !== undefined, previewSize: deps.previewSize?.(),
     }),
   })
   const { titleRows, searching } = search
-  /** The projects added to the search that already said why they cannot be searched. */
-  const unsearchable = new Set<string>()
-  function reportSearchFailure(id: string, cause: unknown): void {
-    const project = projectAt(id)
-    if (project === undefined || unsearchable.has(id)) return
-    if (!deps.connected().has(id)) unsearchable.add(id)
-    deps.toastAbout(project)({ message: `Message search failed: ${extractErrorMessage(cause)}`, variant: "warning" })
-  }
   const trailingRows = createMemo((): readonly PickerRow[] => {
     const offers = canAdd() ? adding?.inSearch() ?? [] : []
     const rows = [...search.foundRows(), ...search.moreRows()]
@@ -177,7 +169,6 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   function listClosed(): void {
     adding?.close()
     search.stop()
-    unsearchable.clear()
     connections.release()
     setDeletes((held) => new Map([...held].filter(([, state]) => state === "waits")))
     resetEditors()
@@ -333,7 +324,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     if (!claimed) return
     switch (row.kind) {
       case "add": return showAdd()
-      case "retry": return adding?.retry()
+      case "retry": return row.retry()
       case "offer": void adding?.choose(row.row); return
       case "session":
       case "found": return openChat(row)

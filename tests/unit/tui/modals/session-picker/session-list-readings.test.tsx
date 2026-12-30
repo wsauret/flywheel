@@ -133,6 +133,22 @@ describe("the rows of a session search while the messages are searched", () => {
     })
   })
 
+  it("keeps matching titles in place above Retry", async () => {
+    await withSearch(async (t, search) => {
+      const line = t.line("Older second")
+      search.fail("older", "index closed")
+      await t.settle()
+      expect(t.line("Retry")).toBeGreaterThan(line)
+      expect(t.line("Older second")).toBe(line)
+      expect(t.selected()).toBe("a/second")
+      await t.click("Retry")
+      search.answer("older", { chats: [hit("third")] })
+      await t.settle()
+      expect(t.line("Older second")).toBe(line)
+      expect(t.labels()).toContain("a/third")
+    })
+  })
+
   it("lets the title matches go when the search fails, and for a blank or an unrelated query", async () => {
     await withSearch(async (t, search) => {
       t.hook.handleSessionFilter("older roll")
@@ -140,9 +156,19 @@ describe("the rows of a session search while the messages are searched", () => {
       expect(t.labels()).toEqual(["Recent", "a/first", "a/second"])
       search.fail("older roll", "index closed")
       await t.settle()
-      expect(t.labels()).toEqual([])
+      expect(t.frame()).toContain("Could not read messages: index closed")
+      expect(t.frame()).not.toContain("No sessions match")
+      expect(t.toasts).toEqual([])
+      expect(t.frame()).toContain("Retry")
+      // The chosen title left. The first action only confirms the replacement.
+      t.enter()
+      expect(t.selected()).toBe("Try again")
+      t.enter()
+      await t.settle()
+      expect(t.frame()).toContain("Searching messages")
+      search.answer("older roll", { chats: [] })
+      await t.settle()
       expect(t.frame()).toContain('No sessions match "older roll"')
-      expect(t.toasts).toEqual(["warning: Message search failed: index closed"])
       t.hook.handleSessionFilter("older")
       t.hook.handleSessionFilter("zebra")
       expect(t.labels()).toEqual([])

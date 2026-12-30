@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
+import { hold, IDLE, READING } from "../../../../../src/protocol/runtime/reading.js"
 import type { ModuleRow } from "../../../../../src/protocol/protocol-module.js"
 import type { SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeSessionDetailView } from "../../../../../src/protocol/session/session-detail-protocol-types.js"
@@ -137,6 +138,34 @@ test("a module that turns on or off changes no row of another module, and takes 
     mounted.enable()
     assert.equal(mounted.row("Usage"), undefined)
   } finally { mounted.dispose() }
+})
+
+for (const docked of [false, true]) test(`Status ${docked ? "panel" : "sheet"} keeps the session together until its model answers`, async () => {
+  const ui = mountStatusHeld({ docked, modules: [], detail: () => readable })
+  const model = (id: string) => hold(IDLE, id, { kind: "ready", value: { seatSessionId: id, seatSlot: { kind: "role", roleId: "chat" } as const, seatModel: "model-" + id } })
+  try {
+    ui.patch({ seat: model("a"), budget: totals(100) })
+    await ui.settle()
+    const labels = ["ID", "Model", "Context", "Spend", "Debug"]
+    const rows = labels.map(ui.row)
+    const before = labels.map(ui.rowText)
+    ui.patch({ sessionId: "b", budget: totals(200), seat: hold(model("a"), "b", READING) })
+    await ui.settle()
+    assert.deepEqual(labels.map(ui.rowText), before)
+    assert.equal(ui.updating(), "Updating…")
+    assert.equal(ui.row("Model")?.properties["aria-disabled"], true)
+    ui.patch({ seat: hold(model("a"), "b", { kind: "failed", cause: new Error("role unavailable") }) })
+    assert.match(ui.rowText("Model")!, /unavailable/)
+    assert.match(ui.text(), /role unavailable/)
+    assert.doesNotMatch(ui.text(), /model-a/)
+    assert.match(ui.rowText("Spend")!, /200 tokens/)
+    ui.button("Retry")?.click()
+    assert.deepEqual(ui.retries, ["b"])
+    ui.patch({ seat: model("b") })
+    assert.match(ui.rowText("Model")!, /model-b/)
+    assert.doesNotMatch(ui.text(), /role unavailable/)
+    for (const [index, label] of labels.entries()) assert.equal(ui.row(label), rows[index])
+  } finally { ui.dispose() }
 })
 
 test("Status keeps the Context and Spend rows while the selected session's detail is read or cannot be read", async () => {

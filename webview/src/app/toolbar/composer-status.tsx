@@ -23,7 +23,7 @@ export function RuntimeFaultNotice(props: { readonly reach?: FaultReach | undefi
   const [failing, setFailing] = createSignal(reads.failing)
   onCleanup(reads.subscribe(() => setFailing(reads.failing)))
   return <Show when={(() => { const health = client.state().health; return health.kind === "healthy" ? null : runtimeFaultCopy(health, props.reach, client.host.surface) })()} fallback={
-    <Show when={failing()}><p class="runtime-fault" role="status">Some views could not load. Flywheel keeps trying.</p></Show>
+    <p class="background-notice" role="status"><Show when={failing()}><span>Some views could not load. Flywheel keeps trying.</span></Show></p>
   }>
     {(fault) => <p class={`runtime-fault runtime-fault-${fault().tone}`} role="status" title={fault().detail}>{fault().title}
       <span class="runtime-remedy"><Index each={fault().remedy.split("`")}>{(part, index) => index % 2 === 0 ? part() : <code>{part()}</code>}</Index></span>

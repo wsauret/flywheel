@@ -97,7 +97,7 @@ export async function openFont(client: ClientContextValue, argument?: string): P
     onCleanup(() => question.abort())
     const settings = () => client.state().settings
     const refresh = () => { void font.refresh() }
-    return <Sheet title={KERNEL_COMMAND_NAMES.font} fill onClose={client.closeSheet}>
+    return <Sheet title={KERNEL_COMMAND_NAMES.font} fill="compact" onClose={client.closeSheet}>
       <SheetRow label="Monaspace Argon" detail={`Terminal font on ${target}.`} />
       <ReadingView of={font.held()} what="the font status" onRetry={refresh}>{(status) => {
         const checking = () => newerOf(font.held())?.kind === "reading"

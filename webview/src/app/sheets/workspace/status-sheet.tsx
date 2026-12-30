@@ -1,4 +1,4 @@
-import { currentOf, IDLE, newerOf, readingOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/runtime/reading.js"
+import { currentOf, hold, IDLE, newerOf, readingOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
 import { Key } from "@solid-primitives/keyed"
 import { createMemo, For, onCleanup, Show, splitProps, type ComponentProps } from "solid-js"
@@ -75,28 +75,43 @@ export function StatusSheet(props: { readonly place?: WorkspacePlace } = {}) {
     const unread = selectedDetail() === undefined && detail.held().kind !== "failed"
     return state().budget ?? (unread ? { totalsLoading: true, compactionThreshold: undefined } : undefined)
   })
-  const sessionState = () => sessionStatusMark(selectedDetail()?.source, summary()?.working, state().activity)
+  const sessionRows = () => ({
+    id: selected(), noun: sessionNoun(summary()?.kind), mark: sessionStatusMark(selectedDetail()?.source, summary()?.working, state().activity),
+    budget: scopedBudget(), cwd: state().executionCwd !== state().projectRoot ? state().executionCwd : undefined,
+    model: currentOf(state().seat)?.value.seatModel,
+  })
+  // Only keep the rows together if a seat stands in. On first open or failure the known rows can already answer.
+  const sessionReading = createMemo<Held<ReturnType<typeof sessionRows>>>((previous) => {
+    const seat = state().seat
+    const scope = selected() ?? "defaults"
+    const answer = readingOf(seat)
+    if (standsIn(seat) && answer.kind !== "ready" && previous.kind === "ready" && selected() !== undefined) return hold(previous, scope, answer)
+    return hold(previous, scope, { kind: "ready", value: sessionRows(), newer: answer.kind === "ready" ? answer.newer : answer })
+  }, IDLE)
   // The mark stands beside each row's name, where it comes and goes without
   // wrapping the numbers onto another line and moving the rows below.
-  const updating = () => { const budget = scopedBudget(); return budget?.totalsLoading === false && budget.totalsUpdating === true }
+  const updating = () => { const budget = shownOf(sessionReading())?.budget; return budget?.totalsLoading === false && budget.totalsUpdating === true }
 
   return (
     <WorkspaceSurface title={KERNEL_COMMAND_NAMES.status} place={props.place} onClose={client.closeSheet}>
-        <div class="sheet-section">{`This ${sessionNoun(summary()?.kind)}`}</div>
-        <Show when={state().sessionId} fallback={<SheetRow label="No session selected" />}>
-          {(sessionId) => (
-            <StatusRow label="ID" mark={sessionState()} value={sessionId()} copy />
-          )}
-        </Show>
-        <Show when={shownOf(state().seat)?.seatModel}>{(model) => <StatusRow label="Model" value={model()} onClick={() => client.openSheet("model")} />}</Show>
-        <StatusRow label="Models for other roles" onClick={() => client.openSheet("models")} />
-        <Show when={scopedBudget()}>
-          {(budget) => <>
-            <StatusRow label="Context" mark={updating() ? "updating" : undefined} value={contextReading(budget())} valueBusy={budget().totalsLoading} />
-            <StatusRow label="Spend" mark={updating() ? "updating" : undefined} value={formatSpend(budget())} valueBusy={budget().totalsLoading} />
-          </>}
-        </Show>
-        <Show when={state().executionCwd !== state().projectRoot && state().executionCwd}>{(cwd) => <StatusRow label="Working directory" detail={cwd()} copy />}</Show>
+        <ReadingView of={sessionReading()} what="the session model" onRetry={() => { void client.actions.rereadShown() }}>{(rows) => <>
+          <div class="sheet-section">{`This ${rows().noun}`}</div>
+          <Show when={rows().id} fallback={<SheetRow label="No session selected" />}>
+            {(sessionId) => (
+              <StatusRow label="ID" mark={rows().mark} value={sessionId()} copy />
+            )}
+          </Show>
+          <StatusRow label="Model" value={rows().model} mark={state().seat.kind === "failed" ? "unavailable" : undefined}
+            disabled={!currentOf(state().seat)} onClick={() => client.openSheet("model")} />
+          <StatusRow label="Models for other roles" onClick={() => client.openSheet("models")} />
+          <Show when={rows().budget}>
+            {(budget) => <>
+              <StatusRow label="Context" mark={updating() ? "updating" : undefined} value={contextReading(budget())} valueBusy={budget().totalsLoading} />
+              <StatusRow label="Spend" mark={updating() ? "updating" : undefined} value={formatSpend(budget())} valueBusy={budget().totalsLoading} />
+            </>}
+          </Show>
+          <Show when={rows().cwd}>{(cwd) => <StatusRow label="Working directory" detail={cwd()} copy />}</Show>
+        </>}</ReadingView>
 
         <div class="sheet-section">Project</div>
         <StatusRow label="Sessions" value={`${state().sessions.filter((session) => session.active).length} open · ${state().sessions.length} total`} onClick={() => client.openSheet("sessions")} />
@@ -128,7 +143,7 @@ export function StatusSheet(props: { readonly place?: WorkspacePlace } = {}) {
             <button class="secondary" aria-busy={client.actions.working(actionKey("reconnect")) || undefined} onClick={() => client.actions.reconnect()}>Reconnect</button>
           </Show>
         </StatusRow>
-        <Show when={state().sessionId}>
+        <Show when={shownOf(sessionReading())?.id}>
           {(sessionId) => <StatusRow copy label="Debug" detail={`flywheel events search --session ${sessionId()} --errors`} />}
         </Show>
     </WorkspaceSurface>

@@ -116,8 +116,8 @@ export function createWorkflowReadings<View>(options: {
 
   /** The intake owns the retry of a failed read, and the next lane reads
    *  again what was lost with this one. */
-  function read(id: string): void {
-    void intake.resnapshot(id).catch((cause: unknown) => { if (!lostWithLane(cause)) fail(id, failedReading(cause)) })
+  function read(id: string, urgency?: "now"): void {
+    void intake.resnapshot(id, urgency).catch((cause: unknown) => { if (!lostWithLane(cause)) fail(id, failedReading(cause)) })
   }
 
   function currentReading(id: string): KeptReading<View> {
@@ -150,7 +150,7 @@ export function createWorkflowReadings<View>(options: {
     refresh(id) {
       if (!readings.has(id)) return
       fail(id, READING)
-      read(id)
+      read(id, "now")
     },
     retain(id) {
       const reading = currentReading(id)

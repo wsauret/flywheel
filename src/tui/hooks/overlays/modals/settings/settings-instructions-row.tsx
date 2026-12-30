@@ -40,7 +40,6 @@ export function createInstructionSwitches(input: {
   const saved = createMemo<readonly string[]>((held) => settings.disabledPromptSections() ?? held, [])
   /** The saved list after the changes that are still being saved, so a quick second press turns the first one back. */
   const intended = createMemo(() => pending().reduce(changePromptSections, saved()))
-  const saving = (id: PromptSectionSwitch): boolean => promptSectionsOff(intended()).includes(id) !== promptSectionsOff(saved()).includes(id)
 
   async function save(change: PromptSectionChange): Promise<void> {
     setPending((changes) => [...changes, change])
@@ -86,7 +85,7 @@ export function createInstructionSwitches(input: {
     const handle: ModalHandle = modal.push(() => {
       const reading = useInstructionTexts(client, chatId, saved)
       texts = reading
-      return <InstructionsModal selected={selected()} disabled={saved()} saving={saving} texts={reading.held()} onRetry={retry} textScroll={textScroll}
+      return <InstructionsModal selected={selected()} disabled={intended()} saving={pending().length > 0} texts={reading.held()} onRetry={retry} textScroll={textScroll}
         onSelect={setSelected} onToggle={toggle} onAllOn={turnAllOn} onBack={() => handle.close()} onClose={() => modal.clear()} />
     }, {
       onKey: createListModalKeys({

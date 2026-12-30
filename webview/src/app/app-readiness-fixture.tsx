@@ -2,6 +2,7 @@ import { currentHeld } from "../../../tests/helpers/current-held.js"
 import { createComponent, createRoot } from "solid-js"
 import type { CaptureSurfaceOpener } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { RuntimeCommandCatalog } from "../../../src/protocol/commands/command-catalog-protocol-types.js"
+import { createReadRetry } from "../../../src/protocol/client/runtime/background-reads.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { RuntimeHealth } from "../../../src/protocol/runtime/app-service-types.js"
 import type { LocalChatSubmission } from "../../../src/protocol/client/chat/chat-submissions.js"
@@ -130,6 +131,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   }
   return {
     props,
+    backgroundRead: () => createReadRetry(connection, "view", () => {}),
     uses,
     themeBackgrounds,
     needsYou,

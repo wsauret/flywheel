@@ -21,6 +21,8 @@ export function SideQuestionModal(props: { model: SideQuestionModel }) {
   const state = () => props.model.request()?.state ?? "done"
   /** What the question on screen does or how it ended. Another question's progress never reads as this one's. */
   const status = () => {
+    const refusal = props.model.error()
+    if (refusal) return { text: refusal, color: theme.error }
     switch (state()) {
       case "running": return { text: "Answering...", color: theme.textMuted }
       case "stopped": return { text: "Stopped", color: theme.warning }
@@ -53,13 +55,10 @@ export function SideQuestionModal(props: { model: SideQuestionModel }) {
         </>}</Show>
       </box>
     </scrollbox>
-    <Show when={props.model.error()}>{(error) => <text flexShrink={0} fg={theme.error}>{error()}</text>}</Show>
-    <Show when={row()}>
-      <box flexDirection="row" flexShrink={0} minHeight={1} gap={1}>
-        <text flexShrink={1} fg={status().color}>{status().text}</text>
-        <Show when={props.model.stopAction.show()}><ActionButton of={props.model.stopAction} /></Show>
-      </box>
-    </Show>
+    <box flexDirection="row" flexShrink={0} height={1} gap={1}>
+      <text flexShrink={1} wrapMode="none" fg={status().color}>{status().text}</text>
+      <Show when={props.model.stopAction.show()}><ActionButton of={props.model.stopAction} /></Show>
+    </box>
     <ModalFooter rows={[SIDE_QUESTION_CONTROLS]} align="left" />
     <box flexShrink={0}>
       <ComposerBody theme={theme} width={modalWidth() - MODAL_FRAME_HORIZONTAL_INSET} lines={3} text={props.model.draft()} placeholder="Ask a question or follow up" attach={props.model.attach} onSubmit={() => { if (asks()) void props.model.ask() }} />

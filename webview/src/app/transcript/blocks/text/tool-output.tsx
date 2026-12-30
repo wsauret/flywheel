@@ -1,3 +1,6 @@
+import { hold, IDLE } from "../../../../../../src/protocol/runtime/reading.js"
+import type { ResidentBody } from "../../../../../../src/protocol/client/chat/transcript/transcript-view.js"
+import { ReadingView } from "../../../sheets/sheet.js"
 import { type Accessor, createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { sameToolBody } from "../../../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
 import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
@@ -40,6 +43,29 @@ export function createToolHydration(owner: Accessor<FrontendToolEntry | undefine
     onCleanup(() => setVisible(false))
   }
   return { observe, request, retryable: () => pending() !== undefined && retryable() }
+}
+
+/** A failed reread names the cause beside the retained output instead of offering two ways to retry it. */
+export function ToolBodyNotice(props: {
+  readonly body: ResidentBody | undefined
+  readonly hydration: ReturnType<typeof createToolHydration>
+  readonly omitted: { contentLines: number; invocationBytes: number }
+  readonly imageCount: number
+}) {
+  return <>
+    <Show when={props.body?.newer && props.body}>{(body) =>
+      <ReadingView of={hold(IDLE, body().blockId, { kind: "ready", value: body(), newer: body().newer })}
+        what="the full output" onRetry={props.hydration.request}>{() => null}</ReadingView>
+    }</Show>
+    <Show when={props.hydration.retryable() && props.body?.newer?.kind !== "failed"}>
+      <div class="omitted">
+        <Show when={props.omitted.contentLines > 0}><span>{props.omitted.contentLines} more output lines</span></Show>
+        <Show when={props.omitted.invocationBytes > 0}><span>{props.omitted.invocationBytes} more bytes</span></Show>
+        <Show when={props.imageCount > 0}><span>{props.imageCount} {props.imageCount === 1 ? "image" : "images"}</span></Show>
+        <button class="hydrate" onClick={props.hydration.request}>Load the rest</button>
+      </div>
+    </Show>
+  </>
 }
 
 /** Give selectable output the button's action without intercepting selection or nested controls. */

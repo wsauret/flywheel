@@ -56,7 +56,7 @@ export function ProjectFactsPane(props: { readonly row: FactsRow; readonly now: 
 
 function rowFacts(row: FactsRow, now: number): readonly Fact[] {
   if (row.kind === "waiting") return waitingChatsFacts(row.project)
-  if (row.kind === "retry") return [{ text: ADD_PROJECT_COPY.unreadable, color: "error" }]
+  if (row.kind === "retry") return [{ text: row.id === "read" ? ADD_PROJECT_COPY.unreadable : `Could not read ${row.what}.`, color: "error" }]
   if (row.kind === "add") return [{ text: ADD_PROJECT_FACTS.what, color: "text", long: true }, { text: ADD_PROJECT_FACTS.how, color: "textMuted", long: true }]
   if (row.kind === "offer") return offerFacts(row)
   const enter: Fact = { text: enterFact(row), color: "textMuted" }

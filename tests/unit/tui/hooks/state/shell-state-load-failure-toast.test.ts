@@ -112,6 +112,30 @@ describe("foreground load failure toasts", () => {
     })
   })
 
+  it("leaves a mounted agent's failed read to its transcript, without a second toast", async () => {
+    const client = createMissingDetailClient({ outputError: new Error("scrollback read failed") })
+    const toasts: Toast[] = []
+    await createRoot(async (dispose) => {
+      try {
+        const { services } = createShellState({
+          appService: client.appService,
+          runtimeConfig: { view: () => undefined, settlePublication: async () => false },
+          projectRoot: "/scratch/flywheel-test",
+          now: () => 1000,
+          place: onePlace().place,
+          showToast: (toast) => { toasts.push(toast) },
+          transcriptRecoveryBackoff: { baseMs: 0, maxMs: 0, factor: 1, random: () => 0 },
+        })
+        const agent = services.createSessionSurface(() => client.knownSessionId)
+        await waitForAssertion(() => expect(agent.transcript.visibleRange()?.status.kind).toBe("recovery-failed"))
+        expect(toasts).toEqual([])
+        expect(agent.transcript.visibleRange()?.status).toMatchObject({ message: "scrollback read failed" })
+      } finally {
+        dispose()
+      }
+    })
+  })
+
   it("presents unavailable durable transcript state as a transient toast", async () => {
     const client = createMissingDetailClient({ outputUnavailable: true })
     const toasts: Toast[] = []

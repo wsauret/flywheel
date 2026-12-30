@@ -102,7 +102,7 @@ async function mountPage(initial: FrontendWorkflowView, late: readonly string[] 
     /** What reached the runtime for any agent, in order. */
     acted: () => runtime.dispatched.flatMap(command => command.type === "session.send" ? [`send ${command.sessionId}: ${typeof command.input === "string" ? command.input : command.input.text}`] : /interrupt|resume|stop/.test(command.type) ? [`${command.type}${"sessionId" in command ? ` ${command.sessionId}` : ""}`] : []),
     async answer(id: string) { waits.get(id)?.resolve(); await settle() },
-    async fail(id: string) { waits.get(id)?.reject(new Error("disk broke")); await settle() },
+    async fail(id: string) { waits.get(id)?.reject(new Error("disk broke")); waits.delete(id); await settle() },
     /** What a reread answers from now on. */
     answers(next: FrontendWorkflowView) { current = next },
     async publish(workflowView: FrontendWorkflowView) {
@@ -345,6 +345,19 @@ test("a plan that cannot be read again keeps the card and the agent's view, says
     page.client.back()
     await settle()
     expect(page.classed("composer-notice")).toEqual([])
+  } finally { page.end() }
+})
+
+test("Retry reads a failed plan without waiting for the background retry", async () => {
+  const page = await mountPage(run([attempt("a")]), ["plan:run"])
+  try {
+    await page.open()
+    await page.fail("plan:run")
+    expect(page.text()).toContain("disk broke")
+    page.control("Retry")?.click()
+    await settle()
+    expect(page.text()).not.toContain("disk broke")
+    expect(page.text()).toContain("reviews")
   } finally { page.end() }
 })
 

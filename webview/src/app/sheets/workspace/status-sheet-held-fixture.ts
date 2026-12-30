@@ -2,7 +2,7 @@ import { createComponent, createRoot, createSignal } from "solid-js"
 
 import type { ClientContextValue } from "../../client-context.js"
 import { ClientContext } from "../../client-context.js"
-import { fakeClient, fakePanelSettings, fakeViewState } from "../../client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakePanelSettings, fakeViewState } from "../../client-context-fixture.js"
 import type { ClientViewState } from "../../../client/session/view-state.js"
 import type { ModuleId } from "../../../../../src/protocol/runtime/module-ids.js"
 import type { WebModule } from "../../../web-module.js"
@@ -18,27 +18,29 @@ import { StatusSheet } from "./status-sheet.js"
 export interface LateRead<Value> { readonly asked: string; readonly answer: PromiseWithResolvers<Value> }
 
 /** The Status sheet of a chat whose session, profile and modules a test changes, over reads that answer late. */
-export function mountStatusHeld(options: { readonly modules: readonly WebModule[]; readonly detail: NonNullable<FakeConnectionScript["queries"]>["sessionDetail"] }) {
+export function mountStatusHeld(options: { readonly docked?: boolean; readonly modules: readonly WebModule[]; readonly detail: NonNullable<FakeConnectionScript["queries"]>["sessionDetail"] }) {
   return createRoot((dispose) => {
     const auth = (id: string): ClientViewState["authStatus"] => {
       const view = authView([])
       return currentHeld({ auth: { ...view, profile: { ...view.profile, id } }, snapshotPosition: 1 })
     }
-    const [state, setState] = createSignal(fakeViewState({ sessionId: "a", rootSessionId: "a", authStatus: auth("personal"), settings: fakePanelSettings({ moduleIds: options.modules.map(({ id }) => id) }) }))
+    const [state, setState] = createSignal(fakeViewState({ seat: currentHeld({ seatSlot: { kind: "role", roleId: "chat" } }), sessionId: "a", rootSessionId: "a", authStatus: auth("personal"), settings: fakePanelSettings({ moduleIds: options.modules.map(({ id }) => id) }) }))
     const patch = (next: Partial<ClientViewState>) => { setState((held) => ({ ...held, ...next })) }
     const lanes = fakeLanes()
     const surfaces: string[] = []
     const reports: string[] = []
+    const retries: (string | undefined)[] = []
     const client: ClientContextValue = fakeClient({
+      actions: fakeClientActions({ rereadShown: async () => { retries.push(state().sessionId) } }),
       state, modules: options.modules, openSurface: (id) => { surfaces.push(id) }, report: (_severity, message) => { reports.push(message) },
       connection: fakeRuntimeConnection({ queries: { sessionDetail: options.detail, restartReadiness: () => ({ kind: "ready", serviceStart: "one" }) } }, lanes.client),
     })
     const root = createElement("root")
-    insert(root, createComponent(ClientContext.Provider, { value: client, get children() { return createComponent(StatusSheet, {}) } }))
+    insert(root, createComponent(ClientContext.Provider, { value: client, get children() { return createComponent(StatusSheet, { place: { docked: options.docked === true, covered: false, onBack: undefined, onClose: () => {} } }) } }))
     const row = (label: string) => nodes(root).find((node) => String(node.properties.class).split(" ").includes("sheet-row")
       && nodes(node).some((child) => child.properties.class === "sheet-row-label" && textContent(child) === label))
     return {
-      dispose, settle, patch, row, surfaces, reports,
+      dispose, settle, patch, row, surfaces, reports, retries,
       select: (sessionId: string, budget?: ClientViewState["budget"]) => patch({ sessionId, rootSessionId: sessionId, budget }),
       profile: (id: string) => patch({ authStatus: auth(id) }),
       /** Selects a session whose auth has not answered. `profile` answers it. */

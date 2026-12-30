@@ -40,7 +40,7 @@ import { markToolResultMounted } from "../../../../infra/substrate/output/render
 import { PreviewViewport } from "./preview-viewport.js"
 import { MessageImages } from "../message-images.js"
 import { ToolRow } from "./tool-row.js"
-import { createLiveOutput } from "./live-output.js"
+import { createLiveOutput, createOutputReading } from "./live-output.js"
 import { createVisibleFetch } from "./visible-fetch.js"
 import { disclosesAuthoredText, toolRowBody } from "./tool-row-body.js"
 import type { MutationEvidenceHandle, MutationPatchHandle } from "../../../../protocol/client/chat/transcript/mutation-evidence.js"
@@ -207,7 +207,8 @@ function AgentToolEntry(props: ToolEntryProps) {
     managed: toolProcess(props.rowControls?.status(), props.block.id).managed,
   }).active
   const shownLive = createLiveOutput(() => props.block, () => props.streamingToolText)
-  const executionOutput = () => authored() ? undefined : shownLive()
+  const reading = createOutputReading(() => authored() ? undefined : shownLive())
+  const executionOutput = reading.live
   const hasStreamingContent = () => !presentsEdit() && !!streamingText()?.content
   const hasExecutionOutput = () => (!presentsEdit() || showsSettledShellOutput()) && !!executionOutput()
   // Lines the derived-history wire edge omitted from this block; the full body
@@ -350,7 +351,10 @@ function AgentToolEntry(props: ToolEntryProps) {
   const handleHeaderClick = () => {
     if (canToggleHeader()) {
       if (keepsPreviewVisible()) togglePreview()
-      else setBodyExpanded(!bodyExpanded())
+      else {
+        if (!bodyExpanded() && hasExecutionOutput()) setContentExpanded(true)
+        setBodyExpanded(!bodyExpanded())
+      }
       return
     }
     const uri = navigableLinkUri()
@@ -571,7 +575,7 @@ function AgentToolEntry(props: ToolEntryProps) {
               />
             </Show>
             <Show when={outputBodyVisible()}>
-              <text ref={bindSelectableStyledTextContent(outputBodyContent)} wrapMode="word" />
+              <text ref={reading.bind(outputBodyContent, renderedContent)} wrapMode="word" />
             </Show>
           </PreviewViewport>
           <Show when={(hasContent() || hasStreamingContent()) && !hasExecutionOutput()}>

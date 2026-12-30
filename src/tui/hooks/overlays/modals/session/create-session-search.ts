@@ -20,7 +20,6 @@ interface SessionSearchDeps {
   readonly catalogs: () => ReadonlyMap<string, ConnectedCatalog>
   readonly pinned: (project: string, sessionId: string) => boolean
   readonly client: (project: string) => Pick<AttachedRuntimeClient, "query">
-  readonly fail: (project: string, cause: unknown) => void
   readonly delayMs?: number | undefined
 }
 
@@ -51,13 +50,13 @@ export function createSessionSearch(deps: SessionSearchDeps) {
     query: deps.query,
     projects: () => projects().map(({ project }) => project),
     titleMatches: (id) => titleMatches().get(id) ?? [],
-    fail: deps.fail,
     ...(deps.delayMs === undefined ? {} : { delayMs: deps.delayMs }),
   })
   // A scoped search can use a project with no tab. It must not add that project to global searches.
   const inAll = search()
   const inProject = search()
-  const results = () => (deps.scoped() ? inProject : inAll).results()
+  const active = () => deps.scoped() ? inProject : inAll
+  const results = () => active().results()
   const searching = () => results().some((result) => result.searching)
   /** Whether a message answer leaves rows that the typed query may not match. Each word matches as a prefix, so what
    *  a longer query found also answers a shorter one. */
@@ -82,7 +81,13 @@ export function createSessionSearch(deps: SessionSearchDeps) {
     // One chat has one row, and a title match that waits keeps it until every project answered.
     const titled = new Set(titleRows().rows.map((row) => row.id))
     const paths = new Map(projects().map(({ project, path }) => [project.id, path]))
-    for (const { project, chats, answers } of results()) {
+    for (const { project, chats, answers, failure } of results()) {
+      if (failure) {
+        rows.push({
+          kind: "retry", id: `messages:${project.id}`, what: several() ? `messages in ${project.label}` : "messages",
+          of: { kind: "failed", scope: typedQuery(), cause: failure.cause }, retry: () => active().update(project.id),
+        })
+      }
       if (chats.length === 0) continue
       const byId = new Map(project.listed.map((chat) => [chat.id, chat]))
       const found = chats.flatMap((hit): readonly PickerFoundRow[] => {
@@ -127,6 +132,6 @@ export function createSessionSearch(deps: SessionSearchDeps) {
   return {
     titleRows, foundRows, moreRows, searching, status, inAll, inProject, stop,
     /** Searches the messages for the typed query. */
-    update: (): void => { (deps.scoped() ? inProject : inAll).update() },
+    update: (): void => { active().update() },
   }
 }
