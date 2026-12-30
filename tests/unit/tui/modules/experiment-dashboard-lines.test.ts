@@ -63,7 +63,7 @@ const history = [
 
 describe("renderDashboardLines", () => {
   it("preserves column order and kept-commit display for current and old rows", () => {
-    const lines = renderDashboardLines(view({ runs: history, confidence: 2.4 }), 100, theme)
+    const lines = renderDashboardLines(view({ runs: history, best: 180, confidence: 2.4 }), 100, theme)
     const rendered = lines.map(text)
 
     // Runs counts every segment; kept/discarded/crashed count the current one.
@@ -94,6 +94,34 @@ describe("renderDashboardLines", () => {
     expect(text(discardRow)).toContain("    —   ")
     expect(colorOf(discardRow, "discard").equals(theme.warning)).toBe(true)
     expect(colorOf(lineWith(lines, "exploded"), "crash").equals(theme.error)).toBe(true)
+  })
+
+  it("plots only completed attempts in the current segment and carries the best across failures", () => {
+    const runs = [...history, run({ run: 6, status: "checks_failed", metric: 1 })]
+    const current = view({ runs, best: 180, running: true })
+    for (const mode of ["light", "dark"] as const) {
+      const palette = resolveTheme(flywheelTheme, mode)
+      const lines = renderDashboardLines(current, 48, palette, 0)
+      const curve = lineWith(lines, "Best kept")
+      expect(text(curve)).toBe("  Best kept #2–6  ▁████")
+      expect(colorOf(curve, "▁").equals(palette.accent)).toBe(true)
+      expect(text(lineWith(lines, "Progress:"))).toContain("180ms #3")
+    }
+    expect(renderDashboardLines(current, 80, theme, 3).map(text).join("")).not.toContain("Best kept")
+    const long = view({ runs: Array.from({ length: 100 }, (_, i) => run({ run: i + 1, metric: 100 - i })) })
+    const compressed = lineWith(renderDashboardLines(long, 32, theme, 0), "Best kept")
+    expect(chunkDisplayWidth(compressed)).toBeLessThanOrEqual(32)
+    expect(text(compressed)).toMatch(/▁.*█$/)
+  })
+
+  it("starts at the measured baseline and distinguishes it from a kept result", () => {
+    const before = [run({ run: 1, status: "discard", metric: 999 })]
+    const curve = (runs: FrontendExperimentRun[], best: number | null) => renderDashboardLines(view({
+      direction: "higher", baselineMeasured: true, baseline: 100, runs, best,
+    }), 80, theme, 0)
+    expect(text(lineWith(curve(before, null), "None kept"))).toBe("  None kept #1  ▅▅")
+    const after = curve([...before, run({ run: 2, metric: 120 }), run({ run: 3, metric: 110 })], 120)
+    expect(text(lineWith(after, "Best kept"))).toBe("  Best kept #1–3  ▁▁██")
   })
 
   it("bands confidence at 2.0 and 1.0 and names pending values explicitly", () => {
@@ -157,8 +185,8 @@ describe("renderDashboardLines", () => {
   it("drops secondary columns from the right when the width is narrow", () => {
     const secondaryMetrics = [{ name: "mem", unit: "MB" }, { name: "cpu", unit: "%" }, { name: "io", unit: "" }]
     const runs = history.map((r) => ({ ...r, metrics: { mem: 512, cpu: 40, io: 7 } }))
-    const wide = renderDashboardLines(view({ runs, secondaryMetrics }), 140, theme).map(text)
-    const narrow = renderDashboardLines(view({ runs, secondaryMetrics }), 72, theme).map(text)
+    const wide = renderDashboardLines(view({ runs, best: 180, secondaryMetrics }), 140, theme).map(text)
+    const narrow = renderDashboardLines(view({ runs, best: 180, secondaryMetrics }), 72, theme).map(text)
 
     const wideHeader = wide.find((line) => line.includes("commit"))!
     const narrowHeader = narrow.find((line) => line.includes("commit"))!

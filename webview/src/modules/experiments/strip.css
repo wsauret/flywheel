@@ -61,6 +61,21 @@
 }
 .experiment-strip.running .tool-detail { color: var(--fw-info); }
 
+.experiment-curve {
+  display: flex;
+  align-items: center;
+  gap: var(--fw-s2);
+  padding: var(--fw-s1) 0 0 22px;
+  color: var(--fw-fg-muted);
+  font-size: var(--fw-text-xs);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.experiment-curve strong { color: var(--fw-fg); }
+.experiment-baseline { display: inline-block; max-width: 100%; }
+.experiment-curve svg { flex: 1 0 25%; min-width: 0; width: 0; height: 24px; }
+.experiment-steps { fill: none; stroke: var(--fw-info); stroke-width: 2; }
+
 /* The run table scrolls inside its own region: a long loop shows its newest
    rows and the composer keeps its place. Focusable so the keyboard can scroll
    it and so `/experiment dashboard` has somewhere to land. */

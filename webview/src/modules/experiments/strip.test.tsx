@@ -86,6 +86,27 @@ describe("experiment strip", () => {
     mounted.dispose()
   })
 
+  test("the expanded curve updates in place, excludes pending attempts and resets with the segment", () => {
+    const mounted = mountExperimentStrip(view({ running: true }))
+    try {
+      assert.equal(mounted.find("experiment-curve").length, 0)
+      mounted.showDashboard()
+      const path = mounted.find("experiment-steps")[0]
+      assert.ok(path)
+      const flat = path.properties.d
+      assert.match(mounted.text(), /Best kept #1–2.*12 ms.*baseline 12 ms/)
+      const runs = [...view().runs, run({ run: 3, metric: 8 }), run({ run: 4, metric: 0, status: "crash" })]
+      mounted.setView(view({ runs, best: 8 }))
+      assert.equal(mounted.find("experiment-steps")[0], path)
+      assert.notEqual(path.properties.d, flat)
+      assert.match(mounted.text(), /Best kept #1–4.*8 ms.*baseline 12 ms/)
+      mounted.setView(view({ runs, segment: 2, baseline: 14, best: null }))
+      assert.equal(mounted.find("experiment-curve").length, 0)
+      mounted.setView(view({ runs: [...runs, run({ run: 5, segment: 2, status: "discard" })], segment: 2, baseline: 14, best: null }))
+      assert.match(mounted.text(), /Best kept #5.*none.*baseline 14 ms/)
+    } finally { mounted.dispose() }
+  })
+
   test("the dashboard request opens the table, newest first, and puts focus on it", async () => {
     const mounted = mountExperimentStrip(view())
     mounted.showDashboard()

@@ -55,6 +55,7 @@ function view(overrides: Partial<FrontendExperimentView> = {}): FrontendExperime
 
 const historyView = view({
   baseline: 200,
+  best: 180,
   confidence: 2.5,
   runCounts: { total: 3, kept: 2, discarded: 1, crashed: 0, checksFailed: 0 },
   runs: [
@@ -227,6 +228,7 @@ describe("ExperimentDashboardModal", () => {
       await rendered.renderOnce()
       const frame = rendered.captureCharFrame()
       expect(frame).toContain("Experiment · speedup")
+      expect(frame).toContain("Best kept #2–4  ▁██")
       expect(frame).toContain("(old)")
       expect(frame).toContain("bbbbbbb")
       expect(frame).toContain(surface.controls[0])

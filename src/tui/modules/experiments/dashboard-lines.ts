@@ -1,5 +1,6 @@
 import { bold as stBold, fg as stFg, type TextChunk } from "@opentui/core"
-import type { FrontendExperimentMetric, FrontendExperimentMetricDirection, FrontendExperimentRun, FrontendExperimentRunLabel, FrontendExperimentView } from "../../../protocol/modules/experiments.js"
+import { experimentProgress, type FrontendExperimentMetric, type FrontendExperimentMetricDirection, type FrontendExperimentRun, type FrontendExperimentRunLabel, type FrontendExperimentView } from "../../../protocol/modules/experiments.js"
+import { sparkline } from "../../components/charts/sparkline.js"
 import type { TuiTheme } from "../../context/theme/tui-theme.js"
 import { chunkDisplayWidth, truncateChunks } from "../../transcript/output-blocks/tools/tool-row-wrap.js"
 import { displayWidth, truncateToWidth } from "../../terminal/text.js"
@@ -127,29 +128,35 @@ export function renderDashboardLines(view: FrontendExperimentView, width: number
   const style = lineStyle(theme, width)
   const noRuns = view.runs.length === 0
   if (noRuns && view.baseline === null) return [[style.fg("dim", `  ${NO_RUNS_COPY}`)]]
-  const summary = [...summaryLines(view, width, style), []]
+  const summary = summaryLines(view, width, style)
+  const curve = maxRows <= 0 ? experimentProgress(view) : null
+  if (curve) {
+    const title = curve.best === null ? "None kept" : "Best kept"
+    const full = `  ${title} ${curve.range}  `
+    const label = displayWidth(full) + 3 <= width ? full : `  ${title}  `
+    const { levels } = curve
+    const columns = Math.min(levels.length, width - displayWidth(label))
+    // Center each sample in a cell and preserve both endpoints on narrow screens.
+    const points = Array.from({ length: columns }, (_, i) => {
+      const index = Math.round(i * (levels.length - 1) / Math.max(1, columns - 1))
+      // SAFETY: levels is nonempty and the sample index spans 0 through levels.length - 1.
+      return { atMs: i + 0.5, fraction: levels[index]! }
+    })
+    summary.push(style.fit([style.fg("muted", label), style.fg("accent", sparkline(points, [], 0, columns, columns))]))
+  }
+  summary.push([])
   return noRuns ? [...summary, [style.fg("dim", `  ${NO_RUNS_COPY}`)]] : [...summary, ...tableLines(view, width, style, maxRows)]
 }
 
 /** Runs, Baseline, Noise, and Progress lines with the wrapped secondary deltas. */
 function summaryLines(view: FrontendExperimentView, width: number, style: LineStyle): DashboardLine[] {
-  const best = bestKeptRun(view)
+  const best = view.runs.findLast(r => r.segment === view.segment && r.status === "keep" && r.metric === view.best)
   return [
     runsSummaryLine(view, style),
     baselineLine(view, style),
     noiseLine(view, style),
     ...(best === undefined ? [] : [progressLine(view, best, style), ...secondaryMetricLines(view, best, width, style)]),
   ]
-}
-
-/** The kept run of the current segment with the best primary metric; the latest run wins a tie. */
-function bestKeptRun(view: FrontendExperimentView): FrontendExperimentRun | undefined {
-  let best: FrontendExperimentRun | undefined
-  for (const r of view.runs.toReversed()) {
-    if (r.segment !== view.segment || r.status !== "keep" || r.metric <= 0) continue
-    if (best === undefined || isBetter(r.metric, best.metric, view.direction)) best = r
-  }
-  return best
 }
 
 function runsSummaryLine(view: FrontendExperimentView, { fg, fit }: LineStyle): DashboardLine {

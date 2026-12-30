@@ -1,7 +1,7 @@
-import { createSignal, Show, type Accessor } from "solid-js"
+import { createMemo, createSignal, Show, type Accessor } from "solid-js"
 import { keyedRows } from "../../app/controls/keyed-rows.js"
 
-import type { FrontendExperimentRun, FrontendExperimentRunLabel, FrontendExperimentView } from "../../../../src/protocol/modules/experiments.js"
+import { experimentProgress, type FrontendExperimentRun, type FrontendExperimentRunLabel, type FrontendExperimentView } from "../../../../src/protocol/modules/experiments.js"
 import { formatDuration } from "../../../../src/protocol/client/format.js"
 import { scrollEdges } from "../../app/controls/scroll-edges.js"
 import "./strip.css"
@@ -44,6 +44,10 @@ const RUN_LABEL = {
   regression: "regression",
 } satisfies { readonly [label in FrontendExperimentRunLabel]: string }
 
+function stepPath(levels: readonly number[]): string {
+  return levels.map((level, i) => `${i === 0 ? "M0 " : `H${i}V`}${22 - 20 * level}`).join("") + `H${levels.length}`
+}
+
 /** The experiment loop's ledger for the open session.
  *
  *  The harness measures every attempt and keeps or reverts it, so the strip
@@ -54,6 +58,7 @@ const RUN_LABEL = {
  *  off the pane. */
 export function ExperimentStrip(props: { readonly view: FrontendExperimentView; readonly register: (handle: ExperimentStripHandle) => void }) {
   const [open, setOpen] = createSignal(false)
+  const progress = createMemo(() => open() ? experimentProgress(props.view) : null)
   let runs: HTMLDivElement | undefined
   let disclosure: HTMLButtonElement | undefined
 
@@ -158,6 +163,14 @@ export function ExperimentStrip(props: { readonly view: FrontendExperimentView; 
         </button>
       </div>
       <Show when={open()}>
+        <Show when={progress()}>{curve => (
+          <div class="experiment-curve">
+            <span>Best kept {curve().range}: <strong>{curve().best === null ? "none" : formatMetric(curve().best ?? 0, unit())}</strong> · <span class="experiment-baseline">baseline {formatMetric(curve().baseline, unit())}</span></span>
+            <svg aria-hidden="true" viewBox={`0 0 ${curve().levels.length} 24`} preserveAspectRatio="none">
+              <path class="experiment-steps" d={stepPath(curve().levels)} vector-effect="non-scaling-stroke" />
+            </svg>
+          </div>
+        )}</Show>
         <div id="experiment-runs" ref={(el) => { runs = el; scrollEdges(el) }} class="experiment-runs scroll-edges" role="list" tabIndex={0} aria-label={`${title()} runs, newest first`}>
           <div class="experiment-runs-content" ref={parent => keyedRows(parent, newestFirst, run => `${run.segment}:${run.run}`, renderRun)}>
           <Show when={props.view.running}>

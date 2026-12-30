@@ -86,6 +86,38 @@ export interface FrontendExperimentView {
   readonly running: boolean
 }
 
+/** The current segment's completed attempts, or null before its first result.
+ *  Higher levels mean better in either direction. A measured baseline gets
+ *  its own leading point; a legacy baseline is already the first attempt.
+ *  Until the first keep the curve holds the baseline, not a rejected score. */
+export function experimentProgress(view: FrontendExperimentView) {
+  const { baseline, direction } = view
+  if (baseline === null) return null
+  const runs = view.runs.filter(run => run.segment === view.segment)
+  const first = runs[0]
+  const last = runs.at(-1)
+  if (!first || !last) return null
+
+  const values = view.baselineMeasured ? [baseline] : []
+  let best: number | null = null
+  let low = baseline
+  let high = baseline
+  for (const run of runs) {
+    if (run.status === "keep" && (best === null || (direction === "lower" ? run.metric < best : run.metric > best))) {
+      best = run.metric
+      low = Math.min(low, best)
+      high = Math.max(high, best)
+    }
+    values.push(best ?? baseline)
+  }
+  return {
+    range: first === last ? `#${first.run}` : `#${first.run}–${last.run}`,
+    baseline,
+    best,
+    levels: values.map(value => high === low ? 0.5 : (direction === "lower" ? high - value : value - low) / (high - low)),
+  }
+}
+
 interface RuntimeExperimentViewSnapshotResult {
   readonly snapshotPosition: RuntimePosition
   readonly experimentView: FrontendExperimentView | null

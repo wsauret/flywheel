@@ -284,7 +284,7 @@ The experiment design command moves the session into a new worktree on its own b
 
 ## PI-AGENT-013: Experiment loops measure, keep, and revert autonomously
 
-An experiment loop runs without further prompts. The agent proposes one change at a time. Flywheel itself runs the measure command on each attempt and the checks after each passing measurement. It records every run and commits only kept attempts that pass checks. It reverts discarded, crashed, or checks-failed attempts. The loop cannot write protected paths or read sealed paths. Every client shows live results with the best kept result and a noise-floor confidence score. Only a user stop, the charter's iteration cap, or a stall from repeated failures ends the loop. It never destroys work outside its working tree.
+An experiment loop runs without further prompts. The agent proposes one change at a time. Flywheel itself runs the measure command on each attempt and the checks after each passing measurement. It records every run and commits only kept attempts that pass checks. It reverts discarded, crashed, or checks-failed attempts. The loop cannot write protected paths or read sealed paths. Every client shows live results, best kept progress by attempt and noise-floor confidence. Only a user stop, the charter's iteration cap, or a stall from repeated failures ends the loop. It never destroys work outside its working tree.
 
 ## PI-AGENT-014: Kept experiments become reviewable branches
 
