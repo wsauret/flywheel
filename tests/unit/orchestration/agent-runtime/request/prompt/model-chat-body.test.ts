@@ -400,6 +400,12 @@ describe("chat body", () => {
     expect(independent).toContain("including a procedure named by path");
     expect(independent).toContain("comparison pattern if `workflow-authoring` offers it and the procedure permits it");
     expect(trialPrompt("design-by-experiment")).not.toContain("Choosing between approaches");
+    const optimization = (off?: string) => build("claude-sonnet-5.5", {
+      tools: ["skill", "bash", "optimize"].filter((tool) => tool !== off).map((tool) => spec(tool)),
+      skills: off === "design-by-experiment" ? [] : ["design-by-experiment"],
+    });
+    expect(optimization()).toContain("load `design-by-experiment` and use `optimize`");
+    for (const missing of ["skill", "bash", "optimize", "design-by-experiment"]) expect(optimization(missing)).not.toContain("`optimize`");
     for (const missing of ["workflow", "workflow-authoring", "bash", "read", "list"]) {
       const local = trialPrompt(missing);
       expect(local).toContain("first load `design-by-experiment`");
@@ -482,6 +488,11 @@ describe("chat body", () => {
       [{ kind: "unattended-chat" }, { promptKind: "chat", unattended: true }],
       [{ kind: "headless-task", prompt: { kind: "assembled", corePrompt: "You are a helpful AI Agent." } }, { promptKind: "headless" }],
     ];
+    for (const [purpose, kind] of purposes) {
+      if (purpose.kind !== "subagent" && purpose.kind !== "workflow-agent") continue;
+      const assigned = buildSystemPrompt(promptOptions({ corePrompt, ...kind, purpose, tools: [spec("skill"), spec("bash"), spec("optimize")], skills: ["design-by-experiment"] }));
+      expect(assigned).toContain("load `design-by-experiment` and use `optimize`");
+    }
     const expected: readonly (readonly [model: string, blocks: readonly string[]])[] = [
       ["gpt-6.3-astra", ["gpt-6.3-codex", "corrections", "quiet-caveats"]],
       ["gpt-6.2-sol", ["gpt-6.2-codex", "corrections", "quiet-caveats"]],

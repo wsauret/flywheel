@@ -54,6 +54,7 @@ const SynchronousBashResultDetailsSchema = Schema.Struct({
   /** The command is a search that ran correctly and found no match (PI-INTERACTION-238). Absent for every other
    *  command and in a result recorded before the field existed, so it needs no conversion. */
   noMatch: Schema.optionalKey(Schema.Literal(true)),
+  hiddenFailure: Schema.optionalKey(Schema.Literal(true)),
   /** What a mutating command did to the project; absent for every other command. */
   mutationEvidence: Schema.optionalKey(MutationEvidenceSchema),
 });
@@ -77,6 +78,7 @@ const BashResultDetailsSchema = Schema.Union([
 
 const BashResultDetailsProjectionSchema = Schema.Struct({
   exitCode: Schema.optionalKey(Schema.Number),
+  hiddenFailure: Schema.optionalKey(Schema.Literal(true)),
   noMatch: Schema.optionalKey(Schema.Literal(true)),
   durationMs: Schema.optionalKey(Schema.Number),
   background: Schema.optionalKey(Schema.Boolean),
@@ -89,6 +91,7 @@ export function parseBashResultDetails(value: unknown): BashResultDetails {
   const parsed = Schema.decodeUnknownSync(BashResultDetailsSchema, { onExcessProperty: "error" })(value);
   return {
     ...("exitCode" in parsed ? { exitCode: parsed.exitCode } : {}),
+    ...("hiddenFailure" in parsed ? { hiddenFailure: parsed.hiddenFailure } : {}),
     ...("noMatch" in parsed ? { noMatch: parsed.noMatch } : {}),
     ...("durationMs" in parsed ? { durationMs: parsed.durationMs } : {}),
     ...("background" in parsed ? { background: parsed.background } : {}),

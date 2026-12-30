@@ -13,6 +13,8 @@ import { envelopeKeys } from "../../../src/workflows/output-contract/grammar.js"
 import { workflowCompletionContent } from "../../../src/workflows/vm/recovery/workflow-completion.js"
 import { REGISTERED_REDUCERS } from "../../../src/workflows/reducers/registry.js"
 import { offeredSkillResources, readSkillResource } from "../../../src/workflows/skills/skill-context.js"
+import { resolveWorkflowAgents } from "../../../src/workflows/definitions/agent-resolution.js"
+import { authoredGuardrailLimits, compileWorkflowControl } from "../../../src/workflows/vm/compile/compile.js"
 import { decodeWorkflowFile } from "../../../src/workflows/vm/admission/workflow-file.js"
 import {
   MAX_ATTEMPTS_CEILING, WorkflowFileSchema, agentRecords,
@@ -36,8 +38,11 @@ function loadExample(name: string, content?: string) {
   return workflow
 }
 
+const sourceDigest = new Bun.CryptoHasher("sha256").update("x => x").digest("hex")
+
 /** The tool results of the submitting agent, which its quotes must occur in. */
 const TOOL_RESULTS = [
+  { toolUseId: "toolu_hash", toolName: "bash", text: sourceDigest },
   { toolUseId: "toolu_score", toolName: "bash", text: "scan: 0 hits / 5 requests" },
   { toolUseId: "toolu_read", toolName: "read", text: "11|storage.save(draft)\n12|editor.clear(draft)" },
   { toolUseId: "toolu_bash", toolName: "bash", text: "error: no device attached\n[exit code: 1]" },
@@ -238,6 +243,36 @@ describe("the workflow-authoring reference", () => {
     for (const tool of ["workflow", "bash", "read", "list"]) expect(available([...local, tool])).toBe(false)
     const resource = readSkillResource(skill, path, 0, WORKFLOW_FILE_MAX_BYTES, term => !local.includes(term))
     expect(loadExample("compare-experiments", resource.content).id).toBe("compare-experiments")
+  })
+
+  it("schedules only requested builders before one comparison and requires source or a blocker", async () => {
+    const sessionDir = realpathSync(temporary("flywheel-comparison-"))
+    const revision = repoDefinitions().captureRevision()
+    const staged = stagedWorkflowContent(sessionDir, read("examples/compare-experiments.workflow.yaml"))
+    const loaded = await readPathWorkflow({ ...staged, sessionDir, revision })
+    if (!loaded.ok) throw new Error(JSON.stringify(loaded))
+    const { workflow } = loaded
+    const builds = [{ name: "recency" }, { name: "frequency" }]
+    const contenders = [{ name: "original", mechanism: "FIFO" }, ...builds.map(({ name }) => ({ name, mechanism: name }))]
+    const input = { contenders, workload: "Hot and scan.", criteria: "More hits.", constraints: "Offline." }
+    const agents = resolveWorkflowAgents(workflow)
+    if (!workflow.inputContract) throw new Error("Missing comparison input")
+    for (const launch of [input, { ...input, builds }]) {
+      const decoded = decodeWorkflowInput(workflow.inputContract, launch)
+      if (decoded._tag === "Failure") throw new Error(JSON.stringify(decoded.failure))
+      const control = compileWorkflowControl(workflow, agents, revision, authoredGuardrailLimits(workflow), decoded.success)
+      const attempts = control.graph.nodes.flatMap(node => node.kind === "agent" ? [node.definitionId] : [])
+      expect(attempts).toEqual("builds" in launch ? ["build", "build", "trials", "evaluate"] : ["trials", "evaluate"])
+    }
+    const submit = exampleOutput(workflow, "build")
+    const ready = { status: "ready", source: "x => x", digest: sourceDigest }
+    for (const artifact of [ready, { status: "blocked", reason: "Base changed." }]) {
+      const payload = { summary: "Recency", artifact, deviations: [] }
+      const accepted = artifact.status === "ready" ? { ...artifact, digest: { verified: true } } : artifact
+      expect(await submit(payload)).toMatchObject({ ok: true, payload: { artifact: accepted } })
+    }
+    expect(await submit({ summary: "Recency", artifact: { ...ready, source: undefined }, deviations: [] }))
+      .toMatchObject({ ok: false, problems: [{ path: "artifact.source" }] })
   })
 
   it("keeps measured zeros distinct from unscored cases in a comparison", async () => {

@@ -67,7 +67,7 @@ function plan(kernel: Partial<KernelToolDeps> = {}, runtimes: RuntimeEntries = [
 
 const expected = {
   core: ["apply_patch", "bash", "edit", "fetch.script", "glob_files", "list", "read", "read_file", "search", "write", "write_file"],
-  ambient: ["change_directory", "handoff", "list_sessions", "message_session", "models", "init_experiment", "log_experiment", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "papercut_dispose", "papercut_log", "process.native", "run_experiment", "skill"],
+  ambient: ["change_directory", "handoff", "list_sessions", "message_session", "models", "optimize", "init_experiment", "log_experiment", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "papercut_dispose", "papercut_log", "process.native", "run_experiment", "skill"],
   "opt-in": ["artifact", "computer", "definition_overrides", "generate_image", "memory", "recall", "skill_manage", "ask_user", "code", "code.llm", "subagent", "subagent.script", "web", "workflow"],
 } as const;
 const categories = ["core", "ambient", "opt-in"] as const;
@@ -134,6 +134,7 @@ const normalRunnerContracts: readonly RunnerContract[] = [
     exposed: ["read", "search", "change_directory", "handoff", "list_sessions", "message_session", "papercut_dispose", "papercut_log", "process", "code", "web"],
     omitted: {
       bash: "not in selected allowlist",
+      optimize: "optimization requires bash",
       edit: "not in selected allowlist",
       list: "not in selected allowlist",
       write: "not in selected allowlist",
@@ -153,7 +154,7 @@ const normalRunnerContracts: readonly RunnerContract[] = [
   {
     name: "general clone",
     selected: [...defaultCore, "definition_overrides", "memory", "skill", "skill_manage", "code", "web", "handoff"],
-    exposed: [...defaultCore, "change_directory", "handoff", "list_sessions", "message_session", "papercut_dispose", "papercut_log", "process", "code", "web"],
+    exposed: [...defaultCore, "optimize", "change_directory", "handoff", "list_sessions", "message_session", "papercut_dispose", "papercut_log", "process", "code", "web"],
     omitted: {
       ...missingSurfaceReasons,
       artifact: "not in selected allowlist",
@@ -269,7 +270,7 @@ describe("runtime tool exposure contract", () => {
      *  ends, parks, suspends or moves the turn, must be alone in its message, settles or reports to its own call in
      *  the conversation, or can outlast a script states `directOnly`: from a script it would report success and do
      *  nothing, or be cut. A new tool fails here until one of these lists names it. */
-    const everyCall = ["ask_user", "handoff", "change_directory", "code", "subagent", "workflow", "benchmark", "run_experiment", "init_experiment", "generate_image"];
+    const everyCall = ["ask_user", "handoff", "change_directory", "code", "subagent", "workflow", "benchmark", "optimize", "run_experiment", "init_experiment", "generate_image"];
     const someCalls = new Map([["process.native", ["wait", "resume"]], ["message_session", ["wait: true"]], ["artifact", ["watch on: true"]], ["skill", ["child-run"]],
       ["computer", ["click", "focus", "check", "uncheck", "clickPoint", "type", "fill", "select", "scroll", "press", "focusWindow"]]]);
     const scriptable = [

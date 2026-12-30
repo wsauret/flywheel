@@ -25,6 +25,8 @@ describe("capability branches of bundled skill packages", () => {
       { id: "worktree-lifecycle", term: "persona:ship", text: "dispatch `ship` once without forked history", kept: "publish the selected files yourself from the existing worktree" },
       { id: "design", term: "subagent", text: "Also offer `Advisor review first`; on it, ask the Advisor whether the design and route need a material change.", kept: "ask the person to choose `Approve and continue` or `Revise design`, where `Revise design` takes their text.\nA text answer that rejects the approach" },
       { id: "implementation-planning", term: "bash", text: "Bound a slow command with the bash tool's timeout parameter.", kept: "never prefix the `timeout` shell utility, which is absent on macOS." },
+      { id: "design-by-experiment", term: "optimize", text: "`optimize`", kept: "Replay the current approach first" },
+      { id: "design-by-experiment", term: "bash", text: "METRIC name=value", kept: "Replay the current approach first" },
     ];
     for (const branch of branches) {
       const skill = bundled.get(branch.id);

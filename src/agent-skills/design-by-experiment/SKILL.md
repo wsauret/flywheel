@@ -1,10 +1,20 @@
 ---
-description: Use to benchmark alternatives or when a real run can decide between designs, algorithms or rules.
+description: Use to optimize a measurable outcome or benchmark competing designs, algorithms or rules.
 ---
 
 # Design by experiment
 
 Keep the person's decisions fixed. Follow project procedures, including instructions named by path. Respect permissions, approvals and spending limits. One owner sets the comparison and makes the recommendation. If assigned one part, do only that part and return the evidence in the requested format.
+{{if:optimize&bash}}
+
+**Small optimization.** When you own a measurable improvement, use these steps instead of the full comparison below. For advice only, change nothing. For independent structural alternatives, use the full comparison. Never start a long experiment unless the person chooses it.
+
+1. Inspect the real task and existing benchmarks. Clarify only an ambiguity that could change the choice. Fix a representative workload. Independently measure a separate case on the original that could defeat the improvement. Preserve the original source and unrelated work.
+2. Call `optimize` with `action: baseline` before editing. Set `cwd` to the copy you will edit if it is not the current directory. Put the outcome, workload, scope, required behavior and stopping limit in `brief`. Set `metric`, `unit`, `direction` (`lower` or `higher`), and the `measure` and `checks` commands. Have `measure` print `METRIC name=value` from the real run. Use scratch for any adapter. Set `deterministic` to false for variable measures such as timings, true only for exact measures such as byte counts.
+3. Start from the best passing version. Make one reversible change. Call `action: trial` with its `idea`. Keep the workload, conditions and checks fixed. The tool repeats close wins. Only a gain beyond variation with passing checks qualifies. A tie, regression, failed check or missing result cannot win. Undo only your own losing edits.
+4. The tool records the baseline, best and latest trial, not source. After interruption, read `action: status` and check the files before continuing. Do not restart automatically or reuse another task's baseline.
+5. Stop at the goal, the limit or no informative next trial. Verify the actual final code against the original on both cases. Report the gain, median and range for variable measures, costs and gaps. Keep the original if no gain holds. Return to the surrounding task.
+{{end}}
 
 Skip routine work and settled choices. If one fact decides, use one focused probe. Keep small local comparisons in one task. If you cannot run a test, mark its prediction untested.
 {{if:skill:research}}

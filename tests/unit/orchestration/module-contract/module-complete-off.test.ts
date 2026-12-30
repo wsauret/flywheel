@@ -85,7 +85,7 @@ const COMPLETE_OFF_ROWS: CompleteOffTable = {
   "definition-overrides": { contributions: { tools: ["definition_overrides"], settings: ["definition-overrides"] } },
   discovery: { contributions: { tools: ["list", "search"] } },
   experiments: {
-    contributions: { tools: ["init_experiment", "run_experiment", "log_experiment"], promptFragments: ["experiments-active"], definitions: ["experiments"], settings: ["experiments"], commands: ["experiment"] },
+    contributions: { tools: ["optimize", "init_experiment", "run_experiment", "log_experiment"], promptFragments: ["experiments-active"], definitions: ["experiments"], settings: ["experiments"], commands: ["experiment"] },
     observers: ["chat"],
     gates: ["toolExecution", "toolExposure"],
   },

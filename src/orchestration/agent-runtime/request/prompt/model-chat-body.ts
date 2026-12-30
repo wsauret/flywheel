@@ -96,6 +96,12 @@ const session = (has: CapabilityCheck): string => `# This session
 - Your replies render as GitHub-flavored Markdown.
 - ${longSessionRule(`Flywheel resets the context, and you continue from your session notes${has("recall") ? " and the recorded history" : ""}`)}`;
 
+function optimizationCue(has: CapabilityCheck): readonly SectionRun[] {
+  return has("optimize") && has("bash") && has("skill:design-by-experiment")
+    ? inSection("method", has, "- When you own a small optimization with a measurable goal, such as startup time or memory use, load `design-by-experiment` and use `optimize` before editing. Start the comparison yourself, even for one task in a longer chat.")
+    : [];
+}
+
 function comparisonCue(has: CapabilityCheck): readonly SectionRun[] {
   if (!has("skill:design-by-experiment")) return [];
   const pattern = has("workflow") && has("skill:workflow-authoring") && has("bash") && has("read") && has("list")
@@ -106,6 +112,7 @@ function comparisonCue(has: CapabilityCheck): readonly SectionRun[] {
 
 const acting = (has: CapabilityCheck): readonly SectionRun[] => joinRuns([
   inSection("basics", has, "# Acting"),
+  optimizationCue(has),
   comparisonCue(has),
   inSection("autonomy", has, `- ${ACT_WHEN_READY}`, `- ${KEEP_GOING}`),
   inSection("permissions", has, `- ${PERMISSION_THRESHOLD}${publishes(has) ? PUBLICATION_AUTHORITY : ""}`, `- ${PERMISSION_SCOPE}`),
@@ -489,5 +496,5 @@ export function renderChatBody(blocks: ModelGuidance["chat"], has: CapabilityChe
  *  states its assumptions in its handoff. */
 export function renderAgentGuidance(blocks: ModelGuidance["agent"], hasParentChannel: boolean, has: CapabilityCheck): readonly SectionRun[] {
   const opening = `- No person reads your messages while you work, and ending a turn with only a message never pauses your work.${hasParentChannel ? "" : " No parent can answer during this run. When a choice needs the design, decide on your own judgment and state each assumption in your handoff."}`;
-  return joinRuns([finishing("agent", opening, has), ...blocks.map((block) => inSection("model-tuning", has, typeof block === "string" ? AGENT_BLOCKS[block] : renderCodexPassages(block, "agent")))], "\n\n");
+  return joinRuns([finishing("agent", opening, has), optimizationCue(has), ...blocks.map((block) => inSection("model-tuning", has, typeof block === "string" ? AGENT_BLOCKS[block] : renderCodexPassages(block, "agent")))], "\n\n");
 }

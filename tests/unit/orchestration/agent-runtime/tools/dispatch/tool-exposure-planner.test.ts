@@ -141,6 +141,19 @@ function decisionProperties(planned: Awaited<ReturnType<typeof planToolExposure>
 }
 
 describe("planToolExposure", () => {
+  it("refuses optimize after a live shell disable but omits it when the shell was never selected", async () => {
+    const kernel = { treeHosted: true, capabilities: ALL_CAPABILITIES, moduleSnapshot: composeFirstPartyModules() };
+    const live = composeFirstPartyModules(undefined, ["bash"]);
+    const narrowed = await plan(kernel, [], { live });
+    expect(narrowed.usable.has("optimize")).toBe(false);
+    const call = prepareToolCall({ id: "c", name: "optimize", input: { action: "status" } }, narrowed.tools, admitEveryTool);
+    const result = await executePreparedTool(call, makeContext());
+    expect(result.outcome).toBe("error");
+    expect(result.content).toContain("disabled_modules");
+    const selected = await plan(kernel, [], { live, selected: new Set(["read"]) });
+    expect(selected.tools.has("optimize")).toBe(false);
+  });
+
   it("binds the handoff validation schema without advertising the private fields", async () => {
     const schema: HandoffToolSchema = {
       input: { type: "object", properties: { verdict: { type: "string" } }, required: ["verdict"] },
@@ -517,7 +530,7 @@ describe("native registry planning", () => {
       persistentProcesses: true,
     }, [], { selected: new Set(["bash", "process", "edit", "list", "read", "search", "write"]) });
 
-    expect([...planned.tools.keys()]).toEqual(["bash", "edit", "list", "read", "search", "write", "process", "change_directory", "papercut_log", "papercut_dispose"]);
+    expect([...planned.tools.keys()]).toEqual(["bash", "edit", "list", "read", "search", "write", "process", "change_directory", "papercut_log", "papercut_dispose", "optimize"]);
     expect(planned.omitted).toContainEqual({ name: "ask_user", reason: "not in selected allowlist" });
     expect(planned.tools.get("read")?.description).toContain("Images (PNG, JPG, GIF, WebP)");
     expect(planned.registrationIdentities.get("process")).toBe("process");
@@ -595,6 +608,7 @@ describe("every registered tool schema", () => {
     const { tools } = await plan({ capabilities: ALL_CAPABILITIES }, [["experiments", experimentsRuntime()], ["definition-overrides", definitionOverridesRuntime()]]);
     const requiredInputs = {
       definition_overrides: "action",
+      optimize: "action",
       init_experiment: "name, metric_name, measure_command, work_dir",
       log_experiment: "commit, metric, status, theme, description",
     };

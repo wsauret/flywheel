@@ -351,7 +351,7 @@ describe("command invocation", () => {
     const tools = contributedToolIdentities(composition)
     // The tools an active experiment omits from the chat's next request, as its exposure gate omits them.
     const omitted = experimentToolOmissions({ active: true, initialized: true, workDir: ctx.baseDir, protectedPaths: [], sealedPaths: ["metric.ts"] })
-    expect([...omitted.keys()].toSorted()).toEqual(["bash", "subagent"])
+    expect([...omitted.keys()].toSorted()).toEqual(["bash", "optimize", "subagent"])
     const run = async (usable: ReadonlySet<string>) => {
       const sent: ChatInputLike[] = []
       const check = agentCapabilityCheck(usable, all.snapshot(), undefined)

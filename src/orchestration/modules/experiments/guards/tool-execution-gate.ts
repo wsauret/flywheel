@@ -33,6 +33,7 @@ export const experimentToolExecutionGate: ToolExecutionGate = async (input): Pro
     ? experimentGuard(await createExperimentProjection(input.projectionReader, input.sessionId).replay(), input.executionCwd)
     : await input.modules.get(experimentsRuntime)?.guard()
   if (!guard?.active) return { kind: "allow" }
+  if (input.tool === "optimize") return { kind: "veto", reason: ACTIVE_LOOP }
   if (!guard.initialized && !beforeInitAllowed(input)) return veto("experiment is not initialized", guard.workDir)
 
   if (input.tool === "edit" || input.tool === "write" || input.tool === "generate_image") {
@@ -77,10 +78,15 @@ export const experimentToolExecutionGate: ToolExecutionGate = async (input): Pro
   return { kind: "allow" }
 }
 
+const ACTIVE_LOOP = "Use the active experiment loop instead of an in-chat comparison."
+
 /** Request-planning omissions required to keep charter boundaries honest. */
 export function experimentToolOmissions(snapshot: ExperimentGuardSnapshot): ReadonlyMap<string, string> {
   const omissions = new Map<string, string>()
   if (snapshot.sealedPaths.length > 0) omissions.set("bash", "sealed experiment paths cannot be exposed to a shell")
-  if (snapshot.active) omissions.set("subagent", "active experiment policy cannot be delegated")
+  if (snapshot.active) {
+    omissions.set("subagent", "active experiment policy cannot be delegated")
+    omissions.set("optimize", ACTIVE_LOOP)
+  }
   return omissions
 }

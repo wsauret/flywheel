@@ -473,7 +473,7 @@ describe("capability render matrix", () => {
       const original = allOn.find((request) => request.purpose === purpose)!;
       const sharedOf = (rendered: readonly Rendered[]) => rendered.filter((entry) => entry.shared).map((entry) => `${entry.surface}\n${entry.text}`);
       const modelsTool = (rendered: readonly Rendered[]) => rendered.filter((entry) => entry.surface.startsWith("tool models "));
-      for (const id of ["subagents", "workflows", "web", "recall"]) {
+      for (const id of ["subagents", "workflows", "web", "recall", "bash"]) {
         const live = selection([id]);
         const off = turnedOff(live);
         const narrowed = await render(capture, live, purpose);

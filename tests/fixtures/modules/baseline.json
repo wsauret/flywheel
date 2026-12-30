@@ -1343,6 +1343,44 @@
           "kind": "omitted",
           "reason": "no experiment session available"
         }
+      },
+      {
+        "name": "optimize",
+        "tool": "optimize",
+        "policy": {
+          "action": "shell_exec",
+          "personaBaseline": false
+        },
+        "category": "ambient",
+        "capabilities": [],
+        "cloneInheritance": "reconstruct",
+        "learningReviewExecutable": false,
+        "semanticBundle": null,
+        "creation": {
+          "kind": "unusable",
+          "reason": "no session shell runtime available",
+          "tool": {
+            "name": "optimize",
+            "action": "shell_exec",
+            "description": "Call alone. baseline starts or replaces a comparison: give brief (goal, workload, scope, limits), metric, unit, direction, measure and checks. Use non-mutating commands. measure must print METRIC name=value for the named metric. Three samples, then checks; set deterministic only for an exact single sample. trial takes only idea and repeats that procedure on your edits. Beat the best median by more than the largest spread. A gain below twice that spread gets three more samples before checks. status reads the current branch without running commands. No files are saved or restored.",
+            "promptGuidelines": [],
+            "promptExamples": null,
+            "codeMode": null,
+            "directOnly": "A comparison records its result on its own conversation branch.",
+            "scriptResult": null,
+            "codeModeOutput": null,
+            "gateAdmission": "none",
+            "execution": {
+              "mode": "foreground",
+              "traceKind": "tool"
+            },
+            "deferUntilAssistantCommitted": true,
+            "isConcurrencySafe": false,
+            "uncappedOutput": false,
+            "validatesOwnInput": false,
+            "unboundedDuration": false
+          }
+        }
       }
     ]
   },

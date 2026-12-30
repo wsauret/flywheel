@@ -244,6 +244,8 @@ describe("experiment omissions in the exposure plan", () => {
     expect((await plan({ active: false, initialized: true, workDir: "/repo", protectedPaths: [], sealedPaths: ["secret/**"] })).tools.has("bash")).toBe(true)
     const unsealed = await plan({ active: true, initialized: true, workDir: "/repo", protectedPaths: [], sealedPaths: [] })
     expect(unsealed.tools.has("bash")).toBe(true)
+    expect(unsealed.tools.has("optimize")).toBe(false)
+    expect(await experimentToolExecutionGate(input("optimize", { action: "trial" }))).toMatchObject({ kind: "veto" })
     expect(unsealed.omitted).toContainEqual({ name: "subagent", reason: "active experiment policy cannot be delegated" })
   })
 })

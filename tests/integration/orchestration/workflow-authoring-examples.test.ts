@@ -187,7 +187,8 @@ const SWARM = "swarm.workflow.yaml"
 const COMPARE = "compare-experiments.workflow.yaml"
 const COMPARISON_INPUT = {
   workload: "scan: ABCDE, hot: AAAAA. Empty two-slot cache for each.",
-  contenders: [{ name: "baseline", mechanism: "FIFO" }, { name: "recency", mechanism: "LRU" }],
+  builds: [{ name: "recency" }, { name: "frequency" }],
+  contenders: [{ name: "baseline", mechanism: "FIFO" }, { name: "recency", mechanism: "LRU" }, { name: "frequency", mechanism: "LFU" }],
   baseline: "FIFO: scan 0/5, hot 4/5 hits.",
   scorer: "score.js",
   criteria: "Increase hits on hot without losing hits on scan.",
@@ -288,7 +289,7 @@ phases:
   const SEES = {
     [QUORUM]: { triage: ["reviews"] },
     [BUILD_REVIEW]: { triage: ["quality", "elegance"], fix: ["build", "triage", "checks"], verify: ["build", "triage", "checks"] },
-    [COMPARE]: { evaluate: ["trials"] },
+    [COMPARE]: { trials: ["build"], evaluate: ["build", "trials"] },
     "curated-variants.workflow.yaml": { compare: ["variants"] },
     [BY_ANGLE]: { triage: ["finders"], report: ["finders", "triage", "judge"] },
     "judge-panel.workflow.yaml": { judges: ["drafts"], synthesize: ["drafts", "judges"] },
@@ -533,6 +534,7 @@ phases:
         for (const input of [inline, COMPARISON_INPUT]) expect(decodeWorkflowInput(contract, input)).toMatchObject({ success: input })
         expect(decodeWorkflowInput(contract, { ...inline, contenders: inline.contenders.slice(0, 1) }))
           .toMatchObject({ failure: [expect.stringMatching(/^input\.contenders:/u)] })
+        expect(items.get("build")).toEqual(COMPARISON_INPUT.builds)
         expect(contexts.get("trials")?.map((context) => context.request?.input)).toEqual([COMPARISON_INPUT])
         const evaluation = contexts.get("evaluate")?.[0]
         expect(evaluation?.request?.input).toEqual(COMPARISON_INPUT)

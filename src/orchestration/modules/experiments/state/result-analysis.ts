@@ -23,7 +23,7 @@ export function isBetter(current: number, best: number, direction: MetricDirecti
   return direction === "lower" ? current < best : current > best;
 }
 
-function sortedMedian(values: readonly number[]): number {
+export function sortedMedian(values: readonly number[]): number {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);

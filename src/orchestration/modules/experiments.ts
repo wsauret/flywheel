@@ -17,6 +17,7 @@ import { experimentsProtocol } from "../../protocol/modules/experiments.js"
 import { moduleProtocol } from "../app-service/module-protocol-host.js"
 import { createExperimentsProtocol, experimentsBackgroundReaders } from "./experiments/protocol.js"
 import { createExperimentsRuntime, experimentsRuntime, type ExperimentsRuntime } from "./experiments/runtime.js"
+import { optimizationTool } from "./experiments/tools/optimize.js"
 import { runExperimentShellCommand } from "./experiments/tools/run-experiment.js"
 
 /** One experiment tool. `form.shortForm` is the one line of a tool that every tree offers in short form
@@ -58,6 +59,31 @@ export const experimentsModule = {
   contributions: [
     { domain: "measurements", id: "experiments", value: { measuredIn: measuredInExperiment } },
     { domain: "skillChildGrants", id: "experiments-finalize", value: { order: 0, create: ({ modules, revision }) => modules.get(experimentsRuntime)?.finalizeGrant(revision) } },
+    { domain: "tools", id: "optimize", value: { kind: "tool", name: "optimize", declaration: {
+      category: "ambient",
+      action: "shell_exec",
+      cloneInheritance: "reconstruct",
+      learningReviewExecutable: false,
+      semanticBundle: null,
+      personaBaseline: false,
+      registryOrder: 95,
+      shortForm: { trees: "always", summary: "Measure a small optimization in chat. Start with a baseline before editing, then compare each trial with the best passing result." },
+      registrations: {
+        optimize: {
+          capabilities: [],
+          create: ({ kernel }) => {
+            const tool = optimizationTool()
+            if (!kernel.shell || !kernel.foregroundBashHold) return { unusable: { tool, reason: "no session shell runtime available" } }
+            return {
+              tool,
+              refine: (planned) => planned.has("bash")
+                ? { tool: optimizationTool(planned), requiresGrant: "bash" }
+                : { reason: "optimization requires bash" },
+            }
+          },
+        },
+      },
+    } } },
     { domain: "tools", id: "init_experiment", value: { kind: "tool", name: "init_experiment", declaration: declaration("init_experiment", "shell_exec", "initExperiment", 92, { shortForm: "Initialize the active experiment from its approved charter and measure its baseline and noise floor." }) } },
     // run_experiment stays in full form: its call with no arguments is a real measurement, and a short-form tool
     // answers such a call with its contract and runs nothing (ARCH-TOOLS-058).

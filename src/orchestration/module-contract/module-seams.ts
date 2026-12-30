@@ -684,7 +684,12 @@ export interface ToolDeps {
 /** A tool's final form once every registration is constructed: the tool it
  *  settles on given the planned set, or the reason it withdraws. */
 type RefinedTool =
-  | { readonly tool: RuntimeTool; readonly reason?: undefined }
+  | {
+    readonly tool: RuntimeTool
+    readonly reason?: undefined
+    /** A planned tool whose grant this tool also needs for nested dispatch. */
+    readonly requiresGrant?: string
+  }
   | { readonly tool?: undefined; readonly reason: string }
 
 /** One namespace of code-only tools, by the name that starts the names of its tools. */

@@ -49,7 +49,7 @@ function shell({ code, recorded, output = "text\n", platform = "linux" }: Run, e
 async function settle(command: string, run: Run) {
   const { def, context, scratchDir } = shell(run);
   const result = await dispatchTool(def, { command }, context);
-  return { content: String(result.content), noMatch: parseBashResultDetails(result.details).noMatch, files: readdirSync(scratchDir).filter((name) => name.startsWith("flywheel-agent-")) };
+  return { content: String(result.content), ...parseBashResultDetails(result.details), files: readdirSync(scratchDir).filter((name) => name.startsWith("flywheel-agent-")) };
 }
 
 const hidden = (codes: string) => `[${codes.includes(" and ") ? "Earlier commands" : "An earlier command"} of the last pipeline failed with exit code${codes.includes(" and ") ? "s" : ""} ${codes}. Exit code 0 is from its last command.]`;
@@ -66,8 +66,9 @@ describe("a failure that a pipeline hides", () => {
     // The last pipeline is not the last statement, so its programs are unknown.
     ["if true; then make | tail; fi", "0 2 0 ", "2"],
   ])("names the exit code of an earlier stage: %s", async (command, recorded, codes) => {
-    const { content, files } = await settle(command, { code: 0, recorded });
+    const { content, files, hiddenFailure } = await settle(command, { code: 0, recorded });
     expect(content).toBe(`text\n${hidden(codes)}\n[exit code: 0]`);
+    expect(hiddenFailure).toBe(true);
     expect(files).toEqual([]);
   });
 
@@ -86,7 +87,8 @@ describe("a failure that a pipeline hides", () => {
     ["false | true", "0 3"],
     ["false | true", "0 three 0 "],
   ])("adds no line: %s, recorded %p", async (command, recorded) => {
-    const { content } = await settle(command, { code: 0, ...(recorded === undefined ? {} : { recorded }) });
+    const { content, hiddenFailure } = await settle(command, { code: 0, ...(recorded === undefined ? {} : { recorded }) });
+    expect(hiddenFailure).toBeUndefined();
     expect(content).toBe("text\n[exit code: 0]");
   });
 

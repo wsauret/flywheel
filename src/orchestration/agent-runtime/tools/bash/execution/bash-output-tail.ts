@@ -532,7 +532,7 @@ export function settledForegroundResult(input: {
   return {
     content: commandOutput === "" ? exitLine : `${commandOutput}\n${exitLine}`,
     outcome: timedOut ? "error" : "ok",
-    details: { background: false, exitCode, durationMs, ...(noMatch ? { noMatch } : {}) },
+    details: { background: false, exitCode, durationMs, ...(noMatch ? { noMatch } : {}), ...(hiddenFailure ? { hiddenFailure: true } : {}) },
     commandOutput: { output: commandOutput },
     ...recovery,
     ...(output.executionOutputTail ? { executionOutputTail: output.executionOutputTail } : {}),

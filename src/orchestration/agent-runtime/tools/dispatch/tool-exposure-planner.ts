@@ -206,13 +206,14 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
     if (!tools.has(name)) omitted.push({ name, reason: CONTRACT_MISMATCH_REASON });
   }
 
-  // Every refinement settles against the same planned set, so no tool decides
-  // from another tool's settlement. An unusable tool is advertised only to
-  // keep the tree's tool list whole, so it carries no channel or authority.
-  const planned: ReadonlyMap<string, RuntimeTool> = new Map([...tools].filter(([name]) => !unusable.has(name)));
+  // Refusals keep the tree's advertised dependencies, but callable tools
+  // cannot use them as channels. Both views precede all refinements.
+  const advertised = new Map(tools);
+  const planned = unusable.size === 0 ? advertised : new Map([...advertised].filter(([name]) => !unusable.has(name)));
   for (const { name, refine, form, unusable: refusal } of refinements) {
-    const settled = refine(planned);
+    const settled = refine(refusal === undefined ? planned : advertised);
     if (settled.tool) {
+      if (settled.requiresGrant && ungranted.has(settled.requiresGrant)) ungranted.add(name);
       const tool = form(settled.tool);
       tools.set(name, refusal === undefined ? tool : unusableTool(tool, refusal));
     } else {

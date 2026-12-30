@@ -5,6 +5,13 @@ import type { ToolDisplay } from "../types.js";
  *  and a measurement run is a command whose output the row keeps. */
 export const experimentDisplays: readonly ToolDisplay[] = [
   {
+    name: "optimize",
+    action: "shell_exec",
+    displayName: "Optimize",
+    isOptimistic: false,
+    getDetail: (input) => singleLine(strField(input, "idea") ?? strField(input, "brief") ?? strField(input, "action") ?? "") ?? null,
+  },
+  {
     name: "init_experiment",
     action: "ui_meta",
     displayName: "Start Experiment",

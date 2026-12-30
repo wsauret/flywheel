@@ -19,7 +19,7 @@ Compose each brief's method in `dependencies`: `implementation` to change files,
 {{end}}
 
 {{if:workflow&bash&read&list}}
-For substantial comparisons, local or after synthesis, follow project rules and read `examples/compare-experiments.workflow.yaml`. Verify the baseline first. Use one builder and one scorer for related variants. Split only independent builds.
+For substantial comparisons, local or after synthesis, follow project rules and read `examples/compare-experiments.workflow.yaml`. Verify the baseline first. Supply `builds` only for independent alternatives. One `trials` agent measures all variants serially, including the original and adverse case.
 {{end}}
 
 ## 1. Why a workflow

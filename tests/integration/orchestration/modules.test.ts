@@ -365,11 +365,11 @@ describe("one runtime's optional capability surfaces", () => {
     const harness = await startHarness();
     const inFlight = composeRealmModuleSnapshot(harness.policy.state());
     const experimentSurface = (snapshot: ReturnType<typeof composeRealmModuleSnapshot>) => ({
-      tools: ["init_experiment", "run_experiment", "log_experiment"].filter((name) => toolRegistryFromComposition(snapshot).has(name)),
+      tools: ["init_experiment", "run_experiment", "log_experiment", "optimize"].filter((name) => toolRegistryFromComposition(snapshot).has(name)),
       command: snapshot.contributions.some((contribution) => contribution.domain === "commands" && contribution.id === "experiment"),
       continuation: snapshot.observers.some(({ seam }) => seam === "chat"),
     });
-    const admitted = { tools: ["init_experiment", "run_experiment", "log_experiment"], command: true, continuation: true };
+    const admitted = { tools: ["init_experiment", "run_experiment", "log_experiment", "optimize"], command: true, continuation: true };
     expect(experimentSurface(inFlight)).toEqual(admitted);
     expect(builtIn(harness, "experiment")).toBe(true);
 
