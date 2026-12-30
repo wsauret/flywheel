@@ -65,6 +65,7 @@ function entry(activeForegroundBashToolCallIds: readonly string[]): ChatSessionE
     activeSubagents: new Set(),
     waitingOnBackgroundWork: false,
     activeBackgroundCommands: [],
+    awaitedWork: [],
     activeForegroundBashToolCallIds,
   }
 }

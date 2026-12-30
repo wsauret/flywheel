@@ -85,9 +85,8 @@
    name and an agent name read in their own colours on every workflow
    surface, apart from the colours of the states. The line's width never
    depends on its parts, so the parts it drops to fit one row never change
-   the room it has: it takes what the controls leave, and on a phone a row
-   of its own above them. A line that still does not fit wraps at a part
-   instead of cutting a word. */
+   the room it has: it takes what the controls leave. A line that still does
+   not fit wraps at a part instead of cutting a word. */
 .workflow-agent-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-s1) var(--fw-s2); min-width: 0; padding-inline: var(--fw-workflow-inset); }
 .workflow-agent-line { flex: 1 1 0; min-width: 0; margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--fw-s3); font-size: var(--fw-text-sm); }
 /* A line that wraps at its parts. Each part's separator stands in a column
@@ -113,13 +112,8 @@
 .workflow-agent-part.agent-done { color: var(--fw-success); }
 .workflow-agent-part.agent-failed { color: var(--fw-error); }
 .workflow-agent-controls { display: flex; flex-wrap: wrap; max-width: 100%; justify-content: flex-end; align-items: center; gap: var(--fw-s2); margin-left: auto; }
-.workflow-agent-compact { display: none; }
-@container pane (max-width: 40rem) {
-  .workflow-agent-compact:not(:empty) { display: inline; }
-  .workflow-agent-position { color: var(--fw-fg-muted); font-size: var(--fw-text-sm); font-variant-numeric: tabular-nums; }
-  .workflow-agent-next[aria-keyshortcuts] { min-width: 44px; font-size: var(--fw-text-lg); }
-  .workflow-agent-line { flex-basis: 100%; }
-}
+/* A narrow pane shows the agent in the session header (PI-INTERACTION-304). */
+@container pane (max-width: 40rem) { .workflow-agent-chrome { display: none; } }
 /* Navigation within the run. */
 .workflow-agent-next {
   padding: 2px var(--fw-s2);

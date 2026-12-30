@@ -16,6 +16,9 @@ import type {
   Unsubscribe,
 } from "../../../protocol/runtime/app-service-types.js"
 import type { RuntimeSummaryProjection } from "./catalog/runtime-summary-projection.js"
+import type { WaitActivity } from "./catalog/wait-activity.js"
+import { isActiveActivity } from "../../../protocol/runtime/app-service-types.js"
+import { workingStep } from "./catalog/working-step.js"
 
 const DEFAULT_MAX_SNAPSHOT_HZ = 20
 
@@ -57,6 +60,8 @@ export interface FrontendProjectionDeps {
   readonly manager: SessionManager
   readonly projectRoot: string
   readonly summaries?: RuntimeSummaryProjection
+  /** What each chat waits on, for the step of a row whose own turn shows none. */
+  readonly waitActivity?: Pick<WaitActivity, "step" | "subscribe">
   readonly maxSnapshotHz?: number
 }
 
@@ -115,7 +120,7 @@ export function createFrontendProjection(deps: FrontendProjectionDeps): Frontend
     if (!entry) return null
     const metadata = await liveSessionMetadata(deps, sessionId)
     if (!metadata) return null
-    return listedRow(withRuntimeSummary(projectEntrySummary(sessionId, entry, metadata), summaries))
+    return listedRow(withRuntimeSummary(projectEntrySummary(sessionId, entry, metadata, deps.waitActivity), summaries))
   }
 
   async function catalogRow(sessionId: string): Promise<SessionCatalogRow | null> {
@@ -124,7 +129,7 @@ export function createFrontendProjection(deps: FrontendProjectionDeps): Frontend
     const metadata = await (entry ? liveSessionMetadata(deps, sessionId) : readSessionMetadata(deps, sessionId))
     if (!metadata) return null
     return listedRow(entry
-      ? withRuntimeSummary(projectEntrySummary(sessionId, entry, metadata), summaries)
+      ? withRuntimeSummary(projectEntrySummary(sessionId, entry, metadata, deps.waitActivity), summaries)
       : withRuntimeSummary(projectSessionCatalogRow(metadata), summaries))
   }
 
@@ -144,7 +149,7 @@ export function createFrontendProjection(deps: FrontendProjectionDeps): Frontend
     // initial diff baseline never pays a whole-catalog read.
     const initialRows = new Map(liveIds.flatMap((id) => {
       const entry = deps.sessionStore.get(id)
-      return entry ? [[id, { row: entrySummary(id, entry), inputs: catalogRowInputs(entry) }] as const] : []
+      return entry ? [[id, { row: entrySummary(id, entry, undefined, deps.waitActivity), inputs: catalogRowInputs(id, entry, deps.waitActivity) }] as const] : []
     }))
     const diffState: CatalogDiffState = {
       keyById: new Map(),
@@ -268,12 +273,18 @@ export function createFrontendProjection(deps: FrontendProjectionDeps): Frontend
       for (const sessionId of sessionIds) pendingStats.add(sessionId)
       notify()
     })
+    // The words of a waiting chat are a row input that no store entry of the chat holds.
+    const unsubscribeWaits = deps.waitActivity?.subscribe((sessionIds) => {
+      for (const sessionId of sessionIds) pendingLive?.add(sessionId)
+      notify()
+    })
     const unsubscribe = (): void => {
       disposed = true
       if (timer) clearTimeout(timer)
       unsubscribeStore()
       unsubscribeManager()
       unsubscribeSummaries()
+      unsubscribeWaits?.()
       subscriptions.delete(unsubscribe)
     }
     subscriptions.add(unsubscribe)
@@ -288,7 +299,7 @@ export function createFrontendProjection(deps: FrontendProjectionDeps): Frontend
     for (const id of listedLiveIds(deps.sessionStore)) {
       const entry = deps.sessionStore.get(id)
       const metadata = metadataById.get(id)
-      const live = entry && metadata ? listedRow(withRuntimeSummary(projectEntrySummary(id, entry, metadata), summaries)) : null
+      const live = entry && metadata ? listedRow(withRuntimeSummary(projectEntrySummary(id, entry, metadata, deps.waitActivity), summaries)) : null
       if (live) liveById.set(id, live)
     }
     const projected = [...metadataById.values()].flatMap((row) => {
@@ -397,7 +408,7 @@ function changedCatalogRow(
     state.children.add(id)
     return null
   }
-  const inputs = live ? catalogRowInputs(live) : undefined
+  const inputs = live ? catalogRowInputs(id, live, deps.waitActivity) : undefined
   const isLive = live !== undefined
   const known = state.keyById.has(id)
   const unchanged = known
@@ -409,7 +420,7 @@ function changedCatalogRow(
 
   const row = metadata
     ? listedRow(live
-      ? withRuntimeSummary(projectEntrySummary(id, live, metadata), deps.summaries)
+      ? withRuntimeSummary(projectEntrySummary(id, live, metadata, deps.waitActivity), deps.summaries)
       : withRuntimeSummary(projectSessionCatalogRow(metadata), deps.summaries))
     : null
   if (!row) return null
@@ -482,22 +493,22 @@ export function projectSessionView(view: SessionView, executionCwd: string, evid
 }
 
 
-function projectEntrySummary(id: string, entry: SessionEntry, metadata: DurableSessionCatalogRow): SessionRow {
+function projectEntrySummary(id: string, entry: SessionEntry, metadata: DurableSessionCatalogRow, waits: FrontendProjectionDeps["waitActivity"]): SessionRow {
   // A live chat states the directory that it moved to before its metadata catches up (ARCH-DIRECTORIES-009).
-  return mergeListMetadata(entrySummary(id, entry, metadata), entry.executionCwd === undefined ? metadata : { ...metadata, executionCwd: entry.executionCwd })
+  return mergeListMetadata(entrySummary(id, entry, metadata, waits), entry.executionCwd === undefined ? metadata : { ...metadata, executionCwd: entry.executionCwd })
 }
 
 /** The entry values `entrySummary` reads. Notices are replaced, never
  *  mutated, so identity tells a change. */
-function catalogRowInputs(entry: SessionEntry): readonly unknown[] {
-  return [entry.description, entry.shortDescription, entry.notices, entryActivity(entry), entry.startedAt, entry.executionCwd, entry.step]
+function catalogRowInputs(id: string, entry: SessionEntry, waits: FrontendProjectionDeps["waitActivity"]): readonly unknown[] {
+  return [entry.description, entry.shortDescription, entry.notices, entryActivity(entry), entry.startedAt, entry.executionCwd, entry.step, waits?.step(id)]
 }
 
 function sameInputs(a: readonly unknown[] | undefined, b: readonly unknown[] | undefined): boolean {
   return a === b || (a !== undefined && b !== undefined && a.length === b.length && a.every((value, index) => value === b[index]))
 }
 
-function entrySummary(id: string, entry: SessionEntry, metadata?: DurableSessionCatalogRow): CatalogRowWithoutExecutionCwd {
+function entrySummary(id: string, entry: SessionEntry, metadata: DurableSessionCatalogRow | undefined, waits: FrontendProjectionDeps["waitActivity"]): CatalogRowWithoutExecutionCwd {
   const common = {
     id,
     title: entry.description,
@@ -508,6 +519,9 @@ function entrySummary(id: string, entry: SessionEntry, metadata?: DurableSession
     totalsLoading: true,
     ...(entry.shortDescription !== undefined ? { shortTitle: entry.shortDescription } : {}),
   } as const
+  // Without the owner of the waits, the row keeps the step of the open turn alone.
+  // Each reader shows the step only while the chat works (`isWorkingStatus`), so the row states it whenever work is awaited.
+  const step = entry.kind !== "chat" ? undefined : waits === undefined ? entry.step : workingStep({ step: entry.step, awaited: waits.step(id), turnRuns: isActiveActivity(common.activity) })
   // SAFETY: commitWorkflow publishes member metadata and immutable membership before child execution resources attach a live entry.
   return entry.kind === "workflow-agent"
     ? { ...common, kind: "workflow-agent", inputMode: { kind: "message" }, workflowMembership: metadata!.workflowMembership!, admittedActions: [] }
@@ -519,7 +533,7 @@ function entrySummary(id: string, entry: SessionEntry, metadata?: DurableSession
       // here, and the detail read adds Resume once the turn has ended.
       : {
         ...common, kind: "chat", inputMode: { kind: "chat" }, admittedActions: chatSessionActions("chat", common.lifecycleState),
-        ...(entry.step === undefined ? {} : { step: entry.step }),
+        ...(step === undefined ? {} : { step }),
       }
 }
 

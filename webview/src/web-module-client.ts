@@ -8,6 +8,7 @@ import type { RuntimeSession } from "./client/session/session.js"
 import type { BlockProps } from "./app/transcript/blocks/blocks.js"
 import type { ClientCommand } from "../../src/protocol/client/host/host-contract.js"
 import type { ClientContextValue } from "./app/client-context.js"
+import type { HeaderPlace } from "./app/toolbar/header-place.js"
 import type { BackgroundWorkTarget } from "../../src/protocol/session/background-index-protocol-types.js"
 
 /** Module presentation composes around the resident ordinary conversation. */
@@ -52,6 +53,9 @@ export interface ConversationInput {
 export interface WebModuleClient {
   readonly provide: (children: () => JSX.Element) => JSX.Element
   readonly header: () => JSX.Element
+  /** What the session header of a narrow pane shows for the module's open
+   *  place, or undefined while the module has none open. */
+  readonly headerPlace?: Accessor<HeaderPlace | undefined>
   readonly surface: () => JSX.Element
   readonly coversConversation: Accessor<boolean>
   readonly input: Accessor<ConversationInput | undefined>

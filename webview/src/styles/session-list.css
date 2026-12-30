@@ -231,11 +231,13 @@ button.add-offer {
 .session-row[data-tier] + .session-row[data-tier="ask"], .session-row[data-tier="ask"] + .session-row[data-tier="card"] { margin-top: var(--session-card-gap); }
 
 /* The face: the title and the time on the first line. A flat row puts its
-   mark before the time. A row on a card has a second line, which starts with
-   the mark, and a question has a third for its project and its answer. */
+   mark and then its unread dot before the time. A row on a card has a second
+   line, which starts with the dot and then the mark, and a question has a
+   third for its project and its answer. Only the grid places the dot and the
+   mark, so a row that changes its tier keeps both nodes. */
 .session-row-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-content: center;
   align-items: center;
   min-width: 0;
@@ -246,20 +248,22 @@ button.add-offer {
 .session-row.revealed .session-row-body { transform: translateX(calc(-1 * var(--session-reveal))); }
 /* A flat row that names its project has two lines, and room around them. */
 .session-row:not([data-tier]) .session-row-body { padding-block: 5px; }
-.session-row[data-tier] .session-row-body { grid-template-columns: auto minmax(0, 1fr) auto; min-height: var(--session-card-height); }
+.session-row[data-tier] .session-row-body { grid-template-columns: auto auto minmax(0, 1fr) auto; min-height: var(--session-card-height); }
 .session-row[data-tier="ask"] .session-row-body { padding-block: var(--session-ask-pad); }
 
-/* It touches the time and is smaller than a mark, so both read as one: new
-   messages, 4m ago. The time ends on the row's edge, so a hidden dot keeps no
-   room and the title gets it. */
+/* On a flat row it touches the time and is smaller than a mark, so both read
+   as one: new messages, 4m ago. On a card it starts the second line, on the
+   titles' edge. A hidden dot keeps no room, so the text beside it gets it. */
 .session-unread {
-  flex: none;
+  grid-area: 1 / 3;
+  margin-inline-start: var(--fw-s3);
   width: 6px;
   height: 6px;
   background: var(--fw-teal);
   border-radius: var(--fw-radius-pill);
 }
 .session-unread[aria-hidden="true"] { display: none; }
+.session-row[data-tier="card"] .session-unread { grid-area: 2 / 1; margin-inline: 0 var(--session-mark-gap); }
 
 /* The one mark of a row. The marks and their order are the terminal's: what
    the session needs, then that it works, then the pin, else nothing. The open
@@ -293,9 +297,10 @@ button.add-offer {
   border-radius: var(--fw-radius-pill);
 }
 .session-list .session-mark[data-mark="pinned"] { font-size: var(--fw-text-xs); }
-.session-row[data-tier] .session-mark { grid-area: 2 / 1; width: var(--session-mark-box); margin-inline: 0 var(--session-mark-gap); }
-/* The spinner starts on the titles' edge, as the rings do. */
-.session-row[data-tier] .session-mark[data-mark="working"] { justify-content: start; }
+.session-row[data-tier] .session-mark { grid-area: 2 / 2; width: var(--session-mark-box); margin-inline: 0 var(--session-mark-gap); }
+/* A card under the Working heading already says that its rows work, so they
+   carry no spinner, and their activity starts on the titles' edge. */
+.session-row[data-tier="card"] .session-mark[data-mark="working"] { display: none; }
 /* A question can take two lines, and its mark stays on the first. */
 .session-row[data-tier="ask"] .session-mark { align-self: start; margin-top: calc(3px + (var(--session-ask-line) - var(--session-mark-box)) / 2); }
 
@@ -334,15 +339,11 @@ button.add-offer {
   white-space: nowrap;
   letter-spacing: -0.01em;
 }
-.session-row[data-tier] .session-title { grid-area: 1 / 1 / 2 / 3; }
+.session-row[data-tier] .session-title { grid-area: 1 / 1 / 2 / 4; }
 .session-row[data-tier="ask"] .session-title { font-weight: 600; letter-spacing: -0.018em; line-height: 1.3; }
 
 .session-when {
-  grid-area: 1 / 3;
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 5px;
+  grid-area: 1 / 4;
   margin-inline-start: var(--fw-s3);
   color: var(--fw-fg-muted);
   font-family: var(--fw-font-mono);
@@ -351,8 +352,9 @@ button.add-offer {
 }
 .session-row[data-tier="card"] .session-when { color: var(--fw-fg); }
 .session-row[data-tier="ask"] .session-when { color: var(--fw-fg-prose); }
-/* A flat row's mark stands beside the time. */
-.session-row:not([data-tier]) .session-mark[data-mark] ~ .session-when { margin-inline-start: var(--session-mark-gap); }
+/* A flat row's mark and its dot stand beside the time. */
+.session-row:not([data-tier]) .session-mark[data-mark] ~ :is(.session-unread, .session-when) { margin-inline-start: var(--session-mark-gap); }
+.session-row:not([data-tier]) .session-unread:not([aria-hidden="true"]) + .session-when { margin-inline-start: 5px; }
 
 .session-step,
 .session-found-snippet,
@@ -375,7 +377,7 @@ button.add-offer {
 /* A flat session with nothing to add is one line, with no gap under it. A
    row on a card keeps its second line, so it does not move when a step comes. */
 .session-row:not([data-tier]) .session-meta:not(:has(> :not([hidden]))) { display: none; }
-.session-row[data-tier] .session-meta { grid-area: 2 / 2 / 3 / 4; min-height: 1lh; }
+.session-row[data-tier] .session-meta { grid-area: 2 / 3 / 3 / 5; min-height: 1lh; }
 /* What a working session does now, and what a stopped one stopped with. */
 .session-row[data-tier="card"] .session-step { flex: 1 1 auto; color: var(--fw-fg-prose); font-family: var(--fw-font-mono); letter-spacing: -0.03em; }
 .session-row[data-tier="card"] .session-project-tag { order: 1; margin-inline-start: auto; }
@@ -383,7 +385,7 @@ button.add-offer {
    person reads, so it takes two lines before it is cut. */
 .session-row[data-tier="ask"] .session-meta { display: contents; }
 .session-row[data-tier="ask"] .session-step {
-  grid-area: 2 / 2 / 3 / 4;
+  grid-area: 2 / 3 / 3 / 5;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -395,12 +397,12 @@ button.add-offer {
   font-size: var(--fw-text-sm);
   letter-spacing: -0.01em;
 }
-.session-row[data-tier="ask"] .session-project-tag { grid-area: 3 / 1 / 4 / 3; justify-self: start; max-width: calc(100% - 7em); color: var(--fw-fg-prose); }
+.session-row[data-tier="ask"] .session-project-tag { grid-area: 3 / 1 / 4 / 4; justify-self: start; max-width: calc(100% - 7em); color: var(--fw-fg-prose); }
 .session-row[data-tier="ask"] :is(.session-project-tag, .session-answer) { margin-top: calc(var(--session-ask-pad) - 2px); }
 /* It ends on the time's edge but stays out of the time's column, which would
    take its width from the title. */
 .session-answer {
-  grid-area: 3 / 2 / 4 / 4;
+  grid-area: 3 / 3 / 4 / 5;
   justify-self: end;
   position: relative;
   height: var(--session-answer-height);

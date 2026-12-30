@@ -36,10 +36,10 @@ describe("a held accounts reading", () => {
     const heldFrom = usageHeldFrom({ ...usageAccounts, ledgerHeldFrom: asOf - 3_600_000, sources: [checking] })
     expect(heldFrom).toBe(asOf - 7_200_000)
     const held = new Date(asOf - 7_200_000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-    const input = { loading: false, asOf, heldFrom, failure: undefined, waiting: "", ellipsis: "..." }
+    const input = { loading: false, asOf, heldFrom, failure: undefined, waiting: "", ellipsis: "..." as const }
     expect(usageStatusLine(input)).toEqual({ text: `As of ${held} · update delayed`, tone: "muted" })
     expect(usageStatusLine({ ...input, failure: { kind: "failed", cause: "down" } })).toEqual({ text: `As of ${held} · refresh failed`, tone: "warning" })
-    expect(usageStatusLine({ ...input, loading: true }).text).toBe("Refreshing...")
+    expect(usageStatusLine({ ...input, loading: true }).text).toBe("Updating...")
   })
 
   it("names the day of a time that is not of today", () => {

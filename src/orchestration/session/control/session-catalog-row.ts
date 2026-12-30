@@ -193,7 +193,7 @@ export function mergeDurableRow(prior: SessionCatalogRow | undefined, next: Sess
   }
 }
 
-/** Drop the last turn's intent when its executor clears or replaces it. */
+/** Drop what the chat did or waited on when its executor clears or replaces it. */
 export function withoutStep({ step: _step, ...row }: SessionCatalogRow): SessionCatalogRow {
   return row
 }

@@ -74,7 +74,7 @@ export const AccountFeedChatSchema = Schema.Struct({
   working: Schema.Boolean,
   /** A hint from the open project's catalog. Only the destination admits the action. */
   resumable: Schema.optionalKey(Schema.Literal(true)),
-  /** The newest visible step while working, without tool command detail. */
+  /** What the chat does or waits on while it works (`workingStep`), without tool command detail. */
   step: Schema.optionalKey(Schema.String),
   /** A live error notice, without its contents. */
   error: Schema.optionalKey(Schema.Literal(true)),

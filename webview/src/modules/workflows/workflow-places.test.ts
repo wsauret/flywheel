@@ -30,10 +30,10 @@ function run(attempts: readonly Attempt[]): LoadedWorkflowView {
 
 /** The page over a runtime that answers at once, except the readings that `late` names, which wait for `answer`: an
  *  agent's row by its session, and its status, transcript window or roles by `status:`, `window:` or `roles:` before
- *  that. An interrupt holds the agents of the `paused` sessions. No runner holds the `unheld` sessions, so the runtime
+ *  that, and a run's plan by `plan:` before the run. An interrupt holds the agents of the `paused` sessions. No runner holds the `unheld` sessions, so the runtime
  *  answers null for their status, admits Resume of the chat, and names no activity of them in the workflow's live value. Each session serves the model named after it, except
- *  those that `unserved` names. `chat` states what the chat's row admits, and whether the chat works. */
-async function mountPage(initial: FrontendWorkflowView, late: readonly string[] = [], options: { readonly paused?: readonly string[]; readonly unheld?: readonly string[]; readonly unserved?: readonly string[]; readonly chat?: { readonly admits: readonly ("chat.interrupt" | "chat.resume")[]; readonly works?: true } } = {}) {
+ *  those that `unserved` names. `narrow` draws the session header of a narrow pane too. `chat` states what the chat's row admits, and whether the chat works. */
+async function mountPage(initial: FrontendWorkflowView, late: readonly string[] = [], options: { readonly paused?: readonly string[]; readonly unheld?: readonly string[]; readonly unserved?: readonly string[]; readonly narrow?: true; readonly chat?: { readonly admits: readonly ("chat.interrupt" | "chat.resume")[]; readonly works?: true } } = {}) {
   const { mountWorkflowPlaces } = await loadActivityFixture()
   const runtime = navigationConnection({ rows: ["chat"] })
   const listeners = new Set<(event: FrontendEvent) => void>()
@@ -57,7 +57,10 @@ async function mountPage(initial: FrontendWorkflowView, late: readonly string[] 
     subscribe(listener) { listeners.add(listener); const release = runtime.connection.subscribe(listener); return () => { listeners.delete(listener); release() } },
     query: runtimeQuery({
       workflowDetail: () => ({ snapshotPosition: 0, view: workflowDetail({ workflowId: "run", title: "Review run", workflowState: "running", admittedActions: ["workflow.interrupt"] }) }),
-      workflowViewSnapshot: () => ({ snapshotPosition: position, view: current }),
+      workflowViewSnapshot: async ({ workflowId }) => {
+        await answered("plan", [workflowId])
+        return { snapshotPosition: position, view: current }
+      },
       workflowLiveSnapshot: () => ({ snapshotPosition: 0, view: { agents: live() } }),
       statusSnapshot: async ({ sessionIds }) => {
         await answered("status", sessionIds)
@@ -83,13 +86,14 @@ async function mountPage(initial: FrontendWorkflowView, late: readonly string[] 
     }, runtime.connection.query),
   })
   const pane = page.drawPane()
+  const header = options.narrow ? page.drawNarrowHeader() : undefined
   const classed = (name: string) => pane.elements().filter(node => String(node.properties.class).split(" ").includes(name))
   const control = (label: string) => pane.elements().find(node => node.tag === "button" && (node.properties["aria-label"] === label || textContent(node) === label))
   const field = () => pane.elements().find(node => node.tag === "textarea")!
   await settle()
   await page.session.select("chat")
   return {
-    ...page, pane, classed, control, field,
+    ...page, pane, header, classed, control, field,
     offered: (label: "Interrupt" | "Resume") => { const button = control(label); return button === undefined ? "absent" : button.properties["aria-disabled"] === true ? "held" : "live" },
     line: () => classed("workflow-agent-line").map(textContent).join(""),
     text: () => textContent(pane.root),
@@ -402,5 +406,96 @@ test("an agent that has not started keeps the header and says so in place of its
     expect(page.classed("workflow-agent-chrome")).toHaveLength(1)
     expect(page.text()).toContain("This agent has not")
     expect(page.pane.composerHidden()).toBe(true)
+  } finally { page.end() }
+})
+
+/** The page with the session header of a narrow pane, and what that header says. */
+async function mountNarrowPage(...[initial, late, options]: Parameters<typeof mountPage>) {
+  const page = await mountPage(initial, late, { ...options, narrow: true })
+  const { header } = page
+  if (header === undefined) throw new Error("The page has no narrow header")
+  const words = (nodes: ReturnType<typeof header.rows>) => nodes.map(node => textContent(node).replaceAll("\u00a0", " "))
+  return { ...page, header,
+    says: () => ({ title: header.title()?.textContent, agent: words(header.facts())[3], mark: header.mark()?.properties["data-mark"], held: header.rows().some(node => node.properties["aria-disabled"] === true && !node.properties.class?.toString().includes("toolbar-more-edit")) }),
+    async press(node: { click(): void } | undefined) { if (node === undefined) throw new Error("Missing control"); node.click(); await settle() },
+  }
+}
+
+test("the narrow header keeps the last agent under its own name, marked, and only Back acts, until the next agent's row answers", async () => {
+  const page = await mountNarrowPage(run([attempt("a"), attempt("b"), attempt("c")]), ["member-b"])
+  const { header } = page
+  try {
+    await page.open("a")
+    await page.press(header.more())
+    const own = page.says()
+    expect(own).toEqual({ title: "member-a", agent: "a", mark: "working", held: false })
+    const nodes = [header.title(), header.mark(), ...header.backs(), ...header.rows(), ...header.facts()]
+    const steady = () => { const now = [header.title(), header.mark(), ...header.backs(), ...header.rows(), ...header.facts()]; return now.length === nodes.length && now.every((node, index) => node === nodes[index]) }
+    await page.press(header.row("Next agent"))
+    expect(page.place().sessionId).toBe("member-b")
+    expect(page.says()).toEqual({ ...own, title: "member-a, updating", held: true })
+    expect(steady()).toBe(true)
+    await page.press(header.row("Next agent"))
+    await page.press(header.row("Review run"))
+    expect([page.place().sessionId, page.place().card]).toEqual(["member-b", false])
+    await page.answer("member-b")
+    expect(page.says()).toEqual({ title: "member-b", agent: "b", mark: "working", held: false })
+    expect(steady()).toBe(true)
+    await page.press(header.row("Next agent"))
+    expect(page.says()).toEqual({ title: "member-c", agent: "c", mark: "working", held: false })
+  } finally { page.end() }
+})
+
+test("the narrow header drops the last agent when the next one's row cannot be read, and names the next one from the plan", async () => {
+  const page = await mountNarrowPage(run([attempt("a"), attempt("b")]), ["member-b"])
+  try {
+    await page.open("a")
+    await page.press(page.header.more())
+    await page.press(page.header.row("Next agent"))
+    expect(page.says().title).toBe("member-a, updating")
+    await page.fail("member-b")
+    expect(page.says()).toEqual({ title: "reviews › b", agent: "b", mark: undefined, held: false })
+    await page.press(page.header.row("Previous agent"))
+    expect(page.says().title).toBe("member-a")
+  } finally { page.end() }
+})
+
+test("the narrow header keeps the last agent, marked, while the plan of another run is read", async () => {
+  const page = await mountNarrowPage(run([attempt("a"), attempt("b")]), ["plan:other"])
+  try {
+    await page.open("a")
+    page.client.openUri("flywheel://workflow/other#agent=b")
+    await settle()
+    await page.press(page.header.more())
+    expect(page.says()).toEqual({ title: "member-a, updating", agent: "a", mark: "working", held: true })
+    await page.answer("plan:other")
+    expect([page.place().sessionId, page.says().title]).toEqual(["member-b", "member-b"])
+  } finally { page.end() }
+})
+
+test("the way back works while the narrow header still names the last agent", async () => {
+  const page = await mountNarrowPage(run([attempt("a"), attempt("b")]), ["member-b"])
+  try {
+    await page.open("a")
+    page.client.move(1)
+    await settle()
+    expect(page.says().title).toBe("member-a, updating")
+    await page.press(page.header.backs()[0])
+    expect(page.place().sessionId).toBe("chat")
+    expect(page.says().title).not.toContain("member")
+  } finally { page.end() }
+})
+
+test("the narrow header of a run whose plan cannot be read names no agent, and Retry names the agent", async () => {
+  const page = await mountNarrowPage(FAILED)
+  try {
+    await page.open("a")
+    await page.press(page.header.more())
+    expect([page.says().title, page.header.backs().length, page.header.row("Next agent")]).toEqual(["Review run", 1, undefined])
+    expect(page.text()).toContain("Could not read this workflow's plan")
+    page.answers(run([attempt("a")]))
+    page.control("Retry")?.click()
+    await settle()
+    expect(page.says()).toMatchObject({ title: "member-a", agent: "a" })
   } finally { page.end() }
 })

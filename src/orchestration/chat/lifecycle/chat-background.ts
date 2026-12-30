@@ -72,6 +72,7 @@ export function createChatBackground(input: {
     enqueueNotification: notifications.enqueue,
     settleNotificationAdmission: notifications.settle,
     onChange: (commands) => deps.updateEntry({ activeBackgroundCommands: commands }),
+    onAwaitedWorkChanged: (work) => deps.updateEntry({ awaitedWork: work }),
     onExecutionOutput: (toolUseId, output, identity) => {
       emitToolExecutionOutput(onBackgroundEvent, toolUseId, output, identity)
     },

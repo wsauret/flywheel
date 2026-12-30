@@ -4,11 +4,13 @@ import { createMemo, createSignal, Show } from "solid-js"
 import { sessionLocationOf, sessionMark, summaryOf } from "../../client/session/view-state.js"
 import { actionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
+import { useClientExtensions } from "../client-extensions.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { SessionMark } from "./session-mark.js"
 import { ComposerStatus } from "./composer-status.js"
 import { HeaderReadings } from "./readings/header-readings.js"
 import { branchUpdating } from "../../../../src/protocol/git/held-git-directories.js"
+import { keptWithPlace, type HeaderPlace } from "./header-place.js"
 import { describeUpdateStatus } from "../../../../src/protocol/client/runtime/copy/update-status-copy.js"
 
 /** The header row: which chat this is, the readings that the person chose, and
@@ -41,7 +43,17 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
     }
     return needsYou().count - (need()?.kind === "question" ? 1 : 0)
   })
-  const location = createMemo(() => sessionLocationOf(state(), client.stack?.placement()?.project))
+  // The styles put the header on two lines in a narrow pane, and the readings
+  // measure which layout they drew.
+  const twoLines = createSignal(false)
+  const extensions = useClientExtensions()
+  /** The module place that a narrow header shows. A wide pane has the module's own header. */
+  const place = createMemo(() => {
+    if (!twoLines[0]()) return undefined
+    for (const extension of extensions) { const shown = extension.headerPlace?.(); if (shown) return shown }
+    return undefined
+  })
+  const location = keptWithPlace(place, () => sessionLocationOf(state(), client.stack?.placement()?.project))
   const oldBranch = createMemo(() => branchUpdating(state().git, location().directory))
   const locationLine = () => (
     <>
@@ -57,23 +69,34 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
   const backLabel = () => parent() === undefined ? "Back" : `Back to ${parent()!.title}`
   // A destination still opening is named by what the person tapped, or
   // "New session", so the title moves with the tap.
-  const title = () => state().destinationName ?? (state().sessions.length === 0 ? "Flywheel" : "Select a session")
+  const title = () => place()?.title ?? state().destinationName ?? (state().sessions.length === 0 ? "Flywheel" : "Select a session")
   // Close, Delete, and Rename of the open chat often start from the command
   // panel, which closes at once, so the chat's own title shows that they work.
   const acting = () => {
     const sessionId = state().sessionId
     return (sessionId !== undefined && client.actions.sessionWorking(sessionId)) || undefined
   }
-  const mark = createMemo(() => {
+  const mark = keptWithPlace(place, () => {
+    const sessionless = place()?.sessionless
+    if (sessionless) return sessionless.mark
     const chat = current()
     if (!chat) return
     const row = need()
     const account = client.account
     return sessionMark({ session: chat, stopped: row?.kind === "stopped" ? row.stopped : undefined }, account?.pinned(account.host.projectId, chat.id))
   })
+  const nested = () => props.nested || place() !== undefined
+  /** The way back that leads somewhere other than up the phone's screens. */
+  const wayBack = (): HeaderPlace["back"] | undefined => {
+    const shown = place()
+    if (shown) return shown.back
+    const id = parent()?.id
+    if (nested() || id === undefined || (client.stack && !props.wide)) return undefined
+    return { label: backLabel(), run: () => { if (client.stack) client.stack.openChat(id); else client.actions.selectSession(id) } }
+  }
   const heading = () => (
-    <span class="toolbar-title-text" title={title()}>
-      {title()}
+    <span class="toolbar-title-text" classList={{ "reading-muted": place()?.updating === true }} title={place()?.updating ? `${title()}, updating` : title()}>
+      {title()}<Show when={place()?.updating}><span class="visually-hidden">, updating</span></Show>
     </span>
   )
   const [dismissed, setDismissed] = createSignal<string>()
@@ -85,14 +108,14 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
   })
   return (
     <header class="toolbar toolbar-chat">
-      {/* A nested view supplies its own named way back. */}
-      <Show when={!props.nested && (props.wide || !client.stack) && parent() !== undefined ? { onPress: () => { const id = parent()!.id; if (client.stack) client.stack.openChat(id); else client.actions.selectSession(id) } } : undefined}>
+      {/* A nested view supplies its own named way back, here or in its own header. */}
+      <Show when={wayBack()}>
         {(back) => (
           <button
             class="ghost toolbar-back"
-            title={backLabel()}
-            aria-label={backLabel()}
-            onClick={() => back().onPress()}
+            title={back().label}
+            aria-label={back().label}
+            onClick={() => back().run()}
           >
             <Icon path={ICONS.chevronLeft} size={18} />
           </button>
@@ -111,7 +134,7 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
           </button>
         )}
       </Show>
-      <Show when={!props.nested && !props.wide && client.stack}>
+      <Show when={!nested() && !props.wide && client.stack}>
         {(stack) => (
           <button
             class="ghost toolbar-back"
@@ -123,7 +146,7 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
           </button>
         )}
       </Show>
-      <HeaderReadings location={location()}><Show
+      <HeaderReadings location={location()} place={place()} twoLines={twoLines}><Show
         when={!props.wide}
         fallback={
           <span class="toolbar-title" aria-busy={acting()}>

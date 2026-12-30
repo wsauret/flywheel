@@ -76,6 +76,8 @@ describe("waits outlive the run", () => {
     unregisters.splice(0, 1)[0]!()
     const resumed = live(here, waiter)
     await here.messaging.observeRun({ sessionId: waiter, tasks: resumed.tasks })
+    // The session list can name the restored wait before any new turn.
+    expect(resumed.awaited).toEqual([[{ kind: "reply" }]])
     expect(resumed.tasks.holdsWait("ask-1")).toBe(true)
 
     await message(here.messaging, { id: addressee }, "answer-1", { to: waiter, text: "main.ts" })

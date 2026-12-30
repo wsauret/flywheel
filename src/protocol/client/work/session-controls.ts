@@ -349,6 +349,9 @@ export const CONDITIONAL_PHASE_LABEL = "if needed"
  *  card, in its viewer, and in the background index of its chat. */
 export const WAITING_ON_PARENT = "Waiting on parent"
 
+/** What a session that waits on the reply of another session shows. */
+export const WAITING_FOR_REPLY = "Waiting for message response"
+
 /** Selects the reply wait the status shows: the parent first, then the oldest open wait. */
 export function displayedReplyWait<Wait extends StatusView["replyWaits"][number]>(waits: readonly Wait[], isParent: (wait: Wait) => boolean): Wait | undefined {
   return waits.find(isParent) ?? waits[0]
@@ -363,7 +366,7 @@ export function replyWaitLabel(status: Pick<StatusView, "waitingOnBackgroundWork
   const wait = status?.waitingOnBackgroundWork ? displayedReplyWait(status.replyWaits, (candidate) => candidate.sessionId === parentSessionId) : undefined
   if (wait === undefined) return undefined
   if (wait.sessionId === parentSessionId) return WAITING_ON_PARENT
-  return "Waiting for message response"
+  return WAITING_FOR_REPLY
 }
 
 /** The child's current activity, the reply it waits on, and its environment. */

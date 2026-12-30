@@ -318,6 +318,12 @@ export function sanitizePresentationText(raw: string): string {
   return createPresentationTextSanitizer().push(raw);
 }
 
+/** The bounded line of what a session does now, from at most the first 160
+ *  characters of a text that a model wrote. Empty for a blank text. */
+export function intentLine(text: string): string {
+  return sanitizePresentationText(text.slice(0, 160).replace(/[\uD800-\uDBFF]$/, ""));
+}
+
 /** Reduce one presentation string that a row shows as a body, such as the
  *  command that opening a shell row discloses, as `sanitizePresentationText`
  *  does, but keep its line breaks, tabs, and spaces. */

@@ -14,7 +14,8 @@ import type { Surface } from "./session-switch-fixture.js"
  *  - Cloud agents reads with mutations whose failures are answers with their own ways on. Both clients draw one state
  *    machine (modules/cloud-agents/sheet.test.ts).
  *  - The session list searches titles that it has beside messages that it reads (session-list-budget.test.tsx).
- *  - The workflow card and an agent's view follow live domains through their own navigation (modules/workflows).
+ *  - The workflow card and an agent's view, also in the header of a narrow pane, follow live domains through their own
+ *    navigation (modules/workflows/workflow-places.test.ts).
  *  - Doctor, Reclaim storage, Add project, the module views, a session's preview, tool groups and file changes each read
  *    one scope for as long as they are mounted. */
 

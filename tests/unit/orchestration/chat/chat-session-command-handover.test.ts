@@ -8,6 +8,7 @@ import type { StreamOptions } from "../../../../src/orchestration/agent-runtime/
 import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import type { BackgroundExecutionOwner } from "../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner"
 import type { ChatRunner } from "../../../../src/orchestration/chat/runner-types"
+import type { SessionEntry } from "../../../../src/orchestration/session-store/types"
 import { createChatSession } from "../../../../src/orchestration/chat/session"
 import { createConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer"
 import { CONTINUATION_MESSAGES, interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record"
@@ -49,7 +50,7 @@ describe("a chat host built with a command handover", () => {
     const conversationId = `conversation-${sessionId}`
     const events: string[] = []
     const container = fakeContainer(events)
-    const row = handedOverRow(dir, { sessionId, conversationId })
+    const row = handedOverRow(dir, { sessionId, conversationId }, { summary: "Serve the site" })
     await Bun.write(row.logPath, "compiled 12 modules\nfixture-command-finished\n")
     store.putInFlight(sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND, row.processId, row)
     const authority = handoverAuthority({
@@ -61,6 +62,7 @@ describe("a chat host built with a command handover", () => {
     const runningAtRequest: string[][] = []
     let background: BackgroundExecutionOwner | undefined
     const parks: PromiseWithResolvers<void>[] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    const awaitedWork: SessionEntry["awaitedWork"][] = []
     const eventBus = new EventBus()
     eventBus.subscribeToType("agent.turn.parked", () => { parks[calls.length - 1]?.resolve() })
     const createClient = async () => asModelClient({
@@ -90,6 +92,7 @@ describe("a chat host built with a command handover", () => {
       conversationId,
       eventBus,
       commandHandover: authority,
+      updateEntry: (patch) => { if (patch.awaitedWork) awaitedWork.push(patch.awaitedWork) },
       createAgent: (options) => {
         background = options.runtimeSurfaces?.background
         return newTestRunner(options, createClient)
@@ -103,11 +106,13 @@ describe("a chat host built with a command handover", () => {
     // The command was this chat's before its first request, which parked on it.
     expect(events).toEqual(["adopt", "request 1"])
     expect(runningAtRequest[0]).toEqual([row.processId])
+    expect(awaitedWork).toEqual([[{ kind: "command", name: "Serve the site" }]])
     expect(store.readInFlight(sessionId, COMMAND_HANDOVER_IN_FLIGHT_KIND)).toEqual([])
 
     container.end(0)
     await parks[1]?.promise
 
+    expect(awaitedWork.at(-1)).toEqual([])
     expect(calls).toHaveLength(2)
     const delivered = JSON.stringify(calls[1]).split("fixture-command-finished").length - 1
     expect(delivered).toBe(1)

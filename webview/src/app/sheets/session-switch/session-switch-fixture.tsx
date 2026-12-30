@@ -175,7 +175,7 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
         return <Sheet />
       }
       switch (surface) {
-        case "header": openHeaderEditor(client); return <><HeaderReadings>Chat</HeaderReadings><Show when={local()} keyed>{(Editor) => <Editor />}</Show></>
+        case "header": openHeaderEditor(client); return <><HeaderReadings twoLines={createSignal(false)}>Chat</HeaderReadings><Show when={local()} keyed>{(Editor) => <Editor />}</Show></>
         case "settings": return <SettingsSheet />
         case "capabilities": return <CapabilitiesSheet />
         case "commands": return createCommandPanel({ client, query, close() {} }).view()
