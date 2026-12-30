@@ -24,7 +24,8 @@ export interface WorkflowViewProtocolProjectionDeps {
   readonly publish: (input: RuntimeUiPatchInput) => void
 }
 const log = Log.create({ service: "workflow-view-protocol" })
-const UNAVAILABLE_VIEW: FrontendWorkflowView = { attempts: [], attemptsStatus: "unavailable" }
+/** The answer for history that cannot be read. The reason follows a client's own lead, such as "Not updated:". The log records the cause (`containSessionReads`). */
+const UNREADABLE: FrontendWorkflowView = { attemptsStatus: "failed", reason: "the saved progress cannot be read" }
 
 /** One incremental durable view per inspected aggregate. Streaming session changes do not replay workflow control. */
 export function createWorkflowViewProtocolProjection(deps: WorkflowViewProtocolProjectionDeps): WorkflowViewProtocolProjection {
@@ -84,11 +85,11 @@ export function createWorkflowViewProtocolReader(reader: AsyncEventStateReadSurf
       views.set(workflowId, view)
     }
     const queue = await view.read()
-    if (!queue) return UNAVAILABLE_VIEW
+    if (!queue) return UNREADABLE
     const head = await reader.aggregateSeq(`workflow:${workflowId}`)
     const prior = records.get(workflowId)
     const value = prior?.head === head ? prior.value : await readWorkflowRunRecords(reader, workflowId)
     records.set(workflowId, { head, value })
     return loadedView(reader, workflowId, queue, value)
-  }, UNAVAILABLE_VIEW)
+  }, UNREADABLE)
 }

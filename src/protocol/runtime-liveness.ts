@@ -470,8 +470,11 @@
  *  Only clients that request removal or check it can receive `untracked`.
  *  Version 138: terminals and paired devices can request project offers and
  *  add a project by its offered id. Only the account socket resolves paths.
+ *  Version 139: a workflow view that the runtime cannot read answers with
+ *  `attemptsStatus` as `failed` and its `reason`, in place of an empty
+ *  `unavailable` view. An older client rejects the answer.
  */
-export const RUNTIME_PROTOCOL_VERSION = 138
+export const RUNTIME_PROTOCOL_VERSION = 139
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

@@ -262,6 +262,13 @@ function SheetNotUpdated(props: { readonly marks: readonly ReadingMark[] }) {
   )
 }
 
+/** Says why the reading of a page outside a sheet was not updated, with Retry. The page places it where it moves no
+ *  row. */
+export function ReadingNotUpdated(props: { readonly of: Held<unknown>; readonly onRetry: () => void }) {
+  const newer = createMemo(() => newerOf(props.of))
+  return <SheetNotUpdated marks={[{ newer, retry: () => props.onRetry() }]} />
+}
+
 /** Draws one reading inside a `Sheet`. It alone decides between the content, the words of a first read, and the reason
  *  why a first read failed. Content stays mounted while the reading has a value, also another scope's, and the sheet's
  *  frame says that a newer one is on its way or why it did not come (PI-INTERACTION-298). */

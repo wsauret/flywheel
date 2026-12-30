@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, mock } from "bun:test"
 import { TextAttributes, TextRenderable, type Renderable } from "@opentui/core"
 import { createRoot, createSignal, For } from "solid-js"
+import { currentHeld } from "../../../helpers/current-held.js"
 import { testRender } from "../../../helpers/tui-render.js"
 import { ChildSessionViewer, createChildSessionViewerInput as createInput } from "../../../../src/tui/child-viewer/child-session-viewer.js"
 import { sessionViewerBodyHeight, sessionViewerWidth } from "../../../../src/tui/components/modal/modal-frame.js"
@@ -115,11 +116,32 @@ describe("child session viewer", () => {
     expect(render.captureCharFrame().replace(/[│\s]+/g, " ")).toContain(
       "Waiting for model capacity. claude-opus-5.5: its usage limit is spent. explorer tries again at Oct 29, 02:00.")
   })
+  it("keeps every row when a reread of a held child fails, says why on the frame, and reads again on Retry", async () => {
+    const [loadError, setLoadError] = createSignal<string>()
+    const retry = mock(() => {})
+    const surface = viewerSurface("subagent", { retry, transcript: transcriptOf(Array.from({ length: 40 }, (_, index) => ({ kind: "text", id: `row-${index}`, content: `Row ${index}.`, timestamp: 1 }))),
+      loadResult: () => ({ id: "child", view: subagentDetail("child"), loadError: loadError() }) })
+    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() })
+    const render = await renderViewer(surface, input, { width: 100, height: 32 })
+    await render.flush()
+    const before = render.captureCharFrame()
+    setLoadError("detail read timed out")
+    await render.flush()
+    const [border, ...rows] = render.captureCharFrame().split("\n")
+    expect(border).toContain("Not updated: detail read timed out · ctrl+r retry")
+    expect(rows).toEqual(before.split("\n").slice(1))
+    input.onKey({ name: "r", ctrl: true })
+    expect(retry).toHaveBeenCalledTimes(1)
+    setLoadError(undefined)
+    await render.flush()
+    expect(render.captureCharFrame()).toBe(before)
+  })
   it("accepts a header and geometry without modal width limits or implicit Cancel", async () => {
     const supplied = openerViewerProps()
     const input = createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() })
     const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
       <ChildSessionBody {...supplied} agentKind="subagent" sessionId="child" surface={viewerSurface("subagent")}
+        transcript={currentHeld("child")} transcriptOf={() => ({ ...supplied, surface: viewerSurface("subagent") })} onRetry={() => {}}
         input={input} active={() => true} focused={() => true} width={124} height={24}
         header={<text>{"Injected header " + "x".repeat(100)}</text>}
         navigation={<text>Return to origin</text>}
@@ -174,7 +196,7 @@ describe("child session viewer", () => {
       pendingQuestion: () => undefined, streamingToolText: () => ({}), streamingOutputChars: () => 0,
       agentState: () => "idle", interruptible: () => false, activeSubagentCount: () => 0, waitingOnBackgroundWork: () => false,
       activeBackgroundCommands: () => [], sessionKind: () => "subagent", sessionState: () => "active",
-      elapsed: () => 65_000, pageOutput: () => {},
+      elapsed: () => 65_000, pageOutput: () => {}, retry: () => {},
     }
     const onOpenModel = mock((_agentName: string) => {})
     const [roles, setRoles] = createSignal<RoleAssignmentView>({
@@ -342,7 +364,7 @@ describe("child session viewer", () => {
             detailCache: { ...none, retain: () => {
               detailHolds++
               return { release: () => { detailReleases++ } }
-            }, state: () => ({ loaded: true }), view: () => detail },
+            }, state: () => ({ loaded: true }), view: () => detail, refresh: () => {} },
             appService: { query: async () => { throw new Error("unexpected query") } },
             transcriptCache: transcripts, statusCache: none, budgetCache: none, questionCache: none,
             row: () => undefined, catalogReady: () => true, now: () => 0, hydrateToHead: async () => {}, onTranscriptFailure: (_id, cause) => { throw cause },
@@ -431,7 +453,7 @@ describe("child session viewer", () => {
       sessionKind: () => "subagent",
       sessionState: () => "active",
       elapsed: () => 0,
-      pageOutput: () => {},
+      pageOutput: () => {}, retry: () => {},
     }
     const render = await renderViewer(surface, input, { width: 80, height: 32 }, { active, focused })
     expect(render.captureCharFrame().split("\n").find((row) => row.includes("Executing"))).toMatch(/^│  ╰/)
@@ -490,7 +512,7 @@ describe("child session viewer", () => {
       pendingQuestion: () => undefined, streamingToolText: () => ({}), streamingOutputChars: () => 0,
       agentState, interruptible: () => agentState() === "active", activeSubagentCount: () => 0, waitingOnBackgroundWork: () => false,
       activeBackgroundCommands: () => [], sessionKind: () => kind, sessionState: () => "active",
-      elapsed: () => 0, pageOutput: () => {},
+      elapsed: () => 0, pageOutput: () => {}, retry: () => {},
     }
     // A running child animates its status, so its frames never go idle.
     const render = await renderViewer(surface, input, { width: 80, height: 32 }, { appService: {

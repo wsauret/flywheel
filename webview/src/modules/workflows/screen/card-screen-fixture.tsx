@@ -8,6 +8,8 @@ import { WorkflowCardScreen } from "./card-screen.js"
 import { WorkflowModelsSheet } from "./models-sheet.js"
 import { fakeRuntimeConnection, type FakeConnectionScript } from "../../../test-support/runtime-connection-fixture.js"
 import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
+import { NO_READING } from "../inspection.js"
+import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import { workflowDetail } from "../../../../../tests/helpers/runtime-views.js"
 
 /** Mounts the model settings opened from the card, without provider discovery. */
@@ -23,7 +25,7 @@ export function mountRunModels(script: FakeConnectionScript, initial?: WorkflowD
     const root = createElement("root")
     let publish: (detail: WorkflowDetail | undefined) => void = () => {}
     insert(root, <WorkflowModelsSheet host={host} workflowId="run-42" inspect={(_id, listener) => {
-      publish = detail => listener({ detail, view: undefined, live: [] })
+      publish = detail => listener({ ...NO_READING, detail })
       publish(initial)
       return () => {}
     }} onClose={() => {}} />)
@@ -41,7 +43,8 @@ export function mountRunModels(script: FakeConnectionScript, initial?: WorkflowD
 /** Mounts the passive aggregate card, with no selected session or session hold. */
 export function mountCardScreen(initial: LoadedWorkflowView | undefined, overrides: Partial<WorkflowDetail> = {}, pending?: ReadonlyMap<string, string>, live: readonly WorkflowAgentLive[] = []) {
   return createRoot(dispose => {
-    const [view, publish] = createSignal(initial)
+    const [plan, publishPlan] = createSignal(currentHeld<LoadedWorkflowView | null>(initial ?? null))
+    const publish = (view: LoadedWorkflowView | undefined) => { publishPlan(currentHeld<LoadedWorkflowView | null>(view ?? null)) }
     const opened: WorkflowAgentViewTarget[] = []
     /** The record of each agent, or the workflow, whose model settings opened. */
     const configured: string[] = []
@@ -55,9 +58,9 @@ export function mountCardScreen(initial: LoadedWorkflowView | undefined, overrid
     const confirmations: { readonly title: string; readonly answer: (confirmed: boolean) => void }[] = []
     const host = fakeWebModuleHost({ actions: fakeClientActions({ working: () => false }), confirm: (request) => new Promise(answer => { confirmations.push({ title: request.title, answer }) }) })
     const context: WorkflowsClient = { host, subscribe: () => Object.assign(() => {}, { update() {} }), open: (_id, target) => { if (target) opened.push(target) }, place: () => undefined, control: (workflowId, control) => { controls.push({ workflowId, control }) }, choices: () => undefined, choose() {},
-      configure: (workflowId, definitionId) => { configured.push(definitionId ?? workflowId) }, models: { pendingLabel: (_run, definitionId) => definitionId === undefined ? undefined : pending?.get(definitionId) } }
+      configure: (workflowId, definitionId) => { configured.push(definitionId ?? workflowId) }, models: { pendingLabel: (_run, definitionId) => ({ kind: "ready", value: definitionId === undefined ? undefined : pending?.get(definitionId) }) } }
     const root = createElement("root")
-    insert(root, createComponent(WorkflowsProvider, { value: context, get children() { return <WorkflowCardScreen workflowId="workflow" reading={() => ({ detail, view: view(), live })} view={view} onOpen={target => opened.push(target)} onBack={() => {}} /> } }))
+    insert(root, createComponent(WorkflowsProvider, { value: context, get children() { return <WorkflowCardScreen workflowId="workflow" reading={() => ({ detail, plan: plan(), live })} covered={false} onRetry={() => {}} onOpen={target => opened.push(target)} onBack={() => {}} /> } }))
     const tree = () => nodes(root).find(node => node.properties.role === "tree")
     return {
       publish, opened, controls, configured, confirmations, dispose, text: () => textContent(root),

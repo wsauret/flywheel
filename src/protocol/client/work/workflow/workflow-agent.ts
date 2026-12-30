@@ -68,7 +68,14 @@ export interface WorkflowAgentFailure {
 export interface WorkflowAgentModel extends WorkflowActiveTime {
   /** The agent shown now. */
   readonly agentNodeId: string
+  /** The session of the agent's current attempt, which its controls and its
+   *  messages act on. Absent while that attempt waits for one. */
   readonly sessionId?: string
+  /** The session whose conversation the view shows: the current attempt's,
+   *  or the agent's newest earlier one while a new attempt waits for its
+   *  own. Safe to read, never to act on in place of `sessionId`. */
+  readonly shownSessionId?: string
+  /** The agent's sessions before the shown one, oldest first. */
   readonly history: readonly { readonly sessionId: string; readonly conversationId: string }[]
   /** Whether the view follows the agent's item. */
   readonly follow: boolean
@@ -150,10 +157,15 @@ export function workflowAgentModel(view: View, target: WorkflowAgentTarget, cut?
   const position = form === "single" ? undefined : `${index + 1}/${phase.agents.length}`
   const phaseAt = outline.phases.indexOf(phase)
   const from = form === "list" ? before : phaseAt > 0 ? outline.phases[phaseAt - 1]?.phaseId : undefined
+  const earlier = earlierSessions(view, agent.agentNodeId, attempt)
+  // An attempt that settled without a session has no conversation to wait for.
+  const waits = attempt?.sessionId === undefined && node.disposition !== "failed" && node.disposition !== "completed" && node.disposition !== "skipped"
+  const shownSessionId = waits ? earlier.at(-1)?.sessionId : attempt?.sessionId
   return {
     agentNodeId: agent.agentNodeId,
     ...(attempt?.sessionId ? { sessionId: attempt.sessionId } : {}),
-    history: earlierSessions(view, agent.agentNodeId, attempt),
+    ...(shownSessionId === undefined ? {} : { shownSessionId }),
+    history: waits ? earlier.slice(0, -1) : earlier,
     follow: target.follow,
     ...(attemptId === undefined ? {} : { attemptId }),
     kind: form,

@@ -300,7 +300,7 @@ describe("workflow-scoped view projection", () => {
       const queue = f.store.read({ aggregateId: "workflow:damaged", types: ["queue.created"] }).at(-1)
       if (!queue) throw new Error("Expected a queue companion")
       f.store.append({ ...queue, version: 999 })
-      expect(await projection.snapshot("damaged")).toEqual({ attempts: [], attemptsStatus: "unavailable" })
+      expect(await projection.snapshot("damaged")).toEqual({ attemptsStatus: "failed", reason: "the saved progress cannot be read" })
       expect(loaded(await projection.snapshot("healthy"))).toEqual(healthy)
       f.store.append({ ...queue, timestamp: queue.timestamp + 1 })
       loaded(await projection.snapshot("damaged"))
@@ -330,7 +330,7 @@ describe("workflow-scoped view projection", () => {
     } finally { f.store.close() }
   })
 
-  test("retained queue-only history reports unavailable instead of inventing executable history", async () => {
+  test("retained queue-only history reports a failed read instead of inventing executable history", async () => {
     const f = await setup()
     try {
       f.store.append({
@@ -338,7 +338,7 @@ describe("workflow-scoped view projection", () => {
         payload: { rows: { attempts: [], cursor: 0, status: "failed", mutationLog: [] } },
       })
       registerRetainedRun(f.store, "old")
-      expect(await createWorkflowViewProtocolReader(f.reader)("old")).toEqual({ attempts: [], attemptsStatus: "unavailable" })
+      expect(await createWorkflowViewProtocolReader(f.reader)("old")).toEqual({ attemptsStatus: "failed", reason: "the saved progress cannot be read" })
     } finally { f.store.close() }
   })
 

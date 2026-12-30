@@ -1,16 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 
-import type { AgentViewKind } from "../../protocol/client/commands/slash-route.js"
-import { createEffect, createSignal, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js"
+import { createEffect, createRenderEffect, createSignal, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js"
 import type { TextareaRenderable } from "@opentui/core"
 import { selectPrimarySessionNotice, sessionNoticeChannel } from "../../infra/substrate/events/session-notice.js"
-import type { DiffColorMode } from "../../orchestration/config/schema/schema.js"
-import type { RoleAssignmentView } from "../../protocol/auth/role-protocol-types.js"
-import { subagentOutcomeNotice, type ChildCardStatus } from "../../protocol/client/work/session-controls.js"
-import { OutputWindow, type OutputWindowCommand, type OutputWindowCommandType } from "../transcript/output-window/output-window.js"
-import type { TranscriptLayoutSlot } from "../transcript/output-window/output-window-scroll.js"
-import type { RowProcessControls } from "../transcript/output-blocks/stop-affordance.js"
-import type { SessionIntroProps } from "../transcript/welcome-notice.js"
+import type { Held } from "../../protocol/client/reading.js"
+import { subagentOutcomeNotice } from "../../protocol/client/work/session-controls.js"
+import type { OutputWindowCommand, OutputWindowCommandType } from "../transcript/output-window/output-window.js"
 import type { SessionSurface } from "../hooks/state/sessions/create-session-surface.js"
 import type { BackgroundModalTarget } from "../hooks/overlays/modals/use-background-modal.js"
 import type { TranscriptInView } from "../hooks/transcript/transcript-in-view.js"
@@ -22,15 +17,18 @@ import type { ComposerEditor } from "../components/composer/suggestions/composer
 import { ComposerBody, ComposerFrame, composerBodyGeometry } from "../components/composer/frame/composer-frame.js"
 import { CapacityWaitNotice } from "../components/notices/capacity-wait-notice.js"
 import { createPromptBorderChunks } from "../components/composer/frame/composer-border-labels.js"
-import { InitialMessageProvider } from "../transcript/output-blocks/messages/user-message-block.js"
-import type { UserMessageBlock } from "../../infra/substrate/events/output-blocks.js"
+import { READING_RETRY_HOTKEY } from "../components/modal/reading-retry.js"
+import { ReadingView } from "../components/modal/reading-view.js"
 import type { ChatInput, ChatInputLike } from "../../infra/substrate/events/chat-input.js"
 import type { QueuedRecallAnswer } from "../../protocol/client/chat/chat-submissions.js"
 import { useWrappedLineCount } from "../terminal/text.js"
+import { ChildTranscript, type ChildTranscriptOptions, type ChildTranscriptSource } from "./child-transcript.js"
 
 /** A hidden composer keeps its draft. */
 export interface ChildMessaging {
   readonly ready?: () => boolean
+  /** Whether the session that the composer addresses is known to take a
+   *  message now. A shown composer that does not admit one keeps its draft. */
   readonly admits: Accessor<boolean>
   readonly shown: Accessor<boolean>
   /** Sends to `to`, the session that the composer addressed when the person
@@ -57,14 +55,19 @@ export interface ChildSessionBodyInput {
   bindMessaging(messaging: ChildMessaging): void
 }
 
-export interface ChildSessionBodyProps {
-  readonly sessionId: string
+export interface ChildSessionBodyProps extends ChildTranscriptOptions {
+  /** The session that the controls, the composer and the status are of, or
+   *  undefined while the shown agent has none. It can change in place. */
+  readonly sessionId: string | undefined
+  /** The session whose transcript shows. It can be an earlier session of the
+   *  same agent while the transcript of `sessionId` is read. */
+  readonly transcript: Held<string>
+  readonly transcriptOf: (sessionId: string) => ChildTranscriptSource
+  /** Shown in place of a transcript that the agent never had. */
+  readonly withoutTranscript?: JSX.Element
+  /** Reads what failed again. */
+  readonly onRetry: () => void
   readonly input: ChildSessionBodyInput
-  readonly layoutSlot: TranscriptLayoutSlot
-  readonly createProcessControls: (sessionId: string) => RowProcessControls
-  readonly sessionIntro: Omit<SessionIntroProps, "availableWidth" | "sessionKind">
-  readonly showThinking: Accessor<boolean>
-  readonly diffColors: () => DiffColorMode
   readonly active: Accessor<boolean>
   readonly focused: Accessor<boolean>
   readonly modelLabel: () => string | undefined
@@ -74,28 +77,17 @@ export interface ChildSessionBodyProps {
   /** Where this view registers as a transcript the person may see, so Model
    *  and effort reaches this agent while its view is in front. */
   readonly transcriptInView: Pick<TranscriptInView, "show">
-  /** The kind of agent this view shows, which a command refused here names. */
-  readonly agentKind: AgentViewKind
   readonly onOpenBackground: (target: BackgroundModalTarget) => void
   /** Follows the background index of the shown session while this view is
    *  open, so its background list opens on held rows. Returns the end. */
   readonly followBackground: (sessionId: string) => () => void
-  readonly roleView: (sessionId: string) => RoleAssignmentView | undefined
-  /** What a child of the viewed session waits on, for its card. */
-  readonly childStatus: (childSessionId: string, parentSessionId: string) => ChildCardStatus
-  readonly ensureChildViews: (sessionIds: readonly string[]) => void
+  /** Follows `sessionId`. */
   readonly surface: SessionSurface
-  readonly width: number
   readonly height: number
   readonly header: JSX.Element
   readonly navigation: JSX.Element
   readonly messaging: ChildMessaging
-  /** The recalled messages, whose queued rows no longer show. */
-  readonly recalledSubmissions?: ReadonlySet<string>
   readonly placeholder: string
-  readonly initialMessageLabel?: (block: UserMessageBlock) => string
-  /** Draws what follows the conversation's last row and scrolls with it. */
-  readonly transcriptEnd?: () => JSX.Element
   readonly controls: Accessor<{
     readonly interrupt?: () => void
     readonly resume?: () => void
@@ -103,7 +95,13 @@ export interface ChildSessionBodyProps {
   }>
 }
 
-/** Ordinary child conversation, independent of modal or workflow chrome.
+/** What the client supplies to show one child session, whichever view shows it. */
+export type ChildSessionViewProps = Pick<ChildTranscriptSource, "layoutSlot" | "sessionIntro">
+  & Pick<ChildSessionBodyProps, "createProcessControls" | "showThinking" | "diffColors" | "modelLabel" | "onOpenModel" | "transcriptInView" | "onOpenBackground" | "followBackground" | "roleView" | "childStatus" | "ensureChildViews">
+
+/** Ordinary child conversation, independent of modal or workflow chrome. It
+ * stays mounted while its caller moves it to another session: the composer
+ * keeps its text and its focus, and only the transcript is of one session.
  * The caller owns the surface lifetime and supplies admitted messaging and controls. */
 export function ChildSessionBody(props: ChildSessionBodyProps) {
   const wrappedLineCount = useWrappedLineCount()
@@ -111,7 +109,6 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
   const editor = untrack(() => props.input.mountEditor())
   const geometry = () => composerBodyGeometry(props.width, props.input.lines())
   const surface = untrack(() => props.surface)
-  const processControls = untrack(() => props.createProcessControls(props.sessionId))
   const [outputCommand, setOutputCommand] = createSignal<OutputWindowCommand>()
   let outputCommandId = 0
   const navigateToProcess = (entryId: string) => setOutputCommand({ id: ++outputCommandId, type: "block", entryId })
@@ -121,12 +118,17 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
   untrack(() => {
     props.input.bindOutput((type) => { setOutputCommand({ id: ++outputCommandId, type }) })
     props.input.bindMessaging(props.messaging)
+  })
+  // Each session registers a view of its own, because a command that waits
+  // compares the view that it started from with the one in front.
+  createRenderEffect(on(() => props.sessionId, (sessionId) => {
+    if (sessionId === undefined) return
     props.transcriptInView.show({
-      active: props.active, openModel, kind: props.agentKind, sessionId: props.sessionId,
+      active: props.active, openModel, kind: props.agentKind, sessionId,
       editable: () => props.messaging.shown() && props.messaging.admits(),
     })
-    onCleanup(props.followBackground(props.sessionId))
-  })
+    onCleanup(props.followBackground(sessionId))
+  }))
   const notices = () => surface.summary()?.notices ?? []
   const statusNotice = () => selectPrimarySessionNotice(notices().filter((notice) => sessionNoticeChannel(notice) === "status"))
   const spinnerSource = {
@@ -142,43 +144,21 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
   }
   const spinnerTick = useTickPool().createSharedTick(50, () => props.active() && spinnerAnimates(spinnerSource))
   const { status: spinnerStatus } = createSpinnerStatus({ source: spinnerSource, terminalWidth: () => props.width, tick: spinnerTick })
-  const modelReading = () => surface.sessionKind() === null ? undefined : props.modelLabel()
   const outcomeNotice = () => subagentOutcomeNotice(surface.summary())
   const outcomeNoticeLines = () => { const notice = outcomeNotice(); return notice === undefined ? 0 : wrappedLineCount(notice, composerBodyGeometry(props.width, 1).width) }
-  const initialMessageId = () => {
-    if (!props.initialMessageLabel) return undefined
-    const range = surface.transcript.visibleRange()
-    const first = range?.blocks[0]
-    return range?.window.startBlockIndex === 0 && first?.kind === "userMessage" && !first.injected ? first.id : undefined
-  }
   const border = createPromptBorderChunks({
-    theme, layout: () => ({ modelLabel: modelReading(), hints: [], update: undefined, sessionsClickHint: null }),
+    theme, layout: () => ({ modelLabel: props.modelLabel(), hints: [], update: undefined, sessionsClickHint: null }),
     lineWidth: () => props.width, status: () => props.active() ? spinnerStatus() : null,
   })
   return <box flexDirection="column" width={props.width} height={props.height} gap={1}>
     {props.header}
-    <Show when={surface.loadResult()?.loadError}>{(message) => <text fg={theme.error}>{message()}</text>}</Show>
     <box flexGrow={1} minHeight={0} flexShrink={1} flexDirection="column" gap={1}>
       <box flexGrow={1} minHeight={0} flexShrink={1} flexDirection="column">
-        <Show when={props.active() && surface.sessionKind()}>{(kind) =>
-          <InitialMessageProvider value={{ id: initialMessageId, label: (block) => props.initialMessageLabel?.(block) ?? "" }}><OutputWindow
-            transcript={surface.transcript}
-            layoutSlot={props.layoutSlot}
-            sessionIntro={{ ...props.sessionIntro, sessionKind: kind, availableWidth: () => props.width }}
-            recalledSubmissions={props.recalledSubmissions}
-            running={surface.agentState() === "active"}
-            command={outputCommand()}
-            showThinking={props.showThinking()}
-            streamingToolText={surface.streamingToolText()}
-            diffColors={props.diffColors}
-            onNearEdge={surface.pageOutput}
-            processControls={processControls}
-            roleView={props.roleView}
-            childStatus={(childSessionId) => props.childStatus(childSessionId, props.sessionId)}
-            ensureChildViews={props.ensureChildViews}
-            {...(props.transcriptEnd === undefined ? {} : { end: props.transcriptEnd })}
-          /></InitialMessageProvider>
-        }</Show>
+        <ReadingView of={props.transcript} what="the transcript" idle={props.withoutTranscript} retry={{ hotkey: READING_RETRY_HOTKEY, run: props.onRetry }}>{(shown) =>
+          <Show when={props.active() && shown()} keyed>{(sessionId) =>
+            <ChildTranscript {...props} sessionId={sessionId} source={props.transcriptOf(sessionId)} command={outputCommand()} />
+          }</Show>
+        }</ReadingView>
       </box>
       <CapacityWaitNotice notices={notices()} own={false} width={props.width} />
       <Show when={props.agentKind !== "workflow-agent" || props.messaging.shown()}>
@@ -193,11 +173,9 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
               const watch = surface.transcript.unreadWatch?.()
               if (watch) navigateToProcess(watch.toolUseId)
             },
-            background: () => props.onOpenBackground({
-              sessionId: props.sessionId,
-              streamingToolText: surface.streamingToolText,
-              navigateToProcess,
-            }),
+            background: () => {
+              if (props.sessionId !== undefined) props.onOpenBackground({ sessionId: props.sessionId, streamingToolText: surface.streamingToolText, navigateToProcess })
+            },
           }}>
           <Show when={props.messaging.shown()} fallback={<Show when={outcomeNotice()}>{(notice) => <text fg={theme.textMuted} wrapMode="word">{notice()}</text>}</Show>}>
             <ComposerBody theme={theme} width={props.width} lines={props.input.lines()} text={props.input.text()}

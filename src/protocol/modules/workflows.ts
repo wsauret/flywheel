@@ -4,7 +4,7 @@ import { ToolPresentationSchema } from "../../infra/substrate/events/output-bloc
 import { RuntimeAuthViewSchema } from "../auth/auth-status-protocol-schemas.js"
 import { ActivitySchema, ResumeResultSchema } from "../session/session-catalog-protocol-schemas.js"
 import { defineProtocolDomain, defineProtocolModule, defineProtocolMutation, defineProtocolQuery } from "../protocol-module.js"
-import type { FrontendWorkflowView, WorkflowLiveView, WorkflowTree } from "../session/workflow-view-protocol-types.js"
+import type { FrontendWorkflowView, LoadedWorkflowView, WorkflowLiveView, WorkflowTree } from "../session/workflow-view-protocol-types.js"
 import type { RuntimeWorkflowCursorIdentity } from "../runtime/runtime-ui-protocol-types.js"
 
 export function workflowViewCursor(workflowId: string): RuntimeWorkflowCursorIdentity & { readonly domain: "workflow_view" } {
@@ -66,8 +66,10 @@ const WorkflowViewSchema: Schema.Codec<FrontendWorkflowView> = Schema.Union([
     attempts: Schema.Array(FrontendAttemptSchema), attemptsStatus: Schema.Literal("loaded"),
     state: Schema.optionalKey(state), tree: WorkflowTreeSchema, name: Schema.optionalKey(Schema.String),
   }),
-  Schema.Struct({ attempts: Schema.Tuple([]), attemptsStatus: Schema.Literal("unavailable") }),
+  Schema.Struct({ attemptsStatus: Schema.Literal("failed"), reason: Schema.String }),
 ])
+const loadedView = (answer: FrontendWorkflowView | null): LoadedWorkflowView | null => answer?.attemptsStatus === "loaded" ? answer : null
+const failedView = (answer: FrontendWorkflowView | null): string | undefined => answer?.attemptsStatus === "failed" ? answer.reason : undefined
 const WorkflowAgentLiveSchema = Schema.Struct({
   attemptId: Id, sessionId: Id, operations: Schema.optionalKey(Count), activity: Schema.optionalKey(ToolPresentationSchema), runtimeActivity: Schema.optionalKey(ActivitySchema),
   environmentWait: Schema.optionalKey(Schema.String), environmentLabel: Schema.optionalKey(Schema.String), interruptedAt: Schema.optionalKey(Schema.Number), duration: Count, activeStartedAt: Schema.optionalKey(Schema.Number), revision: Count,
@@ -170,7 +172,11 @@ export const workflowsProtocol = defineProtocolModule({
         background: Schema.Struct({ view: Schema.NullOr(WorkflowViewSchema) }),
       },
       patch: WorkflowViewPatchPayloadSchema,
-      view: { snapshot: (result) => result.view, patch: (payload) => payload.kind === "workflow_view.updated" ? payload.workflowView : null },
+      view: {
+        snapshot: (result) => loadedView(result.view),
+        patch: (payload) => payload.kind === "workflow_view.updated" ? loadedView(payload.workflowView) : null,
+        failure: (answer) => "snapshotPosition" in answer ? failedView(answer.view) : answer.kind === "workflow_view.updated" ? failedView(answer.workflowView) : undefined,
+      },
     }),
     defineProtocolDomain({
       // A patch carries the agents that moved, so a client that missed one

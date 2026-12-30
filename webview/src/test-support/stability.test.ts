@@ -12,6 +12,28 @@ const fixture = await loadStabilityFixture()
 const semantic = await loadSemanticRows()
 
 for (const inline of [true, false]) {
+  test(`an agent of the ${inline ? "inline" : "full-size"} card that starts, or runs again, keeps its model until its session answers`, async () => {
+    const mounted = fixture.mountWorkflowIdentity(inline)
+    /** The models that the phase and its agents name, in no order, because the inline card lists a running agent first. */
+    const models = () => [mounted.row(), ...mounted.cells()].flatMap(node => /(?:worker|pending)-model (?:low|high)/.exec(textContent(node!)) ?? []).toSorted()
+    try {
+      await mounted.attempt()
+      const waiting = models()
+      assert.deepEqual(waiting, ["pending-model low", "worker-model high"])
+      const labels = mounted.modelNodes()
+      await mounted.attempt("late")
+      assert.deepEqual(models(), waiting, "a start must not blank the model")
+      await mounted.answerRoles("late")
+      const started = models()
+      assert.deepEqual(started, ["worker-model high"])
+      await mounted.attempt("later")
+      assert.deepEqual(models(), started, "a new attempt must not blank the model")
+      await mounted.answerRoles("later")
+      assert.deepEqual(models(), started)
+      assert.ok(labels.every(node => mounted.modelNodes().includes(node)))
+    } finally { mounted.dispose() }
+  })
+
   test(`the ${inline ? "inline" : "full-size"} card keeps its nodes through model edits, refresh and ${inline ? "attention reordering" : "completion"}`, async () => {
     const mounted = fixture.mountWorkflowIdentity(inline)
     try {

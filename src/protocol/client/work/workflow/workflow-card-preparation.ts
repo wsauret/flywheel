@@ -1,4 +1,4 @@
-import type { FrontendWorkflowView, WorkflowLiveView } from "../../../session/workflow-view-protocol-types.js"
+import type { LoadedWorkflowView, WorkflowLiveView } from "../../../session/workflow-view-protocol-types.js"
 import { adoptedBlocks } from "../../chat/chat-submissions.js"
 import type { TranscriptChange } from "../../chat/transcript/transcript-store.js"
 import { parseWorkflowLink } from "../../session/session-links.js"
@@ -10,7 +10,7 @@ import { WORKFLOW_SURFACE_DOMAINS, workflowSurfaceReads } from "./workflow-surfa
 /** The readings that a workflow card folds, by what a surface asks for. */
 export interface WorkflowCardReadings {
   readonly detail: Pick<WorkflowReadings<WorkflowModelSettingsRun>, "view" | "prepare" | "onChange">
-  readonly view: Pick<WorkflowReadings<FrontendWorkflowView>, "view" | "prepare" | "onChange">
+  readonly view: Pick<WorkflowReadings<LoadedWorkflowView>, "view" | "prepare" | "onChange">
   readonly live: Pick<WorkflowReadings<WorkflowLiveView>, "prepare">
 }
 
@@ -36,9 +36,8 @@ export function createWorkflowCardPreparation(deps: {
 
   function prepareModels(workflowId: string): void {
     const plan = view.view(workflowId)
-    const loaded = plan?.attemptsStatus === "loaded" ? plan : undefined
-    const sessions = new Map(loaded?.attempts.map(({ id, sessionId }) => [id, sessionId]))
-    const agents = loaded?.tree.nodes.filter((node) => node.kind === "agent") ?? []
+    const sessions = new Map(plan?.attempts.map(({ id, sessionId }) => [id, sessionId]))
+    const agents = plan?.tree.nodes.filter((node) => node.kind === "agent") ?? []
     const sessionIds = agents.flatMap(({ currentAttemptId }) => (currentAttemptId === undefined ? undefined : sessions.get(currentAttemptId)) ?? [])
     const release = keptRoles.get(workflowId)
     if (sessionIds.length > 0) keptRoles.set(workflowId, deps.keepRoles(sessionIds))
@@ -47,7 +46,7 @@ export function createWorkflowCardPreparation(deps: {
     release?.()
     const run = detail.view(workflowId)
     // A completed run starts no agent, and the runtime refuses its settings.
-    if (run && loaded?.state !== "completed" && agents.some(({ disposition }) => disposition === "pending" || disposition === "conditional")) deps.settings.ensure(run)
+    if (run && plan?.state !== "completed" && agents.some(({ disposition }) => disposition === "pending" || disposition === "conditional")) deps.settings.ensure(run)
   }
   const stops = [view.onChange(prepareModels), detail.onChange(prepareModels)]
 

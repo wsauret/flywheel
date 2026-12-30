@@ -5,6 +5,7 @@ import { createRoot, createSignal } from "solid-js"
 import { createScreenStack, releaseScreenEntry, scopeScreenHistory } from "../screen-stack.js"
 import { sessionOf } from "../../../client/session/navigation/history-place.js"
 import { memoryNavigation } from "../../../test-support/browser-history-fixture.js"
+import { NO_READING } from "../../../modules/workflows/inspection.js"
 import { createWorkflowNavigation } from "../../../modules/workflows/navigation.js"
 
 test("a jump to a foreign workflow level never reaches the workflow listener or adds a second list", () => {
@@ -26,7 +27,7 @@ test("a jump to a foreign workflow level never reaches the workflow listener or 
   const first = createRoot(dispose => {
     const stack = createScreenStack(() => undefined, undefined, navigation)
     const agents = createWorkflowNavigation({
-      reading: () => ({ detail: undefined, view: undefined, live: [] }),
+      reading: () => NO_READING,
       selected: () => "chat", select: () => {},
     }, navigation)
     stack.openChat("chat")

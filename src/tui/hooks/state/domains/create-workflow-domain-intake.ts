@@ -9,7 +9,7 @@ import type { RuntimeUiPatchPayload } from "../../../../protocol/runtime/runtime
 /** The shared workflow readings of one domain, with reactive reads. */
 export interface WorkflowDomainIntake<View> extends WorkflowReadings<View> {
   readonly scope: "workflow"
-  /** Tracks this workflow alone, also before anything holds it. */
+  /** Each read tracks this workflow alone, also before anything holds it. */
   view(workflowId: string): View | undefined
 }
 
@@ -28,6 +28,10 @@ export function createWorkflowDomainIntake<View>(
   return {
     ...readings,
     scope: "workflow",
+    reading(id) {
+      void changes[id]
+      return readings.reading(id)
+    },
     view(id) {
       void changes[id]
       return readings.view(id) ?? undefined

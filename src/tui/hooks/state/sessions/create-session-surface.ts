@@ -30,6 +30,8 @@ export interface SessionSurface {
   readonly detail: Accessor<RuntimeSessionDetailView | null>
   readonly loadResult: Accessor<{ id: string; view: RuntimeSessionDetailView | null; loadError?: string } | undefined>
   readonly transcript: OutputTranscriptView
+  /** Reads the session's detail and its transcript again, as for Retry. */
+  readonly retry: () => void
   readonly outputView: Accessor<OutputView | undefined>
   readonly status: Accessor<StatusView | undefined>
   readonly budget: Accessor<BudgetView | undefined>
@@ -146,6 +148,11 @@ export function createSessionSurface(deps: SessionSurfaceDeps, sessionId: Access
     detail,
     loadResult: remoteView,
     transcript: transcript.view,
+    retry: () => {
+      const id = untrack(detailId)
+      if (id !== undefined) deps.detailCache.refresh(id)
+      transcript.retry()
+    },
     outputView,
     status,
     budget,

@@ -631,6 +631,7 @@ export function workflowCardLines(card: WorkflowCard, input: {
   readonly notice?: string | undefined
   readonly choices?: WorkflowCardChoices
   readonly outline?: WorkflowOutline | undefined
+  /** The model of an agent that has started, or that `configures` because it still can. */
   readonly modelLabel?: ((agentNodeId: string, configures: boolean) => string | undefined) | undefined
   readonly copy?: WorkflowCardCopy | undefined
 }): readonly WorkflowCardLine[] {
@@ -651,7 +652,9 @@ export function workflowCardLines(card: WorkflowCard, input: {
     for (const member of members) {
       const own = member.attemptId === undefined ? undefined : live.get(member.attemptId)
       if (workflowCardDisplayState(member.state, input.status, own?.interruptedAt !== undefined) === "running") locations.add(own?.environmentLabel)
-      if (input.modelLabel) models.set(member.agentNodeId, input.modelLabel(member.agentNodeId, copy === undefined && workflowAgentConfigures(member, input.status)))
+      const configures = copy === undefined && workflowAgentConfigures(member, input.status)
+      // An agent that never started and no longer can has no model, whatever its line showed while it waited.
+      if (input.modelLabel) models.set(member.agentNodeId, configures || workflowAgentOpens(member) ? input.modelLabel(member.agentNodeId, configures) : undefined)
     }
     // A capped card alone cannot tell us what the hidden agents run.
     const model = complete && new Set(models.values()).size === 1 ? models.values().next().value : undefined

@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
-import { offeredControls, sessionNoun, summaryOf } from "../../client/session/view-state.js"
+import { sessionNoun, summaryOf } from "../../client/session/view-state.js"
 import { actionKey, controlActionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
 import { childCancelRequest } from "../controls/child-cancel.js"
@@ -13,8 +13,9 @@ import { offCommandRefusal } from "../../../../src/protocol/client/commands/off-
 import { parseSlashCommand } from "../../../../src/protocol/commands/slash-command.js"
 import { UNKNOWN_COMMAND_NOTICE, type SettledSlashRoute } from "../../../../src/protocol/client/commands/slash-route.js"
 import type { SlashOwner } from "../../client/actions.js"
-import { sessionControls, subagentOutcomeNotice } from "../../../../src/protocol/client/work/session-controls.js"
+import { subagentOutcomeNotice } from "../../../../src/protocol/client/work/session-controls.js"
 import type { ConversationInput } from "../../web-module-client.js"
+import { createRunControls } from "../../client/reading/run-controls.js"
 import { createMentionPanel } from "./menus/mention-panel.js"
 import { createAttachMenu } from "./menus/attach-menu.js"
 import { createComposerAttachments, transferredFiles } from "./attachments.js"
@@ -28,11 +29,15 @@ import { createQuestionAttention, createQuestionInteractions, QuestionPanel } fr
 import { publishPaneHeight } from "../transcript/transcript-scroll.js"
 import type { SessionDrafts } from "../../client/session/residents/session-holds.js"
 import { ModelButton } from "../sheets/models/model-button.js"
+import { ReadingNotUpdated } from "../sheets/sheet.js"
 import "../../styles/composer.css"
 import { ComposerCheckpointSchema, type ComposerCheckpointSource } from "../../client/input/input-reload-checkpoint.js"
 import { Schema } from "effect"
 import { createComposerSessionDrafts } from "./drafts/composer-session-drafts.js"
 import { atHistoryEdge, browseHistory, createProjectHistory, draftOf, focusRecalled, historyRows, sentMessages, type ComposerText } from "./composer-history.js"
+
+/** What a send answers while the shown agent's row is read. The terminal says the same. */
+const AGENT_WAITS = "This agent is not ready yet. Your text stays here."
 
 type SlashCommand = NonNullable<ReturnType<typeof parseSlashCommand>>
 
@@ -72,7 +77,8 @@ export function Composer(props: {
 }) {
   const client = useClient()
   const state = client.state
-  const interrupt = () => { if (offeredControls(state(), selectedRow()).primary === "interrupt") client.actions.interrupt() }
+  const interrupt = () => { if (!controls().held && controls().interrupt) client.actions.interrupt() }
+  const resume = () => { if (!controls().held) client.actions.resume() }
   /** Whether a run control's action on the open session waits on the runtime. */
   const working = (control: "interrupt" | "resume" | "stop") => {
     const sessionId = state().sessionId
@@ -153,7 +159,10 @@ export function Composer(props: {
   }
 
   const selectedRow = () => summaryOf(state(), state().sessionId)
-  const child = () => selectedRow()?.kind === "subagent" || selectedRow()?.kind === "workflow-agent"
+  /** Whether the runtime has yet to say what the shown agent takes. The person's text stays, and nothing acts. */
+  const agentWaits = () => props.input?.()?.waiting === true
+  // A module's input addresses an agent, also before the agent's row arrives.
+  const child = () => props.input?.() !== undefined || selectedRow()?.kind === "subagent" || selectedRow()?.kind === "workflow-agent"
   // Interrupt, Resume, and Cancel for the open session, whatever its kind,
   // from its row, the one reader of what the runtime admits (ARCH-PROTOCOL-050,
   // PI-INTERACTION-043, PI-INTERACTION-103, PI-INTERACTION-044, PI-INTERACTION-115, PI-AGENT-020); the composer
@@ -161,11 +170,10 @@ export function Composer(props: {
   // there is something to interrupt and Resume only while there is not: the
   // row admits both from durable evidence, and the live status says which
   // applies now.
-  const controls = () => {
-    const { primary, stop } = offeredControls(state(), selectedRow())
-    return { message: sessionControls(selectedRow()).message, interrupt: primary === "interrupt", resume: primary === "resume", stop }
-  }
+  const controls = createRunControls({ state, row: selectedRow, child, waits: agentWaits, statusDue: () => props.input?.()?.statusDue })
   const editable = () => !child() || controls().message
+  /** The title of an agent's run control, or why it does nothing while the last agent's control stands in. */
+  const controlTitle = (title: string) => controls().held ? AGENT_WAITS : title
   const composerPlaceholder = () => {
     const running = startedRunning()
     if (running !== undefined) return running
@@ -263,6 +271,7 @@ export function Composer(props: {
   const drafts = createComposerSessionDrafts({
     sessionId: () => state().sessionId, chatSessionId: () => state().chatSessionId, created: () => client.residents.destination.created === true,
     finished: (id) => (id === state().sessionId && state().windowCurrent && subagentFinished()) || (id !== undefined && props.input?.()?.finished?.(id) === true),
+    continues: (left, next) => props.input?.()?.continues?.(left, next) === true,
     inactive: pageDrafts.inactive, orphaned: pageDrafts.orphaned, read: activeDraft,
     write: (input) => { showDraft(input.text); attachments.adopt(input.attachments ?? []) }, commit: showDraft,
     send: (input) => { history.add(input.text); return client.actions.send(input.text, input.attachments) },
@@ -319,6 +328,10 @@ export function Composer(props: {
       return
     }
     if (child() && !controls().message) return
+    if (agentWaits()) {
+      if (text) client.report("info", AGENT_WAITS)
+      return
+    }
     // A message with files is a message, even when its words start with a
     // slash, as in the terminal. Any other leading token is a command in
     // every view, so an agent view refuses an unknown one too (PI-INTERACTION-081).
@@ -451,7 +464,7 @@ export function Composer(props: {
       if (state().windowCurrent) questionInteractions.skip(client.actions, question.sessionId, question.block)
       return
     }
-    if (event.key === "Escape" && controls().interrupt) {
+    if (event.key === "Escape" && controls().interrupt && !controls().held) {
       // An open agent keeps its scope even when its address is unavailable.
       event.preventDefault()
       interrupt()
@@ -568,6 +581,9 @@ export function Composer(props: {
         {(question) => <QuestionPanel block={() => question().block} sessionId={() => question().sessionId} interactions={questionInteractions} current={() => state().windowCurrent} hidden={() => panel.open() || (shell.active() && !questionAttention.panelHidden())} expand={questionAttention.request} />}
       </Key>
 
+      {/* Part of the composer, so the transcript keeps room for it as for the box, and its first rows never move. */}
+      <Show when={props.input?.()?.source}>{(source) => <div class="composer-notice"><ReadingNotUpdated of={source().reading} onRetry={() => source().retry()} /></div>}</Show>
+
       <div
         class="composer-field"
         style={{ display: subagentFinished() ? "none" : undefined }}
@@ -656,30 +672,30 @@ export function Composer(props: {
                   from there; Cancel ends it for its parent, and only an
                   explicit Resume of a subagent continues it (PI-INTERACTION-140). */}
               <Show when={controls().interrupt}>
-                <button data-input-focus={focusKey("interrupt")} class="composer-stop" title="Interrupt this agent. Its work so far is kept and it can resume." aria-label="Interrupt" aria-busy={working("interrupt")} onClick={interrupt}>
+                <button data-input-focus={focusKey("interrupt")} class="composer-stop" title={controlTitle("Interrupt this agent. Its work so far is kept and it can resume.")} aria-label="Interrupt" aria-disabled={controls().held || undefined} aria-busy={working("interrupt")} onClick={interrupt}>
                   <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                     <rect x="1" y="1" width="14" height="14" rx="2" />
                   </svg>
                 </button>
               </Show>
               <Show when={controls().resume}>
-                <button data-input-focus={focusKey("resume")} class="composer-stop" title="Resume this agent from where it stopped" aria-label="Resume" aria-busy={working("resume")} onClick={() => client.actions.resume()}>
+                <button data-input-focus={focusKey("resume")} class="composer-stop" title={controlTitle("Resume this agent from where it stopped")} aria-label="Resume" aria-disabled={controls().held || undefined} aria-busy={working("resume")} onClick={resume}>
                   <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                     <path d="M3 1.5v13l11-6.5z" />
                   </svg>
                 </button>
               </Show>
               <Show when={controls().stop}>
-                <button data-input-focus={focusKey("stop")} class="composer-stop" title="Cancel this run for good. It cannot resume." aria-label="Cancel" aria-busy={working("stop")} onClick={() => {
+                <button data-input-focus={focusKey("stop")} class="composer-stop" title={controlTitle("Cancel this run for good. It cannot resume.")} aria-label="Cancel" aria-disabled={controls().held || undefined} aria-busy={working("stop")} onClick={() => {
                   const sessionId = state().sessionId
-                  if (sessionId === undefined) return
+                  if (sessionId === undefined || controls().held) return
                   void client.confirm(childCancelRequest(selectedRow()?.title || "this run", { kind: "subagent", interruptible: controls().interrupt })).then((confirmed) => { if (confirmed) client.actions.stop(sessionId) })
                 }}>
                   <Icon path={ICONS.stop} size={16} />
                 </button>
               </Show>
               <Show when={controls().message}>
-                <button data-input-focus={focusKey("send")} class="composer-send" title={submissionHeld() ? heldReason() : `Message this ${sessionNoun(selectedRow()?.kind)}`} aria-label="Send message" aria-disabled={submissionHeld() || undefined} disabled={draft().trim().length === 0} onClick={submit}>
+                <button data-input-focus={focusKey("send")} class="composer-send" title={agentWaits() ? AGENT_WAITS : submissionHeld() ? heldReason() : `Message this ${sessionNoun(selectedRow()?.kind)}`} aria-label="Send message" aria-disabled={agentWaits() || submissionHeld() || undefined} disabled={draft().trim().length === 0} onClick={submit}>
                   <Icon path={ICONS.arrowUp} size={16} />
                 </button>
               </Show>

@@ -45,6 +45,9 @@ export interface ProtocolSnapshotSpec<Query extends string, Input extends Schema
 interface ProtocolViewFold<Snapshot, Patch, View> {
   snapshot(result: Snapshot): View | null
   patch(payload: Patch, current: View | undefined): View | null
+  /** Why the runtime could not read the view, when the answer says so. The
+   *  folds then give no view, and a client keeps the last one that it has. */
+  failure?(answer: Snapshot | Patch): string | undefined
 }
 
 export interface ProtocolDomain<

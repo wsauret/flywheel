@@ -69,5 +69,9 @@ export function mountTranscript(
     },
     outputView: bound(transcripts.view),
     streamingOutputChars: bound(transcripts.streamingOutputChars),
+    retry: () => {
+      const id = untrack(sessionId)
+      if (id) void transcripts.open(id).catch((cause: unknown) => { if (untrack(sessionId) === id) session.onFailure(id, cause) })
+    },
   }
 }
