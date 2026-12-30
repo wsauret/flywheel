@@ -1,5 +1,6 @@
-import type { DeviceRecord, DeviceStore, PairedRuntime, RemoteSelection } from "../../src/protocol/modules/remote/relay-device.js"
+import type { DeviceRecord, DeviceStore, PairedRuntime } from "../../src/protocol/modules/remote/relay-device.js"
 import { keyDigest } from "../../src/protocol/modules/remote/relay-protocol.js"
+import { openDatabase, readValue, STORE, type StoredValues } from "./device-database.js"
 import type { CarriedDevice } from "./install-carry.js"
 
 /** What this phone remembers, kept by the hosted page because it must outlive
@@ -16,25 +17,6 @@ import type { CarriedDevice } from "./install-carry.js"
  *  app imports it non-extractable. Clearing site data unpairs the phone, and
  *  the client says so. */
 
-const DB_NAME = "flywheel-remote"
-const DB_VERSION = 1
-const STORE = "state"
-
-/** The value that the store keeps under each key. */
-interface StoredValues {
-  readonly "device-key": CryptoKeyPair
-  readonly "device-label": string
-  readonly runtimes: readonly PairedRuntime[]
-  readonly selection: RemoteSelection | undefined
-}
-
-function request<T>(target: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    target.addEventListener("success", () => resolve(target.result), { once: true })
-    target.addEventListener("error", () => reject(target.error ?? new Error("IndexedDB request failed")), { once: true })
-  })
-}
-
 /** Resolves when the transaction has committed. A request's success fires
  *  before that, so a write that resolved on success could still be lost, and
  *  a page that loads at once could read the value from before it. */
@@ -44,14 +26,6 @@ function committed(transaction: IDBTransaction): Promise<void> {
     // A failed request aborts its transaction, so the abort carries every failure.
     transaction.addEventListener("abort", () => reject(transaction.error ?? new Error("IndexedDB transaction aborted")), { once: true })
   })
-}
-
-function openDatabase(): Promise<IDBDatabase> {
-  const opening = indexedDB.open(DB_NAME, DB_VERSION)
-  opening.addEventListener("upgradeneeded", () => {
-    if (!opening.result.objectStoreNames.contains(STORE)) opening.result.createObjectStore(STORE)
-  })
-  return request(opening)
 }
 
 /** A phone's first name is what it is, which is all a browser can tell; the
@@ -97,7 +71,7 @@ async function deviceRecord(keyPair: CryptoKeyPair): Promise<DeviceRecord> {
  *  so it never replaces a device or what the app changed since. */
 export async function openDeviceStore(carried?: CarriedDevice): Promise<PageDeviceStore> {
   const db = await openDatabase()
-  const read = async <Key extends keyof StoredValues>(key: Key): Promise<StoredValues[Key] | undefined> => request<StoredValues[Key] | undefined>(db.transaction(STORE, "readonly").objectStore(STORE).get(key))
+  const read = <Key extends keyof StoredValues>(key: Key) => readValue(db, key)
   // Async so that a synchronous IndexedDB throw, such as on a closed
   // connection, becomes a rejection that a caller which does not await can ignore.
   const write = async <Key extends keyof StoredValues>(key: Key, value: StoredValues[Key]): Promise<void> => {

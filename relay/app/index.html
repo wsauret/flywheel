@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-build="__BUILD__">
 <head>
 <meta charset="utf-8">
 <!-- Images come only from the page itself and from the data the client holds,
@@ -34,6 +34,8 @@
 <button type="button">Try again</button>
 </div>
 <script>__START_SCREEN__</script>
-<script async src="/bootstrap.js" onerror="flywheelStart.fail()"></script>
+<!-- The service worker keeps this document and the script it names as one
+     version (sw/stored-page.ts). -->
+<script async src="/bootstrap.js?v=__BOOTSTRAP__" onerror="flywheelStart.fail()"></script>
 </body>
 </html>

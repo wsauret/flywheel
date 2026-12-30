@@ -40,7 +40,7 @@
       // The build script is an entry through the package scripts; the icon
       // renderer it imports must be in the project for its dependency to count.
       "entry": ["worker/src/index.ts", "app/bootstrap.ts", "app/sw/sw.ts"],
-      "project": ["worker/src/**/*.ts", "app/client-choice.ts", "app/device-store.ts", "app/sw/*.ts", "app/icon.ts"],
+      "project": ["worker/src/**/*.ts", "app/client-choice.ts", "app/client-store.ts", "app/device-store.ts", "app/sw/*.ts", "app/icon.ts"],
       "ignoreDependencies": ["cloudflare"],
     },
     "website": {

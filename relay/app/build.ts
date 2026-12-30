@@ -10,6 +10,7 @@
  * editor's and the local page's (`webview/build.ts`).
  */
 
+import { createHash } from "node:crypto"
 import { mkdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { buildWebview } from "../../webview/build.js"
@@ -43,6 +44,10 @@ async function buildStartScreen(): Promise<{ readonly script: string; readonly s
   return { script: await text(".js"), style: await text(".css") }
 }
 
+function sha256(content: string | Uint8Array): string {
+  return createHash("sha256").update(content).digest("hex")
+}
+
 export async function buildApp(options: { readonly version: string; readonly minify?: boolean }): Promise<void> {
   rmSync(DIST, { recursive: true, force: true })
   mkdirSync(DIST, { recursive: true })
@@ -59,7 +64,10 @@ export async function buildApp(options: { readonly version: string; readonly min
     .replace("__STYLE__", () => start.style)
     .replace("__TILE__", () => brandTileSvg(96, { corners: "rounded", markClass: "start-mark" }))
     .replace("__START_SCREEN__", () => start.script)
-  await Bun.write(join(DIST, "index.html"), page)
+    .replace("__BOOTSTRAP__", sha256(await Bun.file(join(DIST, "bootstrap.js")).bytes()))
+  // The build is the page as built with its script's hash in it, so a change to
+  // either is a new version.
+  await Bun.write(join(DIST, "index.html"), page.replace("__BUILD__", sha256(page)))
   // `/local` is a page of its own, not a redirect rule: the asset host admits
   // only https targets in a rule, and the hop is to the machine's loopback.
   await Bun.write(join(DIST, "local", "index.html"), Bun.file(join(APP, "local.html")))

@@ -1,12 +1,21 @@
-/** The phone host's service worker: it exists so the installed app can
- *  receive Web Push while it is closed. A push carries the message the
- *  runtime sealed to this device's keys; the browser opened it before it got
- *  here. Tapping the notification opens the session it names, or focuses the
- *  app if it is already open. Nothing else lives here: no caching, no
- *  offline shell, because the client is useless without its runtime. */
+import { readNotificationAddress } from "../../../src/protocol/modules/remote/notification-address.js"
+import { currentClient } from "../client-choice.js"
+import { fetchAhead } from "../client-store.js"
+import { readPairedRuntimes } from "../device-database.js"
+import { createStoredPage } from "./stored-page.js"
 
-// A module, so this declaration shadows the worker lib's narrower `self`.
-export {} // oxlint-disable-line unicorn/require-module-specifiers -- boundary: the empty export is what makes this file a module
+/** The phone host's service worker. It receives Web Push while the app is
+ *  closed: a push carries the message the runtime sealed to this device's
+ *  keys, and the browser opened it before it got here. Tapping the
+ *  notification opens the session it names, or focuses the app if it is
+ *  already open.
+ *
+ *  It also shortens the next opening. After it shows a notification it fetches
+ *  the client that the notification's machine serves now
+ *  (`client-store.ts`), and it opens the hosted page from a kept copy while
+ *  the page's host is slow (`stored-page.ts`). Neither makes the app work
+ *  offline, because the client is useless without its runtime. */
+
 declare const self: ServiceWorkerGlobalScope
 
 interface PushMessage {
@@ -39,16 +48,56 @@ self.addEventListener("install", () => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim())
+  // Outside `waitUntil`: openings queue until the activation ends.
+  void page.keepFirst().catch(() => {})
+})
+
+/** How long a tap waits for the window that iOS opens for it. A silent host
+ *  holds that window back for the 1.5 s that the kept page waits. */
+const REOPEN_MS = 10_000
+const REOPEN_POLL_MS = 100
+
+const page = createStoredPage()
+/** Aborted when the app opens: the client it downloads then has the whole link. */
+let preloading = new AbortController()
+
+/** Fetches the client of the machine that a notification names. */
+async function preload(url: string, signal: AbortSignal): Promise<void> {
+  const runtimeId = readNotificationAddress(new URL(url, self.location.origin).hash)?.selection.runtimeId
+  if (runtimeId === undefined) return
+  const machine = (await readPairedRuntimes()).find((runtime) => runtime.runtimeId === runtimeId)
+  if (machine === undefined) return
+  const identity = await currentClient(machine.relay, runtimeId, (address) => fetch(address, { cache: "no-store", signal }))
+  if (identity === undefined) return
+  await fetchAhead({ runtimeId, relay: machine.relay, identity }, { fetch: (address) => fetch(address, { signal }), signal, progress: () => signal.throwIfAborted() })
+}
+
+self.addEventListener("fetch", (event) => {
+  const { request } = event
+  const url = new URL(request.url)
+  if (request.method !== "GET" || url.origin !== self.location.origin) return
+  if (url.pathname === "/" && request.mode === "navigate") {
+    preloading.abort()
+    preloading = new AbortController()
+    return page.open(event)
+  }
+  const script = url.pathname === "/bootstrap.js" ? url.searchParams.get("v") : null
+  if (script !== null) event.respondWith(page.script(script))
 })
 
 self.addEventListener("push", (event) => {
   const message = readMessage(event)
-  event.waitUntil(self.registration.showNotification(message.title, {
+  const shown = self.registration.showNotification(message.title, {
     body: message.body,
     icon: "/icon-192.png",
     data: { url: message.url },
     ...(message.tag === undefined ? {} : { tag: message.tag }),
-  }))
+  })
+  event.waitUntil(shown)
+  // iOS can stop the worker at any moment after this, and any failure only
+  // means that the next opening downloads.
+  const { signal } = preloading
+  event.waitUntil(shown.then(() => preload(message.url, signal)).catch(() => {}))
 })
 
 self.addEventListener("notificationclick", (event) => {
@@ -59,8 +108,7 @@ self.addEventListener("notificationclick", (event) => {
   // A fragment-only navigation keeps the old machine's document and client.
   destination.searchParams.set("notification", crypto.randomUUID())
   event.waitUntil((async () => {
-    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true })
-    const open = windows.find((client) => new URL(client.url).origin === self.location.origin)
+    const open = await pageWindow()
     if (open) {
       try {
         await open.focus()
@@ -73,9 +121,35 @@ self.addEventListener("notificationclick", (event) => {
         // delivers the tap to the exact address.
       }
     }
-    await self.clients.openWindow(destination.href)
+    if (await self.clients.openWindow(destination.href) === null) await addressReopened(destination.href)
   })())
 })
+
+async function pageWindow(): Promise<WindowClient | undefined> {
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true })
+  return windows.find((client) => new URL(client.url).origin === self.location.origin)
+}
+
+/** iOS brings the app to the front for a tap, and opens it at its last or its
+ *  start address when it had ended the page: `openWindow` then answers null and
+ *  the tapped address is lost. The tap can also run before that window is
+ *  listed. So this waits for the window and sends it to the address. */
+async function addressReopened(address: string): Promise<void> {
+  const deadline = Date.now() + REOPEN_MS
+  while (Date.now() < deadline) {
+    const open = await pageWindow().catch(() => undefined)
+    if (open?.url === address) return
+    try {
+      if (open) {
+        await open.navigate(address)
+        return
+      }
+    } catch {
+      // A window that is still loading can refuse.
+    }
+    await new Promise((resolve) => { setTimeout(resolve, REOPEN_POLL_MS) })
+  }
+}
 
 self.addEventListener("pushsubscriptionchange", (event) => {
   event.waitUntil((async () => {

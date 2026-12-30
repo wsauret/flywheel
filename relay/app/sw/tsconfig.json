@@ -1,11 +1,11 @@
 {
-  "//": "The service worker compiles against the worker global scope, not the DOM: `self` is a ServiceWorkerGlobalScope here and a Window in the page, and one project cannot hold both. It imports no repository module.",
+  "//": "The service worker compiles against the worker global scope, not the DOM: `self` is a ServiceWorkerGlobalScope here and a Window in the page, and one project cannot hold both. It imports only modules that need neither the DOM nor the schemas of the protocol, which would slow every start of the worker.",
   "extends": "../../../tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
-    "rootDir": ".",
+    "rootDir": "../../..",
     "lib": ["ESNext", "WebWorker"],
     "types": []
   },
-  "include": ["sw.ts"]
+  "include": ["sw.ts", "stored-page.ts"]
 }

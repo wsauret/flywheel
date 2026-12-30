@@ -1,12 +1,9 @@
+import type { ClientFiles } from "../../src/protocol/modules/remote/kept-client.js"
+
 /** Downloads one client build's phone shell, whole, before any of it runs. A
  *  script element cannot report progress or be called back, so a slow link and
  *  a dead one would look the same, and a script that arrived late could still
  *  mount. */
-
-export interface ClientFiles {
-  readonly script: string
-  readonly style: string
-}
 
 export interface ClientDownloadEffects {
   fetch(url: string, signal: AbortSignal): Promise<Response>

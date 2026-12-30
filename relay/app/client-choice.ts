@@ -1,5 +1,4 @@
 import { CLIENT_IDENTITY_PATTERN } from "../../src/protocol/runtime/client-identity.js"
-import { decodeCurrentClient } from "../../src/protocol/modules/remote/relay-protocol.js"
 
 /** Which client build the hosted page loads, and where from.
  *
@@ -65,7 +64,10 @@ export async function currentClient(relay: string, runtimeId: string, fetcher: (
   try {
     const response = await fetcher(`${assetOrigin(relay)}/client/${runtimeId}/current`)
     if (!response.ok) return undefined
-    return decodeCurrentClient(await response.json()).identity
+    // Read by hand, because the service worker asks too and the relay
+    // contract's schemas would make it many times larger.
+    const answer: unknown = await response.json()
+    return typeof answer === "object" && answer !== null && "identity" in answer && typeof answer.identity === "string" && CLIENT_IDENTITY_PATTERN.test(answer.identity) ? answer.identity : undefined
   } catch {
     return undefined
   }
@@ -78,13 +80,18 @@ export function assetOrigin(relay: string): string {
   return url.origin
 }
 
+/** Where a relay serves the files of one build's phone shell. */
+export function clientAddress(source: ClientSource): string {
+  return `${assetOrigin(source.relay)}/client/${source.runtimeId}/${source.identity}/phone`
+}
+
 /** The last client this phone loaded, kept in `localStorage` under a version.
  *  A value of another version, or one that does not read, is ignored and the
  *  page starts plain; a storage that refuses is the same as an empty one. */
 const LAST_CLIENT_KEY = "flywheel.phone.last-client"
 const LAST_CLIENT_VERSION = 1
 
-export function readLastClient(storage: Pick<Storage, "getItem">): ClientSource | undefined {
+export function readLastClient(storage: { getItem(key: string): string | null }): ClientSource | undefined {
   let value: unknown
   try {
     value = JSON.parse(storage.getItem(LAST_CLIENT_KEY) ?? "null")
@@ -97,7 +104,7 @@ export function readLastClient(storage: Pick<Storage, "getItem">): ClientSource 
   return { runtimeId: value.runtimeId, relay: value.relay, identity: value.identity }
 }
 
-export function writeLastClient(storage: Pick<Storage, "setItem">, source: ClientSource): void {
+export function writeLastClient(storage: { setItem(key: string, value: string): void }, source: ClientSource): void {
   try {
     storage.setItem(LAST_CLIENT_KEY, JSON.stringify({ v: LAST_CLIENT_VERSION, runtimeId: source.runtimeId, relay: source.relay, identity: source.identity }))
   } catch {

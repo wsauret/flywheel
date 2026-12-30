@@ -134,6 +134,10 @@ Each machine runs at most one Flywheel service for the account. With Process ini
 
 The phone shows the client of the runtime serving the chosen project, loaded from that machine through the relay. A newer release on the machine replaces the phone's client without a phone app update or any action by the person. The page redraws in place with the same session, reading position, and opened rows, and says nothing about the change. A phone that loaded a machine's client before, or whose relay has served it, still opens while that machine or its projects sleep, and offers wake as PI-REMOTE-009 describes. Pairing a phone for the first time needs the machine awake.
 
+## PI-REMOTE-057: A phone fetches a newer client before it is opened
+
+When a notification arrives, or while the app is in the background, the phone fetches a newer client ahead of time where the system allows it. The next open then does not wait for the download.
+
 ## PI-REMOTE-015: A phone is told when a session needs it
 
 While notifications are on, each paired phone shows a notification, also on the lock screen, when a session starts waiting on a question or stops unread. A question notifies whatever any phone has open, and a stop sends none while the person is at that session. A pausing workflow and a turn that ends while work still runs send nothing. One answered or read before its notification goes out sends none; each new one alerts again. A phone receives notifications from one machine at a time, and the installed Flywheel and a source run on that machine count as one.
@@ -148,7 +152,7 @@ A phone that paired in the browser and then adds Flywheel to its Home Screen ope
 
 ## PI-REMOTE-033: The installed phone app updates in place
 
-Every change to the phone app reaches an installed app the next time it opens. No update asks the person to remove the app from the Home Screen or to add it again. Only pairing with a new machine needs its own action from the person.
+Every change to the phone app reaches an installed app the next time it opens, or the time after when the page's host is slow or does not answer. No update asks the person to remove the app from the Home Screen or to add it again. Only pairing with a new machine needs its own action from the person.
 
 ## PI-REMOTE-034: An installed phone app pairs from inside the app
 
