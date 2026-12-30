@@ -1,11 +1,14 @@
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
-import type { ChildRunStatus, ChildSessionRow, StoppedBy, SubagentSessionAction } from "../../../../protocol/runtime/app-service-types.js"
+import type { ChatSessionAction, ChildRunStatus, ChildSessionRow, StoppedBy, SubagentSessionAction } from "../../../../protocol/runtime/app-service-types.js"
 import { installedChildSessionHistory } from "../module-session-operations.js"
 import type { ChildSessionRun } from "../../../module-contract/module-seams.js"
 import { workflowRunReader } from "../../../module-contract/module-catalog.js"
 import type { Session } from "../../metadata/schemas.js"
 import type { SessionLifecycleState } from "../../metadata/types.js"
 import { isFinalSubagentRun } from "../child-continuation.js"
+import { chatSessionActions, readChildStop, workflowInteractionRefusal } from "../chat-session-run-evidence.js"
+import { readWorkflowControlStatuses } from "../../../../workflows/vm/recovery/control-status.js"
+import type { ChatTurnEnd } from "../../conversation/turn-end-record.js"
 
 /** What a child's current run admits, read from the run projection: the one
  *  source the child's row, its parent's card, the replacement blockers, and
@@ -21,11 +24,25 @@ export async function readChildSessionRunEvidence(reader: AsyncEventStateReadSur
   return run ? { run: { status: run.status, ...(run.interruptionReason ? { interruptionReason: run.interruptionReason } : {}) } } : {}
 }
 
-/** A workflow agent accepts input only for the running attempt it serves now. */
+/** Whether a workflow agent accepts input: its session serves the current
+ *  conversation of an unfinished attempt, in a run that takes messages. A
+ *  stop of the service returns an interrupted attempt from running to pending
+ *  and keeps its conversation, and a Resume or a message continues it there
+ *  (PI-INTERACTION-044). A pending attempt that has not started names no
+ *  conversation. A canceled run keeps the state of its attempts, so only the
+ *  run says that it is final (PI-INTERACTION-115). */
 export async function workflowMemberActive(reader: AsyncEventStateReadSurface, session: Extract<Session, { kind: "workflow-agent" }>): Promise<boolean> {
   const member = session.workflowMembership
   const attempt = await workflowRunReader(reader).readMemberAttempt(member.workflowId, { attemptId: member.attemptId, conversationId: session.conversationId })
-  return attempt?.state._tag === "running" && attempt.conversationId === session.conversationId
+  if (attempt?.conversationId !== session.conversationId || (attempt.state._tag !== "running" && attempt.state._tag !== "pending")) return false
+  const [statuses, run] = await Promise.all([readWorkflowControlStatuses(reader, [member.workflowId]), workflowRunReader(reader).read(member.workflowId)])
+  return workflowInteractionRefusal(statuses.get(member.workflowId), await readChildStop(reader, run?.launchedFrom)) === undefined
+}
+
+/** The actions of a workflow agent's row, live or durable. An agent that
+ *  accepts no input (`workflowMemberActive`) is read-only. */
+export function workflowMemberActions(lifecycleState: SessionLifecycleState, evidence: { readonly memberActive?: boolean; readonly chatTurnEnd?: ChatTurnEnd; readonly continuationOwed?: boolean }): readonly ("session.send" | ChatSessionAction)[] {
+  return evidence.memberActive ? ["session.send", ...chatSessionActions("workflow-agent", lifecycleState, evidence.chatTurnEnd, evidence.continuationOwed)] : ["session.delete"]
 }
 
 /** Why a Resume of a final subagent refuses, or nothing for a child that is

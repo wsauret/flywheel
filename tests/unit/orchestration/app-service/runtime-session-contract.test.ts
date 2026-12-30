@@ -14,10 +14,12 @@ import { temporaryDirectories, projectFolders } from "../../../helpers/directori
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types.js"
-import { createConversationTree, tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
+import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { contentEvidence } from "../../../../src/infra/substrate/runtime-facts/content-evidence.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
+import { recordChildWorkflowStop } from "../../../../src/orchestration/session/control/children/child-workflow-result.js"
+import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
 import { publishTestWorkflow, startTestWorkflowMember } from "../session/_session-manager-fixtures.js"
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js"
 import { replayDecodedWorkflow, transitionDecodedWorkflow } from "../../../../src/workflows/vm/control/transition.js"
@@ -33,7 +35,8 @@ describe("runtime session protocol contract", () => {
     const writer = asAsyncEventWriter(store)
     const f = fixture()
     const manager = createSessionManager({ ...projectFolders(projectRoot), executionCwd: projectRoot, store })
-    const flowId = await publishTestWorkflow(manager)
+    await manager.createChat({ id: "parent", conversationId: "conversation", name: "Parent" })
+    const flowId = await publishTestWorkflow(manager, { launchedFrom: await workflowParentBinding(manager, { workflowDefinitionId: "fixture-workflow", parentSessionId: "parent", toolUseId: "launch" }) })
     const childId = await startTestWorkflowMember(manager, store, flowId)
     const child = await manager.read(childId)
     if (child?.kind !== "workflow-agent") throw new Error("Missing workflow member")
@@ -52,7 +55,8 @@ describe("runtime session protocol contract", () => {
       if (event.type === "patch" && event.patch.cursor.domain === "session_detail") patches.push(event.patch)
       if (event.type === "patch" && event.patch.cursor.domain === "session") catalogPatches.push(event.patch)
     })
-    const tree = await createConversationTree({ conversationId: "conversation", sessionId: "parent", store: reader, writer })
+    const tree = await tryOpenConversationTree({ conversationId: "conversation", sessionId: "parent", store: reader, writer })
+    if (!tree) throw new Error("Missing parent conversation")
     // The child runs its first agent, whose conversation records its turn end.
     const stepTree = await tryOpenConversationTree({ conversationId: child.conversationId, sessionId: childId, store: reader, writer })
     if (!stepTree) throw new Error("Missing member conversation")
@@ -91,6 +95,7 @@ describe("runtime session protocol contract", () => {
       if (aborted.command.kind !== "commit") throw new Error("Expected abort commit")
       const proposal = aborted.command.proposal
       await manager.commitWorkflow({ workflowId: flowId, events: proposal.facts.map((fact, index) => ({ ...fact, aggregateId: `workflow:${flowId}`, sessionId: flowId, timestamp: 2, ...(index === 0 ? { expectedSeq: proposal.expectedSeq } : {}) })) })
+      expect(await recordChildWorkflowStop({ reader, projectionReader: reader, writer, parentSessionId: "parent", toolUseId: "launch", childSessionId: flowId, workflowDefinitionId: "fixture-workflow", stoppedBy: "person" })).toBe(true)
       const stopped = await client.query({ type: "sessionDetailSnapshot", sessionIds: [childId] })
       expect(stopped.views[0]?.view?.row.admittedActions).toEqual(["session.delete"])
       expect(patches.at(-1)?.payload).toMatchObject({ kind: "session_detail.changed", row: { id: childId, admittedActions: ["session.delete"] } })
