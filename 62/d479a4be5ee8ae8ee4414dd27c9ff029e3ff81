@@ -1,0 +1,168 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 630
+src/protocol/client/reading.ts
+  h_4b47e9e4a8b456 1-2,94-97
+src/protocol/modules/subscription-usage.ts
+  h_4b47e9e4a8b456 2
+src/tui/components/modal/modal.tsx
+  h_4b47e9e4a8b456 5-6,29-49,52-56,63-64,144-146,150,155,160-163,167
+src/tui/components/modal/reading-retry.ts
+  h_4b47e9e4a8b456 1,6-17,20
+src/tui/components/modal/reading-view.tsx
+  h_4b47e9e4a8b456 5,9,22,25-26,28-32,37-39,50-57,85-86,91
+src/tui/hooks/overlays/create-modals.tsx
+  h_4b47e9e4a8b456 8,33,123-124,317,338-353,357,365,371
+src/tui/hooks/overlays/create-module-slots.tsx
+  h_4b47e9e4a8b456 3,7,12-13,17,20,22,49-58,60-61,66-68,90-124,127,129-132,241-245
+src/tui/hooks/overlays/modals/session/create-add-project.ts
+  h_4b47e9e4a8b456 6,8-9,13-15,41-44,48-49,52-76,85,90-95,99-100,103-107,112-116,119-126,131-155,162-163,165,170,172,178-184,187,189,191-193,195-197,199-206,210,212-213,215,218,221-222,225,228-230,234-260
+src/tui/hooks/overlays/modals/session/create-message-search.ts
+  h_4b47e9e4a8b456 20-21,73
+src/tui/hooks/overlays/modals/session/create-session-search.ts
+  h_4b47e9e4a8b456 1-132
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 1,15-16,24,33-39,63,96-103,105,116,122-123,125,132,141,150-151,155,179,200,284,292,329,343-345,519-520,523,529-530,532,540,542,586,593-597,634,637-640,643,665-666
+src/tui/hooks/overlays/modals/use-background-modal.ts
+  h_4b47e9e4a8b456 3,26,55,57-58,125-138,223,264-265
+src/tui/hooks/overlays/modals/use-doctor-modal.tsx
+  h_4b47e9e4a8b456 1-37
+src/tui/hooks/overlays/modals/use-status-modal.ts
+  h_4b47e9e4a8b456 14-15,21,90-91,93,111-114,125,135-136,141,160-161,173
+src/tui/hooks/state/domains/create-reading.ts
+  h_4b47e9e4a8b456 26,28
+src/tui/modals/background-modal.tsx
+  h_4b47e9e4a8b456 10,32-33,83,166
+src/tui/modals/doctor-modal.tsx
+  h_4b47e9e4a8b456 4-7,11-13,18-23,25-40,42-45,47-55
+src/tui/modals/lazy-modal-registry.ts
+  h_4b47e9e4a8b456 21
+src/tui/modals/session-picker/picker-rows.ts
+  h_4b47e9e4a8b456 26-27,63,67,71,237
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 10,14-20,37,43-44,52,62-82,114,129,133-138,152,204-206
+src/tui/modals/session-picker/project-facts-pane.tsx
+  h_4b47e9e4a8b456 5,22-23,39,50,89,92-94
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 9,19-20,84-85,129-134,152,155,293-295,369,374,397-402,431,433
+src/tui/modals/session-picker/session-picker-row.tsx
+  h_4b47e9e4a8b456 155,165,181
+src/tui/modals/session-picker/session-preview-pane.tsx
+  h_4b47e9e4a8b456 15-18,33-35,45-49,59,77,131,137,146
+src/tui/modals/session-picker/session-reading-pane.tsx
+  h_4b47e9e4a8b456 4,7,13,16-19,39-46,50-51,60-64,68-71,75-84,86-90,92,113-119,121-136,139-159,162,169,171,175-176,186,188,196-207,228-229,231-239,243-253,275,277
+src/tui/modals/session-picker/use-session-preview.ts
+  h_4b47e9e4a8b456 2-3,5,8,19,23-24,27-29,31-37,42-43,49-64,66-71,75-77,79-81,83-87,89-91,93-101,104-106,108-121,124
+src/tui/modals/status-modal-types.ts
+  h_4b47e9e4a8b456 13-14
+src/tui/modals/status-modal.tsx
+  h_4b47e9e4a8b456 9,15,21-22,52,63,66,69-70
+src/tui/modules/context-view/model.ts
+  h_4b47e9e4a8b456 2,4,13-14,17,25,29-30,33-44,53-54,64,66-70,80-99,101-114,116-132,135-142,145-157,160-169,171,177-178,182,188,191-196,198,200-202,206-207,209,212,217-219,222,225-227,234,241,269,285,302,304
+src/tui/modules/context-view/surface.tsx
+  h_4b47e9e4a8b456 10,17,41,44,49-51,60,65-70,78-79,92,99,120-134
+src/tui/modules/reclaim-storage/surface.tsx
+  h_4b47e9e4a8b456 2,5-6,10-12,18,24,30,32-46,48-52,56,66,70,88-100,103,110,116-117
+src/tui/modules/side-question/modal.tsx
+  h_4b47e9e4a8b456 23-24,46,48,52
+src/tui/modules/side-question/model.ts
+  h_4b47e9e4a8b456 38,127-128
+src/tui/modules/subscription-usage/footer.ts
+  h_4b47e9e4a8b456 5,12,19
+src/tui/modules/subscription-usage/modal.tsx
+  h_4b47e9e4a8b456 15-16,22,31,33-36,41-42,45,50,185-188,193,197,203,244,262,317,320,337,340,348,397,404,413,430-432,436,438-439,469,471-480,483-493
+src/tui/modules/subscription-usage/stats-surface.tsx
+  h_4b47e9e4a8b456 2,5,10-12,24-26,33-53,66-78,99-100,102,105-106,108-109,111,113,115-116,122,125-128,131-132,134-135,140-141,156-157,165
+src/tui/modules/subscription-usage/surface.tsx
+  h_4b47e9e4a8b456 2-4,10,16,18,23-26,32,38,51-56
+src/tui/modules/subscription-usage/token-lines.tsx
+  h_4b47e9e4a8b456 6-8,12
+src/tui/modules/subscription-usage/use-usage-modal.ts
+  h_4b47e9e4a8b456 1,3-4,6-7,13,19-21,26,32,34,45,47-50,55-56,58-59,61,69,75-78,82,86-89,91,93-94,97-130,132-177,179-182,184-206,209-219,221-232,234-243,245-251,254-256,258-262,265-267,270-272,275-277,279-281,283-287,293,299,301,303-309,323-327,329-331,334-337,340-343,345-352,363,365-366,368-376,378,382,385,388-390,392-398,400,402,404-405,407
+src/tui/shell/shell-overlays.ts
+  h_4b47e9e4a8b456 110
+src/tui/shell/terminal/session-drawer.tsx
+  h_4b47e9e4a8b456 57,104,191-193,195,254,258,317
+src/tui/terminal/keymap/session-list-keys.ts
+  h_4b47e9e4a8b456 43
+src/tui/terminal/text-attributes.ts
+  h_4b47e9e4a8b456 6-7
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 56
+tests/helpers/module-status.ts
+  h_4b47e9e4a8b456 1-4
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 59
+tests/unit/tui/components/modal/modal.test.tsx
+  h_4b47e9e4a8b456 4,236-254,256,258-261,263,266-268,270-273,275-284
+tests/unit/tui/hooks/_session-modal-fixtures.ts
+  h_4b47e9e4a8b456 170
+tests/unit/tui/hooks/overlays/create-modals-startup-consent.test.ts
+  h_4b47e9e4a8b456 18,145
+tests/unit/tui/hooks/overlays/create-module-slots.test.tsx
+  h_4b47e9e4a8b456 7-10,25-27,205,330,354-497,509-510,513,517-518,520
+tests/unit/tui/hooks/overlays/modal-source-coherence.test.ts
+  h_4b47e9e4a8b456 9
+tests/unit/tui/hooks/overlays/modals/background-modal.test.ts
+  h_4b47e9e4a8b456 446-468
+tests/unit/tui/hooks/overlays/modals/session/_session-project-list.ts
+  h_4b47e9e4a8b456 5,28,54,89,105
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-content-search.test.ts
+  h_4b47e9e4a8b456 24
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-projects.test.ts
+  h_4b47e9e4a8b456 526-528,560,609,614,633
+tests/unit/tui/hooks/overlays/modals/terminal-list-highlight.test.ts
+  h_4b47e9e4a8b456 39,202,254-264,269,276,284,453,461,464
+tests/unit/tui/hooks/overlays/modals/use-status-modal.test.ts
+  h_4b47e9e4a8b456 4,47
+tests/unit/tui/modals/background-modal.test.tsx
+  h_4b47e9e4a8b456 31,324
+tests/unit/tui/modals/doctor-modal.test.tsx
+  h_4b47e9e4a8b456 9-10,22,32,38,40,68,88,99-100,119,123,127
+tests/unit/tui/modals/session-picker/picker-rows.test.ts
+  h_4b47e9e4a8b456 31
+tests/unit/tui/modals/session-picker/session-list-readings.test.tsx
+  h_4b47e9e4a8b456 1-446
+tests/unit/tui/modals/session-picker/session-picker-scroll.test.tsx
+  h_4b47e9e4a8b456 13,30,383,385
+tests/unit/tui/modals/session-picker/session-picker-text-entry.test.tsx
+  h_4b47e9e4a8b456 10,204-205,207,209-210
+tests/unit/tui/modals/session-picker/session-preview-pane.test.tsx
+  h_4b47e9e4a8b456 59,64,174,235-388,464
+tests/unit/tui/modals/session-picker/use-session-preview.test.ts
+  h_4b47e9e4a8b456 12,94-99,101,106,108,114,119-124,138,143,164,180,191,201,209,227,250,269,279,298,308,314,322
+tests/unit/tui/modals/status-modal.test.tsx
+  h_4b47e9e4a8b456 4,47-81
+tests/unit/tui/modules/context-view.test.tsx
+  h_4b47e9e4a8b456 5,9-10,13,17,48-49,56-58,62,65-66,71,78,253-328,374,377-434,440,443,445,451-452
+tests/unit/tui/modules/reclaim-storage/surface.test.tsx
+  h_4b47e9e4a8b456 3-4,12-13,17,23,29-30,46-50,103-117,143-177
+tests/unit/tui/modules/side-question/modal.test.tsx
+  h_4b47e9e4a8b456 283-327
+tests/unit/tui/modules/subscription-usage/modal-holds.test.tsx
+  h_4b47e9e4a8b456 1-223
+tests/unit/tui/modules/subscription-usage/modal.test.tsx
+  h_4b47e9e4a8b456 7-10,12-13,23-27,49,135-136,153,168,182,409
+tests/unit/tui/modules/subscription-usage/stats-surface.test.tsx
+  h_4b47e9e4a8b456 4,8,14,16,31-33,51,84,87,91-92,101,107,121,123,130-276
+tests/unit/tui/modules/subscription-usage/use-usage-modal.test.ts
+  h_4b47e9e4a8b456 2,8-10,30-37,41-42,44,47-63,89,205-253,261,303-304,307,336,451-452,461-462,474-475
+tests/unit/tui/shell/terminal/_session-drawer-fixtures.ts
+  h_4b47e9e4a8b456 46-57
+tests/unit/tui/shell/terminal/session-drawer-preview.test.tsx
+  h_4b47e9e4a8b456 1-255
+tests/unit/tui/shell/terminal/session-drawer.test.tsx
+  h_4b47e9e4a8b456 8-9,87
+tests/unit/tui/usage-fixtures.ts
+  h_4b47e9e4a8b456 1,42-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "62d479a4be5ee8ae8ee4414dd27c9ff029e3ff81",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
