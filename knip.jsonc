@@ -38,7 +38,7 @@
       // hosted page bundles, and the build and dev scripts that produce and
       // serve it. knip reads the Worker entry from the wrangler configuration.
       "entry": ["worker/test/counting-relay.ts", "app/bootstrap.ts", "app/start-screen.ts", "app/sw/sw.ts", "app/serve.ts", "**/*.test.ts"],
-      "project": ["worker/src/**/*.ts", "worker/test/**/*.ts", "app/sw/*.ts", "app/*.ts"]
+      "project": ["worker/src/**/*.ts", "worker/test/**/*.ts", "app/**/*.ts"]
     },
     "website": {
       // A contributor runs the picture preparation script by hand on new artwork.

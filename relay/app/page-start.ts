@@ -1,8 +1,8 @@
 import type { DeviceRecord, PairedRuntime } from "../../src/protocol/modules/remote/relay-device.js"
 import type { NotificationAddress } from "../../src/protocol/modules/remote/notification-address.js"
 import { parsePairingCodeUrl } from "../../src/protocol/modules/remote/relay-protocol.js"
-import { chooseClient, readLastClient, writeLastClient, type ClientSource, type KnownRuntime } from "./client-choice.js"
-import type { PageDeviceStore } from "./device-store.js"
+import { chooseClient, readLastClient, writeLastClient, type ClientSource, type KnownRuntime } from "./client/client-choice.js"
+import type { PageDeviceStore } from "./device/device-store.js"
 
 /** What the hosted page does when it loads, also the load after it pairs: pair
  *  from a link when the URL carries one, otherwise load the client a paired

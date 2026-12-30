@@ -24,7 +24,7 @@ if (javascript === undefined) throw new Error("SSR build produced no JavaScript 
 const { renderComposerStatus }: typeof import("./composer-status-fixture.js") = await importBuiltModule(javascript)
 
 test("the same status line announces a background failure and clears on recovery", async () => {
-  const fixture: typeof import("../app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
+  const fixture: typeof import("../tests/app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../tests/app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
   const agent = { kind: "agent", workflowId: "run", chatSessionId: "chat", origin: "chat", target: { agentNodeId: "a", follow: true } }
   const historyState = { flywheelScreen: "chat", flywheelSession: "chat", flywheelDepth: 2, flywheelPlace: agent }
   const mounted = fixture.mountAppReadiness({ chat: true, moduleIds: ["workflows"], historyState, notices: [{ scope: "session", severity: "warning", title: "Session notice", message: "Check settings" }] })

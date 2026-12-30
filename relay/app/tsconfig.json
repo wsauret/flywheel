@@ -6,6 +6,6 @@
     "rootDir": "../..",
     "types": ["bun"]
   },
-  "include": ["*.ts"],
+  "include": ["*.ts", "client/*.ts", "device/*.ts"],
   "exclude": ["node_modules", "dist"]
 }

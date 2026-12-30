@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { buildMemoryHostFixture } from "../test-support/budget-render-test-loader.js"
-import { fakeRuntimeConnection } from "../test-support/runtime-connection-fixture.js"
-import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
-import { commandCatalogs, publishedCommands } from "../../../tests/helpers/command-catalog.js"
-import { UNKNOWN_COMMAND_NOTICE } from "../../../src/protocol/client/commands/slash-route.js"
+import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
+import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
+import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
+import { commandCatalogs, publishedCommands } from "../../../../tests/helpers/command-catalog.js"
+import { UNKNOWN_COMMAND_NOTICE } from "../../../../src/protocol/client/commands/slash-route.js"
 
 const fixture: typeof import("./app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
 type Mounted = ReturnType<typeof fixture.mountAppReadiness>

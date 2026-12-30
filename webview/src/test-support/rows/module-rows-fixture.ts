@@ -1,17 +1,17 @@
-import { currentHeld } from "../../../tests/helpers/current-held.js"
+import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import { createComponent } from "solid-js"
 import { renderToString } from "solid-js/web"
 
-import type { ModuleRowAction } from "../../../src/protocol/protocol-module.js"
-import { MODULE_IDS } from "../../../src/protocol/runtime/module-ids.js"
-import { moduleRows } from "../../../src/protocol/modules.js"
-import { pageDomainReader, type ModuleDomainViews } from "../client/domains/module-domain-views.js"
-import { ClientContext } from "../app/client-context.js"
-import { fakeClient, fakeClientActions, fakePanelSettings, fakeViewState } from "../app/client-context-fixture.js"
-import { panelSeat } from "../client/session-settings.js"
-import { CHAT_SLOT, type ActiveModel } from "../client/session/residents/active-model.js"
-import { IntroCard } from "../app/transcript/intro-card.js"
-import { ModuleRowView } from "../app/sheets/sheet.js"
+import type { ModuleRowAction } from "../../../../src/protocol/protocol-module.js"
+import { MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js"
+import { moduleRows } from "../../../../src/protocol/modules.js"
+import { pageDomainReader, type ModuleDomainViews } from "../../client/domains/module-domain-views.js"
+import { ClientContext } from "../../app/client-context.js"
+import { fakeClient, fakeClientActions, fakePanelSettings, fakeViewState } from "../../app/client-context-fixture.js"
+import { panelSeat } from "../../client/session-settings.js"
+import { CHAT_SLOT, type ActiveModel } from "../../client/session/residents/active-model.js"
+import { IntroCard } from "../../app/transcript/intro-card.js"
+import { ModuleRowView } from "../../app/sheets/sheet.js"
 
 /** The intro card over a frame that carries only module views, so what it
  *  renders beyond the kernel rows comes from the registry's selectors. */

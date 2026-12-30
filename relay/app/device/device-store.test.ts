@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 
-import { deviceIdentity } from "../../src/protocol/modules/remote/relay-device.js"
+import { deviceIdentity } from "../../../src/protocol/modules/remote/relay-device.js"
 import { readPairedRuntimes } from "./device-database.js"
 import { openDeviceStore } from "./device-store.js"
 import { installManifestHref, readInstallCarry } from "./install-carry.js"

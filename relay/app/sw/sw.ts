@@ -1,7 +1,7 @@
 import { readNotificationAddress } from "../../../src/protocol/modules/remote/notification-address.js"
-import { currentClient } from "../client-choice.js"
-import { fetchAhead } from "../client-store.js"
-import { readPairedRuntimes } from "../device-database.js"
+import { currentClient } from "../client/client-choice.js"
+import { fetchAhead } from "../client/client-store.js"
+import { readPairedRuntimes } from "../device/device-database.js"
 import { createStoredPage } from "./stored-page.js"
 
 /** The phone host's service worker. It receives Web Push while the app is
@@ -12,7 +12,7 @@ import { createStoredPage } from "./stored-page.js"
  *
  *  It also shortens the next opening. After it shows a notification it fetches
  *  the client that the notification's machine serves now
- *  (`client-store.ts`), and it opens the hosted page from a kept copy while
+ *  (`../client/client-store.ts`), and it opens the hosted page from a kept copy while
  *  the page's host is slow (`stored-page.ts`). Neither makes the app work
  *  offline, because the client is useless without its runtime. */
 

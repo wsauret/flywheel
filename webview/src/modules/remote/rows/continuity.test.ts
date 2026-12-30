@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { loadSemanticRowsFixture } from "../../../test-support/semantic-rows-loader-fixture.js"
+import { loadSemanticRowsFixture } from "../../../test-support/rows/semantic-rows-loader-fixture.js"
 import type { RemoteHostSnapshot } from "../../../host.js"
 import type { RuntimeRemoteView } from "../../../../../src/protocol/modules/remote.js"
 import { fakePanelSettings } from "../../../app/client-context-fixture.js"

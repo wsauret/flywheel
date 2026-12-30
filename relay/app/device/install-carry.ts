@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 
-import type { DeviceRecord, DeviceStore, PairedRuntime } from "../../src/protocol/modules/remote/relay-device.js"
-import { fromBase64Url, ownedBytes, toBase64Url } from "../../src/protocol/modules/remote/relay-protocol.js"
+import type { DeviceRecord, DeviceStore, PairedRuntime } from "../../../src/protocol/modules/remote/relay-device.js"
+import { fromBase64Url, ownedBytes, toBase64Url } from "../../../src/protocol/modules/remote/relay-protocol.js"
 
 /** How a phone that paired in the browser stays paired when the person adds
  *  the page to the Home Screen (PI-REMOTE-032).

@@ -37,7 +37,7 @@ import { clampRailWidth, readRailLayout, writeRailLayout } from "./screens/rail-
 import { agentMoveFor, chordFor } from "./sheets/shortcuts/shortcuts.js"
 import { createModuleHostPresence } from "./screens/module-host-presence.js"
 import { SessionRail } from "./sessions/session-rail.js"
-import { AccountArrival } from "./sessions/account-arrival.js"
+import { AccountArrival } from "./sessions/placement/account-arrival.js"
 import { createAccountSessions } from "../client/session/account/account-sessions.js"
 import { createWorkspaceNavigation } from "./screens/workspace-navigation.js"
 import { keepRowFocus } from "./controls/row-focus.js"

@@ -8,7 +8,7 @@ import { buildMemoryHostFixture } from "../../test-support/budget-render-test-lo
 import { pressKey } from "../../test-support/render-ownership-host-fixture.js"
 import { settle } from "../../test-support/session-connection-fixture.js"
 
-const { mountAppReadiness }: typeof import("../app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
+const { mountAppReadiness }: typeof import("../tests/app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../tests/app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
 
 for (const sheet of ["sessions", "commands", "theme", "settings"] as const) {
   test(`${sheet} opens with search outside the scrolling results`, async () => {

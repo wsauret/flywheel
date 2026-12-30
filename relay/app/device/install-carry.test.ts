@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test"
 import { join } from "node:path"
 
-import { brandTileSvg } from "../../src/protocol/client/host/brand.js"
-import type { DeviceStore, PairedRuntime } from "../../src/protocol/modules/remote/relay-device.js"
+import { brandTileSvg } from "../../../src/protocol/client/host/brand.js"
+import type { DeviceStore, PairedRuntime } from "../../../src/protocol/modules/remote/relay-device.js"
 import { installManifestHref, openCarriedStore, readInstallCarry, type CarriedDevice } from "./install-carry.js"
 
 const ORIGIN = "https://remote.flywl.sh"
@@ -49,7 +49,7 @@ test("the manifest the page builds keeps every install-time field unchanged acro
 })
 
 test("the page's home-screen head tags stay unchanged across releases, and the manifest link is the page's own", async () => {
-  const head = (await Bun.file(join(import.meta.dir, "index.html")).text()).split("</head>")[0] ?? ""
+  const head = (await Bun.file(join(import.meta.dir, "..", "index.html")).text()).split("</head>")[0] ?? ""
   const tags = [...head.matchAll(/<(?:meta|link)\b[^>]*>/g)].map((match) => match[0]).filter((tag) => !tag.includes("stylesheet") && !tag.includes("http-equiv"))
   expect(tags, `A home-screen head tag changed. ${STRANDS}. The manifest link is inserted by the bootstrap, which builds its start URL.`).toEqual([
     `<meta charset="utf-8">`,

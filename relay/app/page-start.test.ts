@@ -2,8 +2,8 @@ import { expect, test } from "bun:test"
 
 import type { PairedRuntime, RemoteSelection } from "../../src/protocol/modules/remote/relay-device.js"
 import { pairingCodeUrl } from "../../src/protocol/modules/remote/relay-protocol.js"
-import type { ClientSource, KnownRuntime } from "./client-choice.js"
-import type { PageDeviceStore } from "./device-store.js"
+import type { ClientSource, KnownRuntime } from "./client/client-choice.js"
+import type { PageDeviceStore } from "./device/device-store.js"
 import { createPageStart, type PairingRequest } from "./page-start.js"
 
 const A = "a".repeat(64)

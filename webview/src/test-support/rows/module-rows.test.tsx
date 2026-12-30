@@ -1,10 +1,10 @@
 import { fileURLToPath } from "node:url"
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { importBuiltModule } from "./import-built-module.js"
-import { loadSolidFixture } from "./solid-transform.js"
+import { importBuiltModule } from "../import-built-module.js"
+import { loadSolidFixture } from "../solid-transform.js"
 
-import type { McpStatusRow } from "../../../src/protocol/modules/mcp.js"
+import type { McpStatusRow } from "../../../../src/protocol/modules/mcp.js"
 
 const build = await Bun.build({
   entrypoints: [fileURLToPath(new URL("module-rows-fixture.ts", import.meta.url))],

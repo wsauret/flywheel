@@ -1,5 +1,5 @@
-import type { DeviceRecord, DeviceStore, PairedRuntime } from "../../src/protocol/modules/remote/relay-device.js"
-import { keyDigest } from "../../src/protocol/modules/remote/relay-protocol.js"
+import type { DeviceRecord, DeviceStore, PairedRuntime } from "../../../src/protocol/modules/remote/relay-device.js"
+import { keyDigest } from "../../../src/protocol/modules/remote/relay-protocol.js"
 import { openDatabase, readValue, STORE, type StoredValues } from "./device-database.js"
 import type { CarriedDevice } from "./install-carry.js"
 

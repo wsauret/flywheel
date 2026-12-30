@@ -1,7 +1,7 @@
 import { currentHeld } from "../../../tests/helpers/current-held.js"
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { loadSemanticRows } from "./semantic-rows-loader-fixture.js"
+import { loadSemanticRows } from "./rows/semantic-rows-loader-fixture.js"
 import { loadStabilityFixture } from "../modules/workflows/stability-fixture-loader.js"
 import { fakePanelSettings } from "../app/client-context-fixture.js"
 import { textContent } from "./render-ownership-host-fixture.js"

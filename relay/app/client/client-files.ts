@@ -1,4 +1,4 @@
-import type { ClientFiles } from "../../src/protocol/modules/remote/kept-client.js"
+import type { ClientFiles } from "../../../src/protocol/modules/remote/kept-client.js"
 
 /** Downloads one client build's phone shell, whole, before any of it runs. A
  *  script element cannot report progress or be called back, so a slow link and

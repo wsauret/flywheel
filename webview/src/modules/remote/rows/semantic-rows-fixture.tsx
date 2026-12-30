@@ -1,5 +1,5 @@
 import { createRoot, createSignal } from "solid-js"
-import { mountSemanticComponent, type SemanticPublication } from "../../../test-support/semantic-rows-fixture.js"
+import { mountSemanticComponent, type SemanticPublication } from "../../../test-support/rows/semantic-rows-fixture.js"
 import type { FakeConnectionScript } from "../../../test-support/runtime-connection-fixture.js"
 import type { RemoteHostCapability, RemoteHostSnapshot } from "../../../host.js"
 import { useClient } from "../../../app/client-context.js"

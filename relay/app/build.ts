@@ -1,7 +1,7 @@
 /**
  * Builds the hosted phone page into app/dist: the bootstrap, the Web Push
  * service worker, the page with its loading screen inlined, and the icons. The manifest is not a file: the
- * bootstrap builds it at each load (`install-carry.ts`). Wrangler publishes
+ * bootstrap builds it at each load (`device/install-carry.ts`). Wrangler publishes
  * the directory as static assets, so nothing here runs at the edge.
  *
  * No client is built here. The page loads the phone shell and the client from

@@ -12,8 +12,8 @@ import { actionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { ReadingView, Sheet, SheetRow } from "../sheets/sheet.js"
-import { machineTitle } from "./machine-title.js"
-import { PlacementButton } from "./placement-button.js"
+import { machineTitle } from "./placement/machine-title.js"
+import { PlacementButton } from "./placement/placement-button.js"
 import { ProjectChip } from "./project-chip.js"
 
 export type SessionBrowser = ReturnType<typeof useSessionBrowser>

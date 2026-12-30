@@ -1,6 +1,6 @@
 import { Show } from "solid-js"
-import { useClient } from "../client-context.js"
-import { Icon, ICONS } from "../controls/icons.js"
+import { useClient } from "../../client-context.js"
+import { Icon, ICONS } from "../../controls/icons.js"
 
 /** The project and machine a relay host is attached to, as one button that
  *  leads to the machines and their projects. The phone's session list and

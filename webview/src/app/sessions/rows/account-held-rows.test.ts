@@ -4,7 +4,7 @@ import { buildMemoryHostFixture } from "../../../test-support/budget-render-test
 import { feedChat, feedProject } from "../../../../../tests/helpers/feed-projects.js"
 import { accountHost } from "./account-host-fixture.js"
 
-const fixture: typeof import("../../app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../../app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
+const fixture: typeof import("../../tests/app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../../tests/app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
 type Mounted = ReturnType<typeof fixture.mountAppReadiness>
 const find = (mounted: Mounted, name: string) => mounted.elements().find(node => String(node.properties.class).split(" ").includes(name))
 

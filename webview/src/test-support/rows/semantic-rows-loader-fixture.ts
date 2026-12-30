@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url"
-import { importBuiltModule } from "./import-built-module.js"
-import { loadSolidFixture } from "./solid-transform.js"
+import { importBuiltModule } from "../import-built-module.js"
+import { loadSolidFixture } from "../solid-transform.js"
 
 /** Compiles mounted row fixtures with the client's browser Solid exports. */
 export async function loadSemanticRows(): Promise<typeof import("./semantic-rows-fixture.js")> {

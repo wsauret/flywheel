@@ -1,7 +1,7 @@
 /** The client builds a phone keeps in Cache Storage. The hosted page, its
  *  service worker, and the phone shell share them, and the shell ships with the
  *  runtime, so the entry shape here holds between builds of any two ages. A
- *  reader that finds another shape downloads. `relay/app/client-store.ts` owns
+ *  reader that finds another shape downloads. `relay/app/client/client-store.ts` owns
  *  when a build is read and deleted.
  *
  *  The browser's HTTP cache cannot do this: WebKit does not reuse it for the

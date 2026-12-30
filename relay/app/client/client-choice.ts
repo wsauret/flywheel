@@ -1,4 +1,4 @@
-import { CLIENT_IDENTITY_PATTERN } from "../../src/protocol/runtime/client-identity.js"
+import { CLIENT_IDENTITY_PATTERN } from "../../../src/protocol/runtime/client-identity.js"
 
 /** Which client build the hosted page loads, and where from.
  *

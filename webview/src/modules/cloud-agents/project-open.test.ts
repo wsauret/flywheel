@@ -5,7 +5,7 @@ import { fakeLanes } from "../../../../tests/helpers/fake-lanes.js"
 import type { ModuleId } from "../../../../src/protocol/runtime/module-ids.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 
-const fixture: typeof import("../../app/app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../../app/app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
+const fixture: typeof import("../../app/tests/app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../../app/tests/app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
 const settle = async () => { for (let turn = 0; turn < 12; turn++) await Promise.resolve() }
 
 test("project opening waits for readiness and a fresh enabled selection on each connection", async () => {

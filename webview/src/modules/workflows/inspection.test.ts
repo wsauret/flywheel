@@ -15,7 +15,7 @@ import { workflowOutline } from "../../../../src/protocol/client/work/workflow/w
 import { workflowLiveCursor, workflowViewCursor, type WorkflowDetail } from "../../../../src/protocol/modules/workflows.js"
 import assert from "node:assert/strict"
 import { rendered } from "../../app/transcript/blocks/blocks-render-loader-fixture.js"
-import { loadSemanticRowsFixture } from "../../test-support/semantic-rows-loader-fixture.js"
+import { loadSemanticRowsFixture } from "../../test-support/rows/semantic-rows-loader-fixture.js"
 import { ACTIVE_REVIEWS, fanoutView, REVIEW_KEYS } from "../../../../tests/unit/protocol/client/work/workflow/_workflow-card-fixtures.js"
 import { loadActivityFixture } from "./activity-fixture-loader.js"
 

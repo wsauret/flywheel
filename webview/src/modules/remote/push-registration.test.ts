@@ -81,7 +81,7 @@ function mount(initialPermission: NotificationPermission | "unavailable", input:
 }
 
 test("a host opens a chat at the reader's place, and a tapped notification opens it at its newest output", async () => {
-  const fixture: typeof import("../../app/app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../../app/app-readiness-fixture.tsx", import.meta.url))
+  const fixture: typeof import("../../app/tests/app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../../app/tests/app-readiness-fixture.tsx", import.meta.url))
   const mounted = fixture.mountAppReadiness({ phone: true, chat: true })
   try {
     await settle()
@@ -105,7 +105,7 @@ test("a host opens a chat at the reader's place, and a tapped notification opens
 })
 
 test("The phone names the previous notification source once and keeps Move here and Later on one notice", async () => {
-  const fixture: typeof import("../../app/app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../../app/app-readiness-fixture.tsx", import.meta.url))
+  const fixture: typeof import("../../app/tests/app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../../app/tests/app-readiness-fixture.tsx", import.meta.url))
   const mounted = fixture.mountAppReadiness({ phone: true, push: {
     state: () => "granted",
     current: async () => ({ endpoint: "https://push.test", expirationTime: null, keys: { p256dh: "key", auth: "auth" }, applicationServerKey: "old", runtimeId: "machine" }),

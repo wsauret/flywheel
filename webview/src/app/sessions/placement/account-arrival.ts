@@ -1,8 +1,8 @@
 import { createEffect, on } from "solid-js"
-import { refusalStands } from "../../../../src/protocol/runtime/app-service-types.js"
-import { isInterruptible, offeredSessionControls } from "../../../../src/protocol/client/work/session-controls.js"
-import { useClient, type ClientContextValue } from "../client-context.js"
-import { runSessionControl, useSessionActions } from "./session-actions.js"
+import { refusalStands } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { isInterruptible, offeredSessionControls } from "../../../../../src/protocol/client/work/session-controls.js"
+import { useClient, type ClientContextValue } from "../../client-context.js"
+import { runSessionControl, useSessionActions } from "../session-actions.js"
 
 /** Only the destination's catalog can admit an action. A plain open is
  *  already the initial session selection, not another tap on that session. */

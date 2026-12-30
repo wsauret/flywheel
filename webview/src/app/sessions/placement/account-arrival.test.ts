@@ -1,14 +1,14 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
-import { createAccountFeedReader } from "../../../../src/protocol/client/session/account-feed-reader.js"
-import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
-import { catalogRow } from "../../../../tests/helpers/session-catalog.js"
-import { detailView } from "../../../../tests/helpers/runtime-views.js"
-import { feedChat, feedProject } from "../../../../tests/helpers/feed-projects.js"
-import { accountHost } from "./rows/account-host-fixture.js"
+import { buildMemoryHostFixture } from "../../../test-support/budget-render-test-loader.js"
+import { createAccountFeedReader } from "../../../../../src/protocol/client/session/account-feed-reader.js"
+import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
+import { catalogRow } from "../../../../../tests/helpers/session-catalog.js"
+import { detailView } from "../../../../../tests/helpers/runtime-views.js"
+import { feedChat, feedProject } from "../../../../../tests/helpers/feed-projects.js"
+import { accountHost } from "../rows/account-host-fixture.js"
 
-const fixture: typeof import("../app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
+const fixture: typeof import("../../tests/app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../../tests/app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
 type Mounted = ReturnType<typeof fixture.mountAppReadiness>
 const find = (mounted: Mounted, name: string) => mounted.elements().find(node => String(node.properties.class).split(" ").includes(name))
 

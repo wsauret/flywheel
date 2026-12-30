@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { buildMemoryHostFixture } from "../test-support/budget-render-test-loader.js"
+import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
 
 const fixture: typeof import("./app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
 

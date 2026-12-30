@@ -1,8 +1,8 @@
 import { expect, jest, test } from "bun:test"
 
-import { memoryCaches, withGlobals } from "../../webview/src/test-support/cache-storage-fixture.js"
+import { memoryCaches, withGlobals } from "../../../webview/src/test-support/cache-storage-fixture.js"
 import type { ClientSource, KnownRuntime } from "./client-choice.js"
-import type { ClientFiles } from "../../src/protocol/modules/remote/kept-client.js"
+import type { ClientFiles } from "../../../src/protocol/modules/remote/kept-client.js"
 import { fetchAhead, openClient, settleClients } from "./client-store.js"
 
 const A = "a".repeat(64)

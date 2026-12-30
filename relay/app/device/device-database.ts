@@ -1,4 +1,4 @@
-import type { PairedRuntime, RemoteSelection } from "../../src/protocol/modules/remote/relay-device.js"
+import type { PairedRuntime, RemoteSelection } from "../../../src/protocol/modules/remote/relay-device.js"
 
 /** The IndexedDB database behind `device-store.ts`. It is its own module
  *  because the service worker reads the paired machines too, starts for every

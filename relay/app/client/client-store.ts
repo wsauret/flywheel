@@ -1,5 +1,5 @@
-import { findKeptClient, KEPT_CLIENTS, keepClient, keptEntry, keptIdentity, type ClientFiles } from "../../src/protocol/modules/remote/kept-client.js"
-import type { PairedRuntime } from "../../src/protocol/modules/remote/relay-device.js"
+import { findKeptClient, KEPT_CLIENTS, keepClient, keptEntry, keptIdentity, type ClientFiles } from "../../../src/protocol/modules/remote/kept-client.js"
+import type { PairedRuntime } from "../../../src/protocol/modules/remote/relay-device.js"
 import { clientAddress, type ClientSource, type KnownRuntime } from "./client-choice.js"
 import { downloadClient, type ClientDownloadEffects } from "./client-files.js"
 
