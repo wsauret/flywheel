@@ -1,0 +1,24 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 105-108
+src/agent-skills/verification/SKILL.md
+  h_4b47e9e4a8b456 11-14
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 27,29-33,309,312
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/verify-claims.workflow.yaml
+  h_4b47e9e4a8b456 1-79
+tests/integration/orchestration/workflow-authoring-examples.test.ts
+  h_4b47e9e4a8b456 111-115,302,327-329,521-527
+tests/unit/workflows/workflow-authoring-skill.test.ts
+  h_4b47e9e4a8b456 178-224
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a7a2d8ae517f5dfe7bc92465d3e99f89eb445e68",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
