@@ -126,6 +126,42 @@ describe("a restored reading place", () => {
     } finally { mounted.dispose() }
   })
 
+  // PI-INTERACTION-062
+  test("keeps the part of an opened edit that the reader looks at in place when the landed diff adds lines above it", async () => {
+    const file = (path: string) => ({ id: path, path, action: "update" as const, hunks: [] })
+    const edit: FrontendToolEntry = { ...tool("edit"), name: "edit", action: "file_edit", fileChangeKind: "patch", status: "pending", presentation: { name: "Edit", detail: "" }, proposedDiff: { files: [file("a.ts"), file("b.ts")] } }
+    const mounted = mountToolGroup([edit], { sessionId: "render-ownership", following: false, top: { index: 0, offset: 0 }, open: ["tool:edit"] })
+    try {
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+      const viewport = mounted.viewport()
+      const row = mounted.rows()[0]?.node
+      assert.ok(viewport && row)
+      viewport.scrollHeight = 5000
+      viewport.clientHeight = 400
+      const put = (node: typeof row | undefined, top: number, rectHeight: number) => {
+        assert.ok(node)
+        node.properties.offsetTop = top
+        node.properties.rectHeight = rectHeight
+        Object.defineProperty(node.properties, "rectTop", { configurable: true, enumerable: true, get: () => top - viewport.scrollTop })
+      }
+      const withClass = (name: string) => mounted.elements().filter(node => String(node.properties.class).split(" ").includes(name))
+      put(row, 0, 1000)
+      put(withClass("tool")[0], 0, 1000)
+      put(withClass("tool-head")[0], 0, 30)
+      put(withClass("tool-body")[0], 30, 970)
+      const [first, second] = withClass("diff-file-header")
+      put(first, 40, 20)
+      put(second, 140, 20)
+      viewport.scrollTop = 150
+      const scroll = viewport.properties.onScroll
+      if (typeof scroll !== "function") throw new TypeError("Missing scroll handler")
+      scroll()
+      put(second, 200, 20)
+      mounted.mutate()
+      assert.equal(viewport.scrollTop, 210, "the file that the reader looks at keeps its place on screen")
+    } finally { mounted.dispose() }
+  })
+
   test("keeps the restored row when a scroll near the tail arrives before the older page lands", async () => {
     const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve() }
     const tail = [text("c"), text("d")]

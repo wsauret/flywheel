@@ -6,7 +6,7 @@ import { blockIdentity } from "../../../../src/protocol/transcript/block-identit
 import { DEFAULT_WRITE_SYNTAX_THEME_ID } from "../../../../src/protocol/settings/write-syntax-theme.js"
 import { unseenMessageCount } from "../../../../src/protocol/client/chat/transcript/return-to-latest.js"
 import { restoredScrollTop, type ReadingState } from "../../client/reading/reading-state.js"
-import { blockEndTimes, createWebTranscript, rowAtIndex, rowHolding, rowIdentity, rowIndex, runningTimeIds, type PresentedWebBlock, type TranscriptViewRow } from "../../client/session/residents/tool-runs.js"
+import { blockEndTimes, createWebTranscript, rowAtIndex, rowIdentity, runningTimeIds, type PresentedWebBlock, type TranscriptViewRow } from "../../client/session/residents/tool-runs.js"
 import { createTurnFolds } from "../../client/session/residents/turn-folds.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import { Block, type BlockProps, createToolPresentation, TurnFoldBlock } from "./blocks/blocks.js"
@@ -19,7 +19,8 @@ import { IntroCard } from "./intro-card.js"
 import { OpeningStage } from "../screens/stages.js"
 import { ReturnToLatest } from "./reading/return-to-latest.js"
 import { createBlockDisclosure } from "./blocks/block-disclosure.js"
-import { callRowPlace, captureReaderAnchor, createHistoryLead, createOlderPageScroll, createReadingRestore, createWatchVisibility, firstReaderRow, followTranscriptLayout, measured, measuredRows, nextReaderMode, readerGroupOffset, settleReaderExpansionMutation, transcriptReader, type PendingRestore, type ReaderDisclosureIntent, type ReaderEvent, type ReaderMode, type ReaderRow, type RenderedRow } from "./transcript-scroll.js"
+import { callRowPlace, captureReaderAnchor, createHistoryLead, createOlderPageScroll, createReadingRestore, createWatchVisibility, firstReaderRow, followTranscriptLayout, measured, measuredRows, nextReaderMode, settleReaderExpansionMutation, transcriptReader, type PendingRestore, type ReaderDisclosureIntent, type ReaderEvent, type ReaderMode, type ReaderRow } from "./transcript-scroll.js"
+import { createReaderTargets, type PresentedWindow } from "./reading/reader-targets.js"
 import { bindSelectionGrips } from "./reading/selection-grips.js"
 import "../../styles/transcript.css"
 import "../../styles/selection-grips.css"
@@ -32,10 +33,6 @@ import { ActivityStatus } from "./activity/activity-status.js"
 /** How many older pages a restore reads back to find the row the reader was
  *  on before it reads around that row, which leaves the live end. */
 const RESTORE_PAGE_LIMIT = 10
-
-/** The window the transcript shows: its blocks, the absolute index of the
- *  first, and whether older history exists before it. */
-type PresentedWindow = Pick<ClientViewState, "blocks" | "hasBefore"> & { readonly start: number | null }
 
 /** The key a row renders under. A message that this client sent keeps the row
  *  of its own copy when the runtime shows it, and when its agent takes it up. */
@@ -226,7 +223,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
           // saved row that opened with less below it than the reader saw, such
           // as before its bodies arrive, is held for the saved offset.
           const landed = measured(rowId, row)
-          holdRow(landed, indexOfRow(landed), target)
+          readerAnchor = targets.capture(scroller, landed, targets.indexOfRow(landed), target)
           return "landed"
         },
         loadOlder: client.actions.loadOlder,
@@ -325,11 +322,13 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   let readerDisclosure: ReaderDisclosureIntent | undefined
   let expansionPending = false
   let readerAnchor: ReturnType<typeof captureReaderAnchor> | undefined
+  const targets = createReaderTargets(viewport, shown, rows)
   /** Drops what holds the reader's old position, once something else owns it. */
   const releaseReader = () => {
     readerDisclosure = undefined
     expansionPending = false
     readerAnchor = undefined
+    targets.reset()
     olderPageScroll.reset()
   }
   /** Moves the viewport to keep the reader's row in place, which is not the
@@ -349,34 +348,6 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     memory.reader = transcriptReader(renderedRows, untrack(rows), scroller.getBoundingClientRect(), untrack(following), paging() === "ahead")
   }
   createEffect(on([following, shown, paging], publishReader))
-  const indexOfRow = (control: RenderedRow): number | undefined => {
-    const window = untrack(shown)
-    return rowIndex(untrack(rows), window.blocks, window.start, control.id)
-  }
-  /** Keeps `control`, the row at `index`, in place through the next layout
-   *  change. `readerTop` is the offset the reader is at, when the viewport
-   *  cannot reach it yet. */
-  const holdRow = (control: RenderedRow, index: number | undefined, readerTop?: number) => {
-    if (!scroller) return
-    const window = untrack(shown)
-    const block = index === undefined || window.start === null ? undefined : window.blocks[index - window.start]
-    const blockId = block === undefined ? undefined : blockIdentity(block)
-    // Settling replaces hidden work with its fold line. Keep the same
-    // block's new holder at the reader's previous position.
-    const holder = () => {
-      if (control.element.isConnected || blockId === undefined) return control.element
-      const id = rowHolding(untrack(rows), blockId)
-      return id === undefined ? undefined : scroller?.querySelector<HTMLElement>(`.row[data-block="${CSS.escape(id)}"]`)
-    }
-    // A group that closes takes its rows away, and its heading then holds the
-    // reader's position. The group and its rows rise as they enter the page, so
-    // the part's place is its layout offset, which carries no animation.
-    const groupOffset = readerGroupOffset(control.element, scroller.getBoundingClientRect().top)
-    readerAnchor = captureReaderAnchor(viewport, {
-      get isConnected() { return holder()?.isConnected ?? false },
-      getBoundingClientRect: () => ({ top: (holder()?.getBoundingClientRect() ?? control).top + groupOffset() }),
-    }, readerTop)
-  }
   /** Saves the row the reader is on as their place, and keeps it in place
    *  through the next layout change. `reader` answers that row, so a scroll
    *  event measures it once for every owner. A viewport that shows no row, or
@@ -388,15 +359,14 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     const kind = untrack(mode).kind
     if (kind === "restoring" || (kind === "reading" && readerAnchor?.clamped)) return
     const control = kind === "following" ? undefined : reader()
-    const index = control && indexOfRow(control)
+    const index = control && targets.indexOfRow(control)
     if (control !== undefined && index !== undefined) client.readingPlaces.keep(session, {
       following: false,
       top: { index, offset: control.offset },
       seenMessages: untrack(messageBaseline),
     })
     if (expansionPending) return
-    readerAnchor = undefined
-    if (control !== undefined) holdRow(control, index)
+    readerAnchor = kind === "reading" ? targets.capture(scroller, control, index) : undefined
   }
   /** The heading of a line comes above the own row of `call`, or leaves it.
    *  The row and every call after it keep their place (PI-INTERACTION-098). A
@@ -506,6 +476,9 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
       // reader was on through an opening.
       if (closes || pending || !readerAnchor?.clamped) readerAnchor = captureReaderAnchor(viewport, control)
     }
+    onCleanup(targets.watchSelection(target, () => {
+      if (!readerDisclosure && untrack(mode).kind === "reading") rememberReader()
+    }))
     target.addEventListener("click", noteDisclosure, { capture: true })
     onCleanup(viewport.watch(target, event => lead()?.touch(event)))
     const noteGesture = () => { gestured = true }
@@ -552,6 +525,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     readVisibleWatches(scroller, watches())
     let found: { readonly row: ReaderRow | undefined } | undefined
     const onRow = () => (found ??= { row: readerRow() }).row
+    targets.onScroll(scroller)
     rememberReader(onRow)
     // Paging back is a reading gesture, so it needs the reader to have left the
     // tail: a pin's own scroll event near the top of a short window must not

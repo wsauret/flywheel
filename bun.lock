@@ -84,6 +84,7 @@
       "name": "flywheel-webview",
       "dependencies": {
         "@solid-primitives/keyed": "^1.5.3",
+        "diff": "9.0.0",
         "effect": "4.1.7",
         "entities": "9.0.0",
         "highlight.js": "^11.13.0",

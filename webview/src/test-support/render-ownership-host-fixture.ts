@@ -390,11 +390,12 @@ function createNode(tag: string | undefined, text?: string): Node {
         !node.properties.disabled && (node.tag === "button" || node.tag === "input" || node.tag === "textarea" || node.properties.tabIndex === 0))
       if (selector === '[role="menuitem"]') return nodes(created).filter(node => node.properties.role === "menuitem")
       if (selector === "[data-watch-tool]") return nodes(created).filter(node => typeof node.properties["data-watch-tool"] === "string")
-      if (selector === ".tool-group > .tool-head, .tool-group > .group-body > *") return nodes(created).filter(node => {
+      if (selector === ".timed-block > .tool, .tool-group > .tool-head, .tool-group > .group-body > *") return nodes(created).filter(node => {
         const has = (owner: Node | undefined, name: string) => String(owner?.properties.class ?? "").split(" ").includes(name)
-        return node.tag !== undefined && (has(node, "tool-head") && has(node.parent, "tool-group") || (has(node.parent, "group-body") && has(node.parent?.parent, "tool-group")))
+        return node.tag !== undefined && (has(node, "tool") && has(node.parent, "timed-block") || has(node, "tool-head") && has(node.parent, "tool-group") || (has(node.parent, "group-body") && has(node.parent?.parent, "tool-group")))
       })
       const hasClass = (node: Node, name: string) => String(node.properties.class ?? "").split(" ").includes(name)
+      if (selector === ".diff-file-header, .diff-line") return nodes(created).filter(node => hasClass(node, "diff-file-header") || hasClass(node, "diff-line"))
       if (selector === ":scope > .tool-head") return created.children.filter(node => hasClass(node, "tool-head"))
       if (selector === ".group-body > .open") return nodes(created).filter(node => node.parent !== undefined && hasClass(node.parent, "group-body")
         && typeof node.properties.classList === "object" && node.properties.classList !== null && "open" in node.properties.classList && node.properties.classList.open === true)

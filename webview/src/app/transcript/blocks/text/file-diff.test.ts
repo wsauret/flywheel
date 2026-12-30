@@ -60,14 +60,10 @@ describe("shared file diff model", () => {
       assert.match(mounted.text(), /<span>const old = &lt;b&gt;<\/span>.*<span class="diff-partial">const node = &lt;b&gt;<\/span>/)
       const body = mounted.body()
       assert.ok(body)
-      // The memory host keeps parsed markup opaque. Native line and selection
-      // continuity are checked in Chromium, where the browser parses it.
-      const markup = body.childNodes[0]
-      assert.ok(markup, "the diff must render parsed markup")
+      // The memory host keeps parsed markup opaque, so diff-lines.test.ts checks that each line stays the same node.
       for (const next of [proposal("const node = <b>new", true), proposal("const node = <b>new", false), proposal("const node = <b>new", false, true)]) {
         mounted.publish(next)
         assert.equal(mounted.body(), body)
-        assert.equal(body.childNodes[0], markup, "growth must patch the resident markup")
         assert.match(mounted.text(), /const old = &lt;b&gt;/)
         assert.match(mounted.text(), /const node = &lt;b&gt;new/)
       }

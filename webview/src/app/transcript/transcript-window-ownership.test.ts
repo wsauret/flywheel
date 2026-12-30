@@ -56,20 +56,38 @@ describe("a window that opened inside a turn", () => {
     } finally { mounted.dispose() }
   })
 
-  test("a settled turn with a completed file change keeps its answer and tool row and adds no file summary", async () => {
+  test("a settled turn keeps its answer, tool row and selected file position and adds no file summary", async () => {
     const fixture = await mutationEvidenceFixture({ version: 1, files: [{ path: "src/edited.ts", change: "modified", unifiedDiff: "@@ -1 +1 @@\n-old\n+new" }], omissions: [] })
     const edit: FrontendToolEntry = {
       kind: "tool", id: "edit", name: "edit", action: "file_edit", fileChangeKind: "patch", status: "completed", timestamp: 3000,
       presentation: { name: "Edit", detail: "src/edited.ts" }, mutationEvidence: fixture.evidence,
     }
     // The file index is already acquired, as after an earlier visit, so a summary has its files at once.
-    await fixture.reader.open("tool:edit", fixture.evidence.manifest).loadFiles()
-    const mounted = mountToolGroup([person, edit, answer], undefined, false, false, fixture.reader)
+    await fixture.reader.open("edit", fixture.evidence.manifest, { previews: true }).loadFiles()
+    const mounted = mountToolGroup([person, edit, answer], { sessionId: "render-ownership", following: true, open: ["tool:edit"] }, false, false, fixture.reader)
     try {
       const answerRow = mounted.rows().find(row => row.id === "text:answer")?.node
       const editRow = mounted.rows().find(row => row.id === "tool:edit")?.node
       assert.ok(answerRow && editRow)
-      mounted.publish(rest)
+      const page = layOutRows(mounted, { row: 200, screen: 300 })
+      mounted.mutate()
+      page.reported()
+      page.scroll(90)
+      const header = mounted.elements().find(node => node.properties.class === "diff-file-header")
+      assert.ok(header)
+      Object.assign(header, { getBoundingClientRect: () => editRow.getBoundingClientRect() })
+      assert.equal(header.getBoundingClientRect().top, 110)
+      const document = header.ownerDocument
+      Object.defineProperty(document, "getSelection", { configurable: true, value: () => ({ isCollapsed: false, focusNode: header.children[0] }) })
+      try {
+        document.dispatch("selectionchange", {})
+        mounted.mutate()
+        mounted.publish(rest)
+        page.place()
+        mounted.mutate()
+        assert.ok(mounted.elements().includes(header))
+        assert.equal(header.getBoundingClientRect().top, 110, "the selected file stays put even with the person's message still at the top")
+      } finally { Reflect.deleteProperty(document, "getSelection") }
       assert.equal(mounted.foldOpen(), true)
       assert.ok(mounted.elements().includes(answerRow))
       assert.ok(mounted.elements().includes(editRow))

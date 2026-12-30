@@ -31,13 +31,32 @@ export function writeText(node: Pick<PatchedNode<never>, "nodeValue" | "replaceD
   node.replaceData?.(start, shown.length - start - kept, next.slice(start, next.length - kept))
 }
 
-/** Keeps the nodes of `element` while the safe markup that it renders changes. The caller renders the first markup itself. */
-export function patchMarkup(element: HTMLElement, markup: Accessor<string>): void {
+/** Keeps the nodes of `element` while the safe markup that it renders changes. The caller renders the first markup itself.
+ *  `patch` pairs the nodes on screen with the new ones, by position unless the content has an identity of its own. */
+export function patchMarkup(element: HTMLElement, markup: Accessor<string>, patch: (element: HTMLElement, content: DocumentFragment) => void = (shown, content) => { patchMarkdownChildren(shown, [...content.childNodes]) }): void {
   const template = element.ownerDocument.createElement("template")
   createRenderEffect(on(markup, (html) => {
     template.innerHTML = html
-    patchMarkdownChildren(element, [...template.content.childNodes])
+    patch(element, template.content)
   }, { defer: true }))
+}
+
+/** Makes `current` equal to `next` and keeps it, unless it is another kind of node. */
+export function patchNode<Child extends PatchedNode<Child>>(current: Child, next: Child): void {
+  if (current.isEqualNode(next)) return
+  if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName) {
+    current.replaceWith(next)
+  } else if (current.nodeType === 3) {
+    writeText(current, next.nodeValue ?? "")
+  } else if (current instanceof Element && next instanceof Element) {
+    for (const name of current.getAttributeNames()) {
+      if (!next.hasAttribute(name)) current.removeAttribute(name)
+    }
+    for (const attribute of next.attributes) {
+      if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value)
+    }
+    patchMarkdownChildren(current, [...next.childNodes])
+  }
 }
 
 /** Patches parsed Markdown after a settled prefix. Compatible elements and text
@@ -47,23 +66,8 @@ export function patchMarkdownChildren<Child extends PatchedNode<Child>>(parent: 
   let index = start
   for (const next of children) {
     const current = parent.childNodes[index++]
-    if (current === undefined) {
-      parent.append(next)
-    } else if (current.isEqualNode(next)) {
-      continue
-    } else if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName) {
-      current.replaceWith(next)
-    } else if (current.nodeType === 3) {
-      writeText(current, next.nodeValue ?? "")
-    } else if (current instanceof Element && next instanceof Element) {
-      for (const name of current.getAttributeNames()) {
-        if (!next.hasAttribute(name)) current.removeAttribute(name)
-      }
-      for (const attribute of next.attributes) {
-        if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value)
-      }
-      patchMarkdownChildren(current, [...next.childNodes])
-    }
+    if (current === undefined) parent.append(next)
+    else patchNode(current, next)
   }
   while (parent.childNodes.length > index) {
     parent.lastChild?.remove()

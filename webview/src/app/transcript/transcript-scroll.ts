@@ -155,20 +155,24 @@ export const measured = (id: string, element: HTMLElement): RenderedRow => {
   return { id, top, bottom, element }
 }
 
+/** The index of the first of `elements`, which stack in document order, that
+ *  reaches below `from`, or their number when none does. */
+function firstReaching(elements: ArrayLike<HTMLElement>, from: number): number {
+  let first = 0
+  for (let end = elements.length; first < end;) {
+    const middle = Math.floor((first + end) / 2)
+    if (elements[middle]!.getBoundingClientRect().bottom <= from) first = middle + 1
+    else end = middle
+  }
+  return first
+}
+
 /** The rendered rows in document order, from the first that reaches below
  *  `from`. Rows stack, so the search for that one measures only a few.
  *  @yields {RenderedRow} Each row, measured only as it is read. */
 export function* measuredRows(scroller: HTMLElement, from = Number.NEGATIVE_INFINITY): Generator<RenderedRow> {
   const elements = scroller.querySelectorAll<HTMLElement>(".row[data-block]")
-  let first = 0
-  if (from > Number.NEGATIVE_INFINITY) {
-    for (let end = elements.length; first < end;) {
-      const middle = Math.floor((first + end) / 2)
-      if (elements[middle]!.getBoundingClientRect().bottom <= from) first = middle + 1
-      else end = middle
-    }
-  }
-  for (let index = first; index < elements.length; index += 1) {
+  for (let index = from > Number.NEGATIVE_INFINITY ? firstReaching(elements, from) : 0; index < elements.length; index += 1) {
     const element = elements[index]!
     const id = element.dataset.block
     if (id !== undefined) yield measured(id, element)
@@ -185,24 +189,33 @@ export function firstReaderRow(scroller: HTMLElement, rows: readonly TranscriptV
 /** The layout offset, in its call, of what the reader is on there: the opened
  *  output once the call's own row is above the view, and that row otherwise. The
  *  own row is under the heading of the line that the call opens, or is the only
- *  heading. A notice of the call comes between the two. Zero for a part that is
- *  no call. */
+ *  heading. A notice of the call comes between the two. In a diff the reader is
+ *  on one of its lines, because a landed diff can bring context above it. A line
+ *  that leaves keeps its last place in the output. Zero for a part that is no
+ *  call. */
 function readerCallOffset(call: HTMLElement | undefined, viewportTop: number): () => number {
   const ownRow = () => [...call?.querySelectorAll<HTMLElement>(":scope > .tool-head") ?? []].at(-1)
   const aboveView = (ownRow()?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY) <= viewportTop
   const output = aboveView ? call?.querySelector<HTMLElement>(":scope > .tool-body") : undefined
-  return () => (output?.isConnected ? output : ownRow())?.offsetTop ?? 0
+  const lines = output?.querySelectorAll<HTMLElement>(".diff-file-header, .diff-line")
+  const line = lines?.[firstReaching(lines, viewportTop)]
+  let below = 0
+  return () => {
+    if (!output?.isConnected) return ownRow()?.offsetTop ?? 0
+    if (line?.isConnected) below = line.offsetTop - output.offsetTop
+    return output.offsetTop + below
+  }
 }
 
-/** The layout offset, in its tool group, of the part that the reader is on: the
- *  heading or a call, because a row that joins the group above it moves it, and
+/** The layout offset, in its row, of the part that the reader is on: a call that
+ *  stands alone, or in a tool group the heading or a call, because a row that joins the group above it moves it, and
  *  so does the heading of a line that comes or leaves. The answer follows later
  *  layouts. A line that forms closed hides its later calls, which stay mounted
  *  without a height, and its heading, the nearest part before them that shows,
- *  takes their place. Zero for a row that is no group, and once the part left
+ *  takes their place. Zero for a row without calls, and once the part left
  *  the page. */
 export function readerGroupOffset(row: HTMLElement, viewportTop: number): () => number {
-  const parts = [...row.querySelectorAll<HTMLElement>(".tool-group > .tool-head, .tool-group > .group-body > *")]
+  const parts = [...row.querySelectorAll<HTMLElement>(".timed-block > .tool, .tool-group > .tool-head, .tool-group > .group-body > *")]
   const reader = parts.find(part => part.getBoundingClientRect().bottom > viewportTop)
   const callOffset = readerCallOffset(reader, viewportTop)
   return () => {

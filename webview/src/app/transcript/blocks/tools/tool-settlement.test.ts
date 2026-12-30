@@ -82,6 +82,36 @@ test("Write source survives streaming settlement while patch additions stay diff
   }
 })
 
+// PI-INTERACTION-062
+test("a proposed file keeps its nodes when its evidence lands, and its name keeps the focus", async () => {
+  const entry: FrontendToolEntry = { ...command, name: "edit", action: "file_edit", fileChangeKind: "patch", status: "pending" }
+  const proposed = (path: string) => ({ id: path, path, action: "update" as const, hunks: [{ id: "h", omittedBefore: 0, omittedAfter: 0, lines: [{ id: "l", kind: "add" as const, text: "const a = 2", partial: false }] }] })
+  const proposedDiff = { files: [proposed("src/a.ts"), proposed("src/refused.ts")] }
+  const stored = await mutationEvidenceFixture({ ...mutation, files: [{ ...mutation.files[0]!, path: "src/0-new.ts" }, ...mutation.files] })
+  const gate = Promise.withResolvers<void>()
+  stored.holdFiles(gate.promise)
+  const row = fixture.mountToolRow({ ...entry, proposedDiff }, stored.reader)
+  const named = (path: string) => {
+    const name = row.withClass("diff-file-path").find(node => node.textContent === path)
+    return { name, file: name?.parent?.parent, lines: name?.parent?.parent?.children.find(node => node.properties.class === "diff") }
+  }
+  try {
+    row.open()
+    const before = named("src/a.ts")
+    assert.ok(before.name && before.file && before.lines)
+    before.name.focus()
+    row.publish({ ...entry, status: "completed", mutationEvidence: stored.evidence }, { blockId: `tool:${entry.id}`, proposedDiff }, undefined)
+    assert.match(row.text(), /Proposed changes/)
+    assert.deepEqual(Object.values(named("src/a.ts")).map((node, index) => node === Object.values(before)[index]), [true, true, true], "the proposal stays while the evidence is read")
+    gate.resolve()
+    await stored.settle()
+    assert.doesNotMatch(row.text(), /Proposed changes|src\/refused\.ts/)
+    assert.match(row.text(), /src\/a\.ts.*const a = 1.*const a = 2.*src\/0-new\.ts/s)
+    assert.deepEqual(Object.values(named("src/a.ts")).map((node, index) => node === Object.values(before)[index]), [true, true, true], "the landed file is the proposed one")
+    assert.equal(before.name.ownerDocument.activeElement, before.name)
+  } finally { row.dispose(); stored.reader.dispose() }
+})
+
 test("added shell files use Write source and its palette while mixed rows keep Edit and modified diffs", async () => {
   const added = { path: "src/new.ts", change: "added" as const, unifiedDiff: "--- /dev/null\n+++ b/src/new.ts\n@@ -0,0 +1 @@\n+const created = true\n" }
   for (const mixed of [false, true]) {
