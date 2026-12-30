@@ -11,7 +11,7 @@ import { modelSeatLabel } from "../../../auth/role-protocol-types.js"
 import type { RuntimeAuthView } from "../../../auth/auth-status-protocol-types.js"
 import type { RuntimeClient } from "../../../runtime/app-service-types.js"
 import type { WorkflowTree } from "../../../session/workflow-view-protocol-types.js"
-import { READING, type Reading } from "../../reading.js"
+import { READING, type Reading } from "../../../runtime/reading.js"
 import { workflowSection, type WorkflowSection } from "./workflow-outline.js"
 
 /** How a run-wide choice affects sessions that have already started. */

@@ -1,6 +1,6 @@
 import { createMemo, onCleanup, onMount, untrack, type Accessor } from "solid-js"
 
-import { hold, IDLE, readingOf, type Held } from "../../../../../src/protocol/client/reading.js"
+import { hold, IDLE, readingOf, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import { settingScopeMark } from "../../../../../src/protocol/client/format.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 import { DEFAULT_HEADER_TABS, type HeaderChange } from "../../../../../src/protocol/client/session/header/header-choice.js"

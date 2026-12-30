@@ -2,7 +2,7 @@ import { createEffect, createMemo, onCleanup, untrack, type Accessor } from "sol
 import type { WorkflowDetail } from "../../../protocol/modules/workflows.js"
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../protocol/session/workflow-view-protocol-types.js"
 import type { ModuleDomainIntakes } from "../../hooks/state/domains/create-module-domain-intakes.js"
-import { hold, IDLE, type Held } from "../../../protocol/client/reading.js"
+import { hold, IDLE, type Held } from "../../../protocol/runtime/reading.js"
 import { workflowSurfaceReads } from "../../../protocol/client/work/workflow/workflow-surface.js"
 
 export interface WorkflowInspection {

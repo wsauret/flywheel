@@ -1,5 +1,5 @@
 import { createMemo, createSignal, Show, untrack, type Accessor } from "solid-js"
-import { currentOf, hold, IDLE, READING, shownOf, standsIn, type Current, type Held, type Reading } from "../../../../../src/protocol/client/reading.js"
+import { currentOf, hold, IDLE, READING, shownOf, standsIn, type Current, type Held, type Reading } from "../../../../../src/protocol/runtime/reading.js"
 import { keyedRows } from "../../controls/keyed-rows.js"
 
 import type { BackgroundWorkRow } from "../../../../../src/protocol/session/background-index-protocol-types.js"

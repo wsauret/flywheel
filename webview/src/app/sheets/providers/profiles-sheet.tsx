@@ -1,4 +1,4 @@
-import { currentOf, hold, IDLE, keepEqual, readingOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/client/reading.js"
+import { currentOf, hold, IDLE, keepEqual, readingOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import { createEffect, createMemo, createSignal, on, onMount, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 

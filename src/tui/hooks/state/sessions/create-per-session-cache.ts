@@ -1,7 +1,7 @@
 import { onCleanup, untrack } from "solid-js"
 import { createStore, produce, unwrap } from "solid-js/store"
 import type { RuntimeUiPatchPayload } from "../../../../protocol/runtime/runtime-ui-protocol-types.js"
-import { READING, type Reading } from "../../../../protocol/client/reading.js"
+import { READING, type Reading } from "../../../../protocol/runtime/reading.js"
 import { createSessionReadingFamily, type SessionReadingFamilyOptions } from "../../../../protocol/client/session/session-reading-family.js"
 
 /** The terminal's per-session runtime cache: one session-scoped domain's

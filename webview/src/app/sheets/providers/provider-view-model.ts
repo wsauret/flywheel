@@ -1,5 +1,5 @@
 import { createMemo } from "solid-js"
-import { hold, IDLE, readingOf, shownOf, type Held } from "../../../../../src/protocol/client/reading.js"
+import { hold, IDLE, readingOf, shownOf, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import type { RuntimeAuthStatusScope, RuntimeAuthStatusSnapshotResult, RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { authProviderSections, compareAuthProviders } from "../../../../../src/protocol/client/providers/provider-summary.js"

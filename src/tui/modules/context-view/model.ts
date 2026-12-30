@@ -1,7 +1,7 @@
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { createEffect, createMemo, createSignal, getOwner, on, runWithOwner, type Accessor } from "solid-js"
 import { formatDateTime } from "../../../protocol/client/format.js"
-import { currentOf, IDLE, shownOf, type Held } from "../../../protocol/client/reading.js"
+import { currentOf, IDLE, shownOf, type Held } from "../../../protocol/runtime/reading.js"
 import {
   CONTEXT_GROUP_TITLES, CONTEXT_NOTES, CONTEXT_OWN_REQUEST_NAMES, CONTEXT_OWN_REQUESTS_TITLE, contextGroupTokens, contextMoved, contextPartNotes, contextShare,
   type ContextPart, type ContextRequest, type ContextView,

@@ -19,7 +19,7 @@ import { useKeyedListScroll } from "../../components/modal/scroll/use-keyed-list
 import { ProfileDeletionQuestionView, profileDeletionReading } from "../auth/profile-deletion-question.js"
 import { fittedScopeMark, scopeMarkText } from "./scope-mark.js"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
-import type { Held } from "../../../protocol/client/reading.js"
+import type { Held } from "../../../protocol/runtime/reading.js"
 import { SETTINGS_INDEX } from "../../../protocol/settings/setting-catalog.js"
 interface SettingsModalProps {
   cursor: number

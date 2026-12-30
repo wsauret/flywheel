@@ -3,7 +3,7 @@ import { Socket } from "effect/socket"
 
 import type { ProjectOffers } from "../../client/projects/add-project.js"
 import type { ForgetProjectOutcome } from "../../runtime/account-attach.js"
-import { reconnectBackoffMs } from "../../runtime/reconnect-backoff.js"
+import { reconnectBackoffMs } from "../../runtime-liveness.js"
 import { attachDeviceChannel, RelayRefusal, watchPresence, type PresenceWatch } from "./relay-channel.js"
 import type { MachinePicker, MachinePickerSnapshot, RemoteCreation, RemotePairing, RemoteStart } from "./machine-picker.js"
 import { parseRepository } from "../../git/repository-reference.js"

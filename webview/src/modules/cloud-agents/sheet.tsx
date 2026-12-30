@@ -1,7 +1,9 @@
 import { Key } from "@solid-primitives/keyed"
 import { createEffect, createMemo, createSignal, Index, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { formatClock, formatDateTime } from "../../../../src/protocol/client/format.js"
-import { READING, shownOf } from "../../../../src/protocol/client/reading.js"
+import { createReadRetry } from "../../../../src/protocol/client/runtime/background-reads.js"
+import { explainedByConnection } from "../../../../src/protocol/client/runtime/connection-failures.js"
+import { READING, shownOf } from "../../../../src/protocol/runtime/reading.js"
 import { CLOUD_AGENTS_COMMAND_NAME, cloudAgentsDomain, type CloudAgentsView } from "../../../../src/protocol/modules/cloud-agents.js"
 import { type CloudAgentsAction, cloudAgentsCountsTime, type CloudAgentsItem, cloudAgentsRows, cloudAgentsScreen, cloudAgentsStart, keepCloudAgentsView } from "../../../../src/protocol/modules/cloud-agents/surface.js"
 import { type CloudAgentsSurfaceDriver, driveCloudAgentsSurface } from "../../../../src/protocol/modules/cloud-agents/surface-driver.js"
@@ -24,7 +26,7 @@ export function CloudAgentsSheet(props: { readonly argument?: string }) {
   const [state, setState] = createSignal(cloudAgentsStart(argument, untrack(view)))
 
   const driver = driveCloudAgentsSurface({
-    argument, view, client: client.connection, show: setState,
+    argument, view, client: client.connection, createReadRetry, explainedByConnection, show: setState,
     copy: (text, subject) => {
       void copyText(text).then((copied) => {
         if (copied) client.report("info", `${subject === "command" ? "Command" : "Policy"} copied.`)

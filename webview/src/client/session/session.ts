@@ -37,7 +37,7 @@ import type { SessionNoticeSummary, SessionState } from "./session-state.js"
 import { openChat } from "../../../../src/protocol/client/chat/chat-open.js"
 import { adoptedBlocks, adoptionOf, type ChatSubmissions, type UnsentChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import { createSessionNavigation, type SessionLink, type SessionMove } from "./navigation/session-navigation.js"
-import { READING, type Reading, type Unanswered } from "../../../../src/protocol/client/reading.js"
+import { READING, type Reading, type Unanswered } from "../../../../src/protocol/runtime/reading.js"
 import { failedReading } from "../../../../src/protocol/client/runtime/connection-failures.js"
 import { backgroundReads } from "../../../../src/protocol/client/runtime/background-reads.js"
 

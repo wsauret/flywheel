@@ -1,7 +1,7 @@
 import { createComputed, createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor, type Signal } from "solid-js"
 
 import { changeHeaderChoice, type HeaderChange } from "../../../../../src/protocol/client/session/header/header-choice.js"
-import { currentOf } from "../../../../../src/protocol/client/reading.js"
+import { currentOf } from "../../../../../src/protocol/runtime/reading.js"
 import { composeHeader } from "../../../../../src/protocol/client/session/header/header-composition.js"
 import { headerStatistics } from "../../../../../src/protocol/client/session/header/session-readings.js"
 import { sessionActiveMs, sessionHeaderTime } from "../../../../../src/protocol/client/work/session-time.js"

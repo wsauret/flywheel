@@ -9,7 +9,7 @@ import { indexOutputBlocks } from "../../../../../src/orchestration/session/conv
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 
 const { createRoot, createSignal } = await import("solid-js")
-const { newerOf, shownOf } = await import("../../../../../src/protocol/client/reading.js")
+const { newerOf, shownOf } = await import("../../../../../src/protocol/runtime/reading.js")
 const { useSessionPreview } = await import("../../../../../src/tui/modals/session-picker/use-session-preview.js")
 
 const laneDebounce = (): Promise<void> => Bun.sleep(1)

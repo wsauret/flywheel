@@ -1,4 +1,4 @@
-import { READING } from "../../../src/protocol/client/reading.js"
+import { READING } from "../../../src/protocol/runtime/reading.js"
 import { currentHeld } from "../../../tests/helpers/current-held.js"
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"

@@ -1,7 +1,7 @@
 import type { FrontendOutputBlock, FrontendToolEntry, FrontendToolStreamingText } from "../../../runtime/app-service-types.js"
 import type { HydratedOutputBlockBody } from "../../../transcript/transcript-protocol-types.js"
 import type { RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
-import type { Unanswered } from "../../reading.js"
+import type { Unanswered } from "../../../runtime/reading.js"
 
 /** The transcript contract a client reads: the resident window the store
  *  publishes, the slots a delta rewrote, and the reader position the client

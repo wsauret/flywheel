@@ -1,6 +1,6 @@
 import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { ProviderModelView } from "../../../../../src/protocol/auth/provider-model-preference-protocol-types.js"
-import { shownOf } from "../../../../../src/protocol/client/reading.js"
+import { shownOf } from "../../../../../src/protocol/runtime/reading.js"
 import type { AuthModalHook } from "../../../../../src/tui/hooks/overlays/modals/auth/auth-modal-types.js"
 import type { AuthView } from "../../../../../src/tui/modals/auth/auth-modal-options.js"
 import { currentHeld } from "../../../../helpers/current-held.js"

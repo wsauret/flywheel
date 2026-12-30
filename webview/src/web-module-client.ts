@@ -1,7 +1,7 @@
 import type { Accessor, Component, JSX } from "solid-js"
 import type { RuntimeConnection } from "../../src/protocol/client/runtime/connection.js"
 import type { FrontendOutputBlock } from "../../src/protocol/runtime/app-service-types.js"
-import type { Held } from "../../src/protocol/client/reading.js"
+import type { Held } from "../../src/protocol/runtime/reading.js"
 import type { ClientViewState } from "./client/session/view-state.js"
 import type { ClientActions } from "./client/actions.js"
 import type { RuntimeSession } from "./client/session/session.js"

@@ -1,7 +1,7 @@
 import { createMemo, createResource, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
 import type { AttachedRuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
 import { createReadRetry, type ReadTimers } from "../../../../protocol/client/runtime/background-reads.js"
-import { hold, IDLE, keepEqual, READING, shownOf, type Held, type Reading } from "../../../../protocol/client/reading.js"
+import { hold, IDLE, keepEqual, READING, shownOf, type Held, type Reading } from "../../../../protocol/runtime/reading.js"
 import { failedReading } from "../../../../protocol/client/runtime/connection-failures.js"
 import { createHeldView, type HeldViewOptions } from "../../../../protocol/client/runtime/held-view.js"
 

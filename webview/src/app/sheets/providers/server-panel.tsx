@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 
 import type { ServerAddResult } from "../../../../../src/protocol/auth/auth-login-protocol-types.js"
 import { SERVER_COPY } from "../../../../../src/protocol/client/auth/server-copy.js"
-import { shownOf } from "../../../../../src/protocol/client/reading.js"
+import { shownOf } from "../../../../../src/protocol/runtime/reading.js"
 import { createReading } from "../../../client/reading/create-reading.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import { useClient } from "../../client-context.js"

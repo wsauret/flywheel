@@ -1,16 +1,26 @@
 import type { AttachedRuntimeClient } from "../../runtime/app-service-types.js"
 import type { CloudAgentsView } from "../cloud-agents.js"
-import { createReadRetry } from "../../client/runtime/background-reads.js"
-import { failedReading } from "../../client/runtime/connection-failures.js"
 import { actOnCloudAgents, chooseInCloudAgents, type CloudAgentsAct, type CloudAgentsChoice, cloudAgentsAnswered, cloudAgentsConnected, type CloudAgentsRead, cloudAgentsRead, cloudAgentsReadDelayed, type CloudAgentsReading, cloudAgentsStart, type CloudAgentsSurfaceState, cloudAgentsWorkChanged, foldCloudAgentsReading, setupRuns } from "./surface.js"
 
-/** What one opening of the surface needs from its client. */
+/** The client's retry of one reader, which reads again with backoff. */
+interface ReadRetry {
+  expedite(): void
+  succeeded(): void
+  failed(cause: unknown): void
+  dispose(): void
+}
+
+/** What one opening of the surface needs from its client. The shared client core gives `createReadRetry` and
+ *  `explainedByConnection`: it uses the modules, so a module cannot import it. */
 export interface CloudAgentsSurfaceHost {
   /** What the person typed after the command that opened the surface. */
   readonly argument?: string | undefined
   /** The live view that the client draws, or undefined before the first one. */
   readonly view: () => CloudAgentsView | undefined
   readonly client: Pick<AttachedRuntimeClient, "query" | "dispatch" | "onLane">
+  readonly createReadRetry: (connection: CloudAgentsSurfaceHost["client"], label: string, again: () => void) => ReadRetry
+  /** Whether the connection took a call down, so that its own notice says why. */
+  readonly explainedByConnection: (cause: unknown) => boolean
   /** Shows a new state. */
   readonly show: (state: CloudAgentsSurfaceState) => void
   readonly copy: (text: string, subject: string) => void
@@ -61,7 +71,7 @@ export function driveCloudAgentsSurface(host: CloudAgentsSurfaceHost): CloudAgen
       (answer) => { settle((now) => { retry.succeeded(); return foldCloudAgentsReading(now, state, next, answer) }) },
       (cause: unknown) => {
         settle((now) => {
-          if (failedReading(cause).kind === "failed") return foldCloudAgentsReading(now, state, next, { kind: "problem", problem: { message: host.failure(cause) } })
+          if (!host.explainedByConnection(cause)) return foldCloudAgentsReading(now, state, next, { kind: "problem", problem: { message: host.failure(cause) } })
           retry.failed(cause)
           return cloudAgentsReadDelayed(state, next)
         })
@@ -76,7 +86,7 @@ export function driveCloudAgentsSurface(host: CloudAgentsSurfaceHost): CloudAgen
     set(cloudAgentsConnected(state))
   }
   // A lane that lives on through a silence opens no next one, so such a read is tried again with backoff.
-  const retry = createReadRetry(host.client, "cloud agents", readAgain)
+  const retry = host.createReadRetry(host.client, "cloud agents", readAgain)
 
   async function ask(next: CloudAgentsRead): Promise<CloudAgentsReading> {
     return next.type === "cloud_agents.build_log" ? { kind: "log", ...await host.client.query(next) } : await host.client.dispatch(next)

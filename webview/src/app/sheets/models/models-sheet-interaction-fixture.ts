@@ -1,4 +1,4 @@
-import { shownOf, type Unanswered } from "../../../../../src/protocol/client/reading.js"
+import { shownOf, type Unanswered } from "../../../../../src/protocol/runtime/reading.js"
 import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import { createComponent, createRoot, createSignal } from "solid-js"
 import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, ModelSelectionSlot } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"

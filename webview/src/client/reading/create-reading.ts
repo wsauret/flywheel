@@ -1,7 +1,7 @@
 import { createMemo, createResource, onCleanup, untrack, type Accessor } from "solid-js"
 import type { AttachedRuntimeClient } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createReadRetry, type ReadTimers } from "../../../../src/protocol/client/runtime/background-reads.js"
-import { hold, IDLE, keepEqual, READING, shownOf, type Held, type Reading } from "../../../../src/protocol/client/reading.js"
+import { hold, IDLE, keepEqual, READING, shownOf, type Held, type Reading } from "../../../../src/protocol/runtime/reading.js"
 import { failedReading } from "../../../../src/protocol/client/runtime/connection-failures.js"
 
 /** One scope to read. A new `key` names another scope. A new `revision` reads the same scope again, as for a changed

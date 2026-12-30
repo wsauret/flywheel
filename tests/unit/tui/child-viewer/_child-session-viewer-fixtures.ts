@@ -1,7 +1,7 @@
 import { projectFilesFrom } from "../../../helpers/project-files.js"
 import type { createChildViewerOpener } from "../../../../src/tui/child-viewer/create-child-viewer-opener.js"
 import { createChatSubmissions } from "../../../../src/protocol/client/chat/chat-submissions.js"
-import { READING } from "../../../../src/protocol/client/reading.js"
+import { READING } from "../../../../src/protocol/runtime/reading.js"
 import type { SessionSurface } from "../../../../src/tui/hooks/state/sessions/create-session-surface.js"
 import type { WorkflowCards } from "../../../../src/tui/modules/workflows/cards.js"
 import { transcriptOf } from "../transcript/output-window/_output-window-transcript.js"

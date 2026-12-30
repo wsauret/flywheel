@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
 
 import { diffFileAnnotation, diffPreviewTruncated, fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, unlistedFilesText, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
-import { READING } from "../../../../../../src/protocol/client/reading.js"
+import { READING } from "../../../../../../src/protocol/runtime/reading.js"
 import { ReadingView } from "../../../sheets/sheet.js"
 import { renderCode } from "./markdown.js"
 import { patchMarkup } from "../../../controls/markdown-dom.js"

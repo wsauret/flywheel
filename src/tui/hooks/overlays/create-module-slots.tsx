@@ -19,7 +19,7 @@ import type { TuiComponentSurface, TuiControllerHost, TuiModule, TuiNavigation, 
 import { createDomainReader, type ModuleDomainIntakes } from "../state/domains/create-module-domain-intakes.js"
 import { createReading } from "../state/domains/create-reading.js"
 import { createLazyController } from "./lazy-controller.js"
-import { currentOf, shownOf, standsIn, type Held } from "../../../protocol/client/reading.js"
+import { currentOf, shownOf, standsIn, type Held } from "../../../protocol/runtime/reading.js"
 import type { SurfaceRequest } from "../../commands/command-surfaces.js"
 
 const log = Log.create({ service: "module-slots" })

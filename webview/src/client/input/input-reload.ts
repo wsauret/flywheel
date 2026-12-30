@@ -1,4 +1,4 @@
-import { reconnectBackoffMs } from "../../../../src/protocol/runtime/reconnect-backoff.js"
+import { reconnectBackoffMs } from "../../../../src/protocol/runtime-liveness.js"
 import type { InputReloadCheckpoint } from "./input-reload-checkpoint.js"
 
 /** A first submission cannot be replayed until its chat has an address. */

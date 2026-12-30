@@ -4,7 +4,7 @@ import { createRoot, createSignal } from "solid-js"
 import { createWorkflowNavigation, type HistoryPort } from "./navigation.js"
 import type { WorkflowReading } from "./inspection.js"
 import { currentHeld } from "../../../../tests/helpers/current-held.js"
-import { READING } from "../../../../src/protocol/client/reading.js"
+import { READING } from "../../../../src/protocol/runtime/reading.js"
 import type { LoadedWorkflowView } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 
 function memoryHistory() {

@@ -9,7 +9,7 @@ import type { StatusView } from "../../../../../../src/protocol/session/status-p
 import { blockEndTimes } from "../../../../client/session/residents/tool-runs.js"
 import { RowTime, TranscriptClock } from "../../reading/row-time.js"
 import { createSessionReading, type SessionReadingSource } from "../../../../client/reading/session-reading.js"
-import { READING, type Held } from "../../../../../../src/protocol/client/reading.js"
+import { READING, type Held } from "../../../../../../src/protocol/runtime/reading.js"
 import type { TranscriptView } from "../../../../../../src/protocol/client/chat/transcript/transcript-view.js"
 import { ReadingView } from "../../../sheets/sheet.js"
 import { CompactToolRows } from "../compact-tool-rows.js"

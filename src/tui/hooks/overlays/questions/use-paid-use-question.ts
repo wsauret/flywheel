@@ -1,6 +1,6 @@
 import { createEffect } from "solid-js"
 import { paidModeAwaitsAnswer } from "../../../../protocol/auth/subscription-spend-consent-protocol-types.js"
-import { currentOf } from "../../../../protocol/client/reading.js"
+import { currentOf } from "../../../../protocol/runtime/reading.js"
 import type { ShellSignals } from "../../state/shell-state.js"
 import { automaticDialogsEnabled } from "./automatic-dialogs.js"
 

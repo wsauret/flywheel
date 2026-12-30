@@ -1,4 +1,4 @@
-import { reconnectBackoffMs } from "../../runtime/reconnect-backoff.js"
+import { reconnectBackoffMs } from "../../runtime-liveness.js"
 import { explainedByConnection, lostWithLane } from "./connection-failures.js"
 import type { RuntimeClientDiagnostic } from "../../runtime/runtime-client-diagnostics.js"
 

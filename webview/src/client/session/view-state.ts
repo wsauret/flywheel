@@ -23,7 +23,7 @@ import type { DesktopPermission } from "../notifications/desktop-notifier.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import type { ProviderSummary } from "../../../../src/protocol/client/providers/provider-summary.js"
 import type { ModuleDomainViews } from "../domains/module-domain-views.js"
-import type { Reading } from "../../../../src/protocol/client/reading.js"
+import type { Reading } from "../../../../src/protocol/runtime/reading.js"
 import type { ShownReadings } from "./residents/shown-readings.js"
 import type { SessionNoticeSummary, SessionState } from "./session-state.js"
 

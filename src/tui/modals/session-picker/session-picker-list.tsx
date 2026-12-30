@@ -16,7 +16,7 @@ import type { DrawnSessionList, HeadingMark, PickerRow, SelectablePickerRow, Ses
 import { mayHaveEnded } from "./waiting-chats.js"
 import { projectNameToWidth } from "./picker-helpers.js"
 import { isSelectablePickerRow } from "./picker-rows.js"
-import { firstReadFailure } from "../../../protocol/client/reading.js"
+import { firstReadFailure } from "../../../protocol/runtime/reading.js"
 import { ReadingView } from "../../components/modal/reading-view.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { ADD_PROJECT_COPY } from "../../../protocol/client/projects/add-project.js"

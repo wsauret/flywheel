@@ -3,7 +3,7 @@
 import { createEffect, createRenderEffect, createSignal, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js"
 import type { TextareaRenderable } from "@opentui/core"
 import { selectPrimarySessionNotice, sessionNoticeChannel } from "../../infra/substrate/events/session-notice.js"
-import type { Held } from "../../protocol/client/reading.js"
+import type { Held } from "../../protocol/runtime/reading.js"
 import { subagentOutcomeNotice } from "../../protocol/client/work/session-controls.js"
 import type { OutputWindowCommand, OutputWindowCommandType } from "../transcript/output-window/output-window.js"
 import type { SessionSurface } from "../hooks/state/sessions/create-session-surface.js"

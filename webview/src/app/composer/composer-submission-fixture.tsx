@@ -1,4 +1,4 @@
-import { hold, IDLE, READING, readingOf, shownOf, type Held } from "../../../../src/protocol/client/reading.js"
+import { hold, IDLE, READING, readingOf, shownOf, type Held } from "../../../../src/protocol/runtime/reading.js"
 import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import { batch, createComponent, createRoot, createSignal } from "solid-js"
 import type { FrontendActivity, FrontendMutation, ProtocolChatAttachment } from "../../../../src/protocol/runtime/app-service-types.js"

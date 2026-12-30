@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { createMemo } from "solid-js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
-import { shownOf } from "../../../protocol/client/reading.js"
+import { shownOf } from "../../../protocol/runtime/reading.js"
 import type { TuiControllerHost } from "../../tui-module.js"
 import type { ModalContext } from "../../components/modal-stack.js"
 import { UsageModal } from "./modal.js"

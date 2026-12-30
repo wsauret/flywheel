@@ -2,7 +2,7 @@
 import { createMemo, createSignal, Index, onCleanup, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { currentOf, IDLE, shownOf, standsIn, type Held } from "../../../protocol/client/reading.js"
+import { currentOf, IDLE, shownOf, standsIn, type Held } from "../../../protocol/runtime/reading.js"
 import { generationSpeedLines, ownRequestLines, USAGE_SPEND_SURFACE, type UsageSessionStats, statsCosts, usageAmounts, USAGE_STATS_COMMAND_NAME } from "../../../protocol/modules/subscription-usage.js"
 import { MONEY_SPENT, SUBSCRIPTION_VALUE, SUBSCRIPTION_VALUE_NOTE } from "../../../protocol/session/budget-protocol-types.js"
 import { Button } from "../../components/controls/button.js"

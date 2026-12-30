@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Index, on, onMount, Show } from "solid-js"
 
-import { shownOf } from "../../../../../../src/protocol/client/reading.js"
+import { shownOf } from "../../../../../../src/protocol/runtime/reading.js"
 import { PROMPT_SECTIONS_ALL_ON, PROMPT_SECTIONS_APPLY, PROMPT_SECTIONS_NO_CHAT, promptSectionHead, promptSectionOffHeading, promptSectionReaderHeading, promptSectionState } from "../../../../../../src/protocol/settings/prompt-section-copy.js"
 import { PROMPT_SECTION_SWITCHES, promptSectionsOff, type PromptSectionChange, type PromptSectionPreview, type PromptSectionSwitch } from "../../../../../../src/protocol/settings/prompt-sections.js"
 import { settingCatalogRow } from "../../../../../../src/protocol/settings/setting-catalog.js"

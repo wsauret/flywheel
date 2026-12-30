@@ -3,7 +3,7 @@ import { createComputed, createRoot, createSignal, type Accessor, type JSX } fro
 import { createComponent } from "solid-js/web"
 import type { RuntimeAuthView } from "../../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { moduleDomainReader } from "../../../../../../src/protocol/client/modules/module-domain.js"
-import { READING } from "../../../../../../src/protocol/client/reading.js"
+import { READING } from "../../../../../../src/protocol/runtime/reading.js"
 import type { CloudAgentsProjectFiles, CloudAgentsView } from "../../../../../../src/protocol/modules/cloud-agents.js"
 import type { ContextText, ContextView } from "../../../../../../src/protocol/modules/context-view.js"
 import type { FrontendMutation } from "../../../../../../src/protocol/runtime/app-service-types.js"

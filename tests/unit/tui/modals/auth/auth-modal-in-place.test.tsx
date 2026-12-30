@@ -7,7 +7,7 @@ import type { RuntimeAuthProfileDeletionPreview } from "../../../../../src/proto
 import type { AuthProviderStatus, RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { ProviderModelRow, ProviderModelView } from "../../../../../src/protocol/auth/provider-model-preference-protocol-types.js"
 import type { SubscriptionSpendConsentView } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
-import { hold, type Held, type Reading } from "../../../../../src/protocol/client/reading.js"
+import { hold, type Held, type Reading } from "../../../../../src/protocol/runtime/reading.js"
 import { SERVER_COPY } from "../../../../../src/protocol/client/auth/server-copy.js"
 import { ThemeProvider } from "../../../../../src/tui/context/theme.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }

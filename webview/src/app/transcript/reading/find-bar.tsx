@@ -5,7 +5,7 @@ import { createTranscriptFind, type FindPage } from "../../../../../src/protocol
 import { compileFind, TRANSCRIPT_FIND_LIMIT } from "../../../../../src/protocol/transcript/transcript-find.js"
 import { useFindTarget } from "./find-target.js"
 import type { TranscriptSearchHit } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
-import { currentOf, hold, IDLE, newerOf, READING, readingOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/client/reading.js"
+import { currentOf, hold, IDLE, newerOf, READING, readingOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import { createReading } from "../../../client/reading/create-reading.js"
 import { ReadingView } from "../../sheets/sheet.js"
 import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"

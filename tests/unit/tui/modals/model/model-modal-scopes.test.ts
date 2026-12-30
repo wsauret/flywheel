@@ -1,4 +1,4 @@
-import { shownOf } from "../../../../../src/protocol/client/reading.js"
+import { shownOf } from "../../../../../src/protocol/runtime/reading.js"
 import type { HeldReading } from "../../../../../src/tui/hooks/state/domains/create-reading.js"
 import { currentHeld } from "../../../../helpers/current-held.js"
 import { describe, expect, test } from "bun:test"

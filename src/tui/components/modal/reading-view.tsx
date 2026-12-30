@@ -2,7 +2,7 @@
 
 import { createContext, createMemo, createSignal, onCleanup, Show, useContext, type Accessor, type JSX } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
-import { firstReadFailure, type Held, type Unanswered } from "../../../protocol/client/reading.js"
+import { firstReadFailure, type Held, type Unanswered } from "../../../protocol/runtime/reading.js"
 import { useTheme } from "../../context/theme.js"
 import { displayWidth, truncateToWidth } from "../../terminal/text.js"
 import { Button } from "../controls/button.js"

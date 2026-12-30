@@ -1,4 +1,4 @@
-import { currentOf } from "../../../../../src/protocol/client/reading.js"
+import { currentOf } from "../../../../../src/protocol/runtime/reading.js"
 import { createEffect, createMemo, on, onCleanup, type Accessor } from "solid-js"
 import type { RuntimeAuthStatusScope } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { describeFailure } from "../../../client/format/failure-message.js"

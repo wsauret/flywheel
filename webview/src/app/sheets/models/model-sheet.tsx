@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "sol
 import { isProfileModelRole } from "../../../../../src/protocol/auth/brief-role-id.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 import { modelScopeNote } from "../../../../../src/protocol/client/format.js"
-import { currentOf, hold, IDLE, READING, readingOf, shownOf, standsIn, type Current, type Held } from "../../../../../src/protocol/client/reading.js"
+import { currentOf, hold, IDLE, READING, readingOf, shownOf, standsIn, type Current, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, ModelSelectionSlot, RuntimeModelAssignmentScope, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { actionKey } from "../../../client/action-key.js"
 import { createReading } from "../../../client/reading/create-reading.js"

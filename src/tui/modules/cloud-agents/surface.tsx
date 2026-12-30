@@ -4,8 +4,9 @@ import { Key } from "@solid-primitives/keyed"
 import { createEffect, createMemo, createRoot, createSignal, Index, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { formatClock, formatDateTime } from "../../../protocol/client/format.js"
-import { READING, shownOf } from "../../../protocol/client/reading.js"
-import { lostWithLane } from "../../../protocol/client/runtime/connection-failures.js"
+import { READING, shownOf } from "../../../protocol/runtime/reading.js"
+import { createReadRetry } from "../../../protocol/client/runtime/background-reads.js"
+import { explainedByConnection, lostWithLane } from "../../../protocol/client/runtime/connection-failures.js"
 import { UNANSWERED_ACTION } from "../../../protocol/client/runtime/copy/runtime-fault-copy.js"
 import { CLOUD_AGENTS_COMMAND_NAME, cloudAgentsDomain, type CloudAgentsView } from "../../../protocol/modules/cloud-agents.js"
 import { type CloudAgentsAction, cloudAgentsCountsTime, type CloudAgentsItem, type CloudAgentsRow, cloudAgentsRows, cloudAgentsScreen, cloudAgentsStart, keepCloudAgentsView } from "../../../protocol/modules/cloud-agents/surface.js"
@@ -40,7 +41,7 @@ function createCloudAgentsModel(host: Host, argument: string | undefined, close:
   const scroll = createModalScrollController()
 
   const driver = driveCloudAgentsSurface({
-    argument, view, client: { query: host.client.query, dispatch: host.client.dispatch, onLane: host.onLane }, show: setState,
+    argument, view, client: { query: host.client.query, dispatch: host.client.dispatch, onLane: host.onLane }, createReadRetry, explainedByConnection, show: setState,
     copy: (text, subject) => { void host.clipboard.copy(text).then((outcome) => { host.showToast(copyNotice(outcome, subject)) }) },
     failure: (cause) => lostWithLane(cause) ? UNANSWERED_ACTION : errorMessage(cause),
   })

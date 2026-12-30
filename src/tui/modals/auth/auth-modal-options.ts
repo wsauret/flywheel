@@ -5,7 +5,7 @@ import type { AuthFileAttention, AuthProviderAccountStatus, AuthProviderAttentio
 import type { AuthProfileScopeLabel } from "../../hooks/overlays/modals/profile/auth-profile-selection.js"
 import type { RuntimeAuthProfileWriteScope } from "../../../protocol/auth/auth-profile-selection-protocol-types.js"
 import type { ProviderCatalogDiscovery, ProviderModelRow, ProviderModelTarget, ProviderModelView } from "../../../protocol/auth/provider-model-preference-protocol-types.js"
-import { shownOf, type Held } from "../../../protocol/client/reading.js"
+import { shownOf, type Held } from "../../../protocol/runtime/reading.js"
 import type { ProfileDeletionQuestion } from "./profile-deletion-question.js"
 import { authStatusPresentation } from "./auth-status-presentation.js"
 import type { RuntimeAuthLoginPrompt, RuntimeAuthLoginToken } from "../../../protocol/auth/auth-login-protocol-types.js"

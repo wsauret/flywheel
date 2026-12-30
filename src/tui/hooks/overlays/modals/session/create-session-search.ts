@@ -1,7 +1,7 @@
 import { createMemo, onCleanup } from "solid-js"
 
 import { isSessionId } from "../../../../../infra/substrate/session-id.js"
-import { hold, IDLE, READING, shownOf, standsIn, type Held } from "../../../../../protocol/client/reading.js"
+import { hold, IDLE, READING, shownOf, standsIn, type Held } from "../../../../../protocol/runtime/reading.js"
 import type { AccountSessionList } from "../../../../../protocol/client/session/session-list-groups.js"
 import { contentSearchable } from "../../../../../protocol/client/session/session-search.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"

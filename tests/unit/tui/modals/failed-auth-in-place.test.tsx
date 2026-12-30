@@ -2,7 +2,7 @@
 
 import { expect, test } from "bun:test"
 import { createSignal, type JSX } from "solid-js"
-import { hold, IDLE, type Held } from "../../../../src/protocol/client/reading.js"
+import { hold, IDLE, type Held } from "../../../../src/protocol/runtime/reading.js"
 import type { RuntimeAuthView } from "../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { flattenWithCategories } from "../../../../src/tui/components/modal/select/modal-select-helpers.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"

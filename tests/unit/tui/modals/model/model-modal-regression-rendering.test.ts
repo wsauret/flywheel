@@ -1,4 +1,4 @@
-import { READING } from "../../../../../src/protocol/client/reading.js";
+import { READING } from "../../../../../src/protocol/runtime/reading.js";
 import { currentHeld } from "../../../../helpers/current-held.js"
 import { describe, expect, test } from "bun:test";
 import { markerKeyText, modelAssignmentText, modelLabelColumn, modelText, providerChainText } from "../../../../../src/tui/modals/model/model-modal-text.js";

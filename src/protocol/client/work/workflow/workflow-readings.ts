@@ -5,7 +5,7 @@ import { isGlobalRuntimeInvalidation } from "../../../rpc/runtime-invalidation.j
 import type { ModuleDomainBinding, ModuleDomainSnapshot } from "../../modules/module-domain.js"
 import { createFamilyIntake } from "../../runtime/family-intake.js"
 import { failedReading, lostWithLane } from "../../runtime/connection-failures.js"
-import { keepEqual, READING, type Reading, type Unanswered } from "../../reading.js"
+import { keepEqual, READING, type Reading, type Unanswered } from "../../../runtime/reading.js"
 
 /** How many workflows that no surface shows keep their reading. */
 const KEPT_WORKFLOWS = 32

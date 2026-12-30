@@ -2,7 +2,7 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import type { Renderable } from "@opentui/core"
 import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
-import { hold, IDLE, READING } from "../../../../../src/protocol/client/reading.js"
+import { hold, IDLE, READING } from "../../../../../src/protocol/runtime/reading.js"
 import { RuntimeLaneLost } from "../../../../../src/protocol/client/runtime/connection-failures.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import * as fixtures from "../../usage-fixtures.js"

@@ -1,4 +1,4 @@
-import { READING } from "../../../src/protocol/client/reading.js"
+import { READING } from "../../../src/protocol/runtime/reading.js"
 import { createComponent, createRoot, createSignal, type JSX } from "solid-js"
 
 import type { MutationResult, RuntimeHealth, RuntimeRestartReadiness } from "../../../src/protocol/runtime/app-service-types.js"

@@ -12,7 +12,7 @@ import { TranscriptRows } from "../../transcript/output-blocks/transcript-rows.j
 import { useTheme } from "../../context/theme.js"
 import { plainScroll, ScrollPreserveProvider } from "../../context/transcript/scroll-preserve.js"
 import { BlockDisclosureProvider, createBlockDisclosureChannel } from "../../context/transcript/block-disclosure.js"
-import type { Held } from "../../../protocol/client/reading.js"
+import type { Held } from "../../../protocol/runtime/reading.js"
 import { ReadingView } from "../../components/modal/reading-view.js"
 import type { PreviewMessages, SessionPreviewReader } from "./use-session-preview.js"
 import { SESSION_LIST_KEYS } from "../../terminal/keymap/session-list-keys.js"

@@ -3,7 +3,7 @@ import { batch, createMemo, createSignal, onCleanup, type Accessor } from "solid
 
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { ADD_PROJECT_COPY, addProjectSections, offersInSearch, startsPath, type AddProjectRow, type ProjectOffer, type ProjectOffers, type TypedFolders } from "../../../../../protocol/client/projects/add-project.js"
-import { newerOf, shownOf, standsIn, type Held } from "../../../../../protocol/client/reading.js"
+import { newerOf, shownOf, standsIn, type Held } from "../../../../../protocol/runtime/reading.js"
 import type { FeedProjectChats } from "../../../../../protocol/client/session/account-feed-reader.js"
 import type { PickerOfferRow, PickerRow, PickerStatus } from "../../../../modals/session-picker/picker-types.js"
 import { createReading } from "../../../state/domains/create-reading.js"

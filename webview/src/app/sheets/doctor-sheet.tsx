@@ -1,7 +1,7 @@
 import { Key } from "@solid-primitives/keyed"
 import { Index, onCleanup, Show } from "solid-js"
 import { DOCTOR } from "../../../../src/protocol/client/modules/doctor.js"
-import { newerOf } from "../../../../src/protocol/client/reading.js"
+import { newerOf } from "../../../../src/protocol/runtime/reading.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../src/protocol/commands/command-names.js"
 import { createReading } from "../../client/reading/create-reading.js"
 import { useClient } from "../client-context.js"

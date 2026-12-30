@@ -1,4 +1,4 @@
-import { currentOf, shownOf } from "../../../../../src/protocol/client/reading.js"
+import { currentOf, shownOf } from "../../../../../src/protocol/runtime/reading.js"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createRuntimeSession } from "../session.js"

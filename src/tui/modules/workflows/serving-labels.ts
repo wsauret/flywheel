@@ -2,7 +2,7 @@ import { createMemo, createSignal, type Accessor } from "solid-js"
 import type { WorkflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
 import { createWorkflowModelSettingsCache, type WorkflowModelSettingsCache, type WorkflowModelSettingsReader, type WorkflowModelSettingsRun } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
 import { createAgentModelLabels } from "../../../protocol/client/work/workflow/workflow-agent-labels.js"
-import { READING } from "../../../protocol/client/reading.js"
+import { READING } from "../../../protocol/runtime/reading.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import type { RoleAssignmentView } from "../../../protocol/auth/role-protocol-types.js"
 

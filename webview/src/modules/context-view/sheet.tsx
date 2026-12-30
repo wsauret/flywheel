@@ -2,7 +2,7 @@ import { Key } from "@solid-primitives/keyed"
 import { createMemo, createSignal, For, Index, Show, untrack, type Component, type JSX } from "solid-js"
 
 import { CONTEXT_ACTIONS, CONTEXT_GROUP_TITLES, CONTEXT_NOTES, CONTEXT_OWN_REQUEST_NAMES, CONTEXT_OWN_REQUESTS_TITLE, CONTEXT_VIEW_COMMAND_NAME, contextGroupTokens, contextMoved, contextPartNotes, contextShare, type ContextPart, type ContextRequest, type ContextText, type ContextView } from "../../../../src/protocol/modules/context-view.js"
-import { currentOf, newerOf, standsIn } from "../../../../src/protocol/client/reading.js"
+import { currentOf, newerOf, standsIn } from "../../../../src/protocol/runtime/reading.js"
 import type { PromptSectionSwitch } from "../../../../src/protocol/settings/prompt-sections.js"
 import { useClient } from "../../app/client-context.js"
 import { scrollEdges } from "../../app/controls/scroll-edges.js"

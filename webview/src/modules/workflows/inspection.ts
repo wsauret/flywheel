@@ -2,7 +2,7 @@ import { MODULE_DOMAIN_BINDINGS } from "../../../../src/protocol/client/modules/
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import type { WorkflowDetail } from "../../../../src/protocol/modules/workflows.js"
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
-import { hold, IDLE, shownOf, type Held } from "../../../../src/protocol/client/reading.js"
+import { hold, IDLE, shownOf, type Held } from "../../../../src/protocol/runtime/reading.js"
 import { createWorkflowReadings } from "../../../../src/protocol/client/work/workflow/workflow-readings.js"
 import { WORKFLOW_SURFACE_DOMAINS, workflowSurfaceReads, type WorkflowSurface } from "../../../../src/protocol/client/work/workflow/workflow-surface.js"
 

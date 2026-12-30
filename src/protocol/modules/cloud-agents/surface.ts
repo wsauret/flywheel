@@ -1,7 +1,7 @@
 import { accessDestination, type AccessProposal } from "./access.js"
 import type { ProtocolMutationOf, ProtocolMutationRequest } from "../../protocol-module.js"
 import { formatStorageBytes } from "../../store-reclaim.js"
-import { currentOf, DELAYED, type Held, hold, IDLE, keepEqual, newerOf, READING, shownOf, type Unanswered } from "../../client/reading.js"
+import { currentOf, DELAYED, type Held, hold, IDLE, keepEqual, newerOf, READING, shownOf, type Unanswered } from "../../runtime/reading.js"
 import { CLOUD_AGENTS_SETUP_BUILDS, memoryGB, type cloudAgentsProtocol, type CloudAgentsAccountPlan, type CloudAgentsMachine, type CloudAgentsProblem, type CloudAgentsProfiles, type CloudAgentsProjectFiles, type CloudAgentsRemovalPlan, type CloudAgentsView } from "../cloud-agents.js"
 
 /** What the Cloud agents surface shows and does, for every client (PI-INTERACTION-081). Pure: a client holds the state,

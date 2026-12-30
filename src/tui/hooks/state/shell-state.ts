@@ -7,7 +7,7 @@ import type { ToolStreamingText } from "../../../infra/substrate/events/output-b
 import type { OutputView } from "../../../protocol/transcript/output-protocol-types.js"
 import type { OutputTranscriptCache, OutputTranscriptView } from "../../transcript/transcript-store/output-transcript-cache-types.js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
-import { shownOf, type Held } from "../../../protocol/client/reading.js"
+import { shownOf, type Held } from "../../../protocol/runtime/reading.js"
 import type { BudgetView } from "../../../protocol/session/budget-protocol-types.js"
 import { waitingSessionsCursor, type PendingQuestionView, type WaitingSessionsView } from "../../../protocol/session/question-protocol-types.js"
 import { foldUnreadChatsPatch, unreadChatsCursor, type UnreadChatsView } from "../../../protocol/session/unread-protocol-types.js"

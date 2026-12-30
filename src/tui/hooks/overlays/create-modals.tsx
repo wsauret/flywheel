@@ -37,7 +37,7 @@ import { PROJECTS_ELSEWHERE } from "../../../protocol/client/projects/project-da
 import { chatRowOf } from "../state/chat-row-of.js"
 import { settingsPlace, type SettingsDestination } from "../../modals/settings/settings-destination.js"
 import { kernelModalControllers, LazyAuthModal, LazyBackgroundModal, LazyCommandPalette, LazyModalHelp, LazyModelModal, LazyProfileModal, LazySettingsModal, LazyStatusModal, LazyThemeModal } from "../../modals/lazy-modal-registry.js"
-import { currentOf } from "../../../protocol/client/reading.js"
+import { currentOf } from "../../../protocol/runtime/reading.js"
 import { effectiveSessionShortTitle } from "../../../protocol/runtime/app-service-types.js"
 
 const log = Log.create({ service: "modals" })

@@ -12,7 +12,7 @@ import { INCOMPLETE_USAGE, capFor, capNote, activityLines, consentStatus, shortD
 import { progressBar } from "../../components/charts/progress-bar.js"
 import { sparkline } from "../../components/charts/sparkline.js"
 
-import type { Held } from "../../../protocol/client/reading.js"
+import type { Held } from "../../../protocol/runtime/reading.js"
 import { ReadingView } from "../../components/modal/reading-view.js"
 import { ModalFrame } from "../../components/modal/modal-frame.js"
 import { computeModalWidth } from "../../components/modal/modal-layout.js"

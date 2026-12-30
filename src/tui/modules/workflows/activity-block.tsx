@@ -23,7 +23,7 @@ import { BlockFrame, BLOCK_GUTTER_WIDTH } from "@tui/transcript/output-blocks/bl
 import { childProcessControl, primaryProcessControl, processControlChunks, useProcessToggle, type RowProcessControl, type RowProcessControls } from "@tui/transcript/output-blocks/stop-affordance.js"
 import { chunkDisplayWidth, truncateChunks } from "@tui/transcript/output-blocks/tools/tool-row-wrap.js"
 import { isNarrowWorkflowCard, WorkflowCardBox, type WorkflowCardAction } from "@tui/transcript/output-blocks/agents/workflow-card.js"
-import { hold, IDLE, READING, shownOf, type Held } from "../../../protocol/client/reading.js"
+import { hold, IDLE, READING, shownOf, type Held } from "../../../protocol/runtime/reading.js"
 import type { LoadedWorkflowView } from "../../../protocol/session/workflow-view-protocol-types.js"
 import { workflowSurfaceReads } from "../../../protocol/client/work/workflow/workflow-surface.js"
 

@@ -1,4 +1,4 @@
-import { shownOf } from "../../../src/protocol/client/reading.js"
+import { shownOf } from "../../../src/protocol/runtime/reading.js"
 import { Layer } from "effect"
 import { Socket } from "effect/socket"
 import { getOwner, runWithOwner } from "solid-js"

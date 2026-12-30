@@ -7,7 +7,7 @@ import type { FoundChat } from "../../../protocol/transcript/transcript-protocol
 import type { SessionListKey } from "../../terminal/keymap/session-list-keys.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
 import type { AddProjectRow } from "../../../protocol/client/projects/add-project.js"
-import type { Held, Unanswered } from "../../../protocol/client/reading.js"
+import type { Held, Unanswered } from "../../../protocol/runtime/reading.js"
 import type { SessionPreviewAppService } from "./use-session-preview.js"
 
 /** Every row's `id` is its identity: it stays while the row moves, and a chat's names its project too. */

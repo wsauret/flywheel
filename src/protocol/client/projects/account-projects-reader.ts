@@ -1,7 +1,7 @@
 import type { ProjectOffers } from "./add-project.js"
 import { type AccountProjectLine, type AccountProjectRow, createAccountProjectLineReader } from "../../rpc/account-projects.js"
 import type { AccountProjectAnswer, AccountProjectRequest } from "../../runtime/project-acts.js"
-import { MAX_RECONNECT_ATTEMPT, reconnectBackoffMs } from "../../runtime/reconnect-backoff.js"
+import { MAX_RECONNECT_ATTEMPT, reconnectBackoffMs } from "../../runtime-liveness.js"
 import { type ConnectAccountFeed, waitFor } from "../session/account-feed-reader.js"
 
 /** Every project of this machine, as the Projects view and the questions of a

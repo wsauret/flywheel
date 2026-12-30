@@ -1,6 +1,6 @@
 import { Key } from "@solid-primitives/keyed"
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack } from "solid-js"
-import { hold, READING, type Held, type Reading } from "../../../../../src/protocol/client/reading.js"
+import { hold, READING, type Held, type Reading } from "../../../../../src/protocol/runtime/reading.js"
 import { markdownPreview } from "../../../../../src/protocol/client/work/markdown-preview.js"
 import { createTranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { formatCostSplit, formatDuration, formatTokens } from "../../../../../src/protocol/client/format.js"

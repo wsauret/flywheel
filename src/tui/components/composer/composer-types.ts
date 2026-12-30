@@ -1,5 +1,5 @@
 import type { ModuleRowAction } from "../../../protocol/protocol-module.js"
-import type { Held } from "../../../protocol/client/reading.js"
+import type { Held } from "../../../protocol/runtime/reading.js"
 import type { ProjectFileEntry } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { Accessor, Component } from "solid-js"
 import type { ChatInput, ChatInputLike } from "../../../infra/substrate/events/chat-input.js"

@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { READING } from "../../../../../src/protocol/client/reading.js"
+import { READING } from "../../../../../src/protocol/runtime/reading.js"
 import { expect, test } from "bun:test"
 import { sideQuestionProtocol, type SideQuestionView } from "../../../../../src/protocol/modules/side-question.js"
 import type { DomainReader } from "../../../../../src/protocol/protocol-module.js"

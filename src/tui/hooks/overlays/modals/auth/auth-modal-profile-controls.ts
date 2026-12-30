@@ -1,7 +1,7 @@
 import type { Accessor } from "solid-js"
 import type { RuntimeAuthProfileWriteScope } from "../../../../../protocol/auth/auth-profile-selection-protocol-types.js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import type { Held } from "../../../../../protocol/client/reading.js"
+import type { Held } from "../../../../../protocol/runtime/reading.js"
 import type { RuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import type { ListedProfile } from "../profile/auth-profile-deletion.js"
 import { createProfileEdit, renameProfileEdit } from "../profile/auth-profile-edits.js"

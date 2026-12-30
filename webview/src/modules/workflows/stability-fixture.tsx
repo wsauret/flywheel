@@ -1,4 +1,4 @@
-import { shownOf } from "../../../../src/protocol/client/reading.js"
+import { shownOf } from "../../../../src/protocol/runtime/reading.js"
 import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import { mixedPanelSettings } from "../../../test-support/mixed-panel-settings.js"
 import type { ClientContextValue } from "../../app/client-context.js"

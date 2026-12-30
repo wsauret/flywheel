@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal, type Accessor, type JSX } from "solid-js"
 import { createKeyedListSelection } from "../../../components/modal/select/create-keyed-list-selection.js"
-import { keepEqual } from "../../../../protocol/client/reading.js"
+import { keepEqual } from "../../../../protocol/runtime/reading.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { RuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
 import type { BackgroundWorkRow, BackgroundWorkTarget } from "../../../../protocol/session/background-index-protocol-types.js"

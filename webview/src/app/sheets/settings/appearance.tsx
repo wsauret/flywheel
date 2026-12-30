@@ -1,5 +1,5 @@
 import { createSignal, For, onCleanup, Show } from "solid-js"
-import { newerOf } from "../../../../../src/protocol/client/reading.js"
+import { newerOf } from "../../../../../src/protocol/runtime/reading.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 import type { RuntimeConfigMutation } from "../../../../../src/protocol/settings/runtime-config-protocol-types.js"
 import { namedTheme, THEME_NAMES } from "../../../../../src/protocol/settings/themes.js"

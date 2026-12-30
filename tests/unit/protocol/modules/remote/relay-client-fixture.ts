@@ -2,7 +2,7 @@ import { spyOn } from "bun:test"
 import { Effect, Stream } from "effect"
 import { Socket } from "effect/socket"
 
-import * as backoff from "../../../../../src/protocol/runtime/reconnect-backoff.js"
+import * as backoff from "../../../../../src/protocol/runtime-liveness.js"
 import * as channel from "../../../../../src/protocol/modules/remote/relay-channel.js"
 import type { MachinePickerSnapshot } from "../../../../../src/protocol/modules/remote/machine-picker.js"
 import * as creating from "../../../../../src/protocol/modules/remote/project-creation.js"

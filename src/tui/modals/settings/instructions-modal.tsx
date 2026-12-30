@@ -4,7 +4,7 @@ import type { BoxRenderable, MouseEvent, ScrollBoxRenderable } from "@opentui/co
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show, type JSX } from "solid-js"
 import { PROMPT_SECTIONS_ALL_ON, PROMPT_SECTIONS_APPLY, PROMPT_SECTIONS_NO_CHAT, promptSectionHead, promptSectionOffHeading, promptSectionReaderHeading, promptSectionState } from "../../../protocol/settings/prompt-section-copy.js"
 import { PROMPT_SECTION_SWITCHES, promptSectionsOff, type PromptSectionPreview, type PromptSectionSwitch } from "../../../protocol/settings/prompt-sections.js"
-import { shownOf, type Held } from "../../../protocol/client/reading.js"
+import { shownOf, type Held } from "../../../protocol/runtime/reading.js"
 import { settingCatalogRow } from "../../../protocol/settings/setting-catalog.js"
 import { Button } from "../../components/controls/button.js"
 import { useHoverHighlight } from "../../components/controls/use-hover-highlight.js"

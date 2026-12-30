@@ -1,5 +1,5 @@
 import { sessionServingLabel, type RoleAssignmentView } from "../../../auth/role-protocol-types.js"
-import { hold, IDLE, READING, shownOf, type Held, type Reading } from "../../reading.js"
+import { hold, IDLE, READING, shownOf, type Held, type Reading } from "../../../runtime/reading.js"
 
 /** What can name the model and effort of one agent now. */
 interface AgentModelSources {

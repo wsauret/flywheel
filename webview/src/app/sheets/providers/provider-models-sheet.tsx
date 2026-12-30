@@ -3,7 +3,7 @@ import { Key } from "@solid-primitives/keyed"
 
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 import { providerModelChoices } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
-import { currentOf, hold, IDLE, newerOf, READING, readingOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/client/reading.js"
+import { currentOf, hold, IDLE, newerOf, READING, readingOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import { createReading } from "../../../client/reading/create-reading.js"
 import { createProviderSheetSource } from "./provider-view-model.js"
 import { SettingRow, SheetSwitch } from "../controls.js"

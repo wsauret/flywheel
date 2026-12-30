@@ -1,4 +1,4 @@
-import { currentOf, IDLE, newerOf, readingOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/client/reading.js"
+import { currentOf, IDLE, newerOf, readingOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
 import { Key } from "@solid-primitives/keyed"
 import { createMemo, For, onCleanup, Show, splitProps, type ComponentProps } from "solid-js"

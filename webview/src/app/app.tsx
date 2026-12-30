@@ -1,4 +1,4 @@
-import { currentOf } from "../../../src/protocol/client/reading.js"
+import { currentOf } from "../../../src/protocol/runtime/reading.js"
 import { createEffect, createMemo, createSignal, ErrorBoundary, For, on, onCleanup, onMount, Show, type Component, type JSX } from "solid-js"
 
 import { Dynamic } from "solid-js/web"

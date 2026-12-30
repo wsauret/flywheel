@@ -3,7 +3,7 @@ import { blockEntryKeys, blockIdentity } from "../../../transcript/block-identit
 import type { HydratedOutputRange, OutputRangeAnchor } from "../../../transcript/transcript-protocol-types.js"
 import type { OutputDelta } from "../../../transcript/output-protocol-types.js"
 import { foldAgentGroupBlock, totalBlocksAfterDelta } from "./transcript-delta.js"
-import { READING } from "../../reading.js"
+import { READING } from "../../../runtime/reading.js"
 import type { ResidentBody, TranscriptReader, TranscriptView } from "./transcript-view.js"
 import type { RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
 import { watchEventLineCount } from "../../../../infra/substrate/events/output-blocks.js"

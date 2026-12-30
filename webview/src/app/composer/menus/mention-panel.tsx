@@ -5,7 +5,7 @@ import { scrollEdges } from "../../controls/scroll-edges.js"
 import type { ProjectFileEntry } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import type { ClientContextValue } from "../../client-context.js"
 import type { MentionToken } from "../../../../../src/protocol/client/chat/mention.js"
-import { newerOf, shownOf } from "../../../../../src/protocol/client/reading.js"
+import { newerOf, shownOf } from "../../../../../src/protocol/runtime/reading.js"
 import { createReading } from "../../../client/reading/create-reading.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 

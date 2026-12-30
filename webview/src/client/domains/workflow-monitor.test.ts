@@ -7,7 +7,7 @@ import { workflowLiveCursor, workflowViewCursor } from "../../../../src/protocol
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import { fakeLanes } from "../../../../tests/helpers/fake-lanes.js"
 import { plainAgentTree } from "../../../../tests/helpers/workflow-view.js"
-import { hold, IDLE } from "../../../../src/protocol/client/reading.js"
+import { hold, IDLE } from "../../../../src/protocol/runtime/reading.js"
 import { createWorkflowInspections, planOf, type WorkflowReading } from "../../modules/workflows/inspection.js"
 
 const settle = () =>

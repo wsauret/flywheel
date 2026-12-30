@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "sol
 import { formatTimeAgo } from "../../../../../src/protocol/client/format.js"
 import { ADD_PROJECT_COPY, addProjectSections, offersInSearch, type AddProjectRow, type ProjectOffers } from "../../../../../src/protocol/client/projects/add-project.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
-import { currentOf } from "../../../../../src/protocol/client/reading.js"
+import { currentOf } from "../../../../../src/protocol/runtime/reading.js"
 import { createReading } from "../../../client/reading/create-reading.js"
 import { ReadingView, Sheet } from "../../sheets/sheet.js"
 import { SessionMark } from "../../toolbar/session-mark.js"

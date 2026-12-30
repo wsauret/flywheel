@@ -2,7 +2,7 @@ import { createMemo, type Accessor } from "solid-js"
 import type { AttachedRuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import { authStatusCursor, type RuntimeAuthStatusScope, type RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { cursorKey } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
-import type { Held } from "../../../protocol/client/reading.js"
+import type { Held } from "../../../protocol/runtime/reading.js"
 import type { HeldViewOptions } from "../../../protocol/client/runtime/held-view.js"
 import { createLiveReading } from "./domains/create-reading.js"
 

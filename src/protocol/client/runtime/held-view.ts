@@ -4,7 +4,7 @@ import { isGlobalRuntimeInvalidation } from "../../rpc/runtime-invalidation.js"
 import { createReadRetry } from "./background-reads.js"
 import { createCursorIntake, isLaneBreak } from "./cursor-intake.js"
 import { failedReading } from "./connection-failures.js"
-import { keepEqual, READING, type Reading } from "../reading.js"
+import { keepEqual, READING, type Reading } from "../../runtime/reading.js"
 
 /** One whole view the runtime publishes on one cursor, held live.
  *

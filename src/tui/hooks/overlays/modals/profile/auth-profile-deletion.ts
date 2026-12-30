@@ -1,7 +1,7 @@
 import { batch, createMemo, createSignal, type Accessor } from "solid-js"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import { currentOf, IDLE } from "../../../../../protocol/client/reading.js"
+import { currentOf, IDLE } from "../../../../../protocol/runtime/reading.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import { asksRetry } from "../../../../components/modal/reading-retry.js"
 import type { ListModalKeyEvent } from "../../../../components/modal/select/modal-list-keys.js"

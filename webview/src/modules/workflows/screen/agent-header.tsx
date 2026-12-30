@@ -13,7 +13,7 @@ import { WORKFLOW_TEXT_GLYPH } from "../../../app/controls/icons.js"
 import { WorkflowPlanChits } from "../card.js"
 import { workflowCut, type WorkflowPlace } from "../navigation.js"
 import { planOf, type WorkflowReading } from "../inspection.js"
-import { hold, IDLE, READING, shownOf, type Held } from "../../../../../src/protocol/client/reading.js"
+import { hold, IDLE, READING, shownOf, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import "../../../styles/workflow-agent-header.css"
 
 function HeaderPart(props: { readonly sep: "" | "·" | "›"; readonly class: string; readonly title?: string; readonly children: JSX.Element }) {

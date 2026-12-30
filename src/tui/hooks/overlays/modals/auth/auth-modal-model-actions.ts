@@ -1,6 +1,6 @@
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { createEffect, createSignal, onCleanup, untrack } from "solid-js"
-import { currentOf, hold, keepEqual, READING, shownOf, type Reading } from "../../../../../protocol/client/reading.js"
+import { currentOf, hold, keepEqual, READING, shownOf, type Reading } from "../../../../../protocol/runtime/reading.js"
 import { createReadRetry } from "../../../../../protocol/client/runtime/background-reads.js"
 import { failedReading } from "../../../../../protocol/client/runtime/connection-failures.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"

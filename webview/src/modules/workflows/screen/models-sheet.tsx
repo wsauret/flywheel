@@ -8,7 +8,7 @@ import { catalogRevision, readWorkflowModelSettings, WORKFLOW_MODEL_CONTEXT, wor
 import { workflowRunConfigurable, workflowRunState } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
 import type { WorkflowDetail } from "../../../../../src/protocol/modules/workflows.js"
 import type { WorkflowSurface } from "../../../../../src/protocol/client/work/workflow/workflow-surface.js"
-import { currentOf, shownOf, standsIn } from "../../../../../src/protocol/client/reading.js"
+import { currentOf, shownOf, standsIn } from "../../../../../src/protocol/runtime/reading.js"
 import { actionKey } from "../../../client/action-key.js"
 import { createReading } from "../../../client/reading/create-reading.js"
 import { describeFailure } from "../../../client/format/failure-message.js"

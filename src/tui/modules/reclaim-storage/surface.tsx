@@ -2,7 +2,7 @@
 import { createEffect, createMemo, createRoot, createSignal, on, onCleanup, Show, untrack } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { describeReclaimOutcome, describeReclaimRun, previewShowsView, RECLAIM_LABELS, RECLAIM_STORAGE_COMMAND_NAME, storageDomain } from "../../../protocol/modules/reclaim-storage.js"
-import { currentOf, newerOf, shownOf } from "../../../protocol/client/reading.js"
+import { currentOf, newerOf, shownOf } from "../../../protocol/runtime/reading.js"
 import { formatStorageBytes } from "../../../protocol/store-reclaim.js"
 import { Button } from "../../components/controls/button.js"
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"

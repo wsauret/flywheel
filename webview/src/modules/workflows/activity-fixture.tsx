@@ -17,7 +17,7 @@ import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/
 import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { createElement, insert, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
 import { workflowsWeb } from "./index.js"
-import { READING } from "../../../../src/protocol/client/reading.js"
+import { READING } from "../../../../src/protocol/runtime/reading.js"
 import { NO_READING } from "./inspection.js"
 import type { WorkflowCardChoices } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
 

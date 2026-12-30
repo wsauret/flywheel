@@ -19,7 +19,7 @@ import type { CommandRoster } from "../commands/command-choices.js"
 import type { WorkspaceSettings } from "../session-settings.js"
 import type { DesktopNotifier } from "../notifications/desktop-notifier.js"
 import type { ModuleDomainViews } from "../domains/module-domain-views.js"
-import type { Reading } from "../../../../src/protocol/client/reading.js"
+import type { Reading } from "../../../../src/protocol/runtime/reading.js"
 import type { ShownReadings } from "./residents/shown-readings.js"
 import type { SessionDestination } from "./navigation/session-navigation.js"
 

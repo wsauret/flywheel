@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js"
-import { currentOf, newerOf, shownOf } from "../../../../src/protocol/client/reading.js"
+import { currentOf, newerOf, shownOf } from "../../../../src/protocol/runtime/reading.js"
 import { describeReclaimOutcome, describeReclaimRun, RECLAIM_LABELS, RECLAIM_STORAGE_COMMAND_NAME, reclaimOutcomeLabel, storageDomain, type StorageReclaimResult } from "../../../../src/protocol/modules/reclaim-storage.js"
 import { formatStorageBytes, type StorageReclaimPreview } from "../../../../src/protocol/store-reclaim.js"
 import { useClient } from "../../app/client-context.js"

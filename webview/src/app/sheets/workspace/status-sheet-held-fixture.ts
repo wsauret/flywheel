@@ -11,7 +11,7 @@ import { fakeRuntimeConnection, type FakeConnectionScript } from "../../../test-
 import { authView, settle } from "../../../test-support/session-connection-fixture.js"
 import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import { fakeLanes } from "../../../../../tests/helpers/fake-lanes.js"
-import { hold, type Unanswered } from "../../../../../src/protocol/client/reading.js"
+import { hold, type Unanswered } from "../../../../../src/protocol/runtime/reading.js"
 import { StatusSheet } from "./status-sheet.js"
 
 /** A reading that a test answers when it wants. */

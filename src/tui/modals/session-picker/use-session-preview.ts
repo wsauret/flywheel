@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type Ac
 import type { AttachedRuntimeClient, FrontendOutputBlock } from "../../../protocol/runtime/app-service-types.js"
 import type { HydratedOutputRange, OutputRangeRequest, OutputRangeAnchor } from "../../../protocol/transcript/transcript-protocol-types.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
-import { currentOf, DELAYED, hold, IDLE, keepEqual, READING, shownOf, type Held, type Reading } from "../../../protocol/client/reading.js"
+import { currentOf, DELAYED, hold, IDLE, keepEqual, READING, shownOf, type Held, type Reading } from "../../../protocol/runtime/reading.js"
 import { coversResidentSpan } from "../../../protocol/client/chat/transcript/transcript-store-paging.js"
 import { createReadRetry } from "../../../protocol/client/runtime/background-reads.js"
 import { failedReading } from "../../../protocol/client/runtime/connection-failures.js"

@@ -5,7 +5,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, t
 import type { RuntimeAuthLoginResult } from "../../../../../src/protocol/auth/auth-login-protocol-types.js"
 import type { AuthProviderAccountStatus, AuthProviderStatus, AuthServerEntry, RuntimeAuthLoginQuestion, RuntimeAuthProfileView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { awaitsSettlement, holdsTargetAccount, initialLoginStep, keptFreePlanMessage, loginConfirmation, loginOutcome, loginRefusal, loginSettlement, REPLACING_FREE_PLAN, type LoginStep, type LoginTarget } from "../../../../../src/protocol/client/auth-login.js"
-import { currentOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/client/reading.js"
+import { currentOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import { buildProviderViewState, createProviderConsentMutation, createProviderSheetSource, firstProviderSetup, type ProviderViewState } from "./provider-view-model.js"

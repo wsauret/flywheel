@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import { READING } from "../../../../../src/protocol/client/reading.js"
+import { READING } from "../../../../../src/protocol/runtime/reading.js"
 import { currentHeld } from "../../../../helpers/current-held.js"
 import { describe, expect, it, mock } from "bun:test"
 import { testRender } from "@opentui/solid"

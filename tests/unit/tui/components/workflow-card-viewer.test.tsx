@@ -13,7 +13,7 @@ import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../src/prot
 import { attemptOf, stage } from "../../workflows/vm/_map-fixtures.js"
 import { drive, frontendView, items, mapBindings, mapControl, mapOutcome, startNext, wideBindings, wideControl } from "../../workflows/vm/_tree-fixtures.js"
 import { currentHeld } from "../../../helpers/current-held.js"
-import { hold, READING, type Held } from "../../../../src/protocol/client/reading.js"
+import { hold, READING, type Held } from "../../../../src/protocol/runtime/reading.js"
 import { workflowDetail } from "../../../helpers/runtime-views.js"
 import { resolvedTheme, sameColor } from "./composer/frame/prompt-border-fixtures.js"
 import { runtimeDispatch } from "../../../helpers/runtime-dispatch.js"

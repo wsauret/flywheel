@@ -1,6 +1,6 @@
 import type { FrontendEvent } from "../../runtime/app-service-types.js"
 import type { RuntimeConnection } from "../runtime/connection.js"
-import { reconnectBackoffMs } from "../../runtime/reconnect-backoff.js"
+import { reconnectBackoffMs } from "../../runtime-liveness.js"
 import { lostWithLane } from "../runtime/connection-failures.js"
 import { isLaneBreak } from "../runtime/cursor-intake.js"
 

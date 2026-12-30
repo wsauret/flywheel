@@ -1,4 +1,4 @@
-import { hold, IDLE, READING, type Held, type Reading } from "../../protocol/client/reading.js"
+import { hold, IDLE, READING, type Held, type Reading } from "../../protocol/runtime/reading.js"
 import type { SessionRow } from "../../protocol/runtime/app-service-types.js"
 import type { SessionSurface } from "../hooks/state/sessions/create-session-surface.js"
 

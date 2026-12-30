@@ -1,4 +1,4 @@
-/** Wire compatibility and event-lane liveness policy shared by every runtime serving and client placement.
+/** Wire compatibility, and the event-lane liveness and reconnect policy, shared by every runtime serving and client placement.
  *  Version 9: interrupt is the one resumable cut. Chat and workflow rows admit `chat.interrupt`,
  *  `chat.resume`, `workflow.interrupt`, and `workflow.resume`, a child row admits
  *  `subagent.interrupt` and `subagent.resume`, and a child's or model-launched workflow's row
@@ -497,4 +497,17 @@ export interface RuntimeLivenessPolicy {
 export const RUNTIME_LIVENESS_POLICY: RuntimeLivenessPolicy = {
   heartbeatIntervalMs: RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS,
   silenceDeadlineMs: RUNTIME_EVENT_SILENCE_DEADLINE_MS,
+}
+
+const RECONNECT_BASE_MS = 250
+const RECONNECT_MAX_MS = 30_000
+export const MAX_RECONNECT_ATTEMPT = 16
+
+/** Exponential backoff with jitter, so several clients recovering from one
+ *  runtime restart do not arrive together. The runtime's relay control channel
+ *  waits by the same rule, so a relay outage sees one retry shape from both
+ *  sides. */
+export function reconnectBackoffMs(attempt: number, random: () => number = Math.random): number {
+  const grown = Math.min(RECONNECT_BASE_MS * 2 ** attempt, RECONNECT_MAX_MS)
+  return grown * (0.5 + random() * 0.5)
 }

@@ -2,7 +2,7 @@ import { batch, createMemo, createSignal, type Accessor, type JSX } from "solid-
 import { chatScopeChoices } from "../../../../../protocol/client/format.js"
 import { AUTH_PROFILE_PENDING, type AuthProfileSelection } from "./auth-profile-selection.js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import { shownOf, standsIn, type Held } from "../../../../../protocol/client/reading.js"
+import { shownOf, standsIn, type Held } from "../../../../../protocol/runtime/reading.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import { authSource } from "../../../state/create-auth-status-cache.js"
 import { createLiveReading } from "../../../state/domains/create-reading.js"

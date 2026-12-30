@@ -1,4 +1,4 @@
-import { hold, IDLE, type Held, type Reading } from "../../../../../src/protocol/client/reading.js"
+import { hold, IDLE, type Held, type Reading } from "../../../../../src/protocol/runtime/reading.js"
 import type { RuntimeAuthStatusSnapshotResult } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { PanelEffortOption, PanelSeat, PanelSettings, WorkspaceReading } from "../../session-settings.js"
 import type { SeatReading } from "./session-seat.js"

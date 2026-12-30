@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, Index, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
-import { IDLE, newerOf, shownOf, standsIn, type Held } from "../../../../src/protocol/client/reading.js"
+import { IDLE, newerOf, shownOf, standsIn, type Held } from "../../../../src/protocol/runtime/reading.js"
 import { statsCosts, statsTokenLines, usageAmounts, generationSpeedLines, ownRequestLines, type UsageSessionStats, USAGE_SPEND_SURFACE, USAGE_STATS_COMMAND_NAME } from "../../../../src/protocol/modules/subscription-usage.js"
 import { createReading } from "../../client/reading/create-reading.js"
 import { sessionNoun, summaryOf } from "../../client/session/view-state.js"

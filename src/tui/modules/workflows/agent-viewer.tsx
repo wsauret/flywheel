@@ -30,7 +30,7 @@ import { WorkflowAgentHeader } from "./agent-header.js"
 import { ChildSessionBody, type ChildMessaging, type ChildSessionViewProps } from "@tui/child-viewer/child-session-body.js"
 import { rowReading, transcriptReading } from "@tui/child-viewer/child-readings.js"
 import { asksRetry, READING_RETRY_HOTKEY } from "@tui/components/modal/reading-retry.js"
-import { currentOf, hold, IDLE, newerOf, READING, readingOf, shownOf, standsIn, type Held, type Reading } from "../../../protocol/client/reading.js"
+import { currentOf, hold, IDLE, newerOf, READING, readingOf, shownOf, standsIn, type Held, type Reading } from "../../../protocol/runtime/reading.js"
 import type { ChildSessionViewerInput } from "@tui/child-viewer/child-session-viewer.js"
 
 /** The agent that an agent viewer opens, with `follow` once the viewer knows

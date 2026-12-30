@@ -14,7 +14,7 @@ import { focusUnconfirmed } from "../../app/controls/row-focus.js"
 import { AgentLineCells } from "../../app/transcript/blocks/agents/agent-line.js"
 import { createSessionReading, type SessionReadingSource } from "../../client/reading/session-reading.js"
 import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
-import { READING, type Reading } from "../../../../src/protocol/client/reading.js"
+import { READING, type Reading } from "../../../../src/protocol/runtime/reading.js"
 import { createAgentModelLabels } from "../../../../src/protocol/client/work/workflow/workflow-agent-labels.js"
 
 type AgentGroupBlock = Extract<FrontendOutputBlock, { kind: "agentGroup" }>
