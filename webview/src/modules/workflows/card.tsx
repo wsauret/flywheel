@@ -158,10 +158,10 @@ function treeItem(key: string, tree: TreeSelection | undefined, items: Map<strin
 }
 
 /** The chits of `counts` in `slots`: each takes the colour of its state. */
-function Chits(props: { readonly counts: WorkflowUnitCounts; readonly slots: number; readonly class: string }) {
+export function WorkflowChits(props: { readonly counts: WorkflowUnitCounts; readonly slots: number; readonly class?: string }) {
   const chits = createMemo(() => workflowChits(props.counts, props.slots).flatMap(({ tone, chits: count }) => Array.from({ length: count }, () => tone)))
   return (
-    <span class={`workflow-chits ${props.class}`} aria-hidden="true">
+    <span class={`workflow-chits ${props.class ?? ""}`} aria-hidden="true">
       <Index each={chits()}>{(tone) => <span class={`workflow-chit tone-${tone()}`} />}</Index>
     </span>
   )
@@ -209,7 +209,7 @@ function PhaseView(props: { readonly line: PhaseLine; readonly upcoming: boolean
     <span class="workflow-card-time">{workflowCardTime(props.line, props.now())}</span>
   </>
   const chits = () => <Show when={props.line.chits}>{(counts) =>
-    <Chits counts={counts()} slots={CHIT_SLOTS.web.phase} class="wide-only" />
+    <WorkflowChits counts={counts()} slots={CHIT_SLOTS.web.phase} class="wide-only" />
   }</Show>
   const title = () => props.line.name === props.line.title ? undefined : props.line.name
   const opens = () => lineAction(props.line) !== undefined
@@ -421,8 +421,8 @@ export function WorkflowCard(props: {
   const planBar = () => <Show when={bar()}>
     {(plan) => (
       <div class="workflow-card-bar" role="progressbar" aria-valuemin={0} aria-valuemax={plan().counts.total} aria-valuenow={plan().counts.done} aria-label="Workflow progress">
-        <Chits counts={plan().counts} slots={CHIT_SLOTS.web.plan} class="wide-only" />
-        <Chits counts={plan().counts} slots={CHIT_SLOTS.phone.plan} class="phone-only" />
+        <WorkflowChits counts={plan().counts} slots={CHIT_SLOTS.web.plan} class="wide-only" />
+        <WorkflowChits counts={plan().counts} slots={CHIT_SLOTS.phone.plan} class="phone-only" />
         <BarLabel parts={plan().label} short={false} />
         <BarLabel parts={plan().label} short />
       </div>
@@ -459,14 +459,4 @@ export function WorkflowCard(props: {
       <Show when={props.full !== undefined}>{planBar()}</Show>
     </div>
   )
-}
-
-/** The chits of a workflow's plan, as the agent view's workflow band draws
- *  them. A phone draws fewer, so they fit beside the word `workflow` and a
- *  count on one line. */
-export function WorkflowPlanChits(props: { readonly counts: WorkflowUnitCounts }) {
-  return <>
-    <Chits counts={props.counts} slots={CHIT_SLOTS.web.plan} class="wide-only" />
-    <Chits counts={props.counts} slots={CHIT_SLOTS.phoneBand.plan} class="phone-only" />
-  </>
 }

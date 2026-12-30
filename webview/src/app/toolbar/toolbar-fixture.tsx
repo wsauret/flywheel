@@ -11,6 +11,8 @@ import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fix
 import { settle } from "../../test-support/session-connection-fixture.js"
 import { ClientContext, type ClientContextValue } from "../client-context.js"
 import { fakeClient, fakeClientActions, fakePanelSettings, fakeRuntimeSession, fakeSessionSummary, fakeViewState } from "../client-context-fixture.js"
+import type { HeaderPlace } from "./header-place.js"
+import { ClientExtensionsProvider } from "../client-extensions.js"
 import type { PlacementLabels, ScreenStack } from "../screens/screen-stack.js"
 import { Toolbar } from "./toolbar.js"
 
@@ -74,6 +76,7 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
       return { name, previous }
     })
     const [nested, setNested] = createSignal(false)
+    const [place, setPlace] = createSignal<HeaderPlace>()
     const context: ClientContextValue = {
       ...fakeClient({ state: current, connection: scripted.reader, actions: owner }),
       openSheet: (sheet) => { opened.push(sheet) }, openSurface: (surface) => { opened.push(surface) },
@@ -82,11 +85,17 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
     insert(root, createComponent(ClientContext.Provider, {
       value: context,
       get children() {
-        return createComponent(Toolbar, { get nested() { return nested() }, wide: layout === "wide", rail: { collapsed: layout === "folded", toggle() {} } })
+        return createComponent(ClientExtensionsProvider, { value: [{
+          provide: (render) => render(), header: () => undefined, headerPlace: place, surface: () => undefined, input: () => undefined,
+          coversConversation: () => false, openUri: () => false, move: () => false, back: () => false,
+        }], get children() {
+          return createComponent(Toolbar, { get nested() { return nested() }, wide: layout === "wide", rail: { collapsed: layout === "folded", toggle() {} } })
+        } })
       },
     }))
-    const project = withClass(root, "toolbar-project-text")
-    if (project && (layout === "wide" || layout === "folded")) project.properties.rectWidth = 0
+    const project = withClass(root, "toolbar-project")
+    // A narrow pane alone draws the project's line, which is at least as wide as its padding.
+    if (project) project.properties.rectWidth = layout === "wide" || layout === "folded" ? 0 : 8
     const setBudget = (budget: BudgetSummary) => { setCurrent((value) => ({ ...value, budget })) }
     const readings = () => withClass(root, "toolbar-reading-list")?.children ?? []
     const shown = () => readings().filter((node) => !isOut(node))
@@ -118,6 +127,7 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
       opened, invoked, links, changes, pointer, readings, more, isOut,
       requests: scripted,
       setBudget, setNested,
+      setPlace(next: HeaderPlace | undefined) { setPlace(next) },
       setFrame({ modules, ...fields }: Omit<Partial<ClientViewState>, "modules"> & { readonly modules?: Partial<ClientViewState["modules"]> }) {
         setCurrent((value) => ({ ...value, ...fields, modules: { ...value.modules, ...modules } }))
       },

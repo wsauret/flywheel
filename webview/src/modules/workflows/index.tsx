@@ -7,6 +7,7 @@ import { summaryOf } from "../../client/session/view-state.js"
 import type { WebModule } from "../../web-module.js"
 import type { WebModuleClient, WebModuleClientHost } from "../../web-module-client.js"
 import { AgentFailure, AgentHeader, agentInput } from "./screen/agent-header.js"
+import { createWorkflowAgentDescription, workflowAgentHeaderPlace } from "./agent-description.js"
 import { WorkflowActivity } from "./activity.js"
 import { WorkflowCardScreen } from "./screen/card-screen.js"
 import { WorkflowsProvider, type WorkflowsClient } from "./context.js"
@@ -41,6 +42,10 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
     const selected = host.state().sessionId
     return selected === (place.kind === "card" ? place.chatSessionId : navigation.sessionId()) ? place : undefined
   })
+  // It holds through a move to another agent's session, where `visible` lapses
+  // until the selection follows, so the header keeps its nodes.
+  const agentPlace = createMemo(() => { const place = navigation.place(); return place?.kind === "agent" ? place : undefined })
+  const agent = createWorkflowAgentDescription({ host, place: agentPlace, reading, model: navigation.model })
   /** The open agent, when it failed before it got a session: its view has no conversation to select. */
   const sessionless = createMemo(() => {
     const place = navigation.place()
@@ -84,9 +89,11 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
   }
   return {
     provide: children => <WorkflowsProvider value={context}>{children()}</WorkflowsProvider>,
-    header: () => <Show when={shownAgent()}>{place =>
-      <AgentHeader host={host} place={place} reading={reading} model={navigation.model} back={navigation.back} move={navigation.move} history={navigation.history} />
-    }</Show>,
+    header: () => <Show when={shownAgent()}><AgentHeader agent={agent} back={navigation.back} move={navigation.move} history={navigation.history} /></Show>,
+    headerPlace: () => {
+      const place = agentPlace()
+      return place && workflowAgentHeaderPlace({ state: host.state, place, reading: reading(), agent, navigation })
+    },
     surface: () => <>
       <Show when={visible()?.kind === "card" ? visible() : undefined}>{place =>
         <WorkflowCardScreen workflowId={place().workflowId} reading={reading} view={() => { const view = reading().view; return view?.attemptsStatus === "loaded" ? view : undefined }} onOpen={target => context.open(place().workflowId, target)} onBack={navigation.back} />

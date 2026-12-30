@@ -1,16 +1,12 @@
-import { createEffect, createMemo, createSignal, Index, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, Index, onCleanup, Show, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
-import { workflowAgentBand, workflowAgentHeaderDrops, workflowAgentLine, type WorkflowAgentFailure, type WorkflowAgentHeaderDrop, type WorkflowAgentLine, type WorkflowAgentModel } from "../../../../../src/protocol/client/work/workflow/workflow-agent.js"
-import { workflowOutline } from "../../../../../src/protocol/client/work/workflow/workflow-outline.js"
-import { workflowRunName } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
+import { workflowAgentHeaderDrops, type WorkflowAgentFailure, type WorkflowAgentHeaderDrop, type WorkflowAgentLine, type WorkflowAgentModel } from "../../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import { sessionControls, type ControlRow } from "../../../../../src/protocol/client/work/session-controls.js"
+import { CHIT_SLOTS } from "../../../../../src/protocol/client/work/workflow/workflow-chits.js"
 import { workflowAgentAddress } from "../../../../../src/protocol/client/work/workflow/workflow-addresses.js"
-import type { WebModuleClientHost } from "../../../web-module-client.js"
-import { summaryOf } from "../../../client/session/view-state.js"
-import { createSessionReading } from "../../../app/transcript/blocks/agents/session-reading.js"
-import { sessionServingLabel } from "../../../../../src/protocol/auth/role-protocol-types.js"
 import { WORKFLOW_TEXT_GLYPH } from "../../../app/controls/icons.js"
-import { WorkflowPlanChits } from "../card.js"
+import type { WorkflowAgentDescription } from "../agent-description.js"
+import { WorkflowChits } from "../card.js"
 import { workflowCut, type WorkflowPlace } from "../navigation.js"
 import type { WorkflowReading } from "../inspection.js"
 import "../../../styles/workflow-agent-header.css"
@@ -52,35 +48,18 @@ export function AgentFailure(props: { readonly failure: WorkflowAgentFailure }) 
   </div>
 }
 
-/** Workflow chrome only. Transcript, status, models, and input belong to the selected session. */
+/** Workflow chrome only, for a wide pane: a narrow one shows the agent in the
+ *  session header (PI-INTERACTION-304). Transcript, status, models, and input
+ *  belong to the selected session. */
 export function AgentHeader(props: {
-  readonly host: WebModuleClientHost
-  readonly place: Accessor<Extract<WorkflowPlace, { kind: "agent" }>>
-  readonly reading: Accessor<WorkflowReading>
-  readonly model: Accessor<WorkflowAgentModel | undefined>
+  readonly agent: WorkflowAgentDescription
   readonly back: () => void
   readonly move: (direction: 1 | -1) => void
   readonly history: (sessionId: string | undefined) => void
 }) {
-  const state = props.host.state
-  const roles = createSessionReading(() => state().sessionId, untrack(() => ({ get: state().roleAssignments, subscribe: state().subscribeRoleAssignments })))
-  // The selected session is the agent's own only when the agent has one.
-  const seat = () => (props.place().target.historySessionId ?? props.model()?.sessionId) === undefined ? undefined : sessionServingLabel(roles())
-  const band = createMemo(() => {
-    const reading = props.reading()
-    const parent = summaryOf(state(), props.place().chatSessionId)
-    return workflowAgentBand(props.place().origin, { chat: parent?.title || "Session", workflow: workflowRunName(reading.view?.attemptsStatus === "loaded" ? reading.view : undefined, reading.detail?.title) },
-      reading.view?.attemptsStatus === "loaded" ? workflowOutline(reading.view, workflowCut(reading), reading.live) : undefined)
-  })
-  const historical = () => { const target = props.place().target; return target.historySessionId !== undefined && target.historySessionId !== props.model()?.sessionId }
-  const [now, setNow] = createSignal(Date.now())
-  const clockRuns = createMemo(() => props.model()?.running === true)
-  createEffect(() => {
-    if (!clockRuns()) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    onCleanup(() => clearInterval(timer))
-  })
-  const line = createMemo(() => workflowAgentLine(props.model(), seat(), now()))
+  const band = () => props.agent.band()
+  const line = () => props.agent.line()
+  const model = () => props.agent.model()
   const [element, setElement] = createSignal<HTMLElement>()
   const [resized, setResized] = createSignal(0)
   createEffect(() => {
@@ -99,7 +78,7 @@ export function AgentHeader(props: {
         <span class="workflow-agent-workflow-name" title={band().name}><span class="workflow-glyph" aria-hidden="true">{`${WORKFLOW_TEXT_GLYPH} `}</span>{band().name}</span>
       </span>
       <Show when={band().progress}>{progress => <span class="workflow-agent-progress" role="progressbar" aria-valuemin={0} aria-valuemax={progress().counts.total} aria-valuenow={progress().counts.done} aria-label="Workflow progress">
-        <span class="workflow-agent-drops"><span class="workflow-agent-drops-anchor" /><WorkflowPlanChits counts={progress().counts} /></span>
+        <span class="workflow-agent-drops"><span class="workflow-agent-drops-anchor" /><WorkflowChits counts={progress().counts} slots={CHIT_SLOTS.web.plan} /></span>
         <span class="workflow-agent-parts workflow-agent-count"><Index each={progress().label}>{(part, index) => <HeaderPart sep={index === 0 ? "" : "·"} class={`workflow-card-bar-part tone-${part().tone}`}>{part().text}</HeaderPart>}</Index></span>
       </span>}</Show>
     </div>
@@ -107,25 +86,20 @@ export function AgentHeader(props: {
       <p class="workflow-agent-line" ref={setElement}>
         <span class="workflow-agent-parts workflow-agent-who">
           <Show when={line().phase}>{phase => <HeaderPart sep="" class="workflow-agent-phase">{phase()}</HeaderPart>}</Show>
-          <Show when={line().name}>{name => <HeaderPart sep={line().phase === undefined ? "" : "›"} class="workflow-agent-name" title={props.model()?.name}>{name()}</HeaderPart>}</Show>
+          <Show when={line().name}>{name => <HeaderPart sep={line().phase === undefined ? "" : "›"} class="workflow-agent-name" title={model()?.name}>{name()}</HeaderPart>}</Show>
           <Key each={line().how.filter(part => !dropped().has(part.kind))} by="kind">{part => <HeaderPart sep="·" class={`workflow-agent-part part-${part().kind}`}>{part().text}</HeaderPart>}</Key>
         </span>
         <span class="workflow-agent-parts workflow-agent-facts"><Key each={line().facts.filter(part => part.kind === "state" || !dropped().has(part.kind))} by="kind">{(part, index) =>
-          <HeaderPart sep={index() === 0 ? "" : "·"} class={`workflow-agent-part part-${part().kind}${part().kind === "state" ? ` agent-${props.model()?.state ?? ""}` : ""}`}>{part().text}</HeaderPart>
+          <HeaderPart sep={index() === 0 ? "" : "·"} class={`workflow-agent-part part-${part().kind}${part().kind === "state" ? ` agent-${model()?.state ?? ""}` : ""}`}>{part().text}</HeaderPart>
         }</Key></span>
       </p>
       <span class="workflow-agent-controls">
-        <Show when={props.model()}>{model => <>
-          <button class="workflow-agent-next" title="Open the previous agent of the workflow ([)" aria-label="Previous agent" aria-keyshortcuts="[" onClick={() => props.move(-1)}>
-            <span class="control-word">Previous agent</span><span class="workflow-agent-compact" aria-hidden="true">‹</span>
-          </button>
-          <span class="workflow-agent-compact workflow-agent-position" aria-hidden="true">{model().position}</span>
-          <button class="workflow-agent-next" title="Open the next agent of the workflow (])" aria-label={model().next} aria-keyshortcuts="]" onClick={() => props.move(1)}>
-            <span class="control-word">{model().next}</span><span class="workflow-agent-compact" aria-hidden="true">›</span>
-          </button>
+        <Show when={model()}>{shown => <>
+          <button class="workflow-agent-next" title="Open the previous agent of the workflow ([)" aria-label="Previous agent" aria-keyshortcuts="[" onClick={() => props.move(-1)}>Previous agent</button>
+          <button class="workflow-agent-next" title="Open the next agent of the workflow (])" aria-label={shown().next} aria-keyshortcuts="]" onClick={() => props.move(1)}>{shown().next}</button>
         </>}</Show>
-        <Key each={props.model()?.history} by="sessionId">{(past, index) => <button class="workflow-agent-next" onClick={() => props.history(past().sessionId)}>{`Earlier run ${index() + 1}`}</button>}</Key>
-        <Show when={historical()}><button class="workflow-agent-next" onClick={() => props.history(undefined)}>Latest run</button></Show>
+        <Key each={model()?.history} by="sessionId">{(past, index) => <button class="workflow-agent-next" onClick={() => props.history(past().sessionId)}>{`Earlier run ${index() + 1}`}</button>}</Key>
+        <Show when={props.agent.historical()}><button class="workflow-agent-next" onClick={() => props.history(undefined)}>Latest run</button></Show>
       </span>
     </div>
   </div>

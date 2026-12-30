@@ -203,7 +203,7 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
 
 /* A phone draws fewer chits and reads the short count, such as
    `7/21 · 11 running`. */
-.workflow-card .phone-only, .workflow-agent-band .phone-only { display: none; }
+.workflow-card .phone-only { display: none; }
 
 @container pane (max-width: 40rem) {
   .control-word { display: none; }
@@ -228,8 +228,8 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
   .workflow-card-screen-menu { display: block; position: relative; flex: none; }
   .workflow-card-screen-menu > .card-action-menu { max-width: calc(100cqw - 2 * var(--fw-pane-inset)); }
   .workflow-card-screen-run > .workflow-action { min-height: var(--card-action-size); }
-  :is(.workflow-card, .workflow-agent-band) .wide-only { display: none; }
-  :is(.workflow-card, .workflow-agent-band) .phone-only { display: inline-flex; }
+  .workflow-card .wide-only { display: none; }
+  .workflow-card .phone-only { display: inline-flex; }
   /* Each row sizes its own name. Only the model takes spare width; a long
      detail spans the whole row without bidding for space on the first. */
   .workflow-card { grid-template-columns: minmax(0, 1fr); margin-inline-start: 0; }

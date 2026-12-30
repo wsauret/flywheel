@@ -16,6 +16,7 @@ import { createQuestionInteractions, QuestionPanel } from "../../app/composer/qu
 import { SessionNotices } from "../../app/sessions/session-notices.js"
 import { ProviderModelsSheet } from "../../app/sheets/providers/provider-models-sheet.js"
 import { AgentHeader } from "./screen/agent-header.js"
+import { createWorkflowAgentDescription } from "./agent-description.js"
 import type { WorkflowAgentModel } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import { WorkflowCard } from "./card.js"
 import { workflowCard } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
@@ -458,8 +459,10 @@ export function mountWorkflowAgent() {
       return clocks
     } })
     insert(root, createComponent(AgentHeader, {
-      host, place: () => ({ kind: "agent", workflowId: "workflow", chatSessionId: "chat", target: { agentNodeId: "leaf", follow: true }, origin: "card" }), model,
-      reading: () => ({ detail: undefined, view: { attemptsStatus: "loaded", name: "Map Run", attempts: [], tree: { nodes: [] } }, live: live() }),
+      agent: createWorkflowAgentDescription({
+        host, place: () => ({ kind: "agent", workflowId: "workflow", chatSessionId: "chat", target: { agentNodeId: "leaf", follow: true }, origin: "card" }), model,
+        reading: () => ({ detail: undefined, view: { attemptsStatus: "loaded", name: "Map Run", attempts: [], tree: { nodes: [] } }, live: live() }),
+      }),
       back() {}, move() {}, history() {},
     }))
     return {

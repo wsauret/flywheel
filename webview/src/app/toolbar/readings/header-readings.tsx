@@ -1,10 +1,11 @@
 import { Key } from "@solid-primitives/keyed"
-import { createEffect, createMemo, createSignal, Index, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, Index, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX, type Signal } from "solid-js"
 
 import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
 import { contextContentsCommand, countThatFit, type HeaderRow } from "../../../../../src/protocol/client/session/header/header-composition.js"
 import { totalValueCopy } from "../../../../../src/protocol/client/session/header/session-readings.js"
 import type { sessionLocationOf } from "../../../client/session/view-state.js"
+import type { HeaderPlace } from "../header-place.js"
 import { actionKey } from "../../../client/action-key.js"
 import { useClient } from "../../client-context.js"
 import { keyedRows } from "../../controls/keyed-rows.js"
@@ -26,20 +27,35 @@ const holds = (element: HTMLElement | undefined, { clientX, clientY }: PointerEv
  *  The readings leave room for the full project in a two-line header or
  *  the title's minimum width in a single line. The first that does not fit goes behind
  *  one control with every reading after it (PI-INTERACTION-233). A reading left
- *  out stays mounted and hidden, so it keeps its node and can be measured. */
-export function HeaderReadings(props: { readonly children: JSX.Element; readonly location?: ReturnType<typeof sessionLocationOf> }) {
+ *  out stays mounted and hidden, so it keeps its node and can be measured.
+ *
+ *  `twoLines` takes whether the pane is so narrow that the styles draw two
+ *  lines. The More menu of a `place` starts with that place's own rows. */
+export function HeaderReadings(props: {
+  readonly children: JSX.Element
+  readonly location?: ReturnType<typeof sessionLocationOf>
+  readonly place?: HeaderPlace | undefined
+  readonly twoLines: Signal<boolean>
+}) {
   const client = useClient()
   const { rows, statistics, move } = client.header
-  const drawn = createMemo(() => rows().chosen.filter(({ parts }) => parts.length > 0))
+  const placeId = createMemo(() => props.place?.id)
+  const sessionless = createMemo(() => props.place?.sessionless !== undefined)
+  const drawn = createMemo(() => sessionless() ? [] : rows().chosen.filter(({ parts }) => parts.length > 0))
   const context = () => { const budget = statistics()?.context; return budget && contextGaugeCopy(budget) }
   const totalValue = createMemo(() => totalValueCopy(statistics()))
+
+  const projectName = createMemo(() => props.location?.project)
+  const [twoLines, setTwoLines] = untrack(() => props.twoLines)
+  const showLocation = () => twoLines() && projectName() !== undefined
+  const moreLabel = () => placeId() === undefined ? "More header readings" : "More"
 
   let fit: HTMLElement | undefined
   let name: HTMLElement | undefined
   let project: HTMLElement | undefined
+  let projectText: HTMLElement | undefined
   let more: HTMLButtonElement | undefined
   const elements = new Map<string, HTMLButtonElement>()
-  const [showLocation, setShowLocation] = createSignal(false)
   const [count, setCount] = createSignal(0)
   const hidden = createMemo(() => drawn().slice(count()))
   const measure = () => {
@@ -48,14 +64,14 @@ export function HeaderReadings(props: { readonly children: JSX.Element; readonly
     // oxlint-disable-next-line unicorn/prefer-number-coercion -- boundary: a computed CSS length carries a unit suffix that only parseFloat skips
     const nameWidth = Number.parseFloat(fit.ownerDocument.defaultView!.getComputedStyle(name).flexBasis) || 0
     const widths = untrack(drawn).map(({ id }) => width(elements.get(id)))
-    // Only the two-line layout displays this inline span. Its right edge
+    // Only the two-line layout displays the project's line, whose padding
+    // gives it a width even with no project. The right edge of its text
     // includes the title indent and stays measurable past the ellipsis.
-    const label = project?.getBoundingClientRect()
+    const narrow = width(project) > 0
     const bounds = fit.getBoundingClientRect()
-    const narrow = label !== undefined && label.width > 0
-    const room = bounds.width - nameWidth - (narrow ? label.right - bounds.left : 0)
+    const room = bounds.width - nameWidth - (narrow && projectText ? projectText.getBoundingClientRect().right - bounds.left : 0)
     const all = !narrow && countThatFit(widths, room) === widths.length
-    setShowLocation(narrow)
+    setTwoLines(narrow)
     setCount(all ? widths.length : countThatFit(widths, room - width(more)))
   }
   // `fit` takes its size from its siblings and never from what it shows, so
@@ -67,15 +83,16 @@ export function HeaderReadings(props: { readonly children: JSX.Element; readonly
   }
   onMount(() => { if (fit) observe(fit) })
   onCleanup(() => observer?.disconnect())
-  const projectName = createMemo(() => props.location?.project)
   createEffect(on([() => drawn().map(({ id }) => id).join(" "), projectName], measure))
   createEffect(on(hidden, (left) => client.header.hidden[1](left.map(({ id }) => id))))
 
   const [open, setOpen] = createSignal<Popover>()
-  const available = createMemo(() => ({ context: context() !== undefined, "total-value": totalValue() !== null, more: showLocation() || hidden().length > 0 }))
+  const available = createMemo(() => ({ context: context() !== undefined, "total-value": totalValue() !== null, more: props.place !== undefined || showLocation() || hidden().length > 0 }))
   createEffect(on(available, (can) => { const shown = untrack(open); if (shown && !can[shown]) setOpen(undefined) }))
   const chat = createMemo(() => client.state().sessionId)
-  createEffect(on(chat, () => setOpen(undefined), { defer: true }))
+  // The menu of a place belongs to the place, which can move to another session.
+  createEffect(on(chat, () => { if (open() !== "more" || placeId() === undefined) setOpen(undefined) }, { defer: true }))
+  createEffect(on(placeId, () => setOpen(undefined), { defer: true }))
   let popoverOwner: HTMLElement | undefined
   createEffect(() => {
     if (open() === undefined) return
@@ -174,7 +191,7 @@ export function HeaderReadings(props: { readonly children: JSX.Element; readonly
   return (
     <div class="toolbar-fit" ref={(element) => { fit = element }}>
       <div class="toolbar-name" ref={(element) => { name = element }}>{props.children}</div>
-      <span class="toolbar-project" title={props.location?.directory}><span class="toolbar-project-text" ref={(element) => { project = element }}>{projectName()}</span></span>
+      <span class="toolbar-project" title={props.location?.directory} ref={(element) => { project = element }}><span class="toolbar-project-text" ref={(element) => { projectText = element }}>{projectName()}</span></span>
       <div class="toolbar-readings" ref={(element) => { popoverOwner = element }} onKeyDown={(event) => {
         const shown = open()
         if (event.key !== "Escape" || shown === undefined) return
@@ -188,8 +205,8 @@ export function HeaderReadings(props: { readonly children: JSX.Element; readonly
           ref={(element) => { more = element }}
           class="toolbar-reading toolbar-more"
           classList={{ "reading-out": !available().more }}
-          title={open() === "more" ? undefined : "More header readings"}
-          aria-label="More header readings"
+          title={open() === "more" ? undefined : moreLabel()}
+          aria-label={moreLabel()}
           aria-haspopup="dialog"
           aria-expanded={open() === "more"}
           onClick={() => toggle("more")}
@@ -199,10 +216,17 @@ export function HeaderReadings(props: { readonly children: JSX.Element; readonly
         </Show>
         <Show when={open() === "total-value" && totalValue()}>{(copy) => <TotalValueBreakdown copy={copy()} />}</Show>
         <Show when={open() === "more"}>
-          <div class="toolbar-popover toolbar-more-list" role="dialog" aria-label="More header readings">
-            <Show when={showLocation()}>
-              <dl class="toolbar-more-location">
-                <dt>Project</dt><dd>{projectName()}</dd>
+          <div class="toolbar-popover toolbar-more-list" role="dialog" aria-label={moreLabel()}>
+            <Key each={props.place?.actions} by="id">{(action) => (
+              <button type="button" class="toolbar-more-row" onClick={() => { if (!action().staysOpen) setOpen(undefined); action().run() }}>
+                <span><Show when={action().glyph}>{(glyph) => <span aria-hidden="true">{`${glyph()} `}</span>}</Show>{action().label}</span>
+                <Show when={action().value}>{(value) => <span class="toolbar-more-value">{value()}</span>}</Show>
+              </button>
+            )}</Key>
+            <Show when={showLocation() || props.place}>
+              <dl class="toolbar-more-facts">
+                <Key each={props.place?.facts} by="id">{(fact) => <><dt>{fact().label}</dt><dd>{fact().text}</dd></>}</Key>
+                <Show when={projectName()}>{(label) => <><dt>Project</dt><dd>{label()}</dd></>}</Show>
                 <Show when={props.location?.worktree}>{(directory) => <><dt>Linked directory</dt><dd title={props.location?.directory}>{directory()}</dd></>}</Show>
                 <Show when={props.location?.branch}>{(branch) => <><dt>Branch</dt><dd>{branch()}</dd></>}</Show>
               </dl>

@@ -32,7 +32,7 @@ export function mountHeaderEditor(header: readonly string[] = DEFAULT_HEADER, op
       closeSheet: () => setSheet(undefined),
       actions: fakeClientActions({ applySetting: async (action) => { writes.push(action); return await (options.saved ?? { kind: "applied" }) } }),
     })
-    insert(root, <ClientContext.Provider value={client}><Show when={options.withHeader}><HeaderReadings>Chat</HeaderReadings></Show><Show when={sheet()} keyed>{Surface => <Surface />}</Show></ClientContext.Provider>)
+    insert(root, <ClientContext.Provider value={client}><Show when={options.withHeader}><HeaderReadings twoLines={createSignal(false)}>Chat</HeaderReadings></Show><Show when={sheet()} keyed>{Surface => <Surface />}</Show></ClientContext.Provider>)
     const fit = nodes(root).find((node) => node.properties.class === "toolbar-fit")
     if (fit) { fit.properties.rectWidth = 1000; resizeElements() }
     client.openSurface("header")

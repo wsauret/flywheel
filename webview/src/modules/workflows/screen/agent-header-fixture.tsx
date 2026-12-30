@@ -8,6 +8,7 @@ import { ClientContext } from "../../../app/client-context.js"
 import { fakeClient, fakeClientActions, fakeViewState, fakeWebModuleHost } from "../../../app/client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import { AgentHeader, agentInput } from "./agent-header.js"
+import { createWorkflowAgentDescription } from "../agent-description.js"
 import { Composer } from "../../../app/composer/composer.js"
 import { PersistentPane } from "../../../app/screens/persistent-pane.js"
 import { UserMessage } from "../../../app/transcript/blocks/message/message.js"
@@ -48,6 +49,7 @@ export function mountAgentView(view: LoadedWorkflowView, initialLeaf: string, bl
     })
     const place = () => ({ kind: "agent" as const, workflowId: "workflow", chatSessionId: "chat", target: target(), origin: options.origin ?? "card" })
     const reading = () => ({ detail, view: currentView(), live: live() })
+    const agent = createWorkflowAgentDescription({ host, place, reading, model })
     const input = () => agentInput(reading(), place(), model(), row())
     const root = createElement("root")
     const shims = { document: { addEventListener() {}, removeEventListener() {} }, matchMedia: () => ({ matches: false }), MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} } }
@@ -57,8 +59,7 @@ export function mountAgentView(view: LoadedWorkflowView, initialLeaf: string, bl
     const histories: Array<string | undefined> = []
     const disclosure = createBlockDisclosure()
     insert(root, createComponent(ClientContext.Provider, { value: client, get children() { return <>
-      <AgentHeader host={host} place={place}
-        reading={reading} model={model} back={() => {}} move={direction => moves.push(direction)} history={sessionId => histories.push(sessionId)} />
+      <AgentHeader agent={agent} back={() => {}} move={direction => moves.push(direction)} history={sessionId => histories.push(sessionId)} />
       {blocks.flatMap(block => block.kind === "userMessage" ? [<UserMessage block={block} sessionId={id()} disclosure={disclosure} onHydrate={() => {}} initialMessageLabel={model() ? workflowBriefLine(model()!, block) : "Request"} />] : [])}
       <PersistentPane active={true} takeover={undefined}><div class="composer-slot"><Composer register={() => {}} input={input} /></div></PersistentPane>
     </> } }))

@@ -5,6 +5,12 @@ import { importBuiltModule } from "../../../test-support/import-built-module.js"
 import { loadSolidFixture } from "../../../test-support/solid-transform.js"
 import type { LoadedWorkflowView } from "../../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { controlActionKey } from "../../../client/action-key.js"
+import { navigationConnection } from "../../../client/session/navigation/session-navigation-fixture.js"
+import { settle } from "../../../test-support/session-connection-fixture.js"
+import { buildMemoryHostFixture } from "../../../test-support/budget-render-test-loader.js"
+import { runtimeQuery } from "../../../../../tests/helpers/runtime-dispatch.js"
+import { workflowViewCursor } from "../../../../../src/protocol/modules/workflows.js"
+import type { FrontendEvent } from "../../../../../src/protocol/runtime/app-service-types.js"
 
 const build = await Bun.build({
   entrypoints: [fileURLToPath(new URL("agent-header-fixture.tsx", import.meta.url))],
@@ -122,7 +128,6 @@ test("the agent view's band names the way back and the whole workflow's progress
     assert.doesNotMatch(mounted.text(), /chip|phase formats/)
     assert.equal(mounted.navigation("[")?.properties["aria-label"], "Previous agent")
     assert.equal(mounted.navigation("]")?.properties["aria-label"], "Next agent 1/2")
-    assert.equal(mounted.elements().find(node => String(node.properties.class).includes("workflow-agent-position"))?.textContent, "1/2")
     const previous = mounted.navigation("[")
     assert.ok(previous, "missing Previous agent")
     for (const button of [mounted.navigation("]"), previous]) {
@@ -191,4 +196,148 @@ test("history and semantic header facts stay resident across live view publicati
   } finally {
     mounted.dispose()
   }
+})
+
+const activity: typeof import("../activity-fixture.js") = await buildMemoryHostFixture(new URL("../activity-fixture.tsx", import.meta.url))
+
+type Attempt = LoadedWorkflowView["attempts"][number]
+/** A run whose one item goes through a draft phase, then a review phase once `later` holds. */
+function streamView(later: boolean, draft: Partial<Attempt> = {}): LoadedWorkflowView {
+  const item = { nodeId: "item", key: "a", label: "A", ordinal: 1, text: "a" }
+  const reviewing = later ? "running" as const : "pending" as const
+  const list = { id: "items", expanded: true }
+  return {
+    attemptsStatus: "loaded", state: "running", name: "Focused build",
+    attempts: [
+      { id: "draft-0", agentNodeId: "draft-node", definitionId: "draft", briefId: "draft", name: "Draft", status: "failed", sessionId: "first-try", conversationId: "conversation" },
+      { id: "draft-1", agentNodeId: "draft-node", definitionId: "draft", briefId: "draft", name: "Draft", status: later ? "completed" : "running", sessionId: "drafter", persona: { id: "implementer", roles: [] }, ...draft },
+      ...(later ? [{ id: "review-1", definitionId: "review", briefId: "review", name: "Review", status: "running" as const, sessionId: "reviewer" }] : []),
+    ],
+    tree: { nodes: [
+      { id: "draft-phase", kind: "phase", form: "list", phaseId: "draft", label: "Draft", parentId: null, disposition: later ? "completed" : "running", list },
+      { id: "draft-node", kind: "agent", definitionId: "draft", label: "Draft", parentId: "draft-phase", disposition: later ? "completed" : draft.status ?? "running", attempts: 2, currentAttemptId: "draft-1", item, ...(draft.status === "failed" ? { reason: "The provider rejected the request." } : {}) },
+      { id: "review-phase", kind: "phase", form: "list", phaseId: "review", label: "Review", parentId: null, disposition: reviewing, list },
+      { id: "review-node", kind: "agent", definitionId: "review", label: "Review", parentId: "review-phase", disposition: reviewing, attempts: later ? 1 : 0, ...(later ? { currentAttemptId: "review-1" } : {}), item },
+    ] },
+  }
+}
+
+/** The real workflows client and session under the page's narrow session header. */
+async function mountNarrow(initial: LoadedWorkflowView) {
+  const { connection } = navigationConnection({ rows: ["chat", "drafter", "reviewer", "first-try"] })
+  const listeners = new Set<(event: FrontendEvent) => void>()
+  const page = activity.mountWorkflowPlaces({
+    ...connection,
+    subscribe(listener) { listeners.add(listener); const release = connection.subscribe(listener); return () => { listeners.delete(listener); release() } },
+    query: runtimeQuery({
+      workflowDetail: () => { throw new Error("The run's detail is unavailable") },
+      workflowViewSnapshot: () => ({ snapshotPosition: 0, view: initial }),
+      workflowLiveSnapshot: () => ({ snapshotPosition: 0, view: { agents: [] } }),
+    }, connection.query),
+  })
+  const header = page.drawNarrowHeader()
+  await settle()
+  await page.session.select("chat")
+  let position = 0
+  const words = (elements: ReturnType<typeof header.rows>) => elements.map(node => node.textContent.replaceAll("\u00a0", " "))
+  return {
+    ...page, header,
+    words: () => ({ title: header.title()?.textContent, back: header.backs().map(node => node.properties["aria-label"]), rows: words(header.rows()), facts: words(header.facts()) }),
+    async open(link: string) { page.client.openUri(`flywheel://workflow/run${link}`); await settle() },
+    async press(node: { click(): void } | undefined) { assert.ok(node, "missing control"); node.click(); await settle() },
+    async publish(view: LoadedWorkflowView) {
+      position += 1
+      for (const listener of listeners) listener({ type: "patch", patch: { cursor: workflowViewCursor("run"), position, prevPosition: position - 1, payload: { kind: "workflow_view.updated", workflowView: view } } })
+      await settle()
+    },
+  }
+}
+
+test("a narrow agent view has the workflow and the agent in the session header's More menu, and Back names and reaches where the agent opened from", async () => {
+  const page = await mountNarrow(streamView(true))
+  try {
+    await page.open("#agent=review-node")
+    assert.deepEqual([page.words().title, page.words().back], ["reviewer", ["Back to Chat"]])
+    await page.press(page.header.more())
+    assert.deepEqual(page.words().rows, ["\u2699\uFE0E Focused build1/2 done · 1 running", "Previous agent", "Next agent1/1", "Edit header"])
+    assert.deepEqual(page.words().facts, ["Phase", "review", "Agent", "A", "State", "Running", "Project", "project"])
+
+    // The workflow's row opens the card over the agent, and Back returns to it.
+    await page.press(page.header.row("Focused build"))
+    assert.deepEqual(page.place(), { sessionId: "chat", parentSessionId: undefined, card: true })
+    assert.deepEqual([page.words().back, page.words().rows], [[], []], "the card has its own Back")
+    // From the card, Back names the card, and the workflow's row returns to it.
+    await page.open("#agent=draft-node")
+    assert.deepEqual([page.words().title, page.words().back], ["reviewer", ["Back to All agents"]], "a link follows the item")
+    await page.press(page.header.more())
+    await page.press(page.header.row("Focused build"))
+    assert.equal(page.place().card, true)
+    page.client.back()
+    await settle()
+    assert.deepEqual([page.place().sessionId, page.words().back], ["reviewer", ["Back to Chat"]], "no second card stands in the history")
+    await page.press(page.header.backs()[0])
+    assert.deepEqual([page.place(), page.words().title], [{ sessionId: "chat", parentSessionId: undefined, card: false }, "Chat"])
+  } finally { page.dispose() }
+})
+
+test("a narrow agent view moves between agents with its menu open, and opens and leaves an earlier run", async () => {
+  const page = await mountNarrow(streamView(true))
+  try {
+    await page.open("#agent=review-node")
+    await page.press(page.header.more())
+    const previous = page.header.row("Previous agent")
+    await page.press(previous)
+    assert.equal(page.words().title, "drafter")
+    assert.equal(page.header.row("Previous agent"), previous)
+    assert.deepEqual(page.words().facts.slice(0, 8), ["Phase", "draft", "Agent", "A", "Persona", "implementer", "State", "Completed"])
+    await page.press(page.header.row("Next agent"))
+    assert.equal(page.words().title, "reviewer")
+    await page.press(page.header.row("Previous agent"))
+    await page.press(page.header.row("Earlier run 1"))
+    assert.deepEqual([page.words().title, page.words().rows], ["first-try", []])
+    await page.press(page.header.more())
+    await page.press(page.header.row("Latest run"))
+    assert.equal(page.words().title, "drafter")
+    await page.press(page.header.more())
+    assert.equal(page.header.row("Latest run"), undefined)
+  } finally { page.dispose() }
+})
+
+test("the narrow header and its open menu keep their nodes while the workflow progresses and the view follows its item", async () => {
+  const page = await mountNarrow(streamView(false))
+  try {
+    await page.open("#agent=draft-node")
+    await page.press(page.header.more())
+    const { header } = page
+    const resident = () => [header.title(), header.mark(), ...header.backs(), header.row("Focused build"), header.row("Previous agent"), header.row("Next agent"), ...header.facts().slice(0, 4)]
+    const before = resident()
+    assert.ok(before.every(node => node !== undefined))
+    assert.equal(page.words().title, "drafter")
+    assert.match(page.words().rows[0] ?? "", /0\/2 done · 1 running$/)
+    await page.publish({ ...streamView(false), name: "Renamed Focused build" })
+    assert.match(page.words().rows[0] ?? "", /Renamed Focused build/)
+    assert.deepEqual(resident(), before)
+    await page.publish(streamView(true))
+    assert.equal(page.place().sessionId, "reviewer")
+    assert.equal(page.words().title, "reviewer")
+    assert.match(page.words().rows[0] ?? "", /1\/2 done · 1 running$/)
+    assert.deepEqual(page.words().facts.slice(0, 2), ["Phase", "review"])
+    assert.deepEqual(resident(), before)
+  } finally { page.dispose() }
+})
+
+test("the narrow header names an agent that failed before it had a session, with its mark and its way back", async () => {
+  const page = await mountNarrow(streamView(false, { status: "failed", sessionId: undefined }))
+  try {
+    await page.open("#agent=draft-node")
+    assert.equal(page.place().sessionId, "chat")
+    assert.deepEqual([page.words().title, page.words().back], ["draft › A", ["Back to Chat"]])
+    assert.equal(page.header.mark()?.properties["aria-label"], "Error")
+    await page.press(page.header.more())
+    assert.ok(page.header.row("Next agent"))
+    assert.ok(page.words().facts.includes("Failed"))
+    await page.press(page.header.backs()[0])
+    assert.equal(page.words().title, "Chat")
+    assert.equal(page.header.mark()?.properties["aria-label"], undefined)
+  } finally { page.dispose() }
 })
