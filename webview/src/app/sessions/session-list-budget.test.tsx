@@ -367,19 +367,19 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
     assert.equal(unreadMark.properties["aria-hidden"], undefined)
     assert.equal(mounted.unreadMark("done")?.properties["aria-hidden"], true)
 
-    // One dot serves both tiers, and the grid places it: first on the second
-    // line of a card's row, else before the time on the only line.
+    // The grid places the same dot after the elbow or before the time.
     const parts = nodes(mounted.row("busy")!)
     const part = (name: string) => parts.findIndex(node => node.properties.class === name)
     assert.equal(parts.filter(node => node.properties.class === "session-unread").length, 1)
     assert.ok(unreadMark.parent === parts[part("session-when")]!.parent, "the dot is a part of the row's own grid")
     assert.ok(part("session-unread") < part("session-when"))
     const card = '.session-row[data-tier="card"] .session-unread'
+    const [elbowLine, elbowColumn] = cell('.session-row[data-tier="card"] .session-row-body::before')
     const [dotLine, dotColumn] = cell(card)
     const [markLine, markColumn] = cell(".session-row[data-tier] .session-mark")
     const [textLine, textColumn] = cell(".session-row[data-tier] .session-meta")
-    assert.deepEqual([dotLine, markLine, textLine], [2, 2, 2])
-    assert.ok(dotColumn < markColumn && markColumn < textColumn, "the dot starts the second line")
+    assert.deepEqual([elbowLine, dotLine, markLine, textLine], [2, 2, 2, 2])
+    assert.ok(elbowColumn < dotColumn && dotColumn < markColumn && markColumn < textColumn, "the dot follows the elbow before the mark and text")
     const [flatLine, flatColumn] = cell(".session-unread")
     const [timeLine, timeColumn] = cell(".session-when")
     assert.deepEqual([flatLine, flatColumn], [timeLine, timeColumn - 1], "a flat row's dot is directly before its time")

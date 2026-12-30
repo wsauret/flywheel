@@ -8,9 +8,9 @@ export type WorkReference =
   | { readonly kind: "command"; readonly processId: string };
 
 /** One piece of work that a run waits for, as a session list names it. `name` is
- *  what the work is for: an agent's or a workflow's description, or the summary
- *  that an agent wrote for a command, never the command's text. It is any text
- *  that an agent wrote, so it takes the bound of a step (`intentLine`), and blank
+ *  what the work is for, as it was written for this work (`summary` of
+ *  `BackgroundWorkMeta`), never an agent type or a command's text. It can be
+ *  any text, so it takes the bound of a step (`intentLine`), and blank
  *  text gives no name. An agent names
  *  its session and a workflow its id, so a reader can join the live sessions
  *  that do the work. */
@@ -27,8 +27,7 @@ export function awaitedWorkPublisher(tell: (work: readonly AwaitedWorkItem[]) =>
     // An adopted command and a child that a person interrupted come after work that started later.
     const work = awaited.toSorted((a, b) => a.startedAtMs - b.startedAtMs).map(({ meta, wait }): AwaitedWorkItem => {
       if (wait) return { kind: "reply" };
-      // Any other work is a command, whose description is its text, which no list shows.
-      const name = intentLine((meta.type === "subagent" || meta.type === "workflow" ? meta.description : meta.summary) ?? "");
+      const name = intentLine(meta.summary ?? "");
       const named = name ? { name } : {};
       if (meta.type === "subagent") return { kind: "agent", ...named, ...(meta.roleSessionId === undefined ? {} : { sessionId: meta.roleSessionId }) };
       if (meta.type === "workflow") return { kind: "workflow", ...named, workflowId: meta.id };

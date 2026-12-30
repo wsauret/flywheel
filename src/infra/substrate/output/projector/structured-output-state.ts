@@ -1,8 +1,9 @@
-import type { AnyBlock, QuestionAnswerRecord, QuestionBlock, QuestionEntry, SystemWatch, ToolEntry, UserMessageBlock, WatchCommand, WatchCommandSeed } from "../../events/output-blocks.js";
+import type { AgentGroupBlock, AnyBlock, QuestionAnswerRecord, QuestionBlock, QuestionEntry, SystemWatch, ToolEntry, UserMessageBlock, WatchCommand, WatchCommandSeed } from "../../events/output-blocks.js";
 import { INITIALIZING_DESCRIPTION, watchEventLineCount } from "../../events/output-blocks.js";
 import type { BackgroundCommandRecord } from "../../runtime-facts/runtime-fact-types.js";
 import type { ProjectShell } from "../../person-shell.js";
 import { intentLine, sanitizePresentationBody } from "../control-characters.js";
+import { getToolDisplay } from "../tools/tool-display-registry.js";
 import { contentKey, insertBlockBeforePinnedTail, rebuildBlockIndexes } from "./structured-output-helpers.js";
 
 const CAP_EVICTION_HEADROOM = 512;
@@ -120,6 +121,18 @@ interface StepRow {
   newer?: StepRow;
 }
 
+/** Whether a call's input still streams and has not said what the call does.
+ *  Such a row holds only the tool's own name. Its status alone does not tell:
+ *  a long body can stream for a minute after the row has its detail. */
+function awaitsInput(block: ToolEntry | AgentGroupBlock): boolean {
+  if (block.kind === "tool") return block.status === "streaming" && !block.presentation.summary && !block.presentation.detail;
+  return block.status === "pending" && block.label === getToolDisplay(block.containerKind).displayName && !statedDescription(block);
+}
+
+function statedDescription({ description }: AgentGroupBlock): string | undefined {
+  return description && description !== INITIALIZING_DESCRIPTION ? description : undefined;
+}
+
 /** Retractions discard the change batch. Link the current turn's resident
  *  identities so dropping any draft or preview costs one unlink, even when
  *  an entire response is abandoned. The builder still owns the content. */
@@ -161,20 +174,24 @@ export class LiveStepRows {
     this.rows.delete(key);
   }
 
-  /** The newest visible intent, never a tool's command detail or body. */
+  /** The newest visible intent, never a tool's command detail or body. A call
+   *  whose input has not arrived leaves the older intent in place, so the walk
+   *  passes only the calls that stream now. */
   latest(state: OutputBuilderIndexes, tools: ReadonlyMap<string, number>): { key: string; line: string } | undefined {
-    const row = this.newest;
-    if (!row) return undefined;
-    const index = row.kind === "tool" ? tools.get(row.id) ?? state.agentIndexById.get(row.id) : state.contentIndexById.get(contentKey("text", row.id));
-    const block = index === undefined ? undefined : state.blocks[index];
-    let intent: string;
-    switch (block?.kind) {
-      case "agentGroup": intent = block.description && block.description !== INITIALIZING_DESCRIPTION ? block.description : block.label; break;
-      case "text": intent = block.content; break;
-      case "tool": intent = block.presentation.summary || block.presentation.name; break;
-      default: return undefined;
+    for (let row = this.newest; row; row = row.older) {
+      const index = row.kind === "tool" ? tools.get(row.id) ?? state.agentIndexById.get(row.id) : state.contentIndexById.get(contentKey("text", row.id));
+      const block = index === undefined ? undefined : state.blocks[index];
+      if ((block?.kind === "tool" || block?.kind === "agentGroup") && awaitsInput(block)) continue;
+      let intent: string;
+      switch (block?.kind) {
+        case "agentGroup": intent = statedDescription(block) ?? block.label; break;
+        case "text": intent = block.content; break;
+        case "tool": intent = block.presentation.summary || block.presentation.name; break;
+        default: return undefined;
+      }
+      return { key: `${row.kind}:${row.id}`, line: intentLine(intent) };
     }
-    return { key: `${row.kind}:${row.id}`, line: intentLine(intent) };
+    return undefined;
   }
 }
 

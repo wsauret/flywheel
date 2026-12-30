@@ -89,9 +89,11 @@ interface BackgroundWorkMetaBase extends ToolCallIdentity {
   id: string;
   type: string;
   description: string;
-  /** What the work is for, as its agent wrote it for a shell command
-   *  (PI-AGENT-158). The background list, a watch's rows, and the check of a
-   *  running command name the work by it; other model-facing text keeps
+  /** What the work is for, in words that an agent or a workflow's author
+   *  wrote, and absent when nobody wrote any. A session list names awaited
+   *  work by it. For a shell command it is the call's summary (PI-AGENT-158),
+   *  which also names the command in the background list, a watch's rows, and
+   *  the check of a running command; other model-facing text keeps
    *  `description`. */
   summary?: string;
   toolUseId?: string;
@@ -111,6 +113,15 @@ export type BackgroundWorkMeta = BackgroundWorkMetaBase & (
   | { model: string; effort?: string; roleSessionId?: string }
   | { model?: never; effort?: never; roleSessionId?: never }
 );
+
+/** The `summary` of a child run: the first of `names` that says more than
+ *  `kind`, the name of its agent type or `workflow`. A launch without a
+ *  description records its agent type as one, so a resumed or restored run
+ *  tells a written description by the same comparison. */
+export function childRunSummary(kind: string, ...names: readonly (string | null)[]): { readonly summary?: string } {
+  const summary = names.find((name) => name && name.toLowerCase() !== kind.toLowerCase());
+  return summary ? { summary } : {};
+}
 
 /** How a command whose end was observed ended: with its own exit code, or
  *  by a signal, which leaves it no exit code. `signal` is null when the

@@ -40,7 +40,7 @@ On the phone, a one-line session row is 44 pixels tall and a two-line row 52. Sw
 
 ## PI-REMOTE-041: Session row controls include a preview
 
-On a touch screen, swiping a row left reveals its controls, on one row at a time: preview, interrupt or resume, rename, close, and delete among them. With a pointer, the same controls appear on hover. A long press, or a right click, also opens the preview. The preview shows the session's stats, its newest output as it streams, the row's controls, and a control that opens the session. A row has no separate expand control.
+On a touch screen, swiping a row left reveals its controls, on one row at a time: preview, interrupt or resume, rename, close, and delete among them. A touch outside that row closes them and still acts where it lands. With a pointer, the same controls appear on hover. A long press, or a right click, also opens the preview. The preview shows the session's stats, its newest output as it streams, the row's controls, and a control that opens the session. A row has no separate expand control.
 
 ## PI-REMOTE-042: The phone app wears the chosen theme edge to edge
 

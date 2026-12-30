@@ -4,6 +4,7 @@ import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/fi
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { buildSubagentPaused } from "../../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js"
+import type { AwaitedWorkItem } from "../../../../../../src/orchestration/session/control/background-work/background-work-progress.js"
 import { readChildSessionRunEvidence, subagentSessionActions } from "../../../../../../src/orchestration/session/control/messaging/child-session-run-evidence.js"
 import { continuePausedChildren, restoreChildWork } from "../../../../../../src/orchestration/session/control/children/restored-child-work.js"
 import { interruptOwedWork } from "../../../../../../src/orchestration/session/control/owed-work.js"
@@ -59,11 +60,13 @@ test("a restored parent waits on each child that a person interrupted until it r
     for (const scope of [{}, { scope: "unstarted" }] as const) await writer.append(workflowRunOwner().cut("held-flow", { by: "person", timestamp: 1, ...scope }))
 
     const notices: string[] = []
-    const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { notices.push(text) } })
+    let named: readonly AwaitedWorkItem[] = []
+    const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { notices.push(text) }, onAwaitedWorkChanged: (work) => { named = work } })
     await restoreChildWork({ reader, projectionReader: reader, parentSessionId: "parent", parentConversationId: "parent-conversation", tasks })
     // A restored interrupt settles as a live child's does, after its promise.
     await Bun.sleep(0)
     expect(tasks.liveWorkReferences()).toEqual([{ kind: "session", sessionId: "person-child" }, { kind: "workflow", workflowId: "person-flow" }])
+    expect(named).toEqual([{ kind: "agent", name: "person-child", sessionId: "person-child" }, { kind: "workflow", name: "fixture-workflow", workflowId: "person-flow" }])
     expect(tasks.awaitedTaskCount()).toBe(2)
     expect(notices).toEqual([])
 

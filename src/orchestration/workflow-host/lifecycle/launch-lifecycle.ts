@@ -3,7 +3,7 @@ import { Log } from "../../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../../infra/diagnostics/operation-log.js"
 import { readTerminalHandoff, readWorkflowCompletionEvidence, workflowCompletionContent, workflowStopContent } from "../../../workflows/vm/recovery/workflow-completion.js"
 import type { BackgroundWorkTracking } from "../../session/control/background-work/background-work.js"
-import type { BackgroundKillSource, BackgroundWorkResult, ChildInterruption } from "../../session/control/background-work/background-work-types.js"
+import { childRunSummary, type BackgroundKillSource, type BackgroundWorkResult, type ChildInterruption } from "../../session/control/background-work/background-work-types.js"
 import { parentHost } from "../../chat/children/parent-host.js"
 import { textField } from "../../../infra/substrate/output/tools/json-field.js"
 import { readToolExecution } from "../../session/runtime-facts/tool-execution-projection.js"
@@ -151,6 +151,7 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
       hostClose: "detach",
       meta: {
         id, type: "workflow", description, toolUseId: binding.toolUseId,
+        ...childRunSummary("workflow", description, workflowName),
       },
     })
   }

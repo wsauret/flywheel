@@ -470,7 +470,10 @@
 }
 .client.stack.dragging .pane,
 .client.stack.dragging .screen-sessions { transition: none; }
-.screen-sessions .session-list { --session-card: var(--fw-list-card); }
+.screen-sessions .session-list {
+  --session-card: var(--fw-list-card);
+  --session-quiet: var(--fw-fg-muted);
+}
 /* At rest beside the list the pane is off the screen, and its shadow would
    darken the end of every card. It is inert exactly then. */
 .client.stack .pane[inert] { box-shadow: none; }

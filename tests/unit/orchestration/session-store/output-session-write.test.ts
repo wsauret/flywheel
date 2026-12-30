@@ -24,14 +24,19 @@ describe("createOutputSession — write/push behaviors", () => {
     session = null
   })
 
-  it("shows only the newest live intent, restoring the prior step when a draft or preview disappears", () => {
+  function openLiveSession() {
     const { updateEntry } = createMocks()
     const output = createOutputSession({ updateEntry, executionCwd: "/workspace" })
     session = output
-    function step() {
+    const step = () => {
       output.flush()
       return updateEntry.mock.calls.findLast(([patch]) => "step" in patch)?.[0].step
     }
+    return { output, step }
+  }
+
+  it("shows only the newest live intent, restoring the prior step when a draft or preview disappears", () => {
+    const { output, step } = openLiveSession()
     output.beginTurn()
     output.dispatchRuntimeEvent(makeAssistantEvent([
       { type: "tool_use", id: "shell", name: "bash", input: { summary: "Check   result", command: "printf private" } },
@@ -56,7 +61,7 @@ describe("createOutputSession — write/push behaviors", () => {
     for (let i = 0; i < 36; i++) {
       output.applyProjectionEvent({ type: "tool-use", name: "bash", input: {}, toolUseId: `preview-${i}`, timestamp: 3 })
     }
-    expect(step()).toBe("Bash")
+    expect(step()).toBe("Next action")
     output.applyProjectionEvent({ type: "abandon-tool-inputs" })
     expect(step()).toBe("Next action")
     output.applyProjectionEvent({ type: "retract-draft", kind: "text", blockKeys: ["draft"], timestamp: 4 })
@@ -70,6 +75,33 @@ describe("createOutputSession — write/push behaviors", () => {
     output.beginTurn()
     output.dispatchRuntimeEvent({ type: "tool.result.available", data: { tool_use_id: "shell", outcome: "ok", content: [] } })
     expect(step()).toBeUndefined()
+  })
+
+  it("keeps the prior step until a streaming call says what it does, and names a call without a summary once its input is known", () => {
+    const { output, step } = openLiveSession()
+    const start = (name: string, toolUseId: string) => { output.applyProjectionEvent({ type: "tool-use", name, input: {}, toolUseId, timestamp: 1 }) }
+    const delta = (tool_use_id: string, partial_json: string) => { output.dispatchRuntimeEvent({ type: "tool.input.delta", data: { tool_use_id, partial_json } }) }
+    output.beginTurn()
+    start("bash", "shell")
+    expect(step()).toBeUndefined()
+    delta("shell", '{"summary":"Check the build"')
+    expect(step()).toBeUndefined()
+    delta("shell", ',"command":"bun')
+    expect(step()).toBe("Check the build")
+    // A file's body can stream for long after its path, so the path alone names the call.
+    start("write", "file")
+    expect(step()).toBe("Check the build")
+    delta("file", '{"path":"src/index.ts","content":"export')
+    expect(step()).toBe("Write")
+    start("workflow", "flow")
+    expect(step()).toBe("Write")
+    delta("flow", '{"summary":"Review the change"')
+    expect(step()).toBe("Review the change")
+    // Input that is complete without any detail is known too.
+    start("models", "models")
+    expect(step()).toBe("Review the change")
+    output.applyProjectionEvent({ type: "tool-input-complete", toolUseId: "models", name: "models", input: {}, timestamp: 2 })
+    expect(step()).toBe("List Models")
   })
 
   it("publishes the final prefix during silence and cancels a pending publication on disposal", () => {

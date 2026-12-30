@@ -9,6 +9,8 @@ import { restoreReplyWaits, suspendReplyWaits } from "../../../../src/orchestrat
 import { holdReplyWait } from "../../../../src/orchestration/session/conversation/reply-wait-cells.js"
 import { recordChildWorkflowStartFailure } from "../../../../src/orchestration/session/control/children/child-workflow-result.js"
 import { readToolExecution } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection.js"
+import type { AwaitedWorkItem } from "../../../../src/orchestration/session/control/background-work/background-work-progress.js"
+import { createWorkflowLaunchLifecycle } from "../../../../src/orchestration/workflow-host/lifecycle/launch-lifecycle.js"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller.js"
 import { chatRunner } from "../app-service/_frontend-projection-fixtures.js"
 import { cleanupProjectRoots, createDeps, createMockManager, seedWorkflowRequest } from "./_workflow-controller-fixtures"
@@ -26,6 +28,27 @@ import { projectFolders } from "../../../helpers/directories.js"
 afterEach(cleanupProjectRoots)
 
 describe("workflow parent restoration", () => {
+  it.each<[string, { path?: string; summary?: string }, string, string | undefined]>([
+    ["the call's summary", { summary: "Repair the feed" }, "Repair flow", "Repair the feed"],
+    ["the file's name without a summary", {}, "Repair flow", "Repair"],
+    ["the name that a generic file declares", { path: "workflow.workflow.yaml" }, "Repair flow", "Repair flow"],
+    ["nothing when every name is generic", { path: "workflow.workflow.yaml" }, "Workflow", undefined],
+  ])("names an awaited workflow by %s", async (_case, call, workflowName, expected) => {
+    const manager = createMockManager()
+    let awaited: readonly AwaitedWorkItem[] = []
+    const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {}, onAwaitedWorkChanged: (work) => { awaited = work } })
+    await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
+    const deps = createDeps({ manager, workflowHosts: createMockWorkflowHosts(), openChatRunner: async () => ({ ...chatRunner("parent"), backgroundTasks: tasks }) })
+    await seedWorkflowRequest(deps, "child", "Saved request", { parentSessionId: "parent", toolUseId: "launch" })
+    await seedModelWorkflowCall(deps, "parent", "launch", "Saved request", call)
+    try {
+      await createWorkflowLaunchLifecycle(deps).track("child", workflowName, "new")
+      expect(awaited).toEqual([{ kind: "workflow", workflowId: "child", ...(expected === undefined ? {} : { name: expected }) }])
+    } finally {
+      await tasks.terminateAll()
+    }
+  })
+
   it.each(["idle attachment with tracking and reply wait", "parent attachment", "stop", "repeated resume with an earlier run notice", "failed resume"] as const)("restores a launched workflow after its parent restarts: %s", async (assertion) => {
     const manager = createMockManager()
     const workflowHosts = createMockWorkflowHosts()
