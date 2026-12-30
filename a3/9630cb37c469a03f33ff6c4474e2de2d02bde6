@@ -1,0 +1,56 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 291,785,789,793
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 43
+src/infra/substrate/output/projector/structured-output-state.ts
+  h_4b47e9e4a8b456 1,6,124-135,177-179,181-192,194
+src/orchestration/app-service/projections/catalog/working-step.ts
+  h_4b47e9e4a8b456 41-42
+src/orchestration/app-service/projections/frontend-projection.ts
+  h_4b47e9e4a8b456 20,504,524-525
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 14,172
+src/orchestration/session/control/background-work/background-work-progress.ts
+  h_4b47e9e4a8b456 11-13,30
+src/orchestration/session/control/background-work/background-work-types.ts
+  h_4b47e9e4a8b456 92-96,117-125
+src/orchestration/session/control/children/restored-child-work.ts
+  h_4b47e9e4a8b456 8,104,114
+src/orchestration/workflow-host/lifecycle/launch-lifecycle.ts
+  h_4b47e9e4a8b456 6,154
+tests/unit/orchestration/agent-runtime/subagent/execute-lifecycle.test.ts
+  h_4b47e9e4a8b456 9,274-287
+tests/unit/orchestration/app-service/projections/catalog/wait-activity.test.ts
+  h_4b47e9e4a8b456 71,95-98,103-126
+tests/unit/orchestration/session-store/output-session-write.test.ts
+  h_4b47e9e4a8b456 27,31,35-39,64,80-106
+tests/unit/orchestration/session/control/background-work/background-awaited-work.test.ts
+  h_4b47e9e4a8b456 14-15,31-32
+tests/unit/orchestration/session/control/children/restored-child-work.test.ts
+  h_4b47e9e4a8b456 7,63-64,69
+tests/unit/orchestration/workflow-host/_workflow-progress-fixtures.ts
+  h_4b47e9e4a8b456 5-6
+tests/unit/orchestration/workflow-host/workflow-parent-restoration.test.ts
+  h_4b47e9e4a8b456 12-13,31-51
+webview/src/app/sessions/rows/row-swipe.test.ts
+  h_4b47e9e4a8b456 4,37-139
+webview/src/app/sessions/rows/row-swipe.ts
+  h_4b47e9e4a8b456 55-57,73-74,81-91,119,123,170,180,190
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 370,377,381-382
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 473-476
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 6-8,28-29,41-43,45-48,52-53,68-69,212,242-244,258,261-277,287,321,323,363,374,400,402,404-410,415,427,432
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a39630cb37c469a03f33ff6c4474e2de2d02bde6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
