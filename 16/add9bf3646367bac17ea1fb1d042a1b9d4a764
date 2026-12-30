@@ -1,0 +1,20 @@
+AGENTS.md
+  h_4b47e9e4a8b456 178-179
+tests/helpers/interleavings.ts
+  h_4b47e9e4a8b456 1-9
+tests/unit/infra/substrate/projection/event-projection.test.ts
+  h_4b47e9e4a8b456 13,15,75-111,113
+tests/unit/orchestration/app-service/project-control-listed-chats.test.ts
+  h_4b47e9e4a8b456 9,112-118,120-144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "16add9bf3646367bac17ea1fb1d042a1b9d4a764",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
