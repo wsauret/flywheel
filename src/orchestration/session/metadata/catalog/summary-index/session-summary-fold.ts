@@ -13,11 +13,11 @@ import { carriesDiffStats, DIFF_STAT_FACT_TYPES, foldDiffStatEvent, type DiffSta
 import { readStreamSummaryGeneration, tokensPerSecond } from "../session-generation-statistics.js"
 import {
   addDirectUsage,
+  countingAncestors,
   hasSummaryError,
   insertSemanticUsage,
   propagateDescendantError,
   propagateEligibleChild,
-  propagateUsageToAncestors,
   putSessionSummaryEdge,
   putSessionSummaryKind,
   putSummaryError,
@@ -29,21 +29,24 @@ import {
   type SessionSummaryScope,
   type StoredSessionSummary,
 } from "./session-summary-index-sql.js"
+import { addMeasuredDetails, DETAIL_INPUTS, foldDetailInput, updateRequest } from "./session-summary-details.js"
+import { addSummaryMetric } from "./session-summary-metrics.js"
 import type { ReplayLocalSummaries } from "./session-summary-replay-cache.js"
 
 // The one fold of the session summary. The durable index and the scoped
 // totals of open sessions run it over the same tables, so they cannot
 // disagree about a total.
 
-/** The fact whose generation measurement the index folds into its own
- *  session's speed, and into no other session's summary. */
+/** The session header pools these measurements for its own agent only.
+ *  The detailed breakdown also groups them under each counting ancestor. */
 export const GENERATION_FACT_TYPE = "model.stream.summary.recorded"
 
-export function sessionSummaryFactTypes(): readonly string[] {
-  return [...summaryInputs(), ...storedDeletionFacts().types]
+/** Catalog reads and notifications do not depend on tool or request evidence. */
+export function sessionSummaryFactTypes(scope: "all" | "catalog" = "all"): readonly string[] {
+  return [...summaryInputs(), ...(scope === "all" ? DETAIL_INPUTS : []), ...storedDeletionFacts().types]
 }
 
-/** The facts the fold reads, in one position-ordered pass. */
+/** The facts shared by scoped totals and the full project replay. */
 export function summaryInputs(): readonly string[] {
   return [...BUDGET_FACT_TYPES, ...OWN_SUMMARY_FACT_TYPES, ...ancestryFactTypes()]
 }
@@ -55,8 +58,7 @@ export function ancestryFactTypes(): readonly string[] {
   return ["session.created", "session.child.linked", ...workflowRunOwner().accounting.factTypes]
 }
 
-/** The facts whose values belong to one session's own summary and never
- *  count in an ancestor: its active time, its diff counts, and its speed. */
+/** Active time, diff counts and speed belong to one session in the catalog. */
 export const OWN_SUMMARY_FACT_TYPES: readonly string[] = [...SESSION_DURATION_FACT_TYPES, ...DIFF_STAT_FACT_TYPES, GENERATION_FACT_TYPE]
 
 const SESSION_DURATION_TYPE_NAMES: readonly string[] = SESSION_DURATION_FACT_TYPES
@@ -130,9 +132,14 @@ export function readCommittedDiffStats(db: Database): CommittedDiffStats | undef
 
 /** Folds one stored fact, and names the session that it placed in the launch
  *  tree, if it placed one. */
-export function foldSummaryEvent(db: Database, local: ReplayLocalSummaries, storedEvent: StoredFact | CorruptEventRowError): string | undefined {
-  if ((storedEvent instanceof CorruptEventRowError ? storedEvent.row.type : storedEvent.type) === GENERATION_FACT_TYPE) {
-    foldGeneration(db, local, storedEvent)
+export function foldSummaryEvent(db: Database, local: ReplayLocalSummaries, storedEvent: StoredFact | CorruptEventRowError, details = false): string | undefined {
+  const type = storedEvent instanceof CorruptEventRowError ? storedEvent.row.type : storedEvent.type
+  if (DETAIL_INPUTS.includes(type)) {
+    foldDetailInput(db, storedEvent)
+    return undefined
+  }
+  if (type === GENERATION_FACT_TYPE) {
+    foldGeneration(db, local, storedEvent, details)
     return undefined
   }
   if (storedEvent instanceof CorruptEventRowError) {
@@ -142,8 +149,12 @@ export function foldSummaryEvent(db: Database, local: ReplayLocalSummaries, stor
       return undefined
     }
     if (scope === "diffStats" && !carriesDiffStats(storedEvent.row)) return undefined
-    putSummaryError(db, storedEvent.sessionId, scope, storedEvent.message)
-    if (scope === "budget") propagateDescendantError(db, storedEvent.sessionId, storedEvent.message)
+    // The launch edge names a workflow by its aggregate, also when the
+    // payload that would have contributed usage is unreadable.
+    const { aggregateId } = storedEvent.row
+    const owner = aggregateId.startsWith("session:") ? storedEvent.sessionId : aggregateId
+    putSummaryError(db, owner, scope, storedEvent.message)
+    if (scope === "budget") propagateDescendantError(db, owner, storedEvent.message)
     return undefined
   }
   const ancestry = workflowRunOwner().accounting.ancestry(storedEvent)
@@ -159,7 +170,7 @@ export function foldSummaryEvent(db: Database, local: ReplayLocalSummaries, stor
   }
   if (event.type === "session.child.linked") return foldChildLink(db, event)
   if (event.type === "model.usage.measured") {
-    foldSemanticUsage(db, local, event)
+    foldSemanticUsage(db, local, event, details)
     return undefined
   }
 
@@ -175,8 +186,12 @@ export function foldSummaryEvent(db: Database, local: ReplayLocalSummaries, stor
       // own summary shows.
       const usage = usageAdded(current.budget, budget)
       if (usage) {
-        addDirectUsage(db, event.sessionId, usage)
-        propagateUsageToAncestors(db, event.sessionId, usage)
+        const ancestors = countingAncestors(db, event.sessionId)
+        addSummaryMetric(db, event.sessionId, ancestors, {
+          family: "turn", partial: 1, missingCache: 1, input: usage.totalInputTokens, output: usage.totalOutputTokens,
+          billed: usage.totalBilledCost, included: usage.totalCost - usage.totalBilledCost,
+        })
+        addDirectUsage(db, event.sessionId, ancestors, usage)
       }
     } else if (scope === "duration") {
       local.write(event.sessionId, { ...current, duration: reduceSessionDurationEvent(current.duration, event) })
@@ -194,18 +209,19 @@ export function foldSummaryEvent(db: Database, local: ReplayLocalSummaries, stor
 /** Adds one recorded generation measurement to the speed of the session
  *  whose own aggregate holds it. A speed is an own-agent value, so it never
  *  follows the aggregate remap that places usage in ancestry. */
-function foldGeneration(db: Database, local: ReplayLocalSummaries, event: StoredFact | CorruptEventRowError): void {
+function foldGeneration(db: Database, local: ReplayLocalSummaries, event: StoredFact | CorruptEventRowError, details: boolean): void {
   const aggregateId = event instanceof CorruptEventRowError ? event.row.aggregateId : event.aggregateId
-  if (!aggregateId.startsWith("session:")) return
-  const sessionId = aggregateId.slice("session:".length)
+  const own = aggregateId.startsWith("session:")
+  const sessionId = own ? aggregateId.slice("session:".length) : aggregateId
   if (event instanceof CorruptEventRowError) {
     putSummaryError(db, sessionId, "generation", event.message)
     return
   }
   if (hasSummaryError(db, sessionId, "generation")) return
   try {
-    const { generation } = readStreamSummaryGeneration(event)
-    if (generation.kind !== "recorded") return
+    const { requestId, generation } = readStreamSummaryGeneration(event)
+    if (details) updateRequest(db, sessionId, requestId, { generation })
+    if (!own || generation.kind !== "recorded") return
     const current = local.read(sessionId) ?? emptyStoredSummary()
     local.write(sessionId, { ...current, generation: {
       outputTokens: current.generation.outputTokens + generation.outputTokens,
@@ -216,11 +232,13 @@ function foldGeneration(db: Database, local: ReplayLocalSummaries, event: Stored
   }
 }
 
-function foldSemanticUsage(db: Database, local: ReplayLocalSummaries, event: StoredFact): void {
+function foldSemanticUsage(db: Database, local: ReplayLocalSummaries, event: StoredFact, details: boolean): void {
   try {
     const fact = parseSessionRuntimeFact({ type: event.type, version: event.version, actor: event.actor, payload: event.payload })
     if (fact.type !== "model.usage.measured") return
     if (!insertSemanticUsage(db, event.sessionId, fact.payload.attemptId)) return
+    const ancestors = countingAncestors(db, event.sessionId)
+    addMeasuredDetails(db, event.sessionId, ancestors, fact.payload, details)
     const empty = initialBudgetProjectionState()
     const leaf = usageAdded(empty, reduceBudgetFact(empty, fact))
     if (!hasSummaryError(db, event.sessionId, "budget")) {
@@ -230,10 +248,7 @@ function foldSemanticUsage(db: Database, local: ReplayLocalSummaries, event: Sto
     // A descendants error makes this session's subtree unknown, and every
     // ancestor already carries it. This session's own requests stay known, so
     // they still count: a later ancestry recompute sums these direct rows.
-    if (leaf) {
-      addDirectUsage(db, event.sessionId, leaf)
-      propagateUsageToAncestors(db, event.sessionId, leaf)
-    }
+    if (leaf) addDirectUsage(db, event.sessionId, ancestors, leaf)
   } catch (error) {
     const reason = errorMessage(error)
     putSummaryError(db, event.sessionId, "budget", reason)

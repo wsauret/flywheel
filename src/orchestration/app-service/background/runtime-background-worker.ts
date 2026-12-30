@@ -115,7 +115,7 @@ function openRuntimeBackgroundProject({ projectRoot, stateDir }: ProjectFolders,
   // A Worker is its own module realm: nothing installs a catalog here, so the
   // readers come from the shipped catalog. That is complete because no module
   // the source entry adds declares a protocol domain.
-  const moduleReaders = composeModuleBackgroundReaders(installedModules(), reader, { projectRoot })
+  const moduleReaders = composeModuleBackgroundReaders(installedModules(), reader, { projectRoot, summaries })
   return {
     projectRoot,
     snapshot: () => operations.run(() => snapshotProjector.readImmediate()),

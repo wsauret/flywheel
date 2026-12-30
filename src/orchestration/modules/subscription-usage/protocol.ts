@@ -2,12 +2,10 @@ import { subscriptionUsageProtocol, USAGE_LEDGER_UNAVAILABLE } from "../../../pr
 import { subscriptionSpendAccountCorrelationId } from "../../../protocol/auth/subscription-spend-consent-protocol-types.js"
 import type { ModuleProtocolRuntime, ModuleProtocolServices } from "../../app-service/module-protocol-host.js"
 import { subscriptionUsageService } from "./service.js"
-import { createSessionStatsReader } from "./session-stats.js"
 
 /** Registry routing for the module's scoped queries and lossless mutations.
  *  A live toggle refuses new operations before they acquire a profile lease. */
-export function createSubscriptionUsageProtocol(services: Pick<ModuleProtocolServices, "projectionReader" | "enabled" | "modules">): ModuleProtocolRuntime<typeof subscriptionUsageProtocol> {
-  const stats = createSessionStatsReader(services.projectionReader)
+export function createSubscriptionUsageProtocol(services: Pick<ModuleProtocolServices, "backgroundQuery" | "enabled" | "modules">): ModuleProtocolRuntime<typeof subscriptionUsageProtocol> {
   const current = () => services.enabled() ? services.modules.get(subscriptionUsageService)?.queries : undefined
   const requireQueries = () => {
     const queries = current()
@@ -17,9 +15,13 @@ export function createSubscriptionUsageProtocol(services: Pick<ModuleProtocolSer
   return {
     serve: {
       "usage.metadata": async (request) => { const q = requireQueries(); return q.withUsage(request.scope, async (service, profile) => ({ ...await q.usageMetadata(service, q.usageNow(), profile.id), kind: "usage.metadata" as const })) },
-      "usage.stats": async ({ sessionId }) => {
+      "usage.stats": async (request) => {
         if (!services.enabled()) throw new Error("Usage is off")
-        return stats(sessionId)
+        return services.backgroundQuery(request)
+      },
+      "usage.settledTokens": async (request) => {
+        if (!services.enabled()) throw new Error("Usage is off")
+        return services.backgroundQuery(request)
       },
       "usage.accounts": async (request) => { const q = requireQueries(); return q.withUsage(request.scope, (service, profile) => q.unifiedUsageAccounts(service, profile, request.asOf, request.freshnessMs)) },
       "usage.spend": async (request) => { const q = requireQueries(); return q.withUsage(request.scope, (service, profile) => q.unifiedUsageSpend(service, profile, request.range ?? "Month", request.asOf)) },

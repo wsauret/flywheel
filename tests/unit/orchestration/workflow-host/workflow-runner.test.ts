@@ -16,6 +16,8 @@ import { readWorkflowControl } from "../../../../src/workflows/vm/recovery/recov
 import { createCapabilities, createDeps, fixtureWorkflow, makeWorkflowDeps, seedWorkflowRequest, until } from "./_workflow-controller-fixtures.js"
 import { capabilityAccessFor } from "../../../../src/orchestration/agent-runtime/tools/types.js"
 import type { ProviderStreamEvent } from "../../../../src/orchestration/agent-runtime/llm/types.js"
+import { acquireSessionSummaryIndex } from "../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
+import { resolveSessionSummaryDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSessionStatsReader } from "../../../../src/orchestration/modules/subscription-usage/session-stats.js"
 import { newTestRunner } from "../../../helpers/agent-runner"
 import { refusingLauncher } from "../../../helpers/launcher-fake"
@@ -623,9 +625,15 @@ describe("workflow naming", () => {
       const recorded = (aggregateId: string) => run.ctx.store.read({ aggregateId, types: ["prompt.assembled", "model.usage.measured"] }).map(({ type, payload }) => [type, payload.requestPurpose])
       expect(recorded("workflow:child")).toEqual([["prompt.assembled", "session-title"], ["model.usage.measured", "session-title"]])
       expect(recorded("session:child")).toEqual([])
-      expect(await createSessionStatsReader(run.reader)("parent")).toMatchObject({
-        descendantCount: 0, totals: { attempts: 1, tokens: { input: 40, output: 8 } }, ownRequests: [{ purpose: "session-title", attempts: 1 }],
-      })
+      const summary = acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectFolders(run.ctx.baseDir).stateDir), run.reader)
+      try {
+        await summary.replay()
+        expect(await createSessionStatsReader(() => summary)("parent")).toMatchObject({
+          descendantCount: 0, totals: { attempts: 1, tokens: { input: 40, output: 8 } }, ownRequests: [{ purpose: "session-title", attempts: 1 }],
+        })
+      } finally {
+        await summary.dispose()
+      }
       // The facts of the title stand between the run's control facts, and the run still replays as completed.
       expect((await readWorkflowControl(run.reader, "child")).status).toBe("completed")
     } finally {

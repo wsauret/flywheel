@@ -83,14 +83,17 @@ describe("headless chat over ACP", () => {
       await streamed("Done.")
       stored(budget(0.75, 3000))
       replied.resolve(() => settle("complete"))
-    })
+    }, {}, { settledTokens: async () => ({ input: 3, output: 4, reasoning: 2, cacheRead: 6, cacheWrite: 8, total: 7 }) })
     await fixture.open()
     fixture.send(prompt(2, "list files"))
     const finish = await replied.promise
     await Bun.sleep(10)
     expect(fixture.messages.some((message) => message.id === 2)).toBe(false)
     await finish()
-    expect((await fixture.response(2)).result).toMatchObject({ stopReason: "end_turn" })
+    expect((await fixture.response(2)).result).toEqual({
+      stopReason: "end_turn",
+      usage: { totalTokens: 7, inputTokens: 17, outputTokens: 4, thoughtTokens: 2, cachedReadTokens: 6, cachedWriteTokens: 8 },
+    })
     fixture.end()
     expect(await fixture.channel).toBe("complete")
     const answered = fixture.messages.findIndex((message) => message.id === 2)

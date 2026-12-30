@@ -7,6 +7,7 @@ import { CorruptEventRowError, type AsyncEventReadSurface, type StoredFact } fro
 import { acquireSessionSummaryIndex } from "../../../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
 import { generationStatistics, initialGenerationEvidence, reduceGenerationEvidence } from "../../../../../../src/orchestration/session/metadata/catalog/session-generation-statistics.js"
 import { sessionSummaryFact, usageFact } from "../../../../../fixtures/session-summary-history.js"
+import { countStateRequests } from "../../../../../helpers/state-requests.js"
 
 afterEach(removeIndexDirectories)
 
@@ -410,6 +411,36 @@ describe("session summary index", () => {
     } finally {
       await index.dispose()
     }
+  })
+
+  test("a slow rebuild yields within one history read and finishes only the accepted page on cancellation", async () => {
+    const facts = Array.from({ length: 257 }, (_, i) => usageFact(i + 1, "a", String(i)))
+    const counter = countStateRequests(sourceFor(facts, 256).source)
+    let now = 0
+    using _clock = spyOn(performance, "now").mockImplementation(() => ++now)
+    const file = dbFile()
+    let firstYield: number | undefined
+    const index = acquireSessionSummaryIndex(file, counter.reader, {
+      yieldToNextTask: async () => {
+        if (firstYield !== undefined) return
+        index.cancel()
+        const result = await index.readImmediate(["a"])
+        expect(result.status).toBe("loading")
+        firstYield = result.throughPosition
+      },
+    })
+    try {
+      await index.replay()
+      expect(firstYield).toBeGreaterThan(0)
+      expect(firstYield).toBeLessThan(256)
+      expect((await index.readImmediate(["a"])).throughPosition).toBe(256)
+      const pages = counter.take().filter(request => request.method === "readPage")
+      expect(pages).toHaveLength(1)
+      expect(pages[0]?.args[4]).toBe("deferred")
+    } finally {
+      await index.dispose()
+    }
+    expect((await readyBudget(file, facts, "a"))?.budget?.totalCost).toBe(514)
   })
 
   test("commits an accepted page before cancellation and resumes at its watermark", async () => {

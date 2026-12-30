@@ -44,11 +44,13 @@ async function finishedTotals(facts: readonly (StoredFact | CorruptEventRowError
 
 type PageRead = Parameters<AsyncEventReadSurface["readPage"]>
 
-/** A page of the whole history, which only the replay of the durable index
- *  reads: the folds of open sessions read their pages without tool content. */
-const ofWholeHistory = ({ 0: query, 4: content }: PageRead): boolean => content !== "deferred" && query.types?.includes("model.usage.measured") === true
+/** Only the durable index reads request details. Neither fold needs tool text. */
+const ofWholeHistory = ([query]: PageRead): boolean => query.types?.includes("model.requested") === true
 /** A page that a fold of open sessions reads: one of its launch tree, of its sessions, or of the facts stored since. */
-const ofScopedFold = ({ 0: query, 4: content }: PageRead): boolean => content === "deferred" && (query.aggregateId !== undefined || query.aggregateIds !== undefined || query.types?.includes("session.child.linked") === true)
+const ofScopedFold = (page: PageRead): boolean => {
+  const [query] = page
+  return !ofWholeHistory(page) && (query.aggregateId !== undefined || query.aggregateIds !== undefined || query.types?.includes("session.child.linked") === true)
+}
 
 /** A source that records the pages read since the last `take`. */
 function recordedPages(source: AsyncEventReadSurface) {
@@ -239,7 +241,7 @@ describe("last known totals of a session summary rebuild", () => {
       await index.replay()
       const durationMs: unknown = expect.any(Number)
       expect(info.mock.calls).toEqual([
-        ["session summary rebuild started", { cause: "generation", foundGeneration: 15, wantedGeneration: 16, lastKnownTotals: 3 }],
+        ["session summary rebuild started", { cause: "generation", foundGeneration: 15, wantedGeneration: 17, lastKnownTotals: 3 }],
         ["session launch tree read for the totals of open sessions", { facts: 3, throughPosition: 9, durationMs }],
         ["open session totals recalculated", { sessionId: "chat", descendants: 1, facts: 6, throughPosition: 9, durationMs }],
         ["session summary rebuild finished", { facts: 9, fromPosition: 0, throughPosition: 9, durationMs }],

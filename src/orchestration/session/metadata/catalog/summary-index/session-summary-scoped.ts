@@ -6,6 +6,7 @@ import { CorruptEventRowError, type AsyncEventReadSurface, type StoredFact } fro
 import { BUDGET_FACT_TYPES } from "../../../runtime-facts/budget-projection.js"
 import { ancestryFactTypes, foldSummaryEvent, OWN_SUMMARY_FACT_TYPES, readSessionSummary, summaryInputs, type SessionSummary } from "./session-summary-fold.js"
 import { createSessionSummaryTables, readCountedSubtree, readCountingParents } from "./session-summary-index-sql.js"
+import { readSummaryTokens } from "./session-summary-metrics.js"
 import { createReplayLocalSummaries } from "./session-summary-replay-cache.js"
 
 const log = Log.create({ service: "session-summary-index" })
@@ -28,6 +29,8 @@ export interface ScopedSummaries {
   /** The exact totals of a session through a position captured after this
    *  call, or undefined once `discard` ends them. Calls run one at a time, in order. */
   fold(sessionId: string): Promise<SessionSummary | undefined>
+  /** The same fold, with its token buckets read before another call advances it. */
+  foldTokens(sessionId: string): Promise<ReturnType<typeof readSummaryTokens> | undefined>
   /** Resolves once no session is folded for the first time or waits for that. */
   opened(): Promise<void>
   /** Ends every total and every fold at once. */
@@ -78,6 +81,15 @@ export function createScopedSummaries(source: AsyncEventReadSurface, yieldToNext
         void folded.then(opened, opened)
       }
       return folded
+    },
+    foldTokens(sessionId) {
+      const life = discards
+      return lane.run(async () => {
+        const summary = await foldNext(sessionId, life)
+        if (!summary) return undefined
+        if (!summary.budget) throw new Error("Some session records could not be read.")
+        return tables?.tokens(sessionId)
+      })
     },
     async opened() {
       while (opening.size > 0) await Promise.allSettled(opening)
@@ -200,6 +212,7 @@ function openScopedTables(source: AsyncEventReadSurface, yieldToNextTask: () => 
       if (!closed && !held.has(sessionId)) await hold(sessionId)
       return closed ? undefined : readSessionSummary(db, sessionId)
     },
+    tokens: (sessionId: string) => readSummaryTokens(db, sessionId),
     close() {
       closed = true
       db.close()

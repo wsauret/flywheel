@@ -1,3 +1,5 @@
+import type { RuntimeBackgroundLane } from "./background/runtime-background-lane.js"
+import type { SessionSummaryIndex } from "../session/metadata/catalog/summary-index/session-summary-index.js"
 import type { SessionHolder } from "./account/projects/session-holds.js"
 import type { Schema } from "effect"
 import type { ChatInputLike } from "../../infra/substrate/events/chat-input.js"
@@ -51,6 +53,8 @@ export interface ModuleProtocolServices {
   /** Durable history for a session that is not live, read on the background
    *  Worker through the module's own background reader. */
   readonly background: <Domain extends ProtocolBackgroundDomain>(domain: Domain, sessionId: string) => Promise<ProtocolBackgroundSnapshot<Domain>>
+  /** Delegate an admitted query to its durable reader. */
+  readonly backgroundQuery: RuntimeBackgroundLane["moduleQuery"]
   /** The process-scoped module services; a module reads its own through its handle. */
   readonly modules: ModuleServices
   /** Whether this module is in the live selection. A module whose views must
@@ -127,6 +131,11 @@ export type ModuleBackgroundReaders<M extends ProtocolModule> = {
   readonly [Type in BackgroundQueriesOf<M>["query"]]: (query: Extract<ProtocolQueryRequest<BackgroundQueriesOf<M>>, { readonly type: Type }>) => Promise<ProtocolQueryResult<Extract<BackgroundQueriesOf<M>, { readonly query: Type }>>>
 }
 
+interface ModuleBackgroundContext {
+  readonly projectRoot: string
+  readonly summaries: () => SessionSummaryIndex
+}
+
 type ModuleProtocolDeclaration<M extends ProtocolRegistryModule, Services> =
   & {
     readonly contract: M
@@ -134,7 +143,7 @@ type ModuleProtocolDeclaration<M extends ProtocolRegistryModule, Services> =
   }
   & ([BackgroundDomainsOf<M> | BackgroundQueriesOf<M>] extends [never]
     ? { readonly background?: undefined }
-    : { readonly background: (reader: EventStoreReadSurface, context: { readonly projectRoot: string }) => ModuleBackgroundReaders<M> })
+    : { readonly background: (reader: EventStoreReadSurface, context: ModuleBackgroundContext) => ModuleBackgroundReaders<M> })
 
 /** Any module read the registry declares, any mutation answer, and any background answer. */
 type ModuleReadAnswer = ProtocolModuleQueryResult<ProtocolModuleQueryType>
@@ -152,7 +161,7 @@ export interface ModuleProtocolContribution<Services = ModuleProtocolServices> {
     readonly session?: ModuleSessionOwner
     dispose(): void
   }
-  readonly background?: (reader: EventStoreReadSurface, context: { readonly projectRoot: string }) => { readonly [domainOrQuery: string]: (request: never) => Promise<ModuleBackgroundAnswer> }
+  readonly background?: (reader: EventStoreReadSurface, context: ModuleBackgroundContext) => { readonly [domainOrQuery: string]: (request: never) => Promise<ModuleBackgroundAnswer> }
 }
 
 /** Types a module's protocol declaration against its own contract, which must
@@ -243,7 +252,7 @@ function protocolRoutes(runtimes: readonly ReturnType<ModuleProtocolContribution
 
 /** The background Worker's lookup: the durable reader every installed module
  *  declares, keyed by the domain or the query that it answers. */
-export function composeModuleBackgroundReaders(modules: readonly FirstPartyModule[], reader: EventStoreReadSurface, context: { readonly projectRoot: string }) {
+export function composeModuleBackgroundReaders(modules: readonly FirstPartyModule[], reader: EventStoreReadSurface, context: ModuleBackgroundContext) {
   const readers = new Map(modules.flatMap((module) => module.protocol?.background ? Object.entries(module.protocol.background(reader, context)) : []))
   const read = (name: string, request: string | ProtocolBackgroundQuery): Promise<ModuleBackgroundAnswer> => {
     const answer = readers.get(name)

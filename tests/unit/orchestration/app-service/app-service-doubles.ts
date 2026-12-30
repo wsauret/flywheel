@@ -200,6 +200,7 @@ export function workflowProtocol(options: {
     manager: options.manager ?? fakeManager(), sessionStore: options.sessions ?? fakeSessionStore(new Map()),
     definitions: repoDefinitions(), onStored: () => () => {}, publish: bus.publish, snapshotPosition: bus.snapshotPosition,
     hasLiveSession: () => false, interruptSession: async () => false,
+    backgroundQuery: async () => { throw new Error("Unexpected background query") },
     background: async () => { throw new Error("Workflow protocol fixture reads its own aggregate") },
     modules: workflowProtocolServices({
       modules: NO_MODULE_SERVICES, projectRoot: "/workspace", controller: options.controller,

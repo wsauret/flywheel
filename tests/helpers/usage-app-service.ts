@@ -26,6 +26,7 @@ export function createUsageAppService(deps: UsageAppServiceDeps) {
     eventStore: reader, projectionReader: reader, sessionStore: fakeSessionStore(new Map()), definitions: repoDefinitions(),
     onStored: () => () => {}, publish: deps.bus.publish, snapshotPosition: deps.bus.snapshotPosition,
     hasLiveSession: () => false, background: async () => { throw new Error("No background usage domain") }, modules,
+    backgroundQuery: deps.backgroundLane.moduleQuery,
     interruptSession: async () => false,
     manager: fakeManager(),
   }, () => [subscriptionUsageModule.id])

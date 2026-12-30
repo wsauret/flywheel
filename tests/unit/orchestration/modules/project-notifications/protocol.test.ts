@@ -45,6 +45,7 @@ function serviceOver(modules: ModuleServices, calls: string[], enabledModuleIds:
       return 37
     },
     hasLiveSession: () => false,
+    backgroundQuery: async () => { throw new Error("Unexpected background query") },
     background: async () => { throw new Error("The notifications domain reads no background history") },
     modules,
     interruptSession: async () => false,

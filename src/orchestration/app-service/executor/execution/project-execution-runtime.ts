@@ -589,6 +589,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     openChatRunner,
     openCommandHost: async (sessionId) => await runtimeSupervisor.activateSession(sessionId, { forCommand: true }) ? sessionStore.get(sessionId)?.runner ?? undefined : undefined,
     background: backgroundLane.moduleSnapshot,
+    backgroundQuery: backgroundLane.moduleQuery,
     modules: workflowRunOwner().protocolServices({ modules: moduleServices.services, projectRoot, controller: workflows, auth: authRuntime.workflowAuth, authStatus: authRuntime.authStatusProjection, supervisor: runtimeSupervisor, deletion: manager, bus, hosts: workflowHosts }),
   }, () => moduleSelection().enabledModuleIds, options.notify !== undefined), (owned) => { owned.dispose() })
   startupTrace("runtime frontend projection created")

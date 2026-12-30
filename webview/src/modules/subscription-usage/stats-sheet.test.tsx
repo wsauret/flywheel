@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { jest } from "bun:test"
 
-import type { UsageSessionStats, UsageAccountsResult } from "../../../../src/protocol/modules/subscription-usage.js"
+import type { UsageSessionStats, UsageStatsReading, UsageAccountsResult } from "../../../../src/protocol/modules/subscription-usage.js"
 import { loadStatsRenderFixture } from "./stats-render-test-loader.js"
 import { loadSemanticRowsFixture } from "../../test-support/semantic-rows-loader-fixture.js"
 
@@ -19,6 +19,35 @@ function stats(sessionId: string): UsageSessionStats {
     ] },
   }
 }
+
+test("Stats keeps verified costs in place as a poll supplies the breakdown", async () => {
+  const fixture = await loadStatsRenderFixture()
+  jest.useFakeTimers()
+  let answer: UsageStatsReading = { sessionId: "session-a", asOf: 1, loading: true }
+  const mounted = fixture.mountStatsBudget(async () => answer)
+  try {
+    await mounted.settle()
+    assert.match(mounted.text(), /Loading statistics/)
+    assert.doesNotMatch(mounted.text(), /\$0|Requests|No models|No tools|not measured/)
+    assert.equal(mounted.elements().filter(node => node.tag === "details").length, 0)
+    answer = { ...answer, updating: true, budget: { totalCost: 3, totalBilledCost: 1, totalTokens: 1234, priceUnavailable: false } }
+    jest.advanceTimersByTime(5_000)
+    await mounted.settle()
+    assert.match(mounted.text(), /1,234 tokens/)
+    assert.match(mounted.text(), /Loading details…/)
+    assert.match(mounted.text(), /Updating totals…/)
+    assert.match(mounted.text(), /\$1\.00.*~\$2\.00/)
+    const costs = mounted.elements().find(node => node.properties.class === "usage-costs")
+    assert.ok(costs)
+    answer = stats("session-a")
+    jest.advanceTimersByTime(5_000)
+    await mounted.settle()
+    assert.ok(mounted.elements().includes(costs))
+    assert.match(mounted.text(), /Requests/)
+    assert.doesNotMatch(mounted.text(), /Loading details|Updating totals/)
+    assert.equal(mounted.elements().filter(node => node.tag === "details").length, 2)
+  } finally { mounted.dispose(); jest.useRealTimers() }
+})
 
 test("Stats keeps every row in place through a refresh but clears the readings while another session loads", async () => {
   const fixture = await loadStatsRenderFixture()
@@ -259,7 +288,8 @@ test("a poll of Stats that fails or repeats a failure moves no row and swaps no 
   const fixture = await loadStatsRenderFixture()
   jest.useFakeTimers()
   let answer: () => Promise<UsageSessionStats> = async () => { throw new Error("Stats read failed") }
-  const mounted = fixture.mountStatsBudget(() => answer())
+  let reads = 0
+  const mounted = fixture.mountStatsBudget(() => { reads++; return answer() })
   const poll = async (next: typeof answer) => { answer = next; jest.advanceTimersByTime(5_000); await mounted.settle() }
   const never = Promise.withResolvers<UsageSessionStats>()
   try {
@@ -283,6 +313,11 @@ test("a poll of Stats that fails or repeats a failure moves no row and swaps no 
     await poll(() => held.promise)
     assert.match(mounted.text(), /Not updated: Stats read failed/)
     assert.doesNotMatch(mounted.text(), /Updating…/)
+    const started = reads
+    mounted.refresh()
+    jest.advanceTimersByTime(5_000)
+    await mounted.settle()
+    assert.equal(reads, started, "Retry and the timer share the outstanding read")
     held.resolve(stats("session-a")); await mounted.settle()
     assert.doesNotMatch(mounted.text(), /Not updated/)
     assert.equal(mounted.row("Input"), input)

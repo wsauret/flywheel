@@ -174,7 +174,11 @@ const UNRECORDED_CALL: ToolCallOutcome = { toolName: UNRECORDED_TOOL_NAME, input
  *  be read throws the reducer's InvariantViolation and leaves `calls` as it
  *  was. The session's tool-execution projection owns every other check of
  *  the same history. */
-export function recordToolCallOutcome(calls: Map<string, ToolCallOutcome>, stored: StoredFact): void {
+export function recordToolCallOutcome(calls: {
+  has(id: string): boolean
+  get(id: string): ToolCallOutcome | undefined
+  set(id: string, value: ToolCallOutcome): void
+}, stored: StoredFact): void {
   const fact = executionFact(stored)
   if (!fact) return
   switch (fact.type) {

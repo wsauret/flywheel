@@ -148,6 +148,7 @@ function experimentsProtocolOver(deps: {
     publish: deps.publish,
     snapshotPosition: () => 0,
     hasLiveSession: (sessionId) => deps.store.get(sessionId) !== undefined,
+    backgroundQuery: async () => { throw new Error("Unexpected background query") },
     // The background lane decodes the Worker's answer with the domain's own codec.
     background: async (domain, sessionId) => Schema.decodeUnknownSync(protocolBackgroundSchema(domain))(await history.experiment_view(sessionId)),
     modules: NO_MODULE_SERVICES,

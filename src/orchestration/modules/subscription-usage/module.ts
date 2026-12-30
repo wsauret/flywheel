@@ -2,6 +2,7 @@ import { USAGE_COMMAND, USAGE_COMMAND_NAME, USAGE_SURFACE, USAGE_STATS_COMMAND, 
 import { DEFAULT_USAGE_ALERT_THRESHOLDS, subscriptionUsageConfigSection } from "./config.js"
 import { moduleProtocol } from "../../app-service/module-protocol-host.js"
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js"
+import { createSessionStatsReader } from "./session-stats.js"
 import { createSubscriptionUsageProtocol } from "./protocol.js"
 import { createSubscriptionUsageService, subscriptionUsageService } from "./service.js"
 
@@ -11,7 +12,17 @@ export const subscriptionUsageModule = {
   id: "subscription-usage",
   dependencies: [],
   service: { handle: subscriptionUsageService, create: createSubscriptionUsageService },
-  protocol: moduleProtocol({ contract: subscriptionUsageProtocol, create: createSubscriptionUsageProtocol }),
+  protocol: moduleProtocol({
+    contract: subscriptionUsageProtocol,
+    create: createSubscriptionUsageProtocol,
+    background: (_reader, context) => {
+      const stats = createSessionStatsReader(context.summaries)
+      return {
+        "usage.stats": ({ sessionId }) => stats(sessionId),
+        "usage.settledTokens": ({ sessionId }) => context.summaries().readSettledTokens(sessionId),
+      }
+    },
+  }),
   contributions: [
     { domain: "config", id: subscriptionUsageConfigSection.key, value: subscriptionUsageConfigSection },
     { domain: "commands", id: USAGE_COMMAND, value: { id: USAGE_COMMAND, title: USAGE_COMMAND_NAME, description: "See what is left of your plans and what you spent", aliases: [], menu: { group: "top", rank: 10 }, opens: USAGE_SURFACE } },

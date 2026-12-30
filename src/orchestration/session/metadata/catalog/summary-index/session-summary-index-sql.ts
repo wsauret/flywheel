@@ -2,13 +2,14 @@ import { Database } from "bun:sqlite"
 import { Schema } from "effect"
 
 import { contextUtilizationFromProjection, type BudgetProjectionState } from "../../../runtime-facts/budget-projection.js"
+import { addSubtreeMetrics, addSummaryMetric, checkSummaryMetrics, createSummaryMetrics, replaceDescendantMetrics } from "./session-summary-metrics.js"
 import type { UsageTotals } from "../budget-summary.js"
 import type { DiffStatState } from "../diff-stat-summary.js"
 import type { SessionDurationProjectionState } from "../../../runtime-facts/session-duration-projection.js"
 
 // The index is derived state: raise the generation whenever the fold changes
 // what it derives, so an index of another generation rebuilds from the log.
-const SESSION_SUMMARY_INDEX_GENERATION = 16
+const SESSION_SUMMARY_INDEX_GENERATION = 17
 
 export type SessionSummaryScope = "budget" | "duration" | "diffStats" | "descendants" | "generation"
 
@@ -216,6 +217,7 @@ export function readLastKnownTotals(db: Database, sessionId: string) {
 
 /** Creates the empty tables that the summary fold fills. */
 export function createSessionSummaryTables(db: Database): void {
+  createSummaryMetrics(db)
   db.exec(`
     drop table if exists session_summary_watermark;
     drop table if exists session_summary_local;
@@ -225,8 +227,8 @@ export function createSessionSummaryTables(db: Database): void {
     drop table if exists session_summary_edge;
     drop table if exists session_summary_descendant;
     drop table if exists session_summary_error;
-    create table session_summary_watermark (position integer not null);
-    insert into session_summary_watermark values (0);
+    create table session_summary_watermark (position integer not null, complete integer not null);
+    insert into session_summary_watermark values (0, 1);
     create table session_summary_local (
       session_id text primary key,
       budget_json text not null,
@@ -278,7 +280,8 @@ export function createSessionSummaryTables(db: Database): void {
 
 function sessionSummarySchemaMatches(db: Database): boolean {
   try {
-    db.query("select position from session_summary_watermark limit 0").get()
+    checkSummaryMetrics(db)
+    db.query("select position, complete from session_summary_watermark limit 0").get()
     db.query("select session_id, budget_json, duration_ms, diff_added, diff_modified, diff_removed, diff_line_stats_mutation_id, generation_output_tokens, generation_duration_ms from session_summary_local limit 0").get()
     db.query("select session_id, semantic_id from session_summary_usage limit 0").get()
     db.query("select session_id, total_cost, total_billed_cost, price_unavailable, input_tokens, output_tokens from session_summary_direct limit 0").get()
@@ -299,8 +302,10 @@ export function readSummaryWatermark(db: Database): number | undefined {
   return typeof position === "number" && Number.isSafeInteger(position) && position >= 0 ? position : undefined
 }
 
-export function updateSummaryWatermark(db: Database, expected: number, next: number): boolean {
-  return db.query("update session_summary_watermark set position = ? where position = ?").run(next, expected).changes === 1
+/** Only a page that reaches its captured head can stand in as a previous
+ *  reading. A page in the middle can split a committed batch. */
+export function updateSummaryWatermark(db: Database, expected: number, next: number, complete: boolean): boolean {
+  return db.query("update session_summary_watermark set position = ?, complete = ? where position = ?").run(next, Number(complete), expected).changes === 1
 }
 
 export function readStoredSessionSummary(db: Database, sessionId: string): StoredSessionSummary | undefined {
@@ -362,8 +367,10 @@ export function insertSemanticUsage(db: Database, sessionId: string, semanticId:
   return db.query("insert or ignore into session_summary_usage (session_id, semantic_id) values (?, ?)").run(sessionId, semanticId).changes === 1
 }
 
-export function addDirectUsage(db: Database, sessionId: string, usage: UsageTotals): void {
+/** The budget and the breakdown count the same ancestors of one fact. */
+export function addDirectUsage(db: Database, sessionId: string, ancestors: readonly string[], usage: UsageTotals): void {
   addUsageRow(db, "session_summary_direct", sessionId, usage)
+  for (const ancestorId of ancestors) addUsageRow(db, "session_summary_descendant", ancestorId, usage)
 }
 
 export function readDescendantUsage(db: Database, sessionId: string): UsageTotals {
@@ -374,6 +381,7 @@ export function putSessionSummaryKind(db: Database, sessionId: string, kind: str
   const current = db.query<{ kind: string }, [string]>("select kind from session_summary_kind where session_id = ?").get(sessionId)
   if (current?.kind === kind) return { changed: false, becameEligible: false }
   db.query("insert into session_summary_kind values (?, ?) on conflict(session_id) do update set kind=excluded.kind").run(sessionId, kind)
+  if (kind === "subagent" || kind === "workflow-agent") addSummaryMetric(db, sessionId, [], { family: "membership", agents: 1 })
   return { changed: true, becameEligible: !isLaunchedDescendantKind(current?.kind) && isLaunchedDescendantKind(kind) }
 }
 
@@ -393,14 +401,13 @@ export function putSessionSummaryEdge(db: Database, parentId: string, childId: s
   return db.query("insert or ignore into session_summary_edge values (?, ?)").run(parentId, childId).changes === 1
 }
 
-function sessionSummaryKind(db: Database, sessionId: string): string | undefined {
+export function sessionSummaryKind(db: Database, sessionId: string): string | undefined {
   return db.query<{ kind: string }, [string]>("select kind from session_summary_kind where session_id = ?").get(sessionId)?.kind
 }
 
-/** Adds a new direct usage leaf to every currently eligible ancestor. */
-export function propagateUsageToAncestors(db: Database, sessionId: string, usage: UsageTotals): void {
-  if (!isLaunchedDescendantKind(sessionSummaryKind(db, sessionId))) return
-  for (const ancestorId of ancestorIds(db, sessionId)) addUsageRow(db, "session_summary_descendant", ancestorId, usage)
+/** All distinct ancestors whose totals include a new direct contribution. */
+export function countingAncestors(db: Database, sessionId: string): string[] {
+  return isLaunchedDescendantKind(sessionSummaryKind(db, sessionId)) ? ancestorIds(db, sessionId) : []
 }
 
 /** Adds a newly counted child, with its subtree, to every ancestor that now
@@ -428,14 +435,17 @@ export function propagateEligibleChild(db: Database, childId: string, parentId?:
   if (kind === undefined) return
   const direct = readUsageRow(db, "session_summary_direct", childId)
   const below = readUsageRow(db, "session_summary_descendant", childId)
-  // Most children are placed before any usage under them is folded.
-  if (direct === EMPTY_USAGE && below === EMPTY_USAGE) return
   const ancestors = ancestorIds(db, childId, parentId)
   if (ancestors.length === 0) return
   if (subtreeHasSecondParent(db, childId)) {
-    for (const ancestorId of ancestors) recomputeDescendantUsage(db, ancestorId)
+    for (const ancestorId of ancestors) {
+      recomputeDescendantUsage(db, ancestorId)
+      replaceDescendantMetrics(db, ancestorId, readCountedSubtree(db, ancestorId))
+    }
     return
   }
+  for (const ancestorId of ancestors) addSubtreeMetrics(db, ancestorId, childId)
+  if (direct === EMPTY_USAGE && below === EMPTY_USAGE) return
   const usage = addUsage(direct, below)
   for (const ancestorId of ancestors) addUsageRow(db, "session_summary_descendant", ancestorId, usage)
 }
@@ -581,7 +591,8 @@ function readUsageRow(db: Database, table: "session_summary_direct" | "session_s
 }
 
 export function putSummaryError(db: Database, sessionId: string, scope: SessionSummaryScope, reason: string): void {
-  db.query("insert or ignore into session_summary_error values (?, ?, ?)").run(sessionId, scope, reason)
+  const inserted = db.query("insert or ignore into session_summary_error values (?, ?, ?)").run(sessionId, scope, reason)
+  if (scope === "generation" && inserted.changes) addSummaryMetric(db, sessionId, countingAncestors(db, sessionId), { family: "damage", damaged: 1 })
 }
 
 export function hasSummaryError(db: Database, sessionId: string, scope: SessionSummaryScope): boolean {

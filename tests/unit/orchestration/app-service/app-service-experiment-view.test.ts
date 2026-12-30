@@ -40,6 +40,7 @@ function experimentsServices(liveIds: string[]) {
     eventStore: asAsyncEventReadSurface(reader), sessionStore: store, definitions: repoDefinitions(), onStored: () => () => {}, publish: bus.publish, snapshotPosition: bus.snapshotPosition, modules: NO_MODULE_SERVICES, enabled: () => true,
     interruptSession: async () => false,
     hasLiveSession: (sessionId) => store.has(sessionId),
+    backgroundQuery: async () => { throw new Error("Unexpected background query") },
     background: async (domain, sessionId) => {
       calls.background.push(`${domain}:${sessionId}`)
       // The background lane decodes the Worker's answer with the domain's own codec; the double does the same.

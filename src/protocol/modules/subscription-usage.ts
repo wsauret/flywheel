@@ -1,4 +1,4 @@
-import { MONEY_SPENT, SUBSCRIPTION_VALUE } from "../session/budget-protocol-types.js"
+import { MONEY_SPENT, SUBSCRIPTION_VALUE, type BudgetView } from "../session/budget-protocol-types.js"
 import type { RuntimeAuthView } from "../auth/auth-status-protocol-types.js"
 import { paidModeAwaitsAnswer } from "../auth/subscription-spend-consent-protocol-types.js"
 import { Schema } from "effect"
@@ -7,7 +7,7 @@ import { RequestPurposeSchema, type RequestPurpose } from "../../infra/providers
 import { RuntimeAuthStatusScopeSchema } from "../auth/auth-status-protocol-schemas.js"
 import { defineProtocolModule, defineProtocolMutation, defineProtocolQuery, type ModuleRow } from "../protocol-module.js"
 import { formatGenerationSpeed, GenerationStatisticsSchema, type GenerationStatistics } from "../session/generation-statistics.js"
-import { newerWords, type Ellipsis } from "../runtime/reading.js"
+import { firstReadWords, newerWords, type Ellipsis } from "../runtime/reading.js"
 
 
 export const USAGE_HISTORY_RANGES = ["24h", "7d", "Month", "All"] as const
@@ -28,12 +28,7 @@ export type UsageTokens = typeof UsageTokensSchema.Type
  *  `partialAttempts` are measured requests whose report ended early, so their tokens are lower bounds.
  *  `cacheComplete` is false when some measured request did not report its cache reads, so the cache totals and any
  *  hit rate are unknown. */
-export interface UsageCoverageCounts {
-  readonly attempts: number
-  readonly unmeasuredAttempts: number
-  readonly partialAttempts: number
-  readonly cacheComplete: boolean
-}
+export type UsageCoverageCounts = Pick<UsageModelSummary, keyof typeof UsageCoverageCountsFields>
 
 export type UsageModelSummary = typeof UsageModelSummarySchema.Type
 export type UsageQuotaAccounting = typeof UsageQuotaAccountingSchema.Type
@@ -43,13 +38,8 @@ export type UsageSubscriptionObservation = typeof UsageSubscriptionObservationSc
  *  with no provider limit. A metered key has an observation only when its provider reports a balance. */
 export type UsageAccountSource = typeof UsageAccountSourceSchema.Type
 
-export interface UsageAccountsResult extends UsageProtocolMetadata {
-  readonly kind: "usage.accounts"
-  /** The ledger does not open now, and the activity and quota accounting are those that it gave at this time. Absent while
-   *  it answers, and when it never did, which reads `ledger-unavailable`. */
-  readonly ledgerHeldFrom?: number
-  readonly sources: readonly UsageAccountSource[]
-}
+/** ledgerHeldFrom is the time of the last ledger answer while the ledger is unavailable. */
+export type UsageAccountsResult = typeof UsageAccountsResultSchema.Type
 
 /** The logins that distinguish active accounts of one provider. Count before filtering by spend range. */
 export function accountLogins(sources: Iterable<Pick<UsageAccountSource, "providerId" | "sourceId" | "identity">>) {
@@ -67,25 +57,14 @@ export type UsageSpendResult = typeof UsageSpendResultSchema.Type
 export type UsageStatsSummary = Omit<UsageModelSummary, "model">
 
 /** The requests of one kind that Flywheel sent by itself, which the totals also hold. */
-export interface UsageOwnRequests extends UsageStatsSummary { readonly purpose: RequestPurpose }
+export type UsageOwnRequests = UsageSessionStats["ownRequests"][number]
 
 export type UsageToolStats = typeof UsageToolStatsSchema.Type
 
-export interface UsageSessionStats {
-  readonly agent?: boolean
-  readonly sessionId: string
-  readonly asOf: number
-  readonly partial: boolean
-  readonly descendantCount: number
-  readonly direct: UsageStatsSummary
-  readonly descendants: UsageStatsSummary
-  readonly totals: UsageStatsSummary
-  readonly models: readonly UsageModelSummary[]
-  /** One entry for each kind that has a request, in one fixed order. A record without a kind counts in the totals alone. */
-  readonly ownRequests: readonly UsageOwnRequests[]
-  readonly tools: readonly UsageToolStats[]
-  readonly generation: GenerationStatistics
-}
+/** A rebuild can publish verified session totals before the request breakdown is ready. */
+export type UsageStatsReading = UsageSessionStats | typeof UsageStatsLoadingSchema.Type
+
+export type UsageSessionStats = typeof UsageSessionStatsSchema.Type
 
 /** Provider-reported prompt volume. Writes are uncached input, not cache hits;
  * output is kept separate because reasoning can overlap it. No input has no rate. */
@@ -155,10 +134,21 @@ export function statsTokenLines(summary: UsageStatsSummary, tools?: readonly Usa
 }
 
 /** The selected scope, and its cost split only when work below it made requests. */
-export function statsCosts(stats: UsageSessionStats, agent = stats.agent) {
+export function statsCosts(stats: UsageSessionStats, agent?: boolean): ReturnType<typeof detailedCosts>
+export function statsCosts(stats: UsageStatsReading, agent?: boolean): ReturnType<typeof detailedCosts> | undefined
+export function statsCosts(stats: UsageStatsReading, agent?: boolean) {
+  if (!stats.loading) return detailedCosts(stats, agent)
+  const { budget } = stats
+  if (!budget) return undefined
+  const amounts = usageAmounts({ estimatedBilledUsd: budget.totalBilledCost, includedValueUsd: budget.totalCost - budget.totalBilledCost })
+  return { scope: "Including subagents and workflows", updating: stats.updating, rows: [{ label: "Total", ...amounts }] }
+}
+
+function detailedCosts(stats: UsageSessionStats, agent = stats.agent) {
   const direct = agent ? "This agent" : "This session"
   const below = agent ? "Subagents" : "Subagents and workflows"
   return {
+    updating: stats.updating,
     scope: agent ? "This agent with its subagents" : "This session with its subagents and workflows",
     rows: [
       { label: "Total", ...usageAmounts(stats.totals) },
@@ -169,6 +159,16 @@ export function statsCosts(stats: UsageSessionStats, agent = stats.agent) {
     ],
   }
 }
+/** Never infer request counts or cache use from the verified token total. */
+export function statsOverview(stats: UsageStatsReading, ellipsis?: Ellipsis) {
+  if (!stats.loading) return { details: stats, priceUnavailable: stats.totals.priceUnavailable }
+  const { budget } = stats
+  return {
+    priceUnavailable: budget?.priceUnavailable,
+    pending: budget ? `${number(budget.totalTokens)} tokens · ${firstReadWords("Loading details", ellipsis)}` : firstReadWords("Loading statistics", ellipsis),
+  }
+}
+
 /** Shared comparison readings and coverage copy for descendant-scoped Stats. */
 export function generationSpeedLines(generation: GenerationStatistics) {
   const { totals } = generation
@@ -234,13 +234,15 @@ export function sumUsageTokens(values: readonly UsageTokens[]): UsageTokens {
 }
 
 /** One cache reading and recovery destination shared by client Status views. */
-export function usageStatsStatusRow(stats: UsageSessionStats | undefined): ModuleRow {
+export function usageStatsStatusRow(stats: UsageStatsReading | undefined): ModuleRow {
   let value = "Unavailable"
-  if (stats) {
+  if (stats?.loading) value = "Unavailable · Open Stats"
+  else if (stats) {
     const rate = usageTokenBreakdown(stats.totals.tokens).cacheHitRate
     value = stats.totals.cacheComplete
       ? `${rate === null ? "No usage yet" : `${Math.round(rate * 100)}% of input from cache`}${stats.partial ? " · partial" : ""}`
       : `Unavailable · ${USAGE_CACHE_UNAVAILABLE_REASON}`
+    if (stats.updating) value += " · last known"
   }
   return { id: USAGE_STATS_SURFACE, label: "Cache", value, action: { kind: "surface", id: USAGE_STATS_SURFACE } }
 }
@@ -253,13 +255,7 @@ export type UsageSpendPoint = typeof UsageSpendPointSchema.Type
 /** Spend points are oldest first. A metered account has only these, without quota windows. */
 export type UsageHistorySource = typeof UsageHistorySourceSchema.Type
 
-export interface UsageHistoryResult extends UsageProtocolMetadata {
-  readonly kind: "usage.history"
-  readonly range: UsageHistoryRange
-  readonly startMs: number
-  readonly endMs: number
-  readonly sources: readonly UsageHistorySource[]
-}
+export type UsageHistoryResult = typeof UsageHistoryResultSchema.Type
 
 export type UsageMutationResult = { readonly ok: true; readonly usage: UsageProtocolMetadata } | { readonly ok: false; readonly error: string }
 export type UsageApplyResetResult = { readonly kind: "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed" | "uncertain" | "stale" }
@@ -286,10 +282,20 @@ const UsageCoverageCountsFields = { attempts: NonNegativeInt, unmeasuredAttempts
 const UsageModelSummarySchema = Schema.Struct({ model: Schema.NonEmptyString, ...UsageCoverageCountsFields, tokens: UsageTokensSchema, estimatedBilledUsd: NonNegativeFinite, includedValueUsd: NonNegativeFinite, priceUnavailable: Schema.Boolean })
 const UsageStatsSummarySchema = Schema.Struct({ ...UsageCoverageCountsFields, tokens: UsageTokensSchema, estimatedBilledUsd: NonNegativeFinite, includedValueUsd: NonNegativeFinite, priceUnavailable: Schema.Boolean })
 const UsageToolStatsSchema = Schema.Struct({ name: Schema.NonEmptyString, calls: NonNegativeInt, errors: NonNegativeInt, blocked: NonNegativeInt, cancelled: NonNegativeInt, interrupted: NonNegativeInt, stopped: NonNegativeInt })
-const UsageSessionStatsSchema: Schema.Codec<UsageSessionStats> = Schema.Struct({
+const UsageStatsLoadingSchema = Schema.Struct({
+  sessionId: Schema.NonEmptyString, asOf: NonNegativeInt, loading: Schema.Literal(true), updating: Schema.optionalKey(Schema.Literal(true)),
+  budget: Schema.optionalKey(Schema.Struct({
+    totalCost: NonNegativeFinite, totalBilledCost: NonNegativeFinite, totalTokens: NonNegativeInt, priceUnavailable: Schema.Boolean,
+  })),
+})
+const UsageSessionStatsSchema = Schema.Struct({
+  loading: Schema.optionalKey(Schema.Literal(false)),
+  /** A completed reading while newer work is being counted. */
+  updating: Schema.optionalKey(Schema.Literal(true)),
   agent: Schema.optionalKey(Schema.Boolean), sessionId: Schema.NonEmptyString, asOf: NonNegativeInt, partial: Schema.Boolean, descendantCount: NonNegativeInt,
   direct: UsageStatsSummarySchema, descendants: UsageStatsSummarySchema, totals: UsageStatsSummarySchema,
   models: Schema.Array(UsageModelSummarySchema), tools: Schema.Array(UsageToolStatsSchema),
+  /** One entry per purpose, in fixed order. Requests without a purpose count in the totals alone. */
   ownRequests: Schema.Array(Schema.Struct({ purpose: RequestPurposeSchema, ...UsageStatsSummarySchema.fields })),
   generation: GenerationStatisticsSchema,
 })
@@ -336,7 +342,7 @@ const UsageAccountSourceSchema = Schema.Union([
   UsageAccountSourceBaseSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("subscription"), quotaAccounting: UsageQuotaAccountingSchema, observation: UsageSubscriptionObservationSchema, bankedResets: Schema.optionalKey(UsageBankedResetsSchema), allowanceCap: Schema.optionalKey(UsageAllowanceCapSchema) })),
   UsageAccountSourceBaseSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("metered"), spendMode: Schema.Literals(["direct_api", "aggregator"]), observation: Schema.optionalKey(UsageSubscriptionObservationSchema) })),
 ])
-const UsageAccountsResultSchema: Schema.Codec<UsageAccountsResult> = UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("usage.accounts"), ledgerHeldFrom: Schema.optionalKey(NonNegativeInt), sources: Schema.Array(UsageAccountSourceSchema) }))
+const UsageAccountsResultSchema = UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("usage.accounts"), ledgerHeldFrom: Schema.optionalKey(NonNegativeInt), sources: Schema.Array(UsageAccountSourceSchema) }))
 
 const UsageSpendSourceBaseSchema = Schema.Struct({ identity: Schema.optionalKey(Schema.NonEmptyString), sourceId: Schema.NonEmptyString, label: Schema.NonEmptyString, active: Schema.Boolean, spendModes: Schema.Array(SpendModeSchema), ...UsageCoverageCountsFields, tokens: UsageTokensSchema, estimatedBilledUsd: NonNegativeFinite, includedValueUsd: NonNegativeFinite, priceUnavailable: Schema.Boolean, models: Schema.Array(UsageModelSummarySchema) })
 const UsageSpendSourceSchema = Schema.Union([
@@ -349,7 +355,7 @@ const UsageHistoryResetMarkerSchema = Schema.Struct({ metricName: Schema.NonEmpt
 const UsageHistorySampleSchema = Schema.Struct({ hourStartMs: NonNegativeInt, observedAtMs: NonNegativeInt, plan: Schema.optionalKey(Schema.String), tier: Schema.optionalKey(Schema.String), providerStatus: ProviderStatusSchema, metrics: Schema.Array(SubscriptionUsageMetricSchema), spendSources: Schema.Array(SubscriptionUsageSpendSourceSchema) })
 const UsageSpendPointSchema = Schema.Struct({ hourStartMs: NonNegativeInt, billedUsd: Schema.Number, includedUsd: Schema.Number })
 const UsageHistorySourceSchema = Schema.Struct({ identity: Schema.optionalKey(Schema.NonEmptyString), sourceId: Schema.NonEmptyString, kind: Schema.Literals(["subscription", "metered"]), providerId: Schema.NonEmptyString, label: Schema.NonEmptyString, plan: Schema.optionalKey(Schema.String), tier: Schema.optionalKey(Schema.String), providerStatus: Schema.optionalKey(ProviderStatusSchema), spendSources: Schema.Array(SubscriptionUsageSpendSourceSchema), count: NonNegativeInt, samples: Schema.Array(UsageHistorySampleSchema), latest: Schema.Array(SubscriptionUsageMetricSchema), peak: Schema.Array(SubscriptionUsageMetricSchema), resetMarkers: Schema.Array(UsageHistoryResetMarkerSchema), spend: Schema.Array(UsageSpendPointSchema) })
-const UsageHistoryResultSchema: Schema.Codec<UsageHistoryResult> = UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("usage.history"), range: Schema.Literals(USAGE_HISTORY_RANGES), startMs: NonNegativeInt, endMs: NonNegativeInt, sources: Schema.Array(UsageHistorySourceSchema) }))
+const UsageHistoryResultSchema = UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("usage.history"), range: Schema.Literals(USAGE_HISTORY_RANGES), startMs: NonNegativeInt, endMs: NonNegativeInt, sources: Schema.Array(UsageHistorySourceSchema) }))
 
 const UsageAccountsQueryFields = { scope: RuntimeAuthStatusScopeSchema, asOf: Schema.optionalKey(NonNegativeInt), freshnessMs: Schema.optionalKey(NonNegativeInt) }
 const UsageSpendQueryFields = { scope: RuntimeAuthStatusScopeSchema, range: Schema.optionalKey(Schema.Literals(USAGE_HISTORY_RANGES)), asOf: Schema.optionalKey(NonNegativeInt) }
@@ -386,7 +392,15 @@ export const subscriptionUsageProtocol = defineProtocolModule({
   domains: [],
   queries: [
     defineProtocolQuery({ query: "usage.metadata", input: { scope: RuntimeAuthStatusScopeSchema }, result: UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("usage.metadata") })), deadline: "control" }),
-    defineProtocolQuery({ query: "usage.stats", input: { sessionId: Schema.NonEmptyString }, result: UsageSessionStatsSchema, deadline: "control" }),
+    defineProtocolQuery({
+      query: "usage.stats", input: { sessionId: Schema.NonEmptyString }, result: Schema.Union([UsageSessionStatsSchema, UsageStatsLoadingSchema]), deadline: "control", background: "delegated",
+      withExactBudget(stats: UsageStatsReading, budget: Extract<BudgetView, { totalsLoading: false }>): UsageStatsReading {
+        if (!stats.loading) return stats
+        const { sessionId, asOf } = stats
+        return { sessionId, asOf, loading: true, budget: { totalCost: budget.cost, totalBilledCost: budget.billedCost, totalTokens: budget.tokens, priceUnavailable: budget.priceUnavailable } }
+      },
+    }),
+    defineProtocolQuery({ query: "usage.settledTokens", input: { sessionId: Schema.NonEmptyString }, result: UsageTokensSchema, deadline: "output", background: "delegated" }),
     defineProtocolQuery({ query: "usage.accounts", input: UsageAccountsQueryFields, result: UsageAccountsResultSchema, deadline: "control" }),
     defineProtocolQuery({ query: "usage.spend", input: UsageSpendQueryFields, result: UsageSpendResultSchema, deadline: "control" }),
     defineProtocolQuery({ query: "usage.history", input: UsageHistoryQueryFields, result: UsageHistoryResultSchema, deadline: "control" }),

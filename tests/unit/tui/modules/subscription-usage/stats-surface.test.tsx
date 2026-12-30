@@ -4,14 +4,14 @@ import { expect, it, spyOn } from "bun:test"
 import { ScrollBoxRenderable, TextRenderable, type Renderable } from "@opentui/core"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
-import type { UsageSessionStats } from "../../../../../src/protocol/modules/subscription-usage.js"
+import type { UsageSessionStats, UsageStatsReading } from "../../../../../src/protocol/modules/subscription-usage.js"
 import { SUBSCRIPTION_VALUE_NOTE } from "../../../../../src/protocol/session/budget-protocol-types.js"
 const [{ testRender }, { createComponent, createSignal }, { ThemeProvider }, { createStatsSurface }, { createModalStack }] = await Promise.all([
   import("../../../../helpers/tui-render.js"), import("solid-js"), import("../../../../../src/tui/context/theme.js"),
   import("../../../../../src/tui/modules/subscription-usage/stats-surface.js"), import("../../../../../src/tui/components/modal-stack.js"),
 ])
 
-async function renderStats(read: (sessionId: string) => UsageSessionStats | Promise<UsageSessionStats>, size: { width: number; height: number }) {
+async function renderStats(read: (sessionId: string) => UsageStatsReading | Promise<UsageStatsReading>, size: { width: number; height: number }) {
   const [foregroundId, setForegroundId] = createSignal("session-a")
   const query = runtimeQuery({ "usage.stats": async ({ sessionId }) => ({ ...await read(sessionId), sessionId }) })
   const modal = createModalStack()
@@ -32,6 +32,36 @@ async function renderStats(read: (sessionId: string) => UsageSessionStats | Prom
   await settle()
   return { rendered, modal, setForegroundId, settle }
 }
+
+it("shows verified totals while details load, then fills them in on the next poll", async () => {
+  using start = spyOn(globalThis, "setInterval")
+  let answer: UsageStatsReading = { sessionId: "session-a", asOf: 1, loading: true }
+  const { rendered, modal, settle } = await renderStats(() => answer, { width: 80, height: 32 })
+  try {
+    const poll = start.mock.calls.find(call => call[1] === 2_000)?.[0]
+    if (typeof poll !== "function") throw new TypeError("Missing two-second Stats timer")
+    const initial = rendered.captureCharFrame()
+    expect(initial).toContain("Loading statistics...")
+    expect(initial).not.toMatch(/\$0|Requests|Models|Tools|not measured/)
+    answer = { ...answer, updating: true, budget: { totalCost: 3, totalBilledCost: 1, totalTokens: 1234, priceUnavailable: true } }
+    poll()
+    await settle()
+    const pending = rendered.captureCharFrame()
+    for (const part of ["Updating totals...", "Loading details...", "1,234 tokens", "$1.00", "~$2.00", "Some prices are unavailable."]) expect(pending).toContain(part)
+    answer = { loading: true, sessionId: answer.sessionId, asOf: 2, budget: answer.budget }
+    poll()
+    await settle()
+    expect(rendered.captureCharFrame()).not.toContain("Updating totals")
+    answer = busySession()
+    poll()
+    await settle()
+    expect(rendered.captureCharFrame()).toContain("Requests")
+    expect(rendered.captureCharFrame()).not.toContain("Loading details")
+  } finally {
+    modal.clear()
+    rendered.renderer.destroy()
+  }
+})
 
 it("keeps long model labels, rates, missing measurements and coverage readable at 80 columns", async () => {
   const summary = { attempts: 3, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens: { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 150 }, estimatedBilledUsd: 0.25, includedValueUsd: 0, priceUnavailable: false }

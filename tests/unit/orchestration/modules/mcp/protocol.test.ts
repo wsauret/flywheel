@@ -69,6 +69,7 @@ function protocolOver(manager: McpManager, options: { readonly enabled?: boolean
     publish: (input) => { patches.push(input); return { ...input, position: patches.length, prevPosition: patches.length - 1 } },
     snapshotPosition: () => 37,
     hasLiveSession: () => false,
+    backgroundQuery: async () => { throw new Error("Unexpected background query") },
     background: async () => { throw new Error("The MCP domain reads no background history") },
     modules: composeModuleServices([["mcp", service]]),
     enabled: () => options.enabled ?? true,

@@ -2,17 +2,25 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import assert from "node:assert/strict"
 import { resolve } from "node:path"
 import { asAsyncEventReadSurface, CorruptEventRowError, type EventStoreAppend, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { Database } from "bun:sqlite"
+import { heldSessionLineage, sessionSubtree } from "../../../../../src/orchestration/session/metadata/catalog/session-subtree.js"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import type { RequestPurpose } from "../../../../../src/infra/providers/llm/usage/request-purpose.js"
 import type { MeasuredUsageEntry as UsageEntry } from "../../../../../src/infra/providers/llm/usage/usage-entry.js"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
 import { createSessionStatsReader } from "../../../../../src/orchestration/modules/subscription-usage/session-stats.js"
-import { dbFile, readyBudget, removeIndexDirectories } from "../../session/_summary-index-fixtures.js"
+import { acquireSessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
+import { dbFile, readyBudget, removeIndexDirectories, sourceFor } from "../../session/_summary-index-fixtures.js"
 
 const SCRATCH = resolve("/scratch")
 
-afterEach(removeIndexDirectories)
+const indexes = new Set<ReturnType<typeof acquireSessionSummaryIndex>>()
+afterEach(async () => {
+  await Promise.all([...indexes].map(index => index.dispose()))
+  indexes.clear()
+  removeIndexDirectories()
+})
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 
@@ -25,6 +33,7 @@ function fixture() {
   const corrupt = new Set<string>()
   const reader = {
     capturePosition: source.capturePosition,
+    latestPosition: source.latestPosition,
     readPage: async (query: Parameters<typeof source.readPage>[0], upper: number, after: number, tolerant?: boolean) => {
       reads.push({ ...query, afterPosition: after })
       const page = await source.readPage(query, upper, after, tolerant)
@@ -75,9 +84,18 @@ function fixture() {
       executionCwd: SCRATCH, launchedFrom: { parentSessionId, toolUseId: `launch-${sessionId}` },
     })
   }
-  /** A reader over the same store with a new identity, as when a workspace closes and opens again. */
-  const reopen = () => createSessionStatsReader({ ...reader })
-  return { append, usage, tool, generation, child, reads, events, corrupt, reopen, stats: createSessionStatsReader(reader) }
+  const counter = countStateRequests(reader)
+  const file = dbFile()
+  const index = acquireSessionSummaryIndex(file, counter.reader)
+  indexes.add(index)
+  const read = createSessionStatsReader(() => index)
+  async function stats(id: string) {
+    await index.replay()
+    const result = await read(id)
+    assert.ok(!result.loading)
+    return result
+  }
+  return { append, usage, tool, generation, child, reads, events, corrupt, reader, counter, index, file, stats }
 }
 
 describe("session statistics", () => {
@@ -215,6 +233,10 @@ describe("session statistics", () => {
     expect(later).toMatchObject({ descendantCount: 1, direct: { attempts: 3 }, descendants: { attempts: 2 }, totals: { attempts: 5, estimatedBilledUsd: 17 } })
     expect(later.ownRequests.map(({ purpose, attempts, estimatedBilledUsd }) => [purpose, attempts, estimatedBilledUsd])).toEqual([["session-title", 2, 14], ["script-call", 2, 2]])
     expect((await f.stats("child")).ownRequests.map(({ purpose }) => purpose)).toEqual(["script-call"])
+    f.usage("workflow", 11, { owner: "workflow" })
+    f.corrupt.add(String(f.events.length))
+    await expect(f.stats("root")).rejects.toThrow("Some session records could not be read.")
+    expect((await f.stats("child")).totals.attempts).toBe(1)
   })
 
   test("skips an unreadable link or creation and reports each once per process by id and kind", async () => {
@@ -227,10 +249,13 @@ describe("session statistics", () => {
       const damaged = f.append("broken", "session.created", 6, "flywheel", {})
       f.corrupt.add(damaged)
       f.usage("child", 2)
-      expect(await f.stats("root")).toMatchObject({ descendantCount: 1, descendants: { tokens: { input: 2 } } })
+      const lineage = heldSessionLineage(f.reader)
+      expect(sessionSubtree(await lineage.replay(), "root")).toEqual(["root", "child"])
       f.usage("child", 3)
-      await f.stats("root")
-      expect(await f.reopen()("root")).toMatchObject({ descendantCount: 1 })
+      await lineage.replay()
+      expect(sessionSubtree(await heldSessionLineage({ ...f.reader }).replay(), "root")).toEqual(["root", "child"])
+      await expect(f.stats("root")).rejects.toThrow("Some session records could not be read.")
+      expect(await f.stats("child")).toMatchObject({ direct: { tokens: { input: 5 } } })
       expect(warn.mock.calls).toEqual([
         ["session lineage fact skipped", { sessionId: "root", eventId: link, eventType: "session.child.linked", eventVersion: 1, position: Number(link), reason: "schema-mismatch" }],
         ["session lineage fact skipped", { sessionId: "lost", eventId: creation, eventType: "session.created", eventVersion: 99, position: Number(creation), reason: "schema-mismatch" }],
@@ -291,8 +316,7 @@ describe("session statistics", () => {
   test("reads only what changed on each poll, whatever the descendant count", async () => {
     const polls = async (descendants: number) => {
       const f = fixture()
-      const counter = countStateRequests(asAsyncEventReadSurface(inMemoryEventReader(f.events)))
-      const stats = createSessionStatsReader(counter.reader)
+      const { stats, counter } = f
       for (let index = 0; index < descendants; index++) {
         f.child(`child-${index}`, "root")
         f.usage(`child-${index}`, 10 + index)
@@ -317,11 +341,120 @@ describe("session statistics", () => {
       expect(await poll()).toMatchObject({ descendantCount: descendants + 1, totals: { attempts: descendants + 2 }, tools: [{ name: "search", calls: descendants + 1, errors: 1 }] })
       return costs
     }
-    // Eighty descendants exceed the sixty-four projections the registry holds per family.
     const few = await polls(4)
     expect(await polls(80)).toEqual(few)
     // An idle poll folds nothing; a change folds its own facts and no history.
     expect(few.map(([, facts]) => facts)).toEqual([0, 1, 4])
+  })
+
+  test("tool results only change affected counts and do not invalidate catalog totals", async () => {
+    const f = fixture()
+    f.child("agent", "root")
+    f.usage("root", 1)
+    await f.index.replay()
+    const db = new Database(f.file)
+    try {
+      db.exec(`create table writes(name text);
+        create trigger count_changes after update on session_summary_metric when new.family='tool'
+        begin insert into writes values(new.session_id); end`)
+      f.tool("agent", 1, "ok")
+      expect((await f.index.readImmediate(["root"])).status).toBe("ready")
+      expect((await f.stats("root")).tools).toMatchObject([{ calls: 1, errors: 0 }])
+      expect(db.query("select * from writes").all()).toEqual([])
+      f.tool("agent", 2, "error")
+      expect((await f.stats("root")).tools).toMatchObject([{ calls: 2, errors: 1 }])
+      expect(db.query("select distinct name from writes order by name").all()).toEqual([{ name: "agent" }, { name: "root" }])
+    } finally { db.close() }
+  })
+
+  test.each([true, false])("settled tokens include new descendant usage without a rebuild owner (current: %s)", async current => {
+    const f = fixture()
+    f.usage("root", 1)
+    if (current) await f.index.replay()
+    f.child("child", "root")
+    f.usage("child", 2)
+    const executor = acquireSessionSummaryIndex(f.file, f.reader, { shared: false, rebuilds: false })
+    indexes.add(executor)
+    const tokens = await executor.readSettledTokens("root")
+    expect(tokens).toEqual({ input: 3, output: 4, cacheRead: 6, cacheWrite: 8, reasoning: 2, total: 7 })
+    f.usage("child", 3)
+    expect(await executor.readSettledTokens("root")).toMatchObject({ input: 6, output: 6, total: 12 })
+  })
+
+  test("shares concurrent opens and reads complete details after restart without a history page", async () => {
+    const f = fixture()
+    f.child("child", "root")
+    f.usage("child", 1)
+    f.generation("child", 1, "first", "high", 1000)
+    f.tool("child", 1, "blocked")
+    const counter = countStateRequests(asAsyncEventReadSurface(inMemoryEventReader(f.events)))
+    const file = dbFile()
+    const first = acquireSessionSummaryIndex(file, counter.reader)
+    try { await first.replay() } finally { await first.dispose() }
+    counter.take()
+    const index = acquireSessionSummaryIndex(file, counter.reader)
+    try {
+      const read = createSessionStatsReader(() => index)
+      const requests = Array.from({ length: 7 }, () => read("root"))
+      const results = await Promise.all(requests)
+      expect(results[0]).toMatchObject({ descendantCount: 1, totals: { attempts: 1 }, tools: [{ blocked: 1 }], generation: { totals: { measuredRequests: 1 } } })
+      expect(factsRead(counter.take())).toBe(0)
+      expect(new Set(requests).size).toBe(1)
+      expect(await read("child")).toMatchObject({ agent: true, direct: { attempts: 1 } })
+      expect(factsRead(counter.take())).toBe(0)
+      f.usage("child", 2)
+      expect(await read("root")).toMatchObject({ updating: true, totals: { attempts: 1 } })
+      await index.replay()
+      const latest = await read("root")
+      expect(latest).not.toHaveProperty("updating")
+      expect(latest).toMatchObject({ totals: { attempts: 2 } })
+    } finally { await index.dispose() }
+  })
+
+  test("shows only last known totals while the account rebuilds, then serves the complete breakdown", async () => {
+    const f = fixture()
+    f.usage("root", 2)
+    await f.index.replay()
+    await f.index.dispose()
+    const db = new Database(f.file)
+    try { db.exec("pragma user_version = 16") } finally { db.close() }
+    f.usage("root", 3)
+    const executor = acquireSessionSummaryIndex(f.file, f.reader, { shared: false, rebuilds: false })
+    indexes.add(executor)
+    const read = createSessionStatsReader(() => executor)
+    f.reads.length = 0
+    const loading = await read("root")
+    expect(loading).toMatchObject({ loading: true, updating: true, budget: { totalCost: 2, totalTokens: 4 } })
+    expect(loading).not.toHaveProperty("models")
+    expect(f.reads).toEqual([])
+    const account = acquireSessionSummaryIndex(f.file, f.reader)
+    indexes.add(account)
+    await account.replay()
+    expect(await read("root")).toMatchObject({ totals: { attempts: 2, estimatedBilledUsd: 5 } })
+  })
+
+  test("never publishes the page in the middle of a catch-up as a completed breakdown", async () => {
+    const f = fixture()
+    f.usage("root", 1)
+    f.usage("other", 4)
+    const history = sourceFor(f.events, 2)
+    const between: unknown[] = []
+    const index = acquireSessionSummaryIndex(dbFile(), history.source, {
+      yieldToNextTask: async () => { between.push(await read("root"), await read("other")) },
+    })
+    indexes.add(index)
+    const read = createSessionStatsReader(() => index)
+    await index.replay()
+    f.usage("root", 2)
+    f.usage("root", 3)
+    f.usage("other", 5)
+    history.append(...f.events.slice(2))
+    await index.replay()
+    expect(between).toMatchObject([
+      { updating: true, sessionId: "root", totals: { attempts: 1, estimatedBilledUsd: 1 } },
+      { updating: true, sessionId: "other", totals: { attempts: 1, estimatedBilledUsd: 4 } },
+    ])
+    expect(await read("root")).toMatchObject({ totals: { attempts: 3 } })
   })
 
   test("returns zero for an empty session", async () => {

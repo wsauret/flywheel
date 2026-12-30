@@ -398,8 +398,8 @@ describe("deleting chats in a retired format at open", () => {
       expect(totals?.errors).toEqual({})
       expect(totals?.budget?.totalCost).toBe(2)
       expect(query(resolveSessionSummaryDbFile(projectStateDir(p.root)), (db) => db.query("select session_id from session_summary_usage").all())).toEqual([{ session_id: p.kept.nested }])
+      expect(await createSessionStatsReader(() => summary)(p.kept.chat)).toMatchObject({ totals: { attempts: 1, estimatedBilledUsd: 2 } })
     } finally { await summary.dispose() }
-    expect(await createSessionStatsReader(reader)(p.kept.chat)).toMatchObject({ totals: { attempts: 1, estimatedBilledUsd: 2 } })
     const search = acquireConversationSearchIndex(resolveConversationSearchDbFile(projectStateDir(p.root)), reader, installedConversationDeletionFacts())
     try {
       const index = await search.through(store.currentPosition())

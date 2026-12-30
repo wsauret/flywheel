@@ -5,6 +5,7 @@ import { cloudAgentsProtocol } from "./modules/cloud-agents.js"
 import { bugReportsProtocol } from "./modules/bug-reports.js"
 import { sideQuestionProtocol } from "./modules/side-question.js"
 import { subscriptionUsageProtocol } from "./modules/subscription-usage.js"
+import type { BudgetView } from "./session/budget-protocol-types.js"
 import type { ModuleId } from "./runtime/module-ids.js"
 import type { Schema } from "effect"
 import { contextViewProtocol } from "./modules/context-view.js"
@@ -115,8 +116,23 @@ export function isProtocolModuleQuery(query: { readonly type: string }): query i
   return READS_BY_QUERY.has(query.type)
 }
 
-export function isProtocolBackgroundQuery(query: { readonly type: string }): query is ProtocolBackgroundQuery {
-  return BACKGROUND_QUERIES.has(query.type)
+type BudgetedQuery = ProtocolQueryRequest<Extract<ProtocolBackgroundQueryDeclaration, { withExactBudget: unknown }>>
+
+/** Whether the module uses exact account totals in its background answer. */
+export function isBudgetedModuleQuery(request: { readonly type: string }): request is BudgetedQuery {
+  const declaration = BACKGROUND_QUERIES.get(request.type)
+  return !!declaration && "withExactBudget" in declaration
+}
+
+/** Apply the module's own overlay only after its normal query has succeeded. */
+export function withModuleBudget(request: BudgetedQuery, result: ProtocolModuleQueryResult<BudgetedQuery["type"]>, budget: Extract<BudgetView, { totalsLoading: false }>) {
+  const declaration = BACKGROUND_QUERIES.get(request.type)
+  return declaration && "withExactBudget" in declaration ? declaration.withExactBudget(result, budget) : result
+}
+
+/** Only direct reads may bypass the live module's admission check. */
+export function isProtocolBackgroundQuery(query: { readonly type: string }): query is ProtocolQueryRequest<Extract<ProtocolBackgroundQueryDeclaration, { readonly background: true }>> {
+  return BACKGROUND_QUERIES.get(query.type)?.background === true
 }
 
 export function isProtocolModuleMutation(mutation: { readonly type: string }): mutation is ProtocolModuleMutation {

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
+import { isBudgetedModuleQuery, withModuleBudget } from "../../../../src/protocol/modules.js"
 import { Schema } from "effect"
-import { generationSpeedLines, ownRequestLines, subscriptionUsageProtocol, sumUsageCoverage, sumUsageTokens, usageCoverageText, usageTokenBreakdown, usageStatsStatusRow, type UsageSessionStats } from "../../../../src/protocol/modules/subscription-usage.js"
+import { generationSpeedLines, statsCosts, ownRequestLines, subscriptionUsageProtocol, sumUsageCoverage, sumUsageTokens, usageCoverageText, usageTokenBreakdown, usageStatsStatusRow, type UsageSessionStats } from "../../../../src/protocol/modules/subscription-usage.js"
 
 const generation = {
   basis: "O200kBase" as const, coverageComplete: false, models: [],
@@ -36,7 +37,14 @@ test("Status distinguishes missing history, no input, and a failed read", () => 
     direct: summary, descendants: summary, totals: summary, models: [], tools: [], ownRequests: [], generation,
   }
   expect(usageStatsStatusRow({ ...stats, totals: { ...summary, tokens: { ...summary.tokens, input: 12, cacheRead: 88 } } }).value).toBe("88% of input from cache")
+  expect(usageStatsStatusRow({ sessionId: "session", asOf: 1, loading: true }).value).toBe("Unavailable · Open Stats")
   expect(usageStatsStatusRow(stats).value).toBe("No usage yet")
+  expect(usageStatsStatusRow({ ...stats, updating: true }).value).toContain("last known")
+  for (const agent of [true, false]) {
+    const pending = statsCosts({ ...stats, agent, updating: true })
+    expect(pending.scope).toBe(statsCosts({ ...stats, agent }).scope)
+    expect(pending.updating).toBe(true)
+  }
   expect(usageStatsStatusRow({ ...stats, partial: true, totals: { ...stats.totals, cacheComplete: false } }).value).toBe("Unavailable · not reported for every request")
   expect(usageStatsStatusRow(undefined)).toMatchObject({ value: "Unavailable", action: { kind: "surface", id: "usage-stats" } })
 })
@@ -46,6 +54,19 @@ test("Stats codec requires generation evidence and validates measured values wit
   const decode = Schema.decodeUnknownSync(query.result, { onExcessProperty: "error" })
   const summary = { attempts: 0, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens: sumUsageTokens([]), estimatedBilledUsd: 0, includedValueUsd: 0, priceUnavailable: false }
   const stats = { sessionId: "session", asOf: 0, partial: false, descendantCount: 0, direct: summary, descendants: summary, totals: summary, models: [], tools: [], ownRequests: [{ purpose: "session-title" as const, ...summary }], generation }
+  const pending = { sessionId: "session", asOf: 1, loading: true } as const
+  expect(decode(pending)).toEqual(pending)
+  const verified = { ...pending, budget: { totalTokens: 100, totalCost: 2, totalBilledCost: 1, priceUnavailable: false } }
+  expect(decode(verified)).toEqual(verified)
+  const request = { type: "usage.stats", sessionId: "session" } as const
+  expect(isBudgetedModuleQuery(request)).toBe(true)
+  const exact = { totalsLoading: false, tokens: 100, cost: 2, billedCost: 1, priceUnavailable: false, contextPercent: 50, contextPromptTokens: 30 } as const
+  const stale = { ...pending, updating: true, budget: { ...verified.budget, totalTokens: 10 } } as const
+  expect(decode(stale)).toEqual(stale)
+  expect(withModuleBudget(request, stale, exact)).toEqual(verified)
+  expect(withModuleBudget(request, pending, exact)).toEqual(verified)
+  expect(withModuleBudget(request, stats, exact)).toBe(stats)
+  expect(() => decode({ ...verified, budget: { ...verified.budget, totalTokens: -1 } })).toThrow()
   expect(decode(stats)).toEqual(stats)
   expect(() => decode({ ...stats, ownRequests: [{ purpose: "unknown", ...summary }] })).toThrow()
   const measured = { outputTokens: 100, durationMs: 5000, measuredRequests: 1, unmeasuredRequests: 0, measuredBlocks: 1, excludedBlocks: 0, averageTokensPerSecond: 20 }

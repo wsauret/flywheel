@@ -579,8 +579,8 @@ function openAcpSession(channel: HeadlessChatChannel, sessionId: string, outboun
       } else {
         // Usage stats come from the Usage module; without it the response
         // carries no token counts.
-        const stats = await channel.client.query({ type: "usage.stats", sessionId }).catch(() => undefined)
-        lines.push(acpResult(id, { stopReason, ...(stats ? { usage: acpPromptUsage(stats.totals.tokens) } : {}) }))
+        const tokens = await channel.client.query({ type: "usage.settledTokens", sessionId }).catch(() => undefined)
+        lines.push(acpResult(id, { stopReason, ...(tokens ? { usage: acpPromptUsage(tokens) } : {}) }))
       }
     }
     send(() => lines)

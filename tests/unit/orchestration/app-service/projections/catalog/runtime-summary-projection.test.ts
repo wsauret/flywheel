@@ -310,6 +310,12 @@ describe("runtime summary projection", () => {
     }
     try {
       await projection.admit(["parent"])
+      requests.length = 0
+      listener?.(["tool.input.completed", "tool.result.recorded", "model.requested"].map(type => ({ ...usage("agent"), type })))
+      await Bun.sleep(0)
+      await projection.settled()
+      expect(placementCalls).toEqual(["observe"])
+      expect(requests).toEqual([])
       expect(await refreshed("workflow")).toEqual([["parent"]])
       expect(projection.view("parent")).toEqual({ totalsLoading: false, row: readyRow("parent", 20) })
       expect(await refreshed("agent")).toEqual([["parent"]])

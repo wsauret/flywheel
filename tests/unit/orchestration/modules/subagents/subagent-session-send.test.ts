@@ -58,6 +58,7 @@ async function project(resume: (childSessionId: string) => Promise<{ readonly ou
     snapshotPosition: bus.snapshotPosition,
     hasLiveSession: () => false,
     openChatRunner: async () => { throw new Error("Resume must not open the parent") },
+    backgroundQuery: async () => { throw new Error("Unexpected background query") },
     background: async () => { throw new Error("a message reads no background history") },
     modules: composeModuleServices([["subagents", {
       resume: async (childSessionId: string) => {
@@ -259,6 +260,7 @@ describe("the registered Resume route", () => {
         manager: harness.manager, sessionStore: harness.sessionStore, interruptSession: async () => false,
         definitions: repoDefinitions(), onStored: harness.store.onStored, publish: bus.publish, snapshotPosition: bus.snapshotPosition,
         hasLiveSession: () => false, openChatRunner: async () => { throw new Error("Resume must not activate the parent") },
+        backgroundQuery: async () => { throw new Error("Unexpected background query") },
         background: async () => { throw new Error("Resume reads no background snapshot") }, modules: composeModuleServices([["subagents", service]]),
       }, () => ["subagents"])
       try {

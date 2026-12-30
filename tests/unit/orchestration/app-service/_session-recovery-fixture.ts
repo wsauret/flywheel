@@ -147,6 +147,7 @@ export async function interruptChild(ctx: SupervisorTestContext, writer: AsyncEv
     publish: bus.publish,
     snapshotPosition: bus.snapshotPosition,
     hasLiveSession: () => false,
+    backgroundQuery: async () => { throw new Error("Unexpected background query") },
     background: async () => { throw new Error("The interrupt reads no background history") },
     modules: NO_MODULE_SERVICES,
   }, () => [subagentsModule.id])

@@ -38,7 +38,7 @@ import { isUnreadChatsMutation } from "../../../../protocol/session/unread-proto
 import { replaceOwnedCatalogErrors } from "./catalog-error-ownership.js"
 import { dispatchProjectInterrupt, type ProjectInterruptOptions } from "./project-control-interrupt.js"
 import { gitCursor } from "../../../../protocol/git/git-protocol-types.js"
-import { repeatsOnConnection } from "../../../../protocol/modules.js"
+import { isBudgetedModuleQuery, repeatsOnConnection, withModuleBudget } from "../../../../protocol/modules.js"
 
 /** The account's update coordinator, as one project serves it. */
 export type ProjectUpdates = Pick<AccountUpdates, "status" | "setAutoInstall" | "subscribe">
@@ -518,6 +518,11 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     if (request.type === "sessionDetailSnapshot") {
       totals.show(request.sessionIds)
       return details.snapshot(connection, request.sessionIds, syncCatalog)
+    }
+    if (isBudgetedModuleQuery(request)) {
+      const result = await queryRaw(request, queryOptions)
+      const budget = totals.budget(request.sessionId, { totalsLoading: true })
+      return budget.totalsLoading ? result : withModuleBudget(request, result, budget)
     }
     if (request.type === "budgetSnapshot") {
       totals.show(request.sessionIds)

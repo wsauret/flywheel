@@ -3,7 +3,7 @@ import { createMemo, createSignal, Index, onCleanup, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { currentOf, type Held, IDLE, isReading, shownOf, standsIn } from "../../../protocol/runtime/reading.js"
-import { generationSpeedLines, ownRequestLines, USAGE_SPEND_SURFACE, type UsageSessionStats, statsCosts, usageAmounts, USAGE_STATS_COMMAND_NAME } from "../../../protocol/modules/subscription-usage.js"
+import { generationSpeedLines, ownRequestLines, USAGE_SPEND_SURFACE, type UsageStatsReading, statsCosts, statsOverview, usageAmounts, USAGE_STATS_COMMAND_NAME } from "../../../protocol/modules/subscription-usage.js"
 import { MONEY_SPENT, SUBSCRIPTION_VALUE, SUBSCRIPTION_VALUE_NOTE } from "../../../protocol/session/budget-protocol-types.js"
 import { Button } from "../../components/controls/button.js"
 import { ModalFrame } from "../../components/modal/modal-frame.js"
@@ -30,7 +30,7 @@ export function createStatsSurface(host: TuiControllerHost): () => void {
   const [modelsOpen, setModelsOpen] = createSignal(false)
   const [toolsOpen, setToolsOpen] = createSignal(false)
   const client = { query: host.client.query, onLane: host.onLane }
-  const stats = createReading<UsageSessionStats>(client, () => {
+  const stats = createReading<UsageStatsReading>(client, () => {
     // oxlint-disable-next-line solid/reactivity -- boundary: a read asks for the session that its key names.
     const id = sessionId()
     return id === undefined ? undefined : { key: id, read: () => client.query({ type: "usage.stats", sessionId: id }) }
@@ -38,11 +38,15 @@ export function createStatsSurface(host: TuiControllerHost): () => void {
   /** The session that the timer reads now. */
   const [polled, setPolled] = createSignal<string>()
   /** A read of the timer's own keeps what the frame says, so a mark never comes and goes with each one. */
-  const reading = createMemo<Held<UsageSessionStats>>((previous) => {
+  const reading = createMemo<Held<UsageStatsReading>>((previous) => {
     const next = stats.held()
     return polled() !== undefined && polled() === sessionId() && isReading(next) && !standsIn(next) && !standsIn(previous) ? previous : next
   }, IDLE)
-  const data = () => shownOf(reading())
+  const overview = createMemo(() => {
+    const value = shownOf(reading())
+    return value && { ...statsOverview(value, "..."), costs: statsCosts(value) }
+  })
+  const data = () => overview()?.details
   /** `text` as it is, or without its letters and digits while another session's statistics stand in. Every text that
    *  depends on the session goes through here, and only labels that read the same for each session do not. Each
    *  character keeps its cell and every space and hyphen stays, so no line wraps in another place. */
@@ -74,12 +78,8 @@ export function createStatsSurface(host: TuiControllerHost): () => void {
     setPolled((current) => current === id ? undefined : current)
   }
   /** Opens or closes a list of the session in front. It waits while another session's statistics stand in. */
-  const toggle = (set: typeof setModelsOpen) => { if (currentOf(reading())) set((open) => !open) }
+  const toggle = (set: typeof setModelsOpen) => { if (currentOf(reading()) && data()) set((open) => !open) }
   const close = () => entry?.close()
-  const costs = createMemo(() => {
-    const value = data()
-    return value && statsCosts(value)
-  })
   const cleanup = () => {
     if (timer !== undefined) clearInterval(timer)
     timer = undefined
@@ -95,19 +95,21 @@ export function createStatsSurface(host: TuiControllerHost): () => void {
     return <ModalFrame title={USAGE_STATS_COMMAND_NAME} width={modalWidth()} onClose={close} gap={1}>
       <scrollbox ref={(element: ScrollBoxRenderable) => scroll.attach(element)} maxHeight={listMaxHeight() - (modalWidth() < 64 ? 2 : 0)} viewportCulling={true} contentOptions={{ minHeight: 0 }}>
         <box flexDirection="column" gap={1}>
-          <ReadingView of={reading()} what="statistics" idle={<text fg={theme.textMuted}>Open a session to see its statistics.</text>} retry={{ hotkey: "r", run: refresh }}>{(value) =>
+          <ReadingView of={reading()} what="statistics" idle={<text fg={theme.textMuted}>Open a session to see its statistics.</text>} retry={{ hotkey: "r", run: refresh }}>{() =>
             <box flexDirection="column" gap={1}>
-              <Show when={costs()}>{(cost) => <box flexDirection="column">
+              <Show when={overview()?.costs}>{(cost) => <box flexDirection="column">
                 <text fg={theme.textMuted}>{masked(cost().scope)}</text>
+                <Show when={cost().updating}><text fg={theme.textMuted}>Updating totals...</text></Show>
                 <Show when={!narrow()}><text fg={theme.textMuted}>{`${MONEY_SPENT.label.padStart(42)}  ${SUBSCRIPTION_VALUE.label}`}</text></Show>
                 <Key each={cost().rows} by="label">{(row) => <text fg={theme.text} attributes={row().label === "Total" ? BOLD : undefined}>{narrow()
                   ? `${cost().rows.length > 1 ? `${costLabel(row().label)}\n  ` : ""}${MONEY_SPENT.label}  ${masked(row().spent)}\n${cost().rows.length > 1 ? "  " : ""}${SUBSCRIPTION_VALUE.label}  ${masked(row().value)}`
                   : `${costLabel(row().label).padEnd(26)}${masked(row().spent).padStart(16)}  ${masked(row().value).padStart(18)}`}</text>}</Key>
                 <text fg={theme.textMuted}>{SUBSCRIPTION_VALUE_NOTE}</text>
-                <Show when={value().partial}><Warning text="Some usage is missing." /></Show>
-                <Show when={value().totals.priceUnavailable}><Warning text="Some prices are unavailable." /></Show>
+                <Show when={data()?.partial}><Warning text="Some usage is missing." /></Show>
+                <Show when={overview()?.priceUnavailable}><Warning text="Some prices are unavailable." /></Show>
               </box>}</Show>
-              <UsageTokenLines summary={value().totals} tools={value().tools} masked={masked} />
+              <Show when={overview()?.pending}>{(line) => <text fg={theme.textMuted}>{masked(line())}</text>}</Show>
+              <Show when={data()}>{(value) => <UsageTokenLines summary={value().totals} tools={value().tools} masked={masked} />}</Show>
               <Show when={generation()}>{(speed) => <box flexDirection="column">
                 <Show when={speed().rows.length} fallback={<text fg={theme.text}>{`Token speed ${masked("not measured")}`}</text>}>
                   <text fg={theme.text} attributes={BOLD}>Token speed</text>
@@ -120,13 +122,13 @@ export function createStatsSurface(host: TuiControllerHost): () => void {
                 <text fg={theme.text} attributes={BOLD}>{own().heading}</text>
                 <Key each={own().rows} by="purpose">{(row) => <text fg={theme.text}>{`${row().label}, ${masked(row().value)}`}</text>}</Key>
               </box>}</Show>
-              <Show when={modelsOpen()}><Key each={value().models} by="model">{(model) => <box flexDirection="column">
+              <Show when={modelsOpen()}><Key each={data()?.models} by="model">{(model) => <box flexDirection="column">
                 <text fg={theme.text} attributes={BOLD}>{masked(model().model)}</text>
                 <text fg={theme.textMuted}>{`${MONEY_SPENT.label} ${masked(usageAmounts(model()).spent)} · ${SUBSCRIPTION_VALUE.label} ${masked(usageAmounts(model()).value)}`}</text>
                 <Show when={model().priceUnavailable}><Warning text="Price unavailable" /></Show>
                 <UsageTokenLines summary={model()} masked={masked} />
               </box>}</Key></Show>
-              <Show when={toolsOpen()}><Key each={value().tools} by="name">{(tool) => <box flexDirection="column">
+              <Show when={toolsOpen()}><Key each={data()?.tools} by="name">{(tool) => <box flexDirection="column">
                 <text fg={theme.text}>{masked(`${tool().name}  ${tool().calls.toLocaleString("en-US")} calls · ${tool().errors.toLocaleString("en-US")} failed`)}</text>
                 <Show when={tool().blocked + tool().cancelled + tool().interrupted + tool().stopped > 0}><text fg={theme.textMuted}>{masked(`${tool().blocked} blocked · ${tool().cancelled} cancelled · ${tool().interrupted} interrupted · ${tool().stopped} stopped`)}</text></Show>
               </box>}</Key></Show>

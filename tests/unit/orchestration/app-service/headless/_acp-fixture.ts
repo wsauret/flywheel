@@ -6,7 +6,7 @@ import type { BudgetView } from "../../../../../src/protocol/session/budget-prot
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 import type { AcpElicitationReply, AcpResult, AcpSessionUpdate } from "../../../../../src/protocol/rpc/acp.js"
 import type { ModelSelectionEffort } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
-import type { UsageSessionStats } from "../../../../../src/protocol/modules/subscription-usage.js"
+import type { UsageTokens } from "../../../../../src/protocol/modules/subscription-usage.js"
 import type { PendingQuestionView } from "../../../../../src/protocol/session/question-protocol-types.js"
 import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import type { ChatSettlementOutcome, ChatTurnEnding } from "../../../../../src/protocol/session/chat-settlement-protocol-types.js"
@@ -35,15 +35,7 @@ interface Inbound {
   readonly params: object
 }
 
-const SUMMARY = {
-  attempts: 2, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true,
-  tokens: { input: 100, output: 40, cacheRead: 900, cacheWrite: 0, reasoning: 10, total: 1040 },
-  estimatedBilledUsd: 0, includedValueUsd: 0.25, priceUnavailable: false,
-}
-const STATS: UsageSessionStats = {
-  sessionId: "root", asOf: 0, partial: false, descendantCount: 0, direct: SUMMARY, descendants: SUMMARY, totals: SUMMARY, models: [], tools: [], ownRequests: [],
-  generation: { basis: "O200kBase", totals: { outputTokens: 0, durationMs: 0, measuredRequests: 0, unmeasuredRequests: 0, measuredBlocks: 0, excludedBlocks: 0, averageTokensPerSecond: null }, coverageComplete: true, models: [] },
-}
+const TOKENS = { input: 100, output: 40, cacheRead: 900, cacheWrite: 0, reasoning: 10, total: 1040 }
 
 /** The directory the agent runs in, which session/new must name. */
 export const CWD = tmpdir()
@@ -71,6 +63,7 @@ interface Seat {
 }
 
 interface FixtureOptions {
+  readonly settledTokens?: (id: string) => Promise<UsageTokens>
   /** The client advertises form elicitation. */
   readonly forms?: boolean
   /** The saved chat's output before the client attaches. */
@@ -187,7 +180,7 @@ export function acpFixture(onTurn: (turn: { readonly command: FrontendMutation; 
         return { blockId: request.blockId, ...(block?.kind === "tool" && block.content !== undefined ? { content: block.content } : {}) }
       },
       questionSnapshot: async (request) => ({ snapshotPosition: 0, views: request.sessionIds.map((sessionId) => ({ sessionId, view: state === "input_required" ? asks : null })) }),
-      "usage.stats": async () => STATS,
+      "usage.settledTokens": async ({ sessionId }) => options.settledTokens?.(sessionId) ?? TOKENS,
       sessionDetail: async (request) => ({ view: request.sessionId === "root" ? detailView(catalogRow("root", "Saved chat")) : null }),
       modelOptions: async ({ slot }) => [
         ...MODELS.map((entry) => ({ slot, model: entry.model, label: entry.label, selectable: true, current: entry.model === seat.model, efforts: entry.efforts, effort: entry.efforts[0] ?? seat.effort, providers: [] })),

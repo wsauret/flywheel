@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import type { BudgetView } from "./session/budget-protocol-types.js"
 import type { exactStruct } from "../infra/guards/exact-struct.js"
 import type { ModuleId } from "./runtime/module-ids.js"
 import type { QuickAccessSurface, SettingLink } from "./settings/setting-catalog.js"
@@ -88,9 +89,11 @@ export interface ProtocolQuery<Query extends string, Input extends Schema.Struct
   readonly input?: Input
   readonly result: Schema.Codec<Result>
   readonly deadline: "control" | "output"
-  /** The answer comes from durable history alone, so the background Worker reads it and the project's event loop does
-   *  none of its work. The module states the reader beside those of its background domains. */
-  readonly background?: true
+  /** A background Worker reads durable history. With true, route directly to it.
+   *  With "delegated", the live module must admit the request first. */
+  readonly background?: true | "delegated"
+  /** An admitted session read can use the account's already held exact totals. */
+  withExactBudget?(result: Result, budget: Extract<BudgetView, { totalsLoading: false }>): Result
 }
 
 type AnyProtocolQuery = ProtocolQuery<string, Schema.Struct.Fields, unknown>
@@ -385,11 +388,11 @@ export function protocolDomainNames<D extends AnyProtocolDomain, Scope extends "
     .map((domain) => domain.domain)
 }
 
-export type ProtocolBackgroundQueryOf<Modules extends readonly ProtocolModule[]> = Extract<ProtocolQueryOf<Modules>, { readonly background: true }>
+export type ProtocolBackgroundQueryOf<Modules extends readonly ProtocolModule[]> = Extract<ProtocolQueryOf<Modules>, { readonly background: true | "delegated" }>
 
 /** The module queries a background Worker answers. */
 export function protocolBackgroundQueries<const Modules extends readonly ProtocolModule[]>(modules: Modules): readonly ProtocolBackgroundQueryOf<Modules>[] {
-  return protocolQueries(modules).filter((query): query is ProtocolBackgroundQueryOf<Modules> => query.background === true)
+  return protocolQueries(modules).filter((query): query is ProtocolBackgroundQueryOf<Modules> => query.background !== undefined)
 }
 
 /** The domains a background Worker can answer from durable history. */

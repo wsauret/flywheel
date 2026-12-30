@@ -72,6 +72,7 @@ async function project() {
     manager, sessionStore, definitions: repoDefinitions(), modules: NO_MODULE_SERVICES,
     publish: bus.publish, snapshotPosition: bus.snapshotPosition, onStored: store.onStored,
     hasLiveSession: () => false, interruptSession: async () => { throw new Error("Unexpected interrupt") },
+    backgroundQuery: async () => { throw new Error("Unexpected background query") },
     background: async () => { throw new Error("Unexpected background read") },
     openCommandHost: async (id) => await supervisor.activateSession(id, { forCommand: true }) ? sessionStore.get(id)?.runner ?? undefined : undefined,
   }, () => selection.enabled ? ["bash"] : [])

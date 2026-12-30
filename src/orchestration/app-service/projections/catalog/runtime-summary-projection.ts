@@ -100,7 +100,7 @@ export function createRuntimeSummaryProjection(deps: RuntimeSummaryProjectionDep
    *  rejects with that error, and the held summaries stay as they were. */
   current(sessionIds: readonly string[]): Promise<void>
 } {
-  const relevantFactTypes: ReadonlySet<string> = new Set(sessionSummaryFactTypes())
+  const relevantFactTypes: ReadonlySet<string> = new Set(sessionSummaryFactTypes("catalog"))
   const held = new Map<string, RuntimeSummaryView>()
   const heldErrors = new Map<string, readonly SessionCatalogError[]>()
   const listeners = new Set<(sessionIds: readonly string[]) => void>()

@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite"
 import { mkdirSync } from "node:fs"
 import { basename, dirname, resolve } from "node:path"
 
+import { SLOW_UNIT_BUDGET_MS } from "../../../../../infra/diagnostics/event-loop-lag.js"
 import { DebugLog } from "../../../../../infra/diagnostics/debug-log.js"
 import { Log } from "../../../../../infra/diagnostics/log.js"
 import type { AsyncEventReadSurface } from "../../../../../infra/substrate/store/event-store-types.js"
@@ -21,10 +22,14 @@ import {
   readSummaryWatermark,
   resetSessionSummaryIndex,
   sessionSummaryRebuilds,
+  sessionSummaryKind,
+  readSummaryErrors,
   updateSummaryWatermark,
   type SummaryReset,
 } from "./session-summary-index-sql.js"
 import { createReplayLocalSummaries } from "./session-summary-replay-cache.js"
+import { DETAIL_INPUTS } from "./session-summary-details.js"
+import { holdSummaryMetrics, releaseSummaryMetrics, readSummaryMetrics, readSummaryTokens, type SummaryRow } from "./session-summary-metrics.js"
 import { createScopedSummaries } from "./session-summary-scoped.js"
 
 const log = Log.create({ service: "session-summary-index" })
@@ -76,7 +81,17 @@ export interface SessionSummaryRead {
  *  that needs them, and `rebuilt` waits for the end of the rebuild. */
 export type TotalsWanted = "now" | "rebuilt"
 
+type SummaryDetails =
+  | { readonly loading: true; readonly budget?: SessionSummary["budget"] }
+  | { readonly loading: false; readonly updating: boolean; readonly kind: string | undefined; readonly rows: readonly SummaryRow[] }
+
 export interface SessionSummaryIndex {
+  /** Reads token buckets through a captured position for a settled result.
+   *  Unlike an interactive read it waits for catch-up, or folds only this
+   *  session and its descendants while a rebuild is pending. */
+  readSettledTokens(sessionId: string): Promise<ReturnType<typeof readSummaryTokens>>
+  /** Reads a complete indexed breakdown, or only known totals while it catches up. Never waits for replay. */
+  readDetails(sessionId: string): Promise<SummaryDetails>
   /** Runs one bounded head probe for each summary fact type plus a source-position capture, reads committed derived state, and starts stale replay without waiting for it. */
   readImmediate(sessionIds: readonly string[]): Promise<SessionSummaryRead>
   /** Resolves once every one of the sessions has exact totals, or this
@@ -163,6 +178,20 @@ export function acquireSessionSummaryIndex(
   const replays = (): boolean => rebuilds || !index.rebuilding()
 
   return {
+    async readSettledTokens(sessionId) {
+      for (;;) {
+        if (cancelled) throw new Error("Session summary reader stopped")
+        if (!index.rebuilding()) await replay()
+        const tokens = index.settledTokens(sessionId) ?? await index.scoped.foldTokens(sessionId)
+        if (tokens) return tokens
+      }
+    },
+    async readDetails(sessionId) {
+      const { stale } = await index.freshness("all")
+      const result = index.readDetails(sessionId, stale)
+      if ((stale || result.loading) && replays()) startReplay()
+      return result
+    },
     async readImmediate(sessionIds) {
       const result = await read(sessionIds)
       if (result.status === "loading" && replays()) startReplay()
@@ -285,7 +314,7 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
   const deletionTypes = storedDeletionFacts().types
   const settledDeletions = createSettledDeletions(source, deletionTypes, betweenPages)
 
-  async function sourceHeads(): Promise<{ source: number; relevant: number; deletion: number }> {
+  async function sourceHeads(scope: "all" | "catalog" = "all"): Promise<{ source: number; relevant: number; deletion: number }> {
     const end = initial ? timeline.begin("sourceHeads") : undefined
     try {
       const latestPosition = source.latestPosition
@@ -298,7 +327,7 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
       // history grows.
       const [sourcePosition, ...heads] = await Promise.all([
         source.capturePosition(),
-        ...sessionSummaryFactTypes().map((type) => latestPosition.call(source, type)),
+        ...sessionSummaryFactTypes(scope).map((type) => latestPosition.call(source, type)),
       ])
       end?.("ready", { heads: heads.length + 1 })
       const deletion = Math.max(0, ...heads.slice(-deletionTypes.length))
@@ -332,12 +361,13 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
     }
   }
 
-  async function freshness(): Promise<{ watermark: number; stale: boolean }> {
-    const heads = await sourceHeads()
+  async function freshness(scope: "all" | "catalog" = "catalog"): Promise<{ watermark: number; stale: boolean }> {
+    const full = scope === "all" || rebuilding()
+    const heads = await sourceHeads(full ? "all" : "catalog")
     const watermark = await validatedWatermark(heads.source)
     const stale = heads.relevant > watermark
-    if (!stale) endRebuild(heads.relevant)
-    return { watermark, stale }
+    if (!stale && full) endRebuild(heads.relevant)
+    return { watermark, stale: stale || rebuilding() }
   }
 
   async function replay(cancelled: () => boolean): Promise<void> {
@@ -350,21 +380,28 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
     const deleted = await settledDeletions(Math.min(upper, heads.deletion))
     if (rebuilding()) progress ??= { startedAt: performance.now(), fromPosition: position, facts: 0 }
     const local = createReplayLocalSummaries(db)
-    while (position < upper && !cancelled()) {
+    const types = [...summaryInputs(), ...DETAIL_INPUTS]
+    // A rebuild can spend several task budgets on one read. Keep the
+    // uncommitted suffix until the accepted page ends, even on cancellation.
+    let pending: Awaited<ReturnType<AsyncEventReadSurface["readPage"]>> | undefined
+    while (position < upper && (pending || !cancelled())) {
       // Wall time includes the intervals that the OS runs other work on this
       // core. Thread CPU time is the page's own work, which the page bounds.
       const taskStarted = performance.now()
       const taskCpuStarted = process.threadCpuUsage()
-      const endRead = initial ? timeline.begin("readPage") : undefined
-      let page: Awaited<ReturnType<AsyncEventReadSurface["readPage"]>>
-      try {
-        page = await source.readPage({ types: summaryInputs() }, upper, position, true)
-        endRead?.("ready", { pages: 1, facts: page.facts.length })
-      } catch (error) {
-        endRead?.("failed")
-        throw error
+      if (!pending) {
+        const endRead = initial ? timeline.begin("readPage") : undefined
+        try {
+          pending = await source.readPage({ types }, upper, position, true, "deferred")
+          endRead?.("ready", { pages: 1, facts: pending.facts.length })
+        } catch (error) {
+          endRead?.("failed")
+          throw error
+        }
       }
-      const next = page.continuationPosition ?? upper
+      const page = pending
+      const pageEnd = page.continuationPosition ?? upper
+      let count = 0
       const expected = position
       const endTransaction = initial ? timeline.begin("transaction") : undefined
       let committed: Awaited<ReturnType<typeof commitPage>>
@@ -373,6 +410,7 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
         let finishes = false
         let leaves = false
         committed = await commitPage(db, () => {
+          count = 0
           local.beginPage()
           // Another process can reset the index between two pages. The rest
           // of the history then belongs to the owner of the rebuild.
@@ -381,10 +419,22 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
           if (leaves) return expected
           const current = readSummaryWatermark(db)
           if (current !== expected) return current ?? 0
+          const held = !runs && !metricsComplete(db)
+          if (!runs && !held && pageEnd < upper) holdSummaryMetrics(db)
+          if (held && pageEnd >= upper) releaseSummaryMetrics(db)
+          // Only rebuilds hide all new rows until the end. Catch-up pages
+          // publish their prior groups according to the page boundary above.
+          const deadline = performance.now() + SLOW_UNIT_BUDGET_MS
+          let next = pageEnd
           for (const event of page.facts) {
-            if (!deleted.has(event.sessionId)) foldSummaryEvent(db, local, event)
+            if (!deleted.has(event.sessionId)) foldSummaryEvent(db, local, event, true)
+            count++
+            if (runs && count < page.facts.length && performance.now() >= deadline) {
+              next = event.position
+              break
+            }
           }
-          if (!updateSummaryWatermark(db, expected, next)) return readSummaryWatermark(db) ?? 0
+          if (!updateSummaryWatermark(db, expected, next, next >= upper)) return readSummaryWatermark(db) ?? 0
           folded = true
           finishes = runs && next >= upper
           if (finishes) endSessionSummaryRebuild(db)
@@ -392,23 +442,27 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
         })
         if (folded) local.keepPage()
         else local.forget()
-        if (progress && folded) progress.facts += page.facts.length
+        if (progress && folded) progress.facts += count
         if (finishes) {
           scoped.discard()
-          recordEnd(next)
+          recordEnd(committed.position)
         }
-        endTransaction?.("ready", { pages: 1, facts: page.facts.length })
+        endTransaction?.("ready", { pages: 1, facts: count })
         if (leaves) return
       } catch (error) {
         endTransaction?.("failed")
         throw error
       }
       position = committed.position
+      // A competing writer can advance past our slice or reset the index.
+      pending = position > expected && position < pageEnd
+        ? { ...page, facts: page.facts.filter(event => event.position > committed.position) }
+        : undefined
       const taskCpu = process.threadCpuUsage(taskCpuStarted)
       DebugLog.record({
         type: "session.summary.page",
         payload: {
-          facts: page.facts.length,
+          facts: count,
           fromPosition: expected,
           throughPosition: position,
           transactionMs: committed.transactionMs,
@@ -417,7 +471,7 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
           taskCpuMs: (taskCpu.user + taskCpu.system) / 1000,
         },
       })
-      if (cancelled() || position >= upper) break
+      if ((!pending && cancelled()) || position >= upper) break
       const endYield = initial ? timeline.begin("yield") : undefined
       try {
         await betweenPages()
@@ -428,6 +482,39 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
       }
     }
     if (cancelled() && position < upper) finishInitial("incomplete")
+  }
+
+  function settledTokens(sessionId: string) {
+    const db = open()
+    return db.transaction(() => {
+      if (sessionSummaryRebuilds(db)) return undefined
+      const errors = readSummaryErrors(db, sessionId)
+      if (errors.budget || errors.descendants) throw new Error("Some session records could not be read.")
+      const prior = !metricsComplete(db) && !!db.query("select 1 from session_summary_prior where session_id = ?").get(sessionId)
+      return readSummaryTokens(db, sessionId, prior)
+    })()
+  }
+
+  function readDetails(sessionId: string, stale: boolean): SummaryDetails {
+    if (!reader) throw new Error("Session summary reader did not open")
+    const db = reader
+    return db.transaction((): SummaryDetails => {
+      // A different worker may reset the index after the head probes.
+      if (sessionSummaryRebuilds(db)) {
+        const budget = scoped.known(sessionId)?.budget ?? readLastKnownTotals(db, sessionId)?.budget
+        return { loading: true, budget }
+      }
+      const complete = metricsComplete(db)
+      const prior = complete ? null : db.query<{ kind: string | null }, [string]>("select kind from session_summary_prior where session_id = ?").get(sessionId)
+      const errors = readSummaryErrors(db, sessionId)
+      const rows = readSummaryMetrics(db, sessionId, !!prior)
+      if (errors.budget || errors.descendants || rows.some(row => row.damaged)) {
+        throw new Error("Some session records could not be read.")
+      }
+      const kind = prior ? prior.kind ?? undefined : sessionSummaryKind(db, sessionId)
+      if ((stale || !complete) && kind === undefined && rows.length === 0) return { loading: true }
+      return { loading: false, updating: stale || !complete, kind, rows }
+    })()
   }
 
   function readReady(sessionIds: readonly string[]): SessionSummaryRead | undefined {
@@ -491,6 +578,8 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
     freshness,
     rebuilding,
     readReady,
+    settledTokens,
+    readDetails,
     readRebuilding,
     foldNow,
     dispose() {
@@ -499,6 +588,10 @@ function createSessionSummaryIndex(dbFile: string, source: AsyncEventReadSurface
       writer?.close()
     },
   }
+}
+
+function metricsComplete(db: Database): boolean {
+  return !!db.query("select 1 from session_summary_watermark where complete = 1").get()
 }
 
 function lastKnownSummary(db: Database, sessionId: string): SessionSummary | undefined {

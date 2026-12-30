@@ -233,6 +233,7 @@ describe("protocol module registry composition", () => {
       publish: () => undefined,
       snapshotPosition: () => 0,
       hasLiveSession: () => false,
+      backgroundQuery: async () => { throw new Error("Unexpected background query") },
       background: async () => { throw new Error("The synthetic module reads no background history") },
       modules: NO_MODULE_SERVICES,
       interruptSession: async () => false,
