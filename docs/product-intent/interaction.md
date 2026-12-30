@@ -288,7 +288,7 @@ A session appears active in tab and session indicators while Flywheel owes work 
 
 ## PI-INTERACTION-301: A session row shows one mark
 
-A session row shows at most one mark. The first matching mark wins: ? for a question, ✓ for an unread answer, ! for an error, a moving spinner for work, then a star for a pin. The terminal list reserves one space for the mark before aligned titles, and the space stays empty otherwise, even for active sessions. The web list reserves no space: every title starts at one edge, a mark in Needs you or Working starts the row's second line, and any other mark sits before the row's time.
+A session row shows at most one mark. The first matching mark wins: ? for a question, ✓ for an unread answer, ! for an error, a moving spinner for work, then a star for a pin. The terminal list reserves one space for the mark before aligned titles, which stays empty otherwise, even for active sessions. The web list reserves no space: every title starts at one edge, a mark in Needs you or Working starts the row's second line, and any other mark sits before the row's time. Rows on its Working card show no spinner.
 
 ## PI-INTERACTION-105: A session's prompt shows its activity in every view
 
@@ -778,11 +778,16 @@ On a web pane wide enough to keep the transcript column beside it, Background an
 
 ## PI-INTERACTION-057: The web session list leads with what needs the person
 
-The web list shows Needs you, then Working, then Recent. Needs you and Working use bold headings in the text color. Needs you lists unanswered questions before unread stops, newest first within each kind, including closed sessions. Interrupted or crashed turns keep their place by work and recency. The open session is in view when the list opens. As in the terminal, the time sits at the right of the title line and reads now, 4m, 14h, 2d or Dec 3, for example. Outside Needs you, a dot directly before the time marks unread messages.
+The web list shows Needs you, then Working, then Recent. Needs you and Working use bold headings in the text color. Needs you lists unanswered questions before unread stops, newest first within each kind, including closed sessions. Interrupted or crashed turns keep their place by work and recency. The open session is in view when the list opens. As in the terminal, the time ends the title line and reads now, 4m, 14h, 2d or Dec 3. Outside Needs you, a dot marks unread messages: first on a Working row's second line, else directly before the time.
 
 ## PI-INTERACTION-302: The web session list lifts what needs the person and what runs
 
 In the web session list, a session that waits on an answer is a card tinted with the theme's warning color. The card shows the title, the question in at most two lines, the project, the time, and an Answer control that opens the session. Unread stops in Needs you share one raised card, and working sessions share another, where each row shows its latest activity. Sessions under a project are flat rows. The open session's row takes a stronger ground and keeps its weight.
+
+## PI-INTERACTION-304: A working row says what the session does now
+
+In the web session list, a working session's row shows the latest activity of its own turn, or Thinking before the turn has produced any. While the session waits on agents, a workflow or a background command, the row shows how many it waits on and what they do now, and follows them about once a second. Before an awaited agent has any activity, the row names the awaited work, or else states the count. The row never shows raw shell text.
+
 
 ## PI-INTERACTION-289: One web session list covers the machine
 

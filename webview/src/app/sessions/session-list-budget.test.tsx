@@ -45,6 +45,13 @@ function mediaBlocks(css: string) {
   return { outside: outside + css.slice(from), blocks }
 }
 
+/** The line and the column where the grid of a row places `selector`. */
+function cell(selector: string): readonly [line: number, column: number] {
+  const [line, column] = (declarations(mediaBlocks(sessionListCss).outside, selector).get("grid-area") ?? "").split("/").map(Number)
+  assert.ok(line && column, `${selector} has a place in the row`)
+  return [line, column]
+}
+
 /** The words a tray button shows under its icon. */
 function trayLabel(button: Parameters<typeof nodes>[0]): string | undefined {
   const label = nodes(button).find((node) => node.properties.class === "row-action-label")
@@ -270,6 +277,23 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
     assert.equal(unreadMark.properties["aria-hidden"], undefined)
     assert.equal(mounted.unreadMark("done")?.properties["aria-hidden"], true)
 
+    // One dot serves both tiers, and the grid places it: first on the second
+    // line of a card's row, else before the time on the only line.
+    const parts = nodes(mounted.row("busy")!)
+    const part = (name: string) => parts.findIndex(node => node.properties.class === name)
+    assert.equal(parts.filter(node => node.properties.class === "session-unread").length, 1)
+    assert.ok(unreadMark.parent === parts[part("session-when")]!.parent, "the dot is a part of the row's own grid")
+    assert.ok(part("session-unread") < part("session-when"))
+    const card = '.session-row[data-tier="card"] .session-unread'
+    const [dotLine, dotColumn] = cell(card)
+    const [markLine, markColumn] = cell(".session-row[data-tier] .session-mark")
+    const [textLine, textColumn] = cell(".session-row[data-tier] .session-meta")
+    assert.deepEqual([dotLine, markLine, textLine], [2, 2, 2])
+    assert.ok(dotColumn < markColumn && markColumn < textColumn, "the dot starts the second line")
+    const [flatLine, flatColumn] = cell(".session-unread")
+    const [timeLine, timeColumn] = cell(".session-when")
+    assert.deepEqual([flatLine, flatColumn], [timeLine, timeColumn - 1], "a flat row's dot is directly before its time")
+
     // A live error replaces the spinner, not the unread dot or the Working group.
     const notice = { id: "error", scope: "session", presentation: "transcript.unavailable", severity: "error", title: "Error", message: "Failed", startedAt: now, updatedAt: now } as const
     mounted.setListed(mounted.listed().map(listedRow => listedRow.id === "busy" ? { ...listedRow, notices: [notice] } : listedRow))
@@ -301,12 +325,25 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
 
     // An equal set published again keeps every row and its marks.
     const row = mounted.row("done")
+    const busyRow = mounted.row("busy")
     mounted.setUnread({ stopped: [{ sessionId: "done", ending: { kind: "completed" }, firstLine: "The fix is in place", stoppedAt: now - 3 * 3_600_000, stopKey: "entry-done" }], unread: [], turns: {} })
     assert.equal(mounted.row("done"), row)
     assert.equal(mounted.action("done", "Mark read"), markButton)
     assert.equal(mounted.unreadMark("busy"), unreadMark)
     assert.equal(unreadMark.properties["aria-hidden"], true)
     assert.equal(unreadMark.properties.title, undefined)
+    assert.equal(mounted.row("busy"), busyRow, "reading a chat must not replace its row")
+
+    // Unread again as its work ends: the row turns flat and keeps its dot.
+    const listed = mounted.listed()
+    mounted.setListed(listed.map(listedRow => listedRow.id === "busy" ? { ...listedRow, working: false } : listedRow))
+    mounted.setUnread({ stopped: [], unread: ["busy"], turns: {} })
+    assert.equal(mounted.row("busy"), busyRow)
+    assert.equal(busyRow?.properties["data-tier"], undefined)
+    assert.equal(mounted.unreadMark("busy"), unreadMark)
+    assert.equal(unreadMark.properties["aria-hidden"], undefined)
+    assert.equal(unreadMark.properties["aria-label"], "Unread")
+    mounted.setListed(listed)
 
     // Read: the same row moves to Recent and drops the final message.
     mounted.setUnread({ stopped: [], unread: [], turns: {} })

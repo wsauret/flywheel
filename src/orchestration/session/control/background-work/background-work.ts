@@ -31,7 +31,7 @@ import { isBackgroundScript, lostScripts } from "./background-scripts.js";
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
 import type { TrackedCommand } from "../../../agent-runtime/tools/bash/execution/managed-command.js";
 import type { RunningScript } from "../../../agent-runtime/tools/bash/execution/running-work-check.js";
-import type { BackgroundWorkProgress, WorkReference } from "./background-work-progress.js";
+import { awaitedWorkPublisher, type AwaitedWorkItem, type BackgroundWorkProgress, type WorkReference } from "./background-work-progress.js";
 import { backgroundHandoffBlock, ownedWork, type HandoffBlock } from "./background-work-readiness.js";
 import { backgroundWorkOutcome } from "./background-work-outcome.js";
 import { identityOf, type BackgroundKillSource, type BackgroundWorkMeta, type BackgroundWorkResult, type ChildInterruption, type ToolCallIdentity } from "./background-work-types.js";
@@ -317,6 +317,9 @@ interface RegistryOptions {
   /** Chat owns queued input in its mailbox, not a workflow pending bucket. */
   pendingInput?: () => boolean;
   onChange?: (commands: readonly ActiveBackgroundCommandDescriptor[]) => void;
+  /** The work that the owner's run waits for now (`awaitedTaskCount` without ended work whose notice is pending), told
+   *  when the list changes, so that a session list can name it. */
+  onAwaitedWorkChanged?: (work: readonly AwaitedWorkItem[]) => void;
   /** A running command's current tail, for live display only. */
   onExecutionOutput?: (toolUseId: string, output: string, identity: ToolCallIdentity) => void;
   /** A settled command's tail and project edits. An asynchronous recorder
@@ -423,6 +426,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
 
   // Standing work owes no result, so no wait parks on it (ARCH-SESSIONS-023).
   const awaited = (entry: ActiveEntry): boolean => !entry.standing && ownedWork(entry);
+  const publishAwaited = opts.onAwaitedWorkChanged && awaitedWorkPublisher(opts.onAwaitedWorkChanged);
 
   const activeSubagentCount = (): number => parentWork().filter((entry) => entry.meta.type === "subagent").length;
 
@@ -619,6 +623,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     if (!isPersonShellId(entry?.meta.toolUseId)) {
       for (const listener of workListeners) listener();
     }
+    publishAwaited?.(parentWork().filter(awaited));
     const next = activeBackgroundCommands();
     // Descriptor fields are constant per id, so the id list is the identity.
     const ids = next.map((command) => command.id).join("\n");

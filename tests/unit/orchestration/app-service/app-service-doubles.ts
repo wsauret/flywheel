@@ -261,6 +261,7 @@ export function chatEntry(overrides: Partial<ChatSessionEntry> = {}): ChatSessio
     activeSubagents: new Set<string>(),
     waitingOnBackgroundWork: false,
     activeBackgroundCommands: [],
+    awaitedWork: [],
     activeForegroundBashToolCallIds: [],
     ...overrides,
   }

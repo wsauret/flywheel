@@ -121,11 +121,12 @@ function takeLines(connection: FeedConnection): string {
 
 /** Titles can be the person's own words. Only replace the known root there.
  *  Generated excerpts can also name files outside the project. Match path
- *  tokens, not URLs, relative names or single slash commands. */
+ *  tokens, also under the home directory and in a file URL, not web URLs,
+ *  relative names or single slash commands. */
 function webChat(chat: AccountFeedChat, root: string): AccountFeedChat {
   const relative = (text: string) => root === "/" ? text : text.replaceAll(root, ".")
   const excerpt = (text: string) => relative(text).replace(
-    /(^|[\s"'`(<[=:])(?:[a-zA-Z]:[\\/]|\\\\|\/[^/\s"'`<>]+\/)[^\s"'`<>)\],;]+/g,
+    /(^|[\s"'`(<[=:])(?:file:\/\/|~[\\/]|[a-zA-Z]:[\\/]|\\\\|\/[^/\s"'`<>]+\/)[^\s"'`<>)\],;]+/g,
     "$1[path]",
   )
   const title = relative(chat.title)

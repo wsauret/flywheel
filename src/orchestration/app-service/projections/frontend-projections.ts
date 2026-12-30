@@ -11,6 +11,7 @@ import { readOutputSequence } from "./output/output-sequence.js"
 import { createQuestionProtocolProjection } from "./catalog/question-protocol-projection.js"
 import { onReplyWaitsChanged, readReplyWaitViews } from "../../session/control/messaging/reply-waits.js"
 import { createStatusProjection } from "./catalog/status-projection.js"
+import { createWaitActivity } from "./catalog/wait-activity.js"
 import type { RuntimeOwnership } from "../runtime/runtime-ownership.js"
 import type { AsyncEventStateReadSurface, StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import type { RuntimeUiBus } from "./runtime-ui-bus.js"
@@ -58,7 +59,8 @@ export async function createFrontendProjections(scope: RuntimeOwnership, deps: F
     sessionPlacements: createSessionPlacements(projectionReader),
     onStored: eventStore.onStored,
   }), (owned) => { owned.dispose() })
-  const projection = scope.own("frontend-projection", createFrontendProjection({ sessionStore, manager, projectRoot, summaries }), (owned) => { owned.dispose() })
+  const waitActivity = scope.own("wait-activity", createWaitActivity({ sessionStore }), (owned) => { owned.dispose() })
+  const projection = scope.own("frontend-projection", createFrontendProjection({ sessionStore, manager, projectRoot, summaries, waitActivity }), (owned) => { owned.dispose() })
   // The session store's output and the keeper's live tails publish on one
   // cursor, so they share the one owner of what that cursor's clients hold.
   const shippedOutput = createShippedOutput({ publish: bus.publish })

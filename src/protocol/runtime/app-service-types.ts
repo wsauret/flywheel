@@ -672,7 +672,8 @@ interface SessionRowBase {
 /** A session a person or a headless command opened: the only row the
  *  catalog lists and the `session` domain patches. */
 interface SessionCatalogRowBase extends SessionRowBase {
-  /** The newest visible step of the current turn, without tool command detail. */
+  /** What the chat does now: the newest visible step of the current turn, else what it waits on, else that it
+   *  thinks (`workingStep`), without tool command detail. */
   readonly step?: string
   /** The actions the runtime admits: Interrupt while a turn runs, and Resume
    *  while an interrupted turn waits to continue. A chat has no Stop. A

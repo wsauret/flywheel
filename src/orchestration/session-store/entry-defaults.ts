@@ -39,6 +39,7 @@ export function entryRuntimeDefaults(
     activeSubagents: new Set<string>(),
     waitingOnBackgroundWork: false,
     activeBackgroundCommands: [],
+    awaitedWork: [],
     activeForegroundBashToolCallIds: [],
   }
 }

@@ -58,6 +58,7 @@ export function completeProjectExecutionOwnership(scope: RuntimeOwnership, input
     "module-transports",
     "git-ai-attribution-service",
     "output-projection", "kept-output-projection", "status-projection", "budget-projection", "question-projection",
+    "wait-activity",
     "module-protocol-runtimes",
     "definition-root-watch",
     "command-catalog",

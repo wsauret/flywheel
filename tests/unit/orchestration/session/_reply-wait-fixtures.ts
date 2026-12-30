@@ -1,6 +1,7 @@
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types"
 import type { ChatInput } from "../../../../src/infra/substrate/events/chat-input"
 import { createBackgroundWorkRegistry, type BackgroundWorkRegistry } from "../../../../src/orchestration/session/control/background-work/background-work"
+import type { AwaitedWorkItem } from "../../../../src/orchestration/session/control/background-work/background-work-progress"
 import { createMessageSessionTool } from "../../../../src/orchestration/agent-runtime/tools/sessions/message-session"
 import type { DispatchedToolContext } from "../../../../src/orchestration/agent-runtime/tools/types"
 import { createConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer"
@@ -79,6 +80,8 @@ interface LiveTestSession {
   readonly received: ChatInput[]
   readonly notified: HeldBackgroundNotification[]
   readonly notices: { readonly text: string; readonly key?: string; readonly runtimeNotice?: true }[]
+  /** Each list of awaited work that the run told. */
+  readonly awaited: (readonly AwaitedWorkItem[])[]
   readonly tasks: BackgroundWorkRegistry
 }
 
@@ -87,13 +90,16 @@ interface LiveTestSession {
  *  which holds each notice in the session's conversation as a run does. */
 export function live(here: Project, sessionId: string): LiveTestSession {
   const notices: LiveTestSession["notices"] = []
+  const awaited: LiveTestSession["awaited"] = []
   const session: LiveTestSession = {
     state: "running",
     received: [],
     notified: [],
     notices,
+    awaited,
     tasks: createBackgroundWorkRegistry({
       kind: "chat",
+      onAwaitedWorkChanged: (work) => { awaited.push(work) },
       enqueueNotification: (text, key, runtimeNotice) => {
         notices.push({ text, ...(key ? { key } : {}), ...(runtimeNotice ? { runtimeNotice: true as const } : {}) })
         void holdQueuedBackgroundNotification(here.writer, sessionId, `${sessionId}-conversation`, text, key)

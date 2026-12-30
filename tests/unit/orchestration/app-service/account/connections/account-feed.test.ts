@@ -180,6 +180,21 @@ describe("the account feed", () => {
     expect([a.followers, b.followers, h.watchers.size]).toEqual([0, 0, 0])
   })
 
+  test("waiting chats of two projects each send their own words, and a change of one sends one line", async () => {
+    const h = harness("a", "b")
+    const a = new OpenProject([chat("same", { working: true, step: "2 agents: Reading the watcher tests" })])
+    const b = new OpenProject([chat("same", { working: true, step: "1 command: Run the unit tests" })])
+    h.slot("a", { state: "open", runtime: a })
+    h.slot("b", { state: "open", runtime: b })
+    const web = h.client(h.feed.serveWeb)
+    const steps = (lines: readonly AccountFeedLine[]) => lines.flatMap((line) => line.kind === "chat" ? [[line.project, line.chat.step]] : [])
+    expect(steps(await web.take(7))).toEqual([["a", "2 agents: Reading the watcher tests"], ["b", "1 command: Run the unit tests"]])
+    a.set(chat("same", { working: true, step: "2 agents: Running the feed tests" }))
+    await Bun.sleep(5)
+    expect(steps(web.lines)).toEqual([["a", "2 agents: Running the feed tests"]])
+    await web.close()
+  })
+
   test("web readers share staged rows without host paths or failure details, and remove by the original placement", async () => {
     const h = harness("one", "two", "unknown")
     await h.color("one", 0)
@@ -253,12 +268,12 @@ describe("the account feed", () => {
       } })
     }
     const done = chat("chat", {
-      stopped: { ...stopped("s1"), firstLine: "Wrote C:\\Users\\me\\file and /home/me/output" },
+      stopped: { ...stopped("s1"), firstLine: "Wrote C:\\Users\\me\\file and /home/me/output, ~/notes/a.txt and file:///Users/me/b.txt; see https://example.com/a/b" },
     })
     open.set(done)
     expect((await terminal.take(1))[0]).toMatchObject({ chat: done })
     for (const client of [browser, phone]) {
-      expect((await client.take(1))[0]).toMatchObject({ chat: { stopped: { firstLine: "Wrote [path] and [path]" } } })
+      expect((await client.take(1))[0]).toMatchObject({ chat: { stopped: { firstLine: "Wrote [path] and [path], [path] and [path]; see https://example.com/a/b" } } })
     }
     await Promise.all([terminal.close(), browser.close(), phone.close()])
   })

@@ -524,10 +524,10 @@ describe("account project control client session holds", () => {
     await settled()
     expect(runnerChanges(executor, "chat")).toEqual(["session.activate"])
     expect((await client.query({ type: "snapshot" })).rows.find((row) => row.id === "chat")?.admittedActions).toContain("chat.resume")
-    // A live row of the executor keeps the admission that the held detail lays over it.
-    executor.bus.publish({ cursor: sessionCursor("chat"), payload: { kind: "session.updated", row: { ...listed, admittedActions: ["chat.interrupt", "session.delete"] } } })
+    // A live row of the executor keeps its own step and the admission that the held detail lays over it.
+    executor.bus.publish({ cursor: sessionCursor("chat"), payload: { kind: "session.updated", row: { ...listed, step: "2 agents: Reading the watcher tests", admittedActions: ["chat.interrupt", "session.delete"] } } })
     await settled()
-    expect((await client.query({ type: "snapshot" })).rows.find((row) => row.id === "chat")?.admittedActions).toContain("chat.resume")
+    expect((await client.query({ type: "snapshot" })).rows.find((row) => row.id === "chat")).toMatchObject({ step: "2 agents: Reading the watcher tests", admittedActions: expect.arrayContaining(["chat.resume"]) })
     expect(f.failures).toEqual([])
     await client.close()
     await executor.bus.clear()

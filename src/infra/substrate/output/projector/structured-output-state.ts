@@ -2,7 +2,7 @@ import type { AnyBlock, QuestionAnswerRecord, QuestionBlock, QuestionEntry, Syst
 import { INITIALIZING_DESCRIPTION, watchEventLineCount } from "../../events/output-blocks.js";
 import type { BackgroundCommandRecord } from "../../runtime-facts/runtime-fact-types.js";
 import type { ProjectShell } from "../../person-shell.js";
-import { sanitizePresentationBody, sanitizePresentationText } from "../control-characters.js";
+import { intentLine, sanitizePresentationBody } from "../control-characters.js";
 import { contentKey, insertBlockBeforePinnedTail, rebuildBlockIndexes } from "./structured-output-helpers.js";
 
 const CAP_EVICTION_HEADROOM = 512;
@@ -118,10 +118,6 @@ interface StepRow {
   readonly id: string;
   older?: StepRow;
   newer?: StepRow;
-}
-
-function intentLine(text: string): string {
-  return sanitizePresentationText(text.slice(0, 160).replace(/[\uD800-\uDBFF]$/, ""));
 }
 
 /** Retractions discard the change batch. Link the current turn's resident

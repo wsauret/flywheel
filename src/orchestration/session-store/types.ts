@@ -5,6 +5,7 @@ import type { SessionNotice, SessionNoticeOperation } from "../../infra/substrat
 import type { ChatRunner } from "../chat/runner-types.js"
 import type { SessionKind } from "../session/metadata/types.js"
 import type { ActiveBackgroundCommandDescriptor } from "../session/control/background-work/background-work.js"
+import type { AwaitedWorkItem } from "../session/control/background-work/background-work-progress.js"
 
 /** What the runner pool calls on the chat runner that an entry holds. */
 export interface PooledRunner {
@@ -139,6 +140,9 @@ export interface SessionEntryBase {
   waitingOnBackgroundWork: boolean
   /** Live, stoppable background commands projected from the owning registry. */
   activeBackgroundCommands: readonly ActiveBackgroundCommandDescriptor[]
+  /** The background work that the session's run waits for now, in the order it started, from the owning registry. A list of the
+   *  same identity is the same work. Only a chat's registry reports it. */
+  awaitedWork: readonly AwaitedWorkItem[]
   /** Live foreground Bash tool calls that can be transferred to background execution. */
   activeForegroundBashToolCallIds: readonly string[]
 }

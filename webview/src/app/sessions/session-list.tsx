@@ -344,10 +344,8 @@ function RowFrame(props: {
       <div class="session-row-body">
         <SessionMark mark={mark()} />
         <span class="session-title">{session().title}</span>
-        <span class="session-when">
-          <span class="session-unread" role="img" aria-label="Unread" aria-hidden={!dot() || undefined} title={dot() ? "New messages you have not read" : undefined} />
-          {formatTimeAgo(when(), props.now())}
-        </span>
+        <span class="session-unread" role="img" aria-label="Unread" aria-hidden={!dot() || undefined} title={dot() ? "New messages you have not read" : undefined} />
+        <span class="session-when">{formatTimeAgo(when(), props.now())}</span>
         {props.children}
         <Show when={tier() === "ask"}>
           <button class="session-answer" aria-label={`Answer ${session().title}`} onClick={event => { event.stopPropagation(); open() }}>Answer</button>

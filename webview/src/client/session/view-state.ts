@@ -185,7 +185,7 @@ interface PaneOpening {
 }
 
 export interface SessionSummary {
-  /** The pending question, otherwise the latest step while working. */
+  /** The pending question, otherwise what the session does or waits on while it works. */
   readonly step?: string
   /** True when this chat is blocked on a question. */
   readonly awaitingAnswer?: boolean
