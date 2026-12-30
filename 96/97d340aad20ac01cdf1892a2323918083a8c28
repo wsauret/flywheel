@@ -1,0 +1,104 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 804-807,1002
+src/orchestration/modules/development/definitions/skills/webview-rendering/references/rules.md
+  h_4b47e9e4a8b456 247
+src/protocol/client/chat/questions/decision-inbox.ts
+  h_4b47e9e4a8b456 1-90
+src/protocol/client/chat/questions/question-images.ts
+  h_4b47e9e4a8b456 35,52-58,63,68-71,83,86,89-92,101
+src/protocol/client/runtime/connection.ts
+  h_4b47e9e4a8b456 116,851-852
+src/protocol/client/session/session-list-groups.ts
+  h_4b47e9e4a8b456 90-95
+src/protocol/modules/remote/relay-client.ts
+  h_4b47e9e4a8b456 75-77,393-400,407,409,422-423,435,438,442,445-446,451,593-597
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 210-211
+src/tui/components/modal/image-viewer.tsx
+  h_4b47e9e4a8b456 11,13,15-29,31,44-46,57
+src/tui/hooks/overlays/modals/session/use-session-modal-types.ts
+  h_4b47e9e4a8b456 1,5,19-27,34,92
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 48,86-94,143,249,253,594-598,653
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 142
+src/tui/modals/session-picker/session-list-column.tsx
+  h_4b47e9e4a8b456 4-6,11,38-43
+src/tui/shell/question/decision-inbox.tsx
+  h_4b47e9e4a8b456 1-172
+src/tui/shell/question/question-input.tsx
+  h_4b47e9e4a8b456 15,59-61
+src/tui/shell/terminal/session-drawer.tsx
+  h_4b47e9e4a8b456 20,112,120,206,357,363
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 228-229,251-252
+src/tui/terminal/keymap/session-list-keys.ts
+  h_4b47e9e4a8b456 37
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 54
+tests/unit/protocol/client/chat/questions/question-images.test.ts
+  h_4b47e9e4a8b456 2,14,42-43,51-65
+tests/unit/protocol/client/session/decision-inbox.test.ts
+  h_4b47e9e4a8b456 1-129
+tests/unit/protocol/modules/remote/relay-client-wake.test.ts
+  h_4b47e9e4a8b456 14-29
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 57
+tests/unit/tui/hooks/_session-modal-fixtures.ts
+  h_4b47e9e4a8b456 137
+tests/unit/tui/hooks/overlays/create-modals-startup-consent.test.ts
+  h_4b47e9e4a8b456 131
+tests/unit/tui/hooks/overlays/modals/session/_session-project-list.ts
+  h_4b47e9e4a8b456 54
+tests/unit/tui/modals/session-picker/session-picker-scroll.test.tsx
+  h_4b47e9e4a8b456 408
+tests/unit/tui/shell/terminal/decision-inbox.test.tsx
+  h_4b47e9e4a8b456 1-146
+tests/unit/tui/shell/terminal/session-drawer.test.tsx
+  h_4b47e9e4a8b456 105-108
+webview/phone/relay-host.test.ts
+  h_4b47e9e4a8b456 103-109,125,142,146
+webview/phone/relay-host.ts
+  h_4b47e9e4a8b456 2,177-181,207-221,223
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 28
+webview/src/app/sessions/inbox/decision-inbox.test.ts
+  h_4b47e9e4a8b456 1-208
+webview/src/app/sessions/inbox/decision-inbox.tsx
+  h_4b47e9e4a8b456 1-143
+webview/src/app/sessions/placement/placement-button.tsx
+  h_4b47e9e4a8b456 12,15
+webview/src/app/sessions/rows/account-host-fixture.ts
+  h_4b47e9e4a8b456 7,11,21
+webview/src/app/sessions/session-browser.tsx
+  h_4b47e9e4a8b456 17,55,136-140,144,189,242
+webview/src/app/sessions/session-rail.tsx
+  h_4b47e9e4a8b456 24
+webview/src/app/sessions/sessions-screen.tsx
+  h_4b47e9e4a8b456 23
+webview/src/app/sessions/sessions-sheet.tsx
+  h_4b47e9e4a8b456 33
+webview/src/app/transcript/blocks/message/question-image.tsx
+  h_4b47e9e4a8b456 4,27,38
+webview/src/app/transcript/questions/question-panel.tsx
+  h_4b47e9e4a8b456 7-8,12,124-129,132-137,141,146-147,181-182,186-190,192-193,198-199,270,289,295,310,326,330,349,364,390-391
+webview/src/host.ts
+  h_4b47e9e4a8b456 4,136-138
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 15
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 493
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 261-273
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9697d340aad20ac01cdf1892a2323918083a8c28",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
