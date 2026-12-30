@@ -1,0 +1,40 @@
+bun.lock
+  h_4b47e9e4a8b456 87
+webview/package.json
+  h_4b47e9e4a8b456 12
+webview/src/app/controls/markdown-dom.ts
+  h_4b47e9e4a8b456 34-36,40,44-61,69-70
+webview/src/app/transcript/blocks/text/diff-lines.test.ts
+  h_4b47e9e4a8b456 1-75
+webview/src/app/transcript/blocks/text/diff-lines.ts
+  h_4b47e9e4a8b456 1-58
+webview/src/app/transcript/blocks/text/file-diff.test.ts
+  h_4b47e9e4a8b456 63
+webview/src/app/transcript/blocks/text/file-diff.tsx
+  h_4b47e9e4a8b456 1-2,9,13,77-78,80-83,85-90,92-94,96,98,100-101,104,109,111-112,114-154,157,160-163,166-172,175,180-190,193,195-196,200-206,232,234-238,240-261,280,284,289,292-299,301-312,314
+webview/src/app/transcript/blocks/tools/tool-settlement.test.ts
+  h_4b47e9e4a8b456 85-114
+webview/src/app/transcript/reading/reader-targets.ts
+  h_4b47e9e4a8b456 1-72
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 158-169,175,192-195,200-207,210-211,215,218
+webview/src/app/transcript/transcript-window-ownership.test.ts
+  h_4b47e9e4a8b456 59,66-67,72-90
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 9,22-23,226,325,331,362,369,479-481,528
+webview/src/client/reading/reading-place-ownership.test.ts
+  h_4b47e9e4a8b456 129-164
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 393,395,398
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "560082048838ca444b2f30add2a5bfb49275db46",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
