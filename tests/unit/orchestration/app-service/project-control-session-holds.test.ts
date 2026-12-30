@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { createProjectRuntime } from "../../../../src/orchestration/app-service/account/projects/project-runtime.js"
+import { onFakeClock } from "../../../helpers/fake-clock.js"
 import { Rpc } from "effect/rpc"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -70,6 +72,53 @@ function graceClock(projectIdleGraceMs?: number) {
 }
 
 describe("account project control client session holds", () => {
+  test.each([
+    ["release", 1_000, undefined],
+    ["disconnect", 30_000, undefined],
+    ["release", 200, 200],
+    ["disconnect", 200, 200],
+    ["release", 0, 0],
+  ] as const)("last session %s with idle %d uses one return window without adding an idle grace", async (departure, idleGraceMs, projectIdleGraceMs) => {
+    const executor = holdingExecutor()
+    const f = fixture(executor.client)
+    f.metadata.set("chat", durableRow("chat"))
+    await onFakeClock(async () => {
+      const closed = Promise.withResolvers<number>()
+      const runtime = createProjectRuntime({
+        projectRoot: "/project", idleGraceMs,
+        blockers: async () => [],
+        onIdle: async () => { closed.resolve(Date.now()) },
+        closeEndpoint: async () => {}, closeTransports: async () => {}, runShutdownBarrier: async () => {},
+      })
+      const client = createProjectControlClient({ ...f.options, sessionHolds: {
+        holdProject: runtime.holdIfOpen, projectIdleGraceMs, returnBy: runtime.expectReturn,
+      } })
+      try {
+        const leave = runtime.holdClient()
+        const terminal = new Rpc.ServerClient(1)
+        await client.dispatch({ type: "session.activate", sessionId: "chat" }, terminal)
+        const departed = Date.now()
+        if (departure === "release") await client.dispatch({ type: "session.release", sessionId: "chat" }, terminal)
+        client.disconnect(terminal)
+        leave()
+        await settled()
+        expect(runnerChanges(executor, "chat").at(-1)).toBe(departure === "release" ? "session.release" : "hide")
+        await new Promise<void>((resolve) => setTimeout(resolve, 5))
+        const look = new Rpc.ServerClient(2)
+        await client.query({ type: "sessionDetailSnapshot", sessionIds: ["chat"] }, { connection: look })
+        client.disconnect(look)
+        if (projectIdleGraceMs === 0) {
+          await settled()
+          expect(await Promise.race([closed.promise, Promise.resolve("open")])).toBe("open")
+        } else expect((await closed.promise) - departed).toBe(projectIdleGraceMs ?? twentyMinutes)
+      } finally {
+        await client.close()
+        await runtime.dispose()
+        await executor.bus.clear()
+      }
+    })
+  })
+
   test("held settled child detail owns its git directory without an executor or store entry, and the client places follow it", async () => {
     const projectRoot = canonicalTestDirectory(directory("fw-held-project-"))
     const executionCwd = canonicalTestDirectory(directory("fw-held-child-"))
@@ -148,7 +197,11 @@ describe("account project control client session holds", () => {
     const f = fixture(executor.client)
     f.metadata.set("chat", durableRow("chat", { label: "New session", name: "New session" }))
     const clock = graceClock()
-    const client = createProjectControlClient({ ...f.options, ...clock.options })
+    const returns: number[] = []
+    const client = createProjectControlClient({ ...f.options, sessionHolds: {
+      ...clock.options.sessionHolds,
+      returnBy(until) { if (until !== undefined) returns.push(until) },
+    } })
     const terminal = new Rpc.ServerClient(1)
     const browser = new Rpc.ServerClient(2)
     await client.dispatch({ type: "session.activate", sessionId: "chat" }, terminal)
@@ -157,6 +210,7 @@ describe("account project control client session holds", () => {
     expect(await client.dispatch({ type: "session.release", sessionId: "chat" }, browser)).toEqual({ ok: true })
     await settled()
     // The terminal still shows the session, so its runner stays.
+    expect(returns).toHaveLength(0)
     expect(runnerChanges(executor, "chat")).toEqual(["session.activate", "session.activate", "session.activate"])
 
     client.disconnect(terminal)
@@ -173,6 +227,7 @@ describe("account project control client session holds", () => {
     expect(runnerChanges(executor, "chat")).toEqual(["session.activate", "session.activate", "session.activate", "hide", "session.release"])
     expect(clock.projectHolds()).toBe(0)
 
+    expect(returns).toHaveLength(1)
     // A release never closes, renames, or removes the chat, an empty one included.
     expect(f.metadata.get("chat")).toMatchObject({ lifecycleState: "active", label: "New session" })
     expect(f.failures).toEqual([])

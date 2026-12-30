@@ -2,10 +2,8 @@
 const SERVE_STARTUP_GRACE_MS = 10_000
 /** How long a serve that is not resident stays after its last hold is gone. */
 const SERVE_IDLE_GRACE_MS = 1_000
-/** How long a dev-lane project stays open with no client and no live work.
- *  Thirty seconds is the installed lane's grace; a developer closing
- *  everything wants the next `bun run dev` on the current source within a
- *  couple of seconds. */
+/** Idle checks for projects without a session return deadline. */
+export const PROJECT_IDLE_GRACE_MS = 30_000
 export const DEV_SERVE_PROJECT_IDLE_GRACE_MS = 1_000
 
 /** What holds a serve up: attached connections and open projects. */

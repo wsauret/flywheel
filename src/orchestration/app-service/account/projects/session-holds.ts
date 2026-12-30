@@ -26,10 +26,11 @@ export interface SessionHoldGrace {
    *  returns nothing once the project closes, because a closing project
    *  waits for no client. */
   readonly holdProject: () => (() => void) | undefined
-  /** The project's idle grace, when a harness or the development lane
-   *  overrides it. A shorter one bounds the hold grace, so those close their
-   *  projects as soon as they ask. Zero turns the project's idle close off,
-   *  and leaves the hold grace as it is. */
+  /** The last live session surface left. Its absolute deadline includes any
+   *  runner grace, and a new surface cancels it. */
+  readonly returnBy?: (until: number | undefined) => void
+  /** An explicit idle override bounds the hold grace. Zero disables idle
+   *  close but leaves the runner grace as it is. */
   readonly projectIdleGraceMs: number | undefined
 }
 
@@ -91,12 +92,18 @@ function systemTimer(fire: () => void, delayMs: number): () => void {
 
 export function createSessionHolds(options: SessionHoldsOptions): SessionHolds {
   const setTimer = options.setTimer ?? systemTimer
-  const bound = options.projectIdleGraceMs
-  const graceMs = bound !== undefined && bound > 0 ? Math.min(HOLD_GRACE_MS, bound) : HOLD_GRACE_MS
+  const returnMs = options.projectIdleGraceMs ?? HOLD_GRACE_MS
+  const graceMs = returnMs > 0 ? Math.min(HOLD_GRACE_MS, returnMs) : HOLD_GRACE_MS
   const holders = new Map<string, Set<SessionHolder | Grace>>()
   const lanes = new Map<string, OrderedLane>()
   const graces = new Set<Grace>()
   let disposed = false
+  let shown = 0
+
+  function departed(): void {
+    shown -= 1
+    if (shown === 0 && !disposed && returnMs > 0) options.returnBy?.(Date.now() + returnMs)
+  }
 
   function serialize<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
     let lane = lanes.get(sessionId)
@@ -142,6 +149,9 @@ export function createSessionHolds(options: SessionHoldsOptions): SessionHolds {
   return {
     hold(holder, sessionId) {
       const current = holders.get(sessionId)
+      if (current?.has(holder)) return
+      shown += 1
+      if (shown === 1) options.returnBy?.(undefined)
       if (!current) {
         holders.set(sessionId, new Set([holder]))
         return
@@ -155,7 +165,10 @@ export function createSessionHolds(options: SessionHoldsOptions): SessionHolds {
         grace.end()
       }
     },
-    release: letGo,
+    release(holder, sessionId) {
+      if (holders.get(sessionId)?.has(holder)) departed()
+      letGo(holder, sessionId)
+    },
     heldElsewhere: (holder, sessionId) => [...holders.get(sessionId) ?? []].some((other) => other !== holder),
     drop(holder) {
       if (disposed) return
@@ -165,7 +178,9 @@ export function createSessionHolds(options: SessionHoldsOptions): SessionHolds {
       // at once.
       const kept = new Set<string>()
       for (const [sessionId, current] of holders) {
-        if (current.delete(holder) && current.size === 0) kept.add(sessionId)
+        if (!current.delete(holder)) continue
+        departed()
+        if (current.size === 0) kept.add(sessionId)
       }
       if (kept.size === 0) return
       const grace = keepForReturn(kept)

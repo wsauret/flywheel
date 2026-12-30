@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { ServeLane } from "../../../../../../src/infra/platform/cli-subprocess.js"
@@ -7,8 +7,10 @@ import { accountProjectDirectories } from "../../../../../../src/infra/platform/
 import { accountEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createAccountProjectRegistry, type AccountProjectRegistry, type ReleasedHandoffStore } from "../../../../../../src/orchestration/app-service/account/account-project-registry.js"
+import { createAccountService } from "../../../../../../src/orchestration/app-service/account/account-service.js"
+import { createProjectRuntime, type ProjectRuntime } from "../../../../../../src/orchestration/app-service/account/projects/project-runtime.js"
 import { findLeftProjects } from "../../../../../../src/orchestration/app-service/account/projects/left-projects.js"
-import { claimProjectServing } from "../../../../../../src/orchestration/app-service/runtime/project-serving-lane.js"
+import { claimProjectServing, laneHoldsProject, leftOpen } from "../../../../../../src/orchestration/app-service/runtime/project-serving-lane.js"
 import { accountAt, accountOfEarlierRelease, temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js"
 import { addChat, Cut, cutAt, machine } from "../../place/_place-fixture.js"
 
@@ -53,6 +55,94 @@ test("the start scan reports open projects, including hidden ones, of its own la
   } finally {
     await registry.dispose()
   }
+})
+
+test("two replacements share the ordinary opener with demand and keep only the original return period", async () => {
+  const root = canonicalPathWithMissingTail(directory("fw-return-"))
+  const registry = createAccountProjectRegistry(accountOfEarlierRelease(join(root, "account")))
+  const lane = "dev"
+  const projectRoot = join(root, "app")
+  mkdirSync(projectRoot)
+  const id = registry.open(projectRoot).id
+  const { stateDir } = registry.folders(id)
+  const releases = registry.projectReleases(lane)
+  const start = () => {
+    const service = createAccountService<ProjectRuntime>({
+      selectDirectories: registry.directories, isAt: registry.isAt, releases, recordTrustedAttach: registry.register,
+      laneHeld: (_, recovery) => laneHoldsProject(stateDir, lane, recovery),
+      claimProject: async () => ({ directories: registry.directories(id), claim: await claimProjectServing(registry.folders(id), lane) }),
+      openProject: async (_id, _directories, _step, claim) => {
+        const runtime = createProjectRuntime({
+          projectRoot, claim, idleGraceMs: 1_000, blockers: async () => [], onIdle: (): Promise<void> => service.close(id, "idle"),
+          closeEndpoint: async () => {}, closeTransports: async () => {},
+          runShutdownBarrier: async () => runtime.saveForRestart({ work: false, release: releases.read(id), awakeForPhone: false }),
+        })
+        return runtime
+      },
+    })
+    service.openAdmission()
+    return service
+  }
+  const signal = new AbortController().signal
+  const began = Date.now()
+  const until = began + 1_200_000
+  using now = spyOn(Date, "now").mockReturnValue(began)
+  try {
+    const first = start()
+    try {
+      const runtime = await first.open(id, "explicit open")
+      runtime.expectReturn(until)
+      expect(await leftOpen(stateDir, lane, signal)).toEqual({ lane, returnUntil: until })
+    } finally { await first.dispose() }
+
+    for (const elapsed of [300_000, 900_000]) {
+      now.mockReturnValue(began + elapsed)
+      expect(await discover(lane, registry)).toEqual([{ projectRoot, awake: false }])
+      expect(laneHoldsProject(stateDir, lane, true)).toBe(false)
+      const service = start()
+      try {
+        const waking = service.open(id, "session return")
+        expect(await service.open(id, "client attach")).toBe(await waking)
+        // A crash during the reopened project must always trigger recovery.
+        expect(await leftOpen(stateDir, lane, signal)).toEqual({ lane, returnUntil: until })
+      } finally { await service.dispose() }
+      expect(await leftOpen(stateDir, lane, signal)).toEqual({ lane, returnUntil: until, returnOnly: true })
+    }
+    now.mockReturnValue(until)
+    expect(await discover(lane, registry)).toEqual([])
+    const service = start()
+    try {
+      const runtime = await service.open(id, "explicit open")
+      runtime.expectReturn(until + 1_200_000)
+      expect(await service.release(id, "request")).toBe("released")
+      expect(await leftOpen(stateDir, lane, signal)).toBeUndefined()
+    } finally { await service.dispose() }
+  } finally { await registry.dispose() }
+})
+
+test("an expired return cannot hide work or restore an expired deadline on demand", async () => {
+  const folders = projectFolders(directory("fw-return-work-"))
+  const claim = await claimProjectServing(folders, "installed")
+  const runtime = createProjectRuntime({
+    projectRoot: folders.projectRoot, claim, idleGraceMs: 1_000,
+    blockers: async () => [], onIdle: async () => {},
+    closeEndpoint: async () => {}, closeTransports: async () => {},
+    runShutdownBarrier: async () => runtime.saveForRestart({ work: true, release: undefined, awakeForPhone: false }),
+  })
+  const until = Date.now() + 60_000
+  try {
+    runtime.expectReturn(until)
+    await runtime.dispose()
+  } finally { claim.release() }
+
+  using _now = spyOn(Date, "now").mockReturnValue(until)
+  expect(await leftOpen(folders.stateDir, "installed", new AbortController().signal)).toEqual({ lane: "installed", returnUntil: until })
+  expect(laneHoldsProject(folders.stateDir, "installed", true)).toBe(true)
+  const next = await claimProjectServing(folders, "installed")
+  try {
+    expect(next.continues).toBe(true)
+    expect(next.returnUntil).toBeUndefined()
+  } finally { next.release() }
 })
 
 // A move brings the marker of the open project after the stub, and names the entry's store last.

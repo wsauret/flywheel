@@ -128,7 +128,7 @@ No running command, turn, subagent, or workflow delays a planned replacement. A 
 
 ## PI-REMOTE-013: One account service opens projects on demand
 
-Each machine runs at most one Flywheel service for the account. With Process initiation on, it runs while the person is logged in, or with lingering on Linux at all times. Otherwise the first client that opens starts it, and it stays. It opens and needs no terminal or console window. A project backend is open only while a surface is attached or work is active, or for up to 20 minutes after a surface that showed sessions leaves. A surface that returns within that time finds its sessions ready. Any surface can open an asleep project through the service.
+Each machine runs at most one account service, without a console. With Process initiation on, it runs throughout login or, with Linux lingering, at all times. Otherwise the first client starts it and it stays. A project stays open while attached or working and ready for 20 minutes after its last session surface leaves, including when the person closes the last tab. A restart restores the remaining time. Background reads never extend it. A release ends it. Any surface can open a sleeping project.
 
 ## PI-REMOTE-014: The phone shows the client of the machine it reaches
 

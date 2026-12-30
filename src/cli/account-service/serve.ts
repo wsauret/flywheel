@@ -30,7 +30,7 @@ import { heldProjectionCounts } from "../../infra/substrate/projection/projectio
 import { createAccountServiceRuntime, type AccountServiceRuntimeOptions } from "../../orchestration/app-service/account/account-service-runtime.js"
 import { ACCOUNT_DRAIN_HARD_EXIT_MS } from "../../orchestration/app-service/runtime/runtime-shutdown.js"
 import type { ReplacementOwner } from "../../orchestration/app-service/account/replacement-owner.js"
-import { DEV_SERVE_PROJECT_IDLE_GRACE_MS, ServeLifetime } from "../../orchestration/app-service/account/serve-lifetime.js"
+import { ServeLifetime } from "../../orchestration/app-service/account/serve-lifetime.js"
 import { accountLaunchdHost, accountServicePlatform, accountServiceRegistrationControl, createAccountServiceInstallation, currentLoginHome, isLoginHome, reloadLaunchdRegistration } from "../../orchestration/app-service/account/installation/account-service-installation.js"
 import type { AccountServiceInstallation, AccountServicePlatform } from "../../orchestration/app-service/account/installation/account-service-platform.js"
 import { SCHEDULED_TASK_ARGUMENT, SERVICE_NAMES } from "../../orchestration/app-service/account/installation/account-service-registration.js"
@@ -394,7 +394,7 @@ export async function runServe(
       source,
       retire: () => stopped.resolve("retired"),
       restartRefusal: () => restartRefusal({ resident: lifetime.resident, startedByManager }, process.platform, () => successorLaunchRefusal(directories)),
-      projectIdleGraceMs: projectIdleGraceMs(process.env) ?? (lane === "dev" ? DEV_SERVE_PROJECT_IDLE_GRACE_MS : undefined),
+      projectIdleGraceMs: projectIdleGraceMs(process.env),
       holds: lifetime,
       loginShellPath,
       ...runtimeOptions,

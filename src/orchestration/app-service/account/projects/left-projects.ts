@@ -9,11 +9,34 @@ import { projectStateDir } from "../../../../infra/platform/files/project-state-
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { yieldToNextTask } from "../../../../infra/process/task-scheduling.js"
+import type { AccountService, ProjectSlot } from "../account-service.js"
+import type { ProjectRuntime } from "./project-runtime.js"
+import type { ProjectWakes } from "./project-wakes.js"
 import type { AccountProjectRegistry, ReleasedHandoff, ReleasedHandoffStore } from "../account-project-registry.js"
-import { leftOpen, projectServingPids, restoreReleasedProjectMarker } from "../../runtime/project-serving-lane.js"
+import { leftOpen, type OpenMarker, projectServingPids, restoreReleasedProjectMarker } from "../../runtime/project-serving-lane.js"
 
 const log = Log.create({ service: "left-projects" })
 const PREDECESSOR_POLL_MS = 250
+
+/** Keep empty tabs through withdrawal. A disconnected client protects its
+ *  chats without counting as a new attach or resetting its return deadline. */
+export function holdForWithdrawal(slots: Iterable<ProjectSlot<Pick<ProjectRuntime, "held" | "attended" | "holdClient" | "holdIfOpen">>>): (() => void)[] {
+  const releases: (() => void)[] = []
+  for (const slot of slots) {
+    if (slot.state !== "open" || !slot.runtime.held()) continue
+    const release = slot.runtime.attended() ? slot.runtime.holdClient() : slot.runtime.holdIfOpen()
+    if (release) releases.push(release)
+  }
+  return releases
+}
+
+/** A return alone gets one attempt shared with demand. The opener logs a
+ *  failure. Only recovery of saved work enters the wake retry loop. */
+export function reopenLeftProject(projects: Pick<AccountService<Pick<ProjectRuntime, "dispose">>, "state" | "released" | "open">, wakes: Pick<ProjectWakes, "wake">, id: ProjectId, left: OpenMarker): void {
+  if (projects.state(id) === "open" || projects.released(id)) return
+  if (left.returnOnly) void projects.open(id, "session return").catch(() => {})
+  else wakes.wake(id)
+}
 
 /** Tells `found` each project that an earlier service of this lane left with
  *  work to continue or a surface to serve again (ARCH-RUNTIME-032), as soon
@@ -25,7 +48,7 @@ export async function findLeftProjects(input: {
   readonly lane: ServeLane
   readonly registry: Pick<AccountProjectRegistry, "ids" | "open" | "folders"> & ReleasedHandoffStore
   readonly signal: AbortSignal
-  readonly found: (id: ProjectId, left: { readonly awakeForPhone?: true }) => void
+  readonly found: (id: ProjectId, left: OpenMarker) => void
 }): Promise<void> {
   const { lane, registry, signal, found } = input
   const contained = (projectId: ProjectId | undefined, search: Promise<void>): Promise<void> => search.catch((error: unknown) => {
@@ -36,7 +59,7 @@ export async function findLeftProjects(input: {
     const folders = registry.folders(id)
     // A move brings the marker from the project's folder into the entry, so a search in that order cannot miss it.
     const places = existsSync(join(folders.stateDir, MOVE_NOTE)) ? [projectStateDir(folders.projectRoot), folders.stateDir] : [folders.stateDir]
-    let left: Awaited<ReturnType<typeof leftOpen>>
+    let left: OpenMarker | undefined
     for (const stateDir of places) left ??= await leftOpen(stateDir, lane, signal)
     if (left === undefined || reported.has(id)) return
     reported.add(id)
