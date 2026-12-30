@@ -1,7 +1,7 @@
 import { currentOf, hold, IDLE, newerOf, readingOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
 import { Key } from "@solid-primitives/keyed"
-import { createMemo, For, onCleanup, Show, splitProps, type ComponentProps } from "solid-js"
+import { createMemo, For, onCleanup, onMount, Show, splitProps, type ComponentProps } from "solid-js"
 import { autoInstallCopy } from "../../../../../src/protocol/client/runtime/copy/runtime-policy-copy.js"
 import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime/copy/update-status-copy.js"
 
@@ -177,9 +177,19 @@ function ModuleStatusRows(props: { readonly status: WebModuleStatus; readonly on
     return "refresh" in props.status && (held.kind === "reading" || held.kind === "delayed") ? IDLE : held
   }
   const remarks = () => shown().kind !== "ready" && shown().kind !== "idle"
+  // A different scope's failure takes the exact space of the rows it replaces, including wrapped values.
+  const rememberHeight = (region: HTMLDivElement) => onMount(() => {
+    if ("refresh" in props.status) return
+    const observer = new (region.ownerDocument.defaultView!).ResizeObserver(entries => {
+      for (const entry of entries) {
+        if (shown().kind === "ready" && entry.contentRect.height > 0) region.style.setProperty("--status-rows-height", `${entry.contentRect.height}px`)
+      }
+    })
+    observer.observe(region)
+    onCleanup(() => observer.disconnect())
+  })
   return (
-    // The words of a first read or of its failure are the text of one row.
-    <div classList={{ "sheet-row": remarks() }}>
+    <div ref={rememberHeight} class="status-module" classList={{ "sheet-row": remarks() }}>
       <ReadingView of={shown()} what={props.status.what} remark="sheet-row-detail" onRetry={() => { void reading.refresh() }}>{(rows) =>
         <Key each={rows()} by="id">{(row) => <ModuleStatusRow row={row()} waiting={standsIn(shown())} onAction={props.onAction} />}</Key>
       }</ReadingView>

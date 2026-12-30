@@ -184,7 +184,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   const state = restored ?? freshScrollState()
   deps.slot.scroll = state
   const [follow, setFollow] = state.follow
-  const rowHold = createRowHold(deps.mountedRows, state, () => follow().kind === "detached" ? el?.viewport.height : undefined)
+  const rowHold = createRowHold(deps.mountedRows, state, () => follow().kind === "detached" ? el?.viewport.height : undefined, () => captureAnchor(untrack(snapshot)))
   /** The only writer of the follow mode. */
   function transition(event: TranscriptFollowEvent): void {
     setFollow(nextTranscriptFollow(untrack(follow), event, untrack(deps.transcript.visibleMessageCount)))

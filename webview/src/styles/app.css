@@ -540,7 +540,7 @@
    moves no row, takes no press, and costs no room while there is nothing to say. */
 .background-notice {
   position: relative;
-  z-index: var(--fw-z-popover);
+  z-index: var(--fw-z-notice);
   flex: none;
   height: 0;
   margin: 0;
@@ -552,7 +552,7 @@
   padding: var(--fw-s1) var(--fw-s3);
   border: 1px solid var(--fw-hairline);
   border-top: 0;
-  background: var(--fw-bg-raised);
+  background: var(--fw-menu-bg);
   font-size: var(--fw-text-xs);
   line-height: 1.45;
   overflow-wrap: anywhere;

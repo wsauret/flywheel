@@ -221,6 +221,7 @@
 }
 .sheet-row-detail[data-tone="healthy"] { color: var(--fw-success); }
 .sheet-row-detail[data-tone="warning"] { color: var(--fw-warning); }
+.status-module.sheet-row { height: var(--status-rows-height, auto); overflow-y: auto; align-items: safe center; }
 .status-reading { display: flex; align-items: center; min-width: 0; min-height: 44px; }
 .status-reading > .ghost { width: 44px; height: 44px; }
 /* Keep the update and restart lines in place while their readings change.

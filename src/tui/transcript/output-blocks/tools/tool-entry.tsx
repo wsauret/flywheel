@@ -575,7 +575,7 @@ function AgentToolEntry(props: ToolEntryProps) {
               />
             </Show>
             <Show when={outputBodyVisible()}>
-              <text ref={reading.bind(outputBodyContent, renderedContent)} wrapMode="word" />
+              <text ref={reading.bind(outputBodyContent, () => ({ source: hasExecutionOutput() ? executionOutputLines() : renderedContent().split("\n") }))} wrapMode="word" />
             </Show>
           </PreviewViewport>
           <Show when={(hasContent() || hasStreamingContent()) && !hasExecutionOutput()}>

@@ -59,6 +59,31 @@ test("Status keeps a module's rows through a change of session or profile, holds
   } finally { mounted.dispose() }
 })
 
+test("Status keeps a failed reread but removes another profile's values until Retry succeeds", async () => {
+  const { module, last } = lateModule("subscription-usage")
+  const mounted = mountStatusHeld({ modules: [module], detail: () => readable })
+  try {
+    last().answer.resolve(usage("$1.00"))
+    await mounted.settle()
+    const row = mounted.row("Usage")
+    mounted.lane()
+    last().answer.reject(new Error("Read refused"))
+    await mounted.settle()
+    assert.equal(mounted.row("Usage"), row)
+    assert.equal(mounted.rowText("Usage"), "Usage$1.00")
+    assert.match(mounted.text(), /Not updated: Read refused/)
+    mounted.profile("work")
+    last().answer.reject(new Error("No report"))
+    await mounted.settle()
+    assert.doesNotMatch(mounted.text(), /\$1\.00/)
+    assert.match(mounted.text(), /Could not read the usage: No report/)
+    mounted.button("Retry")?.click()
+    last().answer.resolve(usage("$2.00"))
+    await mounted.settle()
+    assert.equal(mounted.rowText("Usage"), "Usage$2.00")
+  } finally { mounted.dispose() }
+})
+
 test("Status reads a module's rows once for a session whose profile answers late, and also when the profile cannot be read", async () => {
   const { module, reads, last } = lateModule("subscription-usage")
   const mounted = mountStatusHeld({ modules: [module], detail: () => readable })

@@ -3,6 +3,8 @@
 import { sep } from "node:path"
 import { TextRenderable, type Renderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
+import { Show } from "solid-js"
+import { SessionReadingPane } from "../../../../../src/tui/modals/session-picker/session-reading-pane.js"
 import { describe, expect, it } from "bun:test"
 import { ADD_PROJECT_COPY, type ProjectOffer, type ProjectOffers, type TypedFolders } from "../../../../../src/protocol/client/projects/add-project.js"
 import type { ChatSearchResult } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
@@ -39,15 +41,23 @@ async function withColumn(options: Parameters<typeof withList>[0], run: (t: Proj
   readonly node: (text: string) => TextRenderable | undefined
   readonly click: (text: string) => Promise<void>
   readonly key: (name: string) => void
-}) => Promise<void>): Promise<void> {
-  const [{ SessionListColumn }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
+}) => Promise<void>, compact = false): Promise<void> {
+  const [{ SessionListColumn, rowsAboveChat }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
     import("../../../../../src/tui/modals/session-picker/session-list-column.js"),
     import("../../../../../src/tui/context/theme.js"),
     import("../../../../../src/tui/context/tick-pool-context.js"),
   ])
   await withList(options, async (list) => {
     list.hook.openSessionsModal()
-    const rendered = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider><SessionListColumn list={list.hook} width={60} height={34} /></TickPoolProvider></ThemeProvider>, { width: 60, height: 34 })
+    const { width, height } = compact ? { width: 80, height: 24 } : { width: 60, height: 34 }
+    const rows = () => compact ? rowsAboveChat(list.hook, width, height) : height
+    const rendered = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
+      <SessionListColumn list={list.hook} width={width} height={rows()} />
+      <Show when={compact && list.hook.sessionModalResult().rows[list.hook.modalCursor()]}>{row =>
+        <SessionReadingPane list={list.hook} row={row()} frontProject="a" width={width} height={height - rows()} compact
+          showThinking={false} diffColors={() => "theme"} onMessagesOf={() => {}} onFollowLink={() => {}} />
+      }</Show>
+    </TickPoolProvider></ThemeProvider>, { width, height })
     const settle = async () => { for (let step = 0; step < 4; step++) await Bun.sleep(1); await rendered.flush() }
     const line = (text: string) => rendered.captureCharFrame().split("\n").findIndex((row) => row.includes(text))
     try {
@@ -70,7 +80,7 @@ const open = { state: { kind: "open" } } as const
 describe("the rows of a session search while the messages are searched", () => {
   const alpha = feedProject("a", [feedChat("first", { title: "Older first", lastActiveAt: 9 }), feedChat("second", { title: "Older second", lastActiveAt: 8 }), feedChat("third", { title: "Third", lastActiveAt: 7 })], open)
 
-  async function withSearch(run: (t: Parameters<Parameters<typeof withColumn>[1]>[0], search: ReturnType<typeof heldAnswers<ChatSearchResult>>, excluded: Map<string, readonly string[]>) => Promise<void>): Promise<void> {
+  async function withSearch(run: (t: Parameters<Parameters<typeof withColumn>[1]>[0], search: ReturnType<typeof heldAnswers<ChatSearchResult>>, excluded: Map<string, readonly string[]>) => Promise<void>, compact = false): Promise<void> {
     const search = heldAnswers<ChatSearchResult>()
     const excluded = new Map<string, readonly string[]>()
     await withColumn({
@@ -86,7 +96,7 @@ describe("the rows of a session search while the messages are searched", () => {
       t.select("a/second")
       await t.settle()
       await run(t, search, excluded)
-    })
+    }, compact)
   }
 
   it("keeps the title matches, their place and the highlight for a longer query, names the query that they match, and acts on none", async () => {
@@ -163,9 +173,11 @@ describe("the rows of a session search while the messages are searched", () => {
       // The chosen title left. The first action only confirms the replacement.
       t.enter()
       expect(t.selected()).toBe("Try again")
+      const before = t.frame()
+      expect(before).toContain("Message search")
       t.enter()
       await t.settle()
-      expect(t.frame()).toContain("Searching messages")
+      expect(t.frame()).toEqual(before)
       search.answer("older roll", { chats: [] })
       await t.settle()
       expect(t.frame()).toContain('No sessions match "older roll"')
@@ -175,7 +187,7 @@ describe("the rows of a session search while the messages are searched", () => {
       t.hook.handleSessionFilter("older")
       t.hook.handleSessionFilter("")
       expect(t.labels()).toEqual(["Recent", "a/first", "a/second", "a/third"])
-    })
+    }, true)
   })
 
   it("keeps the message matches of a shorter query, and acts on none until the longer query answers", async () => {

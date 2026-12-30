@@ -1,6 +1,10 @@
 import { currentHeld } from "../../../../../../helpers/current-held.js"
 import { describe, expect, it, mock } from "bun:test"
-import { createRoot, createSignal } from "solid-js"
+import { createComponent, createRoot, createSignal } from "solid-js"
+import { testRender } from "../../../../../../helpers/tui-render.js"
+import { ThemeProvider } from "../../../../../../../src/tui/context/theme.js"
+import { ProfileModal } from "../../../../../../../src/tui/modals/auth/profile-modal.js"
+import type { Held } from "../../../../../../../src/protocol/runtime/reading.js"
 import { createModalStack } from "../../../../../../../src/tui/components/modal-stack.js"
 import type { FrontendEvent, MutationResult } from "../../../../../../../src/protocol/runtime/app-service-types.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../../../helpers/runtime-dispatch.js"
@@ -33,6 +37,7 @@ function harness(
   initialAuth: RuntimeAuthView | undefined,
   run: (context: {
     modal: ProfileModalHook
+    setAuth: (next: Held<RuntimeAuthView>) => void
     modals: ReturnType<typeof createModalStack>
     dispatch: ReturnType<typeof mock>
     showToast: ReturnType<typeof mock>
@@ -48,14 +53,14 @@ function harness(
     const showToast = mock(() => {})
     // Returns the impl's promise as is: the flush below allows only two promise turns.
     const dispatch = mock((command: RuntimeAuthProfileSelectMutation) => dispatchImpl ? dispatchImpl() : Promise.resolve({ id: command.id }))
-    const [auth] = createSignal(initialAuth)
+    const [auth, setAuth] = createSignal(currentHeld(initialAuth))
     const [foreground] = createSignal(foregroundSessionId ?? undefined)
     const reviewActiveProfile = mock(async () => true)
     const listeners = new Set<(event: FrontendEvent) => void>()
     const authProfileSelection = createAuthProfileSelection({ reviewActiveProfile, appService: { dispatch: runtimeDispatch({ "auth.profile.select": dispatch }) }, foregroundSessionId: foreground, showToast })
-    const modal = useProfileModal({
-      auth: () => currentHeld(auth()),
-      refreshAuth: () => {},
+    const modal: ProfileModalHook = useProfileModal({
+      auth,
+      refreshAuth: () => setAuth(currentHeld(authView())),
       appService: {
         onLane: fakeLanes().onLane,
         subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener) } },
@@ -68,7 +73,13 @@ function harness(
       },
       authProfileSelection,
       modal: modals,
-      renderModal: () => "mock-profile-modal",
+      renderModal: () => createComponent(ProfileModal, {
+        get auth() { return auth() },
+        get result() { return modal.profileModalResult() },
+        get cursor() { return modal.profileModalCursor() },
+        get current() { return modal.profileModalCurrent() },
+        onClose: modals.clear, onRowClick: modal.selectProfileRow,
+      }),
       showToast,
     })
     const flush = async (): Promise<void> => {
@@ -77,7 +88,7 @@ function harness(
     }
     let outcome: void | Promise<void> = undefined
     try {
-      outcome = run({ modal, modals, dispatch, showToast, reviewActiveProfile, flush, listeners })
+      outcome = run({ modal, setAuth, modals, dispatch, showToast, reviewActiveProfile, flush, listeners })
       if (outcome) return outcome.finally(dispose)
     } finally { if (!outcome) dispose() }
   })
@@ -163,15 +174,36 @@ describe("useProfileModal", () => {
     })
   })
 
-  it("reports pending auth instead of opening the modal", () => {
+  it("opens on a failed first read and lets the person retry in the picker", async () => {
+    await harness(undefined, async ({ modal, setAuth, modals, dispatch, showToast }) => {
+      setAuth({ kind: "failed", scope: "wanted", cause: new Error("offline") })
+      modal.openProfileSwitcher()
+      const entry = modals.stack[0]
+      expect(entry).toBeDefined()
+      const result = await testRender(() => createComponent(ThemeProvider, {
+        mode: "dark",
+        get children() { return typeof entry?.element === "function" ? entry.element() : entry?.element },
+      }), { width: 80, height: 24 })
+      try {
+        await result.flush()
+        expect(result.captureCharFrame()).toContain("offline · ctrl+r retry")
+        modals.input({ name: "return" })
+        expect(dispatch).not.toHaveBeenCalled()
+        expect(showToast).not.toHaveBeenCalled()
+        modals.input({ name: "r", ctrl: true })
+        await result.flush()
+        expect(result.captureCharFrame()).toContain("Work Account")
+        expect(modals.stack[0]).toBe(entry)
+      } finally { result.renderer.destroy() }
+    })
+  })
+
+  it("opens while the first read waits without acting on a profile name", () => {
     harness(undefined, ({ modal, modals, dispatch, showToast }) => {
       modal.openProfileSwitcher("work account")
+      expect(modals.stack).toHaveLength(1)
       expect(dispatch).not.toHaveBeenCalled()
-      expect(modals.stack.length).toBe(0)
-      expect(showToast).toHaveBeenCalledWith({
-        message: "Profiles are unavailable until Flywheel finishes loading them.",
-        variant: "error",
-      })
+      expect(showToast).not.toHaveBeenCalled()
     })
   })
 

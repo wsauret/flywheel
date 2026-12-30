@@ -369,7 +369,9 @@ export function ToolRow(props: ToolRowProps) {
     }
     return new StyledText(chunks)
   }
-  const outputContent = createMemo(() => styledLines([...commandLines(), ...outputPreview().lines]))
+  // The command can wrap anew when a run loses its rail. Its rows are not output line numbers.
+  const commandContent = createMemo(() => styledLines(commandLines()))
+  const outputContent = createMemo(() => styledLines(outputPreview().lines))
   const canTogglePreview = () => (contentExpanded() && liveOutput() === undefined) || outputPreview().truncated
   const bodyToggle = useBodyToggle(canTogglePreview, () => disclosure.setDisclosure(contentKey(), !contentExpanded()))
   // Wrap an inline body with the same tree rail on each continuation line.
@@ -451,8 +453,11 @@ export function ToolRow(props: ToolRowProps) {
           paddingLeft={props.padLeft ?? 1} flexDirection="column">
           <MessageImages images={props.tool.images} />
           <Show when={rowBody().disclosesEvidence ? props.tool.mutationEvidence : undefined} fallback={<>
-            <Show when={!outputLines().match || outputContent().chunks.length}>
-              <text ref={reading.bind(outputContent)} wrapMode="word" />
+            <Show when={commandLines().length}>
+              <text ref={bindSelectableStyledTextContent(commandContent)} wrapMode="word" />
+            </Show>
+            <Show when={outputContent().chunks.length || (!commandLines().length && !outputLines().match)}>
+              <text ref={reading.bind(outputContent, () => ({ source: outputLines().before, wrapped: outputPreview().lines }))} wrapMode="word" />
             </Show>
             <Show when={canTogglePreview()}>
               <text selectable={false} ref={bindStyledTextContent(() => styledLines(wrapOutput([contentExpanded() ? "(click to collapse)" : "... more content (click to expand)"])))} />

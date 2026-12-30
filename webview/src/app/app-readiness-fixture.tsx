@@ -34,7 +34,7 @@ interface HeldProject {
   modules: Partial<ReturnType<typeof fakeViewState>["modules"]>
 }
 
-export function createAppReadiness(options: { readonly phone?: boolean; readonly watching?: boolean; readonly account?: AccountHostCapability; readonly initialAccountTarget?: AccountTarget; readonly push?: PushHostCapability; readonly cold?: boolean; readonly settingsUnread?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection; readonly searchChats?: ReturnType<typeof fakeRuntimeSession>["searchChats"]; /** What a settings read answers after a write. */ readonly written?: Partial<PanelSettings> } = {}) {
+export function createAppReadiness(options: { readonly phone?: boolean; readonly watching?: boolean; readonly account?: AccountHostCapability; readonly initialAccountTarget?: AccountTarget; readonly push?: PushHostCapability; readonly cold?: boolean; readonly settingsUnread?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly notices?: AppProps["session"]["notices"]; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection; readonly searchChats?: ReturnType<typeof fakeRuntimeSession>["searchChats"]; /** What a settings read answers after a write. */ readonly written?: Partial<PanelSettings> } = {}) {
   const changes = new Set<() => void>()
   const sent: string[] = []
   const uses: string[] = []
@@ -82,6 +82,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   const session = fakeRuntimeSession({
     get sessionId() { return selectedSession }, rootSessionId: options.chat || options.child ? "chat" : undefined,
     get projectRoot() { return held.projectRoot },
+    ...(options.notices ? { notices: options.notices } : {}),
     get providerSetup() { return held.providerSetup },
     get health() { return held.health },
     get localSubmissions() { return held.localSubmissions },

@@ -187,6 +187,7 @@ test("search matches title prefixes immediately and adds message results for lon
     assert.deepEqual(mounted.rowOrder(), ["kafka"])
     const titleRow = mounted.row("kafka")
     await pause()
+    assert.equal(mounted.updating(), "Searching messages...", "title matches do not finish the message search")
     mounted.setFilter("kafka")
     await pause()
     assert.equal(answers.length, 2)

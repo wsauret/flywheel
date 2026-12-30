@@ -66,7 +66,7 @@ export function createMessageSearch(deps: MessageSearchDeps) {
       const latest = answers().get(id)
       waits ||= !answered(latest)
       const previous = before.get(id)
-      return [id, (index <= lastOlder ? switching : !waits) ? latest : previous?.failure ? undefined : previous]
+      return [id, (index <= lastOlder ? switching : !waits) ? latest : previous]
     }))
   }, new Map())
 
@@ -93,7 +93,6 @@ export function createMessageSearch(deps: MessageSearchDeps) {
     update(only?: string): void {
       for (const [id, search] of searches()) {
         if (only !== undefined && id !== only) continue
-        if (answers().get(id)?.failure) publish(id, undefined)
         search.update(deps.query(), deps.titleMatches(id))
       }
     },

@@ -110,6 +110,13 @@ test("a module's place gives the narrow header its name, Back, and first menu ro
       const back = () => mounted.controls().find((node) => node.properties["aria-label"] === place.back.label)
       if (layout === "wide") {
         assert.deepEqual([mounted.titleText()?.textContent, back(), mounted.isOut(mounted.more())], ["Session A", undefined, true])
+        const title = mounted.titleText()
+        mounted.setPlace({ ...place, title: "Session A", updating: true })
+        mounted.setFrame({ sessionId: "session-b", destinationName: undefined })
+        assert.equal(title?.textContent, "Session A, updating")
+        mounted.setFrame({ destinationName: "Session B" })
+        mounted.setPlace({ ...place, title: "Session B" })
+        assert.equal(title?.textContent, "Session B")
         continue
       }
       assert.deepEqual([mounted.titleText()?.textContent, mounted.hidden(), mounted.isOut(mounted.more())], ["Agent", [], false])
@@ -124,7 +131,7 @@ test("a module's place gives the narrow header its name, Back, and first menu ro
       assert.equal(mounted.popover("More"), menu, "the menu stays with the place through a move to another session")
       assert.equal(mounted.moreRows()[0], next)
       assert.ok(mounted.lines(menu).includes("Failed"))
-      // While the next session is read, the readings stay with the name that they are of, and only Back acts.
+      // While the next session is read, the readings stay with the name that they are of, and actions on the old readings wait.
       mounted.setBudget({ ...ready, averageGenerationTokensPerSecond: 18 })
       const [texts, list] = [mounted.texts(), mounted.readings()]
       assert.ok(texts.length > 0)

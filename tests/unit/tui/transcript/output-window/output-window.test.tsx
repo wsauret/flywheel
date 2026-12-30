@@ -33,6 +33,7 @@ async function mountOutputWindow(
   transcriptOverride?: OutputTranscriptView,
   running = false,
   processControls?: RowProcessControls,
+  width = 100,
 ) {
   const [{ OutputWindow }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
     import("../../../../../src/tui/transcript/output-window/output-window.js"),
@@ -71,7 +72,7 @@ async function mountOutputWindow(
         }) } })
       },
     }),
-    { width: 100, height },
+    { width, height },
   )
 }
 
@@ -109,41 +110,67 @@ function pendingBash(id = "bash-live"): ToolEntry {
 }
 
 describe("OutputWindow", () => {
-  it("keeps a reader on the same output through the last live tail and the full result", async () => {
-    const tool = pendingBash()
+  it.each([
+    { width: 100, height: 12, scroll: 18, cut: 10 },
+    { width: 160, height: 40, scroll: 0, cut: 0 },
+    { width: 80, height: 24, scroll: 20, cut: 0 },
+    { width: 80, height: 24, scroll: -1, cut: 0 },
+    { width: 80, height: 24, scroll: 21, cut: 0, inline: true },
+  ])("keeps visible output through the last live tail and the full result at $width x $height, scroll $scroll", async ({ width, height, scroll, cut, inline }) => {
+    const tool: ToolEntry = { ...pendingBash(), presentation: width === 80
+      ? { name: "Bash", summary: "bun run test", detail: "x".repeat(207) }
+      : { name: "Bash", detail: "bun run test" } }
     const output = Array.from({ length: 160 }, (_, index) => `output line ${index + 1}`)
+    if (inline) output[21] = "y".repeat(207)
     // The line at the top repeats later, but its neighbours distinguish it.
     output[126] = "output line 27"
     const [streaming, setStreaming] = createSignal<StreamingText>({ [tool.id]: { content: output.slice(0, 120).join("\n") } })
-    const snapshot = (entry: ToolEntry) => transcriptOf([entry]).visibleRange()
+    const snapshot = (entry: ToolEntry) => transcriptOf(width === 160 ? [
+      { kind: "text", id: "above", content: "above\n".repeat(42), timestamp: 0 }, entry,
+      { kind: "text", id: "below", content: "below\n".repeat(10), timestamp: 2 },
+    ] : [entry]).visibleRange()
     const { view, set } = makeView(snapshot(tool))
-    const result = await mountOutputWindow([], 12, streaming, "chat", undefined, view)
+    const result = await mountOutputWindow([], height, streaming, "chat", undefined, view, false, undefined, width)
     const lines = () => result.captureCharFrame().split("\n").map(line => line.match(/output line \d+/)?.[0])
     try {
       await result.flush()
-      const row = result.captureCharFrame().split("\n").findIndex(line => line.includes("bun run test"))
+      const commandRow = () => result.captureCharFrame().split("\n").findIndex(line => line.includes("bun run test"))
+      const row = commandRow()
       expect(row).toBeGreaterThanOrEqual(0)
       await result.mockMouse.click(8, row)
       await result.flush()
-      for (let i = 0; i < 18; i++) await result.mockMouse.scroll(2, 2, "down")
+      const first = lines().findIndex(Boolean)
+      if (scroll <= 0) expect(first).toBeGreaterThan(0)
+      for (let i = 0; i < (scroll < 0 ? first - 1 : scroll); i++) await result.mockMouse.scroll(2, 2, "down")
       await result.flush()
       const before = lines()
-      expect(before[0]).toBe("output line 27")
+      if (scroll === 18) expect(before[0]).toBe("output line 27")
+      if (scroll === 20) expect(before[0]).toBeDefined()
+      if (scroll < 0) expect(before[1]).toBe("output line 21")
+      if (scroll === 0) expect(before[first]).toBe("output line 21")
+      const heading = commandRow()
       setStreaming({ [tool.id]: { content: output.join("\n") } })
       await result.renderOnce()
       expect(lines()).toEqual(before)
-      const settled = { ...tool, status: "completed" as const, content: output.slice(10).join("\n") }
+      expect(commandRow()).toBe(heading)
+      const settled = { ...tool, status: "completed" as const, content: output.slice(cut).join("\n") }
       batch(() => {
         setStreaming({})
-        set(snapshot({ ...settled, content: output.join("\n"), contentOmittedLines: output.length - 10 }))
+        set(snapshot(inline ? settled : { ...settled, content: output.join("\n"), contentOmittedLines: output.length - cut }))
       })
       await result.renderOnce()
       expect(lines()).toEqual(before)
-      set(snapshot(settled))
-      await result.renderOnce()
-      expect(lines()).toEqual(before)
+      expect(commandRow()).toBe(heading)
+      if (!inline) {
+        set(snapshot(settled))
+        await result.renderOnce()
+      }
+      // The extra output above these lines takes the place of the heading.
+      const depth = before.findIndex(Boolean)
+      expect(depth).toBeGreaterThanOrEqual(0)
+      expect(lines().slice(depth)).toEqual(before.slice(depth))
       await result.flush()
-      expect(lines()).toEqual(before)
+      expect(lines().slice(depth)).toEqual(before.slice(depth))
     } finally { result.renderer.destroy() }
   })
 

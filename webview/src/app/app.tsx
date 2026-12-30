@@ -26,7 +26,7 @@ import { createConfirmationQueue } from "./dialogs/confirmation-queue.js"
 import { observeLoginQuestions } from "./dialogs/login-question.js"
 import type { ComposerHandle } from "./composer/composer.js"
 import { ConversationBody } from "./composer/conversation-body.js"
-import { RuntimeFaultNotice } from "./toolbar/composer-status.js"
+import { BackgroundNotice, RuntimeFaultNotice } from "./toolbar/composer-status.js"
 import { FindBar } from "./transcript/reading/find-bar.js"
 import { FindProvider } from "./transcript/reading/find-target.js"
 import { createShownTheme } from "../client/reading/shown-theme.js"
@@ -657,6 +657,7 @@ export function App(props: AppProps) {
                   </Show>
 
                   <Show when={finding()} keyed>{(find) => <FindBar query={find.query} onClose={closeFind} onTranscriptChange={props.session.onTranscriptChange} />}</Show>
+                  <BackgroundNotice />
                   <For each={clients}>{client => <>{client.header()}{client.surface()}</>}</For>
                 </>}
               />

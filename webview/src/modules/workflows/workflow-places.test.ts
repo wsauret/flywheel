@@ -434,7 +434,7 @@ async function mountNarrowPage(...[initial, late, options]: Parameters<typeof mo
   }
 }
 
-test("the narrow header keeps the last agent under its own name, marked, and only Back acts, until the next agent's row answers", async () => {
+test("the narrow header keeps the last agent marked and lets a second move win while the next agent's row waits", async () => {
   const page = await mountNarrowPage(run([attempt("a"), attempt("b"), attempt("c")]), ["member-b"])
   const { header } = page
   try {
@@ -448,14 +448,14 @@ test("the narrow header keeps the last agent under its own name, marked, and onl
     expect(page.place().sessionId).toBe("member-b")
     expect(page.says()).toEqual({ ...own, title: "member-a, updating", held: true })
     expect(steady()).toBe(true)
-    await page.press(header.row("Next agent"))
     await page.press(header.row("Review run"))
     expect([page.place().sessionId, page.place().card]).toEqual(["member-b", false])
-    await page.answer("member-b")
-    expect(page.says()).toEqual({ title: "member-b", agent: "b", mark: "working", held: false })
-    expect(steady()).toBe(true)
     await page.press(header.row("Next agent"))
-    expect(page.says()).toEqual({ title: "member-c", agent: "c", mark: "working", held: false })
+    const last = { title: "member-c", agent: "c", mark: "working", held: false }
+    expect(page.says()).toEqual(last)
+    await page.answer("member-b")
+    expect(page.says()).toEqual(last)
+    expect(steady()).toBe(true)
   } finally { page.end() }
 })
 

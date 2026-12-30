@@ -158,8 +158,7 @@ export function SessionList(props: {
     })
   })
 
-  /** Whether rows of an earlier search stay while the messages are searched for this one. */
-  const updating = () => awaitsMessages() && (found().length > 0 || (holding() && items().length > 0))
+  const updating = () => awaitsMessages() && (found().length > 0 || items().length > 0)
   const status = () => {
     const name = opening()
     return name !== undefined ? `Opening ${name}...` : updating() ? firstReadWords("Searching messages", "...") : undefined

@@ -153,8 +153,8 @@ function describePlace(options: HeaderPlaceOptions, place: WorkflowAgentPlace): 
     run: () => { if (place.origin === "card") navigation.back(); else navigation.openCard(place.workflowId, place.chatSessionId) },
   }]
   if (model) actions.push(
-    { id: "previous", label: "Previous agent", staysOpen: true, run: () => { navigation.move(-1) } },
-    { id: "next", label: NEXT_AGENT_LABEL, value: model.position, staysOpen: true, run: () => { navigation.move(1) } },
+    { id: "previous", label: "Previous agent", staysOpen: true, relative: true, run: () => { navigation.move(-1) } },
+    { id: "next", label: NEXT_AGENT_LABEL, value: model.position, staysOpen: true, relative: true, run: () => { navigation.move(1) } },
     ...model.history.map((past, index) => ({ id: `run:${past.sessionId}`, label: `Earlier run ${index + 1}`, run: () => navigation.history(past.sessionId) })),
   )
   if (options.agent.historical()) actions.push({ id: "latest", label: "Latest run", run: () => navigation.history(undefined) })

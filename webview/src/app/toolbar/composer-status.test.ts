@@ -25,13 +25,16 @@ const { renderComposerStatus }: typeof import("./composer-status-fixture.js") = 
 
 test("the same status line announces a background failure and clears on recovery", async () => {
   const fixture: typeof import("../app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
-  const mounted = fixture.mountAppReadiness({ chat: true })
+  const mounted = fixture.mountAppReadiness({ chat: true, notices: [{ scope: "session", severity: "warning", title: "Session notice", message: "Check settings" }] })
   const read = mounted.backgroundRead()
   try {
     const line = () => mounted.elements().find(node => node.tag === "p" && node.properties.role === "status")
     const initial = line()
     assert.ok(initial)
     assert.equal(mounted.textOf(initial), "")
+    const dismiss = mounted.elements().find(node => node.properties["aria-label"] === "Dismiss Session notice")
+    assert.ok(dismiss)
+    assert.ok(mounted.elements().indexOf(dismiss) < mounted.elements().indexOf(initial))
     read.failed(new Error("offline"))
     assert.equal(line(), initial)
     assert.match(mounted.textOf(initial), /Some views could not load/)

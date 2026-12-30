@@ -47,12 +47,13 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
   // measure which layout they drew.
   const twoLines = createSignal(false)
   const extensions = useClientExtensions()
-  /** The module place that a narrow header shows. A wide pane has the module's own header. */
-  const place = createMemo(() => {
-    if (!twoLines[0]()) return undefined
+  const modulePlace = createMemo(() => {
     for (const extension of extensions) { const shown = extension.headerPlace?.(); if (shown) return shown }
     return undefined
   })
+  // A wide pane has its own module controls, but both titles follow the same move.
+  const place = createMemo(() => twoLines[0]() ? modulePlace() : undefined)
+  const updating = () => modulePlace()?.updating === true
   const location = keptWithPlace(place, () => sessionLocationOf(state(), client.stack?.placement()?.project))
   const oldBranch = createMemo(() => branchUpdating(state().git, location().directory))
   const locationLine = () => (
@@ -67,9 +68,12 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
   // The way back can lead to a chat that did not start the child, such as a
   // fork, so the label never calls it the parent.
   const backLabel = () => parent() === undefined ? "Back" : `Back to ${parent()!.title}`
-  // A destination still opening is named by what the person tapped, or
-  // "New session", so the title moves with the tap.
-  const title = () => place()?.title ?? state().destinationName ?? (state().sessions.length === 0 ? "Flywheel" : "Select a session")
+  const title = () => {
+    const destination = state().destinationName
+    const name = modulePlace()?.title
+    if (name && (twoLines[0]() || updating() || !destination)) return name
+    return destination ?? (state().sessions.length === 0 ? "Flywheel" : "Select a session")
+  }
   // Close, Delete, and Rename of the open chat often start from the command
   // panel, which closes at once, so the chat's own title shows that they work.
   const acting = () => {
@@ -95,8 +99,8 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
     return { label: backLabel(), run: () => { if (client.stack) client.stack.openChat(id); else client.actions.selectSession(id) } }
   }
   const heading = () => (
-    <span class="toolbar-title-text" classList={{ "reading-muted": place()?.updating === true }} title={place()?.updating ? `${title()}, updating` : title()}>
-      {title()}<Show when={place()?.updating}><span class="visually-hidden">, updating</span></Show>
+    <span class="toolbar-title-text" classList={{ "reading-muted": updating() }} title={updating() ? `${title()}, updating` : title()}>
+      {title()}<Show when={updating()}><span class="visually-hidden">, updating</span></Show>
     </span>
   )
   const [dismissed, setDismissed] = createSignal<string>()

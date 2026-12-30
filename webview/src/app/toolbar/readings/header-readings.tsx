@@ -224,16 +224,17 @@ export function HeaderReadings(props: {
         <Show when={open() === "total-value" && totalValue()}>{(copy) => <TotalValueBreakdown copy={copy()} />}</Show>
         <Show when={open() === "more"}>
           <div class="toolbar-popover toolbar-more-list" role="dialog" aria-label={moreLabel()}>
-            <Key each={props.place?.actions} by="id">{(action) => (
-              <button type="button" class="toolbar-more-row" aria-disabled={updating() || undefined} onClick={() => {
-                if (updating()) return
+            <Key each={props.place?.actions} by="id">{(action) => {
+              const held = () => updating() && !action().relative
+              return <button type="button" class="toolbar-more-row" aria-disabled={held() || undefined} onClick={() => {
+                if (held()) return
                 if (!action().staysOpen) setOpen(undefined)
                 action().run()
               }}>
                 <span><Show when={action().glyph}>{(glyph) => <span aria-hidden="true">{`${glyph()} `}</span>}</Show>{action().label}</span>
                 <Show when={action().value}>{(value) => <span class="toolbar-more-value">{value()}</span>}</Show>
               </button>
-            )}</Key>
+            }}</Key>
             <Show when={showLocation() || props.place}>
               <dl class="toolbar-more-facts">
                 <Key each={props.place?.facts} by="id">{(fact) => <><dt>{fact().label}</dt><dd classList={{ "reading-muted": updating() }}>{fact().text}</dd></>}</Key>

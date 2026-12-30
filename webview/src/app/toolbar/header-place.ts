@@ -12,6 +12,8 @@ export interface HeaderAction {
   readonly value?: string | undefined
   /** Keeps the menu open after the press, for an action that a person repeats. */
   readonly staysOpen?: boolean
+  /** Relative navigation acts on the latest choice, not the readings on screen. */
+  readonly relative?: boolean
   readonly run: () => void
 }
 
@@ -40,7 +42,7 @@ export interface HeaderPlace {
   /** Present while the place still shows what the person moved away from,
    *  because the next thing is not read yet. The header then keeps the mark,
    *  the location, and the readings that it drew with this name, marks them,
-   *  and lets only the way back act. */
+   *  and holds actions on those readings. */
   readonly updating?: true
   /** Present when what the place shows has no session. The header then draws
    *  this mark, and none of the readings of the session selected under it. */
