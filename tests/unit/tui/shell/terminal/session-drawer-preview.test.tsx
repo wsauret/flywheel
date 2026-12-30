@@ -6,7 +6,7 @@ import { RuntimeProtocolError } from "../../../../../src/protocol/rpc/runtime-pr
 import { fakeAccountProjects } from "../../../../helpers/account-projects.js"
 import { catalogRow } from "../../../../helpers/session-catalog.js"
 import { chatLine, click, GAMMA, terminals, waitUntil, whole } from "./_terminal-shell-fixtures.js"
-import { downTo, drawerTerminals, framesOf, listAt, rangeOf } from "./_session-drawer-fixtures.js"
+import { downTo, drawerTerminals, framesOf, LIST_COLUMNS, LIST_LEFT, listAt, rangeOf } from "./_session-drawer-fixtures.js"
 
 const drawerTerminal = drawerTerminals(terminals())
 
@@ -17,8 +17,8 @@ describe("the preview beside the session list", () => {
     await t.open()
     for (let step = 0; step < 5; step++) t.mockInput.pressArrow("down")
     await waitUntil(t, "Opening this session starts gamma.")
-    expect(t.lines().map((line) => line.slice(0, 70)).join("\n")).toContain("+125 ~32 -4")
-    expect(t.lines().map((line) => line.slice(70)).join("\n")).not.toContain("+125")
+    expect(t.lines().map((line) => line.slice(0, LIST_LEFT)).join("\n")).toContain("+125 ~32 -4")
+    expect(t.lines().map((line) => line.slice(LIST_LEFT)).join("\n")).not.toContain("+125")
     expect(t.screen()).toContain("Preview · gamma")
     expect(t.connects()).toBe(1)
   })
@@ -39,7 +39,7 @@ describe("the preview beside the session list", () => {
     await click(t, "Retry")
     await t.settled()
     expect(t.gamma.asked.filter((kind) => kind === "outputRange").length).toBe(failed + 1)
-    expect(listAt(t)).toBe(70)
+    expect(listAt(t)).toBe(LIST_LEFT)
     expect(t.screen()).toContain("Retry ctrl+f")
     t.press("f")
     await t.settled()
@@ -51,6 +51,9 @@ describe("the preview beside the session list", () => {
 
   it("says why a reread of the shown messages failed, and reads them again by its key only while it failed", async () => {
     const t = await drawerTerminal()
+    // Wide enough that the border keeps "Not updated" beside a part of the reason.
+    t.resize(130, 30)
+    const left = 130 - LIST_COLUMNS
     let [reads, reason] = [0, ""]
     t.gamma.queries.outputRange = ({ sessionId, request }) => {
       reads += 1
@@ -69,7 +72,7 @@ describe("the preview beside the session list", () => {
     await t.settled()
     send("open")
     await t.settled()
-    const border = () => t.lines().find((line) => line.includes("Preview · gamma"))?.slice(0, 70)
+    const border = () => t.lines().find((line) => line.includes("Preview · gamma"))?.slice(0, left)
     expect(t.screen()).toContain("The words of gamma g.")
     expect(border()).toContain("Preview · gamma · Not updated: no tree")
     // Only the reason gives way in a narrow pane.
@@ -88,7 +91,7 @@ describe("the preview beside the session list", () => {
     await t.settled()
     expect(reads).toBe(3)
     // The key read the messages and never reached the search or the transcript's own Find.
-    expect(listAt(t)).toBe(70)
+    expect(listAt(t)).toBe(left)
   })
 
   it.each([[120, 30], [80, 30], [44, 30]])("names the chat that Enter opens under the held title, cut so that the frame keeps its lines, at %ix%i", async (width, height) => {
