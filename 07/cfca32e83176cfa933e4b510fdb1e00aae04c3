@@ -1,0 +1,122 @@
+src/protocol/client/modules/module-domain.ts
+  h_4b47e9e4a8b456 28-30,44,60-61
+src/protocol/client/session/header/session-readings.ts
+  h_4b47e9e4a8b456 172,174-175
+src/protocol/git/held-git-directories.ts
+  h_4b47e9e4a8b456 1-23
+src/protocol/modules/github-status.ts
+  h_4b47e9e4a8b456 47-78,91-92,121-125
+src/protocol/protocol-module.ts
+  h_4b47e9e4a8b456 67-70,191-193,206-207
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 187
+src/tui/components/chrome/tabs-bar.tsx
+  h_4b47e9e4a8b456 5-6,150,155-156,220-224,288,290,295-296,304,351-352,354-356,359
+src/tui/components/composer/composer-types.ts
+  h_4b47e9e4a8b456 2,51-56,71
+src/tui/components/composer/composer.tsx
+  h_4b47e9e4a8b456 519
+src/tui/components/composer/frame/border-content.ts
+  h_4b47e9e4a8b456 64-66
+src/tui/components/composer/frame/composer-frame.tsx
+  h_4b47e9e4a8b456 118-119,126
+src/tui/components/composer/suggestions/composer-editor.tsx
+  h_4b47e9e4a8b456 5,132-133,190,208-221,243-248
+src/tui/components/composer/suggestions/create-mention-suggestions.ts
+  h_4b47e9e4a8b456 2,4-6,9,11,17,24-27,29-40,52,55,57,65,75-77,80,85
+src/tui/components/composer/suggestions/create-slash-suggestions.ts
+  h_4b47e9e4a8b456 25,43-52
+src/tui/hooks/composer/create-project-files.ts
+  h_4b47e9e4a8b456 1-25
+src/tui/hooks/state/active-model-label.ts
+  h_4b47e9e4a8b456 5-7
+src/tui/hooks/state/create-header-display.ts
+  h_4b47e9e4a8b456 25,120
+src/tui/hooks/state/domains/create-module-domain-intakes.ts
+  h_4b47e9e4a8b456 7,101,106
+src/tui/hooks/state/sessions/create-per-session-cache.ts
+  h_4b47e9e4a8b456 4,22-28,30,38,43,45-46,53-57
+src/tui/hooks/state/sessions/create-role-cache.ts
+  h_4b47e9e4a8b456 3,5
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 14,63,165-166,170-171,316,318,327,497-502,506,726-727,766-769
+src/tui/shell/readings-bar.tsx
+  h_4b47e9e4a8b456 72-73
+src/tui/shell/shell-composer-core.ts
+  h_4b47e9e4a8b456 2,17,82
+src/tui/transcript/output-blocks/tools/diff-preview.tsx
+  h_4b47e9e4a8b456 8,464-469,471-475,487,491
+src/tui/transcript/output-blocks/tools/live-output.ts
+  h_4b47e9e4a8b456 1-30
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  h_4b47e9e4a8b456 7,27,30,43,46-56,111,113-115,154-158,160-195,197-201,203,209-210,212,242,252,283,524-531,533,543
+src/tui/transcript/output-blocks/tools/tool-row-body.ts
+  h_4b47e9e4a8b456 6
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 33-34,105-106
+tests/helpers/project-files.ts
+  h_4b47e9e4a8b456 1-16
+tests/unit/tui/child-viewer/_child-session-viewer-fixtures.ts
+  h_4b47e9e4a8b456 1,80
+tests/unit/tui/child-viewer/child-session-viewer-input.test.tsx
+  h_4b47e9e4a8b456 2,69
+tests/unit/tui/components/chrome/tabs-bar.test.ts
+  h_4b47e9e4a8b456 5,305-342
+tests/unit/tui/components/composer/prompt-area-fixture.ts
+  h_4b47e9e4a8b456 1,42-43,97,130
+tests/unit/tui/components/composer/suggestions/file-suggestions.test.ts
+  h_4b47e9e4a8b456 1-117
+tests/unit/tui/header-fixtures.ts
+  h_4b47e9e4a8b456 71
+tests/unit/tui/hooks/mention-suggestions.test.ts
+  h_4b47e9e4a8b456 3,6,8,18-19,30,40,79-135
+tests/unit/tui/hooks/overlays/modals/terminal-list-highlight.test.ts
+  h_4b47e9e4a8b456 40,426-427,433
+tests/unit/tui/hooks/state/header-display.test.ts
+  h_4b47e9e4a8b456 2,6,123-170
+tests/unit/tui/hooks/state/shell-state-memos.test.ts
+  h_4b47e9e4a8b456 166-236
+tests/unit/tui/shell/shell-header.test.tsx
+  h_4b47e9e4a8b456 339-364
+tests/unit/tui/transcript/output-blocks/tools/_tool-entry-render.tsx
+  h_4b47e9e4a8b456 154
+tests/unit/tui/transcript/output-blocks/tools/bash-output-row.test.ts
+  h_4b47e9e4a8b456 2,12,597-641
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-evidence-publications.test.ts
+  h_4b47e9e4a8b456 6-7,323-420
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-execution-output.test.ts
+  h_4b47e9e4a8b456 134-160
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-mutation-rendering.test.ts
+  h_4b47e9e4a8b456 14,26-27,206,212-213,217-224,227-228,231-240
+webview/src/app/toolbar/readings/header-readings.tsx
+  h_4b47e9e4a8b456 6,78,209
+webview/src/app/toolbar/toolbar-budget.test.tsx
+  h_4b47e9e4a8b456 12-28,58,62-63,68,70
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 165-167
+webview/src/app/toolbar/toolbar.tsx
+  h_4b47e9e4a8b456 11,45,50
+webview/src/client/domains/module-domain-monitor.test.ts
+  h_4b47e9e4a8b456 6,9-10,235-258
+webview/src/client/domains/module-domain-monitor.ts
+  h_4b47e9e4a8b456 66
+webview/src/client/session/session-readings.test.ts
+  h_4b47e9e4a8b456 11,234,237-238,242-250
+webview/src/client/session/session-state.ts
+  h_4b47e9e4a8b456 10,126
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 6,198,494
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 18,170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "07cfca32e83176cfa933e4b510fdb1e00aae04c3",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
