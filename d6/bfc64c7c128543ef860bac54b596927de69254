@@ -1,0 +1,128 @@
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 202
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 291,669-673,677,785,791-795
+scripts/architecture-allowlist.ts
+  h_4b47e9e4a8b456 20
+src/infra/substrate/output/control-characters.ts
+  h_4b47e9e4a8b456 321-326
+src/infra/substrate/output/projector/structured-output-state.ts
+  h_4b47e9e4a8b456 5
+src/orchestration/app-service/account/connections/account-feed.ts
+  h_4b47e9e4a8b456 124-125,129
+src/orchestration/app-service/executor/execution/project-execution-ownership.ts
+  h_4b47e9e4a8b456 61
+src/orchestration/app-service/projections/catalog/wait-activity.ts
+  h_4b47e9e4a8b456 1-205
+src/orchestration/app-service/projections/catalog/working-step.ts
+  h_4b47e9e4a8b456 1-44
+src/orchestration/app-service/projections/frontend-projection.ts
+  h_4b47e9e4a8b456 19-21,63-64,123,132,152,276-280,287,302,411,423,496,498,503-504,511,522-524,536
+src/orchestration/app-service/projections/frontend-projections.ts
+  h_4b47e9e4a8b456 14,62-63
+src/orchestration/chat/lifecycle/chat-background.ts
+  h_4b47e9e4a8b456 75
+src/orchestration/session-store/entry-defaults.ts
+  h_4b47e9e4a8b456 42
+src/orchestration/session-store/types.ts
+  h_4b47e9e4a8b456 8,143-145
+src/orchestration/session/control/background-work/background-work-progress.ts
+  h_4b47e9e4a8b456 1-3,10-43
+src/orchestration/session/control/background-work/background-work.ts
+  h_4b47e9e4a8b456 34,320-322,429,626
+src/orchestration/session/control/session-catalog-row.ts
+  h_4b47e9e4a8b456 196
+src/protocol/client/work/session-controls.ts
+  h_4b47e9e4a8b456 352-354,369
+src/protocol/rpc/account-feed.ts
+  h_4b47e9e4a8b456 77
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 675-676
+tests/unit/orchestration/app-service/_frontend-projection-fixtures.ts
+  h_4b47e9e4a8b456 104
+tests/unit/orchestration/app-service/_status-projection-fixtures.ts
+  h_4b47e9e4a8b456 95
+tests/unit/orchestration/app-service/account/connections/account-feed.test.ts
+  h_4b47e9e4a8b456 183-197,271,276
+tests/unit/orchestration/app-service/app-service-doubles.ts
+  h_4b47e9e4a8b456 264
+tests/unit/orchestration/app-service/project-control-session-holds.test.ts
+  h_4b47e9e4a8b456 527-528,530
+tests/unit/orchestration/app-service/projections/catalog/wait-activity.test.ts
+  h_4b47e9e4a8b456 1-222
+tests/unit/orchestration/app-service/projections/catalog/working-step.test.ts
+  h_4b47e9e4a8b456 1-26
+tests/unit/orchestration/app-service/projections/session-detail-projection.test.ts
+  h_4b47e9e4a8b456 68
+tests/unit/orchestration/chat/chat-session-command-handover.test.ts
+  h_4b47e9e4a8b456 11,53,65,95,109,115
+tests/unit/orchestration/session/_reply-wait-fixtures.ts
+  h_4b47e9e4a8b456 4,83-84,93,99,102
+tests/unit/orchestration/session/control/background-work/background-awaited-work.test.ts
+  h_4b47e9e4a8b456 1-63
+tests/unit/orchestration/session/reply-wait-restore.test.ts
+  h_4b47e9e4a8b456 79-80
+tests/unit/protocol/modules/subscription-usage-status.test.ts
+  h_4b47e9e4a8b456 39,42
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 48-54,370-386,418,425-436
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 360-361
+webview/src/app/sheets/session-switch/session-switch-fixture.tsx
+  h_4b47e9e4a8b456 178
+webview/src/app/sheets/session-switch/surfaces-in-place.test.ts
+  h_4b47e9e4a8b456 17-18
+webview/src/app/sheets/settings/header-editor-fixture.tsx
+  h_4b47e9e4a8b456 36
+webview/src/app/toolbar/header-place.ts
+  h_4b47e9e4a8b456 1-54
+webview/src/app/toolbar/readings/header-readings.tsx
+  h_4b47e9e4a8b456 2,9,31-40,42-49,53-57,61,72-73,75,77,79,95,99-101,125,183,201,209,215-216,226-240,246,248
+webview/src/app/toolbar/toolbar-budget.test.tsx
+  h_4b47e9e4a8b456 94-152
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 15-16,83,92-97,100-102,134
+webview/src/app/toolbar/toolbar.tsx
+  h_4b47e9e4a8b456 7,13,46-56,72,79-81,88-96,98-99,111-112,116-118,137,149
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 183
+webview/src/modules/workflows/activity-fixture.tsx
+  h_4b47e9e4a8b456 18-20,29-33,41,140-160
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 163,166,214,426-427
+webview/src/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 10,46-47,89-90
+webview/src/modules/workflows/screen/agent-description.ts
+  h_4b47e9e4a8b456 1-169
+webview/src/modules/workflows/screen/agent-header-fixture.tsx
+  h_4b47e9e4a8b456 12,53,63
+webview/src/modules/workflows/screen/agent-header.tsx
+  h_4b47e9e4a8b456 1,3,5,7,9-10,52-54,56,61-63,82,90,94,98-100,102-103
+webview/src/modules/workflows/screen/workflow-agent-view.test.ts
+  h_4b47e9e4a8b456 8-13,200-343
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 20,481-485
+webview/src/modules/workflows/workflow-places.test.ts
+  h_4b47e9e4a8b456 33,35-36,60-63,89,96,411-501
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 253,261-263
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 234-237,240,251,254-256,258-259,266,300-303,342,346,355-357,380,388,400,405
+webview/src/styles/workflow-agent-header.css
+  h_4b47e9e4a8b456 88-89,115-116
+webview/src/styles/workflow-card.css
+  h_4b47e9e4a8b456 212,237-238
+webview/src/web-module-client.ts
+  h_4b47e9e4a8b456 11,56-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d6bfc64c7c128543ef860bac54b596927de69254",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
