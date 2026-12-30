@@ -468,7 +468,7 @@ function storedProposalMatches(
 
 /** A workflow host over the driver's store that answers each attempt
  *  through `answer`. */
-export function mapHost(vm: SqliteVmDriver, startMode: WorkflowVmStartMode, answer: WorkflowVmHostDeps["attemptRunner"]["run"], messages: Pick<Partial<WorkflowVmHostDeps>, "requestAddenda" | "addressedMessages" | "preAttemptPolicy"> = {}) {
+export function mapHost(vm: SqliteVmDriver, startMode: WorkflowVmStartMode, answer: WorkflowVmHostDeps["attemptRunner"]["run"], overrides: Pick<Partial<WorkflowVmHostDeps>, "requestAddenda" | "addressedMessages" | "preAttemptPolicy" | "commitBatch"> = {}) {
   return createWorkflowVmHost({
     ...quietHostDeps(asAsyncEventWriter(vm.store)),
     servedConversations: async () => new Set(),
@@ -483,6 +483,6 @@ export function mapHost(vm: SqliteVmDriver, startMode: WorkflowVmStartMode, answ
     attemptRunner: { run: answer },
     emit: () => {},
     now: () => 100,
-    ...messages,
+    ...overrides,
   })
 }

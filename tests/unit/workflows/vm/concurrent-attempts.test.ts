@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { DebugLog } from "../../../../src/infra/diagnostics/debug-log.js";
+import type { AttemptExecutionInput } from "../../../../src/workflows/vm/control/commands.js";
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js";
 import type { WorkflowVmHostDeps } from "../../../../src/workflows/vm/host/host-types.js";
+import { temporaryDirectories } from "../../../helpers/directories.js";
+import { interleavings } from "../../../helpers/interleavings.js";
 import { attemptOf, items, mapSkills, mapWorkflow, PLAN, stage, TAIL, withMaxParallel } from "./_map-fixtures.js";
 import { mapHost, SqliteVmDriver } from "./_sqlite-vm-driver.js";
 
@@ -9,12 +12,21 @@ import { mapHost, SqliteVmDriver } from "./_sqlite-vm-driver.js";
 // once, and folds each result as it arrives.
 
 const drivers: SqliteVmDriver[] = [];
+const temporaryDirectory = temporaryDirectories();
 
 afterEach(() => {
   for (const driver of drivers.splice(0)) driver.close();
 });
 
 const factsOf = (vm: SqliteVmDriver, type: string) => vm.events().filter((event) => event.type === type);
+
+async function tailInput(vm: SqliteVmDriver, { scope }: AttemptExecutionInput) {
+  const context = await vm.workflowStores().contextStore.getContext({ scope });
+  return {
+    artifacts: context.artifacts.map(({ id, value }) => `${id}:${JSON.stringify(value)}`),
+    prior: context.priorHandoff?.entryId,
+  };
+}
 
 /** When each attempt of a run started and finished, and how many ran at
  *  once. */
@@ -134,13 +146,10 @@ describe("concurrent attempts through the production host", () => {
       await vm.initialize();
       const line = timeline();
       const release = new Map([1, 2, 3].map((ordinal) => [attemptOf(stage(ordinal, 1)), Promise.withResolvers<void>()]));
-      const tail = Promise.withResolvers<{ readonly artifacts: readonly string[]; readonly prior: string | undefined }>();
+      const tail = Promise.withResolvers<Awaited<ReturnType<typeof tailInput>>>();
       const answer = timedRunner(line, (attemptId) => release.get(attemptId)?.promise ?? Promise.resolve());
       const host = mapHost(vm, "launch", async (input, active) => {
-        if (input.attemptId === attemptOf(TAIL)) {
-          const context = await vm.workflowStores().contextStore.getContext({ scope: input.scope });
-          tail.resolve({ artifacts: context.artifacts.map(({ id, value }) => `${id}:${JSON.stringify(value)}`), prior: context.priorHandoff?.entryId });
-        }
+        if (input.attemptId === attemptOf(TAIL)) tail.resolve(await tailInput(vm, input));
         return answer(input, active);
       });
       const running = host.run();
@@ -234,6 +243,93 @@ describe("concurrent attempts through the production host", () => {
     expect(succeeded).toHaveLength(new Set(succeeded).size);
     expect(replayWorkflowControl(vm.events())).toEqual(vm.freshViews().control);
   });
+
+  const branch = (ordinal: number) => [stage(ordinal, 1), stage(ordinal, 2)].map(attemptOf);
+  for (const order of interleavings(branch(1), branch(2))) {
+    it(`recovers on either side of each success in ${order.join(", ")}`, async () => {
+      const schedule = [attemptOf(PLAN), ...order, attemptOf(TAIL)];
+      const uninterrupted = await runSchedule(schedule);
+      for (const attemptId of order) {
+        for (const boundary of ["before", "after"] as const) {
+          const recovered = await runSchedule(schedule, { attemptId, boundary });
+          expect(recovered, `${boundary} ${attemptId}`).toEqual(uninterrupted);
+        }
+      }
+    });
+  }
+
+  /** Stop just before SQLite writes a success or after it writes but before the host sees the receipt. */
+  async function runSchedule(schedule: string[], cut?: { attemptId: string; boundary: "before" | "after" }) {
+    const root = temporaryDirectory("workflow-recovery-");
+    const open = () => new SqliteVmDriver({ root, retain: true, workflow: mapWorkflow, skills: mapSkills });
+    let vm = open();
+    const conversations = new Map<string, string>();
+    const resumed: [string, string][] = [];
+    let tail: Awaited<ReturnType<typeof tailInput>> | undefined;
+
+    async function drive(startMode: WorkflowVmHostDeps["startMode"], remaining: string[]) {
+      // Only the next worker may answer. Its durable success releases its successor.
+      const gates = new Map(remaining.map((id) => [id, Promise.withResolvers<void>()]));
+      const releases = gates.values();
+      releases.next().value?.resolve();
+      const host = mapHost(vm, startMode, async (input, active) => {
+        const { attemptId } = input;
+        if (startMode === "launch") conversations.set(attemptId, active.conversationId);
+        else resumed.push([attemptId, active.conversationId]);
+        const gate = gates.get(attemptId)!;
+        active.signal.addEventListener("abort", () => gate.reject(active.signal.reason), { once: true });
+        await gate.promise;
+        if (attemptId === attemptOf(TAIL)) tail = await tailInput(vm, input);
+        const handoff = input.definitionId === "plan" ? { summary: "Plan", items: items("a", "b") } : { summary: attemptId };
+        return { kind: "success", attemptId, conversationId: active.conversationId, handoff, reassessment: null };
+      }, {
+        commitBatch: async (events) => {
+          const success = events.find(({ type }) => type === "attempt.succeeded");
+          const stop = startMode === "launch" && cut && success?.payload.attemptId === cut.attemptId ? cut.boundary : null;
+          if (stop === "before") throw new Error("Cut before commit");
+          const result = vm.store.appendBatchGuarded(events);
+          if (stop === "after") throw new Error("Cut after commit");
+          if (success && result.kind === "stored") releases.next().value?.resolve();
+          return result;
+        },
+      });
+      try {
+        return await host.run();
+      } finally {
+        await host.dispose();
+      }
+    }
+
+    try {
+      await vm.initialize();
+      let result = await drive("launch", schedule);
+      if (cut) {
+        expect(result).toMatchObject({ kind: "failed", failure: { kind: "storage" } });
+        vm.close();
+        vm = open();
+        const prefix = schedule.indexOf(cut.attemptId) + Number(cut.boundary === "after");
+        expect(succeededAttempts(vm)).toEqual(schedule.slice(0, prefix));
+        const remaining = schedule.slice(prefix);
+        result = await drive("operator_resume", remaining);
+        expect(resumed.map(([id]) => id).toSorted()).toEqual(remaining.toSorted());
+        for (const [id, conversation] of resumed) {
+          const original = conversations.get(id);
+          if (original !== undefined) expect(conversation, id).toBe(original);
+        }
+      }
+      if (result.kind !== "completed") throw new Error(result.kind === "failed" ? result.failure.message : result.reason);
+      expect(succeededAttempts(vm)).toEqual(schedule);
+      const { control, queue } = vm.freshViews();
+      expect(control.status).toBe("completed");
+      expect(queue).toEqual(result.view);
+      const joins = factsOf(vm, "group.settled").map(({ payload }) => payload);
+      expect(joins).toHaveLength(1);
+      expect(tail).toBeDefined();
+      return { nodes: control.graph.nodes.map(({ id, state }) => [id, state._tag]), joins, tail };
+    } finally {
+      vm.close();
+    }
+  }
 
   /** An answer that holds each first stage until the test releases it, then
    *  fails `failing` with a transient error and answers the others with a
