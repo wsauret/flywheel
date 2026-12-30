@@ -1,0 +1,32 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 345-348
+src/tui/modals/auth/auth-modal.tsx
+  h_4b47e9e4a8b456 235,364
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 339-341
+src/tui/modules/cloud-agents/surface.tsx
+  h_4b47e9e4a8b456 251,255
+src/tui/modules/subscription-usage/modal.tsx
+  h_4b47e9e4a8b456 157,311,450
+tests/helpers/tui-render.tsx
+  h_4b47e9e4a8b456 3,19-29
+tests/unit/tui/modals/auth/auth-modal-render.test.tsx
+  h_4b47e9e4a8b456 12,267-268,283-285,295-298
+tests/unit/tui/modules/cloud-agents/surface.test.tsx
+  h_4b47e9e4a8b456 5,23-24,63-68
+tests/unit/tui/modules/subscription-usage/modal.test.tsx
+  h_4b47e9e4a8b456 7,35,40-43,47-67,89-90,254-267,349
+tests/unit/tui/shell/shell-header.test.tsx
+  h_4b47e9e4a8b456 22,197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e35fd446b600411453a63884c2edaaddab0c86a3",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
