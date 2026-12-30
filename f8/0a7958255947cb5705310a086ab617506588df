@@ -1,0 +1,132 @@
+src/orchestration/modules/subscription-usage/queries.ts
+  h_4b47e9e4a8b456 75-82,84,94-96,107
+src/protocol/client/work/workflow/workflow-agent.ts
+  h_4b47e9e4a8b456 330-336
+src/protocol/modules/cloud-agents/surface.ts
+  h_4b47e9e4a8b456 303-305,346,362
+src/protocol/modules/subscription-usage.ts
+  h_4b47e9e4a8b456 20,278-280,400-401,403,423-431,438-439,444-479
+src/tui/hooks/overlays/modals/profile/auth-profile-deletion.ts
+  h_4b47e9e4a8b456 20-22,51-52,59
+src/tui/hooks/overlays/modals/settings/use-settings-modal.ts
+  h_4b47e9e4a8b456 121
+src/tui/modals/auth/auth-modal.tsx
+  h_4b47e9e4a8b456 369
+src/tui/modules/cloud-agents/surface.tsx
+  h_4b47e9e4a8b456 42,66-67,116-117,126,167,178-185,187-193
+src/tui/modules/side-question/modal.tsx
+  h_4b47e9e4a8b456 2,22-30,32-33,36-43,57-62,69-72
+src/tui/modules/side-question/model.ts
+  h_4b47e9e4a8b456 13-22,39-44,48-49,52-53,55,98,101,138-147,150-151,154,160-161,170,172,178-179
+src/tui/modules/subscription-usage/modal.tsx
+  h_4b47e9e4a8b456 10,179,189,193,226,244,262,344,375,472-473
+src/tui/modules/subscription-usage/surface.tsx
+  h_4b47e9e4a8b456 4,11,20,53
+src/tui/modules/subscription-usage/use-usage-modal.ts
+  h_4b47e9e4a8b456 7,10,36,236,238,241-247,251,253-256,294,313-318,320-327,330
+src/tui/modules/workflows/agent-viewer.tsx
+  h_4b47e9e4a8b456 13,247-248,342-349,351-352
+src/tui/shell/shell-navigation.ts
+  h_4b47e9e4a8b456 80
+src/tui/shell/terminal/project-shell.tsx
+  h_4b47e9e4a8b456 366
+src/tui/transcript/output-blocks/tools/diff-preview.tsx
+  h_4b47e9e4a8b456 51-54,57,68,400-401
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  h_4b47e9e4a8b456 251,256,511,516-525,553
+src/tui/transcript/welcome-notice.tsx
+  h_4b47e9e4a8b456 46-47,78,197,200
+tests/unit/orchestration/modules/subscription-usage/usage-protocol.test.ts
+  h_4b47e9e4a8b456 2,10-13,82-105
+tests/unit/protocol/modules/subscription-usage-status.test.ts
+  h_4b47e9e4a8b456 2-3,5,27-91
+tests/unit/tui/child-viewer/_child-session-viewer-fixtures.ts
+  h_4b47e9e4a8b456 49
+tests/unit/tui/child-viewer/child-session-viewer-background.test.tsx
+  h_4b47e9e4a8b456 37
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 63
+tests/unit/tui/components/workflow-agent-viewer.test.tsx
+  h_4b47e9e4a8b456 574
+tests/unit/tui/hooks/overlays/modals/terminal-list-highlight.test.ts
+  h_4b47e9e4a8b456 266
+tests/unit/tui/modals/settings/settings-modal-in-place.test.tsx
+  h_4b47e9e4a8b456 120-137
+tests/unit/tui/modules/cloud-agents/surface-in-place.test.tsx
+  h_4b47e9e4a8b456 215-219
+tests/unit/tui/modules/cloud-agents/surface.test.tsx
+  h_4b47e9e4a8b456 343-395
+tests/unit/tui/modules/side-question/modal.test.tsx
+  h_4b47e9e4a8b456 69,94-95,274-275,284,328-491
+tests/unit/tui/modules/subscription-usage/modal-holds.test.tsx
+  h_4b47e9e4a8b456 30-38,46,49-52,75,196-230,254-261
+tests/unit/tui/modules/subscription-usage/modal.test.tsx
+  h_4b47e9e4a8b456 280,403
+tests/unit/tui/modules/subscription-usage/use-usage-modal.test.ts
+  h_4b47e9e4a8b456 9,44,64,67,535-549
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-mutation-rendering.test.ts
+  h_4b47e9e4a8b456 243-244
+tests/unit/tui/transcript/output-window/_output-window-transcript.ts
+  h_4b47e9e4a8b456 99
+tests/unit/tui/transcript/output-window/output-window-bottom-follow.test.tsx
+  h_4b47e9e4a8b456 28
+tests/unit/tui/transcript/output-window/output-window-budgeted-mount.test.tsx
+  h_4b47e9e4a8b456 129
+tests/unit/tui/transcript/output-window/output-window-duplicate-identity.test.tsx
+  h_4b47e9e4a8b456 73
+tests/unit/tui/transcript/output-window/output-window-find.test.ts
+  h_4b47e9e4a8b456 42
+tests/unit/tui/transcript/output-window/output-window-large-window-virtualization.test.tsx
+  h_4b47e9e4a8b456 56
+tests/unit/tui/transcript/output-window/output-window-near-edge.test.tsx
+  h_4b47e9e4a8b456 59
+tests/unit/tui/transcript/output-window/output-window-selection-auto-scroll.test.tsx
+  h_4b47e9e4a8b456 39,143
+tests/unit/tui/transcript/output-window/output-window.test.tsx
+  h_4b47e9e4a8b456 55
+tests/unit/tui/transcript/welcome-notice.test.tsx
+  h_4b47e9e4a8b456 21,52,133,180-193
+webview/src/app/sheets/models/seat-switch.test.ts
+  h_4b47e9e4a8b456 241-263
+webview/src/app/sheets/session-switch/session-switch.test.ts
+  h_4b47e9e4a8b456 476
+webview/src/app/sheets/settings/header-editor.tsx
+  h_4b47e9e4a8b456 97
+webview/src/app/transcript/reading/history-lead.test.ts
+  h_4b47e9e4a8b456 58-88
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 24,105,115,191-192
+webview/src/client/reading/run-controls.ts
+  h_4b47e9e4a8b456 18-25,33,40-41
+webview/src/modules/cloud-agents/sheet-fixture.ts
+  h_4b47e9e4a8b456 53-54
+webview/src/modules/cloud-agents/sheet.css
+  h_4b47e9e4a8b456 25-35
+webview/src/modules/cloud-agents/sheet.test.ts
+  h_4b47e9e4a8b456 486-512
+webview/src/modules/cloud-agents/sheet.tsx
+  h_4b47e9e4a8b456 11,53,57-62,66
+webview/src/modules/subscription-usage/sheet.test.tsx
+  h_4b47e9e4a8b456 6,11,357-435
+webview/src/modules/subscription-usage/sheet.tsx
+  h_4b47e9e4a8b456 1,6,9,79-82,118-119,124-128,134,147-148,173-176,179,213,229-247,272,294,296
+webview/src/modules/subscription-usage/usage-render-fixture.tsx
+  h_4b47e9e4a8b456 4-5,21-25,32,43,57-62
+webview/src/modules/workflows/screen/agent-header.tsx
+  h_4b47e9e4a8b456 3,166
+webview/src/modules/workflows/workflow-places.test.ts
+  h_4b47e9e4a8b456 35-36,45-46,77-78,206-243
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 55-56,72,284
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f80a7958255947cb5705310a086ab617506588df",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
