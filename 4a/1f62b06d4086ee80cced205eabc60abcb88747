@@ -1,0 +1,40 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 215
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 131
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 33,397
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 32,35,71,97-98,130-131,317,332-336,366-367,690,711
+src/orchestration/app-service/account/account-service.ts
+  h_4b47e9e4a8b456 46
+src/orchestration/app-service/account/projects/left-projects.ts
+  h_4b47e9e4a8b456 12-14,16,21-40,51,62
+src/orchestration/app-service/account/projects/project-runtime.ts
+  h_4b47e9e4a8b456 3-4,13,53-57,100,125-129,131,137-139,187,225-239
+src/orchestration/app-service/account/projects/session-holds.ts
+  h_4b47e9e4a8b456 29-33,95-96,101-106,152-154,168-171,181-183
+src/orchestration/app-service/account/serve-lifetime.ts
+  h_4b47e9e4a8b456 5-6
+src/orchestration/app-service/runtime/project-serving-lane.ts
+  h_4b47e9e4a8b456 8,30-31,34-44,76-80,118,124-126,246-249,253,279,281-286,304-310,312,325,332-344
+tests/unit/orchestration/app-service/account/project-release.test.ts
+  h_4b47e9e4a8b456 58
+tests/unit/orchestration/app-service/account/projects/left-projects.test.ts
+  h_4b47e9e4a8b456 1,10-11,13,60-147
+tests/unit/orchestration/app-service/project-control-session-holds.test.ts
+  h_4b47e9e4a8b456 2-3,75-121,200-204,213,230
+tests/unit/orchestration/app-service/project-idle-reaper.test.ts
+  h_4b47e9e4a8b456 4,40-68
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4a1f62b06d4086ee80cced205eabc60abcb88747",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
