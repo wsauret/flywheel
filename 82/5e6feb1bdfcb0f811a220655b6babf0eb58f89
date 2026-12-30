@@ -1,0 +1,108 @@
+src/protocol/client/chat/transcript/transcript-reads.ts
+  h_4b47e9e4a8b456 68-69
+src/protocol/client/chat/transcript/transcript-store.ts
+  h_4b47e9e4a8b456 14,728-731,741-744
+src/protocol/client/runtime/family-intake.ts
+  h_4b47e9e4a8b456 37-38,216-221
+src/protocol/client/work/workflow/workflow-readings.ts
+  h_4b47e9e4a8b456 119-120,153
+src/tui/context/transcript/scroll-preserve.ts
+  h_4b47e9e4a8b456 8-11,22
+src/tui/hooks/overlays/modals/session/create-add-project.ts
+  h_4b47e9e4a8b456 122
+src/tui/hooks/overlays/modals/session/create-message-search.ts
+  h_4b47e9e4a8b456 21,30-38,42,68-69,77,93-98
+src/tui/hooks/overlays/modals/session/create-session-search.ts
+  h_4b47e9e4a8b456 58-59,84-90,135
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 99,327
+src/tui/hooks/overlays/modals/settings/settings-instructions-row.tsx
+  h_4b47e9e4a8b456 88
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 557-561
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 65,79
+src/tui/modals/session-picker/project-facts-pane.tsx
+  h_4b47e9e4a8b456 59
+src/tui/modals/session-picker/session-reading-pane.tsx
+  h_4b47e9e4a8b456 141
+src/tui/modals/settings/instructions-modal.tsx
+  h_4b47e9e4a8b456 27,29-30,73
+src/tui/modules/side-question/modal.tsx
+  h_4b47e9e4a8b456 24-25,58-61
+src/tui/transcript/output-blocks/tools/live-output.ts
+  h_4b47e9e4a8b456 2-5,8-57
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  h_4b47e9e4a8b456 43,210-211,354-357,578
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 33,106-107,193,373,455
+src/tui/transcript/output-window/create-find-bar.ts
+  h_4b47e9e4a8b456 2-3,24,43-45,57,60,63,101-105,118,138
+src/tui/transcript/output-window/create-output-scroll-controller.ts
+  h_4b47e9e4a8b456 187,889
+src/tui/transcript/output-window/find-bar.tsx
+  h_4b47e9e4a8b456 39-40,49
+src/tui/transcript/output-window/output-window-row-hold.ts
+  h_4b47e9e4a8b456 1,9-10,45-62
+tests/unit/protocol/client/chat/transcript/transcript-store-held-body.test.ts
+  h_4b47e9e4a8b456 44-49,51
+tests/unit/protocol/client/chat/transcript/transcript-store.test.ts
+  h_4b47e9e4a8b456 618
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-content-search.test.ts
+  h_4b47e9e4a8b456 150
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-projects.test.ts
+  h_4b47e9e4a8b456 562-563,568
+tests/unit/tui/hooks/state/shell-state-load-failure-toast.test.ts
+  h_4b47e9e4a8b456 115-138
+tests/unit/tui/modals/session-picker/session-list-readings.test.tsx
+  h_4b47e9e4a8b456 136-151,159-170
+tests/unit/tui/modals/settings/settings-instructions.test.tsx
+  h_4b47e9e4a8b456 158,166,168,170,182-199
+tests/unit/tui/modules/side-question/modal.test.tsx
+  h_4b47e9e4a8b456 310-311,323,328
+tests/unit/tui/transcript/output-window/create-find-bar.test.ts
+  h_4b47e9e4a8b456 197-202,218-227
+tests/unit/tui/transcript/output-window/find-bar.test.tsx
+  h_4b47e9e4a8b456 2,9,13-16,43-60
+tests/unit/tui/transcript/output-window/output-window.test.tsx
+  h_4b47e9e4a8b456 4,13,49,112-149
+webview/src/app/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 5,134
+webview/src/app/sheets/settings/appearance.tsx
+  h_4b47e9e4a8b456 100
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 63-64,112
+webview/src/app/sheets/workspace/status-sheet-held-fixture.ts
+  h_4b47e9e4a8b456 5,21,27,32,34,39,43
+webview/src/app/sheets/workspace/status-sheet-held.test.ts
+  h_4b47e9e4a8b456 4,143-170
+webview/src/app/sheets/workspace/status-sheet.tsx
+  h_4b47e9e4a8b456 1,78-90,93,97-114,146
+webview/src/app/toolbar/composer-status.test.ts
+  h_4b47e9e4a8b456 1,26-43,56
+webview/src/app/toolbar/composer-status.tsx
+  h_4b47e9e4a8b456 26
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 31,659
+webview/src/app/transcript/blocks/text/tool-output.tsx
+  h_4b47e9e4a8b456 1-3,48-70
+webview/src/app/transcript/render-ownership.test.ts
+  h_4b47e9e4a8b456 42-47
+webview/src/modules/workflows/workflow-places.test.ts
+  h_4b47e9e4a8b456 105,351-363
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 536-557
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 82-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "825e6feb1bdfcb0f811a220655b6babf0eb58f89",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
