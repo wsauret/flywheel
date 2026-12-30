@@ -1,0 +1,72 @@
+bench/chat-ab/workflow-authorship/patches/root-workflow-only.patch
+  h_4b47e9e4a8b456 4
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 77-80
+src/agent-skills/design-by-experiment/SKILL.md
+  h_4b47e9e4a8b456 2,8-17
+src/infra/substrate/output/tools/displays/experiment.ts
+  h_4b47e9e4a8b456 7-13
+src/orchestration/agent-runtime/request/prompt/model-chat-body.ts
+  h_4b47e9e4a8b456 99-104,115,499
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 57,81,94
+src/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.ts
+  h_4b47e9e4a8b456 535
+src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
+  h_4b47e9e4a8b456 209-212,214,216
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 687-692
+src/orchestration/modules/experiments.ts
+  h_4b47e9e4a8b456 20,62-86
+src/orchestration/modules/experiments/guards/tool-execution-gate.ts
+  h_4b47e9e4a8b456 36,81-82,87-90
+src/orchestration/modules/experiments/state/result-analysis.ts
+  h_4b47e9e4a8b456 26
+src/orchestration/modules/experiments/tools/optimize.ts
+  h_4b47e9e4a8b456 1-185
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 22
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/compare-experiments.workflow.yaml
+  h_4b47e9e4a8b456 5-7,23-32,45-66,69-70,73-81,84,86-88,130,133,141-142
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1346-1383
+tests/integration/orchestration/modules.test.ts
+  h_4b47e9e4a8b456 368,372
+tests/integration/orchestration/workflow-authoring-examples.test.ts
+  h_4b47e9e4a8b456 190-191,292,537
+tests/unit/orchestration/agent-runtime/capability-render-matrix.test.ts
+  h_4b47e9e4a8b456 476
+tests/unit/orchestration/agent-runtime/request/prompt/model-chat-body.test.ts
+  h_4b47e9e4a8b456 403-408,491-495
+tests/unit/orchestration/agent-runtime/request/shared-tree.test.ts
+  h_4b47e9e4a8b456 240-241
+tests/unit/orchestration/agent-runtime/tools/bash/execution/exit-evidence.test.ts
+  h_4b47e9e4a8b456 52,69,71,90-91
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-contract.test.ts
+  h_4b47e9e4a8b456 70,137,157,273
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.test.ts
+  h_4b47e9e4a8b456 144-156,533,611
+tests/unit/orchestration/app-service/definitions/commands/command-invoke-service.test.ts
+  h_4b47e9e4a8b456 354
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 88
+tests/unit/orchestration/modules/experiments/guards/tool-execution-gate.test.ts
+  h_4b47e9e4a8b456 247-248
+tests/unit/orchestration/modules/experiments/tools/optimize.test.ts
+  h_4b47e9e4a8b456 1-134
+tests/unit/workflows/built-in-skill-capability-branches.test.ts
+  h_4b47e9e4a8b456 28-29
+tests/unit/workflows/workflow-authoring-skill.test.ts
+  h_4b47e9e4a8b456 16-17,41-42,45,248-277
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a4f58defea3d6a24a426a5987ad8a851c0d37500",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
