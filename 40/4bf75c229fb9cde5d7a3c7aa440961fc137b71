@@ -1,0 +1,20 @@
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 43
+webview/src/app/sessions/rows/row-swipe.test.ts
+  h_4b47e9e4a8b456 4,37-139
+webview/src/app/sessions/rows/row-swipe.ts
+  h_4b47e9e4a8b456 55-57,73-74,81-91,119,123,170,180,190
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 38-40,42-45,49-50,65-66,388-391
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "404bf75c229fb9cde5d7a3c7aa440961fc137b71",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
