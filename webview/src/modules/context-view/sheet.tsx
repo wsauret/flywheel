@@ -49,7 +49,7 @@ export function ContextSheet() {
       <span class="context-status" role="status">{moved() ? CONTEXT_NOTES.moved : ""}</span>
       <button class={moved() ? "primary" : "secondary"} aria-busy={client.actions.working(refreshKey()) || undefined} onClick={refresh}>{CONTEXT_ACTIONS.latest}</button>
     </>}>
-      <ReadingView of={reading.held()} what="the request" scope={chat()} idle={<SheetEmpty>{CONTEXT_NOTES.nothingSent}</SheetEmpty>} onRetry={refresh}>{(held) => <>
+      <ReadingView of={reading.held()} what="the request" idle={<SheetEmpty>{CONTEXT_NOTES.nothingSent}</SheetEmpty>} onRetry={refresh}>{(held) => <>
         <Show when={held().request} fallback={<SheetEmpty>{CONTEXT_NOTES.nothingSent}</SheetEmpty>}>{(request) => <>
           <div class="context-head">
             <span class="sheet-row-label">{request().model}</span>
@@ -98,7 +98,7 @@ function OwnRequest(props: Level & { readonly requestId: string }) {
     } }
   })
   return (
-    <ReadingView of={reading.held()} quiet={!props.shown} what="the request" scope={props.sessionId} remark="context-note" onRetry={() => { void reading.refresh() }}>{(request) =>
+    <ReadingView of={reading.held()} quiet={!props.shown} what="the request" remark="context-note" onRetry={() => { void reading.refresh() }}>{(request) =>
       <Show when={request()} fallback={<p class="context-note">{CONTEXT_NOTES.noText}</p>}>{(sent) => <Request {...props} request={sent()} />}</Show>
     }</ReadingView>
   )
@@ -186,7 +186,7 @@ function PartText(props: { readonly name: string; readonly part: string; readonl
     else setWanted(current.value.pages.length + 1)
   }
   return (
-    <ReadingView of={text.held()} quiet={!props.shown} what="the text" scope={[props.sessionId, props.requestId, props.part].join("/")} remark="context-note" onRetry={() => { void text.refresh() }}>{(passage) =>
+    <ReadingView of={text.held()} quiet={!props.shown} what="the text" remark="context-note" onRetry={() => { void text.refresh() }}>{(passage) =>
       <Show when={passage().pages[0] !== "" || passage().next !== null} fallback={<p class="context-note">{CONTEXT_NOTES.noText}</p>}>
         <div class="context-box"><div ref={(element) => { box = element; scrollEdges(element) }} class="context-text scroll-edges" role="region" aria-label={passage().name} aria-busy={standsIn(text.held()) || undefined} tabIndex={0}><div>
           <p class="context-passage"><Index each={passage().pages}>{(page) => <>{page()}</>}</Index></p>

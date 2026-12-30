@@ -2,7 +2,7 @@ import { Key } from "@solid-primitives/keyed"
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { ADD_PROJECT_COPY, type ProjectOffers } from "../../../../src/protocol/client/projects/add-project.js"
 import { PROJECT_COLORS } from "../../../../src/protocol/settings/project-colors.js"
-import { hold, IDLE, READING, type Held } from "../../../../src/protocol/runtime/reading.js"
+import { arriving } from "../../../../src/protocol/runtime/reading.js"
 import { refusalStands } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createAccountGroups } from "./rows/account-items.js"
 import type { FeedProjectChats } from "../../../../src/protocol/client/session/account-feed-reader.js"
@@ -20,11 +20,7 @@ export type SessionBrowser = ReturnType<typeof useSessionBrowser>
 
 const colorKey = (id: string) => actionKey("setting", "project-color", id)
 
-/** A part of the list that shows nothing until its source answers: undefined is not answered yet. Nothing here can
- *  fail, because the account feed connects again by itself and the list states a failed message search. */
-export function firstRead<Value>(answer: Value | undefined): Held<Value> {
-  return hold(IDLE, "list", answer === undefined ? READING : { kind: "ready", value: answer })
-}
+/** Nothing here can fail, because the account feed connects again by itself and the list states a failed message search. */
 const NO_RETRY = () => {}
 
 function stateOf(project: FeedProjectChats) {
@@ -159,7 +155,7 @@ export function useSessionBrowser(newLocal: () => void) {
       }
       return <Sheet title={kind === "new" ? "New session" : "Search messages"} onClose={dismiss}>
         <div class="session-group-label">{kind === "new" ? "Start in" : "Search in"}</div>
-        <ReadingView of={firstRead(loading() ? undefined : projects())} what="the projects" remark="session-list-empty" onRetry={NO_RETRY}>{listed => <Key each={listed().filter(p => kind === "new" || p.id !== attachedId())} by="id">{project =>
+        <ReadingView of={arriving(loading() ? undefined : projects())} what="the projects" remark="session-list-empty" onRetry={NO_RETRY}>{listed => <Key each={listed().filter(p => kind === "new" || p.id !== attachedId())} by="id">{project =>
           <SheetRow label={<ProjectChip label={project().label} slot={project().colorSlot} />} value={stateOf(project())} disabled={project().state.kind === "held"} onClick={() => {
             const id = project().id
             dismiss()
@@ -245,9 +241,9 @@ export function ProjectHeading(props: { browser: SessionBrowser; project: FeedPr
   const [busy, setBusy] = createSignal(false)
   const removable = () => !project().attended && (project().state.kind === "asleep" || project().state.kind === "failed")
   const note = () => {
-    if (project().chats.kind === "unreadable") return firstRead("Sessions unavailable.")
+    if (project().chats.kind === "unreadable") return arriving("Sessions unavailable.")
     if (project().listedCount || project().state.kind === "failed" || project().state.kind === "held") return undefined
-    return firstRead(project().chats.kind === "reading" ? undefined : "No sessions yet.")
+    return arriving(project().chats.kind === "reading" ? undefined : "No sessions yet.")
   }
   const NewButton = props.browser.NewButton
   const changing = () => props.browser.changingColor(project().id)

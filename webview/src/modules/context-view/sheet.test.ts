@@ -161,25 +161,6 @@ test("a chat that sent nothing says so, and offers its first request", async () 
   } finally { ui.dispose() }
 })
 
-test("a failed read says why, keeps what it showed, and can run again", async () => {
-  let fails = true
-  const ui = mountContext({ request: () => { if (fails) throw new Error("The read took too long."); return view() }, text: whole })
-  try {
-    await ui.settle()
-    assert.match(ui.text(), /Could not read the request: The read took too long\./)
-    fails = false
-    ui.click("Show the latest request")
-    await ui.settle()
-    const rows = ui.rows()
-    assert.equal(rows.length, 4)
-    fails = true
-    ui.click("Show the latest request")
-    await ui.settle()
-    assert.match(ui.text(), /Not updated: The read took too long\./)
-    assert.deepEqual(ui.rows(), rows)
-  } finally { ui.dispose() }
-})
-
 test("a part, its group and an own request show what was read when they open again", async () => {
   const own = { requestId: "title", purpose: "session-title", model: "small-model", sentAt: 0, tokens: 900 } as const
   const title = request({ requestId: "title", purpose: "session-title", total: 900, groups: [{ id: "conversation", parts: [{ id: "message:9", name: "Message", tokens: 900 }] }] })

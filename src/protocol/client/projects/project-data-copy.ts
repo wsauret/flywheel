@@ -4,6 +4,7 @@ import type { AccountProjectRow, ProjectDataStays } from "../../rpc/account-proj
 import type { EarlierProject, ProjectRefusal } from "../../runtime/project-acts.js"
 import { formatStorageBytes } from "../../store-reclaim.js"
 import { BOTH_OPEN_RISK, FLYWHEEL_ON_ANOTHER_SYSTEM, openedElsewhereAt } from "../runtime/copy/runtime-fault-copy.js"
+import { firstReadWords } from "../../runtime/reading.js"
 
 const countNoun = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`
 
@@ -89,7 +90,7 @@ export function deleteProjectQuestion({ label, measured }: Pick<AccountProjectRo
   const title = `Delete all Flywheel data of ${label}?`
   const rest = "The files of the project stay. This cannot be undone."
   const action = "Delete data"
-  if (measured === undefined) return { title, detail: `Reading how many sessions it has and how large it is… ${rest}`, action, waits: true }
+  if (measured === undefined) return { title, detail: `${firstReadWords("Reading how many sessions it has and how large it is")} ${rest}`, action, waits: true }
   const { chats, bytes } = measured
   const taken = [chats === undefined ? "Its sessions" : countNoun(chats, "session"), ...(bytes === undefined ? [] : [formatStorageBytes(bytes)]), "its memory", "and its settings"].join(", ")
   const unread = [...(chats === undefined ? ["number of sessions"] : []), ...(bytes === undefined ? ["size"] : [])].join(" and the ")

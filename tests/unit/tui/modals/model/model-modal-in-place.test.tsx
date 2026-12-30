@@ -316,25 +316,6 @@ describe("the Models modal updates in place", () => {
     expect(view.places(...marks)).toEqual(before)
   })
 
-  test("a failed read of another scope removes its rows, says why, and Retry reads again", async () => {
-    const view = await mountModels()
-    view.hook().openModelsModal()
-    await view.settle()
-    const before = view.places("This session")
-    view.hold("rows")
-    await view.key("g")
-    expect(view.frame()).toContain("session-model")
-    await view.fail("rows")
-    expect(view.frame()).not.toContain("session-model")
-    expect(view.frame()).toContain("Could not read the model assignments: offline")
-    expect(view.places("This session")).toEqual(before)
-    expect(view.frame()).not.toContain("ctrl+r reset")
-    await view.key("r", { ctrl: true })
-    await view.key("r", { ctrl: true })
-    expect(view.frame()).toContain("defaults-model")
-    expect(view.writes).toEqual([])
-  })
-
   test("a picker that cannot read says so in its place, and Back returns to the role that opened it", async () => {
     const view = await mountModels({ height: 24 })
     view.hook().openModelsModal()

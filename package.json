@@ -85,6 +85,7 @@
     "lint:boundaries": "bun run check:boundaries",
     "lint:owned-processes": "bun run scripts/check-owned-process-launches.ts",
     "lint:worker-ownership": "bun run scripts/check-worker-ownership.ts",
+    "lint:client-readings": "bun run scripts/check-client-readings.ts",
     "lint:generated-docs": "bun --conditions=browser --preload=@opentui/solid/preload run scripts/generate-docs.ts --check",
     "lint:doc-coherence": "bun run scripts/check-doc-coherence.ts",
     "lint:doc-src-paths": "bun run scripts/check-doc-src-paths.ts",

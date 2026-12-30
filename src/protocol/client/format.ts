@@ -11,6 +11,7 @@ import type { RuntimeAuthProfileWriteScope } from "../auth/auth-profile-selectio
 import type { RuntimeAuthProfileView } from "../auth/auth-status-protocol-types.js"
 import type { ModelAssignmentRow, ModelOptionRow } from "../auth/model-assignment-protocol-types.js"
 import type { SettingScope } from "../settings/setting-catalog.js"
+import { firstReadWords } from "../runtime/reading.js"
 
 const CHAT_SCOPE_LABELS = {
   session: "This session",
@@ -56,7 +57,7 @@ export const PROFILES_DIFFER = "This session and new sessions use different prof
 /** A compound model write uses the chat profile, not a second profile's defaults. */
 export function modelScopeRestriction(workflowAgent: boolean, chatId: string | undefined, defaultId: string | undefined) {
   if (workflowAgent) return "Workflow agents cannot update both scopes."
-  if (!chatId || !defaultId) return "Reading profiles…"
+  if (!chatId || !defaultId) return firstReadWords("Reading profiles")
   if (chatId !== defaultId) return PROFILES_DIFFER
   return undefined
 }

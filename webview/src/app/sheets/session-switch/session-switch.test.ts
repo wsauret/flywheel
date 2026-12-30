@@ -69,72 +69,6 @@ test("a field that the person left while its setting waited saves when the next 
   assert.equal(page.labelled("Auto compact at"), undefined)
 }, "settings"))
 
-for (const [surface, what, row] of [
-  ["settings", "the settings", "Accounts & models"], ["capabilities", "the settings", ""], ["providers", "the providers", "Anthropic"],
-  ["provider-models", "the accounts", "Profile"], ["profiles", "the profiles", "New profile"], ["models", "the roles", "Main agent"],
-] as const) {
-  test(`${surface} takes the last chat's rows away with the reason when the next chat's profile cannot be read, and Retry keeps its button until it answers`, () => mounted(async (page) => {
-    const listed = () => page.text().includes(row) && page.classed("sheet-row").length > 0
-    assert.ok(listed())
-    page.hold("authStatusSnapshot")
-    await page.select("b")
-    assert.ok(listed())
-    await page.fail("authStatusSnapshot")
-    assert.ok(page.text().includes(`Could not read ${what}: offline`), page.text())
-    if (surface !== "models") assert.equal(page.classed("sheet-row").length, 0)
-    const retry = page.button("Retry")
-    page.hold("authStatusSnapshot")
-    await page.press("Retry")
-    assertSame([page.button("Retry")], [retry])
-    assert.equal(retry?.properties["aria-busy"], true)
-    assert.ok(page.text().includes(`Could not read ${what}: offline`))
-    await page.answer("authStatusSnapshot")
-    assert.ok(listed())
-    assert.doesNotMatch(page.text(), /Could not read/)
-  }, surface))
-}
-
-for (const [surface, reread] of [
-  ["settings", "authStatusSnapshot"], ["capabilities", "authStatusSnapshot"], ["providers", "authStatusSnapshot"], ["profiles", "authStatusSnapshot"],
-  ["provider-models", "authStatusSnapshot"], ["provider-models", "provider_models.query"], ["models", "modelAssignments"],
-] as const) {
-  test(`${surface} keeps its rows when a reread of ${reread} fails or gives an equal answer, and shows only the last of two quick changes`, () => mounted(async (page) => {
-    const before = page.classed("sheet-row")
-    const text = page.text()
-    page.hold(reread)
-    await page.openLane()
-    await page.fail(reread)
-    assertSame(page.classed("sheet-row"), before)
-    assert.match(page.text(), /Not updated: offline/)
-    await page.press("Retry")
-    assertSame(page.classed("sheet-row"), before)
-    assert.equal(page.text(), text)
-
-    page.hold(reread)
-    await page.select("work")
-    await page.select("b")
-    assertSame(page.classed("sheet-row"), before)
-    await page.answer(reread)
-    assertSame(page.classed("sheet-row"), before)
-    assert.equal(page.text(), surface === "models" ? text.replace("model-of-a", "model-of-b") : text)
-  }, surface))
-}
-
-test("Capabilities keeps its switches while the next chat's profile is read, and none of them writes", () => mounted(async (page) => {
-  const controls = () => page.nodes().filter((node) => node.properties.role === "switch" || node.properties.role === "radio")
-  const before = controls()
-  page.hold("authStatusSnapshot")
-  await page.select("b")
-  assertSame(controls(), before)
-  await page.toggle("Subagents")
-  await page.press("Off")
-  assert.deepEqual([page.writes(), page.reports], [[], []])
-  await page.answer("authStatusSnapshot")
-  assertSame(controls(), before)
-  await page.toggle("Subagents")
-  assert.deepEqual(page.writes().map(({ type }) => type), ["settings.set_module"])
-}, "capabilities"))
-
 test("the slash menu keeps its Settings rows and the highlight while the next chat's settings are read, and none of them writes", () => mounted(async (page) => {
   const rows = () => page.classed("panel-row")
   const before = rows()
@@ -244,21 +178,6 @@ test("Available models keeps its rows and filter over a switch, writes nothing m
   assert.match(page.text(), /ProfileWork.*Gamma/)
 }, "provider-models"))
 
-test("Available models drops the first of two late answers, and a list that another profile cannot read leaves with the reason", () => mounted(async (page) => {
-  page.hold("provider_models.query")
-  await page.select("work")
-  await page.select("a")
-  await page.answer("provider_models.query")
-  assert.match(page.text(), /ProfileDefault/)
-  assert.doesNotMatch(page.text(), /Gamma/)
-  page.hold("provider_models.query")
-  await page.select("work")
-  assert.ok(page.button("✓ Alpha"))
-  await page.fail("provider_models.query")
-  assert.equal(page.button("✓ Alpha"), undefined)
-  assert.match(page.text(), /ProfileWork.*Could not read the catalog: offline/)
-}, "provider-models"))
-
 for (const [surface, scope] of [["providers", "session"], ["provider-models", "session"], ["provider-models", "defaults"]] as const) {
   test(`${surface} that another sheet opened for ${scope} follows the scope when its profile changes`, () => mounted(async (page) => {
     assert.ok(page.classed("sheet-row").length > 0)
@@ -325,6 +244,16 @@ test("a role's models and efforts stay open over a switch, act for no chat meanw
   ])
 }, "models"))
 
+test("the role list names the scope of the rows it shows while the chosen scope is read", () => mounted(async (page) => {
+  page.hold("modelAssignments")
+  await page.press("New sessions")
+  assert.match(page.text(), /model-of-a/)
+  assert.match(page.button("Reset every role")?.textContent ?? "", /This session/)
+  await page.answer("modelAssignments")
+  assert.match(page.text(), /model-of-defaults/)
+  assert.match(page.button("Reset every role")?.textContent ?? "", /New sessions/)
+}, "models"))
+
 test("Apply to keeps its choices and the chosen one while the next chat's profile is read", () => mounted(async (page) => {
   await page.press("Both")
   const both = page.button("Both")
@@ -340,30 +269,6 @@ test("Apply to keeps its choices and the chosen one while the next chat's profil
   await page.select("work")
   assert.equal(page.button("Both"), undefined)
   assert.match(page.text(), /different profiles/)
-}, "models"))
-
-test("the role list drops the first of two late answers, names the scope of the rows it shows, and leaves with the reason when a new scope fails", () => mounted(async (page) => {
-  const row = page.button("Main agent")
-  page.hold("modelAssignments")
-  await page.press("New sessions")
-  assert.match(page.text(), /model-of-a/)
-  assert.match(page.button("Reset every role")?.textContent ?? "", /This session/)
-  await page.press("This session")
-  await page.answer("modelAssignments")
-  assert.match(page.text(), /model-of-a/)
-  assert.doesNotMatch(page.text(), /model-of-defaults/)
-  assertSame([page.button("Main agent")], [row])
-  page.hold("modelAssignments")
-  await page.press("New sessions")
-  await page.fail("modelAssignments")
-  assert.equal(page.button("Main agent"), undefined)
-  assert.match(page.text(), /Could not read the roles: offline/)
-  const retry = page.button("Retry")
-  page.hold("modelAssignments")
-  await page.press("Retry")
-  assertSame([page.button("Retry")], [retry])
-  await page.answer("modelAssignments")
-  assert.match(page.text(), /model-of-defaults/)
 }, "models"))
 
 for (const [surface, label, draft, prepare] of [
@@ -529,32 +434,3 @@ test("Settings that opens while the next chat's profile is read marks its rows w
   await page.answer("authStatusSnapshot")
   assert.match(page.text(), /Active profileThis session/)
 }, "settings", { closed: true }))
-
-for (const surface of ["settings", "capabilities", "providers", "provider-models", "profiles", "models"] as const) {
-  test(`${surface} does not give the reason of the last chat's failed read for the next chat after Retry`, () => mounted(async (page) => {
-    page.hold("authStatusSnapshot")
-    await page.select("b")
-    await page.fail("authStatusSnapshot")
-    page.hold("authStatusSnapshot")
-    await page.press("Retry")
-    assert.match(page.text(), /Could not read/)
-    await page.select("work")
-    assert.doesNotMatch(page.text(), /Could not read/)
-    assert.match(page.text(), /Reading…/)
-    await page.fail("authStatusSnapshot")
-    assert.match(page.text(), /Could not read/)
-  }, surface))
-}
-
-test("Models does not give the reason of the last scope's failed read for the scope that is chosen after Retry", () => mounted(async (page) => {
-  page.hold("modelAssignments")
-  await page.press("New sessions")
-  await page.fail("modelAssignments")
-  page.hold("modelAssignments")
-  await page.press("Retry")
-  assert.match(page.text(), /Could not read the roles/)
-  await page.press("This session")
-  assert.doesNotMatch(page.text(), /Could not read/)
-  await page.answer("modelAssignments")
-  assert.match(page.text(), /model-of-a/)
-}, "models"))

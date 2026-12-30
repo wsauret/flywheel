@@ -7,6 +7,7 @@ import type { ProviderSummary } from "../../../../src/protocol/client/providers/
 import { useClient } from "../client-context.js"
 import { BrandTile, Mark } from "../controls/icons.js"
 import type { PlacementLabels } from "./screen-stack.js"
+import { firstReadWords } from "../../../../src/protocol/runtime/reading.js"
 
 /** The stages that replace the panel or the transcript pane wholesale:
  *  starting, opening a destination, and setup. They are the whole surface
@@ -55,7 +56,7 @@ export function OpeningStage(props: { readonly name?: string | undefined; readon
         <Mark />
       </Show>
       <div class="stage-title">{props.name ?? "Opening this session"}</div>
-      <Show when={props.failure} fallback={<p class="stage-body">Loading…</p>}>
+      <Show when={props.failure} fallback={<p class="stage-body">{firstReadWords("Loading")}</p>}>
         {(failure) => (
           <>
             <p class="stage-body">{failure()}</p>

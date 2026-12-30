@@ -23,6 +23,7 @@ import { bindSelectableStyledTextContent } from "@tui/context/find/reactive-text
 import { Button } from "../../../components/controls/button.js"
 import { OVERSCAN_ROWS } from "../visible-output-blocks.js"
 import { PreviewViewport } from "./preview-viewport.js"
+import { firstReadWords } from "../../../../protocol/runtime/reading.js"
 
 /** One diff-bearing block's patches, parsed once for the state it discloses.
  *  Each file owns its rendered count and preview budget. */
@@ -274,7 +275,7 @@ export function DiffPreview(props: DiffPreviewProps) {
               </Index>
             </box>
           </PreviewViewport>
-          {loading() ? <text fg={theme.textMuted}>{"  Loading..."}</text> : null}
+          {loading() ? <text fg={theme.textMuted}>{`  ${firstReadWords("Loading", "...")}`}</text> : null}
           <Switch>
             <Match when={fileProps.file.evidenceStatus === "omitted"}>
               <text fg={theme.textMuted}>{`  ${fileProps.file.path}  (diff omitted: ${fileProps.file.omissionReason && omittedDiffText(fileProps.file, fileProps.file.omissionReason)})`}</text>
@@ -484,7 +485,7 @@ export function MutationEvidencePreview(props: {
           <Match when={files()?.status === "error"}>
             <box paddingLeft={2} flexDirection="row"><text fg={theme.textMuted}>Could not load change evidence.</text><Button label="Retry" onPress={() => { void handle()?.loadFiles() }} /></box>
           </Match>
-          <Match when={files()?.status === "idle" || files()?.status === "loading"}><text fg={theme.textMuted}>{"  Loading..."}</text></Match>
+          <Match when={files()?.status === "idle" || files()?.status === "loading"}><text fg={theme.textMuted}>{`  ${firstReadWords("Loading", "...")}`}</text></Match>
           <Match when={files()?.status === "ready" && files()?.nextOffset !== null}><text fg={theme.textMuted}>{"  More files..."}</text></Match>
         </Switch>
       </box>

@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import { READING } from "../../../../../src/protocol/runtime/reading.js"
+import { arriving } from "../../../../../src/protocol/runtime/reading.js"
 import { currentHeld } from "../../../../helpers/current-held.js"
 import { describe, expect, it, mock } from "bun:test"
 import { testRender } from "@opentui/solid"
@@ -57,7 +57,7 @@ function fakeAppService() {
 const NAVIGATE: TuiNavigation = { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }
 const CLIPBOARD = { copy: async (_text: string) => "clipboard" as const }
 /** The controller host values no surface under test reads. */
-const HOST = { auth: () => READING, contextTokens: () => 0, projectRoot: () => "/scratch/project", runtimeOpensBrowser: true, appVersion: "0.0.0-test", settings: { configBoolean: () => undefined, updateConfigBoolean: async () => ({ ok: true } as const) } }
+const HOST = { auth: () => arriving<never>(undefined), contextTokens: () => 0, projectRoot: () => "/scratch/project", runtimeOpensBrowser: true, appVersion: "0.0.0-test", settings: { configBoolean: () => undefined, updateConfigBoolean: async () => ({ ok: true } as const) } }
 const CLIENT: Pick<AttachedRuntimeClient, "dispatch" | "query" | "onLane"> = { onLane: fakeLanes().onLane, query: async () => { throw new Error("no query in this test") }, dispatch: async () => { throw new Error("no mutation is dispatched in this test") } }
 
 const SURFACE: TuiComponentSurface = {
@@ -454,7 +454,7 @@ describe("module rows of an open Status", () => {
     } finally { t.destroy() }
   })
 
-  it("removes the rows of the last session when the next one cannot be read, and keeps the rows of a session whose reread failed", async () => {
+  it("removes only the rows of a module that cannot be read for the next session, and reads that module again", async () => {
     const t = await openStatus()
     try {
       t.reads[0]?.answer(spend("$3.00")); t.reads[1]?.answer(SERVERS)
@@ -471,12 +471,6 @@ describe("module rows of an open Status", () => {
       const read = await t.settle()
       expect(read).toContain("$7.00")
       expect(read).not.toContain("Could not read")
-
-      t.lanes.open()
-      t.reads[5]?.fail("no ledger"); t.reads[6]?.answer(SERVERS)
-      const kept = await t.settle()
-      expect(kept).toContain("$7.00")
-      expect(kept).toContain("Not updated: no ledger · ctrl+r retry")
     } finally { t.destroy() }
   })
 

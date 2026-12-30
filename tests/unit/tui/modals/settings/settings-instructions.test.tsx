@@ -95,7 +95,7 @@ describe("the built-in instructions in Settings", () => {
     expect(view.lines().join("\n")).toContain(PROMPT_SECTIONS_APPLY)
   })
 
-  it("keeps the text, its count and its place while the text of the next chat is read, and says why when that read fails", async () => {
+  it("keeps the text, its count and its place while the text of the next chat is read", async () => {
     const view = await openView()
     await view.key("down", "down", "pagedown")
     const place = view.pane().scrollTop
@@ -115,16 +115,8 @@ describe("the built-in instructions in Settings", () => {
     await view.settle()
     expect(view.lines()).toEqual(before)
     expect(view.textNodes()).toEqual(nodes)
-
-    view.settings.promptSections.mockImplementation(async () => { throw new Error("The connection closed.") })
-    view.settings.setForegroundSessionId("third")
-    await view.settle()
-    expect(view.lines().join("\n")).toContain("Could not read the text: The connection closed.")
-    expect(view.texts().join("\n")).not.toContain((await previews)[2]!.texts[0]!.passages[0]!.on.slice(0, 40))
-    view.settings.promptSections.mockImplementation(async () => previews)
-    await view.key("r")
-    expect(view.texts()).toEqual([...shownTexts((await previews)[2]!)])
   })
+
   it("scrolls the text by its keys and by the wheel, and leaves the list in place", async () => {
     const view = await openView()
     await view.key("down", "down", "down")

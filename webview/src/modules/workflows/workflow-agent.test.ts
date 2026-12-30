@@ -4,7 +4,7 @@ import { createRoot, createSignal } from "solid-js"
 import { createWorkflowNavigation, type HistoryPort } from "./navigation.js"
 import type { WorkflowReading } from "./inspection.js"
 import { currentHeld } from "../../../../tests/helpers/current-held.js"
-import { READING } from "../../../../src/protocol/runtime/reading.js"
+import { arriving } from "../../../../src/protocol/runtime/reading.js"
 import type { LoadedWorkflowView } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 
 function memoryHistory() {
@@ -142,7 +142,7 @@ test("a following agent that the person left keeps the selection and the entry w
 test("an agent view that waits for its workflow's view ends when the person starts a new chat", () => {
   const mounted = mount()
   try {
-    mounted.setReading({ detail: undefined, plan: READING, live: [] })
+    mounted.setReading({ detail: undefined, plan: arriving<never>(undefined), live: [] })
     mounted.navigation.openAgent("run", "chat", { agentNodeId: "draft-node", follow: true }, "chat")
     assert.equal(mounted.navigation.place()?.kind, "agent")
     mounted.select(undefined)

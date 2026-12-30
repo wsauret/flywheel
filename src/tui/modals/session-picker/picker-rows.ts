@@ -10,6 +10,7 @@ import type { SessionCatalogError, SessionCatalogRow } from "../../../protocol/r
 import { firstSelectableRow, MAX_RENDERED_ROWS } from "../../components/modal/select/modal-select-helpers.js"
 import { parseSessionIdQuery } from "./picker-helpers.js"
 import type { PickerCorruptRow, PickerRow, PickerSessionRow, SelectablePickerRow } from "./picker-types.js"
+import { firstReadWords } from "../../../protocol/runtime/reading.js"
 
 /** What a connected project adds to its chats from its own catalog. */
 export interface ConnectedCatalog {
@@ -126,7 +127,7 @@ function projectRows({ list, tabRows, removalFor, colorFor, previewSize = SESSIO
     rows.push({ kind: "new", id: `header:${projectId}`, project, ...(color ? { color } : {}), ...(remove ? { remove } : {}), ...(path === undefined ? {} : { path }), ...(words === undefined ? {} : { state: words }) })
     const failure = projectFailure(project)
     if (failure !== undefined) rows.push({ kind: "note", id: `failure:${projectId}`, text: failure, failed: true })
-    else if (chats.kind === "reading" && listed.length === 0) rows.push({ kind: "note", id: `reading:${projectId}`, text: "Reading sessions…", failed: false })
+    else if (chats.kind === "reading" && listed.length === 0) rows.push({ kind: "note", id: `reading:${projectId}`, text: firstReadWords("Reading sessions"), failed: false })
     let hasMore = false
     for (const [index, entry] of recent.entries()) {
       const row = rowOf(entry)

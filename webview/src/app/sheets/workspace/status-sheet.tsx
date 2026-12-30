@@ -165,7 +165,7 @@ function ModuleStatusRows(props: { readonly status: WebModuleStatus; readonly on
   return (
     // The words of a first read or of its failure are the text of one row.
     <div classList={{ "sheet-row": remarks() }}>
-      <ReadingView of={shown()} what={props.status.what} scope={scope()} remark="sheet-row-detail" onRetry={() => { void reading.refresh() }}>{(rows) =>
+      <ReadingView of={shown()} what={props.status.what} remark="sheet-row-detail" onRetry={() => { void reading.refresh() }}>{(rows) =>
         <Key each={rows()} by="id">{(row) => <ModuleStatusRow row={row()} waiting={standsIn(shown())} onAction={props.onAction} />}</Key>
       }</ReadingView>
     </div>

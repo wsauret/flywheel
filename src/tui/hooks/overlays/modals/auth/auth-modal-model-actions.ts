@@ -1,6 +1,6 @@
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { createEffect, createSignal, onCleanup, untrack } from "solid-js"
-import { currentOf, hold, keepEqual, READING, shownOf, type Reading } from "../../../../../protocol/runtime/reading.js"
+import { currentOf, hold, IDLE, keepEqual, READING, shownOf, type Reading } from "../../../../../protocol/runtime/reading.js"
 import { createReadRetry } from "../../../../../protocol/client/runtime/background-reads.js"
 import { failedReading } from "../../../../../protocol/client/runtime/connection-failures.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
@@ -187,7 +187,8 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
     searchEditor.resetEphemeralState({ cursor: 0 })
     const choice = providerModelChoices(auth.providers).find((candidate) => sameProviderModelTarget(candidate.target, target))
     const returnTo = previous.kind === "model-accounts" ? (previous.choices.length === 1 ? "pop" : "chooser") : undefined
-    deps.setView({ kind: "provider-models", profileId, profileName: auth.profile.displayName, accountDetail: choice?.detail, returnTo, target, providerTitle, models: READING, query: "" })
+    const opened: ProviderModelsView = { kind: "provider-models", profileId, profileName: auth.profile.displayName, accountDetail: choice?.detail, returnTo, target, providerTitle, models: IDLE, query: "" }
+    answered(opened, READING)
     modelSelection.reset()
     try {
       stopCatalog?.()

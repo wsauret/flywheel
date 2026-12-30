@@ -2,11 +2,10 @@
 
 import { createContext, createMemo, createSignal, onCleanup, Show, useContext, type Accessor, type JSX } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
-import { firstReadFailure, type Held, type Unanswered } from "../../../protocol/runtime/reading.js"
+import { arriving, firstReadFailure, firstReadWords, newerWords, newestAttempt, type Held, type Unanswered } from "../../../protocol/runtime/reading.js"
 import { useTheme } from "../../context/theme.js"
 import { displayWidth, truncateToWidth } from "../../terminal/text.js"
 import { Button } from "../controls/button.js"
-import { newestAttempt } from "./reading-retry.js"
 
 /** A reading that a frame's border speaks for. */
 export interface FrameReading {
@@ -40,7 +39,7 @@ export function createReadingMarks(room: Accessor<number>, own: Accessor<FrameRe
     }
     return undefined
   })
-  const words = createMemo(() => failure() ?? (says("reading") ? "Updating..." : says("delayed") ? "Update delayed" : undefined))
+  const words = createMemo(() => failure() ?? newerWords(says("reading") ? "reading" : says("delayed") ? "delayed" : undefined, "..."))
   return {
     words,
     Provider: (props: { readonly children: JSX.Element }) => <ReadingMarks.Provider value={add}>{props.children}</ReadingMarks.Provider>,
@@ -91,8 +90,13 @@ export function ReadingView<Value>(props: {
       <text fg={theme.error} wrapMode="word">{message()}</text>
       <Button label="Retry" hotkey={props.retry.hotkey} onPress={() => props.retry.run()} />
     </>}</Show>
-    <Show when={loading()}><text fg={theme.textMuted}>{`Loading ${props.what}...`}</text></Show>
+    <Show when={loading()}><text fg={theme.textMuted}>{firstReadWords(`Loading ${props.what}`, "...")}</text></Show>
     <Show when={props.of.kind === "idle"}>{props.idle}</Show>
     <Show when={ready()}>{(held) => props.children(() => held().value)}</Show>
   </>
+}
+
+/** Draws a module view that the client follows. Its cursor reads again by itself, so there is nothing to retry. */
+export function ModuleView<View>(props: { readonly of: View | null | undefined; readonly what: string; readonly children: (view: Accessor<View>) => JSX.Element }): JSX.Element {
+  return <ReadingView of={arriving(props.of ?? undefined)} what={props.what} retry={{ hotkey: "", run: () => {} }}>{props.children}</ReadingView>
 }

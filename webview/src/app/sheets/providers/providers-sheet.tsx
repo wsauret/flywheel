@@ -443,7 +443,7 @@ export function ProvidersSheet() {
         </div>
       </Show>
       <div hidden={addingServer() || step() !== undefined}>
-        <ReadingView of={view()} what="the providers" scope={source.name()} onRetry={() => { void client.actions.rereadShown() }}>
+        <ReadingView of={view()} what="the providers" onRetry={() => { void client.actions.rereadShown() }}>
           {(state) => <>
             <Show when={state().profile.availableProfiles.length > 1}>
               <SheetRow label="Profile" mark={shownScope() === "defaults" ? "New sessions" : "This session"} value={state().profile.displayName} onClick={() => client.openSheet("profiles", { kind: "pick-profile" })} />

@@ -377,7 +377,7 @@ export function ModelsSheet() {
   return (
     <Sheet title={title()} mark={page().kind === "roles" ? modelProfileMark(shownOf(table())?.owner.profile) : undefined} fill place={place()} onClose={client.closeSheet} onBack={page().kind === "roles" ? undefined : back}>
       <Show when={page().kind === "roles"} fallback={
-        <ReadingView of={roleModels.held()} what="the models" scope={[appliesTo(), pageRole()].join("/")} onRetry={rereadModels}>{(models) => (
+        <ReadingView of={roleModels.held()} what="the models" choice={[appliesTo(), pageRole()].join("/")} onRetry={rereadModels}>{(models) => (
           <Show when={effortPage()} fallback={
             <>
               <Show when={savedModel()}>{(saved) => <div class="sheet-section">Saved: {saved()}</div>}</Show>
@@ -389,7 +389,7 @@ export function ModelsSheet() {
               const option = () => models().options.find(({ model }) => model === current().option.model) ?? current().option
               return <>
                 <div class="sheet-section">{models().note}</div>
-                <ReadingView of={efforts.held()} what="the efforts" scope={[appliesTo(), pageRole(), current().option.model].join("/")} onRetry={() => { void efforts.refresh() }}>{(rows) => (
+                <ReadingView of={efforts.held()} what="the efforts" onRetry={() => { void efforts.refresh() }}>{(rows) => (
                   <EffortOptionList option={option()} efforts={rows()} fast={option().speed === "fast"} target={modelsScope()} waiting={modelsWait() || standsIn(efforts.held())}
                     working={(effort) => client.actions.working(effortKey(current().seat.roleId, option(), effort.effort))}
                     onChoose={(effort, speed) => chooseEffort(option(), effort, speed)} />
@@ -410,7 +410,7 @@ export function ModelsSheet() {
             />
           </SettingRow>
         </Show>
-        <ReadingView of={table()} what="the roles" scope={appliesTo()} onRetry={() => { void reread() }}>
+        <ReadingView of={table()} what="the roles" choice={appliesTo()} onRetry={() => { void reread() }}>
           {(current) => (
             <>
               <div class="model-roles">{seatGroups(() => current().groups)}</div>

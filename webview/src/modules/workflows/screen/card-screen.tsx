@@ -138,7 +138,7 @@ export function WorkflowCardScreen(props: {
       </div>
       <div class="workflow-card-screen-scroll">
         <Show when={card() === undefined && workflowCardNotice(row(), { status: status() }, undefined)}>{(notice) => <div class="workflow-card-notice" role="status">{notice()}</div>}</Show>
-        <ReadingView quiet of={props.reading().plan} what="this workflow's plan" scope={props.workflowId} remark="workflow-agent-empty" onRetry={props.onRetry}>{() => <Show when={card() !== undefined && outline() !== undefined ? { card: card()!, outline: outline()! } : undefined}
+        <ReadingView quiet of={props.reading().plan} what="this workflow's plan" remark="workflow-agent-empty" onRetry={props.onRetry}>{() => <Show when={card() !== undefined && outline() !== undefined ? { card: card()!, outline: outline()! } : undefined}
           fallback={<p class="workflow-agent-empty workflow-card-screen-unavailable">This workflow's plan is unavailable.</p>}>{(shown) => <WorkflowCard
           card={shown().card}
           status={status()}

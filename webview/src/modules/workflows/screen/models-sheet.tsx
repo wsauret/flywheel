@@ -190,7 +190,7 @@ export function WorkflowModelsSheet(props: {
               disabled={enforced()} working={props.host.actions.working(profileQueue())} writing={profileId => props.host.actions.working(profileKey(profileId))} onChange={chooseProfile} />
           </SettingRow>
         }}</Show>
-        <ReadingView of={settings.held()} what="this workflow's models" scope={auth()?.profile.id} onRetry={() => { void settings.refresh() }}>{(shown) =>
+        <ReadingView of={settings.held()} what="this workflow's models" onRetry={() => { void settings.refresh() }}>{(shown) =>
             <Show when={shown().phases.length > 0} fallback={<SheetEmpty>{workflowModelSettingsEmptyText(shown())}</SheetEmpty>}>
               <div class="sheet-row-detail">{WORKFLOW_MODEL_CONTEXT}</div>
               <Key each={entries()} by="key">

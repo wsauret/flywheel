@@ -12,7 +12,7 @@ import { INCOMPLETE_USAGE, capFor, capNote, activityLines, consentStatus, shortD
 import { progressBar } from "../../components/charts/progress-bar.js"
 import { sparkline } from "../../components/charts/sparkline.js"
 
-import type { Held } from "../../../protocol/runtime/reading.js"
+import { firstReadWords, type Held } from "../../../protocol/runtime/reading.js"
 import { ReadingView } from "../../components/modal/reading-view.js"
 import { ModalFrame } from "../../components/modal/modal-frame.js"
 import { computeModalWidth } from "../../components/modal/modal-layout.js"
@@ -136,7 +136,7 @@ function Metric(props: { metric: SubscriptionUsageMetric; width: number; now: nu
   </box>
 }
 function accountObservation(source: UsageAccountSource) { return source.kind === "subscription" && "metrics" in source.observation ? source.observation : undefined }
-function accountStateMessage(observation: UsageSubscriptionObservation): string { return observation.state === "pending" ? "Loading usage..." : "message" in observation ? observation.message ?? "Usage unavailable" : "Usage unavailable" }
+function accountStateMessage(observation: UsageSubscriptionObservation): string { return observation.state === "pending" ? firstReadWords("Loading usage", "...") : "message" in observation ? observation.message ?? "Usage unavailable" : "Usage unavailable" }
 function expiryPhrase(value: number | null | undefined): string { return value === null ? "does not expire" : value === undefined ? "expiration unavailable" : `expires ${new Date(value).toLocaleDateString("en-US", { dateStyle: "long" })}` }
 const USAGE_TABS = ["accounts", "spend", "history"] as const
 function tabLabel(view: UsageModalView): string { return `${view[0]?.toUpperCase()}${view.slice(1)}` }

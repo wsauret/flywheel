@@ -185,7 +185,7 @@ export function ProviderModelsSheet() {
 
   return (
     <Sheet title={KERNEL_COMMAND_NAMES.available} onClose={client.closeSheet} fill place={account() ? listScope() ?? "models" : "accounts"}>
-      <ReadingView of={source.held()} what="the accounts" scope={source.name()} onRetry={() => { void client.actions.rereadShown() }}>{() => <>
+      <ReadingView of={source.held()} what="the accounts" onRetry={() => { void client.actions.rereadShown() }}>{() => <>
         <SheetRow label="Profile" value={heading().profile} />
         <Show when={account()} fallback={
           <>
@@ -206,7 +206,7 @@ export function ProviderModelsSheet() {
           <Show when={source.account() === undefined && choices().length > 1}>
             <button type="button" class="ghost-text" aria-disabled={waiting() || undefined} onClick={() => { const id = profileId(); if (id !== undefined && !waiting()) setPicked({ profileId: id, target: undefined }) }}>Change account</button>
           </Show>
-          <ReadingView of={content()} what="the catalog" scope={[source.name(), profileId(), accountId()].join("/")} onRetry={() => { void models.refresh() }}>{(shown) => {
+          <ReadingView of={content()} what="the catalog" onRetry={() => { void models.refresh() }}>{(shown) => {
             const view = () => shown().view
             const rows = createMemo(() => {
               const query = filter().trim().toLowerCase()

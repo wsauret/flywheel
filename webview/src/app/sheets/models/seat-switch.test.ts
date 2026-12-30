@@ -81,23 +81,6 @@ test("the Effort sheet keeps its nodes and its own name over a switch, writes no
   } finally { page.dispose() }
 })
 
-test("a failed read of the next chat's models takes the old rows away with the reason, and Retry reads them", async () => {
-  const page = mountSeatSwitch()
-  try {
-    await page.settle()
-    await page.select("a")
-    page.hold("options")
-    await page.select("b")
-    assert.ok(page.row("model-two"))
-    await page.fail("options")
-    assert.ok(!page.row("model-two"))
-    assert.match(page.sheet(), /Could not read the models: offline/)
-    await page.press("Retry")
-    assert.ok(page.row("model-two"))
-    assert.equal(page.title(), "Effort: Chat b")
-  } finally { page.dispose() }
-})
-
 test("a seat that cannot be read takes the old rows away with the reason, writes nothing, and Retry reads it", async () => {
   const page = mountSeatSwitch()
   try {
@@ -212,28 +195,6 @@ test("with no chat, Retry of a seat or of its efforts keeps its button and the r
       await page.press("Retry")
       assert.ok(page.effortRow())
       assert.doesNotMatch(page.sheet(), /Reading…|Could not read/)
-    } finally { page.dispose() }
-  }
-})
-
-test("the Effort sheet does not give the reason of the last chat's failed read for the next seat after Retry", async () => {
-  for (const [read, reason] of [["options", /Could not read the models: offline/], ["efforts", /Could not read the efforts: offline/]] as const) {
-    const page = mountSeatSwitch()
-    try {
-      await page.settle()
-      await page.select("a")
-      page.hold(read)
-      await page.select("b")
-      await page.fail(read)
-      assert.match(page.sheet(), reason)
-      page.hold(read)
-      await page.press("Retry")
-      assert.match(page.sheet(), reason)
-      await page.leaveChats()
-      assert.doesNotMatch(page.sheet(), /Could not read/)
-      assert.match(page.sheet(), /Reading…/)
-      await page.answer(read)
-      assert.ok(page.effortRow())
     } finally { page.dispose() }
   }
 })

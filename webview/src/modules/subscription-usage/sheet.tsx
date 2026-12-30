@@ -1,4 +1,4 @@
-import { currentOf, newerOf, shownOf, standsIn, type Held } from "../../../../src/protocol/runtime/reading.js"
+import { currentOf, firstReadWords, newerOf, shownOf, standsIn, type Held } from "../../../../src/protocol/runtime/reading.js"
 import "./sheet.css"
 import { batch, createMemo, createSignal, For, Index, onCleanup, Show, type Accessor, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
@@ -137,7 +137,7 @@ export function UsageSheet(props: { readonly initialView?: "accounts" | "spend" 
   const status = () => {
     const newest = latest(view())
     const failure = newest.kind === "delayed" ? newest : newest.kind === "failed" ? readFailure(newest.cause) : checkFailure()
-    return usageStatusLine({ loading: client.actions.working(checkKey) || newest.kind === "reading", asOf: shownOf(heldOf(view()))?.asOf, failure, waiting: "Reading…", ellipsis: "…" })
+    return usageStatusLine({ loading: client.actions.working(checkKey) || newest.kind === "reading", asOf: shownOf(heldOf(view()))?.asOf, failure, waiting: firstReadWords(), ellipsis: "…" })
   }
 
   const sources = () => accounts()?.sources ?? []
@@ -247,7 +247,7 @@ export function UsageSheet(props: { readonly initialView?: "accounts" | "spend" 
 function UsageView<Value>(props: { readonly shown: boolean; readonly reading: HeldReading<Value>; readonly controls?: JSX.Element; readonly children: (value: Accessor<Value>) => JSX.Element }) {
   const held = createMemo<Held<Value>>(() => {
     const now = props.reading.held()
-    return now.kind === "failed" ? { kind: "failed", cause: describeFailure(now.cause).split("\n", 1)[0] } : now
+    return now.kind === "failed" ? { ...now, cause: describeFailure(now.cause).split("\n", 1)[0] } : now
   })
   return (
     <div hidden={!props.shown}>

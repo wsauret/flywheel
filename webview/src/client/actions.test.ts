@@ -1,4 +1,4 @@
-import { READING } from "../../../src/protocol/runtime/reading.js"
+import { arriving } from "../../../src/protocol/runtime/reading.js"
 import { currentHeld } from "../../../tests/helpers/current-held.js"
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
@@ -614,7 +614,7 @@ describe("action owner", () => {
 
   test("a setting change before the settings are read says why and reads them, instead of doing nothing", async () => {
     let refreshes = 0
-    const { actions, reports } = actionsFixture({ panelSettings: READING, refreshSettings: async () => { refreshes += 1 } })
+    const { actions, reports } = actionsFixture({ panelSettings: arriving<never>(undefined), refreshSettings: async () => { refreshes += 1 } })
     const outcome = await actions.applySetting({ kind: "set-workflow-mode", mode: "on" })
     const message = "Flywheel did not change that setting: it has not read the settings yet. Try again in a moment."
     assert.deepEqual(outcome, { kind: "notice", severity: "warning", message })

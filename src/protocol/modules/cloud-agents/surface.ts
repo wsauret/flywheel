@@ -1,7 +1,7 @@
 import { accessDestination, type AccessProposal } from "./access.js"
 import type { ProtocolMutationOf, ProtocolMutationRequest } from "../../protocol-module.js"
 import { formatStorageBytes } from "../../store-reclaim.js"
-import { currentOf, DELAYED, type Held, hold, IDLE, keepEqual, newerOf, READING, shownOf, type Unanswered } from "../../runtime/reading.js"
+import { arriving, currentOf, DELAYED, type Held, hold, IDLE, keepEqual, newerOf, newestAttempt, READING, shownOf, type Unanswered } from "../../runtime/reading.js"
 import { CLOUD_AGENTS_SETUP_BUILDS, memoryGB, type cloudAgentsProtocol, type CloudAgentsAccountPlan, type CloudAgentsMachine, type CloudAgentsProblem, type CloudAgentsProfiles, type CloudAgentsProjectFiles, type CloudAgentsRemovalPlan, type CloudAgentsView } from "../cloud-agents.js"
 
 /** What the Cloud agents surface shows and does, for every client (PI-INTERACTION-081). Pure: a client holds the state,
@@ -50,10 +50,11 @@ export interface CloudAgentsSurfaceState extends Readings {
   readonly refusal?: string
 }
 
-const UNREAD: Readings = { profiles: READING, plan: IDLE, files: READING, removal: READING, log: IDLE }
-
 /** The scope of what belongs to the project that the surface is open for. */
 const PROJECT = "project"
+const DUE = hold<never>(IDLE, PROJECT, READING)
+const UNREAD: Readings = { profiles: DUE, plan: IDLE, files: DUE, removal: DUE, log: IDLE }
+
 const planScope = ({ profile, region }: Pick<CloudAgentsSurfaceState, "profile" | "region">): string | undefined =>
   profile === undefined ? undefined : JSON.stringify([profile, region ?? null])
 const logScope = ({ image }: CloudAgentsView): string => String(image?.failure?.at)
@@ -118,8 +119,7 @@ export type CloudAgentsItem =
   | { readonly kind: "action"; readonly id: string; readonly label: string; readonly look: "primary" | "plain" | "danger"; readonly working: boolean; readonly act: CloudAgentsAct | undefined }
 
 /** The attempt that runs, waits or failed. Undefined when the value is the newest, or when nothing is wanted. */
-const attemptOf = (held: Held<unknown>): Unanswered["kind"] | undefined =>
-  held.kind === "idle" ? undefined : held.kind === "ready" ? held.newer?.kind : held.kind
+const attemptOf = (held: Held<unknown>): Unanswered["kind"] | undefined => newestAttempt(held)?.kind
 
 /** The answer that an act may rest on: the wanted scope's own, with no newer attempt that runs, waits or failed. */
 function settledOf<Value>(held: Held<Value>): Value | undefined {
@@ -127,8 +127,10 @@ function settledOf<Value>(held: Held<Value>): Value | undefined {
   return current?.newer === undefined ? current?.value : undefined
 }
 
-/** Reads a value again. What shows stays. */
-const reread = <Value>(held: Held<Value>): Held<Value> => held.kind === "ready" ? { ...held, newer: READING } : held.kind === "idle" ? held : READING
+/** `held` with a newer attempt. What shows stays. */
+const attempted = <Value>(held: Held<Value>, newest: Unanswered): Held<Value> =>
+  held.kind === "idle" ? held : held.kind === "ready" ? { ...held, newer: newest } : { ...newest, scope: held.scope }
+const reread = <Value>(held: Held<Value>): Held<Value> => attempted(held, READING)
 
 /** Whether nothing is on its way that would replace a problem or a failed reread. */
 const hasFailed = (held: Held<{ readonly kind: string }>): boolean => {
@@ -216,8 +218,8 @@ const withPlanDue = (state: CloudAgentsSurfaceState): CloudAgentsSurfaceState =>
 
 /** The state after the connection took `read` down, until `cloudAgentsConnected`. */
 export function cloudAgentsReadDelayed(state: CloudAgentsSurfaceState, read: CloudAgentsRead): CloudAgentsSurfaceState {
-  const held = state[HOLDS[read.type]]
-  return { ...state, [HOLDS[read.type]]: held.kind === "ready" ? { ...held, newer: DELAYED } : DELAYED }
+  const key = HOLDS[read.type]
+  return { ...state, [key]: attempted<unknown>(state[key], DELAYED) }
 }
 
 /** Reads again what the last connection took down. */
@@ -230,7 +232,7 @@ export function actOnCloudAgents(state: CloudAgentsSurfaceState, act: CloudAgent
     case "page": return openPage(state, act.page)
     case "again": return mapReadings(state, (held) => hasFailed(held) ? reread(held) : held)
     case "allow": return { ...state, allowed: act.files }
-    case "log": return { ...state, log: state.log.kind === "idle" ? READING : IDLE }
+    case "log": return { ...state, log: state.log.kind === "idle" ? DUE : IDLE }
     case "resources": return { ...state, showsResources: state.showsResources !== true }
     case "everyone": return { ...state, everyone: state.everyone !== true }
     default: return state
@@ -241,7 +243,7 @@ export function actOnCloudAgents(state: CloudAgentsSurfaceState, act: CloudAgent
  *  not be read. */
 const openPage = (state: CloudAgentsSurfaceState, page: Page): CloudAgentsSurfaceState => withPlanDue({
   ...without(state, "allowed", "refusal", "failures"), ...UNREAD, page,
-  profiles: hasFailed(state.profiles) ? READING : state.profiles, log: state.log.kind === "idle" ? IDLE : READING,
+  profiles: hasFailed(state.profiles) ? DUE : state.profiles, log: state.log.kind === "idle" ? IDLE : DUE,
 })
 
 export function chooseInCloudAgents(state: CloudAgentsSurfaceState, choice: CloudAgentsChoice, value: string): CloudAgentsSurfaceState {
@@ -336,7 +338,7 @@ function readingsOf(page: Page | "intro", view: CloudAgentsView, state: CloudAge
 /** Everything that the surface shows now, as one reading. It states whether something newer than what the page draws is on
  *  its way, and it is being read itself before the first view. */
 export function cloudAgentsScreen(view: CloudAgentsView | undefined, state: CloudAgentsSurfaceState, reader: CloudAgentsReader): Held<CloudAgentsScreen> {
-  if (view === undefined) return READING
+  if (view === undefined) return arriving<CloudAgentsScreen>(undefined)
   const page = shownPage(view, state)
   const withPending = (items: readonly CloudAgentsItem[]): readonly CloudAgentsItem[] =>
     items.map((item) => (item.kind === "switch" || item.kind === "action") && item.id === state.pending ? { ...item, working: true } : item)

@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal, type Accessor, type JSX } from "solid-js"
 import { createKeyedListSelection } from "../../../components/modal/select/create-keyed-list-selection.js"
-import { keepEqual } from "../../../../protocol/runtime/reading.js"
+import { firstReadWords, keepEqual } from "../../../../protocol/runtime/reading.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { RuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
 import type { BackgroundWorkRow, BackgroundWorkTarget } from "../../../../protocol/session/background-index-protocol-types.js"
@@ -111,7 +111,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
   const empty = createMemo(() => {
     const state = indexState()
     if (state?.status === "error") return `Could not read background work: ${state.error}`
-    if (allRows().length === 0) return state?.status === "loading" ? "Reading background work…" : "No background work in this session"
+    if (allRows().length === 0) return state?.status === "loading" ? firstReadWords("Reading background work") : "No background work in this session"
     return filter() === "agents" ? "No active agents · a shows all" : "No active background work · a shows all"
   })
 

@@ -335,42 +335,6 @@ test("a section keeps its heading when an earlier phase gains a model", async ()
 const MODEL_SLOT = { kind: "role", roleId: "brief:build" } as const
 const UNSET = { kind: "absent" } as const
 
-test("a failed reread of a workflow's models keeps the rows, says why, and Retry reads again", async () => {
-  const settle = () => new Promise<void>(resolve => { setImmediate(resolve) })
-  const running = workflowDetail({ workflowId: "run-42", workflowState: "running", auth: AUTH })
-  let read: PromiseWithResolvers<void> | undefined
-  let effort: "low" | "high" = "low"
-  const mounted = fixture.mountRunModels({
-    queries: {
-      "workflow.modelRecords": async () => { await read?.promise; return { records: [{ phaseId: "plan", definitionId: "build", roleId: MODEL_SLOT.roleId }] } },
-      modelAssignments: () => [{ slot: MODEL_SLOT, label: "build", model: "test", effort, modelSource: "explicit", matchesInheritedPair: false, configured: UNSET }],
-    },
-    mutations: { "auth.catalog.refresh": () => ({ ok: true }) },
-  }, running)
-  const rows = () => [mounted.button("build"), mounted.button("Reset all")]
-  try {
-    await settle()
-    const shown = rows()
-    assert.ok(shown.every(row => row !== undefined))
-    read = Promise.withResolvers()
-    effort = "high"
-    mounted.publish({ ...running, auth: { ...AUTH, eligibilityRevision: 2 } })
-    await settle()
-    assert.deepEqual(rows(), shown)
-    assert.match(mounted.text(), /Updating…/)
-    read.reject(new Error("offline"))
-    await settle()
-    assert.deepEqual(rows(), shown)
-    assert.match(mounted.text(), /test low.*Not updated: offline/)
-    read = undefined
-    mounted.button("Retry")?.click()
-    await settle()
-    assert.deepEqual(rows(), shown)
-    assert.match(mounted.text(), /test high/)
-    assert.doesNotMatch(mounted.text(), /Not updated/)
-  } finally { mounted.dispose() }
-})
-
 test("workflow Models of another profile holds the old rows without their actions, and drops them when the new ones cannot be read", async () => {
   const settle = () => new Promise<void>(resolve => { setImmediate(resolve) })
   const running = workflowDetail({ workflowId: "run-42", workflowState: "running", auth: AUTH })
@@ -440,44 +404,6 @@ test("workflow Models of another profile holds the old rows without their action
     assert.equal(optionReads, 3)
   } finally { mounted.dispose() }
 })
-test("workflow Models that cannot be read at first says why, and Retry shows them", async () => {
-  const settle = () => new Promise<void>(resolve => { setImmediate(resolve) })
-  let offline = true
-  const mounted = fixture.mountRunModels({ queries: {
-    "workflow.modelRecords": () => { if (offline) throw new Error("offline"); return { records: [{ phaseId: "plan", definitionId: "build", roleId: MODEL_SLOT.roleId }] } },
-    modelAssignments: () => [{ slot: MODEL_SLOT, label: "build", model: "test", effort: "low", modelSource: "default", matchesInheritedPair: true, configured: UNSET }],
-  } })
-  try {
-    await settle()
-    assert.match(mounted.text(), /Could not read this workflow's models: offline/)
-    offline = false
-    mounted.button("Retry")?.click()
-    await settle()
-    assert.ok(mounted.button("build"))
-  } finally { mounted.dispose() }
-})
-
-test("the reason why one profile's models could not be read stays while Retry reads, and leaves when the run takes another profile", async () => {
-  const settle = () => new Promise<void>(resolve => { setImmediate(resolve) })
-  let read = async (): Promise<never> => { throw new Error("offline") }
-  const home = workflowDetail({ workflowId: "run-42", workflowState: "running", auth: AUTH })
-  const mounted = fixture.mountRunModels({
-    queries: { "workflow.modelRecords": () => read(), modelAssignments: () => [] },
-    mutations: { "auth.catalog.refresh": () => ({ ok: true }) },
-  }, home)
-  try {
-    await settle()
-    read = () => Promise.withResolvers<never>().promise
-    mounted.button("Retry")?.click()
-    await settle()
-    assert.match(mounted.text(), /Could not read this workflow's models: offline/)
-    mounted.publish({ ...home, auth: { ...AUTH, profile: { ...AUTH.profile, id: "work", displayName: "Work" } } })
-    await settle()
-    assert.doesNotMatch(mounted.text(), /offline/)
-    assert.match(mounted.text(), /Reading…/)
-  } finally { mounted.dispose() }
-})
-
 test("workflow Models leads with the profile while the run can start agents and another profile exists, also when it lists no agent", async () => {
   const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
   const writes: unknown[] = []

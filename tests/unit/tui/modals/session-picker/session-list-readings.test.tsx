@@ -251,7 +251,7 @@ describe("the folders of a typed path", () => {
       expect(folders.asked()).toEqual(["~/s", "~/se"])
       expect(t.hook.filterQuery()).toBe("~/se")
       stands()
-      expect(t.frame()).toContain(ADD_PROJECT_COPY.reading)
+      expect(t.frame()).toContain("Updating…")
       // Neither Enter nor Tab acts until the lookup answers.
       expect(t.keys()).toEqual([])
       expect(t.frame()).not.toContain("enter ")
@@ -394,7 +394,7 @@ describe("the project offers while they are read again", () => {
       expect(node).toBeDefined()
       expect(footer).toBeGreaterThan(line)
       stands()
-      expect(t.frame()).toContain(ADD_PROJECT_COPY.reading)
+      expect(t.frame()).toContain("Updating…")
       // The footer offers only what works.
       expect(t.frame()).not.toContain("enter ")
       t.enter()
@@ -403,7 +403,7 @@ describe("the project offers while they are read again", () => {
       reads.answer("2", read(2, ...names))
       await t.settle()
       stands()
-      expect(t.frame()).not.toContain(ADD_PROJECT_COPY.reading)
+      expect(t.frame()).not.toContain("Updating…")
       expect(t.frame()).toContain("enter add")
       t.enter()
       await t.settle()

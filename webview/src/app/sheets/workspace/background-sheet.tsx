@@ -167,7 +167,7 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
         <button class="ghost-text" aria-pressed={filter() === "all"} onClick={() => choose("all")}>All</button>
       </div>
     } contentRef={(parent) => keyedRows(parent, entries, entry => entry.row.id, renderEntry)}>
-      <ReadingView of={held()} what="the background work" scope={state().sessionId} idle={<SheetEmpty>Select a session to see its background work.</SheetEmpty>} onRetry={client.actions.rereadBackground}>
+      <ReadingView of={held()} what="the background work" idle={<SheetEmpty>Select a session to see its background work.</SheetEmpty>} onRetry={client.actions.rereadBackground}>
         {() => <Show when={entries().length === 0}><SheetEmpty>{empty()}</SheetEmpty></Show>}
       </ReadingView>
     </WorkspaceSurface>

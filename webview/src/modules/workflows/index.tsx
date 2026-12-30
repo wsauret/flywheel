@@ -92,7 +92,7 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
       }</Show>
       <Show when={sessionless()}>
         <div class="workflow-agent-sessionless">
-          <ReadingView quiet of={reading().plan} what="this workflow's plan" scope={workflowId()} remark="workflow-agent-empty" onRetry={retryPlan}>{() =>
+          <ReadingView quiet of={reading().plan} what="this workflow's plan" remark="workflow-agent-empty" onRetry={retryPlan}>{() =>
             <Show when={failure()} fallback={<p class="workflow-agent-empty">{navigation.model()?.emptyText ?? "The transcript of this agent is unavailable."}</p>}>{failed => <AgentFailure failure={failed()} />}</Show>
           }</ReadingView>
         </div>

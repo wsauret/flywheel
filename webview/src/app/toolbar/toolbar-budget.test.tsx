@@ -273,7 +273,7 @@ test("a mouse drag moves a reading, a press acts, and a finger only presses", as
     again.down(250); again.move(10)
     const { changes, invoked } = mounted
     const before = [changes.length, invoked.length]
-    mounted.setFrame({ panelSettings: { kind: "failed", cause: new Error("offline") } })
+    mounted.setFrame({ panelSettings: { kind: "failed", cause: new Error("offline"), scope: "session" } })
     assert.deepEqual(mounted.readings().map(mounted.order), [undefined, undefined, undefined], "a drag ends when the settings are not there")
     again.up(10)
     assert.deepEqual([changes.length, invoked.length], before, "and its release neither moves nor presses")

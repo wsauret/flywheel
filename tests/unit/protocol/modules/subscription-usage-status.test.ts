@@ -6,16 +6,16 @@ const time = new Date(asOf).toLocaleTimeString(undefined, { hour: "numeric", min
 const line = (loading: boolean, shown: number | undefined, failure?: UsageReadFailure) => usageStatusLine({ loading, asOf: shown, failure, waiting: "Fetching usage...", ellipsis: "..." })
 
 describe("usageStatusLine", () => {
-  it("gives the reading's time while idle and says when it refreshes", () => {
+  it("gives the reading's time while idle and says when it updates", () => {
     expect(line(false, asOf)).toEqual({ text: `As of ${time}`, tone: "muted" })
-    expect(line(true, asOf)).toEqual({ text: "Refreshing...", tone: "muted" })
+    expect(line(true, asOf)).toEqual({ text: "Updating...", tone: "muted" })
     expect(line(true, undefined)).toEqual({ text: "Fetching usage...", tone: "muted" })
   })
 
   it("keeps the reading's time beside a delay or a failed refresh, and warns only for a failure", () => {
     expect(line(false, asOf, { kind: "delayed" })).toEqual({ text: `As of ${time} · update delayed`, tone: "muted" })
     expect(line(false, asOf, { kind: "failed", cause: "provider check failed" })).toEqual({ text: `As of ${time} · refresh failed`, tone: "warning" })
-    expect(line(true, asOf, { kind: "failed", cause: "provider check failed" })).toEqual({ text: "Refreshing...", tone: "muted" })
+    expect(line(true, asOf, { kind: "failed", cause: "provider check failed" })).toEqual({ text: "Updating...", tone: "muted" })
   })
 
   it("without a reading, keeps waiting through a delay and gives a failure's first line for the body", () => {

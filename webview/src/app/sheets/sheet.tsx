@@ -3,7 +3,7 @@ import { createContext, createEffect, createMemo, createSignal, createUniqueId, 
 import { trapFocus } from "../dialogs/focus-trap.js"
 import { scrollEdges } from "../controls/scroll-edges.js"
 import { Icon, ICONS } from "../controls/icons.js"
-import { newerOf, type Held, type Unanswered } from "../../../../src/protocol/runtime/reading.js"
+import { firstReadWords, newerOf, newerWords, type Held, type Unanswered } from "../../../../src/protocol/runtime/reading.js"
 import { describeFailure } from "../../client/format/failure-message.js"
 import type { ModuleRow, ModuleRowAction } from "../../../../src/protocol/protocol-module.js"
 import "../../styles/sheets.css"
@@ -231,9 +231,9 @@ export function SheetEmpty(props: { readonly children: JSX.Element }) {
   return <div class="sheet-empty">{props.children}</div>
 }
 
-/** The words of a first read. A surface that shows a `Held` value leaves them to `ReadingView`. */
-export function SheetLoading(props: { readonly class?: string | undefined }) {
-  return <div class={props.class ?? "sheet-empty"} aria-busy="true">Reading…</div>
+/** The words of a first read. */
+function SheetLoading(props: { readonly class?: string | undefined }) {
+  return <div class={props.class ?? "sheet-empty"} aria-busy="true">{firstReadWords()}</div>
 }
 
 /** What one reading of a sheet says beside its content. */
@@ -247,7 +247,7 @@ const ReadingMarks = createContext<(mark: ReadingMark) => void>()
  *  no room from the title and move no row. */
 function SheetUpdating(props: { readonly marks: readonly ReadingMark[] }) {
   const says = (kind: Unanswered["kind"]) => props.marks.some(({ newer }) => newer()?.kind === kind)
-  return <span class="sheet-updating" aria-live="polite">{says("reading") ? "Updating…" : says("delayed") ? "Update delayed" : ""}</span>
+  return <span class="sheet-updating" aria-live="polite">{newerWords(says("reading") ? "reading" : says("delayed") ? "delayed" : undefined)}</span>
 }
 
 /** The one place where a sheet says why its content was not updated. The strip stands under the scrolling body, so it
@@ -292,8 +292,9 @@ export function ReadingView<Value>(props: {
   readonly of: Held<Value>
   /** What is read, which completes "Could not read". */
   readonly what: string
-  /** Names the wanted scope of a reading whose scope can change, because an unanswered reading names none. */
-  readonly scope?: string | undefined
+  /** What the person chose, for a reading whose scope also names what its own Retry finds out, such as the profile of a
+   *  chat. The reason of a failure then stays until the whole Retry ends. Without it the scope of `of` is the choice. */
+  readonly choice?: string
   /** Shown while nothing is chosen. */
   readonly idle?: JSX.Element
   /** The class of the words of a first read and of its failure, for a region inside the body whose own remarks they
@@ -321,12 +322,13 @@ export function ReadingView<Value>(props: {
   const outer = useContext(ReadingTakesAway)
   // The reason stays while its Retry reads, so the pressed button keeps the focus and a second failure changes only the
   // reason. A press lasts until its read ends, because the old failure can be published again before that read starts, or
-  // until another scope is wanted, whose own read has not failed.
+  // until the person chose something else, whose own read has not failed.
   let retry: "pressed" | "reads" | undefined
-  let wanted: string | undefined
+  let chosen: string | undefined
   const failure = createMemo<string | undefined>((last) => {
-    if (props.scope !== wanted) {
-      wanted = props.scope
+    const choice = props.choice ?? (props.of.kind === "idle" ? undefined : props.of.scope)
+    if (choice !== chosen) {
+      chosen = choice
       retry = undefined
     }
     if (isUnanswered(props.of)) {

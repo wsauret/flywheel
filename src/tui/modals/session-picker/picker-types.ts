@@ -7,7 +7,7 @@ import type { FoundChat } from "../../../protocol/transcript/transcript-protocol
 import type { SessionListKey } from "../../terminal/keymap/session-list-keys.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
 import type { AddProjectRow } from "../../../protocol/client/projects/add-project.js"
-import type { Held, Unanswered } from "../../../protocol/runtime/reading.js"
+import type { Held } from "../../../protocol/runtime/reading.js"
 import type { SessionPreviewAppService } from "./use-session-preview.js"
 
 /** Every row's `id` is its identity: it stays while the row moves, and a chat's names its project too. */
@@ -76,7 +76,7 @@ interface PickerReadingRow extends ReadRow {
 /** A read that failed. Enter reads again. */
 interface PickerRetryRow extends ReadRow {
   readonly kind: "retry"
-  readonly of: Extract<Unanswered, { readonly kind: "failed" }>
+  readonly of: Extract<Held<unknown>, { readonly kind: "failed" }>
 }
 
 interface ChatRow extends HeldRow {

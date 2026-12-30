@@ -346,7 +346,7 @@ describe("workflow full-size card", () => {
     await render.flush()
     expect(frame()).toBe(before)
 
-    setPlan(failed)
+    setPlan({ ...failed, scope: "wanted" })
     await render.flush()
     expect(frame()).toContain("Could not read this workflow's plan: Its saved progress cannot be read.")
     expect(frame()).toContain("Retry ctrl+r")
@@ -363,7 +363,7 @@ describe("workflow full-size card", () => {
     }
     const late = place("Loading this workflow's plan...")
     expect(late.y).toBeGreaterThan(0)
-    setPlan({ kind: "failed", cause: "disk broke" })
+    setPlan({ kind: "failed", cause: "disk broke", scope: "wanted" })
     await render.flush()
     expect(place("Could not read this workflow's plan: disk broke")).toEqual(late)
     setPlan(currentHeld<LoadedWorkflowView | null>(null))

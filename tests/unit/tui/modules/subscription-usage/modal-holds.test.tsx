@@ -89,7 +89,7 @@ describe("Usage holds its content until the newer content arrives", () => {
     expect(usage.frame()).toMatch(/│ +tab view · r refresh · esc close +│/)
     expect(usage.frame()).toContain("Accounts  [Spend]  History")
     expect(usage.body()).toBe(before)
-    expect(usage.frame()).toContain("Refreshing...")
+    expect(usage.frame()).toContain("Updating...")
     // The rows of the left tab take no key.
     await usage.press("down", "return", "right")
     expect(usage.body()).toBe(before)

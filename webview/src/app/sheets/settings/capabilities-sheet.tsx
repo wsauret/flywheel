@@ -12,7 +12,7 @@ export function CapabilitiesSheet() {
 
   return (
     <Sheet title="Capabilities" fill onClose={client.closeSheet}>
-      <ReadingView of={settings()} what="the settings" scope={client.state().sessionId} onRetry={() => { void client.actions.rereadShown() }}>
+      <ReadingView of={settings()} what="the settings" onRetry={() => { void client.actions.rereadShown() }}>
         {(current) => <SettingTopics client={client} current={current} capabilitiesOnly />}
       </ReadingView>
     </Sheet>

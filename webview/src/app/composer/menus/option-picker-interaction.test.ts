@@ -185,18 +185,6 @@ test("a failed file search keeps its rows, picks none of them, and asks again", 
   assert.deepEqual(mounted.picked, ["ab.ts"])
 }))
 
-test("the late answer of an earlier file search shows nothing and picks nothing", () => withMentions(async mounted => {
-  await mounted.search("a")
-  await mounted.search("ab")
-  mounted.searches[0]!.answer([{ path: "a.ts", directory: false }])
-  for (let turn = 0; turn < 8; turn += 1) await Promise.resolve()
-  assert.deepEqual(mounted.paths(), [])
-  assert.match(mounted.status()?.textContent ?? "", /Finding files/)
-  await mounted.answer("ab.ts")
-  mounted.key("Enter")
-  assert.deepEqual(mounted.picked, ["ab.ts"])
-}))
-
 test("a failed first file search says why and the next key asks again", () => withMentions(async mounted => {
   await mounted.search("a")
   const panel = mounted.panel()

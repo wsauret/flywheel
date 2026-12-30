@@ -1,3 +1,4 @@
+import { offersRetry } from "../../../protocol/runtime/reading.js"
 import { wrapHintRows, wrapHints } from "../../terminal/hint-lines.js"
 import { wrapToWidth } from "../../terminal/text.js"
 import { modalCopyLimit } from "../../components/modal/modal-copy.js"
@@ -6,7 +7,7 @@ import { detectModelFamily } from "../../../infra/providers/llm/models/model-fam
 import { slotDescription, slotLabel } from "../../../orchestration/config/models/role-selection.js"
 import type { ModelAssignmentItem, ModelModalState } from "./model-modal-types.js"
 import { modalDisclosureAction, modalDisclosureHelp } from "./modal-disclosure.js"
-import { offersRetry, READING_RETRY_HOTKEY } from "../../components/modal/reading-retry.js"
+import { READING_RETRY_HOTKEY } from "../../components/modal/reading-retry.js"
 import { canResetAssignments } from "./model-modal-helpers.js"
 import { modelScopeNote, PROFILES_DIFFER } from "../../../protocol/client/format.js"
 import { scopeBreadcrumbRoot, scopeContextLine } from "./model-modal-scope.js"

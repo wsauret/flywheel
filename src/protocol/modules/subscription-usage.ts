@@ -7,6 +7,7 @@ import { RequestPurposeSchema, type RequestPurpose } from "../../infra/providers
 import { RuntimeAuthStatusScopeSchema } from "../auth/auth-status-protocol-schemas.js"
 import { defineProtocolModule, defineProtocolMutation, defineProtocolQuery, type ModuleRow } from "../protocol-module.js"
 import { formatGenerationSpeed, GenerationStatisticsSchema, type GenerationStatistics } from "../session/generation-statistics.js"
+import { newerWords, type Ellipsis } from "../runtime/reading.js"
 
 
 export const USAGE_HISTORY_RANGES = ["24h", "7d", "Month", "All"] as const
@@ -417,14 +418,14 @@ export interface UsageStatusLine {
 }
 
 /** What the usage status line says, in every client (PI-MODEL-010): the time
- *  of the reading on screen, that it refreshes, or that an update is delayed
+ *  of the reading on screen, that it updates, or that an update is delayed
  *  or a refresh failed. A delay or failure never replaces the reading's time,
  *  and only a failure the person caused reads as a warning. `waiting` is the
  *  client's text for a view without its first reading, and `ellipsis` its
  *  ellipsis glyph. */
-export function usageStatusLine(input: { readonly loading: boolean; readonly asOf: number | undefined; readonly failure: UsageReadFailure | undefined; readonly waiting: string; readonly ellipsis: string }): UsageStatusLine {
+export function usageStatusLine(input: { readonly loading: boolean; readonly asOf: number | undefined; readonly failure: UsageReadFailure | undefined; readonly waiting: string; readonly ellipsis: Ellipsis }): UsageStatusLine {
   const { asOf, failure } = input
-  if (input.loading) return { text: asOf === undefined ? input.waiting : `Refreshing${input.ellipsis}`, tone: "muted" }
+  if (input.loading) return { text: asOf === undefined ? input.waiting : newerWords("reading", input.ellipsis), tone: "muted" }
   if (asOf === undefined) {
     if (failure?.kind === "failed") return { text: "Could not read usage", tone: "warning", detail: failure.cause.split("\n", 1)[0] ?? failure.cause }
     // A delayed first read is still a wait: the next check, or the connection's recovery, reads again.

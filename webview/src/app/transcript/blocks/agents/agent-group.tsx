@@ -9,7 +9,7 @@ import type { StatusView } from "../../../../../../src/protocol/session/status-p
 import { blockEndTimes } from "../../../../client/session/residents/tool-runs.js"
 import { RowTime, TranscriptClock } from "../../reading/row-time.js"
 import { createSessionReading, type SessionReadingSource } from "../../../../client/reading/session-reading.js"
-import { READING, type Held } from "../../../../../../src/protocol/runtime/reading.js"
+import { hold, IDLE, READING, type Held } from "../../../../../../src/protocol/runtime/reading.js"
 import type { TranscriptView } from "../../../../../../src/protocol/client/chat/transcript/transcript-view.js"
 import { ReadingView } from "../../../sheets/sheet.js"
 import { CompactToolRows } from "../compact-tool-rows.js"
@@ -43,8 +43,8 @@ export function AgentGroup(props: {
   const loaded = () => props.children ?? (props.block.children.length === count() ? { children: props.block.children, total: count() } : undefined)
   const reading = createMemo((): Held<NonNullable<ReturnType<typeof loaded>>> => {
     const group = loaded()
-    if (group !== undefined) return { kind: "ready", value: group, scope: props.block.id, current: true }
-    return props.request?.kind === "failed" ? { kind: "failed", cause: props.request.message } : READING
+    return hold(IDLE, props.block.id, group !== undefined ? { kind: "ready", value: group }
+      : props.request?.kind === "failed" ? { kind: "failed", cause: props.request.message } : READING)
   })
   const active = () => agentGroupInFlight(props.block)
   const client = useContext(ClientContext)

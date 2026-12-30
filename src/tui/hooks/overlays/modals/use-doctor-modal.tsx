@@ -1,8 +1,8 @@
 /** @jsxImportSource @opentui/solid */
+import { isReading } from "../../../../protocol/runtime/reading.js"
 import { createRoot, onCleanup } from "solid-js"
 import type { AttachedRuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
 import type { ModalContext } from "../../../components/modal-stack.js"
-import { isReading } from "../../../components/modal/reading-retry.js"
 import { createModalScrollController } from "../../../components/modal/scroll/modal-scroll-controller.js"
 import { DoctorModal } from "../../../modals/doctor-modal.js"
 import { createReading } from "../../state/domains/create-reading.js"

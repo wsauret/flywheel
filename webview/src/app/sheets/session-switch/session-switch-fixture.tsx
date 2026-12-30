@@ -4,8 +4,10 @@ import type { EffortOptionRow, ModelOptionRow } from "../../../../../src/protoco
 import type { AuthProviderStatus, RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { ProviderModelView } from "../../../../../src/protocol/auth/provider-model-preference-protocol-types.js"
 import type { FrontendEvent, FrontendMutation, RuntimeQuery, SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { answersOf } from "../../../../../tests/helpers/scoped-answers.js"
 import { fakeLanes } from "../../../../../tests/helpers/fake-lanes.js"
-import { configView, detailView, modulesView } from "../../../../../tests/helpers/runtime-views.js"
+import { configView, detailView, modulesView, tailWindow, workflowDetail } from "../../../../../tests/helpers/runtime-views.js"
+import { usageAccounts, usageModel, usageOpenResult, usageSpend } from "../../../../../tests/unit/tui/usage-fixtures.js"
 import { mixedPanelSettings } from "../../../../test-support/mixed-panel-settings.js"
 import { createClientActions } from "../../../client/actions.js"
 import { createRuntimeSession } from "../../../client/session/session.js"
@@ -13,17 +15,25 @@ import { createViewProjection } from "../../../client/session/view-state.js"
 import { createElement, insert, nodes, resizeElements, textContent, withPointer, type FixtureEvent } from "../../../test-support/render-ownership-host-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import { authView, provider } from "../../../test-support/session-connection-fixture.js"
-import { ClientContext, type WebSheetFocus } from "../../client-context.js"
+import { ClientContext, type ClientContextValue, type WebSheetFocus } from "../../client-context.js"
 import { fakeClient } from "../../client-context-fixture.js"
 import { createCommandPanel } from "../../composer/menus/command-panel.js"
 import { HeaderReadings } from "../../toolbar/readings/header-readings.js"
+import { createMentionPanel } from "../../composer/menus/mention-panel.js"
+import { WEB_MODULES } from "../../../modules.js"
+import type { WebModule } from "../../../web-module.js"
+import { FindBar } from "../../transcript/reading/find-bar.js"
+import { ModelSheet } from "../models/model-sheet.js"
 import { ModelsSheet } from "../models/models-sheet.js"
 import { ProfilesSheet } from "../providers/profiles-sheet.js"
 import { ProviderModelsSheet } from "../providers/provider-models-sheet.js"
 import { ProvidersSheet } from "../providers/providers-sheet.js"
 import { CapabilitiesSheet } from "../settings/capabilities-sheet.js"
 import { openHeaderEditor } from "../settings/header-editor.js"
+import { openBuiltInInstructions } from "../settings/instructions/built-in-instructions.js"
 import { SettingsSheet } from "../settings/settings-sheet.js"
+import { BackgroundSheet } from "../workspace/background-sheet.js"
+import { StatusSheet } from "../workspace/status-sheet.js"
 
 const CHAT = { kind: "role", roleId: "chat" } as const
 const PROFILES = [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] as const
@@ -34,7 +44,18 @@ const SUBSCRIPTION: AuthProviderStatus = {
   accounts: [{ instanceId: "one", accountCorrelationId: "opaque-one", identity: "one", displayLabel: "Account one", expired: false, source: "oauth" }],
 }
 
-type Surface = "header" | "settings" | "capabilities" | "commands" | "providers" | "provider-models" | "profiles" | "models"
+/** The sheets that modules register, by the id of their surface. */
+const MODULE_SHEETS = new Map(WEB_MODULES.flatMap((module: WebModule) => module.surfaces ?? []).flatMap((surface) => "sheet" in surface ? [[surface.id, surface.sheet]] : []))
+
+/** Draws a surface that its module does not register. `followRun` hands over the detail of the workflow `run`, and again
+ *  after each `publishRun`. */
+type DrawSurface = (client: ClientContextValue, followRun: (listener: (detail: ReturnType<typeof workflowDetail>) => void) => void) => JSX.Element
+
+type KernelSurface =
+  | "header" | "settings" | "capabilities" | "commands" | "providers" | "provider-models" | "profiles" | "models" | "model"
+  | "instructions" | "status" | "background" | "mention" | "find"
+
+export type Surface = KernelSurface | { readonly moduleSheet: string } | DrawSurface
 
 const catalogRow = (id: string): SessionCatalogRow => ({
   id, kind: "chat", title: `Chat ${id}`, lifecycleState: "active", activity: "idle", inputMode: { kind: "chat" },
@@ -51,6 +72,8 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
     const later = <T,>(type: RuntimeQuery["type"], value: () => T): T | Promise<T> => held.has(type)
       ? new Promise<T>((resolve, reject) => { parked.push({ type, run: () => resolve(value()), fail: () => reject(new Error("offline")) }) })
       : value()
+    /** The chat whose profile the workflow run uses. */
+    let runOf = "a"
     const writes: FrontendMutation[] = []
     const queries: RuntimeQuery[] = []
     const listeners = new Set<(event: FrontendEvent) => void>()
@@ -79,15 +102,28 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
         roleSnapshot: ({ sessionIds }) => ({ snapshotPosition: 0, views: sessionIds.map((sessionId) => ({ sessionId, view: { assignments: {}, serving: { slot: CHAT, selection: { model: "model-one", effort: "high" as const } } } })) }),
         effortOptions: ({ model }) => later("effortOptions", () => (["medium", "high"] as const).map((effort): EffortOptionRow => ({ slot: CHAT, effort, label: `${effort === "high" ? "High" : "Medium"} ${model}`, current: effort === "high", selectable: true }))),
         modelRoles: () => ({ roles: [{ id: "chat", label: "Main agent", description: "Role description", group: "core", order: 0 }] }),
-        modelAssignments: ({ scope }) => later("modelAssignments", () => {
-          const id = scope.kind === "session" ? scope.sessionId : "defaults"
-          return [{ slot: CHAT, label: "Main agent", model: `model-of-${id}`, effort: "high" as const, modelSource: "explicit" as const, matchesInheritedPair: false, configured: { kind: "value" as const, value: { model: `saved-${id}`, effort: null } } }]
-        }),
+        modelAssignments: ({ scope }) => {
+          const id = scope.kind === "session" ? scope.sessionId : scope.kind === "workflow" ? runOf : "defaults"
+          return later("modelAssignments", () => [{ slot: CHAT, label: "Main agent", model: `model-of-${id}`, effort: "high" as const, modelSource: "explicit" as const, matchesInheritedPair: false, configured: { kind: "value" as const, value: { model: `saved-${id}`, effort: null } } }])
+        },
         modelOptions: () => later("modelOptions", () => [option("model-one"), option("model-two")]),
         moduleSnapshot: () => ({ snapshotPosition: 0, capabilities: { ...modulesView(), ...mixedPanelSettings().capabilities } }),
         configSnapshot: () => later("configSnapshot", () => ({ snapshotPosition: 0, config: configView({ header: ["context", "money-spent", "time"] }) })),
         serverSuggestion: () => ({ address: null }),
         "provider_models.query": (request) => later("provider_models.query", () => catalog(request)),
+        promptSections: ({ sessionId }) => later("promptSections", answersOf(sessionId).sections),
+        sessionBackgroundWork: ({ sessionId }) => later("sessionBackgroundWork", () => ({ snapshotPosition: 0, rows: [answersOf(sessionId).background()] })),
+        sessionDetail: ({ sessionId }) => ({ view: detailView(catalogRow(sessionId), "c") }),
+        outputWindow: () => tailWindow([]),
+        restartReadiness: () => ({ kind: "ready", serviceStart: "one" }),
+        "usage.stats": ({ sessionId }) => later("usage.stats", answersOf(sessionId).stats),
+        "context.request": ({ sessionId }) => later("context.request", answersOf(sessionId).context),
+        "usage.accounts": () => usageAccounts,
+        "usage.metadata": () => ({ kind: "usage.metadata", ...usageOpenResult.usage }),
+        "usage.spend": ({ range = "Month" }) => later("usage.spend", () => ({ ...usageSpend, range, sources: usageSpend.sources.slice(0, 1).map((source) => ({ ...source, models: [usageModel(`spend-of-${range}`, 100, 1)] })) })),
+        "workflow.modelRecords": () => ({ records: [{ phaseId: "plan", definitionId: "build", roleId: CHAT.roleId }] }),
+        projectFiles: ({ request }) => later("projectFiles", () => ({ entries: ["one", "two"].map((name) => ({ path: `${name}-${request.query}.ts`, directory: false })), total: 2 })),
+        transcriptSearch: ({ request }) => later("transcriptSearch", () => ({ total: 1, page: 1, pageSize: 20, hits: [{ sessionId: "a", entryId: "entry", role: "assistant", snippet: `match-of-${request.query}` }] })),
       },
       mutations: {
         "auth.catalog.refresh": () => ({ ok: true }),
@@ -97,6 +133,7 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
         "config.mutate": () => ({ kind: "committed", revision: 2 }),
         "model.save_effort": () => ({ label: "saved" }),
         "settings.set_module": () => ({ ok: true }),
+        "usage.open": () => usageOpenResult,
       },
     }, { ...lanes.client, subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } } })
     const session = createRuntimeSession({ connection })
@@ -108,8 +145,15 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
     const [focus, setFocus] = createSignal(options.focus)
     const report = (_severity: string, message: string) => { reports.push(message) }
     const [local, setLocal] = createSignal<Component>()
+    /** A module whose Status row says which chat it is of. */
+    const reporter: WebModule = { id: mixedPanelSettings().moduleIds[0]!, status: { what: "the reporter", rows: async (runtime, id) => {
+      const { sessionId } = await runtime.query({ type: "usage.stats", sessionId: id ?? "defaults" })
+      return [{ id: "report", label: "Reporter", value: `status-of-${sessionId}`, action: { kind: "surface", id: "mcp.servers" } }]
+    } } }
     const client = fakeClient({
-      connection, state, report, sheetFocus: focus,
+      connection, state, report, sheetFocus: focus, modules: surface === "status" ? [reporter] : [],
+      openSurface: (id) => { opened.push(id) },
+      markBlock: (id) => { opened.push(id) },
       actions: createClientActions({ session, connection, capabilities: {}, report, captureSurfaceOpener: () => () => {} }),
       openSheet: (sheet, asked) => { opened.push({ sheet, focus: asked }) },
       confirm: async () => true,
@@ -117,7 +161,19 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
     })
     const [open, setOpen] = createSignal(options.closed !== true)
     const [query] = createSignal<string | undefined>("")
+    const [mentioned, setMentioned] = createSignal("a")
+    const picked: string[] = []
+    const runDetail = (id: string) => workflowDetail({ workflowId: "run", workflowState: "running", auth: auth(profileOf(id)) })
+    let publishRun = (_id: string) => {}
+    // The hits tell the transcript pane how much of it they cover.
+    if (surface === "find") Reflect.set(globalThis, "ResizeObserver", class { observe() {} disconnect() {} })
     const shown = (): JSX.Element => {
+      if (typeof surface === "function") return surface(client, (listener) => { publishRun = (id) => { listener(runDetail(id)) }; publishRun("a") })
+      if (typeof surface === "object") {
+        const Sheet = MODULE_SHEETS.get(surface.moduleSheet)
+        if (Sheet === undefined) throw new Error(`No module registers the sheet ${surface.moduleSheet}`)
+        return <Sheet />
+      }
       switch (surface) {
         case "header": openHeaderEditor(client); return <><HeaderReadings>Chat</HeaderReadings><Show when={local()} keyed>{(Editor) => <Editor />}</Show></>
         case "settings": return <SettingsSheet />
@@ -127,9 +183,16 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
         case "provider-models": return <ProviderModelsSheet />
         case "profiles": return <ProfilesSheet />
         case "models": return <ModelsSheet />
+        case "model": return <ModelSheet />
+        case "instructions": openBuiltInInstructions(client); return <Show when={local()} keyed>{(Instructions) => <Instructions />}</Show>
+        case "status": return <StatusSheet />
+        case "background": return <BackgroundSheet />
+        case "mention": return createMentionPanel({ client, token: () => ({ query: mentioned(), start: 0, end: mentioned().length + 1 }), pick: ({ path }) => { picked.push(path) } }).view()
+        case "find": return <FindBar query="a" onClose={() => {}} />
       }
     }
     const root = createElement("root")
+    root.properties.class = "pane-resident"
     withPointer("fine", () => insert(root, <ClientContext.Provider value={client}><Show when={open()}>{shown()}</Show></ClientContext.Provider>))
     const settle = async () => { for (let turn = 0; turn < 60; turn++) await Promise.resolve() }
     const release = (how: "run" | "fail", types: readonly RuntimeQuery["type"][]) => {
@@ -147,8 +210,8 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
     }
     const button = (label: string) => nodes(root).find((node) => node.tag === "button" && textContent(node).trim().startsWith(label))
     return {
-      settle, reports, opened, fire: call, queries, setFocus,
-      dispose() { disposeRoot(); session.dispose() },
+      settle, reports, opened, picked, fire: call, queries, setFocus,
+      dispose() { disposeRoot(); session.dispose(); if (surface === "find") Reflect.deleteProperty(globalThis, "ResizeObserver") },
       /** A mouse drag of the header reading `label` to the first place, in the editor's list or in the header itself. */
       drag(place: "editor" | "header", label: string) {
         const list = nodes(root).find((node) => node.properties.class === (place === "editor" ? "header-rows" : "toolbar-reading-list"))
@@ -176,6 +239,18 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
       fail: async (...types: readonly RuntimeQuery["type"][]) => { release("fail", types); await settle() },
       /** The connection opens a new lane, on which the page reads again. */
       openLane: async () => { lanes.open(); await settle() },
+      /** Answers only the oldest read of `type` that waits. The later ones wait on. */
+      answerFirst: async (type: RuntimeQuery["type"]) => {
+        const first = parked.find((entry) => entry.type === type)
+        parked = parked.filter((entry) => entry !== first)
+        first?.run()
+        await settle()
+      },
+      /** Reads the background work of the shown chat again. */
+      rereadBackground: async () => { session.rereadBackground(); await settle() },
+      /** The run of the workflow sheet moves to the profile of the chat `id`. */
+      publishRun: async (id: string) => { runOf = id; publishRun(id); await settle() },
+      mention: async (typed: string) => { setMentioned(typed); await settle() },
       select: async (id: string) => { void session.select(id); await settle() },
       text: () => textContent(root),
       nodes: () => nodes(root),

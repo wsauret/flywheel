@@ -5,7 +5,7 @@ import { createTranscriptFind, type FindPage } from "../../../../../src/protocol
 import { compileFind, TRANSCRIPT_FIND_LIMIT } from "../../../../../src/protocol/transcript/transcript-find.js"
 import { useFindTarget } from "./find-target.js"
 import type { TranscriptSearchHit } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
-import { currentOf, hold, IDLE, newerOf, READING, readingOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/runtime/reading.js"
+import { currentOf, firstReadWords, hold, IDLE, newerOf, newerWords, READING, readingOf, readingWords, shownOf, standsIn, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import { createReading } from "../../../client/reading/create-reading.js"
 import { ReadingView } from "../../sheets/sheet.js"
 import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"
@@ -122,8 +122,8 @@ export function FindBar(props: { readonly query: string; readonly onClose: () =>
     if (!session()) return "No session"
     if (failed()) return "Find failed"
     const found = page()
-    if (!found) return "…"
-    if (found.earlier) return "Updating…"
+    if (!found) return firstReadWords("")
+    if (found.earlier) return newerWords("reading")
     if (!found.matches.length) return "No matches"
     return `${(found.cursor ?? -1) + 1}/${found.more ? `${TRANSCRIPT_FIND_LIMIT}+` : found.matches.length}`
   }
@@ -171,6 +171,13 @@ export function FindBar(props: { readonly query: string; readonly onClose: () =>
   const rows = () => shown()?.rows ?? []
   const waiting = () => standsIn(ranked())
   const reading = () => newerOf(ranked())?.kind === "reading"
+  /** The search whose hits, or whose failure, hang over the transcript. A failure hangs there while its Retry reads. */
+  const hangs = createMemo<string | undefined>((last) => {
+    const held = ranked()
+    if (held.kind === "idle") return undefined
+    if (held.kind === "ready") return held.value.rows.length > 0 ? held.scope : undefined
+    return held.kind === "failed" || held.scope === last ? held.scope : undefined
+  })
 
   // The highlight is a hit, not a place in the list. Without a choice of the person it is the best match.
   const [chosen, setChosen] = createSignal<string>()
@@ -235,8 +242,7 @@ export function FindBar(props: { readonly query: string; readonly onClose: () =>
   const retry = () => { void answer.refresh(); input?.focus() }
   const rankedStatus = () => {
     const found = shown()
-    if (waiting()) return "Updating…"
-    if (found === undefined) return ranked().kind === "reading" ? "…" : ""
+    if (waiting() || found === undefined) return readingWords(ranked(), "") ?? ""
     return found.total === 0 ? "No matches" : `${active() + 1} of ${found.total}`
   }
   const roleLabel = (role: TranscriptSearchHit["role"]): string =>
@@ -290,7 +296,7 @@ export function FindBar(props: { readonly query: string; readonly onClose: () =>
           <button type="button" class="ghost-text find-retry" classList={{ offered: failed() }} onMouseDown={event => event.preventDefault()} onClick={() => { setTries(count => count + 1); input?.focus() }}>Retry</button>
         </Show>
       </div>
-      <Show when={ranked().kind === "failed" || rows().length > 0}>
+      <Show when={hangs() !== undefined}>
         <div class="find-hits scroll-edges" ref={coverTranscript}>
           <ReadingView of={ranked()} what="matches" onRetry={retry}>{(found) =>
             <ul class="find-list" role="listbox" aria-label="Matches" aria-busy={reading()}>

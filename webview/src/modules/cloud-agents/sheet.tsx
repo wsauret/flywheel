@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, Index, on, onCleanup, Show, unt
 import { formatClock, formatDateTime } from "../../../../src/protocol/client/format.js"
 import { createReadRetry } from "../../../../src/protocol/client/runtime/background-reads.js"
 import { explainedByConnection } from "../../../../src/protocol/client/runtime/connection-failures.js"
-import { READING, shownOf } from "../../../../src/protocol/runtime/reading.js"
+import { arriving, shownOf } from "../../../../src/protocol/runtime/reading.js"
 import { CLOUD_AGENTS_COMMAND_NAME, cloudAgentsDomain, type CloudAgentsView } from "../../../../src/protocol/modules/cloud-agents.js"
 import { type CloudAgentsAction, cloudAgentsCountsTime, type CloudAgentsItem, cloudAgentsRows, cloudAgentsScreen, cloudAgentsStart, keepCloudAgentsView } from "../../../../src/protocol/modules/cloud-agents/surface.js"
 import { type CloudAgentsSurfaceDriver, driveCloudAgentsSurface } from "../../../../src/protocol/modules/cloud-agents/surface-driver.js"
@@ -92,7 +92,7 @@ function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAc
   return <>
     <Show when={as("heading")}>{(item) => <div class="sheet-section">{item().text}</div>}</Show>
     <Show when={as("text")}>{(item) => <p class={`cloud-agents-text tone-${item().tone ?? "plain"}`} role={item().tone === "error" ? "alert" : undefined}>{item().text}</p>}</Show>
-    <Show when={as("reading")}>{(item) => <ReadingView of={READING} what={item().what} remark="cloud-agents-text tone-muted" onRetry={() => {}}>{() => <></>}</ReadingView>}</Show>
+    <Show when={as("reading")}>{(item) => <ReadingView of={arriving(undefined)} what={item().what} remark="cloud-agents-text tone-muted" onRetry={() => {}}>{() => <></>}</ReadingView>}</Show>
     <Show when={as("list")}>{(item) => <ul class="cloud-agents-list"><Index each={item().entries}>{(entry) => <li>{entry()}</li>}</Index></ul>}</Show>
     <Show when={as("block")}>{(item) => <pre class="cloud-agents-block" tabIndex={0}>{item().text}</pre>}</Show>
     <Show when={as("fact")}>{(item) => <SheetRow label={item().label} value={item().value} detail={item().detail} tone={item().tone === "error" ? "error" : undefined} />}</Show>

@@ -9,7 +9,8 @@ import { settingKeys, type InlineSettingAction } from "../../../../client/settin
 import { useClient, type ClientContextValue } from "../../../client-context.js"
 import { scrollEdges } from "../../../controls/scroll-edges.js"
 import { SheetSwitch } from "../../controls.js"
-import { ReadingView, Sheet, SheetLoading } from "../../sheet.js"
+import { ModuleView } from "../../modules/module-view.js"
+import { ReadingView, Sheet } from "../../sheet.js"
 import "../../../../styles/built-in-instructions.css"
 
 const ROW = settingCatalogRow("disabled-prompt-sections")
@@ -29,9 +30,9 @@ export function openBuiltInInstructions(client: ClientContextValue, start?: Prom
         <span class="instructions-note">{PROMPT_SECTIONS_APPLY}</span>
         <button class="secondary" aria-disabled={allOn() || undefined} onClick={() => { void client.actions.applySetting(edit({ kind: "all-on" })) }}>{PROMPT_SECTIONS_ALL_ON}</button>
       </>}>
-        <Show when={disabled()} fallback={<SheetLoading />}>
+        <ModuleView of={disabled()}>
           {(off) => <Instructions disabled={off()} start={start} />}
-        </Show>
+        </ModuleView>
       </Sheet>
     )
   })
@@ -106,7 +107,7 @@ function Instructions(props: {
           <span class="sheet-row-detail">{promptSectionHead(promptSectionState(shown(), props.disabled), preview())}</span>
         </div>
         <div ref={(element) => { text = element; scrollEdges(element) }} class="instructions-text scroll-edges" tabIndex={0}><div>
-          <ReadingView of={texts.held()} what="the text" scope={client.state().rootSessionId} remark="instructions-remark" idle={<p class="instructions-remark">{PROMPT_SECTIONS_NO_CHAT}</p>} onRetry={() => { void texts.refresh() }}>{() => <Show when={preview()}>{(section) => <>
+          <ReadingView of={texts.held()} what="the text" remark="instructions-remark" idle={<p class="instructions-remark">{PROMPT_SECTIONS_NO_CHAT}</p>} onRetry={() => { void texts.refresh() }}>{() => <Show when={preview()}>{(section) => <>
             <Show when={section().reason}>{(reason) => <p class="instructions-remark">{reason()}</p>}</Show>
             <Index each={section().texts}>{(readerText) => <>
               <Show when={promptSectionReaderHeading(readerText().reader)}>{(heading) => <h3 class="instructions-remark">{heading()}</h3>}</Show>

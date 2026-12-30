@@ -2,13 +2,13 @@ import type { Accessor } from "solid-js"
 import { createComputed, createMemo, createSignal, on } from "solid-js"
 import { insertMention, mentionAt, type MentionToken } from "../../../../protocol/client/chat/mention.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import { currentOf, shownOf, standsIn } from "../../../../protocol/runtime/reading.js"
+import { currentOf, firstReadWords, newerOf, newerWords, shownOf, standsIn } from "../../../../protocol/runtime/reading.js"
 import type { ProjectFiles } from "../composer-types.js"
 import { createKeyedListSelection } from "../../modal/select/create-keyed-list-selection.js"
 import type { ModalSelectOption } from "../../modal/select/modal-select-types.js"
 import type { SlashSuggestionsHook, SuggestionsPlaceholder } from "./create-slash-suggestions.js"
 
-const FINDING: SuggestionsPlaceholder = { text: "Finding files..." }
+const FINDING: SuggestionsPlaceholder = { text: firstReadWords("Finding files", "...") }
 
 export interface MentionSuggestionsOptions {
   textBeforeCursor: Accessor<string>
@@ -73,7 +73,12 @@ export function createMentionSuggestions(opts: MentionSuggestionsOptions): Slash
       if (matches()[index]) select(index)
     },
     claim: (index) => currentOf(held()) !== undefined && selection.claim(index),
-    note: () => standsIn(held()) ? "Updating..." : undefined,
+    note() {
+      const reading = held()
+      const newer = newerOf(reading)
+      if (newer?.kind === "failed") return `Not updated: ${errorMessage(newer.cause)}`
+      return standsIn(reading) ? newerWords(newer?.kind, "...") : undefined
+    },
     placeholder,
     completedText() {
       const current = token()

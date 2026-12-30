@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
+import { offersRetry } from "../../../../../protocol/runtime/reading.js"
 import { createMemo, createSignal, type Accessor } from "solid-js"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { PROMPT_SECTION_RESULTS, promptSectionsSummary, promptSectionState } from "../../../../../protocol/settings/prompt-section-copy.js"
@@ -7,7 +8,6 @@ import { changePromptSections, PROMPT_SECTION_SWITCHES, promptSectionsOff, type 
 import type { SettingCatalogRow } from "../../../../../protocol/settings/setting-catalog.js"
 import type { ModalContext, ModalHandle } from "../../../../components/modal-stack.js"
 import { createModalScrollController } from "../../../../components/modal/scroll/modal-scroll-controller.js"
-import { offersRetry } from "../../../../components/modal/reading-retry.js"
 import { createListModalKeys } from "../../../../components/modal/select/modal-list-keys.js"
 import { INSTRUCTIONS_RETRY_KEY, InstructionsModal } from "../../../../modals/settings/instructions-modal.js"
 import type { SettingsRow } from "../../../../modals/settings/settings-modal-types.js"

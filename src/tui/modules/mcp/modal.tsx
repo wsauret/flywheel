@@ -8,6 +8,7 @@ import { Button } from "../../components/controls/button.js"
 import { ControlledTextField } from "../../components/controls/controlled-text-field.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { MODAL_FRAME_HORIZONTAL_INSET, ModalFrame } from "../../components/modal/modal-frame.js"
+import { ModuleView } from "../../components/modal/reading-view.js"
 import { useListSelectionReveal } from "../../components/modal/scroll/use-list-selection-reveal.js"
 import { useTheme } from "../../context/theme.js"
 import type { TuiTheme } from "../../context/theme/tui-theme.js"
@@ -65,7 +66,7 @@ export function McpModal(props: { list: McpList }) {
     <ModalFrame title={MCP_COMMAND_NAME} width={modalWidth()} busy={props.list.pending()} onClose={props.list.close}>
       <box height={1} />
       <box visible={!review()}>
-        <Show when={rows()} fallback={<text fg={theme.textMuted}>Loading MCP servers...</text>}>{(servers) => <>
+        <ModuleView of={rows()} what="MCP servers">{(servers) => <>
           <Show when={servers().length > 0} fallback={<text fg={theme.textMuted}>No MCP servers configured.</text>}>
             <scrollbox ref={setViewport} maxHeight={Math.max(2, listMaxHeight() - switchHeight() - panelHeight())} contentOptions={{ minHeight: 0 }} scrollbarOptions={{ visible: false }}>
               <Key each={servers()} by="name">{(row, index) => <box id={`mcp:${row().name}`} flexShrink={0}>
@@ -82,7 +83,7 @@ export function McpModal(props: { list: McpList }) {
           <box height={1} />
           <ClaudeAiConnectorsLine on={props.list.claudeAiConnectors() === true} waits={props.list.pending() !== undefined} onToggle={props.list.toggleClaudeAiConnectors} />
           <box paddingLeft={5}><text fg={theme.textMuted} wrapMode="word">{MCP_CLAUDE_AI_CONNECTORS.description}</text></box>
-        </>}</Show>
+        </>}</ModuleView>
       </box>
       <Show when={review()}>{(state) => <box>
         <text fg={theme.text} wrapMode="word">{removal()?.title}</text>

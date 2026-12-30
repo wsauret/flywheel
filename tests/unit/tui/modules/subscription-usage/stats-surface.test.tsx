@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { READING } from "../../../../../src/protocol/runtime/reading.js"
+import { arriving } from "../../../../../src/protocol/runtime/reading.js"
 import { expect, it, spyOn } from "bun:test"
 import { ScrollBoxRenderable, TextRenderable, type Renderable } from "@opentui/core"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
@@ -18,7 +18,7 @@ async function renderStats(read: (sessionId: string) => UsageSessionStats | Prom
   function Surface() {
     createStatsSurface({
       modal, client: { query, dispatch: runtimeDispatch({}) }, onLane: fakeLanes().onLane,
-      foregroundId, contextTokens: () => 0, auth: () => READING, projectRoot: () => "/scratch", runtimeOpensBrowser: true, appVersion: "0.0.0-test", enabled: () => true,
+      foregroundId, contextTokens: () => 0, auth: () => arriving<never>(undefined), projectRoot: () => "/scratch", runtimeOpensBrowser: true, appVersion: "0.0.0-test", enabled: () => true,
       read: () => undefined, clipboard: { copy: async () => "clipboard" }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {},
     })()
     const entry = modal.stack[0]

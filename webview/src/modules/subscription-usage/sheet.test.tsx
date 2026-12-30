@@ -107,7 +107,7 @@ test("Usage reads a provider check as a refresh, keeps the reading when the chec
     const held = Promise.withResolvers<UsageMutationResult>()
     answer = () => held.promise
     mounted.refresh(); await mounted.settle()
-    assert.deepEqual(mounted.status(), { text: "Refreshing…", warn: false })
+    assert.deepEqual(mounted.status(), { text: "Updating…", warn: false })
     held.reject(new Error("Provider check failed")); await mounted.settle()
     assert.deepEqual(mounted.status(), { text: `As of ${time} · refresh failed`, warn: true })
     answer = async () => ({ ok: false, error: "Usage is not available for this profile" })

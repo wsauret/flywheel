@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { READING } from "../../../../../src/protocol/runtime/reading.js"
+import { arriving } from "../../../../../src/protocol/runtime/reading.js"
 import { describe, expect, test } from "bun:test"
 const { testRender } = await import("../../../../helpers/tui-render.js")
 const { createSignal, createRoot } = await import("solid-js")
@@ -544,7 +544,7 @@ describe("MCP modal", () => {
     let dispose: () => void = () => {}
     const open = createRoot((release) => {
       dispose = release
-      const host: TuiControllerHost = { enabled: () => true, modal, read, clipboard: { copy: async () => "clipboard" }, client: { dispatch, query: async () => { throw new Error("unused query") } }, onLane: fakeLanes().onLane, showToast: (toast) => { toasts.push(toast) }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, foregroundId: () => undefined, contextTokens: () => 0, auth: () => READING, projectRoot: () => "/scratch", runtimeOpensBrowser: true, appVersion: "0.0.0-test" }
+      const host: TuiControllerHost = { enabled: () => true, modal, read, clipboard: { copy: async () => "clipboard" }, client: { dispatch, query: async () => { throw new Error("unused query") } }, onLane: fakeLanes().onLane, showToast: (toast) => { toasts.push(toast) }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, foregroundId: () => undefined, contextTokens: () => 0, auth: () => arriving<never>(undefined), projectRoot: () => "/scratch", runtimeOpensBrowser: true, appVersion: "0.0.0-test" }
       return createMcpSurface(host)
     })
     const content = () => {

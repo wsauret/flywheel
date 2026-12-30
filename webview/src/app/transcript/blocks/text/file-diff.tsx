@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
 
 import { diffFileAnnotation, diffPreviewTruncated, fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, unlistedFilesText, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
-import { READING } from "../../../../../../src/protocol/runtime/reading.js"
+import { hold, IDLE, READING } from "../../../../../../src/protocol/runtime/reading.js"
 import { ReadingView } from "../../../sheets/sheet.js"
 import { renderCode } from "./markdown.js"
 import { patchMarkup } from "../../../controls/markdown-dom.js"
@@ -222,7 +222,7 @@ function DiffContinuation(props: { status: FileDiffFile["evidenceStatus"]; messa
   const more = createMemo(() => props.status === "ready")
   // Each part is another reading, so the reason that one part failed leaves when that part is here.
   const part = createMemo<number>((last) => more() ? last + 1 : last, 0)
-  const next = () => props.status === "error" ? { kind: "failed" as const, cause: props.message } : READING
+  const next = () => hold(IDLE, String(part()), props.status === "error" ? { kind: "failed", cause: props.message } : READING)
   let element!: HTMLDivElement
   onMount(() => {
     const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) untrack(props.onContinue) })
@@ -235,7 +235,7 @@ function DiffContinuation(props: { status: FileDiffFile["evidenceStatus"]; messa
     })
   })
   return <div ref={mounted => { element = mounted }}>
-    <ReadingView of={next()} what="the changes" scope={String(part())} remark="omitted" onRetry={() => props.onContinue()}>{() => null}</ReadingView>
+    <ReadingView of={next()} what="the changes" remark="omitted" onRetry={() => props.onContinue()}>{() => null}</ReadingView>
   </div>
 }
 

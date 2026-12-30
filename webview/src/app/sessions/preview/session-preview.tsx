@@ -1,6 +1,6 @@
 import { Key } from "@solid-primitives/keyed"
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack } from "solid-js"
-import { hold, READING, type Held, type Reading } from "../../../../../src/protocol/runtime/reading.js"
+import { hold, IDLE, READING, type Held, type Reading } from "../../../../../src/protocol/runtime/reading.js"
 import { markdownPreview } from "../../../../../src/protocol/client/work/markdown-preview.js"
 import { createTranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { formatCostSplit, formatDuration, formatTokens } from "../../../../../src/protocol/client/format.js"
@@ -245,12 +245,12 @@ function LocalPreview(props: { id: string; actions: SessionListActions; dismiss:
   const totals = createMemo<Held<ReadTotals>>((held) => {
     const row = control.detail()
     return hold(held, id, row === undefined || row.totalsLoading ? READING : { kind: "ready", value: row })
-  }, READING)
+  }, IDLE)
   const updating = () => control.detail()?.totalsUpdating === true
   // Once shown, the mark keeps its room until the sheet closes, so exact
   // totals never move the steps that the person reads below it.
   const marked = createMemo<boolean>((was) => was || updating(), false)
-  const [output, setOutput] = createSignal<Held<readonly FrontendOutputBlock[]>>(READING)
+  const [output, setOutput] = createSignal<Held<readonly FrontendOutputBlock[]>>(hold(IDLE, id, READING))
   const showThinking = createMemo(() => client.state().settings?.showThinking === true)
   let pane: HTMLDivElement | undefined
   const steps = new Map<string, HTMLElement>()

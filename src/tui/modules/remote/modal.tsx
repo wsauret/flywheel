@@ -6,6 +6,7 @@ import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
 import { useHoverHighlight } from "@tui/components/controls/use-hover-highlight"
 import { MODAL_FRAME_HORIZONTAL_INSET, ModalFrame } from "@tui/components/modal/modal-frame"
+import { ModuleView } from "@tui/components/modal/reading-view"
 import { ModalFooter } from "@tui/components/modal/modal-footer"
 import { ControlledTextField } from "@tui/components/controls/controlled-text-field"
 import { QrCode } from "@tui/components/image/qr-code"
@@ -127,7 +128,8 @@ export function RemoteModal(props: RemoteModalProps) {
     <ModalFrame title={REMOTE_COMMAND_NAME} width={modalWidth()} onClose={props.onClose} onMouseDown={props.onRenameBlur}>
       <box height={1} />
       <Show when={pairing()} fallback={
-        <Show when={view()} fallback={<box paddingLeft={2}><text fg={theme.textMuted}>Loading remote state...</text></box>}>
+        // Each row of the view brings its own gutter, so only the first-read line takes one here.
+        <box flexDirection="column" paddingLeft={view() ? 0 : GUTTER}><ModuleView of={view()} what="remote state">{() =>
           <scrollbox maxHeight={statusHeight()} scrollbarOptions={{ visible: false }}>
             <Show when={view()?.lastError}>{(problem) =>
               <box paddingLeft={GUTTER}><text fg={theme.warning} wrapMode="word">{problem()}</text></box>
@@ -172,7 +174,7 @@ export function RemoteModal(props: RemoteModalProps) {
               }}</Key>
             </Show>
           </scrollbox>
-        </Show>
+        }</ModuleView></box>
       }>{(window) => {
         const linkHover = useHoverHighlight()
         return (

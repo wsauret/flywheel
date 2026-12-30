@@ -4,7 +4,7 @@ import { Key } from "@solid-primitives/keyed"
 import { createEffect, createMemo, createRoot, createSignal, Index, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { formatClock, formatDateTime } from "../../../protocol/client/format.js"
-import { READING, shownOf } from "../../../protocol/runtime/reading.js"
+import { arriving, shownOf } from "../../../protocol/runtime/reading.js"
 import { createReadRetry } from "../../../protocol/client/runtime/background-reads.js"
 import { explainedByConnection, lostWithLane } from "../../../protocol/client/runtime/connection-failures.js"
 import { UNANSWERED_ACTION } from "../../../protocol/client/runtime/copy/runtime-fault-copy.js"
@@ -228,7 +228,7 @@ function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAc
       return <box paddingLeft={GUTTER}><text fg={color(tone())} attributes={heading() ? BOLD : undefined} wrapMode="word">{shown().text}</text></box>
     }}</Show>
     <Show when={props.item.kind === "reading" ? props.item : undefined}>{(shown) =>
-      <box paddingLeft={GUTTER}><ReadingView of={READING} what={shown().what} retry={{ hotkey: READING_RETRY_HOTKEY, run: props.model.retry }}>{() => <></>}</ReadingView></box>
+      <box paddingLeft={GUTTER}><ReadingView of={arriving(undefined)} what={shown().what} retry={{ hotkey: READING_RETRY_HOTKEY, run: props.model.retry }}>{() => <></>}</ReadingView></box>
     }</Show>
     <Show when={props.item.kind === "list" ? props.item : undefined}>{(list) =>
       <Index each={list().entries}>{(entry) => <box flexDirection="row" paddingLeft={GUTTER}><text flexShrink={0} fg={theme.text}>{"- "}</text><text flexShrink={1} fg={theme.text} wrapMode="word">{entry()}</text></box>}</Index>

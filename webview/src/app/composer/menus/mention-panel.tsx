@@ -5,7 +5,7 @@ import { scrollEdges } from "../../controls/scroll-edges.js"
 import type { ProjectFileEntry } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import type { ClientContextValue } from "../../client-context.js"
 import type { MentionToken } from "../../../../../src/protocol/client/chat/mention.js"
-import { newerOf, shownOf } from "../../../../../src/protocol/runtime/reading.js"
+import { newestAttempt, readingWords, shownOf } from "../../../../../src/protocol/runtime/reading.js"
 import { createReading } from "../../../client/reading/create-reading.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 
@@ -36,7 +36,7 @@ export function createMentionPanel(deps: MentionPanelDeps) {
   })
   const files = () => shownOf(found.held())?.entries ?? []
   const searching = () => wanted() !== undefined && shownOf(found.held())?.query !== wanted()
-  const unanswered = () => { const held = found.held(); return held.kind === "ready" ? newerOf(held) : held.kind === "idle" ? undefined : held }
+  const unanswered = () => newestAttempt(found.held())
   const reading = () => unanswered()?.kind === "reading"
   /** Why the last search failed. It stays until an answer, so the panel and Retry keep their place while the next search runs. */
   const failure = createMemo<string | undefined>((last) => {
@@ -45,9 +45,7 @@ export function createMentionPanel(deps: MentionPanelDeps) {
   })
   const status = () => {
     const now = unanswered()
-    if (now === undefined) return ""
-    if (now.kind === "failed") return `Could not list files: ${failure()}`
-    return files().length > 0 ? "Updating…" : "Finding files…"
+    return now?.kind === "failed" ? `Could not list files: ${failure()}` : readingWords(found.held(), "Finding files") ?? ""
   }
   // The highlight is a file, not a place in the list. Without a choice of the person it is the best match.
   const [chosen, setChosen] = createSignal<string>()

@@ -1,6 +1,7 @@
 import { AUTH_READINGS } from "../../../../src/protocol/client/auth/auth-status-state.js"
 import type { RuntimeAuthView } from "../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { capFor, capNote, consentStatus, formatUsageValue, formatUsagePercent, isDetailWindow, prepaidBalances, usageCountTotal, usageFraction, usageResetText, usageWindowTone, type UsageAccountSource, type UsageHistorySource } from "../../../../src/protocol/modules/subscription-usage.js"
+import { firstReadWords } from "../../../../src/protocol/runtime/reading.js"
 
 /** Usage, in words a sheet can show.
  *
@@ -77,7 +78,7 @@ export interface AccountStatus {
 /** Why an account has no reading, in two or three words for a list row. */
 function stateStatus(observation: Subscription["observation"]): AccountStatus {
   switch (observation.state) {
-    case "pending": return { text: "Reading…" }
+    case "pending": return { text: firstReadWords() }
     case "unsupported": return { text: "Not reported" }
     case "identity-unavailable": return { text: "Account unknown" }
     case "expired-auth": return { text: AUTH_READINGS.expired.text, tone: "warn" }

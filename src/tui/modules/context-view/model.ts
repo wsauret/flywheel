@@ -1,7 +1,7 @@
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { createEffect, createMemo, createSignal, getOwner, on, runWithOwner, type Accessor } from "solid-js"
 import { formatDateTime } from "../../../protocol/client/format.js"
-import { currentOf, IDLE, shownOf, type Held } from "../../../protocol/runtime/reading.js"
+import { currentOf, type Held, IDLE, isReading, offersRetry, shownOf } from "../../../protocol/runtime/reading.js"
 import {
   CONTEXT_GROUP_TITLES, CONTEXT_NOTES, CONTEXT_OWN_REQUEST_NAMES, CONTEXT_OWN_REQUESTS_TITLE, contextGroupTokens, contextMoved, contextPartNotes, contextShare,
   type ContextPart, type ContextRequest, type ContextView,
@@ -10,7 +10,6 @@ import type { PromptSectionSwitch } from "../../../protocol/settings/prompt-sect
 import { createListModalKeys } from "../../components/modal/select/modal-list-keys.js"
 import { createKeyedListSelection } from "../../components/modal/select/create-keyed-list-selection.js"
 import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
-import { isReading, offersRetry } from "../../components/modal/reading-retry.js"
 import { createReading, type HeldReading } from "../../hooks/state/domains/create-reading.js"
 import type { TuiControllerHost } from "../../tui-module.js"
 
@@ -192,7 +191,7 @@ export function createContextViewModel(host: ContextViewHost, sessionId: string 
     const reader = texts.get(key)
     const held = reader?.held() ?? IDLE
     const shown = shownOf(held)
-    const missing = held.kind !== "ready" ? held : held.newer?.kind === "failed" ? held.newer : undefined
+    const missing = held.kind !== "ready" ? held : held.newer?.kind === "failed" ? { ...held.newer, scope: held.scope } : undefined
     const run = () => { reader?.more() }
     const lines: ContextLine[] = []
     if (shown?.text) lines.push({ kind: "text", key: `${key}#text`, depth, text: shown.text, tone: "text" })

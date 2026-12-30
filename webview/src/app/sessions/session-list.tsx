@@ -14,7 +14,8 @@ import { describeFailure } from "../../client/format/failure-message.js"
 import { ProjectChoices } from "./rows/add-project.js"
 import { accountItems, attachedItem, hasTitleMatch } from "./rows/account-items.js"
 import { ProjectChip } from "./project-chip.js"
-import { firstRead, ProjectHeading, type SessionBrowser } from "./session-browser.js"
+import { arriving, firstReadWords, hold, IDLE, READING, shownOf, standsIn, type Held } from "../../../../src/protocol/runtime/reading.js"
+import { ProjectHeading, type SessionBrowser } from "./session-browser.js"
 import type { FeedProjectChats } from "../../../../src/protocol/client/session/account-feed-reader.js"
 import { RunButton, SessionButtons } from "./preview/session-preview.js"
 import { Icon, ICONS } from "../controls/icons.js"
@@ -95,14 +96,14 @@ export function SessionList(props: {
     return props.sessions.some((session) => matches([session.title, session.shortTitle, session.id]))
   }
   /** The search that the rows answer. One that only messages can match has no rows until they are searched, so the rows of
-   *  the search before it stay (PI-INTERACTION-298). A row acts on its own session, so its actions stay too. */
-  const shownSearch = createMemo<{ readonly filter: string; readonly scope: string | undefined } | undefined>((last) => {
-    const next = { filter: props.filter ?? "", scope: browser?.scope() }
-    const holds = last !== undefined && last.scope === next.scope && awaitsMessages() && !answeredChats() && !titlesMatch(next.filter)
-    return holds ? last : next
-  }, undefined, { equals: (a, b) => a?.filter === b?.filter && a?.scope === b?.scope })
-  const shownFilter = () => shownSearch()?.filter ?? ""
-  const holding = () => shownFilter() !== (props.filter ?? "")
+   *  the search before it stay (PI-INTERACTION-298). A row acts on its own session, so its actions stay too. Another project
+   *  is another list, which starts without them. */
+  const shownSearch = createMemo(on(() => browser?.scope(), () => createMemo<Held<string>>((last) => {
+    const filter = props.filter ?? ""
+    return hold(last, filter, awaitsMessages() && !answeredChats() && !titlesMatch(filter) ? READING : { kind: "ready", value: filter })
+  }, IDLE)))
+  const shownFilter = createMemo(() => shownOf(shownSearch()()) ?? props.filter ?? "")
+  const holding = () => standsIn(shownSearch()())
   const rows = createMemo((previous: readonly Row[]) => {
     if (browser?.unnamed() === false) return []
     const query = shownFilter().trim()
@@ -161,9 +162,9 @@ export function SessionList(props: {
   const updating = () => awaitsMessages() && (found().length > 0 || (holding() && items().length > 0))
   const status = () => {
     const name = opening()
-    return name !== undefined ? `Opening ${name}...` : updating() ? "Searching messages..." : undefined
+    return name !== undefined ? `Opening ${name}...` : updating() ? firstReadWords("Searching messages", "...") : undefined
   }
-  const emptyWords = () => firstRead(browser?.loading() || awaitsMessages() ? undefined : props.filter?.trim() ? "No sessions match." : "No sessions yet.")
+  const emptyWords = () => arriving(browser?.loading() || awaitsMessages() ? undefined : props.filter?.trim() ? "No sessions match." : "No sessions yet.")
 
   /** The project to switch to when a found message opens while its own connection is refused. */
   const refusedProject = () => browser?.account && !attached() ? browser.projectId : undefined

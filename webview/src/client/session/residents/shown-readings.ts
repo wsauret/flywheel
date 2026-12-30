@@ -39,9 +39,9 @@ export function createShownReadings(deps: {
     const workspace = deps.workspace()
     const from = authStatus()
     // Nothing shows without the workspace's settings, so their failure shows at once, also while the profile is read.
-    if (workspace.kind === "failed") return workspace
+    if (workspace.kind === "failed") return hold(IDLE, scope(), workspace)
     if (from.kind !== "ready") return from
-    if (workspace.kind !== "ready") return workspace
+    if (workspace.kind !== "ready") return hold(IDLE, scope(), workspace)
     if (settings?.workspace === workspace && settings.from === from) return settings.held
     const { profile } = from.value.auth
     const last = settings?.value === workspace.value && settings.held.kind === "ready" ? settings.held.value : undefined

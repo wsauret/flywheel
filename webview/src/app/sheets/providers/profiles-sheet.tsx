@@ -185,7 +185,7 @@ export function ProfilesSheet() {
       </> : undefined}
     >
       <Show when={confirmation()} fallback={
-      <ReadingView of={held()} what="the profiles" scope={sessionId()} onRetry={() => { void client.actions.rereadShown() }}>
+      <ReadingView of={held()} what="the profiles" onRetry={() => { void client.actions.rereadShown() }}>
         {(current) => (
           <Show when={deleting()} fallback={
             <Show when={!locked()} fallback={<SheetRow label={`Profile changes are locked · ${defaults()?.displayName}`} detail="Unset FLYWHEEL_AUTH_PROFILE to create, switch, rename, or delete profiles." />}>
@@ -237,7 +237,7 @@ export function ProfilesSheet() {
       }>
         {(current) => <>
           <SheetRow label={`Delete ${current().displayName}?`} detail={deletionDetail()} />
-          <ReadingView of={preview.held()} what="where its sessions go" scope={current().id} onRetry={() => { void preview.refresh() }}>{(effect) =>
+          <ReadingView of={preview.held()} what="where its sessions go" onRetry={() => { void preview.refresh() }}>{(effect) =>
             <Show when={effect().kind === "choose"}>
               <label class="sheet-section">Move sessions to
                 <select class="sheet-input" required disabled={pending()} value={current().successorId ?? ""} onChange={(event) => {

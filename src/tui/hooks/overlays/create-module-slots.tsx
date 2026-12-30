@@ -9,7 +9,7 @@ import { moduleComposerStatus, moduleRows } from "../../../protocol/modules.js"
 import type { ModuleComposerStatus, ModuleRow, ModuleSettingsRow } from "../../../protocol/protocol-module.js"
 import { createLazyTuiView } from "../../components/lazy-tui-view.js"
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
-import { offersRetry, READING_RETRY_HOTKEY } from "../../components/modal/reading-retry.js"
+import { READING_RETRY_HOTKEY } from "../../components/modal/reading-retry.js"
 import type { FrameReading } from "../../components/modal/reading-view.js"
 import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 import type { ModalContext, ModalHandle } from "../../components/modal-stack.js"
@@ -19,7 +19,7 @@ import type { TuiComponentSurface, TuiControllerHost, TuiModule, TuiNavigation, 
 import { createDomainReader, type ModuleDomainIntakes } from "../state/domains/create-module-domain-intakes.js"
 import { createReading } from "../state/domains/create-reading.js"
 import { createLazyController } from "./lazy-controller.js"
-import { currentOf, shownOf, standsIn, type Held } from "../../../protocol/runtime/reading.js"
+import { currentOf, type Held, offersRetry, shownOf, standsIn } from "../../../protocol/runtime/reading.js"
 import type { SurfaceRequest } from "../../commands/command-surfaces.js"
 
 const log = Log.create({ service: "module-slots" })

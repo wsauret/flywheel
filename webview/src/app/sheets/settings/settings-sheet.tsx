@@ -38,7 +38,7 @@ export function SettingsSheet(props: { readonly suspended?: boolean } = {}) {
         data-autofocus={searchFirst ? true : undefined} />}
       tools={<Show when={topic() || query().trim()}><button ref={element => { backButton = element }} class="ghost-text" onClick={back}>Back</button></Show>}
     >
-      <ReadingView of={settings()} what="the settings" scope={client.state().sessionId} onRetry={() => { void client.actions.rereadShown() }}>
+      <ReadingView of={settings()} what="the settings" onRetry={() => { void client.actions.rereadShown() }}>
         {(current) => (
           <>
             <Show when={current().configStatus}>{(status) => <div class="sheet-problem">{status()}</div>}</Show>

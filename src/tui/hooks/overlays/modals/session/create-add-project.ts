@@ -3,7 +3,7 @@ import { batch, createMemo, createSignal, onCleanup, type Accessor } from "solid
 
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { ADD_PROJECT_COPY, addProjectSections, offersInSearch, startsPath, type AddProjectRow, type ProjectOffer, type ProjectOffers, type TypedFolders } from "../../../../../protocol/client/projects/add-project.js"
-import { newerOf, shownOf, standsIn, type Held } from "../../../../../protocol/runtime/reading.js"
+import { newestAttempt, readingWords, shownOf, standsIn, type Held } from "../../../../../protocol/runtime/reading.js"
 import type { FeedProjectChats } from "../../../../../protocol/client/session/account-feed-reader.js"
 import type { PickerOfferRow, PickerRow, PickerStatus } from "../../../../modals/session-picker/picker-types.js"
 import { createReading } from "../../../state/domains/create-reading.js"
@@ -118,8 +118,8 @@ export function createAddProject(offers: ProjectOffers, query: Accessor<string>,
 
   /** Below the offers, so a repeat read that fails moves none of them. */
   function retryRows(held: Held<unknown>): PickerRow[] {
-    const newest = newerOf(held) ?? held
-    return newest.kind === "failed" ? [{ kind: "retry", id: "read", of: newest, what: OFFERS }] : []
+    const newest = newestAttempt(held)
+    return newest?.kind === "failed" ? [{ kind: "retry", id: "read", of: { ...newest, scope: "offers" }, what: OFFERS }] : []
   }
 
   function sectionRows(sections: ReturnType<typeof addProjectSections>): PickerRow[] {
@@ -147,10 +147,10 @@ export function createAddProject(offers: ProjectOffers, query: Accessor<string>,
 
   /** What the list says beside the offers or the folders that it keeps. Without any, the rows say it. */
   const status = createMemo((): PickerStatus | undefined => {
-    if (path() === undefined) return shownOf(catalog.held()) !== undefined && isRead(catalog.held()) && (page() || inSearch().length > 0) ? { text: ADD_PROJECT_COPY.reading } : undefined
+    if (path() === undefined) return shownOf(catalog.held()) !== undefined && (page() || inSearch().length > 0) ? saysReading(catalog.held()) : undefined
     const held = typed.held()
     if (held.kind !== "ready") return undefined
-    if (looksUp()) return { text: ADD_PROJECT_COPY.reading }
+    if (looksUp()) return saysReading(held)
     if (held.newer?.kind === "failed") return { text: errorMessage(held.newer.cause), failed: true }
     return standsIn(held) ? { text: PATH_HINT } : undefined
   })
@@ -232,9 +232,11 @@ export function createAddProject(offers: ProjectOffers, query: Accessor<string>,
   }
 }
 
-const isRead = (held: Held<unknown>): boolean => {
-  const { kind } = newerOf(held) ?? held
-  return kind === "reading" || kind === "delayed"
+const isRead = (held: Held<unknown>): boolean => readingWords(held) !== undefined
+
+const saysReading = (held: Held<unknown>): PickerStatus | undefined => {
+  const text = readingWords(held)
+  return text === undefined ? undefined : { text }
 }
 const endsInSeparator = (path: string): boolean => path.endsWith("/") || path.endsWith(sep)
 
