@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { structuredIdentity } from "../../src/orchestration/modules/development/benchmark/campaign/content-identity.js";
 import { campaignCellKey } from "./campaign-store.js";
+import { cellCost, cellWall } from "./campaign-execution.js";
 import { workflowAuthorshipLedger, type WorkflowAuthorshipOutcome } from "./workflow-authorship-store.js";
 import { mean, median, taskBootstrap95, wilson95 } from "./statistics.js";
 import { judgeWorkflowAuthorshipCampaign } from "./workflow-authorship-judge.js";
@@ -21,15 +22,6 @@ export function workflowCompliance(outcome: Pick<WorkflowAuthorshipOutcome, "wor
   return outcome.workflow.workflows.some(({ sourceKind }) => sourceKind === "unavailable") ? "unavailable" : "yes";
 }
 
-/** Fold all attempts into one cell's cost. Losing an attempt's price makes the cell's price unknown. */
-function cellCost(attempts: readonly WorkflowAuthorshipOutcome[], field: "estimatedUsd" | "billedUsd") {
-  const observed = attempts.map(({ accounting }) => accounting[field]);
-  return observed.length && observed.every((value) => value.kind === "observed")
-    ? observed.reduce((sum, value) => sum + (value.kind === "observed" ? value.value : 0), 0) : null;
-}
-function cellWall(attempts: readonly WorkflowAuthorshipOutcome[]) {
-  return attempts.every(({ runs }) => runs.length > 0) ? attempts.flatMap(({ runs }) => runs).reduce((sum, run) => sum + run.wallMs, 0) / 1000 : null;
-}
 const number = (value: number | null, digits = 3) => value === null ? "unavailable" : value.toFixed(digits);
 const interval = (values: readonly [number, number] | null) => values ? `[${values.map((value) => value.toFixed(3)).join(", ")}]` : "unavailable";
 

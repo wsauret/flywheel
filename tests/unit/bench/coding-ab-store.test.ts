@@ -118,6 +118,49 @@ describe("coding campaign resume", () => {
     expect(resumed.at(-1)).toMatchObject({ status: "failed", reason: "attempt interrupted before outcome", runs: [], approvals: 0, accounting: { estimatedUsd: { kind: "unavailable" } } });
   });
 
+  test("pairs neutral outcomes by repeat, keeping retries, nonlaunch and unknown evidence distinct", async () => {
+    const directory = temporary("coding-neutral-");
+    const manifest = {
+      kind: "coding-ab" as const, version: 2 as const, name: "trial", model: "model", effort: "low",
+      authProfile: "fixture", answers: "approve-root-workflow-launch" as const, infrastructureIdentity: hash,
+      treatments: ["solo", "both"].map(id => ({ id, revision: "rev", sourceIdentity: hash, dependencyIdentity: hash, harnessIdentity: hash, settingsIdentity: hash })),
+      tasks: [{ ...campaign.tasks[0]!, neutralRequest: "Repair the lock." }], repeats: 2, createdAt: "now",
+    };
+    const store = await codingLedger.open(directory, manifest);
+    await expect(codingLedger.open(directory, { ...manifest, tasks: campaign.tasks })).rejects.toThrow("identity changed");
+    for (const [id, treatment, repeat, kinds] of [
+      ["retry", "both", 0, []], ["first", "solo", 0, ["chat"]], ["next", "both", 0, ["chat", "workflow", "workflow-agent", "subagent"]], ["last", "both", 1, []],
+    ] as const) {
+      const current = { ...attempt, attemptId: id, cell: { treatment, task: "task", repeat }, directory: id };
+      await store.append(current);
+      const path = `${id}/evidence.json`;
+      const text = JSON.stringify({
+        version: 2, projectRoot: "/scratch", rootSessionId: "chat", descendantDiscovery: "current-metadata", metadataGaps: [],
+        sessions: kinds.map(kind => ({ sessionId: kind, kind, requests: [], usageEntries: [] })),
+        accounting: { usage: "unavailable", price: "estimate", providerInvoicedCost: "unavailable" },
+      });
+      await mkdir(join(directory, id));
+      await writeFile(join(directory, path), text);
+      const accounting = unavailableBenchmarkAccounting("missing");
+      const failed = id === "retry";
+      await store.append({
+        kind: "outcome", version: 2, attemptId: id, cell: current.cell, at: "later", status: failed ? "failed" : "completed", reason: null,
+        runs: [{
+          outcome: failed ? "failed" : "complete", exitCode: 0, wallMs: 1000, sessionId: "chat", reason: null,
+          evidence: kinds.length ? { kind: "observed", requestCount: 1, parentRequestCount: 1, childSessionCount: kinds.length - 1 } : { kind: "unavailable", reason: "reader failed" },
+          artifacts: [{ path, sha256: new Bun.CryptoHasher("sha256").update(text).digest("hex") }],
+        }],
+        accounting: repeat ? accounting : { ...accounting, estimatedUsd: { kind: "observed", value: 0.5 } },
+        parentAccounting: accounting, approvals: 0, acceptance: failed ? null : { tests: { task: "pass" }, passed: 1, total: 1, allPass: true }, report: null, diff: null,
+      });
+    }
+    const report = await renderCodingReport(directory);
+    expect(report).toContain("| task | 0 | solo | pass | none | 0.5000 | 1.000 |");
+    expect(report).toContain("| task | 0 | both | pass | both | 1.0000 | 2.000 | 0 | 0.5000 | 1.000 |");
+    expect(report).toContain("| task | 1 | both | pass | unknown | unknown | 1.000 | unknown | unknown | unknown |");
+    expect(report).toContain("| task | 1 | solo | unknown | unknown |");
+  });
+
   test("decodes both subjects and retains external list accounting without canonical request evidence", async () => {
     const design = parseCodingDesign({ name: "trial", tasks: ["task"], repeats: 1, model: "claude-sonnet-5.5", effort: "medium", authProfile: "Personal",
       treatments: { control: "HEAD", candidate: { subject: "claude-code", model: "claude-sonnet-5-5", effort: "medium" } } });

@@ -9,6 +9,7 @@ const DesignSchema = Schema.Struct({
   name: Id,
   tasks: Schema.Array(Id),
   message: Schema.optionalKey(CampaignMessageSchema),
+  neutral: Schema.optionalKey(Schema.Literal(true)),
   repeats: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   model: Schema.NonEmptyString,
   effort: EffortSchema,
@@ -46,6 +47,7 @@ export type CodingDesign = typeof DesignSchema.Type & { readonly authProfile: st
 export function parseCodingDesign(value: unknown, authProfile?: string): CodingDesign {
   const decoded = Schema.decodeUnknownSync(DesignSchema, { onExcessProperty: "error" })(value);
   const design = { ...decoded, authProfile: requireAuthProfile(authProfile, decoded.authProfile) };
+  if (design.neutral && design.message) throw new Error("Choose either neutral coding or a Chat message");
   if (Object.keys(design.treatments).length === 0) throw new Error("Name at least one treatment");
   if (design.tasks.length === 0 || new Set(design.tasks).size !== design.tasks.length) throw new Error("Name at least one task, with no duplicates");
   return design;

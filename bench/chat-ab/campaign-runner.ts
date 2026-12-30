@@ -58,6 +58,7 @@ export interface CampaignDesign {
   readonly tasks: readonly string[];
   /** Omission selects each task's original message.md. */
   readonly message?: CampaignManifestFields["message"];
+  readonly neutral?: true;
   readonly challenge?: true;
   readonly repeats: number;
   readonly model: string;
@@ -78,7 +79,7 @@ export interface CampaignFamily<Task extends { readonly id: string }, Grade exte
   readonly ledger: ReturnType<typeof createCampaignLedger<Manifest, Outcome>>;
   readonly requireWritable: (manifest: Manifest) => void;
   readonly requireDirectory?: (directory: string) => Promise<void>;
-  readonly loadTasks: (ids: readonly string[], input: CampaignRunOptions) => Promise<readonly Task[]>;
+  readonly loadTasks: (ids: readonly string[], input: CampaignRunOptions, design?: CampaignDesign) => Promise<readonly Task[]>;
   readonly taskIdentity: (task: Task) => Manifest["tasks"][number];
   readonly qualify: (task: Task, run: OwnedCommandRunner) => Promise<void>;
   /** The content identity a family adds to a treatment, such as its Chat arm. */
@@ -154,6 +155,7 @@ export async function runCampaign<Task extends { readonly id: string }, Grade ex
   }
   requireStrictBenchmarkSettlement();
   const design = await loadDesign();
+  if (design.neutral && family.kind !== "coding-ab") throw new Error("Only coding campaigns support neutral requests");
   const launcher = await createCliLauncher();
   try {
     const run = benchmarkCommandRunner(launcher.scope);
@@ -168,7 +170,7 @@ export async function runCampaign<Task extends { readonly id: string }, Grade ex
     // Parallel Flywheel cells share the treatment's node_modules compile cache and the operator's account store, and
     // nothing has shown them safe together; Claude Code cells share only the CLI's own locked login.
     if (concurrency > 1 && serial) throw new Error(`--concurrency above 1 needs claude-code treatments only; ${serial.id} is a Flywheel subject`);
-    const tasks = await family.loadTasks(design.tasks, input);
+    const tasks = await family.loadTasks(design.tasks, input, design);
     const answers = family.person ? "scripted-person" as const : "approve-root-workflow-launch" as const;
     const environmentIdentity = await family.environmentIdentity?.();
     if (input.action === "plan" || input.dryRun) {

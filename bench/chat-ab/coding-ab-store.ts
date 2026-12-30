@@ -38,7 +38,7 @@ const ManifestV1Schema = Schema.Struct({
 });
 const ManifestV2Schema = Schema.Struct({
   ...CampaignManifestV2Fields, kind: Schema.Literal("coding-ab"),
-  tasks: Schema.Array(TaskSchema),
+  tasks: Schema.Array(Schema.Struct({ ...TaskSchema.fields, neutralRequest: Schema.optionalKey(Text) })),
 });
 const ManifestSchema = Schema.Union([ManifestV1Schema, ManifestV2Schema]);
 export type CodingCampaign = typeof ManifestSchema.Type;

@@ -2,7 +2,7 @@
 
 Compare Flywheel source revisions or external Claude Code on the same tasks through one isolated campaign runner:
 
-- Coding campaigns (`bun run bench:coding`, `coding-ab.ts`) run a coding workflow. A task with one bug asks for implementation, two independent reviews, fixes, and verification. A task whose plan has several phases states several independent problems, and asks for one fix lane for each problem and a report of which ones are fixed.
+- Coding campaigns (`bun run bench:coding`, `coding-ab.ts`) request a workflow by default. A task with one bug asks for implementation, two independent reviews, fixes, and verification. A task whose plan has several phases states several independent problems, and asks for one fix lane for each problem and a report of which ones are fixed. [Neutral requests](#compare-voluntary-delegation) leave the method to the agent.
 - Chat campaigns (`bench.ts` for one treatment, `paired.ts` for two) send a real bug report to the Chat agent, with an optional skill arm.
 - Guidance campaigns (`bun run bench:guidance`, `guidance.ts`) run attended cases with a scripted person and score how the Chat agent guides that person, from the recorded order of events.
 - Workflow-audit campaigns (`bun run bench:workflow-audit`, `workflow-audit.ts`) audit five fixture files with a prepared or an authored workflow.
@@ -97,6 +97,35 @@ Every cell executes on one auth profile: the `--auth-profile` flag, else an opti
 For campaigns that use Chat task messages, the shared `"message": "design"` field selects each task's `design.md` instead of `message.md`. Omit the field to keep the original message. The field cannot differ by treatment. Plan refuses a selected task that lacks `design.md` and names its id. The selected text enters task identity and judge context. The selection enters campaign identity, so changing it refuses resume. Keep `message.md` for reproducibility.
 
 Each treatment executes its own source tree and dependencies with the same copied harness and task corpus. Campaign identity includes source bytes, dependency bytes, harness bytes, fixed launch infrastructure, model, effort, profile, the preflight settings, and task and qualification identities. Only the creation time is excluded. A changed identity requires a new results directory.
+
+### Compare voluntary delegation
+
+Plan the four arms offline. This command needs no login and sends no model request. Replace `PROFILE` with the same profile name for all arms.
+
+```bash
+bun run bench:coding plan bench/chat-ab/examples/coding-orchestration.json --auth-profile PROFILE
+```
+
+The [example](examples/coding-orchestration.json) plans 16 cells: four development tasks, four arms, one repeat. `"neutral": true` applies to the whole coding campaign. Each task's `neutralRequest` contains its summary, constraints and a request to verify and report. The plan prints it, the manifest pins it for resume, and the judge uses it. Omit `neutral` to keep the original workflow requests. Do not combine it with `message`.
+
+| Arm | Disabled tools | Available delegation |
+|---|---|---|
+| `solo` | `subagent`, `workflow` | Neither |
+| `subagents` | `workflow` | Ordinary subagents |
+| `workflows` | `subagent` | Workflows |
+| `both` | None | Both |
+
+This compares tool availability **and the prompt rosters that change with it**, not identical system prompts or the effect of using a tool. Other tools, including script model calls, are not the treatment. The plan shows the same resolved revision, Astra medium and role pins in all four arms. For a repeatable study, replace every `HEAD` in a private copy with the same printed commit. Keep the profile, skill catalog, machine and serial dispatch fixed. For a different model, change all pins together and report it separately.
+
+**Screen before a live comparison.** This is a plan, not evidence that a task needs delegation. `multi-site-battery-01` is the first composite candidate, with four independent fixes. `config-lock-first-write` and `config-lock-battery-names` probe related ownership problems, not two independent epics. `arguments-battery-envelopes` is the small, single-file control. Keep the control regardless of use. Do not tune on the reserved tasks.
+
+1. For a separately approved live study, use Workflows Ask. On directs the agent to delegate substantive tasks. Ask leaves the choice open and the harness approves typed launch questions. Check `workflowsMode` in the `dev.flywheel/settings` replies in `stdout.jsonl`, resolved assignments in `roles.json`, and actual request models and efforts in `evidence.json`. Check exclusions in `disabled-tools.json`. A plan proves neither actual tool exposure nor serving. Disclose mismatches and missing evidence before interpreting a contrast.
+2. Run a separate screen with just `both`, one repeat per candidate. Keep the request unchanged. Count a candidate only if a workflow or ordinary subagent actually launched. Record the kind, nonlaunch and missing evidence for every candidate, regardless of acceptance. A subagent alone does not establish workflow use. If none launch, report that result and stop. For more candidates, qualify epic features or coherent multi-fix tasks with hidden checks and broken controls first.
+3. Freeze the selected tasks before fresh four-arm trials. Exclude screen runs from the comparison. Use three to five paired repeats per task. Report the small control separately. The result applies to the screened population, not to ordinary tasks in general.
+
+Read `bun run bench:coding report <results-dir>` offline. The paired table matches each arm to `solo` by task and repeat. It shows hidden all-pass, estimated USD and invocation seconds, with differences of arm minus solo. Cost and time include failed attempts before completion. The main table retains billed spend. Missing cells and missing measurements are unknown, not zero. Report the counts of usable and missing pairs per metric. Average paired differences within each task before weighting tasks equally. Do not call a faster failure a win.
+
+Launches describe the completed attempt's recorded descendant sessions, not tool offers, approvals or successful handoffs. `none` means no delegation was observed with complete discovery. Missing or incomplete evidence is `unknown`. Keep both in the outcome comparison. Count `subagents`, `workflows`, `both`, `none` and `unknown` per arm. Compare `both` with each single-tool arm on the same pairs to assess the addition of the other tool.
 
 ## Run and resume
 

@@ -1,0 +1,34 @@
+{
+  "name": "coding-orchestration",
+  "neutral": true,
+  "tasks": ["multi-site-battery-01", "config-lock-first-write", "config-lock-battery-names", "arguments-battery-envelopes"],
+  "repeats": 1,
+  "model": "gpt-6.3-astra",
+  "effort": "medium",
+  "roles": {
+    "workflow-agent": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "implementer": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "explorer": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "advisor": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "ship": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "reviewer": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "reviewer-quality": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "reviewer-elegance": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "reviewer-mechanism": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "reviewer-design": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "reviewer-data-integrity": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "reviewer-performance": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "reviewer-security": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "reviewer-uat": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "learning-review": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "memory-curation": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "title-generation": { "model": "gpt-6.3-astra", "effort": "medium" },
+    "script-model-call": { "model": "gpt-6.3-astra", "effort": "medium" }
+  },
+  "treatments": {
+    "solo": { "revision": "HEAD", "disabledTools": ["subagent", "workflow"] },
+    "subagents": { "revision": "HEAD", "disabledTools": ["workflow"] },
+    "workflows": { "revision": "HEAD", "disabledTools": ["subagent"] },
+    "both": "HEAD"
+  }
+}

@@ -3,6 +3,18 @@ import { unavailableBenchmarkAccounting } from "../../src/orchestration/modules/
 import { campaignArtifactReference } from "./campaign-artifacts.js";
 import type { CampaignAttempt, CampaignExecutionOutcome } from "./campaign-store.js";
 
+/** Sum every attempt. A missing price makes the cell's cost unknown. */
+export function cellCost(attempts: readonly CampaignExecutionOutcome[], field: "estimatedUsd" | "billedUsd") {
+  const observed = attempts.map(({ accounting }) => accounting[field]);
+  return observed.length && observed.every((value) => value.kind === "observed")
+    ? observed.reduce((sum, value) => sum + (value.kind === "observed" ? value.value : 0), 0) : null;
+}
+
+/** Total invocation seconds, including retries. An interrupted attempt without runs has unknown duration. */
+export function cellWall(attempts: readonly CampaignExecutionOutcome[]) {
+  return attempts.every(({ runs }) => runs.length > 0) ? attempts.flatMap(({ runs }) => runs).reduce((sum, run) => sum + run.wallMs, 0) / 1000 : null;
+}
+
 export type CampaignSettlement<Grade extends object> = (
   outcome: CampaignExecutionOutcome & Grade,
   executions: readonly HeadlessBenchmarkExecution[],

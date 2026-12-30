@@ -3,6 +3,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { codingRedaction, judgeBlocks } from "../../../bench/chat-ab/block-judge.js";
 import { acceptanceTestPaths, captureCodingCell, codingMessage, findCodingTask, type CodingTask } from "../../../bench/chat-ab/coding-task.js";
+import { codingFamily } from "../../../bench/chat-ab/coding-family.js";
+import { parseCodingDesign } from "../../../bench/chat-ab/coding-ab-design.js";
 import { captureCodingPatch, subjectToolchainEnv } from "../../../bench/chat-ab/coding-trial.js";
 import type { OwnedCommandRunner } from "../../../src/infra/owned-command.js";
 import type { LauncherScope } from "../../../src/infra/process-supervisor.js";
@@ -99,6 +101,20 @@ describe("coding task", () => {
     const message = codingMessage(task!);
     expect(message).toContain("one lane for each independent problem");
     expect(message).not.toContain("two independent reviewers");
+  });
+
+  test("offers every arm the same constraints without asking for delegation in either task shape", async () => {
+    const design = parseCodingDesign(JSON.parse(await readFile(new URL("../../../bench/chat-ab/examples/coding-orchestration.json", import.meta.url), "utf8")), "fixture");
+    const tasks = await codingFamily.loadTasks(design.tasks, { action: "plan", results: "", dryRun: true, keepSandboxes: false, reservedEvaluation: false }, design);
+    expect(new Set(tasks.map(task => task.workflow))).toEqual(new Set(["review", "fan-out"]));
+    for (const task of tasks) {
+      const requests = Object.keys(design.treatments).map(arm => codingFamily.message(task, arm, "flywheel"));
+      expect(new Set(requests).size).toBe(1);
+      expect(requests[0]).toContain(task.summary);
+      for (const constraint of task.constraints) expect(requests[0]).toContain(constraint);
+      expect(requests[0]).not.toMatch(/workflow|subagent|\bagents\b|reviewer|parallel|lane|delegat/i);
+      expect(codingFamily.taskIdentity(task)).toMatchObject({ neutralRequest: requests[0] });
+    }
   });
 
   test.each(["capture-refusal", "test-failure"] as const)("captures %s through the shared sandbox boundary", async (mode) => {

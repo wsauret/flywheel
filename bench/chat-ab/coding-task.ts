@@ -3,8 +3,8 @@
 // bench/tasks/coding-evaluation (reserved: run at the end only).
 //
 // Both arms get one request in the same words: the bug from the task's
-// plan.json `summary` and its `context.constraints`, and the shape of the
-// workflow to author. A plan with one milestone states one bug, and the
+// plan.json `summary` and its `context.constraints`, and by default the shape
+// of the workflow to author. A plan with one milestone states one bug, and the
 // request asks for implement, review by two independent reviewers, fix, and
 // verify. A plan with several milestones states independent problems, and the
 // request asks for one agent for each problem, each fixing and checking its
@@ -104,13 +104,14 @@ export async function findCodingTask(id: string): Promise<CodingTask | undefined
   return undefined;
 }
 
-/** The request both arms get, in the same words. */
-export function codingMessage(task: Pick<CodingTask, "summary" | "constraints" | "workflow">): string {
+/** Keep the problem and constraints identical whether or not the request prescribes a workflow. */
+export function codingMessage(task: Pick<CodingTask, "summary" | "constraints" | "workflow">, neutral = false): string {
   return [
     task.summary,
     "",
     ...(task.constraints.length === 0 ? [] : ["Constraints:", ...task.constraints.map((constraint) => `- ${constraint}`), ""]),
-    ...(task.workflow === "fan-out" ? fanOutRequest() : reviewRequest(task.constraints)),
+    ...(neutral ? ["Verify the changes and report what you changed and the test results."]
+      : task.workflow === "fan-out" ? fanOutRequest() : reviewRequest(task.constraints)),
   ].join("\n");
 }
 

@@ -61,6 +61,13 @@ function requireComparableBaseline(own: CodingSide, baseline: CodingSide, a: Cam
   }
 }
 
+async function judgingTask(spec: CodingSide["manifest"]["tasks"][number]) {
+  const task = await findCodingTask(spec.id);
+  if (!task || task.role !== spec.role || task.contentIdentity !== spec.contentIdentity || task.qualificationIdentity !== spec.qualificationIdentity) throw new Error(`Coding task identity changed: ${spec.id}`);
+  const request = "neutralRequest" in spec && spec.neutralRequest ? spec.neutralRequest : codingMessage(task);
+  return { task, request };
+}
+
 /** Validate all candidate and judge evidence before admission. Dry runs neither admit nor write.
  * Completed execution remains eligible when acceptance fails. Failed judge calls retain their costs on retry.
  * With `baseline`, treatment a of `directory` meets treatment b of the baseline campaign by task and repeat. */
@@ -132,8 +139,7 @@ export async function judgeCodingCampaign(options: CampaignJudgeOptions, depende
   const jobs = new Map<string, { job: JudgeJob; identity: string }>();
   const skipped: { task: string; repeat: number; reason: string }[] = [];
   for (const spec of own.manifest.tasks) {
-    const task = await findCodingTask(spec.id);
-    if (!task || task.role !== spec.role || task.contentIdentity !== spec.contentIdentity || task.qualificationIdentity !== spec.qualificationIdentity) throw new Error(`Coding task identity changed: ${spec.id}`);
+    const { task, request } = await judgingTask(spec);
     const pinned = other.manifest.tasks.some(({ id }) => id === spec.id);
     for (let repeat = 0; repeat < own.manifest.repeats; repeat++) {
       if (!pinned || repeat >= other.manifest.repeats) {
@@ -155,7 +161,7 @@ export async function judgeCodingCampaign(options: CampaignJudgeOptions, depende
         readCampaignArtifact(other.directory, right.report), readCampaignArtifact(other.directory, right.diff),
       ]);
       if (pairing && "runs" in left && "runs" in right) roleComparisons.push(await compareCampaignRoles({ directory: other.directory, outcome: right, ...pins(pairing.b) }, { directory: own.directory, outcome: left, ...pins(pairing.a) }));
-      const job: JudgeJob = { test: spec.id, task: spec.id, repeat, request: codingMessage(task), reference: task.referencePatch, reports: { "claude-code": reportA, flywheel: reportB }, changes: { "claude-code": diffA, flywheel: diffB } };
+      const job: JudgeJob = { test: spec.id, task: spec.id, repeat, request, reference: task.referencePatch, reports: { "claude-code": reportA, flywheel: reportB }, changes: { "claude-code": diffA, flywheel: diffB } };
       const pair = `${a}/${b}/${spec.id}/${repeat}`;
       jobs.set(pair, { job, identity: structuredIdentity({
         campaign: campaignIdentity(own.manifest), ...(baseline ? { baseline: campaignIdentity(baseline.manifest) } : {}),

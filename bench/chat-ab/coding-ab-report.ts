@@ -1,4 +1,8 @@
-import { codingLedger, type CodingOutcomeRecord } from "./coding-ab-store.js";
+import { codingLedger, type CodingCampaign, type CodingOutcomeRecord } from "./coding-ab-store.js";
+import { decodeExecutionEvidence } from "../../src/protocol/session/execution-evidence.js";
+import { readAvailableCampaignArtifact } from "./campaign-artifacts.js";
+import { cellCost, cellWall } from "./campaign-execution.js";
+import { campaignCellKey, campaignSchedule } from "./campaign-store.js";
 import { campaignRoleComparisons } from "./campaign-role-evidence.js";
 import { renderCampaignRoleChanges } from "../../src/orchestration/modules/development/benchmark/campaign/campaign-role-changes.js";
 
@@ -7,6 +11,52 @@ const dollars = (outcomes: readonly CodingOutcomeRecord[], field: "estimatedUsd"
   const observed = outcomes.flatMap((outcome) => outcome.accounting[field].kind === "observed" ? [outcome.accounting[field].value] : []);
   return observed.length === 0 ? "unavailable" : `$${observed.reduce((sum, value) => sum + value, 0).toFixed(4)} (${observed.length}/${outcomes.length} observed)`;
 };
+
+type Execution = Extract<CodingOutcomeRecord, { version: 2 }>;
+
+async function delegation(directory: string, outcome: Execution) {
+  const run = outcome.runs.at(-1);
+  if (run?.evidence.kind !== "observed") return "unknown";
+  const artifact = run.artifacts.find(({ path }) => path.endsWith("/evidence.json"));
+  const text = artifact && await readAvailableCampaignArtifact(directory, artifact);
+  if (!text) return "unknown";
+  const evidence = decodeExecutionEvidence(JSON.parse(text));
+  if (evidence.descendantDiscovery === "incomplete" || evidence.rootSessionId !== run.sessionId) return "unknown";
+  const kinds = new Set(evidence.sessions.map(session => session.kind));
+  const workflows = kinds.has("workflow") || kinds.has("workflow-agent");
+  if (kinds.has("subagent")) return workflows ? "both" : "subagents";
+  return workflows ? "workflows" : "none";
+}
+
+async function pairedRows(directory: string, manifest: Extract<CodingCampaign, { version: 2 }>, outcomes: Execution[]) {
+  const histories = Map.groupBy(outcomes, outcome => campaignCellKey(outcome.cell));
+  const scores = new Map([...histories].flatMap(([key, history]) => {
+    const last = history.at(-1)!;
+    if (last.status !== "completed") return [];
+    const acceptance = last.acceptance;
+    const pass = !acceptance || Object.values(acceptance.tests).includes("missing") ? null : Number(acceptance.allPass);
+    return [[key, { last, pass, cost: cellCost(history, "estimatedUsd"), seconds: cellWall(history) }] as const];
+  }));
+  const lines = [
+    "", "## Paired outcomes by task and repeat", "",
+    "Launches describe the completed attempt. Cost and time include retries. Differences are arm minus solo.",
+    "", "| Task | Repeat | Arm | Acceptance | Launches | Estimated USD | Seconds | Pass difference | USD difference | Seconds difference |",
+    "|---|---|---|---|---|---|---|---|---|---|",
+  ];
+  for (const cell of campaignSchedule(manifest)) {
+    const score = scores.get(campaignCellKey(cell));
+    const solo = scores.get(campaignCellKey({ ...cell, treatment: "solo" }));
+    const difference = (metric: "pass" | "cost" | "seconds", digits: number) => {
+      const value = score?.[metric] ?? null;
+      const base = solo?.[metric] ?? null;
+      return value === null || base === null ? "unknown" : (value - base).toFixed(digits);
+    };
+    const launches = score ? await delegation(directory, score.last) : "unknown";
+    const pass = !score || score.pass === null ? "unknown" : score.pass ? "pass" : "fail";
+    lines.push(`| ${cell.task} | ${cell.repeat} | ${cell.treatment} | ${pass} | ${launches} | ${score?.cost?.toFixed(4) ?? "unknown"} | ${score?.seconds?.toFixed(3) ?? "unknown"} | ${difference("pass", 0)} | ${difference("cost", 4)} | ${difference("seconds", 3)} |`);
+  }
+  return lines;
+}
 
 /** Report only durable candidate evidence. Quality failures remain in the denominator; attempts keep their spend. */
 export async function renderCodingReport(directory: string): Promise<string> {
@@ -48,6 +98,9 @@ export async function renderCodingReport(directory: string): Promise<string> {
       if (!("runs" in outcome)) continue;
       const evidence = outcome.runs.at(-1)?.evidence;
       if (evidence?.kind === "unavailable") lines.push(`Evidence unavailable for ${outcome.cell.treatment}/${outcome.cell.task}/${outcome.cell.repeat}: ${evidence.reason}.`);
+    }
+    if (store.manifest.tasks.some(task => task.neutralRequest)) {
+      lines.push(...await pairedRows(directory, store.manifest, [...settled.values()].filter(outcome => "runs" in outcome)));
     }
   }
   lines.push("", "Acceptance, blinded quality, and workflow expressivity are separate observations. Missing evidence is not a pass. A shorter run is not a speed win if it skipped required work.", "");
