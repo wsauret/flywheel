@@ -1,0 +1,52 @@
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 202
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 669-673,677
+webview/src/app/sheets/settings/header-editor-fixture.tsx
+  h_4b47e9e4a8b456 35
+webview/src/app/toolbar/header-place.ts
+  h_4b47e9e4a8b456 1-40
+webview/src/app/toolbar/readings/header-readings.tsx
+  h_4b47e9e4a8b456 2,8,30-39,42-44,48-52,56,67-68,70,72,74,90,93-95,194,208-209,219-229
+webview/src/app/toolbar/toolbar-budget.test.tsx
+  h_4b47e9e4a8b456 74-119
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 14-15,79,88-93,96-98,130
+webview/src/app/toolbar/toolbar.tsx
+  h_4b47e9e4a8b456 7,12,45-54,70,78-79,86-94,109-110,114-116,135,147
+webview/src/modules/workflows/activity-fixture.tsx
+  h_4b47e9e4a8b456 3,15-18,25-29,31,114-134
+webview/src/modules/workflows/agent-description.ts
+  h_4b47e9e4a8b456 1-103
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 161,164,212,424-425
+webview/src/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 10,45-48,92-96
+webview/src/modules/workflows/screen/agent-header-fixture.tsx
+  h_4b47e9e4a8b456 11,52,62
+webview/src/modules/workflows/screen/agent-header.tsx
+  h_4b47e9e4a8b456 1,3,5,8-9,51-53,55,60-62,81,89,93,97-99,101-102
+webview/src/modules/workflows/screen/workflow-agent-view.test.ts
+  h_4b47e9e4a8b456 8-13,200-343
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 19,462-465
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 251,259-261
+webview/src/styles/workflow-agent-header.css
+  h_4b47e9e4a8b456 88-89,115-116
+webview/src/styles/workflow-card.css
+  h_4b47e9e4a8b456 206,231-232
+webview/src/web-module-client.ts
+  h_4b47e9e4a8b456 10,43-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "84ac0f5f7fa30d4d5f37f5fa9618185e2cd806f6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
