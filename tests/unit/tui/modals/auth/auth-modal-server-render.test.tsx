@@ -68,9 +68,8 @@ describe("AuthModal Add server", () => {
       expect(prose().replaceAll(" ", "")).toContain(keyLead)
 
       await show({ ...KEY_STEP, checking: true, answer: { text: "It refused this API key.", problem: true } }, "xxxx")
-      expect(frame()).toContain("Checking the server...")
-      expect(color("Checking the server")?.equals(theme.textMuted)).toBe(true)
-      expect(frame()).not.toContain("It refused")
+      expect(frame()).toMatch(/─ Checking the server\.\.\. ─*╮/)
+      expect(frame()).toContain("It refused")
       expect(frame()).not.toContain("esc cancel")
     } finally {
       result.renderer.destroy()
@@ -127,7 +126,7 @@ describe("AuthModal server rows", () => {
 
   it("states the Responses API in the server's settings", async () => {
     const option = server("corp", "responses", true)
-    const { result, frame } = await render({ width: 80, height: 24, view: { kind: "provider-settings", option, target: { kind: "provider", modelTarget: { kind: "singleton", providerId: option.id } }, originCursor: 1 } })
+    const { result, frame } = await render({ width: 80, height: 24, view: { kind: "provider-settings", option, target: { kind: "provider", modelTarget: { kind: "singleton", providerId: option.id } } } })
     try {
       expect(frame()).toMatch(/API +Responses API/)
     } finally {

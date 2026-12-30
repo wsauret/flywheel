@@ -6,7 +6,7 @@ import { searchSettings } from "./settings-row-tree.js"
 import { filterOptions, flattenWithCategories } from "../../../../components/modal/select/modal-select-helpers.js"
 import type { ModalSelectOption, FilteredResult, FlatRow } from "../../../../components/modal/select/modal-select-types.js"
 import type { ModalContext, ModalHandle } from "../../../../components/modal-stack.js"
-import { refusalReason, type SettingsEditSpec, type SettingsRow, type SettingsSelectionConfirmation, type SettingsView, type SettingsVisibleRow } from "../../../../modals/settings/settings-modal-types.js"
+import { refusalReason, type SettingsEditSpec, type SettingsRow, type SettingsView, type SettingsVisibleRow } from "../../../../modals/settings/settings-modal-types.js"
 import { createControlledTextEditor, normalizedPrintableText, SINGLE_LINE_TEXT_ENTRY_POLICY, type ControlledTextEditor, type TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
 
 interface SettingsModalControllerDeps {
@@ -18,7 +18,7 @@ interface SettingsModalControllerDeps {
   /** True while a pending durable write owns the modal. Keys and activations
    *  are ignored until it settles. */
   blocked: Accessor<boolean>
-  /** Runs Retry when the key asks for it, and says whether it did. */
+  /** Runs Retry when the key asks for it, and says whether it did. A nested view answers for its own reading instead. */
   retry?: (event: ListModalKeyEvent) => boolean
   onError?: (message: string) => void
 }
@@ -39,10 +39,23 @@ export interface SettingsModalController {
   editChoice: (optionId: string, label: string, edit: SettingsEditSpec) => void
   /** Opens a confirmation for a choice-specific destructive action. */
   confirmAction: (label: string, message: string, actionLabel: string, onConfirm: () => void) => void
-  confirmSelection: (details: () => SettingsSelectionConfirmation, select: (id: string) => void, submit: () => Promise<boolean>) => void
+  /** Shows a view that another owner controls in place of the list, and returns what leaves it. */
+  openNested: (nested: SettingsNestedView) => () => void
+  /** Whether a typed value is being saved. */
+  saving: Accessor<boolean>
   /** The modal entry this modal is open as, for callers whose asynchronous
    *  settlement must report only into the instance that started it. */
   handle: () => ModalHandle | undefined
+}
+
+/** A view with an owner of its own. It is undefined once that owner has nothing to show. */
+interface SettingsNestedView {
+  readonly view: Accessor<SettingsView | undefined>
+  readonly handleKey: (event: ListModalKeyEvent) => void
+  /** The modal cannot close while this holds. */
+  readonly locked: Accessor<boolean>
+  /** The modal closed while the view was open. */
+  readonly onClose: () => void
 }
 
 type ActiveView =
@@ -51,7 +64,8 @@ type ActiveView =
   | { kind: "edit-action"; rowId: string; optionId: string }
   | { kind: "multiselect"; rowId: string }
   | { kind: "single-select"; rowId: string }
-  | { kind: "confirmation"; waiting?: Accessor<boolean>; label?: string; message?: string; actionLabel?: string; onConfirm: () => void; details?: () => SettingsSelectionConfirmation; select?: (id: string) => void }
+  | { kind: "confirmation"; waiting?: Accessor<boolean>; label: string; message: string; actionLabel: string; onConfirm: () => void }
+  | (SettingsNestedView & { kind: "nested" })
   | { kind: "edit-choice"; rowId: string; label: string; edit: SettingsEditSpec }
 
 const EMPTY_RESULT: FilteredResult<string> = { rows: [], totalMatches: 0, capped: false }
@@ -202,20 +216,11 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     setConfirmationChoice("cancel")
     setActive({ kind: "confirmation", label, message, actionLabel, onConfirm: () => { returnToList(); onConfirm() } })
   }
-  function confirmSelection(details: () => SettingsSelectionConfirmation, select: (id: string) => void, submit: () => Promise<boolean>): void {
-    if (interactionBlocked()) return
-    setConfirmationChoice("cancel")
-    const confirmation: ActiveView = { kind: "confirmation", details, select, onConfirm: () => {
-      const phase = details().phase
-      void submit().then((done) => {
-        if (untrack(active) !== confirmation) return
-        if (done) returnToList()
-        else if (phase === "preview-error") setConfirmationChoice("cancel")
-      })
-    } }
-    setActive(confirmation)
+  function openNested(nested: SettingsNestedView): () => void {
+    const opened: ActiveView = { kind: "nested", ...nested }
+    setActive(opened)
+    return () => { if (untrack(active) === opened) returnToList() }
   }
-
 
   function activateRow(index: number): void {
     if (interactionBlocked()) return
@@ -287,13 +292,13 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     target: editTarget, draft, leave: returnToList, setError: setDraftError,
     onError: (error) => deps.onError?.(error),
   })
-  // Losing a module or switching profiles leaves the original editor, not
-  // the new profile's row with the same catalog id.
+  // An editor belongs to the profile that it was opened for. Losing the module or switching profiles leaves it, never
+  // for the new profile's row with the same id. A profile that is not known switched nothing, so the draft stays.
   createEffect(on(deps.rows, () => {
     const current = active()
     if (current.kind !== "edit-row") return
     const next = rowById(current.row.id)
-    if (next?.kind !== "edit" || next.edit.profileId !== current.row.edit.profileId) completion.finish(true)
+    if (next?.kind !== "edit" || (next.edit.profileId !== undefined && next.edit.profileId !== current.row.edit.profileId)) completion.finish(true)
   }))
   function submitEdit(leaving = false): void {
     if (interactionBlocked()) return
@@ -420,25 +425,9 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
   })
   function handleConfirmationKey(event: ListModalKeyEvent): void {
     const name = event.name.toLowerCase()
-    const selection = active()
-    if (selection.kind === "confirmation" && (name === "up" || name === "down")) {
-      const details = selection.details?.()
-      const candidates = details?.candidates
-      if (candidates?.length) {
-        const index = candidates.findIndex((candidate) => candidate.id === details?.selectedId)
-        const next = candidates[(index + (name === "down" ? 1 : candidates.length - 1)) % candidates.length]
-        if (next) selection.select?.(next.id)
-      }
-      return
-    }
     if (name === "escape") {
       event.preventDefault?.()
-      if (selection.kind === "confirmation" && selection.details) returnToList()
-      else close()
-      return
-    }
-    if (selection.kind === "confirmation" && selection.details?.().phase === "loading") {
-      if (name === "enter" || name === "return") { event.preventDefault?.(); returnToList() }
+      close()
       return
     }
     if (name === "left" || name === "right" || name === "tab") {
@@ -457,12 +446,13 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
 
   function handleKey(event: ListModalKeyEvent): void {
     if (interactionBlocked()) return
-    if (deps.retry?.(event)) { event.preventDefault?.(); return }
     const current = active()
+    if (current.kind !== "nested" && deps.retry?.(event)) { event.preventDefault?.(); return }
     if (current.kind === "list") listKeys(event)
     else if (current.kind === "edit-row" || current.kind === "edit-action" || current.kind === "edit-choice") runDraftEditor(event)
     else if (current.kind === "multiselect") multiselectKeys(event)
     else if (current.kind === "single-select") singleSelectKeys(event)
+    else if (current.kind === "nested") current.handleKey(event)
     else handleConfirmationKey(event)
   }
 
@@ -496,13 +486,17 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     entry = deps.modal.replace(deps.renderModal, {
       onKey: handleKey,
       onPaste: handlePaste,
-      onClose: () => { if (active().kind !== "edit-action") submitEdit(true) },
+      onClose: () => {
+        const current = active()
+        if (current.kind === "nested") current.onClose()
+        else if (current.kind !== "edit-action") submitEdit(true)
+      },
     })
   }
 
   function close(): void {
     const current = active()
-    if (current.kind === "confirmation" && current.details?.().pending) return
+    if (current.kind === "nested" && current.locked()) return
     entry?.close()
   }
 
@@ -512,7 +506,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
       kind: "list",
       navigationRevision: listSelection.revision(),
       presentation: listEditor.presentation(),
-      rows: visibleRows().map((row) => "value" in row && completion.saving(row.id, row.kind === "edit" ? row.edit.profileId : undefined) ? { ...row, value: () => "Saving..." } : row),
+      rows: visibleRows(),
       ...(topic ? { label: topic.label, back: stepBackFromList } : {}),
     }
   }
@@ -533,7 +527,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
         cursor: mapOffset(raw.cursor),
         selection: raw.selection === null ? null : { start: mapOffset(raw.selection.start), end: mapOffset(raw.selection.end) },
       }
-      return { kind: "edit", label: target.label, hint: target.edit.hint, presentation, current: target.edit.current(), action: current.kind === "edit-action", saving: completion.saving(target.id, target.edit.profileId), ...(error === undefined ? {} : { error }) }
+      return { kind: "edit", label: target.label, hint: target.edit.hint, presentation, current: target.edit.current(), action: current.kind === "edit-action", ...(error === undefined ? {} : { error }) }
     }
     if (current.kind === "multiselect") {
       const row = multiselectRow()
@@ -549,17 +543,14 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
       const selectedOptionId = selectedRow?.kind === "option" ? selectedRow.option.value : ""
       return { kind: "single-select", navigationRevision: optionSelection.revision(), label: row.label, presentation: optionEditor.presentation(), filterable: row.filterable !== false, result, cursor: optionSelection.cursor(), ...(currentId === undefined ? {} : { currentId }), ...(row.hotkeys === undefined ? {} : { hotkeyHint: row.hotkeys.filter((hotkey) => hotkey.available?.(selectedOptionId) ?? true).map((hotkey) => hotkey.hint).join(" · ") }) }
     }
-    if (current.kind === "confirmation") {
-      if (current.details) return { ...current.details(), choice: confirmationChoice() }
-      if (current.message !== undefined && current.label !== undefined && current.actionLabel !== undefined) return { kind: "confirmation", label: current.label, message: current.message, actionLabel: current.actionLabel, choice: confirmationChoice() }
-    }
-    return listView()
+    if (current.kind === "confirmation") return { kind: "confirmation", label: current.label, message: current.message, actionLabel: current.actionLabel, choice: confirmationChoice() }
+    return (current.kind === "nested" ? current.view() : undefined) ?? listView()
   })
 
   return {
     view, cursor: listSelection.cursor, open, close, handle: () => entry,
     finishEdit: () => { if (active().kind !== "edit-action") submitEdit(true) },
     activateRow, toggleOption, selectOption,
-    editChoice, confirmAction, confirmSelection,
+    editChoice, confirmAction, openNested, saving: completion.busy,
   }
 }

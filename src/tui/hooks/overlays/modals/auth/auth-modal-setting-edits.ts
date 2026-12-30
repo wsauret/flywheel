@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js"
 import type { AuthModalDeps } from "./auth-modal-types.js"
-import { soleAccount, type AuthRow, type AuthView } from "../../../../modals/auth/auth-modal-options.js"
+import type { AuthView } from "../../../../modals/auth/auth-modal-options.js"
 import type { SettingsEditSpec } from "../../../../modals/settings/settings-modal-types.js"
 import { createProfileEdit, renameProfileEdit } from "../profile/auth-profile-edits.js"
 import { createTerminalSettingEdit } from "../settings/terminal-setting-edit.js"
@@ -27,14 +27,7 @@ export function createAuthModalSettingEdits(deps: Pick<AuthModalDeps, "auth" | "
   })
   function projectedView(): AuthView {
     const edit = target()
-    return edit ? { ...edit.view, saving: completion.saving(edit.id), error: error() } : deps.view()
+    return edit && edit.view.kind !== "rename-input" ? { ...edit.view, error: error() } : deps.view()
   }
-  function projectedRows(rows: AuthRow[]): AuthRow[] {
-    return rows.map((row) => {
-      const account = row.kind === "account" ? row.account : row.kind === "provider" ? soleAccount(row.option) : undefined
-      const id = row.kind === "profile" ? `profile:${row.profile.id}` : account ? `account:${account.accountCorrelationId}` : undefined
-      return id === undefined ? row : { ...row, saving: completion.saving(id) }
-    })
-  }
-  return { ...completion, view: projectedView, rows: projectedRows, clearError: () => setError(undefined), pending: () => { const current = target(); return current !== undefined && completion.saving(current.id) } }
+  return { ...completion, view: projectedView, clearError: () => setError(undefined), pending: () => { const current = target(); return current !== undefined && completion.saving(current.id) } }
 }

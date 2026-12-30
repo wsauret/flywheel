@@ -6,6 +6,8 @@ import { ScrollBoxRenderable, TextRenderable, type Renderable } from "@opentui/c
 import type { AuthView } from "../../../../../src/tui/modals/auth/auth-modal-options.js"
 import type { ProviderModelRow } from "../../../../../src/protocol/auth/provider-model-preference-protocol-types.js"
 
+import { modelsPage } from "./_auth-modal-model-fixtures.js"
+
 const [{ testRender }, { createComponent }, { ThemeProvider }, { AuthModal }] = await Promise.all([
   import("../../../../helpers/tui-render.js"),
   import("solid-js/web"),
@@ -22,21 +24,7 @@ describe("AuthModal provider models", () => {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: {
-            kind: "provider-models",
-            profileId: "default",
-            autoEnableNewModels: true,
-            eligibilityRevision: 1,
-            target: { kind: "singleton", providerId: "openai_api" },
-            providerTitle: "OpenAI API",
-            catalog: { kind: "unavailable", reason: "authentication-invalid" },
-            rows: [{ modelId: "gpt-5", checked: true, optInAvailable: true, configured: true }],
-            preferenceAvailable: true,
-            query: "",
-            loading: false,
-            cursor: 0,
-            originCursor: 0,
-          },
+          view: modelsPage({ profileId: "default", target: { kind: "singleton", providerId: "openai_api" }, providerTitle: "OpenAI API", rows: [{ modelId: "gpt-5", checked: true, optInAvailable: true, configured: true }], models: { autoEnableNewModels: true, catalog: { kind: "unavailable", reason: "authentication-invalid" } } }),
           rows: [],
           cursor: 0,
           inputPresentation: EMPTY_PRESENTATION,
@@ -64,7 +52,7 @@ describe("AuthModal provider models", () => {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, {
-          view: { kind: "model-accounts", profileId: "work", profileName: "Work", choices, cursor: 0 },
+          view: { kind: "model-accounts", profileId: "work", profileName: "Work", choices },
           rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
           onAnswerLoginQuestion: noOp, onSelectModel: (index) => { selections.push(index) },
         })
@@ -85,14 +73,12 @@ describe("AuthModal provider models", () => {
 
   it("keeps provider model renderables and scroll anchor when catalog rows change", async () => {
     const rows = Array.from({ length: 30 }, (_, i) => ({ modelId: `model-${i}`, checked: true, optInAvailable: true, configured: true }))
-    const [view, setView] = createSignal<Extract<AuthView, { kind: "provider-models" }>>({
-      kind: "provider-models", profileId: "default", target: { kind: "singleton", providerId: "openrouter" },
-      providerTitle: "OpenRouter", rows, query: "model", loading: false, cursor: 12, originCursor: 0,
-    })
+    const [view, setView] = createSignal<Extract<AuthView, { kind: "provider-models" }>>(modelsPage({ profileId: "default", target: { kind: "singleton", providerId: "openrouter" }, providerTitle: "OpenRouter", rows, query: "model" }))
+    const [cursor, setCursor] = createSignal(12)
     const selections: number[] = []
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
-      get children() { return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, get view() { return view() }, rows: [], cursor: 0, inputPresentation: { ...EMPTY_PRESENTATION, value: "model" }, onSelect: noOp, onSelectModel: (index) => { selections.push(index) }, onClose: noOp }) },
+      get children() { return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, get view() { return view() }, rows: [], get cursor() { return cursor() }, inputPresentation: { ...EMPTY_PRESENTATION, value: "model" }, onSelect: noOp, onSelectModel: (index) => { selections.push(index) }, onClose: noOp }) },
     }), { width: 80, height: 24 })
     const nodes = (): Renderable[] => {
       const all: Renderable[] = [result.renderer.root]
@@ -106,7 +92,8 @@ describe("AuthModal provider models", () => {
       scroll.scrollTo(8)
       await result.renderOnce()
       const top = scroll.scrollTop
-      setView((previous) => ({ ...previous, cursor: 13, rows: [{ ...rows[0]!, modelId: "new-model" }, ...rows.map((row) => ({ ...row }))] }))
+      setCursor(13)
+      setView(({ models: _shown, ...previous }) => modelsPage({ ...previous, rows: [{ ...rows[0]!, modelId: "new-model" }, ...rows.map((row) => ({ ...row }))] }))
       await result.renderOnce()
       expect(nodes().find((node) => node instanceof TextRenderable && node.plainText.includes("model-12")) === before).toBe(true)
       expect(scroll.scrollTop).toBe(top + 1)
@@ -122,7 +109,7 @@ describe("AuthModal provider models", () => {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "provider-models", profileId: "default", autoEnableNewModels: true, eligibilityRevision: 7, target: { kind: "singleton", providerId: "openrouter" }, providerTitle: "OpenRouter", catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, rows: [{ modelId: "openai/gpt-6-luna", checked: false, optInAvailable: false, configured: true, unavailableReason: "This unavailable reason is intentionally much too long" }, { modelId: "model-1", checked: false, optInAvailable: false, configured: true, unavailableReason: "Blocked" }], preferenceAvailable: true, query: "", loading: false, cursor: 0, originCursor: 0 },
+          view: modelsPage({ profileId: "default", target: { kind: "singleton", providerId: "openrouter" }, providerTitle: "OpenRouter", rows: [{ modelId: "openai/gpt-6-luna", checked: false, optInAvailable: false, configured: true, unavailableReason: "This unavailable reason is intentionally much too long" }, { modelId: "model-1", checked: false, optInAvailable: false, configured: true, unavailableReason: "Blocked" }], models: { autoEnableNewModels: true, catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" } } }),
           rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
         })
       },
@@ -145,7 +132,7 @@ describe("AuthModal provider models", () => {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "provider-models", profileId: "default", eligibilityRevision: 7, target: { kind: "singleton", providerId: "openrouter" }, providerTitle: "OpenRouter", catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, rows: [{ modelId: "openai/gpt-6-luna", checked: false, optInAvailable: false, configured: true, unavailableReason: "This unavailable reason is intentionally much too long" }], query: "", loading: false, cursor: 0, originCursor: 0 },
+          view: modelsPage({ profileId: "default", target: { kind: "singleton", providerId: "openrouter" }, providerTitle: "OpenRouter", rows: [{ modelId: "openai/gpt-6-luna", checked: false, optInAvailable: false, configured: true, unavailableReason: "This unavailable reason is intentionally much too long" }], models: { catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" } } }),
           rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
         })
       },
@@ -167,8 +154,8 @@ describe("AuthModal provider models", () => {
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
           onToggleAutoEnable: () => { toggles++ },
-          view: { kind: "provider-models", autoEnableNewModels: false, profileId: "default", profileName: "Personal", accountDetail: "Alex · Pro", eligibilityRevision: 7, target: { kind: "subscription", providerId: "chatgpt", accountCorrelationId: "opaque" }, providerTitle: "ChatGPT", catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, rows: [{ modelId: "openai/gpt-5", checked: true, optInAvailable: true, configured: true }, { modelId: "anthropic/claude-sonnet-4", checked: false, optInAvailable: true, configured: true, unavailableReason: "Allow training routes" }], preferenceAvailable: true, query: "", loading: false, cursor: 1, originCursor: 1 },
-          rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
+          view: modelsPage({ profileId: "default", profileName: "Personal", accountDetail: "Alex · Pro", target: { kind: "subscription", providerId: "chatgpt", accountCorrelationId: "opaque" }, providerTitle: "ChatGPT", rows: [{ modelId: "openai/gpt-5", checked: true, optInAvailable: true, configured: true }, { modelId: "anthropic/claude-sonnet-4", checked: false, optInAvailable: true, configured: true, unavailableReason: "Allow training routes" }], models: { autoEnableNewModels: false, catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" } } }),
+          rows: [], cursor: 1, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
         })
       },
     }), { width: 80, height: 20 })
@@ -200,7 +187,7 @@ describe("AuthModal provider models", () => {
         mode: "dark",
         get children() {
           return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-            view: { kind: "provider-models", profileId: "default", eligibilityRevision: 7, target: { kind: "singleton", providerId: "openrouter" }, providerTitle: "OpenRouter API Key", rows, recheckAvailable: true, audit: { remaining: rows.length, refused: rows.length === 0 ? 1 : 0 }, catalog: { kind: "unavailable", reason: rows.length === 0 ? "unusable" : "discovery-pending" }, notice: "Model access changed. The list was refreshed; review it and try again.", query: "", loading: false, cursor: 0, originCursor: 0 },
+            view: modelsPage({ profileId: "default", target: { kind: "singleton", providerId: "openrouter" }, providerTitle: "OpenRouter API Key", rows, notice: "Model access changed. The list was refreshed; review it and try again.", models: { recheckAvailable: true, audit: { remaining: rows.length, refused: rows.length === 0 ? 1 : 0 }, catalog: { kind: "unavailable", reason: rows.length === 0 ? "unusable" : "discovery-pending" } } }),
             rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
           })
         },
@@ -221,25 +208,46 @@ describe("AuthModal provider models", () => {
     expect(refused).toContain("No models are currently available for this account.")
   })
 
+  it("names ctrl+r for one action, Retry, while a reread has failed, and Recheck access stays pressable", async () => {
+    const page = modelsPage({ rows: [{ modelId: "gpt-5", checked: true, optInAvailable: true, configured: true }], models: { recheckAvailable: true } })
+    const [view, setView] = createSignal(page)
+    let rechecks = 0
+    const result = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() {
+      return createComponent(AuthModal, { onAnswerLoginQuestion: noOp, get view() { return view() }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp, onRecheckModels: () => { rechecks++ } })
+    } }), { width: 80, height: 24 })
+    const lines = async () => { await result.renderOnce(); return result.captureCharFrame().split("\n") }
+    try {
+      const before = await lines()
+      const button = before.findIndex((line) => line.includes("Recheck access"))
+      expect(before[button]).toContain("ctrl+r")
+      const { models } = page
+      if (models.kind !== "ready") throw new Error("the fixture holds models that were read")
+      setView({ ...page, models: { ...models, newer: { kind: "failed", cause: new Error("offline") } } })
+      const failed = await lines()
+      expect(failed.filter((line) => line.includes("ctrl+r"))).toEqual([expect.stringContaining("Not updated: offline · ctrl+r retry")])
+      expect(failed.findIndex((line) => line.includes("Recheck access"))).toBe(button)
+      await result.mockMouse.click(failed[button]!.indexOf("Recheck"), button)
+      expect(rechecks).toBe(1)
+    } finally { result.renderer.destroy() }
+  })
+
+  it("says why an account lists no models below the empty list", async () => {
+    const result = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() {
+      return createComponent(AuthModal, { onAnswerLoginQuestion: noOp, view: modelsPage({ rows: [], models: { catalog: { kind: "unavailable", reason: "discovery-failed", discoveryReason: "http" } } }), rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp })
+    } }), { width: 80, height: 24 })
+    try {
+      await result.renderOnce()
+      const lines = result.captureCharFrame().split("\n")
+      expect(lines.findIndex((line) => line.includes("Provider list unavailable · Provider request failed"))).toBeGreaterThan(lines.findIndex((line) => line.includes("Search models")) + 5)
+    } finally { result.renderer.destroy() }
+  })
+
   it("explains auth-invalid fallback inventory without actionable checkboxes", async () => {
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: {
-            kind: "provider-models",
-            profileId: "default",
-            eligibilityRevision: 7,
-            target: { kind: "subscription", providerId: "github_copilot", accountCorrelationId: "opaque" },
-            providerTitle: "GitHub Copilot",
-            catalog: { kind: "available", provenance: "models-dev-bundled", liveOutcome: "authentication-invalid" },
-            rows: [{ modelId: "gpt-5", checked: true, optInAvailable: false, configured: true }],
-            preferenceAvailable: false,
-            query: "",
-            loading: false,
-            cursor: 0,
-            originCursor: 1,
-          },
+          view: modelsPage({ profileId: "default", target: { kind: "subscription", providerId: "github_copilot", accountCorrelationId: "opaque" }, providerTitle: "GitHub Copilot", rows: [{ modelId: "gpt-5", checked: true, optInAvailable: false, configured: true }], models: { catalog: { kind: "available", provenance: "models-dev-bundled", liveOutcome: "authentication-invalid" } } }),
           rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
         })
       },
@@ -265,16 +273,8 @@ describe("AuthModal provider models on a small screen", () => {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: {
-            kind: "provider-models", profileId: "default", profileName: "Default", autoEnableNewModels: true, eligibilityRevision: 1,
-            target: { kind: "singleton", providerId: "openai_api" }, providerTitle: "OpenAI API",
-            catalog: { kind: "available", provenance: "models-dev-live", liveOutcome: "valid" },
-            rows: Array.from({ length: 30 }, (_, index) => ({ modelId: `gpt-model-${index}`, checked: index % 2 === 0, optInAvailable: true, configured: true })),
-            preferenceAvailable: true, recheckAvailable: true, audit: { remaining: 3, refused: 1 },
-            notice: "Access checks run in the background. New models appear when the provider confirms access for this account.",
-            query: "", loading: false, cursor: 29, originCursor: 0,
-          },
-          rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
+          view: modelsPage({ profileId: "default", profileName: "Default", target: { kind: "singleton", providerId: "openai_api" }, providerTitle: "OpenAI API", rows: Array.from({ length: 30 }, (_, index) => ({ modelId: `gpt-model-${index}`, checked: index % 2 === 0, optInAvailable: true, configured: true })), notice: "Access checks run in the background. New models appear when the provider confirms access for this account.", models: { autoEnableNewModels: true, catalog: { kind: "available", provenance: "models-dev-live", liveOutcome: "valid" }, recheckAvailable: true, audit: { remaining: 3, refused: 1 } } }),
+          rows: [], cursor: 29, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
         })
       },
     }), { width, height })

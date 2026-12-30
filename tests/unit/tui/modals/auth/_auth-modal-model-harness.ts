@@ -99,6 +99,7 @@ export function createModal(authOverride?: () => RuntimeAuthView | undefined) {
     "provider_models.query": query,
   })
   const dispatchRuntime = recordedDispatch((request) => { if (request.type !== "auth.catalog.refresh") dispatch(request) }, answers)
+  const lanes = fakeLanes()
   const modal = useAuthModal({
     refreshAuth: () => {},
     auth: () => currentHeld<RuntimeAuthView>(authOverride ? authOverride() : {
@@ -115,13 +116,14 @@ export function createModal(authOverride?: () => RuntimeAuthView | undefined) {
       dispatch: dispatchRuntime,
       query: queryRuntime,
       subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
-      onLane: fakeLanes().onLane,
+      onLane: lanes.onLane,
     },
     openBrowser: async () => true,
     signInPage: LOCAL_SIGN_IN,
     clipboard: { copy: async () => "clipboard", readImage: async () => null },
   } satisfies AuthModalDeps)
   return {
+    lanes,
     modal,
     modals,
     dispatch,

@@ -1,11 +1,12 @@
-import { createSignal, type Accessor } from "solid-js"
+import { createMemo, createSignal, type Accessor } from "solid-js"
 import type { FrontendMutation, MutationResult } from "../../../../../protocol/runtime/app-service-types.js"
 import type { RuntimePosition } from "../../../../../protocol/runtime/runtime-ui-protocol-types.js"
 import { subscriptionSpendConsentEnvelopeIds, type SubscriptionSpendConsentMutation, type SubscriptionSpendConsentView } from "../../../../../protocol/auth/subscription-spend-consent-protocol-types.js"
+import { createKeyedListSelection } from "../../../../components/modal/select/create-keyed-list-selection.js"
 import type { ModalHandle } from "../../../../components/modal-stack.js"
 import { SUBSCRIPTION_SPEND_CONSENT_COPY } from "../../../../components/modal/modal-copy.js"
 import { createSubscriptionSpendConsentInput } from "./use-subscription-spend-consent-modal.js"
-import { CONSENT_ACTION_CURSOR, type AvailableConsentView, type ConsentSurface, type SubscriptionSpendConsentControlState } from "../../../../modals/auth/subscription-spend-consent-types.js"
+import type { AvailableConsentView, ConsentSurface, SubscriptionSpendConsentControlState } from "../../../../modals/auth/subscription-spend-consent-types.js"
 
 type ConsentMode = AvailableConsentView["accounts"][number]["modes"][number]
 
@@ -13,17 +14,14 @@ function modeAwaitsAnswer(mode: ConsentMode): boolean {
   return mode.decision === "unreviewed"
 }
 
-/** Cursor stops in travel order. Provider Settings puts its action first
+const ACTION_STOP = "action"
+
+/** The highlight's stops in travel order, each paid mode by its own name. Provider Settings puts its action first
  *  because the Models button sits above the rows; the question puts Continue
  *  last because it sits below them. */
-function cursorPositions(modeList: readonly ConsentMode[], surface: ConsentSurface): number[] {
-  const paidModes = modeList.map((_, index) => index)
-  return surface === "settings" ? [CONSENT_ACTION_CURSOR, ...paidModes] : [...paidModes, CONSENT_ACTION_CURSOR]
-}
-
-function normalizeCursor(modeList: readonly ConsentMode[], surface: ConsentSurface, requested: number): number {
-  const positions = cursorPositions(modeList, surface)
-  return positions.includes(requested) ? requested : positions[0] ?? CONSENT_ACTION_CURSOR
+function stopsOf(modeList: readonly ConsentMode[], surface: ConsentSurface): readonly string[] {
+  const paidModes = modeList.map(({ mode }) => mode)
+  return surface === "settings" ? [ACTION_STOP, ...paidModes] : [...paidModes, ACTION_STOP]
 }
 
 /** The evidence a write carries so the service can refuse a decision made on a stale view. */
@@ -33,7 +31,7 @@ interface WriteEvidence {
   readonly envelopeIds: readonly string[]
 }
 
-type DetailState = Extract<SubscriptionSpendConsentControlState, { kind: "detail" }> & WriteEvidence
+type DetailState = Omit<Extract<SubscriptionSpendConsentControlState, { kind: "detail" }>, "cursor"> & WriteEvidence
 type ControllerState = Extract<SubscriptionSpendConsentControlState, { kind: "closed" }> | DetailState
 
 interface SubscriptionSpendConsentControlDeps {
@@ -63,6 +61,11 @@ export interface SubscriptionSpendConsentControl {
 
 export function useSubscriptionSpendConsentControl(deps: SubscriptionSpendConsentControlDeps): SubscriptionSpendConsentControl {
   const [state, setState] = createSignal<ControllerState>({ kind: "closed" })
+  const selection = createKeyedListSelection(() => { const current = state(); return current.kind === "detail" ? stopsOf(modes(current), current.surface) : [] })
+  const shown = createMemo((): SubscriptionSpendConsentControlState => {
+    const current = state()
+    return current.kind === "detail" ? { ...current, cursor: modes(current).findIndex(({ mode }) => mode === selection.key()) } : current
+  })
   let owner: ModalHandle | undefined
   let closeRequested = false
 
@@ -73,11 +76,10 @@ export function useSubscriptionSpendConsentControl(deps: SubscriptionSpendConsen
     closeRequested = false
     // The question opens on the first mode it asks about; Provider Settings opens on its Models button.
     const requested = focusEnvelopeId !== undefined
-      ? account.modes.findIndex((mode) => mode.envelopeId === focusEnvelopeId)
-      : surface === "question" ? account.modes.findIndex(modeAwaitsAnswer) : CONSENT_ACTION_CURSOR
+      ? account.modes.find((mode) => mode.envelopeId === focusEnvelopeId)
+      : surface === "question" ? account.modes.find(modeAwaitsAnswer) : undefined
     setState({
       kind: "detail",
-      cursor: normalizeCursor(account.modes, surface, requested),
       savingEnvelopeIds: [],
       consent: { ...consent, accounts: [account] },
       canonicalConsent: consent,
@@ -85,6 +87,7 @@ export function useSubscriptionSpendConsentControl(deps: SubscriptionSpendConsen
       envelopeIds: subscriptionSpendConsentEnvelopeIds(consent),
       surface,
     })
+    selection.choose(requested?.mode ?? ACTION_STOP)
     owner = nextOwner
   }
 
@@ -101,17 +104,15 @@ export function useSubscriptionSpendConsentControl(deps: SubscriptionSpendConsen
   function moveCursor(offset: -1 | 1): void {
     const current = state()
     if (current.kind !== "detail" || current.savingEnvelopeIds.length > 0) return
-    const positions = cursorPositions(modes(current), current.surface)
-    const position = positions.indexOf(current.cursor)
-    const next = Math.max(0, Math.min(positions.length - 1, position + offset))
-    setState({ ...current, cursor: positions[next] ?? current.cursor })
+    selection.select(Math.max(0, Math.min(stopsOf(modes(current), current.surface).length - 1, selection.cursor() + offset)))
   }
 
   async function toggle(envelopeId: string): Promise<void> {
     const current = state()
     if (current.kind !== "detail" || current.savingEnvelopeIds.length > 0) return
     const mode = modes(current).find((candidate) => candidate.envelopeId === envelopeId)
-    if (!mode) return
+    // A paid mode that took the highlight of one that left is confirmed first, so no key allows what the person did not choose.
+    if (!mode || !selection.claim(stopsOf(modes(current), current.surface).indexOf(mode.mode))) return
     const checked = mode.decision === "accepted"
     const tickOwner = owner
     await commit(current, [envelopeId], checked ? [] : [envelopeId])
@@ -151,7 +152,6 @@ export function useSubscriptionSpendConsentControl(deps: SubscriptionSpendConsen
       canonicalConsent: refreshed.consent,
       snapshotPosition: refreshed.snapshotPosition,
       envelopeIds: subscriptionSpendConsentEnvelopeIds(refreshed.consent),
-      cursor: normalizeCursor(account.modes, pending.surface, pending.cursor),
       savingEnvelopeIds: [],
       feedback: SUBSCRIPTION_SPEND_CONSENT_COPY.mutationFeedback.stale,
     })
@@ -207,7 +207,6 @@ export function useSubscriptionSpendConsentControl(deps: SubscriptionSpendConsen
       consent: { ...consent, accounts: [account] },
       canonicalConsent: consent,
       envelopeIds: subscriptionSpendConsentEnvelopeIds(consent),
-      cursor: normalizeCursor(account.modes, pending.surface, pending.cursor),
       savingEnvelopeIds: [],
     })
   }
@@ -224,10 +223,10 @@ export function useSubscriptionSpendConsentControl(deps: SubscriptionSpendConsen
     await commit(current, reviewed, [], true)
   }
 
-  const handleKey = createSubscriptionSpendConsentInput({ state, toggle, moveCursor, decline, openBrowser: deps.openBrowser })
+  const handleKey = createSubscriptionSpendConsentInput({ state: shown, toggle, moveCursor, decline, openBrowser: deps.openBrowser })
 
   return {
-    state,
+    state: shown,
     openProviderSettings: (consent, snapshotPosition, accountCorrelationId, nextOwner, focusEnvelopeId) => open(consent, snapshotPosition, accountCorrelationId, nextOwner, "settings", focusEnvelopeId),
     openQuestion: (consent, snapshotPosition, accountCorrelationId, nextOwner) => open(consent, snapshotPosition, accountCorrelationId, nextOwner, "question"),
     close,

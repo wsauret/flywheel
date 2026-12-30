@@ -32,7 +32,7 @@ export function McpModal(props: { list: McpList }) {
   })
   const menu = createMemo(() => {
     const row = props.list.selected()
-    return row && !review() && !props.list.description() && !props.list.pending() ? menuActions(row, props.list) : []
+    return row && !review() && !props.list.description() ? menuActions(row, props.list) : []
   })
   const keyWidth = () => Math.max(0, ...menu().map((action) => displayWidth(action.key)))
   const reason = createMemo(() => { const row = props.list.selected(); return row && !review() ? mcpClientReason(row) : undefined })
@@ -43,13 +43,10 @@ export function McpModal(props: { list: McpList }) {
   /** The room of the refusal of a long description, held while there is none, so that no line moves when it shows. */
   const problemHeight = () => wrappedLines(mcpDescriptionProblem("x".repeat(MCP_DESCRIPTION_LIMIT + 1)) ?? "", contentWidth())
   const editTitle = () => `${MCP_DESCRIPTION_FIELD.title}: ${props.list.description()?.name}`
-  /** What the description field or pending operation takes from the list. The field has a blank line, its title and detail, a
-   *  box of three lines, the refusal and the buttons. */
-  const panelHeight = () => {
-    if (props.list.description()) return 5 + wrappedLines(editTitle(), contentWidth()) + wrappedLines(MCP_DESCRIPTION_FIELD.detail, contentWidth()) + problemHeight()
-    const pending = props.list.pending()
-    return pending ? wrappedLines(pending, contentWidth()) : 0
-  }
+  /** What the description field takes from the list: a blank line, its title and detail, a box of three lines, the refusal
+   *  and the buttons. */
+  const panelHeight = () => props.list.description()
+    ? 5 + wrappedLines(editTitle(), contentWidth()) + wrappedLines(MCP_DESCRIPTION_FIELD.detail, contentWidth()) + problemHeight() : 0
   /** The switch line, its description word-wrapped under the label (`modalWidth() - 11` columns), and one blank line. */
   const switchHeight = () => 2 + wrappedLines(MCP_CLAUDE_AI_CONNECTORS.description, Math.max(1, modalWidth() - 11))
   useListSelectionReveal({
@@ -65,7 +62,7 @@ export function McpModal(props: { list: McpList }) {
     },
   })
   return (
-    <ModalFrame title={MCP_COMMAND_NAME} width={modalWidth()} onClose={props.list.close}>
+    <ModalFrame title={MCP_COMMAND_NAME} width={modalWidth()} busy={props.list.pending()} onClose={props.list.close}>
       <box height={1} />
       <box visible={!review()}>
         <Show when={rows()} fallback={<text fg={theme.textMuted}>Loading MCP servers...</text>}>{(servers) => <>
@@ -77,17 +74,16 @@ export function McpModal(props: { list: McpList }) {
                 <Show when={row().description}>{(text) => <box paddingLeft={4}><text fg={theme.textMuted} wrapMode="word">{cursor() === index() ? text() : truncateToWidth(text(), modalWidth() - 10)}</text></box>}</Show>
                 <Show when={cursor() === index() && reason()}>{(text) => <box paddingLeft={4}><text fg={theme.textMuted} wrapMode="word">{text()}</text></box>}</Show>
                 <Show when={cursor() === index()}>
-                  <Key each={menu()} by="key">{(action) => <McpActionLine action={action()} keyWidth={keyWidth()} />}</Key>
+                  <Key each={menu()} by="key">{(action) => <McpActionLine action={action()} keyWidth={keyWidth()} waits={props.list.pending() !== undefined} />}</Key>
                 </Show>
               </box>}</Key>
             </scrollbox>
           </Show>
           <box height={1} />
-          <ClaudeAiConnectorsLine on={props.list.claudeAiConnectors() === true} onToggle={props.list.toggleClaudeAiConnectors} />
+          <ClaudeAiConnectorsLine on={props.list.claudeAiConnectors() === true} waits={props.list.pending() !== undefined} onToggle={props.list.toggleClaudeAiConnectors} />
           <box paddingLeft={5}><text fg={theme.textMuted} wrapMode="word">{MCP_CLAUDE_AI_CONNECTORS.description}</text></box>
         </>}</Show>
       </box>
-      <Show when={props.list.pending()}>{(pending) => <text fg={theme.textMuted} wrapMode="word">{pending()}</text>}</Show>
       <Show when={review()}>{(state) => <box>
         <text fg={theme.text} wrapMode="word">{removal()?.title}</text>
         <scrollbox ref={props.list.attachReview} maxHeight={listMaxHeight() - 2} contentOptions={{ minHeight: 0 }}>
@@ -139,32 +135,32 @@ function menuActions(row: McpStatusRow, list: McpList): readonly McpMenuAction[]
 }
 
 /** One menu line: the key column aligns across lines, and the hover highlight
- *  hugs the text so it never reads as the selected server row. */
-function McpActionLine(props: { action: McpMenuAction; keyWidth: number }) {
+ *  hugs the text so it never reads as the selected server row. While another action runs the line stays, dimmed. */
+function McpActionLine(props: { action: McpMenuAction; keyWidth: number; waits: boolean }) {
   const { theme } = useTheme()
   const hover = useHoverHighlight()
   return (
     <box paddingLeft={3} flexDirection="row">
-      <box flexDirection="row" paddingLeft={1} paddingRight={1} selectable={false} backgroundColor={hover.background()}
+      <box flexDirection="row" paddingLeft={1} paddingRight={1} selectable={false} backgroundColor={props.waits ? undefined : hover.background()}
         {...hover.handlers} onMouseDown={() => props.action.run()}>
-        <text selectable={false} flexShrink={0} fg={theme.primary} attributes={BOLD}>{props.action.key.padEnd(props.keyWidth + 2)}</text>
-        <text selectable={false} minWidth={0} flexShrink={1} wrapMode="word" fg={props.action.destructive ? theme.error : theme.text}>{props.action.label}</text>
+        <text selectable={false} flexShrink={0} fg={props.waits ? theme.textMuted : theme.primary} attributes={BOLD}>{props.action.key.padEnd(props.keyWidth + 2)}</text>
+        <text selectable={false} minWidth={0} flexShrink={1} wrapMode="word" fg={props.waits ? theme.textMuted : props.action.destructive ? theme.error : theme.text}>{props.action.label}</text>
       </box>
     </box>
   )
 }
 
 /** The account switch for claude.ai connectors: its key, its label, and its state, which a click also toggles. */
-function ClaudeAiConnectorsLine(props: { on: boolean; onToggle: () => void }) {
+function ClaudeAiConnectorsLine(props: { on: boolean; waits: boolean; onToggle: () => void }) {
   const { theme } = useTheme()
   const hover = useHoverHighlight()
   return (
     <box paddingLeft={1} flexDirection="row">
-      <box flexDirection="row" paddingLeft={1} paddingRight={1} selectable={false} backgroundColor={hover.background()}
+      <box flexDirection="row" paddingLeft={1} paddingRight={1} selectable={false} backgroundColor={props.waits ? undefined : hover.background()}
         {...hover.handlers} onMouseDown={() => props.onToggle()}>
-        <text selectable={false} flexShrink={0} fg={theme.primary} attributes={BOLD}>{"u  "}</text>
-        <text selectable={false} wrapMode="none" overflow="hidden" fg={theme.text}>{`${MCP_CLAUDE_AI_CONNECTORS.label}  `}</text>
-        <text selectable={false} flexShrink={0} fg={props.on ? theme.success : theme.textMuted}>{props.on ? "On" : "Off"}</text>
+        <text selectable={false} flexShrink={0} fg={props.waits ? theme.textMuted : theme.primary} attributes={BOLD}>{"u  "}</text>
+        <text selectable={false} wrapMode="none" overflow="hidden" fg={props.waits ? theme.textMuted : theme.text}>{`${MCP_CLAUDE_AI_CONNECTORS.label}  `}</text>
+        <text selectable={false} flexShrink={0} fg={props.on && !props.waits ? theme.success : theme.textMuted}>{props.on ? "On" : "Off"}</text>
       </box>
     </box>
   )

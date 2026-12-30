@@ -14,6 +14,8 @@ import { BOLD } from "../../terminal/text-attributes.js"
 
 /** The rows of the result step around its list of models: the result line, the button, and the gaps. */
 const RESULT_CHROME_ROWS = 4
+/** The rows that hold a usual refusal, so that the field stays in place when one shows. */
+const STATUS_ROWS = 2
 
 /** The steps of Add server, or the question before a server's entry is removed. */
 export function ServerDialogView(props: { dialog: ServerDialog; presentation: TextEditorPresentation; width: number; maxHeight: number; onConfirmRemove: () => void; onLeave: () => void }) {
@@ -22,14 +24,14 @@ export function ServerDialogView(props: { dialog: ServerDialog; presentation: Te
     <Switch>
       <Match when={props.dialog.kind === "address" ? props.dialog : undefined}>
         {(step) => {
-          const status = () => step().phase === "checking" ? SERVER_COPY.checking : step().error ?? (step().phase === "searching" ? SERVER_COPY.searching : step().found ? SERVER_COPY.found : undefined)
+          const status = () => step().error ?? (step().phase === "searching" ? SERVER_COPY.searching : step().found ? SERVER_COPY.found : undefined)
           return <ServerForm lead={SERVER_COPY.lead} placeholder={SERVER_COPY.placeholder} presentation={props.presentation} width={props.width}
-            status={status()} problem={step().phase !== "checking" && step().error !== undefined} checking={step().phase === "checking"} footer={AUTH_CONTROL_COPY.add} />
+            status={status()} problem={step().error !== undefined} checking={step().phase === "checking"} footer={AUTH_CONTROL_COPY.add} />
         }}
       </Match>
       <Match when={props.dialog.kind === "key" ? props.dialog : undefined}>
         {(step) => <ServerForm lead={SERVER_COPY.keyLead(step().address, step().profile.displayName)} placeholder={SERVER_COPY.keyPlaceholder} presentation={props.presentation} width={props.width}
-          status={step().checking ? SERVER_COPY.checking : step().answer?.text} problem={!step().checking && step().answer?.problem === true} checking={step().checking} footer={AUTH_CONTROL_COPY.addKey} />}
+          status={step().answer?.text} problem={step().answer?.problem === true} checking={step().checking} footer={AUTH_CONTROL_COPY.addKey} />}
       </Match>
       <Match when={props.dialog.kind === "added" ? props.dialog : undefined}>
         {(added) => <ServerResult added={added()} maxHeight={props.maxHeight} onDone={props.onLeave} />}
@@ -39,10 +41,10 @@ export function ServerDialogView(props: { dialog: ServerDialog; presentation: Te
           <box flexDirection="column" gap={1}>
             <text fg={theme.warning} attributes={BOLD} wrapMode="word">{SERVER_COPY.removeTitle(remove().label)}</text>
             <text fg={theme.text} wrapMode="word">{SERVER_COPY.removeDetail(remove().server)}</text>
-            <Show when={remove().error}>{(error) => <text fg={theme.error} wrapMode="word">{error()}</text>}</Show>
+            <text fg={theme.error} wrapMode="word">{remove().error ?? " "}</text>
             <box flexDirection="row" gap={1}>
-              <Button label={remove().removing ? "Removing..." : SERVER_COPY.removeConfirm} hotkey="y" onPress={props.onConfirmRemove} />
-              <Button label="Cancel" hotkey="esc" muted onPress={props.onLeave} />
+              <Button label={SERVER_COPY.removeConfirm} hotkey="y" disabled={remove().removing} onPress={props.onConfirmRemove} />
+              <Button label="Cancel" hotkey="esc" muted disabled={remove().removing} onPress={props.onLeave} />
             </box>
           </box>
         )}
@@ -51,7 +53,8 @@ export function ServerDialogView(props: { dialog: ServerDialog; presentation: Te
   )
 }
 
-/** One step of Add server: what to type, its field, and what the runtime says about it. */
+/** One step of Add server: what to type, its field, and what the runtime says about it. The last answer stays while the
+ *  server is checked again, and the border says that it is. A check cannot be left, so its keys leave the footer blank. */
 function ServerForm(props: { lead: string; placeholder: string; presentation: TextEditorPresentation; width: number; status: string | undefined; problem: boolean; checking: boolean; footer: string }) {
   const { theme } = useTheme()
   return (
@@ -63,8 +66,8 @@ function ServerForm(props: { lead: string; placeholder: string; presentation: Te
         </box>
         <MaskedLength presentation={props.presentation} />
       </box>
-      <Show when={props.status}>{(text) => <text fg={props.problem ? theme.error : theme.textMuted} wrapMode="word">{text()}</text>}</Show>
-      <Show when={!props.checking}><ModalFooter rows={[props.footer]} align="left" /></Show>
+      <text minHeight={STATUS_ROWS} fg={props.problem ? theme.error : theme.textMuted} wrapMode="word">{props.status ?? " "}</text>
+      <ModalFooter rows={props.checking ? [] : [props.footer]} lines={1} align="left" />
     </box>
   )
 }

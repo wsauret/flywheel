@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type { AuthActionTarget, AuthModalDeps } from "./auth-modal-types.js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
@@ -8,8 +9,6 @@ import type { SettingsEditSpec, SettingsEditResult } from "../../../../modals/se
 type AuthModalAccountActionDeps = Pick<AuthModalDeps, "appService" | "showToast"> & {
   /** The auth of the scope that the modal is for, or undefined while another one stands in. */
   auth: () => RuntimeAuthView | undefined
-  beginAttempt: () => { id: number }
-  settleAttempt: (id: number) => boolean
 }
 
 /** Checks a captured target against the latest publication before a mutation. A login in progress passes
@@ -23,18 +22,19 @@ export function ownsTarget(auth: RuntimeAuthView | undefined, target: AuthAction
  *  runtime owns every credential write and republishes the auth view; each
  *  request names the profile the modal shows. */
 export function createAuthModalAccountActions(deps: AuthModalAccountActionDeps) {
+  const [disconnecting, setDisconnecting] = createSignal(false)
   async function disconnect(target: AuthActionTarget, label: string): Promise<void> {
-    if (!ownsTarget(deps.auth(), target)) return
+    if (disconnecting() || !ownsTarget(deps.auth(), target)) return
     const { providerId, instanceId, profileId } = target
-    const attempt = deps.beginAttempt()
+    setDisconnecting(true)
     try {
       const result = await deps.appService.dispatch({ type: "auth.account.disconnect", providerId, profileId, ...(instanceId === undefined ? {} : { instanceId }) })
       if (!result.ok) throw new Error(result.error)
-      if (!deps.settleAttempt(attempt.id)) return
       deps.showToast({ message: `${label} disconnected`, variant: "success" })
     } catch (err) {
-      if (!deps.settleAttempt(attempt.id)) return
       deps.showToast({ message: `${label} disconnect failed: ${errorMessage(err)}`, variant: "error" })
+    } finally {
+      setDisconnecting(false)
     }
   }
 
@@ -57,5 +57,5 @@ export function createAuthModalAccountActions(deps: AuthModalAccountActionDeps) 
     }
   }
 
-  return { disconnect, renameEdit }
+  return { disconnecting, disconnect, renameEdit }
 }

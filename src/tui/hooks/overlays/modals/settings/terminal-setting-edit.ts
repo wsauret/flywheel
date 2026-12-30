@@ -15,8 +15,8 @@ function pendingKey(id: string, profileId?: string): string {
 }
 
 /** Completes terminal settings edits. Synchronous refusals keep Enter in the
- * field; leaving reports the reason and restores the saved row. Promises own
- * the saving indicator until the durable write settles, even after blur. */
+ * field; leaving reports the reason and restores the saved row. A promise
+ * keeps `busy` until its durable write settles, even after blur. */
 export function createTerminalSettingEdit(deps: {
   target: () => EditTarget | undefined
   draft: () => string
@@ -28,6 +28,7 @@ export function createTerminalSettingEdit(deps: {
   let generation = 0
   let inputAttempted = false
   const saving = (id: string, profileId?: string): boolean => pending().has(pendingKey(id, profileId))
+  const busy = (): boolean => pending().size > 0
   function begin(): void {
     generation++
     inputAttempted = false
@@ -82,5 +83,5 @@ export function createTerminalSettingEdit(deps: {
     if (editor.handleKey(event) === "submit") finish()
     return "edit"
   }
-  return { begin, finish, handleKey, saving, noteInput: () => { inputAttempted = true } }
+  return { begin, finish, handleKey, saving, busy, noteInput: () => { inputAttempted = true } }
 }
