@@ -1,0 +1,168 @@
+src/orchestration/modules/development/definitions/skills/webview-rendering/references/rules.md
+  h_4b47e9e4a8b456 140
+src/protocol/client/chat/transcript-find.ts
+  h_4b47e9e4a8b456 2-3,13-14,17-18,20-26,34-35,39-40,54-58,63,66,68,72-73,78,87,89,92-94,96,110-111,115,118,129
+src/protocol/client/chat/transcript/file-change-body.ts
+  h_4b47e9e4a8b456 350-358,377,388
+src/protocol/client/chat/transcript/transcript-store-paging.ts
+  h_4b47e9e4a8b456 6-7,340-383,418,455-456,465,467,471-476,478
+src/protocol/client/chat/transcript/transcript-store.ts
+  h_4b47e9e4a8b456 95-96,352,354,356,414-415,417,426,429-430,575-576,718-719
+src/protocol/client/chat/transcript/transcript-view.ts
+  h_4b47e9e4a8b456 4,11-16,28-32
+src/protocol/client/session/session-search.ts
+  h_4b47e9e4a8b456 39-40,52,102-103
+src/tui/transcript/transcript-store/create-output-transcript-cache.ts
+  h_4b47e9e4a8b456 13,195-196,214,218,221-222
+tests/unit/protocol/client/chat/transcript/transcript-store-held-body.test.ts
+  h_4b47e9e4a8b456 1-100
+tests/unit/protocol/client/chat/transcript/transcript-store.test.ts
+  h_4b47e9e4a8b456 162-181
+tests/unit/tui/hooks/create-output-transcript-cache-residency.test.ts
+  h_4b47e9e4a8b456 7,50-77
+webview/src/app/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 36,99
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 44
+webview/src/app/composer/composer-commands.test.ts
+  h_4b47e9e4a8b456 428-477
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 166,168,383-384,477-478
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 4,16,75,165,168-175,673,690
+webview/src/app/composer/drafts/person-shell.tsx
+  h_4b47e9e4a8b456 9-10,32,38-40,72,78-79
+webview/src/app/composer/menus/command-panel.tsx
+  h_4b47e9e4a8b456 9,13-14,139
+webview/src/app/composer/menus/mention-panel.tsx
+  h_4b47e9e4a8b456 2,8-10,26-40,42-45,47-50,77-80,84-87,89-91,93,129
+webview/src/app/composer/menus/option-picker-interaction-fixture.tsx
+  h_4b47e9e4a8b456 64
+webview/src/app/composer/menus/option-picker-interaction.test.ts
+  h_4b47e9e4a8b456 188-199
+webview/src/app/sessions/account-arrival.test.ts
+  h_4b47e9e4a8b456 9,47,53,311,349
+webview/src/app/sessions/preview/session-preview-fixture.tsx
+  h_4b47e9e4a8b456 6-7,24,27-28,39-51,146-147,170-178
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 5,102-224,323-324,386
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 2-3,17,24-26,173,177,245-248,253,255-267,272,275-284,286-288,300-305,307-315
+webview/src/app/sessions/rows/account-held-rows.test.ts
+  h_4b47e9e4a8b456 1-114
+webview/src/app/sessions/rows/account-host-fixture.ts
+  h_4b47e9e4a8b456 1-24
+webview/src/app/sessions/rows/account-items.test.ts
+  h_4b47e9e4a8b456 29,38,44,73
+webview/src/app/sessions/rows/account-items.ts
+  h_4b47e9e4a8b456 118-126,128,132
+webview/src/app/sessions/rows/add-project.tsx
+  h_4b47e9e4a8b456 2,5,7-9,20-22,24-27,31-33,47,52,70,73-74,81,91,95
+webview/src/app/sessions/session-browser.tsx
+  h_4b47e9e4a8b456 5,14,23-29,46-49,72-73,101,119,162,169,200,230-231,248,250,284
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 169-171,176,207-208,220-221,228,234-240,243,246-262,268-300
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 13,15,17,23,78-105,108,121,129,135,140-142,144-149,159-170,197-205,218-219,227,232-235,248-249,280
+webview/src/app/sheets/commands/answer-copy.ts
+  h_4b47e9e4a8b456 4
+webview/src/app/sheets/modules/module-menu-rows.ts
+  h_4b47e9e4a8b456 1-2
+webview/src/app/sheets/modules/module-view.tsx
+  h_4b47e9e4a8b456 3-4
+webview/src/app/sheets/providers/profiles-sheet.tsx
+  h_4b47e9e4a8b456 240
+webview/src/app/sheets/settings/setting-rows.tsx
+  h_4b47e9e4a8b456 22
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 282-283,302-304,339
+webview/src/app/sheets/workspace/background-sheet.tsx
+  h_4b47e9e4a8b456 21-22,170
+webview/src/app/sheets/workspace/status-sheet.tsx
+  h_4b47e9e4a8b456 142-146,149,153,168
+webview/src/app/transcript/blocks/agents/agent-group.tsx
+  h_4b47e9e4a8b456 11-14,30-31,44-48,130,133
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 19,29,32,74-75,101-102,211,383,448,454,458,469,478-480,495-496,619,646
+webview/src/app/transcript/blocks/message/image-boxes.tsx
+  h_4b47e9e4a8b456 3,13,18
+webview/src/app/transcript/blocks/text/file-diff.test.ts
+  h_4b47e9e4a8b456 273,277,393,449-450,452,456,496,504
+webview/src/app/transcript/blocks/text/file-diff.tsx
+  h_4b47e9e4a8b456 4-5,7,133,135,156,220-225,234,237-239,268,270-274,303
+webview/src/app/transcript/blocks/text/markdown-view.tsx
+  h_4b47e9e4a8b456 3,5
+webview/src/app/transcript/blocks/text/person-shell.tsx
+  h_4b47e9e4a8b456 6
+webview/src/app/transcript/blocks/text/tool-output.tsx
+  h_4b47e9e4a8b456 5
+webview/src/app/transcript/blocks/tools/tool-settlement-fixture.tsx
+  h_4b47e9e4a8b456 1,3,8,19,23-24,34,38,58-60
+webview/src/app/transcript/blocks/tools/tool-settlement.test.ts
+  h_4b47e9e4a8b456 6-10,206-275
+webview/src/app/transcript/reading/find-bar.test.ts
+  h_4b47e9e4a8b456 2-3,106-326
+webview/src/app/transcript/reading/find-bar.tsx
+  h_4b47e9e4a8b456 1-2,7-10,23-47,69-70,74,92,104,126,131-132,134-158,160,162-188,192-196,216,219,225-240,271,274-275,290,293-316
+webview/src/app/transcript/reading/row-time.tsx
+  h_4b47e9e4a8b456 6
+webview/src/app/transcript/render-continuity.test.ts
+  h_4b47e9e4a8b456 17
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 110,112,135,137,482,516,532
+webview/src/app/transcript/render-ownership.test.ts
+  h_4b47e9e4a8b456 200-209,214,239
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 133,150,592,624,661,725
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 103-104,404
+webview/src/client/input/copy.ts
+  h_4b47e9e4a8b456 1
+webview/src/client/reading/create-reading.ts
+  h_4b47e9e4a8b456 26
+webview/src/client/reading/painted-frame.ts
+  h_4b47e9e4a8b456 3-4
+webview/src/client/reading/session-reading.test.ts
+  h_4b47e9e4a8b456 5
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 10,14,126-128,429
+webview/src/modules/cloud-agents/sheet.tsx
+  h_4b47e9e4a8b456 11
+webview/src/modules/context-view/sheet.tsx
+  h_4b47e9e4a8b456 52,101,189
+webview/src/modules/mcp/sheet.tsx
+  h_4b47e9e4a8b456 7
+webview/src/modules/project-notifications/sheet.tsx
+  h_4b47e9e4a8b456 10
+webview/src/modules/remote/menu.test.ts
+  h_4b47e9e4a8b456 6
+webview/src/modules/remote/sheet.tsx
+  h_4b47e9e4a8b456 9
+webview/src/modules/subscription-usage/stats-sheet.test.tsx
+  h_4b47e9e4a8b456 218-224
+webview/src/modules/subscription-usage/stats-sheet.tsx
+  h_4b47e9e4a8b456 57
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 15
+webview/src/modules/workflows/screen/agent-header.tsx
+  h_4b47e9e4a8b456 10
+webview/src/styles/composer.css
+  h_4b47e9e4a8b456 204,206
+webview/src/styles/find.css
+  h_4b47e9e4a8b456 49-52,59,86-89
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 38-39
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 61,256,267,277-289
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6910ca8c74767a36c9b267bd779a9277602359e7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
