@@ -1,0 +1,32 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 341
+src/orchestration/app-service/account/projects/project-storage.ts
+  h_4b47e9e4a8b456 128-129
+src/protocol/client/chat/chat-open.ts
+  h_4b47e9e4a8b456 2-3,17-20
+src/protocol/client/runtime/connection-failures.ts
+  h_4b47e9e4a8b456 5,74-139
+src/protocol/modules/reclaim-storage.ts
+  h_4b47e9e4a8b456 3,111-158
+src/tui/modules/reclaim-storage/surface.tsx
+  h_4b47e9e4a8b456 4-5,24-26,46-47,49,53-54,73,88
+tests/unit/tui/modules/reclaim-storage/surface.test.tsx
+  h_4b47e9e4a8b456 8,21-22,31-36,43,55,185-203
+webview/src/modules/reclaim-storage/sheet-fixture.ts
+  h_4b47e9e4a8b456 3-4,18-19,25,31,37-43,55,57-58,72
+webview/src/modules/reclaim-storage/sheet.test.ts
+  h_4b47e9e4a8b456 141-187
+webview/src/modules/reclaim-storage/sheet.tsx
+  h_4b47e9e4a8b456 1-2,4,17-18,21-29,38-39,45-49,54,71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6e9aba1861d03827ef52bc094dd0ff682d87689b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
