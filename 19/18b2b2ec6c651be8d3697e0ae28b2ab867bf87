@@ -1,0 +1,122 @@
+webview/src/app/composer/menus/command-panel.tsx
+  h_4b47e9e4a8b456 1,74-75,102,108,115,181,301,440
+webview/src/app/sheets/controls.tsx
+  h_4b47e9e4a8b456 1,4,113-115,122,129,151,160,178,196,199,218
+webview/src/app/sheets/models/model-catalog.ts
+  h_4b47e9e4a8b456 11-15
+webview/src/app/sheets/models/model-sheet.tsx
+  h_4b47e9e4a8b456 200,204-205,215,242
+webview/src/app/sheets/models/models-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 1,20,36,121,167-168
+webview/src/app/sheets/models/models-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 54,63,246-248,334-335,337,339,349
+webview/src/app/sheets/models/models-sheet.tsx
+  h_4b47e9e4a8b456 1,4-5,7,10,18,22-26,28-34,36-41,43-44,47-48,50-70,75-82,90-117,119-127,129-130,133-163,166-174,177-185,190-193,197,199,201-203,208-209,211,214-217,225-229,234-235,237,240,249-259,261,264,266-275,278-281,284-287,292-293,296,301,304-305,307-308,310,312,315,318,333,337-340,343-347,364-365,378-403,413-421
+webview/src/app/sheets/models/seat-switch-fixture.tsx
+  h_4b47e9e4a8b456 97
+webview/src/app/sheets/models/seat-switch.test.ts
+  h_4b47e9e4a8b456 5,141,156-157,192,202,205-207,210-211,218-268
+webview/src/app/sheets/providers/login/browser-login-step.tsx
+  h_4b47e9e4a8b456 3-4
+webview/src/app/sheets/providers/login/login-panel.tsx
+  h_4b47e9e4a8b456 1-117
+webview/src/app/sheets/providers/profiles-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 86-87,152-155,157-162,167-169,213-214,218
+webview/src/app/sheets/providers/profiles-sheet.tsx
+  h_4b47e9e4a8b456 1-2,11,13-14,20-21,24-37,43-56,71-73,75,93-97,108-109,112-118,127,137,155,164-167,169,173,178,182-185,188,198,209,223,231,236,240-250,252-253
+webview/src/app/sheets/providers/provider-models-sheet.tsx
+  h_4b47e9e4a8b456 1,6-8,14,23-32,37-42,47-59,61,63,67-73,76-81,83-103,105,107-108,110-114,120,126-130,134,138,140-150,152,183-184,187-190,193-195,198-199,205-207,209-217,219,221,224-229,231-233,238-243,245-246,249,252,255-256,258,262-267
+webview/src/app/sheets/providers/provider-view-model.ts
+  h_4b47e9e4a8b456 1-3,23-40
+webview/src/app/sheets/providers/providers-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 71,74,118,178
+webview/src/app/sheets/providers/providers-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 170-171,274-276,325-327,335
+webview/src/app/sheets/providers/providers-sheet.tsx
+  h_4b47e9e4a8b456 3,8,11-12,14,17,87-97,104-107,112-114,152,167-168,170,197-198,200,203-204,214-216,218-219,231,245,352,377,380,428-429,436-447,449,472,477,481,502,513-515,519-520,530,543-544,558,564-576
+webview/src/app/sheets/providers/server-panel.test.ts
+  h_4b47e9e4a8b456 3,212-259
+webview/src/app/sheets/providers/server-panel.tsx
+  h_4b47e9e4a8b456 2,6-7,23-25,32,35-36,48-57,64,72,76,81,90,104,119-120
+webview/src/app/sheets/session-switch/session-switch-fixture.tsx
+  h_4b47e9e4a8b456 1-199
+webview/src/app/sheets/session-switch/session-switch.test.ts
+  h_4b47e9e4a8b456 1-560
+webview/src/app/sheets/settings/appearance-fixture.tsx
+  h_4b47e9e4a8b456 19,28-31,45
+webview/src/app/sheets/settings/appearance.test.ts
+  h_4b47e9e4a8b456 182-205
+webview/src/app/sheets/settings/appearance.tsx
+  h_4b47e9e4a8b456 1-2,7,10,95,99-100,102-111
+webview/src/app/sheets/settings/capabilities-sheet.tsx
+  h_4b47e9e4a8b456 1,5,10-11,14-15,17
+webview/src/app/sheets/settings/header-editor-fixture.tsx
+  h_4b47e9e4a8b456 5,27,99-102
+webview/src/app/sheets/settings/header-editor.tsx
+  h_4b47e9e4a8b456 1,3,11,16,41-47,56,70,84,98-99,104,108,112
+webview/src/app/sheets/settings/instructions/built-in-instructions.test.ts
+  h_4b47e9e4a8b456 189-190,193-198
+webview/src/app/sheets/settings/instructions/built-in-instructions.tsx
+  h_4b47e9e4a8b456 109
+webview/src/app/sheets/settings/setting-rows.tsx
+  h_4b47e9e4a8b456 1,56-58,64,93,111-112,165,170,174,201,208,263-264,267-272,287,325,340,489
+webview/src/app/sheets/settings/settings-sheet.tsx
+  h_4b47e9e4a8b456 1,5,12-13,41,49
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 1,133,265-270,278-279,291-317,320,322,324
+webview/src/app/toolbar/readings/header-readings.tsx
+  h_4b47e9e4a8b456 32,116
+webview/src/app/toolbar/readings/header-rows.ts
+  h_4b47e9e4a8b456 4,22-24,27,62,64,109
+webview/src/app/toolbar/readings/reorder.ts
+  h_4b47e9e4a8b456 1,18-19,25,28,49,54,68-69,78
+webview/src/app/toolbar/toolbar-budget.test.tsx
+  h_4b47e9e4a8b456 253-259
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 4,53-57,138-139
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 143,478-481
+webview/src/client/reading/create-reading.ts
+  h_4b47e9e4a8b456 25,38,41,48,52,59
+webview/src/client/session/residents/shown-readings.ts
+  h_4b47e9e4a8b456 28,37,41-42,44,47,49-50
+webview/src/client/session/session-state.ts
+  h_4b47e9e4a8b456 22,66
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 40-41,196-198,512,522,613-614,618-624,649
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 27,46,397
+webview/src/client/session/workspace/session-auth.test.ts
+  h_4b47e9e4a8b456 58
+webview/src/client/session/workspace/session-workspace.ts
+  h_4b47e9e4a8b456 4-5,13,17,27-31
+webview/src/modules/bug-reports/report.ts
+  h_4b47e9e4a8b456 1,35-36,63-67
+webview/src/modules/bug-reports/surfaces-fixture.ts
+  h_4b47e9e4a8b456 17-18,49
+webview/src/modules/bug-reports/surfaces.test.ts
+  h_4b47e9e4a8b456 243-266
+webview/src/modules/bug-reports/surfaces.tsx
+  h_4b47e9e4a8b456 17,23-24
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 17,34,61,145
+webview/src/styles/command-panel.css
+  h_4b47e9e4a8b456 56
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 248-253,406-407
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 53
+webview/src/test-support/provider-models-stability.test.ts
+  h_4b47e9e4a8b456 5,82-142,324,406-412,423-424,463-504
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1918b2b2ec6c651be8d3697e0ae28b2ab867bf87",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
