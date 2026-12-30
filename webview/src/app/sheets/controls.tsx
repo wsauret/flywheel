@@ -137,6 +137,7 @@ export function SheetField(props: {
   let save: typeof props.onCommit
   let resident = true
   let shown: HTMLButtonElement | undefined
+  let field: HTMLInputElement | undefined
   let left = false
   // The input goes away with the edit. Unless the person already moved on, the
   // focus it held returns to the value, so the sheet's keys keep working. Its
@@ -210,13 +211,14 @@ export function SheetField(props: {
           readOnly={props.working}
           placeholder={props.placeholder}
           value={draft()}
-          ref={(element) => queueMicrotask(() => { element.focus(); element.select() })}
+          ref={(element) => { field = element; queueMicrotask(() => { element.focus(); element.select() }) }}
           onInput={(event) => { setTyped(true); setDraft(event.currentTarget.value) }}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === "Escape") { event.preventDefault(); event.stopPropagation(); commit(event.key === "Enter" ? "enter" : "leave") }
           }}
           onFocus={() => { left = false }}
-          onBlur={() => { left = true; commit() }}
+          // A browser blurs a field that its surface hides. The person has not left it, so the draft waits.
+          onBlur={() => { if (field?.closest("[hidden]")) return; left = true; commit() }}
         />
       </Show>
       <Show when={problem()}>{(message) => <span class="sheet-field-problem" role="alert">{message()}</span>}</Show>

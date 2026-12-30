@@ -42,8 +42,10 @@ export function Sheet(props: {
   readonly onClose: () => void
   /** A local page returns before the sheet returns to its origin. */
   readonly onBack?: (() => void) | undefined
-  /** A docked destination keeps its origin mounted without modal isolation. */
+  /** The sheet stays mounted out of sight, without modal isolation, as under a destination that is docked. */
   readonly suspended?: boolean | undefined
+  /** The frame stands as a panel beside the page, which stays in reach. A change keeps the frame and all in it. */
+  readonly docked?: boolean | undefined
   /** A row of controls beside the title: a refresh button, a filter. */
   readonly tools?: JSX.Element
   /** Keep search visible when focus or selection scrolls the results. */
@@ -75,10 +77,11 @@ export function Sheet(props: {
   let body: HTMLDivElement | undefined
   const titleId = createUniqueId()
   const origin = useContext(SheetOrigin)
+  const closeLabel = () => props.docked ? "Close panel" : "Close"
   // A memo, because each run of the trap puts this sheet on top. A run for an unchanged reading, as after a change of
   // the window's width, would take the input from a sheet that this one opened.
   const suspended = createMemo(() => props.suspended)
-  trapFocus(() => suspended() ? undefined : root)
+  trapFocus(() => suspended() ? undefined : root, () => !props.docked)
   const offsets = new Map<string, number>()
   // The new page has rendered when this runs, so its saved offset applies to its own content.
   // A memo, so a page that re-renders under the same name keeps its offset.
@@ -92,7 +95,7 @@ export function Sheet(props: {
   onCleanup(() => props.backdrop?.release())
   return (
     <div
-      class="scrim sheet-scrim"
+      class={props.docked ? "workspace-panel" : "scrim sheet-scrim"}
       classList={{ "scrim-backdrop": props.backdrop !== undefined }}
       data-suspended={props.suspended || undefined}
       onPointerDown={(event) => { taken = event.target === event.currentTarget && props.backdrop?.press(event) === true }}
@@ -101,16 +104,22 @@ export function Sheet(props: {
       onPointerMove={(event) => props.backdrop?.onPointerMove(event)}
       onPointerUp={(event) => props.backdrop?.onPointerUp(event)}
       onPointerCancel={(event) => props.backdrop?.onPointerCancel(event)}
-      onClick={(event) => { if (event.target === event.currentTarget && !taken) props.onClose() }}
+      onClick={(event) => { if (event.target === event.currentTarget && !taken && !props.docked) props.onClose() }}
     >
       <section
         class="sheet"
         classList={{ "sheet-wide": props.wide === true, "sheet-fill": props.fill === true }}
-        role="dialog"
-        aria-modal="true"
+        role={props.docked ? "complementary" : "dialog"}
+        aria-modal={props.docked ? undefined : "true"}
         aria-labelledby={titleId}
         ref={(el) => (root = el)}
-        onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); props.onClose() } }}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return
+          event.preventDefault()
+          // Beside the page, Escape must not also reach the transcript's interrupt.
+          if (props.docked) event.stopPropagation()
+          props.onClose()
+        }}
       >
         <header class="sheet-header">
           <h2 class="sheet-title" id={titleId}>{props.title}<ScopeMark mark={props.mark} /></h2>
@@ -123,7 +132,7 @@ export function Sheet(props: {
               {props.tools}
             </div>
           </Show>
-          <button class="ghost" title="Close" aria-label="Close" onClick={props.onClose}>
+          <button class="ghost" title={closeLabel()} aria-label={closeLabel()} data-autofocus={props.docked ? "" : undefined} onClick={props.onClose}>
             <Icon path={ICONS.close} />
           </button>
         </header>
@@ -282,11 +291,13 @@ export function ReadingView<Value>(props: {
   /** The class of the words of a first read and of its failure, for a region inside the body whose own remarks they
    *  replace. Without it they are the empty state of the whole body. */
   readonly remark?: string
+  /** The frame says nothing about a newer read: the region is out of sight, or a line of its own says it. */
+  readonly quiet?: boolean
   readonly onRetry: () => void
   readonly children: (value: Accessor<Value>) => JSX.Element
 }) {
   // A memo, because the frame reads the mark, and `props.of` of a nested region can throw once the content around it left.
-  const newer = createMemo(() => newerOf(props.of))
+  const newer = createMemo(() => props.quiet ? undefined : newerOf(props.of))
   useContext(ReadingMarks)?.({ newer, retry: () => props.onRetry() })
   // A cleanup of the content runs before the effects of the update that removes it. So a reading that lost its value says
   // so at once, and the end of a hold says so only after what left with it is gone.

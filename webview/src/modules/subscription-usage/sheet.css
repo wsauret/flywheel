@@ -44,6 +44,14 @@
 .usage-detail-group { overflow-wrap: anywhere; }
 .usage-details .sheet-row, .usage-detail-group .sheet-section { min-width: 0; overflow-wrap: anywhere; }
 
+/* A reading of the session that was left. Its text only takes the room that it had, at any width: hidden generated
+   text wraps like the text, and nobody can see, select or hear it. The mark lies over its first line,
+   at the edge where a value ends. */
+.usage-held { display: block; position: relative; }
+.usage-held::after { content: attr(data-held); visibility: hidden; }
+.usage-held > span { position: absolute; }
+:is(.sheet-row-value, .usage-columns) .usage-held > span { right: 0; }
+
 /* History: one chart per window. The line is the window filling, the dashed
    marks are the provider's resets, and the two hairlines are half and full. */
 .usage-charts { display: flex; flex-direction: column; gap: var(--fw-s3); padding: var(--fw-s1) var(--fw-s2); }

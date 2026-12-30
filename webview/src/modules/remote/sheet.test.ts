@@ -29,7 +29,7 @@ const javascript = build.outputs.find((output) => output.kind === "entry-point")
 if (javascript === undefined) throw new Error("SSR build produced no JavaScript entry point")
 const { renderMachinesSheet, renderRemoteSheet }: typeof import("./sheet-fixture.js") = await importBuiltModule(javascript)
 
-const { mountSemanticRows } = await loadSemanticRowsFixture<typeof import("./semantic-rows-fixture.js")>(new URL("semantic-rows-fixture.tsx", import.meta.url))
+const { mountSemanticRows } = await loadSemanticRowsFixture<typeof import("./rows/semantic-rows-fixture.js")>(new URL("rows/semantic-rows-fixture.tsx", import.meta.url))
 
 test("a first project stays selectable when its placement arrives before the open answer", async () => {
   const machine = { runtimeId: "machine", label: "Machine", relay: "https://relay.example", presence: "online" } as const

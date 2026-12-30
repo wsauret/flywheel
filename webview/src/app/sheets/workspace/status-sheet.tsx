@@ -1,15 +1,15 @@
-import { currentOf, shownOf } from "../../../../../src/protocol/client/reading.js"
+import { currentOf, IDLE, newerOf, readingOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/client/reading.js"
 import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
 import { Key } from "@solid-primitives/keyed"
-import { createMemo, createResource, onCleanup, Show, splitProps, type ComponentProps } from "solid-js"
+import { createMemo, For, onCleanup, Show, splitProps, type ComponentProps } from "solid-js"
 import { autoInstallCopy } from "../../../../../src/protocol/client/runtime/copy/runtime-policy-copy.js"
 import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime/copy/update-status-copy.js"
 
-import { readModuleStatusRows, sameModuleStatusScope, type ModuleStatusScope } from "../../../../../src/protocol/client/modules/module-status.js"
 import { pageDomainReader } from "../../../client/domains/module-domain-views.js"
 import { moduleRows } from "../../../../../src/protocol/modules.js"
-import type { ModuleRowAction } from "../../../../../src/protocol/protocol-module.js"
-import type { WebModule } from "../../../web-module.js"
+import type { ModuleRow, ModuleRowAction } from "../../../../../src/protocol/protocol-module.js"
+import { webModuleEnabled, type WebModuleStatus } from "../../../web-module.js"
+import { createReading } from "../../../client/reading/create-reading.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import type { BudgetSummary } from "../../../../../src/protocol/client/host/host-contract.js"
 import { formatSpend, sessionStatusMark } from "../../../../../src/protocol/client/format.js"
@@ -20,8 +20,9 @@ import { runtimeFaultCopy } from "../../../../../src/protocol/client/runtime/cop
 import { actionKey } from "../../../client/action-key.js"
 import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"
 import { useClient } from "../../client-context.js"
-import { SheetRow } from "../sheet.js"
+import { ReadingView, SheetRow } from "../sheet.js"
 import { Icon, ICONS } from "../../controls/icons.js"
+import type { WorkspacePlace } from "../../screens/workspace-navigation.js"
 import { WorkspaceSurface } from "./workspace-surface.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 
@@ -32,42 +33,32 @@ import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/comma
  *  goes looking for them only when something seems off. So they are one list
  *  that answers "what is the state of things", with the row that has a problem
  *  saying so, and the action that fixes it attached to that row. */
-export function StatusSheet(props: { readonly docked?: boolean; readonly onClose?: () => void; readonly onBack?: (() => void) | undefined } = {}) {
+export function StatusSheet(props: { readonly place?: WorkspacePlace } = {}) {
   const client = useClient()
   const state = client.state
   const runtime = createMemo(() => runtimeReading(state().health))
-  const readRestartReadiness = async (): Promise<RestartReadinessRead> => client.connection.query({ type: "restartReadiness" })
-    .then((readiness) => ({ kind: "read" as const, readiness }), (cause: unknown) => ({ kind: "failed" as const, cause: describeFailure(cause) }))
   const selected = () => state().sessionId
   const summary = createMemo(() => summaryOf(state(), selected()))
-  const [detail] = createResource(selected, (sessionId) =>
-    client.connection.query({ type: "sessionDetail", sessionId }).then((result) => result.view, () => undefined))
-  const selectedDetail = () => detail()?.id === selected() ? detail() : undefined
-  const statusScope = createMemo<ModuleStatusScope, undefined>(() => ({ sessionId: state().sessionId, profileId: currentOf(state().authStatus)?.value.auth.profile.id, moduleIds: state().settings?.moduleIds ?? client.modules.map((module) => module.id) }), undefined, { equals: sameModuleStatusScope })
-  let generation = 0
-  let mounted = true
-  const question = new AbortController()
-  onCleanup(() => { mounted = false; generation += 1; question.abort() })
-  const [queriedRows] = createResource(statusScope, async (scope) => {
-    const request = ++generation
-    const rows = await readModuleStatusRows(client.modules, scope, (module: WebModule, sessionId) => module.status?.(client.connection, sessionId), (module, error) => {
-      if (mounted && request === generation && statusScope() === scope) client.report("warning", `The ${module.id} module could not read its status: ${describeFailure(error)}`)
-    }, () => state().health.kind !== "faulted")
-    return { scope, rows }
+  const detail = createReading(client.connection, () => {
+    const sessionId = selected()
+    return sessionId === undefined ? undefined : { key: sessionId, read: async () => (await client.connection.query({ type: "sessionDetail", sessionId })).view }
   })
-  const rows = () => {
-    const result = queriedRows()
-    return [...moduleRows("status", pageDomainReader(state), state().settings?.moduleIds), ...(!queriedRows.loading && result?.scope === statusScope() ? result.rows : [])]
-  }
+  const selectedDetail = () => currentOf(detail.held())?.value
+  const question = new AbortController()
+  onCleanup(() => question.abort())
+  const reporting = createMemo(() => client.modules.filter((module) => module.status !== undefined && webModuleEnabled(module.id, state().settings?.moduleIds)), undefined, {
+    equals: (before, after) => before.length === after.length && before.every((module, index) => module === after[index]),
+  })
   const runAction = (action: ModuleRowAction) => {
-    if (!props.docked) client.closeSheet()
+    if (!props.place?.docked) client.closeSheet()
     if (action.kind === "command") client.actions.invokeCommand(action.id)
     else client.openSurface(action.id)
   }
 
   const action = createMemo(() => serviceRestartStatus(client))
-  const [readiness] = createResource(() => !action().working, readRestartReadiness)
-  const restart = createMemo(() => restartReading(readiness(), action()))
+  // While a restart runs, the row says so, and the service that answers after it is another one.
+  const readiness = createReading<RuntimeRestartReadiness>(client.connection, () => ({ key: "service", read: action().working ? undefined : () => client.connection.query({ type: "restartReadiness" }) }))
+  const restart = createMemo(() => restartReading(readiness.held(), action()))
   const updates = () => {
     const update = state().update
     return update ? describeUpdateStatus(update.status) : ""
@@ -77,9 +68,12 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
     return policy ? autoInstallCopy(policy).summary : ""
   }
 
-  const scopedBudget = createMemo(() => {
-    const detailBudget = selectedDetail()?.budget
-    return detailBudget === undefined || detailBudget === null ? detailBudget : state().budget
+  // The page holds the selected session's totals. Its detail only says that they could not be read, so the rows stay
+  // while it is read, and say that the totals load until they are here.
+  const scopedBudget = createMemo<BudgetSummary | undefined>(() => {
+    if (selected() === undefined || selectedDetail()?.budget === null) return undefined
+    const unread = selectedDetail() === undefined && detail.held().kind !== "failed"
+    return state().budget ?? (unread ? { totalsLoading: true, compactionThreshold: undefined } : undefined)
   })
   const sessionState = () => sessionStatusMark(selectedDetail()?.source, summary()?.working, state().activity)
   // The mark stands beside each row's name, where it comes and goes without
@@ -87,8 +81,7 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
   const updating = () => { const budget = scopedBudget(); return budget?.totalsLoading === false && budget.totalsUpdating === true }
 
   return (
-    <WorkspaceSurface title={KERNEL_COMMAND_NAMES.status} docked={props.docked} onClose={props.onClose ?? client.closeSheet}
-      tools={<Show when={props.onBack}>{back => <button class="ghost-text" onClick={() => back()()}>Back to Settings</button>}</Show>}>
+    <WorkspaceSurface title={KERNEL_COMMAND_NAMES.status} place={props.place} onClose={client.closeSheet}>
         <div class="sheet-section">{`This ${sessionNoun(summary()?.kind)}`}</div>
         <Show when={state().sessionId} fallback={<SheetRow label="No session selected" />}>
           {(sessionId) => (
@@ -108,10 +101,8 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
         <div class="sheet-section">Project</div>
         <StatusRow label="Sessions" value={`${state().sessions.filter((session) => session.active).length} open · ${state().sessions.length} total`} onClick={() => client.openSheet("sessions")} />
         <Show when={state().projectRoot}>{(root) => <StatusRow copy label="Project root" detail={root()} />}</Show>
-        <Key each={rows()} by="id">{(row) => (
-          <StatusRow label={row().label} value={row().value} detail={row().hint} tone={row().tone === "warning" ? "warn" : undefined}
-            onClick={row().action && (() => { const current = row().action; if (current) runAction(current) })} />
-        )}</Key>
+        <Key each={moduleRows("status", pageDomainReader(state), state().settings?.moduleIds)} by="id">{(row) => <ModuleStatusRow row={row()} onAction={runAction} />}</Key>
+        <For each={reporting()}>{(module) => <Show when={module.status}>{(status) => <ModuleStatusRows status={status()} onAction={runAction} />}</Show>}</For>
 
         <div class="sheet-section">Application</div>
         {/* Reserve both readings before the update and readiness arrive. */}
@@ -144,6 +135,45 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
   )
 }
 
+/** What one module's status query answers. Each module reads on its own, so a module that turns on or off, or that
+ *  fails, changes no row of another. */
+function ModuleStatusRows(props: { readonly status: WebModuleStatus; readonly onAction: (action: ModuleRowAction) => void }) {
+  const client = useClient()
+  const reading = createReading<readonly ModuleRow[]>(client.connection, () => {
+    const { status } = props
+    if ("refresh" in status) return { key: "workspace", read: async () => { await status.refresh(client.connection); return [] } }
+    const { sessionId, authStatus } = client.state()
+    const auth = readingOf(authStatus)
+    return {
+      key: `${sessionId ?? ""}/${auth.kind === "ready" ? auth.value.auth.profile.id : ""}`,
+      // The rows wait for the profile of a new session, or its answer would start a second read. A profile that cannot
+      // be read holds nothing back.
+      read: auth.kind === "reading" || auth.kind === "delayed" ? undefined : () => status.rows(client.connection, sessionId),
+    }
+  })
+  // A refresh answers no rows, so only its failure takes a line.
+  const shown = (): Held<readonly ModuleRow[]> => {
+    const held = reading.held()
+    return "refresh" in props.status && (held.kind === "reading" || held.kind === "delayed") ? IDLE : held
+  }
+  const remarks = () => shown().kind !== "ready" && shown().kind !== "idle"
+  return (
+    // The words of a first read or of its failure are the text of one row.
+    <div classList={{ "sheet-row": remarks() }}>
+      <ReadingView of={shown()} what={props.status.what} remark="sheet-row-detail" onRetry={() => { void reading.refresh() }}>{(rows) =>
+        <Key each={rows()} by="id">{(row) => <ModuleStatusRow row={row()} waiting={standsIn(shown())} onAction={props.onAction} />}</Key>
+      }</ReadingView>
+    </div>
+  )
+}
+
+/** A row of another session or profile stands in until its own answers, and its action waits (PI-INTERACTION-298). */
+function ModuleStatusRow(props: { readonly row: ModuleRow; readonly waiting?: boolean; readonly onAction: (action: ModuleRowAction) => void }) {
+  return (
+    <StatusRow label={props.row.label} value={props.row.value} detail={props.row.hint} tone={props.row.tone === "warning" ? "warn" : undefined} disabled={props.waiting}
+      onClick={props.row.action && (() => { const { action } = props.row; if (action && !props.waiting) props.onAction(action) })} />
+  )
+}
 type StatusRowProps = Omit<ComponentProps<typeof SheetRow>, "label" | "value" | "detail"> & {
   readonly label: string
   readonly value?: string
@@ -201,11 +231,6 @@ function runtimeReading(health: RuntimeHealth): RuntimeReading {
   return { value: problem.title, tone, reconnect: health.kind === "faulted" }
 }
 
-/** The restart readiness as the sheet read it, or why it could not. */
-type RestartReadinessRead =
-  | { readonly kind: "read"; readonly readiness: RuntimeRestartReadiness }
-  | { readonly kind: "failed"; readonly cause: string }
-
 /** The Restart row, which is always there, and its status line, which
  *  always holds one sentence, so a state change only rewrites that
  *  sentence. A service that nothing would start again, and a
@@ -217,12 +242,14 @@ interface RestartReading {
   readonly disabled: boolean
 }
 
-function restartReading(read: RestartReadinessRead | undefined, { working, notice }: ReturnType<typeof serviceRestartStatus>): RestartReading {
+function restartReading(held: Held<RuntimeRestartReadiness>, { working, notice }: ReturnType<typeof serviceRestartStatus>): RestartReading {
   if (working) return { detail: notice?.kind === "restarting" ? notice.message : "Checking restart readiness…", working: true, disabled: true }
-  if (read?.kind === "failed") return { detail: restartReadinessUnknownReason(read.cause), working: false, disabled: true }
-  if (read?.readiness.kind === "unavailable") return { detail: read.readiness.reason, working: false, disabled: true }
+  const latest = newerOf(held) ?? held
+  if (latest.kind === "failed") return { detail: restartReadinessUnknownReason(describeFailure(latest.cause)), working: false, disabled: true }
+  const readiness = shownOf(held)
+  if (readiness?.kind === "unavailable") return { detail: readiness.reason, working: false, disabled: true }
   if (notice?.kind === "failed") return { detail: `Could not restart: ${notice.reason}`, tone: "warn", working: false, disabled: false }
-  if (!read) return { detail: "Checking restart readiness…", working: false, disabled: true }
+  if (readiness === undefined) return { detail: "Checking restart readiness…", working: false, disabled: true }
   return { detail: "Restarts the background service. Every client reconnects on its own.", working: false, disabled: false }
 }
 

@@ -3,3 +3,5 @@
 .remote-pairing-link { overflow-wrap: anywhere; }
 .remote-notice { display: block; }
 .remote-notice.warn { color: var(--fw-warning); }
+/* The sheet footer sets its controls at the end. A reason is text, so it takes the whole width. */
+.remote-problem { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }

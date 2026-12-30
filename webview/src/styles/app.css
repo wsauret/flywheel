@@ -3,8 +3,9 @@
 
 .client {
   position: relative;
-  display: flex;
-  flex-direction: column;
+  /* A module's notice above the content, and a docked workspace panel beside it. */
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto;
   height: 100dvh;
   padding-top: env(safe-area-inset-top, 0px);
   box-sizing: border-box;
@@ -17,10 +18,11 @@
   container-name: client;
 }
 
+:where(.client) > * { grid-column: 1 / -1; }
 .client-content {
+  grid-area: 2 / 1;
   position: relative;
   display: flex;
-  flex: 1;
   min-height: 0;
   min-width: 0;
 }

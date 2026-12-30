@@ -39,8 +39,8 @@ test("side question: streaming preserves an earlier selection and scroll; action
     assert.match(mounted.text(), /Prior answer/)
     assert.equal(mounted.input(), input)
     assert.equal(mounted.inFooter("button", "Keep as new session"), true)
-    assert.equal(mounted.inFooter("p", "Answering…"), true)
-    assert.equal(mounted.inFooter("button", "Stop"), true)
+    assert.equal(mounted.inFooter("p", "A newer question is running."), true)
+    assert.doesNotMatch(mounted.text(), /Stop|Answering/)
     assert.equal(mounted.offset(), 42)
     mounted.click("Copy")
     await mounted.ready()
@@ -111,7 +111,7 @@ test("side question: explicit close and scope changes stop only the held request
   for (const action of ["Stop", "Escape", "dispose", "leave", "disable"] as const) {
     const mounted = mountSideQuestion(running)
     await mounted.ready()
-    if (action === "Escape" || action === "Stop") mounted.click("Previous")
+    if (action === "Escape") mounted.click("Previous")
     if (action === "Escape") mounted.escape()
     else if (action === "dispose") mounted.dispose()
     else if (action === "leave") mounted.leave()
@@ -169,5 +169,97 @@ test("side question: a refused submission keeps the draft for retry with Enter, 
     await mounted.ready()
     assert.deepEqual(mounted.mutations[1], { type: "side-question.ask", sessionId: "parent", question: "Explain" })
     assert.equal(mounted.mutations.length, 2)
+  } finally { mounted.dispose() }
+})
+
+test("side question: the answer that a person reads stays when another client asks", async () => {
+  const finished: SideQuestionView = { revision: 2, exchanges: [{ id: "old", question: "Earlier", answer: "Prior answer" }], current: null }
+  const mounted = mountSideQuestion(finished)
+  try {
+    await mounted.ready()
+    mounted.scroll(42)
+    const other = { id: "other", question: "Theirs?", answer: "", state: "running" } as const
+    const failed = { ...other, state: "error", error: "Provider refused" } as const
+    for (const [view, status] of [
+      [{ ...finished, revision: 3, current: other }, "A newer question is running."],
+      [{ ...finished, revision: 4, current: failed }, ""],
+      [{ revision: 5, current: null, exchanges: [...finished.exchanges, { id: "other", question: "Theirs?", answer: "Their answer" }] }, ""],
+    ] as const) {
+      mounted.publish(view)
+      await mounted.ready()
+      assert.equal(mounted.inFooter("p", status), true)
+      assert.doesNotMatch(mounted.text(), /Stop/)
+      assert.match(mounted.text(), /Prior answer/)
+      assert.doesNotMatch(mounted.text(), /Theirs\?|Their answer/)
+      assert.match(mounted.text(), /1 of 2/)
+      assert.equal(mounted.offset(), 42)
+    }
+    mounted.publish({ ...finished, revision: 6, current: other })
+    await mounted.ready()
+    mounted.click("Next")
+    assert.match(mounted.text(), /Theirs\?/)
+    assert.equal(mounted.inFooter("p", "Waiting for answer…"), true)
+    assert.deepEqual(mounted.mutations, [])
+    mounted.click("Stop")
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [{ type: "side-question.stop", sessionId: "parent", requestId: "other" }])
+  } finally { mounted.dispose() }
+})
+
+test("side question: Escape and leaving do not stop another client's question that the sheet never showed", async () => {
+  for (const action of ["escape", "leave"] as const) {
+    const mounted = mountSideQuestion({ ...running, current: null })
+    try {
+      await mounted.ready()
+      mounted.publish(running)
+      await mounted.ready()
+      assert.equal(mounted.inFooter("p", "A newer question is running."), true)
+      mounted[action]()
+      await mounted.ready()
+      assert.equal(mounted.closed(), 1)
+      assert.deepEqual(mounted.mutations, [])
+    } finally { mounted.dispose() }
+  }
+})
+
+test("side question: Escape and leaving stop the person's own question that runs behind an earlier answer", async () => {
+  for (const action of ["escape", "leave"] as const) {
+    const finished: SideQuestionView = { revision: 2, exchanges: [{ id: "first", question: "First", answer: "First answer" }, ...running.exchanges], current: null }
+    const mounted = mountSideQuestion(finished, Promise.resolve({ ok: true, requestId: "live" }))
+    try {
+      mounted.ask("Now?")
+      await mounted.ready()
+      mounted.click("Previous")
+      mounted.publish({ ...finished, current: running.current })
+      await mounted.ready()
+      assert.match(mounted.text(), /First answer/)
+      mounted[action]()
+      await mounted.ready()
+      assert.deepEqual(mounted.mutations, [
+        { type: "side-question.ask", sessionId: "parent", question: "Now?" },
+        { type: "side-question.stop", sessionId: "parent", requestId: "live" },
+      ])
+    } finally { mounted.dispose() }
+  }
+})
+
+test("side question: no action takes the place of another when an answer starts or lands", async () => {
+  const waiting: SideQuestionView = { revision: 1, exchanges: [], current: { id: "live", question: "Now?", answer: "", state: "running" } }
+  const mounted = mountSideQuestion(waiting)
+  try {
+    await mounted.ready()
+    const actions = () => mounted.actions()
+    const [clear] = actions()
+    assert.equal(clear, "Clear")
+    assert.ok(!actions().includes("Stop"), "Stop stands beside the words of the running answer")
+    const stop = mounted.stopPlace()
+    mounted.publish({ ...waiting, current: { ...waiting.current!, answer: "Partial" } })
+    await mounted.ready()
+    assert.deepEqual(actions(), ["Clear", "Copy"])
+    assert.equal(mounted.stopPlace(), stop)
+    mounted.publish({ revision: 2, current: null, exchanges: [{ id: "live", question: "Now?", answer: "Partial" }] })
+    await mounted.ready()
+    assert.deepEqual(actions(), ["Clear", "Copy", "Keep as new session"])
+    assert.ok(stop?.isConnected, "the line that held Stop keeps its height")
   } finally { mounted.dispose() }
 })

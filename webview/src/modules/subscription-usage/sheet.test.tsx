@@ -202,3 +202,155 @@ test("Usage keeps the pay-per-use line of an API key through an equal reading an
     assert.doesNotMatch(mounted.text(), /Pay per use, no plan limit/)
   } finally { mounted.dispose() }
 })
+
+/** Whether nothing around a node hides it. */
+const visible = (node: { readonly properties: { readonly [name: string]: unknown }; readonly parent?: unknown } | undefined): boolean => {
+  for (let at: unknown = node; typeof at === "object" && at !== null; at = "parent" in at ? at.parent : undefined) {
+    if ("properties" in at && typeof at.properties === "object" && at.properties !== null && "hidden" in at.properties && at.properties.hidden === true) return false
+  }
+  return node !== undefined
+}
+
+test("a Usage view keeps the last one on screen until it is read, and a return finds its open rows and its place", async () => {
+  const { mountUsageSheet } = await fixture
+  const spend = [Promise.withResolvers<UsageSpendResult>(), Promise.withResolvers<UsageSpendResult>()]
+  let reads = 0
+  const mounted = mountUsageSheet({ accounts: async () => usageAccounts, spend: () => spend[reads++]!.promise })
+  try {
+    await mounted.settle()
+    const account = mounted.row("ChatGPT Work")
+    const body = mounted.elements().find(node => String(node.properties.class).includes("sheet-body"))
+    assert.ok(account && body && typeof body.properties.onScroll === "function")
+    const scrollTo = (top: number) => { body.scrollTop = top; if (typeof body.properties.onScroll === "function") body.properties.onScroll() }
+    scrollTo(300)
+    mounted.choose("Usage view", "Spend"); await mounted.settle()
+    assert.equal(mounted.chosen("Usage view"), "Spend", "the chosen view shows at once")
+    assert.ok(account.isConnected && visible(account), "the accounts stay until the spend is read")
+    assert.equal(body.scrollTop, 300)
+    assert.deepEqual(mounted.status(), { text: "Reading…", warn: false })
+    spend[0]!.resolve(usageSpend); await mounted.settle()
+    assert.ok(!visible(account))
+    assert.equal(body.scrollTop, 0)
+    const model = mounted.elements().find(node => node.tag === "details" && node.textContent.includes("gpt-5-mini"))
+    assert.ok(model && visible(model))
+    model.properties.open = true
+    scrollTo(20)
+    mounted.choose("Usage view", "Accounts"); await mounted.settle()
+    assert.equal(mounted.row("ChatGPT Work"), account, "the view is not built again")
+    assert.ok(visible(account) && !visible(model))
+    assert.equal(body.scrollTop, 300)
+    // The return shows the held spend while the new read runs.
+    mounted.choose("Usage view", "Spend"); await mounted.settle()
+    assert.equal(reads, 2)
+    assert.ok(model.isConnected && visible(model) && model.properties.open === true)
+    assert.equal(body.scrollTop, 20)
+  } finally { mounted.dispose() }
+})
+
+test("a Usage view that cannot be read takes the last one's place with the reason and Retry", async () => {
+  const { mountUsageSheet } = await fixture
+  let spend: () => Promise<UsageSpendResult> = async () => { throw new Error("Usage ledger is locked") }
+  const mounted = mountUsageSheet({ accounts: async () => usageAccounts, spend: () => spend() })
+  try {
+    await mounted.settle()
+    mounted.choose("Usage view", "Spend"); await mounted.settle()
+    assert.ok(!visible(mounted.row("ChatGPT Work")))
+    assert.match(mounted.text(), /Could not read usage: Usage ledger is locked/)
+    spend = async () => usageSpend
+    mounted.clickButton(["Retry"]); await mounted.settle()
+    assert.match(mounted.text(), /\$5\.85/)
+  } finally { mounted.dispose() }
+})
+
+/** The accounts of the default profile `profileId`: one login, named after it, with a banked reset. */
+function accountsOf(profileId: string): UsageAccountsResult {
+  const account = usageAccounts.sources[0]
+  assert.ok(account?.kind === "subscription")
+  return { ...usageAccounts, profileId, sources: [{ ...account, label: `${profileId} login`, bankedResets: { availableCount: 1, credits: [{ title: "Full reset" }] } }] }
+}
+const checkOf = ({ profileId, authorityIncarnation, revision, generation, asOf }: UsageAccountsResult): UsageMutationResult => ({ ok: true, usage: { profileId, authorityIncarnation, revision, generation, asOf } })
+
+test("a change of the default profile holds its accounts without their actions, shows only the last answer, and removes them when a read fails", async () => {
+  const { mountUsageSheet } = await fixture
+  jest.useFakeTimers()
+  let profile = "home"
+  let answer = async () => accountsOf("home")
+  const mounted = mountUsageSheet({ accounts: () => answer(), metadata: async () => ({ ...accountsOf(profile), kind: "usage.metadata" }), check: async () => checkOf(accountsOf(profile)) })
+  const apply = () => mounted.elements().find(node => node.tag === "button" && node.textContent === "Apply reset")
+  const poll = async () => { jest.advanceTimersByTime(5_000); await mounted.settle() }
+  try {
+    await mounted.settle()
+    mounted.row("home login")?.click()
+    const held = apply()
+    assert.ok(held)
+    const work = Promise.withResolvers<UsageAccountsResult>()
+    profile = "work"
+    answer = () => work.promise
+    await poll()
+    assert.ok(held.isConnected)
+    held.click(); await mounted.settle()
+    assert.equal(mounted.asked(), 0, "no question names an account of the profile that was left")
+    const lab = Promise.withResolvers<UsageAccountsResult>()
+    profile = "lab"
+    answer = () => lab.promise
+    mounted.refresh(); await mounted.settle()
+    work.resolve(accountsOf("work")); await mounted.settle()
+    assert.doesNotMatch(mounted.text(), /work login/)
+    assert.match(mounted.text(), /home login/)
+    lab.resolve(accountsOf("lab")); await mounted.settle()
+    assert.match(mounted.text(), /lab login/)
+    assert.doesNotMatch(mounted.text(), /home login|work login/)
+    apply()?.click(); await mounted.settle()
+    assert.equal(mounted.asked(), 1)
+    profile = "home"
+    answer = async () => { throw new Error("Usage ledger is locked") }
+    await poll()
+    assert.doesNotMatch(mounted.text(), /lab login/)
+    assert.match(mounted.text(), /Could not read usage: Usage ledger is locked/)
+    answer = async () => accountsOf("home")
+    mounted.clickButton(["Retry"]); await mounted.settle()
+    assert.match(mounted.text(), /home login/)
+  } finally { mounted.dispose(); jest.useRealTimers() }
+})
+
+test("accounts wait when another Usage view was answered for another default profile", async () => {
+  const { mountUsageSheet } = await fixture
+  let profile = "home"
+  let answer = async () => accountsOf("home")
+  const mounted = mountUsageSheet({ accounts: () => answer(), spend: async () => ({ ...usageSpend, profileId: profile }), check: async () => checkOf(accountsOf(profile)) })
+  try {
+    await mounted.settle()
+    mounted.row("home login")?.click()
+    const apply = mounted.elements().find(node => node.tag === "button" && node.textContent === "Apply reset")
+    assert.ok(apply)
+    profile = "work"
+    mounted.choose("Usage view", "Spend"); await mounted.settle()
+    assert.match(mounted.text(), /\$5\.85/)
+    const late = Promise.withResolvers<UsageAccountsResult>()
+    answer = () => late.promise
+    mounted.choose("Usage view", "Accounts"); await mounted.settle()
+    assert.ok(apply.isConnected)
+    apply.click(); await mounted.settle()
+    assert.equal(mounted.asked(), 0)
+    late.resolve(accountsOf("work")); await mounted.settle()
+    assert.match(mounted.text(), /work login/)
+  } finally { mounted.dispose() }
+})
+
+test("a chat of another profile changes nothing in Usage, which reads the default profile", async () => {
+  const { mountUsageSheet } = await fixture
+  let reads = 0
+  const mounted = mountUsageSheet({ accounts: async () => { reads += 1; return accountsOf("home") }, check: async () => checkOf(accountsOf("home")) })
+  try {
+    await mounted.settle()
+    const before = reads
+    const account = mounted.row("home login")
+    assert.ok(account)
+    mounted.profile("work"); await mounted.settle()
+    assert.equal(reads, before)
+    assert.ok(account.isConnected)
+    account.click()
+    mounted.elements().find(node => node.tag === "button" && node.textContent === "Apply reset")?.click(); await mounted.settle()
+    assert.equal(mounted.asked(), 1)
+  } finally { mounted.dispose() }
+})

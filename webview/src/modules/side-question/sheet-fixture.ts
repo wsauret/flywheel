@@ -80,6 +80,10 @@ export function mountSideQuestion(view: SideQuestionView | null, response?: Prom
       escape() { event(find("section"), "onKeyDown", { key: "Escape" }) },
       scroll(value: number) { body().scrollTop = value; event(body(), "onScroll") },
       offset: () => body().scrollTop,
+      /** The buttons of the actions row, in their order. */
+      actions: () => nodes(nodes(root).findLast((item) => item.tag === "div" && item.properties.class === "side-question-actions") ?? root).filter((item) => item.tag === "button").map(textContent),
+      /** What Stop stands in. */
+      stopPlace: () => find("button", "Stop").parent,
       async ready() { for (let i = 0; i < 8; i += 1) await Promise.resolve() },
       dispose() { disposeRoot(); Reflect.deleteProperty(globalThis, "__sideQuestionClient") },
     }

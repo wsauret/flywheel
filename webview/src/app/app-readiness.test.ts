@@ -9,6 +9,7 @@ import { UNKNOWN_COMMAND_NOTICE } from "../../../src/protocol/client/commands/sl
 const fixture: typeof import("./app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
 type Mounted = ReturnType<typeof fixture.mountAppReadiness>
 const find = (mounted: Mounted, name: string) => mounted.elements().find(node => String(node.properties.class).split(" ").includes(name))
+const panelBody = (mounted: Mounted) => mounted.elements().find(node => String(node.properties.class).split(" ").includes("sheet-body") && node.closest(".workspace-panel"))
 const settle = async () => { for (let turn = 0; turn < 12; turn++) await Promise.resolve() }
 
 for (const { name, catalog, moduleIds } of commandCatalogs()) {
@@ -347,7 +348,7 @@ test("App keeps the wide navigation and selected workspace through expiry of the
     const rail = find(mounted, "rail")
     const resizer = find(mounted, "rail-resizer")
     const panel = find(mounted, "workspace-panel")
-    const panelScroller = find(mounted, "workspace-panel-body")
+    const panelScroller = panelBody(mounted)
     const search = mounted.elements().find(node => node.tag === "input" && node.properties.type === "search")
     const scroller = find(mounted, "rail-list")
     const row = find(mounted, "session-row")
@@ -366,7 +367,7 @@ test("App keeps the wide navigation and selected workspace through expiry of the
       assert.equal(find(mounted, "rail"), rail)
       assert.equal(find(mounted, "rail-resizer"), resizer)
       assert.equal(find(mounted, "workspace-panel"), panel)
-      assert.equal(find(mounted, "workspace-panel-body"), panelScroller)
+      assert.equal(panelBody(mounted), panelScroller)
       assert.equal(panelScroller.scrollTop, 127)
       assert.ok(mounted.elements().includes(search))
       assert.equal(search.properties.value, "Chat")
