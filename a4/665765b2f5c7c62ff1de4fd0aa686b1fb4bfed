@@ -1,0 +1,330 @@
+src/orchestration/modules/cloud-agents/cli/verbs.ts
+  h_4b47e9e4a8b456 5
+src/orchestration/modules/remote/relay-control-channel.ts
+  h_4b47e9e4a8b456 7
+src/protocol/client/chat/transcript/transcript-store-paging.ts
+  h_4b47e9e4a8b456 6
+src/protocol/client/chat/transcript/transcript-view.ts
+  h_4b47e9e4a8b456 4
+src/protocol/client/projects/account-projects-reader.ts
+  h_4b47e9e4a8b456 4
+src/protocol/client/runtime/background-reads.ts
+  h_4b47e9e4a8b456 1
+src/protocol/client/runtime/connection-failures.ts
+  h_4b47e9e4a8b456 1
+src/protocol/client/runtime/connection.ts
+  h_4b47e9e4a8b456 25
+src/protocol/client/runtime/held-view.ts
+  h_4b47e9e4a8b456 7
+src/protocol/client/session/account-feed-reader.ts
+  h_4b47e9e4a8b456 2
+src/protocol/client/session/open-session-keeper.ts
+  h_4b47e9e4a8b456 3
+src/protocol/client/work/workflow/workflow-agent-labels.ts
+  h_4b47e9e4a8b456 2
+src/protocol/client/work/workflow/workflow-model-settings.ts
+  h_4b47e9e4a8b456 14
+src/protocol/client/work/workflow/workflow-readings.ts
+  h_4b47e9e4a8b456 8
+src/protocol/modules/cloud-agents/surface-driver.ts
+  h_4b47e9e4a8b456 5-14,21-23,74,89
+src/protocol/modules/cloud-agents/surface.ts
+  h_4b47e9e4a8b456 4
+src/protocol/modules/remote/relay-client.ts
+  h_4b47e9e4a8b456 6
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 1,501-513
+src/tui/child-viewer/child-readings.ts
+  h_4b47e9e4a8b456 1
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 6
+src/tui/child-viewer/child-session-viewer.tsx
+  h_4b47e9e4a8b456 19
+src/tui/components/composer/composer-types.ts
+  h_4b47e9e4a8b456 2
+src/tui/components/composer/suggestions/create-mention-suggestions.ts
+  h_4b47e9e4a8b456 5
+src/tui/components/modal/reading-retry.ts
+  h_4b47e9e4a8b456 1
+src/tui/components/modal/reading-view.tsx
+  h_4b47e9e4a8b456 5
+src/tui/hooks/overlays/create-modals.tsx
+  h_4b47e9e4a8b456 40
+src/tui/hooks/overlays/create-module-slots.tsx
+  h_4b47e9e4a8b456 22
+src/tui/hooks/overlays/modals/auth/auth-modal-model-actions.ts
+  h_4b47e9e4a8b456 3
+src/tui/hooks/overlays/modals/auth/auth-modal-profile-controls.ts
+  h_4b47e9e4a8b456 4
+src/tui/hooks/overlays/modals/auth/auth-modal-types.ts
+  h_4b47e9e4a8b456 3
+src/tui/hooks/overlays/modals/auth/use-auth-modal.ts
+  h_4b47e9e4a8b456 10
+src/tui/hooks/overlays/modals/model/model-readings.ts
+  h_4b47e9e4a8b456 6
+src/tui/hooks/overlays/modals/model/use-model-modal.ts
+  h_4b47e9e4a8b456 13
+src/tui/hooks/overlays/modals/profile/auth-profile-deletion.ts
+  h_4b47e9e4a8b456 4
+src/tui/hooks/overlays/modals/profile/auth-profile-edits.ts
+  h_4b47e9e4a8b456 3
+src/tui/hooks/overlays/modals/profile/use-profile-modal.ts
+  h_4b47e9e4a8b456 5
+src/tui/hooks/overlays/modals/session/create-add-project.ts
+  h_4b47e9e4a8b456 6
+src/tui/hooks/overlays/modals/session/create-session-search.ts
+  h_4b47e9e4a8b456 4
+src/tui/hooks/overlays/modals/settings/use-settings-modal.ts
+  h_4b47e9e4a8b456 9
+src/tui/hooks/overlays/modals/use-background-modal.ts
+  h_4b47e9e4a8b456 3
+src/tui/hooks/overlays/questions/use-paid-use-question.ts
+  h_4b47e9e4a8b456 3
+src/tui/hooks/state/create-auth-status-cache.ts
+  h_4b47e9e4a8b456 5
+src/tui/hooks/state/domains/create-reading.ts
+  h_4b47e9e4a8b456 4
+src/tui/hooks/state/sessions/create-per-session-cache.ts
+  h_4b47e9e4a8b456 4
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 10
+src/tui/modals/auth/auth-modal-options.ts
+  h_4b47e9e4a8b456 8
+src/tui/modals/auth/auth-modal.tsx
+  h_4b47e9e4a8b456 10
+src/tui/modals/auth/available-models.tsx
+  h_4b47e9e4a8b456 18
+src/tui/modals/auth/profile-deletion-question.tsx
+  h_4b47e9e4a8b456 7
+src/tui/modals/auth/profile-modal.tsx
+  h_4b47e9e4a8b456 10
+src/tui/modals/doctor-modal.tsx
+  h_4b47e9e4a8b456 6
+src/tui/modals/model/model-modal-types.ts
+  h_4b47e9e4a8b456 10
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 10
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 19
+src/tui/modals/session-picker/session-preview-pane.tsx
+  h_4b47e9e4a8b456 15
+src/tui/modals/session-picker/session-reading-pane.tsx
+  h_4b47e9e4a8b456 7
+src/tui/modals/session-picker/use-session-preview.ts
+  h_4b47e9e4a8b456 5
+src/tui/modals/settings/instructions-modal.tsx
+  h_4b47e9e4a8b456 7
+src/tui/modals/settings/settings-modal.tsx
+  h_4b47e9e4a8b456 22
+src/tui/modules/cloud-agents/surface.tsx
+  h_4b47e9e4a8b456 7-9,44
+src/tui/modules/context-view/model.ts
+  h_4b47e9e4a8b456 4
+src/tui/modules/reclaim-storage/surface.tsx
+  h_4b47e9e4a8b456 5
+src/tui/modules/subscription-usage/modal.tsx
+  h_4b47e9e4a8b456 15
+src/tui/modules/subscription-usage/stats-surface.tsx
+  h_4b47e9e4a8b456 5
+src/tui/modules/subscription-usage/surface.tsx
+  h_4b47e9e4a8b456 4
+src/tui/modules/subscription-usage/use-usage-modal.ts
+  h_4b47e9e4a8b456 4
+src/tui/modules/workflows/activity-block.tsx
+  h_4b47e9e4a8b456 26
+src/tui/modules/workflows/agent-viewer.tsx
+  h_4b47e9e4a8b456 33
+src/tui/modules/workflows/card-viewer.tsx
+  h_4b47e9e4a8b456 15
+src/tui/modules/workflows/inspection.ts
+  h_4b47e9e4a8b456 5
+src/tui/modules/workflows/serving-labels.ts
+  h_4b47e9e4a8b456 5
+src/tui/shell/shell-overlays.ts
+  h_4b47e9e4a8b456 35
+src/tui/shell/terminal/project-shell.tsx
+  h_4b47e9e4a8b456 22
+src/tui/tui-module.ts
+  h_4b47e9e4a8b456 14
+tests/helpers/current-held.ts
+  h_4b47e9e4a8b456 1
+tests/unit/protocol/modules/remote/relay-client-fixture.ts
+  h_4b47e9e4a8b456 5
+tests/unit/protocol/runtime/reading.test.ts
+  h_4b47e9e4a8b456 5
+tests/unit/tui/child-viewer/_child-session-viewer-fixtures.ts
+  h_4b47e9e4a8b456 4
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 16
+tests/unit/tui/hooks/overlays/create-module-slots.test.tsx
+  h_4b47e9e4a8b456 3
+tests/unit/tui/hooks/overlays/modals/terminal-list-highlight.test.ts
+  h_4b47e9e4a8b456 6
+tests/unit/tui/hooks/state/auth-status-cache.test.ts
+  h_4b47e9e4a8b456 7
+tests/unit/tui/modals/auth/_auth-modal-model-fixtures.ts
+  h_4b47e9e4a8b456 3
+tests/unit/tui/modals/auth/auth-modal-in-place.test.tsx
+  h_4b47e9e4a8b456 10
+tests/unit/tui/modals/auth/auth-modal-test-harness.ts
+  h_4b47e9e4a8b456 13
+tests/unit/tui/modals/failed-auth-in-place.test.tsx
+  h_4b47e9e4a8b456 5
+tests/unit/tui/modals/model/model-modal-regression-rendering.test.ts
+  h_4b47e9e4a8b456 1
+tests/unit/tui/modals/model/model-modal-scopes.test.ts
+  h_4b47e9e4a8b456 1
+tests/unit/tui/modals/session-picker/use-session-preview.test.ts
+  h_4b47e9e4a8b456 12
+tests/unit/tui/modals/settings/settings-modal-in-place.test.tsx
+  h_4b47e9e4a8b456 7
+tests/unit/tui/modules/mcp/modal.test.tsx
+  h_4b47e9e4a8b456 2
+tests/unit/tui/modules/side-question/modal.test.tsx
+  h_4b47e9e4a8b456 2
+tests/unit/tui/modules/subscription-usage/modal-holds.test.tsx
+  h_4b47e9e4a8b456 5
+tests/unit/tui/modules/subscription-usage/stats-surface.test.tsx
+  h_4b47e9e4a8b456 2
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 1
+webview/src/app/client-context-fixture.ts
+  h_4b47e9e4a8b456 1
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 1
+webview/src/app/composer/menus/command-panel.tsx
+  h_4b47e9e4a8b456 1
+webview/src/app/composer/menus/mention-panel.tsx
+  h_4b47e9e4a8b456 8
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 3
+webview/src/app/sessions/rows/add-project.tsx
+  h_4b47e9e4a8b456 7
+webview/src/app/sessions/session-browser.tsx
+  h_4b47e9e4a8b456 5
+webview/src/app/sheets/commands/surfaces.ts
+  h_4b47e9e4a8b456 1
+webview/src/app/sheets/doctor-sheet.tsx
+  h_4b47e9e4a8b456 4
+webview/src/app/sheets/models/model-button.tsx
+  h_4b47e9e4a8b456 5
+webview/src/app/sheets/models/model-catalog.ts
+  h_4b47e9e4a8b456 1
+webview/src/app/sheets/models/model-sheet.tsx
+  h_4b47e9e4a8b456 5
+webview/src/app/sheets/models/models-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 1
+webview/src/app/sheets/models/models-sheet.tsx
+  h_4b47e9e4a8b456 7
+webview/src/app/sheets/modules/module-view.tsx
+  h_4b47e9e4a8b456 3
+webview/src/app/sheets/providers/profiles-sheet.tsx
+  h_4b47e9e4a8b456 1
+webview/src/app/sheets/providers/provider-models-sheet.tsx
+  h_4b47e9e4a8b456 6
+webview/src/app/sheets/providers/provider-view-model.ts
+  h_4b47e9e4a8b456 2
+webview/src/app/sheets/providers/providers-sheet.tsx
+  h_4b47e9e4a8b456 8
+webview/src/app/sheets/providers/server-panel.tsx
+  h_4b47e9e4a8b456 6
+webview/src/app/sheets/settings/appearance.tsx
+  h_4b47e9e4a8b456 2
+webview/src/app/sheets/settings/header-editor.tsx
+  h_4b47e9e4a8b456 3
+webview/src/app/sheets/settings/instructions/built-in-instructions.tsx
+  h_4b47e9e4a8b456 3
+webview/src/app/sheets/settings/setting-rows.tsx
+  h_4b47e9e4a8b456 1
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 6
+webview/src/app/sheets/workspace/background-sheet.tsx
+  h_4b47e9e4a8b456 2
+webview/src/app/sheets/workspace/status-sheet-held-fixture.ts
+  h_4b47e9e4a8b456 14
+webview/src/app/sheets/workspace/status-sheet.tsx
+  h_4b47e9e4a8b456 1
+webview/src/app/toolbar/readings/header-rows.ts
+  h_4b47e9e4a8b456 4
+webview/src/app/transcript/blocks/agents/agent-group.tsx
+  h_4b47e9e4a8b456 12
+webview/src/app/transcript/blocks/text/file-diff.tsx
+  h_4b47e9e4a8b456 4
+webview/src/app/transcript/intro-card.tsx
+  h_4b47e9e4a8b456 1
+webview/src/app/transcript/reading/find-bar.tsx
+  h_4b47e9e4a8b456 8
+webview/src/client/actions.test.ts
+  h_4b47e9e4a8b456 1
+webview/src/client/domains/workflow-monitor.test.ts
+  h_4b47e9e4a8b456 10
+webview/src/client/input/input-reload.ts
+  h_4b47e9e4a8b456 1
+webview/src/client/reading/create-reading.ts
+  h_4b47e9e4a8b456 4
+webview/src/client/session-settings.ts
+  h_4b47e9e4a8b456 4
+webview/src/client/session/residents/session-residency.test.ts
+  h_4b47e9e4a8b456 2
+webview/src/client/session/residents/session-roles.ts
+  h_4b47e9e4a8b456 5
+webview/src/client/session/residents/session-seat.ts
+  h_4b47e9e4a8b456 3
+webview/src/client/session/residents/shown-readings.ts
+  h_4b47e9e4a8b456 1
+webview/src/client/session/session-state.ts
+  h_4b47e9e4a8b456 22
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 40
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 26
+webview/src/client/session/workspace/auth-monitor.ts
+  h_4b47e9e4a8b456 3
+webview/src/client/session/workspace/session-auth.test.ts
+  h_4b47e9e4a8b456 1
+webview/src/client/settings-actions.test.ts
+  h_4b47e9e4a8b456 2
+webview/src/modules/cloud-agents/sheet.tsx
+  h_4b47e9e4a8b456 4-6,29
+webview/src/modules/context-view/sheet.tsx
+  h_4b47e9e4a8b456 5
+webview/src/modules/reclaim-storage/sheet.tsx
+  h_4b47e9e4a8b456 2
+webview/src/modules/subscription-usage/sheet.tsx
+  h_4b47e9e4a8b456 1
+webview/src/modules/subscription-usage/stats-sheet.tsx
+  h_4b47e9e4a8b456 4
+webview/src/modules/workflows/activity-fixture.tsx
+  h_4b47e9e4a8b456 20
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 17
+webview/src/modules/workflows/inspection.test.ts
+  h_4b47e9e4a8b456 9
+webview/src/modules/workflows/inspection.ts
+  h_4b47e9e4a8b456 5
+webview/src/modules/workflows/screen/agent-header.tsx
+  h_4b47e9e4a8b456 16
+webview/src/modules/workflows/screen/models-sheet.tsx
+  h_4b47e9e4a8b456 11
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 1
+webview/src/modules/workflows/workflow-agent.test.ts
+  h_4b47e9e4a8b456 7
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 1
+webview/src/web-module-client.ts
+  h_4b47e9e4a8b456 4
+webview/test-support/web-blocks-render.ts
+  h_4b47e9e4a8b456 13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a4665765b2f5c7c62ff1de4fd0aa686b1fb4bfed",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
