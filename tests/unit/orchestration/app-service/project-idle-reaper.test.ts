@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { createProjectRuntime } from "../../../../src/orchestration/app-service/account/projects/project-runtime.js"
+import { onFakeClock } from "../../../helpers/fake-clock.js"
 import type { ReplacementBlocker } from "../../../../src/orchestration/app-service/executor/replacement-blockers.js"
 
 const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -34,6 +35,35 @@ describe("ProjectRuntime idle ownership", () => {
     expect(runtime.holdIfOpen()).toBeUndefined()
     expect(runtime.held()).toBe(false)
     await disposal
+  })
+
+  test("an old idle answer cannot close a returned project and running work defers only the expired deadline", async () => {
+    await onFakeClock(async () => {
+      const checking = Promise.withResolvers<void>()
+      const old = Promise.withResolvers<readonly ReplacementBlocker[]>()
+      const closed = Promise.withResolvers<number>()
+      const checks: number[] = []
+      const runtime = createProjectRuntime({
+        projectRoot: "/project", idleGraceMs: 5,
+        blockers: async () => {
+          checks.push(Date.now())
+          if (checks.length === 1) { checking.resolve(); return old.promise }
+          return checks.length === 2 ? [{ projectRoot: "/project", projectLabel: "project", reason: "turn" }] : []
+        },
+        onIdle: async () => { closed.resolve(Date.now()) },
+        closeEndpoint: async () => {}, closeTransports: async () => {}, runShutdownBarrier: async () => {},
+      })
+      try {
+        await checking.promise
+        const leave = runtime.holdClient()
+        const until = Date.now() + 1_200_000
+        runtime.expectReturn(until)
+        leave()
+        old.resolve([])
+        expect(await closed.promise).toBe(until + 5)
+        expect(checks.slice(1)).toEqual([until, until + 5])
+      } finally { await runtime.dispose() }
+    })
   })
 
   test("a client that leaves while the service holds the project for its return leaves it held and unattended at once", async () => {

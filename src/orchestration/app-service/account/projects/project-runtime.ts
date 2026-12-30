@@ -1,5 +1,7 @@
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
+import type { ProjectReleaseStore } from "../account-project-registry.js"
+import type { ProjectServingClaim } from "../../runtime/project-serving-lane.js"
 import type { ReplacementBlocker } from "../../executor/replacement-blockers.js"
 
 const log = Log.create({ service: "project-runtime" })
@@ -8,6 +10,7 @@ export interface ProjectRuntimeOptions {
   /** The project this runtime serves, which its records name. */
   readonly projectRoot: string
   readonly idleGraceMs: number
+  readonly claim?: ProjectServingClaim
   /** What keeps this project from closing: empty means idle. */
   readonly blockers: () => Promise<readonly ReplacementBlocker[]>
   /** Closes the idle project. A close that fails is logged here: the
@@ -47,6 +50,11 @@ export interface ProjectRuntime {
   attended(): boolean
   /** Calls the listener after each change of `attended`, until the returned call. */
   watchAttended(listener: () => void): () => void
+  /** Starts or cancels the return period without taking a client hold. */
+  expectReturn(until: number | undefined): void
+  /** Records the settled stop in the serving claim. Only work, an attached
+   *  client or a pending release needs recovery beyond the return deadline. */
+  saveForRestart(input: { work: boolean; release: ReturnType<ProjectReleaseStore["read"]>; awakeForPhone: boolean }): void
   liveWorkChanged(): void
   dispose(): Promise<void>
 }
@@ -89,6 +97,7 @@ export function createProjectRuntime(options: ProjectRuntimeOptions): ProjectRun
   let disposed = false
   let disposal: Promise<void> | undefined
   let disposalStep = 0
+  let until = options.claim?.returnUntil
 
   const clear = (): void => {
     if (timer) clearTimeout(timer)
@@ -113,17 +122,21 @@ export function createProjectRuntime(options: ProjectRuntimeOptions): ProjectRun
       deferring = false
       return
     }
-    timer = setTimeout(() => {
-      timer = undefined
+    const delay = until === undefined ? options.idleGraceMs : Math.max(0, until - Date.now())
+    const check = setTimeout(() => {
+      // A surface can come and go during a blocker read. Only this timer's
+      // answer can close the project, never an answer from an earlier wait.
+      until = undefined
       void options.blockers().then((blockers) => {
-        if (disposed || holds > 0) return
+        if (timer !== check) return
         if (blockers.length > 0) {
           if (!deferring) log.info("idle project close deferred by running work", { projectRoot: options.projectRoot, blockers: blockers.map((blocker) => blocker.reason) })
           deferring = true
           arm()
         } else closeIdle()
-      }, () => arm())
-    }, options.idleGraceMs)
+      }, () => { if (timer === check) arm() })
+    }, delay)
+    timer = check
     timer.unref?.()
   }
 
@@ -171,7 +184,7 @@ export function createProjectRuntime(options: ProjectRuntimeOptions): ProjectRun
       released = true
       holds -= 1
       if (holds > 0) return
-      log.info("project held", { projectRoot: options.projectRoot, held: false })
+      log.info("project held", { projectRoot: options.projectRoot, held: false, returnUntil: until })
       arm()
     }
   }
@@ -208,6 +221,21 @@ export function createProjectRuntime(options: ProjectRuntimeOptions): ProjectRun
     watchAttended(listener) {
       attendedListeners.add(listener)
       return () => { attendedListeners.delete(listener) }
+    },
+    expectReturn(deadline) {
+      if (disposed || until === deadline) return
+      until = deadline
+      options.claim?.recordReturn?.(until)
+      arm()
+    },
+    saveForRestart({ work, release, awakeForPhone }) {
+      const returning = release !== "released" && until !== undefined && until > Date.now()
+      const recover = work || release === "waiting" || (release === undefined && clients > 0)
+      options.claim?.leave(recover || returning ? {
+        ...(release !== "released" && awakeForPhone ? { awakeForPhone: true } : {}),
+        ...(returning ? { returnUntil: until } : {}),
+        ...(recover ? {} : { returnOnly: true }),
+      } : undefined)
     },
     liveWorkChanged: arm,
     dispose,

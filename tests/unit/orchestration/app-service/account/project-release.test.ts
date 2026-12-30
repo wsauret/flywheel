@@ -55,7 +55,7 @@ describe("AccountService", () => {
       await expect(service.open(id, "explicit open")).rejects.toThrow("open in the dev lane")
       expect(registry.read(id)).toBeUndefined()
       expect(await other.service.release(id, "request")).toBe("released")
-      for (const requester of ["saved work", "device wake", "client attach", "browser", "module task", "storage reclaim"] as const) {
+      for (const requester of ["saved work", "session return", "device wake", "client attach", "browser", "module task", "storage reclaim"] as const) {
         await expect(service.open(id, requester)).rejects.toMatchObject({ refusal: { kind: "project-released" } })
       }
       expect(claims).toBe(3)

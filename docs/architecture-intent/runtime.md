@@ -212,7 +212,7 @@ Not: Retiring a service on protocol difference or when its connection count reac
 
 ## ARCH-RUNTIME-032: A project left open continues at its next open
 
-A project that a service leaves with work continues at the next open. A service marks each project from its claim until it closes it with nothing left to do. The next service of that lane opens each marked project not released in that lane after listening and off the attach path, once the earlier service has let go. Whichever service opens the project first continues its work, at most once per cut, through ordinary resume.
+A service marks each claimed project for crash recovery and records the absolute deadline for a session surface to return. Only a settled close can leave a marker for the return alone. After listening, the next service in that lane opens unreleased projects with outstanding markers off the attach path, once the earlier service lets go. It skips expired returns without skipping work. Demand joins the same open. Whichever service opens the project first continues its work, at most once per cut, through ordinary resume.
 
 ## ARCH-RUNTIME-109: A release prevents automatic opens in that lane
 

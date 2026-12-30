@@ -43,7 +43,7 @@ const REFUSALS_WINDOW_MS = 24 * 60 * 60_000
 const UNCLAIMED: ProjectServingClaim = { release() {}, continues: false, leave() {} }
 
 /** Who asked for a project to open, which its open record names. */
-type ProjectOpenRequester = "explicit open" | "client attach" | "browser" | "device wake" | "repository clone" | "saved work" | "storage reclaim" | "waiting chats join" | "module task"
+type ProjectOpenRequester = "explicit open" | "client attach" | "browser" | "device wake" | "repository clone" | "saved work" | "session return" | "storage reclaim" | "waiting chats join" | "module task"
 /** What runs after a close while the project's slot still holds it closed. */
 interface CloseFollowUp {
   readonly step: StartupReached

@@ -5,6 +5,7 @@ import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import type { ContainedDirectory } from "../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import type { ProjectFolders } from "../../../infra/platform/files/directory-authorities.js"
 import { openExistingStateDirectory, openStateDirectory, type ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
+import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { holderCount, registerSharedHolderIn, releaseSharedHolderIn, sharedHoldersIn, type SharedHold } from "../../../infra/process/locks/lock-steps.js"
 import { withLockIn } from "../../../infra/process/locks/ownership-file-lock.js"
@@ -24,20 +25,23 @@ const executionGate = "project-execution.lock"
 const headlessGate = "project-execution.headless.lock"
 const HOLDER_GATES: readonly (readonly [ProjectHolder, string])[] = [["installed", servingGate("installed")], ["dev", servingGate("dev")], ["headless", headlessGate]]
 
-/** What a service leaves in a project from its claim until it closes the
- *  project with nothing left to do, so it outlives a crash of that service. */
-interface OpenMarker {
-  readonly lane: ServeLane
-  /** The phone held the project awake as the service closed it. */
-  readonly awakeForPhone?: true
-}
-
 const MARKER_LIMIT = 1_024
 
-const decodeMarker = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
+// A marker with no deadline requires recovery. Compatibility: last written by v0.1.7.
+const OpenMarkerSchema = Schema.Struct({
   lane: Schema.Literals(["dev", "installed"]),
   awakeForPhone: Schema.optionalKey(Schema.Literal(true)),
-})))
+  returnUntil: Schema.optionalKey(Schema.Finite),
+  // A live service can crash with work even while waiting for a client.
+  // Only a settled close can mark a return as the sole reason to open.
+  returnOnly: Schema.optionalKey(Schema.Literal(true)),
+})
+export type OpenMarker = typeof OpenMarkerSchema.Type
+const decodeMarker = Schema.decodeUnknownOption(Schema.fromJsonString(OpenMarkerSchema))
+
+function expiredReturn(marker: OpenMarker): boolean {
+  return marker.returnOnly === true && marker.returnUntil !== undefined && marker.returnUntil <= Date.now()
+}
 
 const SAME_LANE_POLL_MS = 50
 const LEFT_OPEN_POLL_MS = 250
@@ -69,9 +73,11 @@ function readMarker(flywheel: ContainedDirectory): OpenMarker | undefined {
  *  this service, unreadable holders, and other process namespaces. Before
  *  committing, also check for a predecessor's unconsumed recovery marker. */
 export function laneHoldsProject(stateDir: ProjectStateDir, lane: ServeLane, includeRecovery = false): boolean {
-  return readFlywheelDirectory(stateDir, (flywheel) =>
-    holderCount(sharedHoldersIn(flywheel, servingGate(lane), "inspect")) > 0 || (includeRecovery && readMarker(flywheel)?.lane === lane)
-  ) ?? false
+  return readFlywheelDirectory(stateDir, (flywheel) => {
+    if (holderCount(sharedHoldersIn(flywheel, servingGate(lane), "inspect")) > 0) return true
+    const marker = includeRecovery ? readMarker(flywheel) : undefined
+    return marker?.lane === lane && !marker.returnOnly
+  }) ?? false
 }
 
 /** Which other process has the project open now: the service of a lane, a
@@ -109,13 +115,15 @@ export class ProjectHeldError extends Error {
 /** The marker that an earlier service of `lane` left in the project, because
  *  it crashed there or closed it with work to continue or a surface to serve
  *  again, or nothing. Waits while such a service still closes the project. */
-export async function leftOpen(stateDir: ProjectStateDir, lane: ServeLane, signal: AbortSignal): Promise<Pick<OpenMarker, "awakeForPhone"> | undefined> {
+export async function leftOpen(stateDir: ProjectStateDir, lane: ServeLane, signal: AbortSignal): Promise<OpenMarker | undefined> {
   for (;;) {
     const marker = readFlywheelDirectory(stateDir, readMarker)
     if (signal.aborted || marker?.lane !== lane) return undefined
     const pids = projectServingPids(stateDir, lane)
     // The account can join its own opener without waiting on that opener's executor.
-    if (pids.length === 0 || pids.includes(process.pid)) return marker
+    if (pids.length === 0 || pids.includes(process.pid)) {
+      return expiredReturn(marker) ? undefined : marker
+    }
     await new Promise<void>((resolve) => { setTimeout(resolve, LEFT_OPEN_POLL_MS) })
   }
 }
@@ -235,10 +243,14 @@ export interface ProjectServingClaim {
   readonly continues: boolean
   /** The previous service of this lane held the machine awake for a phone. */
   readonly awakeForPhone?: true
+  /** The previous service's unexpired deadline in this lane. */
+  readonly returnUntil?: number
+  /** Updates the live crash marker without declaring the project idle. */
+  readonly recordReturn?: (until: number | undefined) => void
   /** Decides what the release leaves: the marker, when the close left work to
    *  continue or a surface to serve again, or nothing. A claim whose project
    *  never opened leaves the marker that it found. */
-  leave(open: Pick<OpenMarker, "awakeForPhone"> | undefined): void
+  leave(open: Omit<OpenMarker, "lane"> | undefined): void
 }
 
 /** Claims a project for this lane's account service.
@@ -264,8 +276,14 @@ export interface ProjectServingClaim {
 export async function claimProjectServing(project: ProjectFolders, lane: ServeLane, waitMs = ACCOUNT_DRAIN_HARD_EXIT_MS): Promise<ProjectServingClaim> {
   const { projectRoot, stateDir } = project
   refuseOwnersOnOtherSystems(stateDir)
+  let open: OpenMarker = { lane }
   let previous: string | undefined
-  let awakeForPhone: true | undefined
+  const failures = coalesceRepeats<string>({
+    windowMs: 60_000,
+    first: (_, kind) => log.warn("project return deadline could not be saved for crash recovery", { projectRoot, kind }),
+    repeated: (_, { count }) => log.warn("project return deadline writes failed again", { projectRoot, count }),
+  })
+  let directory: ContainedDirectory
   let during: string
   let leaves: string | undefined
   const release = await claimProjectExecution(project, async (flywheel, register) => {
@@ -283,9 +301,15 @@ export async function claimProjectServing(project: ProjectFolders, lane: ServeLa
       }
       previous = flywheel.readFile(OPEN_MARKER, MARKER_LIMIT)?.toString("utf-8")
       const prior = previous === undefined ? undefined : Option.getOrUndefined(decodeMarker(previous))
-      const open: OpenMarker = prior?.lane === lane ? prior : { lane }
-      awakeForPhone = open.awakeForPhone
+      if (prior?.lane === lane && !expiredReturn(prior)) {
+        open = {
+          lane,
+          ...(prior.awakeForPhone ? { awakeForPhone: true } : {}),
+          ...(prior.returnUntil !== undefined && prior.returnUntil > Date.now() ? { returnUntil: prior.returnUntil } : {}),
+        }
+      }
       during = JSON.stringify(open)
+      directory = flywheel
       leaves = previous
       register(servingGate(lane))
       if (previous !== during) writeMarker(flywheel, during)
@@ -298,14 +322,26 @@ export async function claimProjectServing(project: ProjectFolders, lane: ServeLa
       ready = await withLockIn(flywheel, executionGate, claimIfReady)
     }
   }, (flywheel) => {
+    failures.end()
     if (leaves === undefined) flywheel.removeFile(OPEN_MARKER)
     else if (leaves !== during) writeMarker(flywheel, leaves)
   })
   return {
     release,
     continues: previous !== undefined,
-    ...(awakeForPhone ? { awakeForPhone } : {}),
-    leave(open) { leaves = open === undefined ? undefined : JSON.stringify({ lane, ...open } satisfies OpenMarker) },
+    recordReturn(until) {
+      const next = JSON.stringify({ ...open, returnUntil: until })
+      try {
+        writeMarker(directory, next)
+        during = next
+        failures.end()
+      } catch (error) {
+        failures.observe(projectRoot, error instanceof Error ? error.name : typeof error)
+      }
+    },
+    ...(open.awakeForPhone ? { awakeForPhone: true } : {}),
+    ...(open.returnUntil === undefined ? {} : { returnUntil: open.returnUntil }),
+    leave(next) { leaves = next === undefined ? undefined : JSON.stringify({ lane, ...next } satisfies OpenMarker) },
   }
 }
 

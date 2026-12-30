@@ -29,10 +29,10 @@ import type { AccountProjectRegistry, AccountReleaseStore, CapacityWakeStore, Re
 import { createAccountProjectClone } from "./project-management/account-project-clone.js"
 import { createAccountService } from "./account-service.js"
 import { claimSettledProject } from "../place/settle-project-place.js"
-import { findLeftProjects } from "./projects/left-projects.js"
+import { findLeftProjects, holdForWithdrawal, reopenLeftProject } from "./projects/left-projects.js"
 import { createProjectWakes } from "./projects/project-wakes.js"
 import { createFileEventServiceWatch } from "./file-event-service-watch.js"
-import type { ServeHolds } from "./serve-lifetime.js"
+import { DEV_SERVE_PROJECT_IDLE_GRACE_MS, PROJECT_IDLE_GRACE_MS, type ServeHolds } from "./serve-lifetime.js"
 import type { ListedChats, ListedChatsOptions } from "../projections/catalog/listed-chats.js"
 import { createAccountSocketRouter } from "./connections/account-socket-router.js"
 import { createBunRawSocketServer, singleSocketServer, type BunRawSocketConnection } from "./connections/bun-socket-rpc.js"
@@ -65,11 +65,10 @@ import type { ServiceSource } from "../../../infra/update/distribution/source-sn
 import { createRuntimeFaultReporting, type RuntimeFaultReporter } from "../executor/runtime-fault-reporting.js"
 
 const log = Log.create({ service: "account-service-runtime" })
-const PROJECT_IDLE_GRACE_MS = 30_000
 
 interface ProjectRuntimeHolder { current?: ProjectRuntime }
 
-interface ProjectComposition extends Pick<ProjectRuntime, "held" | "attended" | "watchAttended" | "holdClient" | "onEnd" | "dispose"> {
+interface ProjectComposition extends Pick<ProjectRuntime, "held" | "attended" | "watchAttended" | "holdClient" | "holdIfOpen" | "onEnd" | "dispose"> {
   readonly composition: ProjectControlRuntime
   readonly continues: boolean
   readonly browserState: ProjectBrowserState | undefined
@@ -95,8 +94,8 @@ export interface AccountServiceRuntime {
   readonly replacement: ReplacementOwner
   /** Opens each project that an earlier service of this lane left with work
    *  to continue or a surface to serve again, with no client attached. Runs
-   *  after the service is listening and never delays an attach. Each project
-   *  is retried until it has continued. Never rejects. */
+   *  after the service is listening and never delays an attach. Saved work
+   *  retries until it continues. A return alone gets one open. Never rejects. */
   readonly openLeftProjects: () => Promise<void>
   /** States what every project's clients should know about this service,
    *  in place of what it stated before (ARCH-PROTOCOL-025). The start of the installed
@@ -128,10 +127,8 @@ export interface AccountServiceRuntimeOptions extends AccountDirectories {
   readonly stateStandby?: ProjectControlRuntimeOptions["stateStandby"]
   readonly registry: AccountProjectRegistry & ReleasedHandoffStore & CapacityWakeStore & AccountReleaseStore
   readonly version: string
-  /** How long a project stays open after its last client leaves. A shorter
-   *  override also bounds the grace of the session holds of a client that
-   *  left, which otherwise keeps its project open for twenty minutes, so a
-   *  harness and the development lane close projects as soon as they ask. */
+  /** Explicit override of both the idle and session return periods. Zero
+   *  disables idle close. */
   readonly projectIdleGraceMs?: number
   /** Decides whether this service can retire after a newer installed build activates. */
   readonly retireIfSuperseded: (beforeRetire?: () => Promise<void>) => Promise<"busy" | "retiring">
@@ -317,8 +314,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
           const release = releases.read(id)
           // The next service resumes a pending check with the work. A
           // committed release leaves no wake just for attached clients.
-          const held = release === "waiting" || (release === undefined && runtimeHolder.current?.held())
-          claim.leave(cut || commands || held ? (release !== "released" && awakeForPhone(id) ? { awakeForPhone: true } : {}) : undefined)
+          runtimeHolder.current?.saveForRestart({ work: cut || commands, release, awakeForPhone: awakeForPhone(id) })
           // An idle close can meet a turn that starts in the same moment, such
           // as one that a finished command wakes, and cut it. The wake opens
           // the project again once it has closed; a stopping service wakes none.
@@ -333,7 +329,11 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         // the client that asked for the project, so it keeps every empty
         // chat (ARCH-RUNTIME-024).
         clientsHold: () => releases.read(id) !== undefined || (runtimeHolder.current?.held() ?? true),
-        sessionHolds: { holdProject: () => runtimeHolder.current?.holdIfOpen(), projectIdleGraceMs: options.projectIdleGraceMs },
+        sessionHolds: {
+          holdProject: () => runtimeHolder.current?.holdIfOpen(),
+          returnBy: (until) => runtimeHolder.current?.expectReturn(until),
+          projectIdleGraceMs: options.projectIdleGraceMs,
+        },
         webClient: assets.settle,
         updates,
         service: serviceReport,
@@ -363,7 +363,8 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       let restoringPhoneHold: Promise<void> | undefined
       const projectRuntime = createProjectRuntime({
         projectRoot,
-        idleGraceMs: options.projectIdleGraceMs ?? PROJECT_IDLE_GRACE_MS,
+        claim,
+        idleGraceMs: options.projectIdleGraceMs ?? (options.lane === "dev" ? DEV_SERVE_PROJECT_IDLE_GRACE_MS : PROJECT_IDLE_GRACE_MS),
         blockers: () => composition.blockers(),
         async onIdle() {
           // A pending release needs fresh proof of idle. Do not let the
@@ -686,7 +687,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       withdrawn.abort()
       void feed.dispose()
       wakes.dispose()
-      withdrawalHolds ??= [...projects.slots().values()].flatMap((slot) => slot.state === "open" && slot.runtime.held() ? [slot.runtime.holdClient()] : [])
+      withdrawalHolds ??= holdForWithdrawal(projects.slots().values())
       server.close()
     }
     return {
@@ -707,10 +708,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       replacement,
       openLeftProjects: () => findLeftProjects({
         lane: options.lane, registry: options.registry, signal: withdrawn.signal,
-        found: (id) => {
-          // Join an opening slot so a failed open still gets the wake's retry.
-          if (projects.state(id) !== "open" && !projects.released(id)) wakes.wake(id)
-        },
+        found: (id, left) => reopenLeftProject(projects, wakes, id, left),
       }),
       reportService: (state) => { faultReporting.update(state) },
       withdraw,
