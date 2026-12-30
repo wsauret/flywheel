@@ -24,9 +24,13 @@ For substantial comparisons, local or after synthesis, follow project rules and 
 
 ## 1. Why a workflow
 
-For broad investigations that need independent evidence and a strong synthesis, adapt `examples/swarm.workflow.yaml`. Skip Swarm for routine work or one probe. For outside design ideas, follow web-first Discover in `research` instead. Do not substitute local work for missing web access.
+For broad investigations, use `examples/swarm.workflow.yaml` for independent evidence and synthesis. Skip Swarm for routine work and single probes. For outside design ideas, use web-first Discover in `research`; no local substitute.
 
-For a broad simplification audit, use `examples/simplify.workflow.yaml`. Name the scope, contracts, callers and tests in the description. It investigates a redesign alongside local improvements, without editing files.
+{{if:workflow&skill:verification&bash&read&list}}
+Verify independent claims for one consequential decision in parallel with `examples/verify-claims.workflow.yaml`. Check coverage and run diagnostics.
+{{end}}
+
+For broad simplification, `examples/simplify.workflow.yaml` compares redesign with local improvements without edits. Describe scope, contracts, callers and tests.
 
 ## 2. Scout first
 
@@ -302,10 +306,10 @@ Attempts that wait on no other run at the same time. Declare `guardrails.max_par
 
 ## 11. Quality patterns
 
-- Follow the result: every agent follows each result into the code that consumes it, also outside its file. A test or a doc comment that asserts a behavior shows intent, not correctness. Give each finding `evidence` and a `scenario`. A synthesis checks each cross-file claim in code before it states it.
+- Trace each result through consumers across files. Tests and comments show intent, not correctness. Require `evidence` and a `scenario` per finding. Synthesis checks cross-file claims in code.
 - Collect full reports. A line locates a finding but does not identify it. Share a check only for the same cause and consequence when it covers every case (`examples/review-changes.workflow.yaml`). For reproduction followed by judgment, use `examples/dedupe-before-verify.workflow.yaml`.
 - Adversarial verify: one refuter per distinct finding. Add `votes: 3` and a `quorum` join only when acting on a wrong finding is costly or cannot be undone and no later phase checks it again (`examples/adversarial-quorum.workflow.yaml`). An unsure refuter votes `abstain`.
-- Quoted evidence: an agent that checks a finding gives its evidence as a list of `quote` fields, lines of its own tool results (`references/reducers.md`, "Quotes"), and reports as observed only what its own calls showed. In recorded runs, a check agent that overstated most often restated its input as its own observation, mostly when it received the whole output of the phase before. Give it its finding as an item, not that output.
+- Quoted evidence: give each checker only its item. In recorded runs, seeing the full preceding output led agents to report others' observations as their own. Require `quote` fields from the checker's own tool results (`references/reducers.md`, "Quotes").
 - Give each named review agent a different lens.
 - Build and verify: assign causes to units with disjoint edits, then check each cause. Join the checks with `group` and run one repair per nonempty group. Give one agent the combined verification, even without a repair. Report gaps to chat.
 {{if:bash&subagent&type:reviewer-quality&type:reviewer-elegance&type:implementer}}

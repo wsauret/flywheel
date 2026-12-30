@@ -108,6 +108,11 @@ function syntheticValue(field: Field, marker: string, key?: string): Synthetic {
     case "boolean": return true
     case "enum": return field.values?.[0] ?? null
     case "object": return syntheticFields(field.fields ?? {}, marker, key)
+    case "variant": {
+      const choice = Object.entries(field.cases ?? {})[0]
+      if (!choice || !field.tag) throw new Error("Expected a tagged variant")
+      return { [field.tag]: choice[0], ...syntheticFields(choice[1], marker, key) }
+    }
     case "list": return Array.from({ length: Math.min(field.max ?? 2, 2) }, (_, index) => field.of === undefined ? null : syntheticValue(field.of, `${marker}|${index}`, field.unique))
     default: throw new Error(`no synthetic value for a ${field.type} field`)
   }
@@ -294,6 +299,7 @@ phases:
     "scout-and-survey.workflow.yaml": { summarize: ["scout", "modules"] },
     "simplify.workflow.yaml": { synthesize: ["structure", "state", "work", "callers", "redesign"] },
     [SWARM]: { plan: ["scouts"], synthesize: ["scouts", "plan", "workers"], revise: ["synthesize", "checks"] },
+    "verify-claims.workflow.yaml": { evaluate: ["probe"] },
   } as const
 
   /** Run one example to completion with synthetic handoffs, and record the
@@ -318,6 +324,9 @@ phases:
       const item = scope._tag === "item" ? scope.key : "phase"
       const handoff = syntheticHandoff(workflow, definitionId, item)
       const success = { kind: "success" as const, attemptId, conversationId, handoff, reassessment: null }
+      if (name === "verify-claims.workflow.yaml" && definitionId === "probe" && items.get(definitionId)?.length === 2) {
+        return { ...success, handoff: { ...handoff, result: { kind: "blocked", gap: "missing device" } } }
+      }
       if (name === LENS && definitionId !== "merge") {
         const finding = definitionId === "perf" ? stale : definitionId === "security" ? lost : duplicate
         return { ...success, handoff: { ...handoff, findings: [{ ...finding, severity: "high" }] } }
@@ -508,6 +517,13 @@ phases:
           const text = workflowCompletionContent({ ...evidence, status: "completed", label: workflow.name, sessionId: run.sessionId })
           expect(text.match(/\w+\|[^|\s]+\|summary/gu)).toEqual([`${final}|phase|summary`])
         }
+      }
+      if (name === "verify-claims.workflow.yaml") {
+        const joined = contexts.get("evaluate")?.[0]?.priorHandoff?.handoff
+        expect(joined).toMatchObject({ items: expect.arrayContaining([
+          expect.objectContaining({ handoff: expect.objectContaining({ content: expect.objectContaining({ result: expect.objectContaining({ kind: "observed" }) }) }) }),
+          expect.objectContaining({ handoff: expect.objectContaining({ content: expect.objectContaining({ result: { kind: "blocked", gap: "missing device" } }) }) }),
+        ]) })
       }
       if (name === COMPARE) {
         const contract = workflow.inputContract

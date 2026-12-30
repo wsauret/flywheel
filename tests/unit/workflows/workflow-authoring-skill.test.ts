@@ -175,6 +175,53 @@ describe("the workflow-authoring reference", () => {
     }
   })
 
+  it("offers Verification Swarm only for runnable, independent claims", () => {
+    const skill = bundled.get("workflow-authoring")
+    if (!skill) throw new Error("Missing workflow-authoring")
+    const path = "examples/verify-claims.workflow.yaml"
+    const local = ["web", "subagent"]
+    for (const missing of ["", "workflow", "bash", "read", "list", "skill:verification"]) {
+      const off = [...local, missing]
+      const offered = offeredSkillResources(skill, term => !off.includes(term)).some(resource => resource.path === path)
+      expect(offered).toBe(!missing)
+      expect(bodyFor(skill, off).includes(path)).toBe(offered)
+      expect(bodyFor(bundled.get("verification"), off).includes(path)).toBe(offered)
+    }
+    expect(bodyFor(bundled.get("verification"), ["skill:workflow-authoring"])).not.toContain(path)
+    const resource = readSkillResource(skill, path, 0, WORKFLOW_FILE_MAX_BYTES, term => !local.includes(term))
+    const workflow = loadExample("verify-claims", resource.content)
+    if (!workflow.inputContract) throw new Error("Missing claims contract")
+    const save = { id: "save", entry: "Save draft", expected: "Draft retained." }
+    const claims = [save, { id: "cancel", entry: "Cancel edit", expected: "Draft unchanged." }]
+    expect(decodeWorkflowInput(workflow.inputContract, { claims })).toMatchObject({ success: { claims } })
+    for (const invalid of [[save], [save, save]]) {
+      expect(decodeWorkflowInput(workflow.inputContract, { claims: invalid })._tag).toBe("Failure")
+    }
+  })
+
+  it("requires a probe's own evidence for observations but permits an explicit gap", async () => {
+    const swarm = loadExample("verify-claims")
+    const submit = exampleOutput(swarm, "probe")
+    const probe = (result: UnknownRecord) => submit({ summary: "Scan trace", result })
+    const observed = { kind: "observed", replay: "Run five cold scans.", actual: "All missed." }
+    const quote = "scan: 0 hits / 5 requests"
+    expect(await probe({ ...observed, evidence: [quote] })).toMatchObject({
+      ok: true, payload: { result: { ...observed, evidence: [{ quote, verified: true }] } },
+    })
+    expect(await probe({ ...observed, evidence: [] })).toMatchObject({ ok: false, problems: [{ path: "result.evidence" }] })
+    expect(await probe({ ...observed, evidence: ["scan: 5 hits / 5 requests"] }))
+      .toMatchObject({ ok: false, problems: [{ path: "result.evidence.0" }] })
+    expect(await probe({ kind: "blocked", gap: "Attach a device and repeat the scan." })).toMatchObject({ ok: true })
+    const evaluate = exampleOutput(swarm, "evaluate")
+    const miss = { id: "cold", verdict: { kind: "contradicted", replay: observed.replay, actual: quote } }
+    const gap = { id: "warm", verdict: { kind: "unresolved", gap: "No device.", next: "Run warm scans on device." } }
+    const report = { summary: "Cold scans miss.", results: [miss, gap] }
+    expect(await evaluate(report)).toMatchObject({ ok: true, payload: report })
+    expect(await evaluate({ ...report, results: [miss, miss] })).toMatchObject({ ok: false, problems: [{ path: "results" }] })
+    expect(await evaluate({ ...report, results: [miss, { ...gap, verdict: { ...gap.verdict, next: undefined } }] }))
+      .toMatchObject({ ok: false, problems: [{ path: "results.1.verdict.next" }] })
+  })
+
   it("offers a runnable comparison for local work only when the caller can launch it", () => {
     const skill = bundled.get("workflow-authoring")
     if (!skill) throw new Error("Missing workflow-authoring")

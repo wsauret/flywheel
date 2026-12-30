@@ -102,6 +102,10 @@ Before Flywheel shows a design, it tests its diagnosis and design as hypotheses 
 
 When measurements can change a choice, Flywheel tests the baseline and prototypes every plausible alternative unless concrete evidence rules it out. All options share representative cases, units and an independent scoring rule. Small comparisons stay local. Substantial comparisons get independent evaluation, with or without outside research. Project evidence and approval rules apply. Flywheel reports gains, regressions and gaps, recommends the best result meeting the person's constraints and priorities, and leaves unresolved tradeoffs to them. Routine work needs no comparison. One fact needs one probe.
 
+## PI-AGENT-213: Verification Swarm challenges specific claims
+
+When several independent claims need a joint decision, Verification Swarm can test them in parallel through normal entry points. It reports reproducible counterexamples, the limits of passing checks and what would settle each unresolved claim.
+
 ## PI-AGENT-197: Swarm investigates distinct questions before synthesis
 
 For a broad investigation, Swarm can scout for distinct questions and gather independent reports in parallel. A powerful model receives the full reports, checks material claims and names gaps in the evidence. Targeted follow-up checks can supply new evidence and lead to a revised answer. Discover still searches the web first for outside ideas. When measurements can change the choice, Flywheel compares alternatives on the same workload.

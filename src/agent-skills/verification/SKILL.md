@@ -8,6 +8,10 @@ Use the smallest complete verification of the work, then stop. Start with the ch
 
 Choose the fewest focused checks that prove the change. Do not add verification agents without a concrete evidence gap.
 
+{{if:workflow&skill:workflow-authoring&skill:verification&bash&read&list}}
+When several independent behavior claims could change one consequential decision and parallel checks save work, load `workflow-authoring` and read `examples/verify-claims.workflow.yaml`. Keep routine checks local.
+{{end}}
+
 For ordinary changes, prefer unit tests plus a dedicated testing script that exercises the changed behavior through its real boundary. Do not assume integration tests exist or that their name implies a particular cost or scope. If repository instructions specify test tiers, required gates, or execution rules, follow them. Otherwise, use this default.
 
 {{if:subagent}}
