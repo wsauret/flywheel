@@ -1,0 +1,132 @@
+webview/src/app/composer/conversation-body.tsx
+  h_4b47e9e4a8b456 40
+webview/src/app/transcript/question-landing.ts
+  h_4b47e9e4a8b456 1-73
+src/protocol/client/chat/transcript/transcript-store-paging.ts
+  h_4b47e9e4a8b456 34-39,43,47-49,56-58
+webview/src/app/transcript/blocks/message/question-image.tsx
+  h_4b47e9e4a8b456 4,37
+src/tui/hooks/overlays/modals/session/use-session-modal-types.ts
+  h_4b47e9e4a8b456 4,59-60
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 789,804,806-810,946,1006
+webview/phone/relay-host.test.ts
+  h_4b47e9e4a8b456 118
+webview/src/app/sessions/rows/account-host-fixture.ts
+  h_4b47e9e4a8b456 7,11,21
+src/tui/shell/terminal/project-shell.tsx
+  h_4b47e9e4a8b456 3,19,45,54,78-79,175-207,417
+src/protocol/client/runtime/connection.ts
+  h_4b47e9e4a8b456 116,851
+src/tui/shell/shell-composer.tsx
+  h_4b47e9e4a8b456 113,118-124,193-194
+src/tui/transcript/output-window/create-output-scroll-controller.ts
+  h_4b47e9e4a8b456 12-13,86-88,151-153,273,352,419,434,447,586,589,597-602,634,651,656-657,715,721,724,726,737-740,757-767,788,810
+webview/src/app/sessions/placement/placement-button.tsx
+  h_4b47e9e4a8b456 14
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 27-28,30,41-42,90,116,118,131-140,142-143,147,151,179-183
+webview/src/app/sessions/session-actions.ts
+  h_4b47e9e4a8b456 84-87
+src/protocol/client/chat/questions/question-images.ts
+  h_4b47e9e4a8b456 35,52,57,62,78
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 63
+webview/src/app/composer/questions/question-panel.tsx
+  h_4b47e9e4a8b456 7,11,132-133,167,171,173-174,179,250,269,275,290,306,310,329,344,370-371
+src/orchestration/modules/development/definitions/skills/webview-rendering/references/rules.md
+  h_4b47e9e4a8b456 247
+src/protocol/client/chat/questions/question-explanation.ts
+  h_4b47e9e4a8b456 1-36
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 50,358,361
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 4-5,108-109,126-127,246-253,447-454
+tests/unit/protocol/client/chat/transcript/_transcript-store-fixtures.ts
+  h_4b47e9e4a8b456 13
+tests/unit/tui/shell/terminal/session-drawer.test.tsx
+  h_4b47e9e4a8b456 105
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 31,56,266,295-297,487-491,550,631,636,638
+webview/src/client/reading/reading-place.ts
+  h_4b47e9e4a8b456 29-34,77,108-122,130
+webview/src/app/composer/composer-submission.test.ts
+  h_4b47e9e4a8b456 459-460,462
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 1,68-69,71,80-81
+src/tui/transcript/output-window/output-window-scroll.ts
+  h_4b47e9e4a8b456 37-38,46,72,133-136,278,518-545,817-818
+webview/phone/relay-host.ts
+  h_4b47e9e4a8b456 202-203
+src/tui/shell/terminal/chat-hops.ts
+  h_4b47e9e4a8b456 15,59
+src/tui/modals/session-picker/session-list-column.tsx
+  h_4b47e9e4a8b456 4,9,36,53-54,56
+tests/unit/tui/shell/terminal/session-drawer-questions.test.tsx
+  h_4b47e9e4a8b456 1-258
+webview/src/app/transcript/transcript-scroll.test.ts
+  h_4b47e9e4a8b456 6-170
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 103,249-250
+src/tui/components/modal/image-viewer.tsx
+  h_4b47e9e4a8b456 11,13-14,17-19,32-34,45
+src/tui/shell/terminal/session-drawer.tsx
+  h_4b47e9e4a8b456 56,114,128-132,134-135,211,215-222,286-287,302-303,371-378,384
+webview/src/app/sessions/session-rail.tsx
+  h_4b47e9e4a8b456 24
+webview/src/app/sessions/sessions-sheet.tsx
+  h_4b47e9e4a8b456 33
+src/tui/transcript/transcript-store/transcript-mount.ts
+  h_4b47e9e4a8b456 64
+src/tui/transcript/transcript-store/output-transcript-cache-types.ts
+  h_4b47e9e4a8b456 1,230-231
+webview/src/app/sessions/session-browser.tsx
+  h_4b47e9e4a8b456 54,182,235
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 7,337-372
+webview/src/client/session/session-input.test.ts
+  h_4b47e9e4a8b456 170-171,176-177,193-211,216
+tests/unit/protocol/client/chat/transcript/transcript-store-around.test.ts
+  h_4b47e9e4a8b456 4,9-91
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 89-90,357,369,414
+webview/src/app/transcript/blocks/find-landing.tsx
+  h_4b47e9e4a8b456 62-63,150,154
+tests/unit/tui/shell/terminal/_session-drawer-fixtures.ts
+  h_4b47e9e4a8b456 24,34
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 493
+tests/unit/protocol/client/chat/questions/question-images.test.ts
+  h_4b47e9e4a8b456 2,14,42
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 273
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 15
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 311,321-323,334-335,337,343-344,358-360
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 28,580
+src/tui/shell/question/question-input.tsx
+  h_4b47e9e4a8b456 15,59-60
+webview/src/client/reading/reading-state.ts
+  h_4b47e9e4a8b456 38-39
+src/protocol/modules/remote/relay-client.ts
+  h_4b47e9e4a8b456 390-392,399-400,402,415,427-428,431,435,438-439,444,586
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 49,66,189-196,207
+src/tui/transcript/transcript-store/create-output-transcript-cache.ts
+  h_4b47e9e4a8b456 722
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 133,186-190,242,246
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f85396eb73f3d9615995a78c564d222dc66f4405",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
