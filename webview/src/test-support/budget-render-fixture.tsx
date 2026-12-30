@@ -308,7 +308,7 @@ export function mountSessionListSearch(found: (query: string, signal: AbortSigna
  *  The list's clock runs on a fake `Date.now` and `setInterval`, which
  *  `advance` moves without a real wait; `reads` counts every read of the
  *  list's data, which a layout pass or a search makes. */
-export function mountSessionListUnread(sessions: readonly SessionSummary[]) {
+export function mountSessionListUnread(sessions: readonly SessionSummary[], selected?: string) {
   const real = { now: Date.now, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval }
   let clock = real.now()
   const ticks = new Map<number, () => void>()
@@ -318,6 +318,9 @@ export function mountSessionListUnread(sessions: readonly SessionSummary[]) {
   return createRoot((dispose) => {
     const [listed, setListed] = createSignal(sessions)
     const [waiting, setWaiting] = createSignal<WaitingSessionsView | undefined>()
+    const [shown, setShown] = createSignal(selected === undefined)
+    const session = fakeRuntimeSession({ sessionId: selected, answer: async () => {}, cancelQuestion: async () => {} })
+    const actions = fakeClientActions({}, session)
     const [unread, setUnread] = createSignal<UnreadChatsView | undefined>()
     const marked: string[] = []
     const opened: string[] = []
@@ -328,13 +331,17 @@ export function mountSessionListUnread(sessions: readonly SessionSummary[]) {
       errors: [],
       get needsYou() { reads += 1; return selectNeedsYou({ waiting: waiting(), unread: unread(), listed: listed() }) },
       get turns() { reads += 1; return unread()?.turns },
-      selected: undefined,
+      selected,
+      get shown() { return shown() },
       grouped: true,
+      takeQuestionReturn: actions.takeQuestionReturn,
       actions: { onSelect(id) { opened.push(id) }, working: () => false, onMarkRead(id) { marked.push(`read:${id}`) }, onMarkUnread(id) { marked.push(`unread:${id}`) } },
     }))
     const row = (id: string) => nodes(root).find((node) => node.properties["data-session"] === id)
     return {
       dispose() {
+        actions.dispose()
+        session.dispose()
         dispose()
         Object.assign(Date, { now: real.now })
         Object.assign(globalThis, { setInterval: real.setInterval, clearInterval: real.clearInterval })
@@ -348,6 +355,9 @@ export function mountSessionListUnread(sessions: readonly SessionSummary[]) {
       clocks: () => ticks.size,
       reads: () => reads,
       listed,
+      actions,
+      setShown,
+      list: () => withClass(root, "session-list"),
       setListed,
       setWaiting: (waitingSessions: WaitingSessionsView["sessions"]) => setWaiting({ sessions: waitingSessions }),
       setUnread: (view: UnreadChatsView) => setUnread({ stopped: view.stopped.map((chat) => ({ ...chat })), unread: [...view.unread], turns: { ...view.turns } }),

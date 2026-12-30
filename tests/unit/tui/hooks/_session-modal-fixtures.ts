@@ -134,7 +134,6 @@ export function createModal(options: {
     needsYou, chatTurns: () => options.unreadChats?.()?.turns, statusView: options.statusView ?? (() => undefined), catalogReady: () => true,
   }
   const hook = useSessionModal({
-    openDecisionInbox: () => {},
     ...(options.offers ? { offers: options.offers } : {}),
     userDataRoot: "/scratch/account",
     modal: modals,

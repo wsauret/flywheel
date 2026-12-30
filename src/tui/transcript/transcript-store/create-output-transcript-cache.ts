@@ -719,6 +719,7 @@ export function createOutputTranscriptCache(deps: {
     retain,
     bindSession,
     visibleRange: snapshotOf,
+    residentStore: (id) => residents.get(id)?.store,
     streamingOutputChars,
     historyMetadata: (id) => {
       const consistent = snapshotOf(id)

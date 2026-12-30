@@ -37,7 +37,7 @@ export function ConversationBody(props: {
     <>
       {props.header}
       <div class="transcript-slot" classList={{ "hidden-for-workflow": props.transcriptHidden }}>
-        <Transcript phoneSelection={props.phoneSelection} paging={paging()} />
+        <Transcript phoneSelection={props.phoneSelection} paging={paging()} hidden={!pageShown() || props.transcriptHidden || props.composerHidden} />
       </div>
       <div class="composer-slot" classList={{ "hidden-for-workflow": props.composerHidden }}>
         <Composer register={props.register} input={props.input} />

@@ -31,25 +31,31 @@ function holding(blocks: readonly FrontendOutputBlock[], entryId: string): strin
   return block === undefined ? undefined : blockIdentity(block)
 }
 
-/** What a navigation opens: a chat entry id, an exact identity from Find in
- *  block mode, or an absolute slot. */
-export type AroundTarget = string | { readonly blockIndex: number; readonly signal: AbortSignal }
+/** A string names a chat entry or, in block mode, an exact identity.
+ *  A cancellable jump names an absolute slot or an exact identity. */
+export type AroundTarget =
+  | string
+  | { readonly blockIndex: number; readonly signal: AbortSignal }
+  | { readonly blockId: string; readonly signal: AbortSignal }
 
 /** The resident identity that shows `target`, if the window holds it. */
 export function residentTarget(view: TranscriptView, index: ReadonlyMap<string, number>, target: AroundTarget, mode: "block" | undefined): string | undefined {
-  if (typeof target !== "string") {
+  if (typeof target !== "string" && "blockIndex" in target) {
     const block = view.blocks[target.blockIndex - (view.startBlockIndex ?? 0)]
     return block && blockIdentity(block)
   }
-  return mode === "block" ? (index.has(target) ? target : undefined) : holding(view.blocks, target)
+  if (typeof target === "string" && mode !== "block") return holding(view.blocks, target)
+  const id = typeof target === "string" ? target : target.blockId
+  return index.has(id) ? id : undefined
 }
 
 /** The range anchor that reads `target`. An entry can start with an
  *  invocation divider; only an exact span guarantees that the matching row
  *  survives even a one-block budget. */
 export function aroundAnchor(target: AroundTarget, mode: "block" | undefined): OutputRangeAnchor {
-  if (typeof target !== "string") return { kind: "atIndex", blockIndex: target.blockIndex }
-  return mode === "block" ? { kind: "residentSpan", blockIds: [target], candidates: [] } : { kind: "around", entryId: target }
+  if (typeof target !== "string" && "blockIndex" in target) return { kind: "atIndex", blockIndex: target.blockIndex }
+  if (typeof target === "string" && mode !== "block") return { kind: "around", entryId: target }
+  return { kind: "residentSpan", blockIds: [typeof target === "string" ? target : target.blockId], candidates: [] }
 }
 
 /** Builds the same bounded request for tail, anchor, and paging reads. */

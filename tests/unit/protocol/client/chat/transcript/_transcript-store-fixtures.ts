@@ -10,7 +10,7 @@ import { runtimeQuery } from "../../../../../helpers/runtime-dispatch.js"
 
 export const SESSION = "s1"
 
-export function textBlock(id: string, content = id): FrontendOutputBlock {
+export function textBlock(id: string, content = id): Extract<FrontendOutputBlock, { kind: "text" }> {
   return { kind: "text", id, content, timestamp: 0 }
 }
 

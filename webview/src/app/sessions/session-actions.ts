@@ -81,6 +81,10 @@ export function useSessionActions(): SessionListActions {
     })),
     onRun: (id, action) => { void runSessionControl(client, id, action, actions.onSelect) },
     onSelect: (sessionId) => {
+      const account = client.account
+      const feed = account?.projects().find(project => project.id === account.host.projectId)
+      const since = feed?.needing.get(sessionId)?.question?.openedAt ?? client.state().waitingById?.get(sessionId)?.openedAt
+      client.readingPlaces.selectQuestion(sessionId, since)
       // A listed row's title is already the destination's name, so the pane
       // names it from the catalog without a label.
       if (client.stack) client.stack.openChat(sessionId)

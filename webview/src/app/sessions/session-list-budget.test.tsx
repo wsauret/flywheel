@@ -4,6 +4,7 @@ import { test } from "node:test"
 import { loadBudgetRenderFixture } from "../../test-support/budget-render-test-loader.js"
 import { nodes, tap, textContent } from "../../test-support/render-ownership-host-fixture.js"
 import { selectionConnection } from "../../client/session/session-selection-fixture.js"
+import { settle } from "../../test-support/session-connection-fixture.js"
 import { runtimeQuery } from "../../../../tests/helpers/runtime-dispatch.js"
 import { statusView } from "../../../../tests/helpers/runtime-views.js"
 import type { FrontendEvent } from "../../../../src/protocol/runtime/app-service-types.js"
@@ -330,6 +331,42 @@ test("a found message keeps its marked words through an equal answer and updates
     assert.equal(textContent(shown), "the relay is slow")
     assert.ok(nodes(shown).includes(mark))
     assert.equal(textContent(mark), "relay")
+  } finally { mounted.dispose() }
+})
+
+for (const outcome of ["answer", "skip", "last", "unanswered", "again"] as const) test(`returning to the list after a question: ${outcome}`, async () => {
+  const ids = ["a", "b", "c", "d", "e", "f"]
+  const chats = ids.map(id => ({ id, title: id, kind: "chat" as const, lifecycleState: "active" as const, active: true, working: false, lastUpdated: new Date().toISOString(), totalsLoading: false }))
+  const mounted = (await loadBudgetRenderFixture()).mountSessionListUnread(chats, "d")
+  try {
+    const waiting = ids.map((sessionId, i) => ({ sessionId, openedAt: 10 - i }))
+    mounted.setWaiting(outcome === "last" ? [waiting[3]!] : waiting)
+    const list = mounted.list()!
+    const selected = mounted.row("d")!
+    if (outcome === "skip") mounted.actions.cancelQuestion("ask")
+    else if (outcome !== "unanswered") mounted.actions.answer("ask", { Which: { kind: "freeform", text: "A" } })
+    await settle()
+    const rest = waiting.filter(row => row.sessionId !== "d")
+    if (outcome !== "unanswered") mounted.setWaiting(outcome === "last" ? [] : outcome === "again" ? [{ sessionId: "d", openedAt: 12 }, ...rest] : rest)
+    assert.equal(list.properties.scrolledIntoView, undefined)
+    mounted.setShown(true)
+    assert.equal(mounted.row("d"), selected)
+    if (outcome === "last" || outcome === "unanswered") {
+      assert.deepEqual(selected.properties.scrolledIntoView, { block: "nearest", behavior: "instant" })
+      assert.equal(list.properties.scrolledIntoView, undefined)
+    } else {
+      assert.deepEqual(mounted.rowOrder(), outcome === "again" ? ["d", "a", "b", "c", "e", "f"] : ["a", "b", "c", "e", "f", "d"])
+      assert.deepEqual(list.properties.scrolledIntoView, { block: "start", behavior: "instant" })
+      assert.equal(selected.properties.scrolledIntoView, undefined)
+      delete list.properties.scrolledIntoView
+      mounted.actions.cancelQuestion("another")
+      await settle()
+      mounted.setWaiting(rest.slice(1))
+      assert.equal(list.properties.scrolledIntoView, undefined, "a rail that stays visible does not move")
+      mounted.setShown(false)
+      mounted.setShown(true)
+      assert.ok(list.properties.scrolledIntoView, "a mounted phone list honors the next return")
+    }
   } finally { mounted.dispose() }
 })
 

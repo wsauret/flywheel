@@ -26,6 +26,12 @@ export interface ReadingPlaces {
    *  last. The shared storage keeps what it holds, because the reader moved
    *  nowhere and another page can have stored a later move there. */
   open(sessionId: string): ReadingState | undefined
+  /** A list selection requests the explanation only for the question it listed. */
+  selectQuestion(sessionId: string, since: number | undefined): void
+  /** Take that one request when its pane comes into view. */
+  takeQuestion(sessionId: string): number | undefined
+  /** Remember a displayed question with the reader's place. Return true on first display. */
+  showQuestion(sessionId: string, toolUseId: string): boolean
   /** Keeps where the reader is now in a chat. An unchanged position writes nothing. */
   keep(sessionId: string, position: ReadingPosition): void
   /** Keeps the rows the reader opened and closed in a chat. */
@@ -68,6 +74,7 @@ const sameKeys = (left: readonly string[], right: readonly string[]): boolean =>
 
 export function createReadingPlaces({ tab, shared, adopted, onDiagnostic, scope }: ReadingPlacesOptions): ReadingPlaces {
   const held = new Map<string, ReadingState>()
+  let requested: { sessionId: string; since: number } | undefined
   const write = (place: ReadingState, storages = [tab, shared]): void => {
     held.set(place.sessionId, place)
     const text = encodePlace({ place, readAt: Date.now() })
@@ -98,6 +105,21 @@ export function createReadingPlaces({ tab, shared, adopted, onDiagnostic, scope 
       if (place !== undefined) write(place, [tab])
       return place
     },
+    selectQuestion(sessionId, since) {
+      requested = since === undefined ? undefined : { sessionId, since }
+    },
+    takeQuestion(sessionId) {
+      if (requested?.sessionId !== sessionId) return undefined
+      const { since } = requested
+      requested = undefined
+      return since
+    },
+    showQuestion(sessionId, toolUseId) {
+      const place = of(sessionId) ?? { sessionId, following: true, open: [] }
+      if (place.shownQuestion === toolUseId) return false
+      write({ ...place, shownQuestion: toolUseId })
+      return true
+    },
     keep(sessionId, { following, top, seenMessages }) {
       const place = of(sessionId)
       if (place !== undefined && samePosition(place, { following, top, seenMessages })) return
@@ -105,6 +127,7 @@ export function createReadingPlaces({ tab, shared, adopted, onDiagnostic, scope 
         sessionId, following,
         ...(top === undefined ? {} : { top }),
         ...(seenMessages === undefined ? {} : { seenMessages }),
+        ...(place?.shownQuestion === undefined ? {} : { shownQuestion: place.shownQuestion }),
         open: place?.open ?? [],
         ...(place?.closed === undefined ? {} : { closed: place.closed }),
       })

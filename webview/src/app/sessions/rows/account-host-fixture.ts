@@ -4,11 +4,11 @@ import type { AccountHostCapability } from "../../../host.js"
 /** An account host whose feed the test publishes line by line. */
 export function accountHost() {
   let send: (chunk: Uint8Array) => void = () => {}
-  const revocations = new Set<() => void>()
+  let revoke = () => {}
   const connections: AbortSignal[] = []
   const account: AccountHostCapability = {
     machineId: "m", machineName: "Machine", projectId: "project",
-    onRevoked(listener) { revocations.add(listener); return () => { revocations.delete(listener) } },
+    onRevoked(listener) { revoke = listener; return () => { revoke = () => {} } },
     connect(onData, signal) {
       connections.push(signal)
       send = onData
@@ -18,7 +18,7 @@ export function accountHost() {
     async forget() { throw new Error("Unexpected removal") },
   }
   return {
-    account, connections, revoke() { for (const revoke of revocations) revoke() },
+    account, connections, revoke: () => revoke(),
     publish(...lines: AccountFeedLine[]) { send(new TextEncoder().encode(lines.map(encodeAccountFeedLine).join(""))) },
   }
 }

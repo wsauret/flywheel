@@ -47,7 +47,7 @@ import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 export type OutputWindowCommandType = "page-up" | "page-down" | "half-page-up" | "half-page-down" | "top" | "bottom"
 export type OutputWindowCommand =
   | { readonly id: number; readonly type: OutputWindowCommandType }
-  | { readonly id: number; readonly type: "block"; readonly entryId: string }
+  | { readonly id: number; readonly type: "block"; readonly entryId: string; readonly question?: AbortSignal }
 
 /** How long the card a block command lands on keeps its highlight. */
 const LANDING_HIGHLIGHT_MS = 3000
@@ -355,10 +355,10 @@ export function OutputWindow(props: OutputWindowProps) {
       case "bottom": return scroll.toBottom()
       case "block":
         void transcript.loadAround(command.entryId).then(() => {
-          if (disposed || command.id !== lastCommandId) return
+          if (disposed || command.id !== lastCommandId || command.question?.aborted) return
           const target = revealTimelineRow(command.entryId)
           if (!target) return
-          scroll.toBlock(target.blockIndex, target.focus)
+          scroll.toBlock(target.blockIndex, target.focus, command.question)
           highlightLanding(command.entryId)
         }).catch(() => {})
         return

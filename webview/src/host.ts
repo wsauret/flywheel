@@ -1,7 +1,6 @@
 import type { Layer } from "effect"
 import type { Socket } from "effect/socket"
 
-import type { RuntimeConnection } from "../../src/protocol/client/runtime/connection.js"
 import type { FrontendMutation } from "../../src/protocol/runtime/app-service-types.js"
 import type { RelayClient } from "../../src/protocol/modules/remote/relay-client.js"
 import type { MachinePicker, MachinePickerSnapshot } from "../../src/protocol/modules/remote/machine-picker.js"
@@ -133,9 +132,6 @@ export interface AccountHostCapability {
   /** Prepares the selected project or rejects without leaving this one.
    *  The client saves input before it commits the prepared navigation. */
   open(projectId: string, target: AccountTarget, leave?: (commit: () => void) => Promise<void>): Promise<void>
-  /** Opens only the requested project without selecting it. The host releases
-   *  its connection on abort or revocation. A refused open rejects. */
-  attachDecision?(projectId: string, signal: AbortSignal, clientIdentity?: string): Promise<RuntimeConnection>
   /** Unlists an idle project without deleting it. Rejects on transport failure. */
   forget(projectId: string): Promise<ForgetProjectOutcome>
   /** The account's folders, available only to a machine-wide list. */

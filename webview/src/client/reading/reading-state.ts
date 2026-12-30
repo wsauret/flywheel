@@ -35,6 +35,8 @@ export const ReadingStateSchema = Schema.Struct({
    *  ones as new. A reader who follows the tail has seen them all, so that
    *  place leaves it out. */
   seenMessages: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))),
+  /** The last question displayed with this place. A place without it has shown none. */
+  shownQuestion: Schema.optional(Schema.String),
   /** The disclosure keys the reader had opened in the session. */
   open: Schema.Array(Schema.String),
   /** The disclosure keys the reader had closed, which hold against a row that

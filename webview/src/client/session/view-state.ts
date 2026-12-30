@@ -86,6 +86,8 @@ export interface ClientViewState extends ShownReadings {
    *  them, and the listed chats with unread messages (PI-INTERACTION-057,
    *  PI-INTERACTION-188). The object keeps its identity while its inputs do. */
   readonly needsYou: NeedsYou
+  /** The project waiting set, including a direct arrival before its catalog row loads. */
+  readonly waitingById?: HeldWaiting["byId"]
   /** The latest turn time of each chat, which orders the session list
    *  (PI-INTERACTION-189), absent until the unread set's first read answers
    *  and when it failed. */
@@ -352,7 +354,7 @@ export function createViewProjection(): (session: SessionState) => ClientViewSta
 
   return (session) => {
     const lists = summarize(session)
-    return buildViewState(session, lists, needsYouOf(session, lists.sessions))
+    return buildViewState(session, lists, needsYouOf(session, lists.sessions), waiting)
   }
 }
 
@@ -364,7 +366,7 @@ function outputPositionsOf(sessionId: string | undefined, transcript: Transcript
   }
 }
 
-function buildViewState(session: SessionState, lists: SessionSummaryLists, needsYou: NeedsYou): ClientViewState {
+function buildViewState(session: SessionState, lists: SessionSummaryLists, needsYou: NeedsYou, waiting: HeldWaiting): ClientViewState {
   const transcript = session.transcript
   const status = session.sessionId === undefined ? undefined : session.statuses.get(session.sessionId)
   // Starting means there is nothing to show yet, not that the socket is down
@@ -409,6 +411,7 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     ...(session.executionCwd === undefined ? {} : { executionCwd: session.executionCwd }),
     sessions: lists.sessions,
     needsYou,
+    ...(waiting.view === undefined ? {} : { waitingById: waiting.byId }),
     ...(session.chatTurns === undefined ? {} : { turns: session.chatTurns }),
     newestQuestionOpenedAt: newestQuestionOpenedAt(needsYou, pendingQuestion),
     ...(pendingQuestion === undefined ? {} : { pendingQuestion }),

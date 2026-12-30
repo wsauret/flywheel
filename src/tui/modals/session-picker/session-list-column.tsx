@@ -1,14 +1,12 @@
 /** @jsxImportSource @opentui/solid */
 
 import { useTheme } from "@tui/context/theme"
-import { Show, type JSX } from "solid-js"
-import { Button } from "../../components/controls/button.js"
-import { SESSION_LIST_KEYS } from "../../terminal/keymap/session-list-keys.js"
+import type { JSX } from "solid-js"
 import type { DrawnSessionList } from "./picker-types.js"
 import { ADD_PROJECT_COPY } from "../../../protocol/client/projects/add-project.js"
 import { addProjectLines, SessionPickerList, sessionListMinHeight } from "./session-picker-list.js"
 
-/** The inbox action above the search field, which then stands beside the tabs. */
+/** The blank line above the search field, which then stands beside the tabs. */
 const TOP_ROWS = 1
 /** The share of a narrow terminal's lines that the list takes above the chat. */
 const SHARE_ABOVE_CHAT = 0.58
@@ -35,12 +33,7 @@ export function SessionListColumn(props: {
 }): JSX.Element {
   const { theme } = useTheme()
   return (
-    <box width={props.width} height={props.height} backgroundColor={theme.backgroundDrawer}>
-      <box height={TOP_ROWS} paddingLeft={1} flexShrink={0}>
-        <Show when={!props.list.renameState() && props.list.sessionModalResult().openInbox}>
-          {(open) => <Button label={SESSION_LIST_KEYS.inbox.label} hotkey={SESSION_LIST_KEYS.inbox.key} onPress={() => open()()} />}
-        </Show>
-      </box>
+    <box width={props.width} height={props.height} paddingTop={TOP_ROWS} backgroundColor={theme.backgroundDrawer}>
       <box flexGrow={1} flexDirection="column">
         <SessionPickerList
           result={props.list.sessionModalResult()}
@@ -57,8 +50,10 @@ export function SessionListColumn(props: {
           confirmDeleteRow={props.list.modalConfirmDelete()}
           deletingRows={props.list.deletingRows()}
           onRowClick={(index, mark) => {
-            const kind = props.list.sessionModalResult().rows[index]?.kind
+            const row = props.list.sessionModalResult().rows[index]
+            const kind = row?.kind
             const runs = kind === "offer" || kind === "retry" || kind === "more" || kind === "add" || mark !== undefined
+              || (row?.kind === "session" && row.chat.question !== undefined)
             if (runs) props.list.activateRow(index, mark)
             else props.list.selectModalItem(index)
           }}

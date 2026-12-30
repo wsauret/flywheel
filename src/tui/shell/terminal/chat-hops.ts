@@ -12,7 +12,7 @@ import type { TerminalChats } from "./terminal-chats.js"
 export function createChatHops(deps: {
   readonly places: Pick<TerminalPlaces, "front" | "tabs">
   readonly chats: Pick<TerminalChats, "projects" | "needing">
-  readonly open: (project: string, sessionId: string, title: string | undefined) => void
+  readonly open: (project: string, sessionId: string, title: string | undefined, questionAt?: number) => void
   readonly showToast: ShellServices["showToast"]
   readonly passing?: () => boolean
   readonly now?: () => number
@@ -56,7 +56,7 @@ export function createChatHops(deps: {
     if (next === undefined || (next.project === own && next.chat.id === id)) { deps.showToast({ message: "No other session needs you", variant: "info" }); return }
     const { project, chat, place } = next
     reached = { project: project.id, id: chat.id, place }
-    deps.open(project.id, chat.id, effectiveSessionShortTitle(chat.title, chat.shortTitle))
+    deps.open(project.id, chat.id, effectiveSessionShortTitle(chat.title, chat.shortTitle), chat.question?.openedAt)
   }
 
   return { lastChat, nextNeedsYou, continueAs: visits.continueAs }

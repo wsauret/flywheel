@@ -456,7 +456,10 @@ test("a question in a kept window keeps its dock while settlement waits for a cu
       kind: "question" as const, toolUseId: "draft", timestamp: 1,
       questions: [{ question: "Which file?", multiSelect: false, choices: [{ kind: "option" as const, choiceId: "file", label: "a.ts", requiresText: true }, { kind: "freeform" as const, label: "Other" }] }],
     }
+    const footer = mounted.elements().find(node => node.properties.class === "composer")!
+    footer.offsetHeight = 212
     mounted.publishQuestionBlock(block)
+    assert.equal(mounted.paneHeight(), "212px", "docking clears the panel before ResizeObserver runs")
     mounted.clickQuestion("a.ts")
     await mounted.settle()
     const field = mounted.elements().find((node) => node.properties["aria-label"] === "a.ts: Which file?")

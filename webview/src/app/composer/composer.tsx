@@ -25,7 +25,7 @@ import { AttachmentPicker } from "./drafts/attachment-picker.js"
 import { CLAIMED_ELSEWHERE, isBareTypingKey } from "./composer-claim.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
-import { createQuestionAttention, createQuestionInteractions, QuestionPanel } from "../transcript/questions/question-panel.js"
+import { createQuestionAttention, createQuestionInteractions, QuestionPanel } from "./questions/question-panel.js"
 import { publishPaneHeight } from "../transcript/transcript-scroll.js"
 import type { SessionDrafts } from "../../client/session/residents/session-holds.js"
 import { ModelButton } from "../sheets/models/model-button.js"
@@ -577,7 +577,7 @@ export function Composer(props: {
   // field grows with its text and a docked question can be any height.
   let footer: HTMLElement | undefined
   onMount(() => {
-    if (footer) onCleanup(publishPaneHeight(footer, "--fw-composer-height"))
+    if (footer) onCleanup(publishPaneHeight(footer, "--fw-composer-height", createMemo(() => pendingQuestion()?.block.toolUseId)))
   })
 
   return (

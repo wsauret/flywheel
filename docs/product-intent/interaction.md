@@ -786,7 +786,7 @@ On a web pane wide enough to keep the transcript column beside it, Background an
 
 ## PI-INTERACTION-057: The web session list leads with what needs the person
 
-The web list shows Needs you, then Working, then Recent. Needs you and Working use bold headings in the text color. Needs you lists unanswered questions before unread stops, newest first within each kind, including closed sessions. Interrupted or crashed turns keep their place by work and recency. The open session is in view when the list opens. As in the terminal, the time ends the title line and reads now, 4m, 14h, 2d or Dec 3. Outside Needs you, a dot marks unread messages: after the elbow on a Working row's second line, else directly before the time.
+The web list shows Needs you, then Working, then Recent. Needs you and Working use bold headings in the text color. Needs you lists unanswered questions before unread stops, newest first within each kind, including closed sessions. Interrupted or crashed turns keep their place by work and recency. As in the terminal, the time ends the title line and reads now, 4m, 14h, 2d or Dec 3. Outside Needs you, a dot marks unread messages: after the elbow on a Working row's second line, else directly before the time.
 
 ## PI-INTERACTION-302: The web session list lifts what needs the person and what runs
 
@@ -801,9 +801,13 @@ In the web session list, a working session's row shows the latest activity of it
 
 On a paired phone or in a local browser with machine access, one list covers the projects listed in that copy of Flywheel. Needs you and Working name the project below each title. Recent groups sessions by project. Each project's heading offers + to start a session, × for removal when available and View all when more sessions exist. The browser remembers pins by machine, project and session. Opening the list starts no project. Choosing or starting a session opens only its project. The editor and a browser with access to one project keep that project's list.
 
-## PI-INTERACTION-307: Decisions can be answered in place
+## PI-INTERACTION-308: The session list opens on what still needs the person
 
-In the terminal and on a paired phone, Needs you separates Decisions from Unread stops. A person can answer or skip a listed question without switching sessions. The form names the project and session. Listing starts no project. Choosing a question opens only its project if needed. Closing the form leaves the question pending and returns to the same draft and reading place.
+The terminal and web session lists open with the open session in view. After a person answers or skips a question, the next opening of the list shows the remaining Needs you sessions from the top instead. When none remain, the open session is in view. Answering never moves the person to another session.
+
+## PI-INTERACTION-309: A new question opens at the start of its explanation
+
+A person can open a waiting question from Needs you, or with the terminal key for the next session that needs them. The first time that client shows the question, the session opens at the start of the explanation, with the choices at the prompt. Later visits return to the reader's place. When the question has no explanation, the session opens at its usual place. The session does not move after the person scrolls or leaves it.
 
 ## PI-INTERACTION-184: The terminal session picker leads with sessions that need an answer
 
@@ -939,7 +943,7 @@ When content above the reader changes size or older history loads, the row the r
 
 ## PI-INTERACTION-261: A session opens where the reader left it
 
-In a browser, the phone app, and the editor, a session opens at the row the reader last saw, with the same rows open. This holds after a reload, a client replacement, a page that the system ended without warning, and a visit to other sessions, also when refreshes follow each other. A reader who was at the newest output returns to the newest output. A tapped notification, a search result, and the control that returns to the latest output show what they name instead. Two tabs on one session each keep their own place across a reload.
+In a browser, the phone app, and the editor, a session opens at the row the reader last saw, with the same rows open. This holds after a reload, a client replacement, a page that the system ended without warning, and a visit to other sessions, also when refreshes follow each other. A reader who was at the newest output returns to the newest output. A tapped notification, a search result, a new question, and the control that returns to the latest output show what they name. Two tabs on one session each keep their own place across a reload.
 
 ## PI-INTERACTION-063: A background read that fails is not announced on its own
 
@@ -999,7 +1003,7 @@ A launch never finds or falls back to the account home as its project. From ther
 
 ## PI-INTERACTION-242: One terminal holds the sessions of every project
 
-One terminal lists the sessions of the projects listed in this copy of Flywheel, and its tabs can hold sessions of several projects. Its start folder sets only the project of the first session. The project, branch, shell directory, file mentions, settings, models and profile follow the session in front. A question in Needs you belongs to the project and session it names. A notice from another project names it, and its login or cost questions wait until one of its sessions is in front. A terminal on another machine shows one project.
+One terminal lists the sessions of the projects listed in this copy of Flywheel, and its tabs can hold sessions of several projects. Its start folder sets only the project of the first session. Everything on the screen follows the session in front: project, branch, shell directory, file mentions, settings, models and profile. A notice from another project names it, and its login or cost questions wait until one of its sessions is in front. A terminal on another machine shows one project.
 
 ## PI-INTERACTION-243: A project that is asleep keeps its sessions in the list
 

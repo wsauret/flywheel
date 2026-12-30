@@ -405,7 +405,6 @@ async function renderProjects(...labels: string[]) {
   const acted: string[] = []
   const unused = () => { throw new Error("not part of this test") }
   const { list, dispose } = createRoot((release) => ({ dispose: release, list: useSessionModal({
-    openDecisionInbox: () => {},
     userDataRoot: "/scratch/account", modal: modals, now: () => 1_000_000,
     keys: { resolve: () => null, closingArrow: () => "left", lastChat: unused, nextNeedsYou: unused },
     chats: { projects, setProjectColor: async () => {}, forget: async (id) => { acted.push(`remove ${id}`); return "removed" } },

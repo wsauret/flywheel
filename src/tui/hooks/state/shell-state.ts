@@ -270,7 +270,7 @@ export interface ShellServices {
   createSessionSurface: (sessionId: Accessor<string | undefined>) => SessionSurface
   /** Any session's resident transcript and disclosure intent, which a
    *  terminal hands to the build that replaces it. */
-  transcripts: Pick<OutputTranscriptCache, "visibleRange" | "disclosures" | "setDisclosure" | "isCurrent">
+  transcripts: Pick<OutputTranscriptCache, "visibleRange" | "disclosures" | "setDisclosure" | "isCurrent" | "residentStore">
   /** Any session's held detail row, for a reader that names a session no
    *  surface shows. */
   sessionDetails: Pick<SessionDetailCache, "retain" | "view">

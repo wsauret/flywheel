@@ -46,6 +46,7 @@ export function BrowserList(props: { browser: SessionBrowser; actions: SessionLi
       turns={client.state().turns}
       errors={view.localVisible() ? client.state().sessionErrors : []}
       selected={client.state().sessionId}
+      takeQuestionReturn={client.actions.takeQuestionReturn}
       shown={props.shown !== false && !view.adding()}
       grouped
       filter={view.filter()}
@@ -62,6 +63,7 @@ export function SessionList(props: {
   readonly sessions: readonly SessionSummary[]
   readonly errors: readonly SessionCatalogError[]
   readonly selected: string | undefined
+  readonly takeQuestionReturn?: () => boolean
   /** False while the phone's list is behind its chat screen. */
   readonly shown?: boolean
   /** Group headings for the long-form list. */
@@ -184,6 +186,14 @@ export function SessionList(props: {
     props.actions.onPreview?.(id, projectId)
   }
   let revealedSelected = false
+  let list!: HTMLDivElement
+  // Only a transition into view consumes the return. A rail that stayed
+  // visible through the answer keeps its own position.
+  createEffect(on(() => props.shown !== false, shown => {
+    if (!shown || !props.takeQuestionReturn?.()) return
+    revealedSelected = items()[0]?.row?.group === "Needs you"
+    if (revealedSelected) list.scrollIntoView({ block: "start", behavior: "instant" })
+  }))
   const revealSelected = (row: HTMLElement) => {
     if (revealedSelected) return
     revealedSelected = true
@@ -194,7 +204,7 @@ export function SessionList(props: {
 
   const stops = createMemo(() => new Map(props.needsYou.rows.flatMap(row => row.kind === "stopped" ? [[row.sessionId, row.stopped] as const] : [])))
   return (
-    <div class="session-list" hidden={browser?.adding()} aria-busy={updating()} data-behind={props.shown === false || undefined} ref={(root) => { onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
+    <div class="session-list" hidden={browser?.adding()} aria-busy={updating()} data-behind={props.shown === false || undefined} ref={(root) => { list = root; onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
       <Show when={status()}>{words => <div class="session-opening" classList={{ "session-updating": opening() === undefined }} role="status"><div>{words()}</div></div>}</Show>
       <Show when={items().length === 0 && found().length === 0 && (props.errors.length === 0 || browser?.scope()) && !failedSearch() && !unsearched()}>
         <ReadingView of={emptyWords()} what="the sessions" remark="session-list-empty" onRetry={retrySearch}>{words => <>

@@ -20,7 +20,6 @@ export function SessionsScreen() {
       <header class="toolbar">
         <browser.Heading />
         <span class="toolbar-spacer" />
-        <browser.InboxButton />
         <browser.NewButton />
       </header>
       <div class="screen-tools">

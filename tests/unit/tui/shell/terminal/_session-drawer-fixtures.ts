@@ -21,7 +21,7 @@ export function rangeOf(project: string, sessionId: string, request: OutputRange
 
 export function drawerTerminals(terminal: ReturnType<typeof terminals>) {
   /** A terminal with chats in front, behind, and in a project that is asleep. Every message box is empty unless `drafts` keeps them. */
-  return async function drawerTerminal(options: { readonly settings?: Partial<RuntimeConfigValues>; readonly drafts?: boolean; readonly account?: AccountProjects } = {}) {
+  return async function drawerTerminal(options: { readonly settings?: Partial<RuntimeConfigValues>; readonly drafts?: boolean; readonly account?: AccountProjects; readonly prepare?: Parameters<typeof terminal>[0] } = {}) {
     const fed = accountFeed()
     const launch = options.drafts ? handed : { ...handed, places: handed.places.map((place) => ({ ...place, drafts: {} })) }
     const t = await terminal(({ alpha, beta }) => {
@@ -31,6 +31,7 @@ export function drawerTerminals(terminal: ReturnType<typeof terminals>) {
         queries.outputRange = ({ sessionId, request }) => rangeOf(name, sessionId, request)
         queries.outputWindow = async ({ sessionId, request }) => ({ range: await rangeOf(name, sessionId, request.range), totalBlocks: 1, visibleMessageCount: 1, snapshotPosition: 0 })
       }
+      options.prepare?.({ alpha, beta })
     }, launch, fed.feed, options.account)
     fed.send(
       ...whole(ALPHA, { state: { kind: "open" }, attended: true }, chatLine(ALPHA, "same", { title: "Alpha chat", lastActiveAt: 9 }), chatLine(ALPHA, "older", { title: "Older alpha chat", lastActiveAt: 8 })),

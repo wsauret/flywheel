@@ -100,7 +100,7 @@ export function TerminalShell(props: Pick<ProjectShellHost, "directories" | "app
   const report = createAsyncReporter(toast.show)
   const hold = createInputHold(renderer.keyInput)
   // A held key counts from its press, however long the chat before it took to open.
-  const hops = createChatHops({ places, chats, showToast: toast.show, now: hold.inputAt, passing: () => drawer.isOpen(), open: (project, sessionId, title) => report(() => drawer.openChat(project, sessionId, title)) })
+  const hops = createChatHops({ places, chats, showToast: toast.show, now: hold.inputAt, passing: () => drawer.isOpen(), open: (...args) => report(() => drawer.openChat(...args)) })
   const accountProjects = props.accountProjects && { ...props.accountProjects, request: followJoins(props.accountProjects.request) }
   const drawer = createSessionDrawer({ userDataRoot: props.directories.userDataRoot, renderer, dimensions, modal: overlay.dialog, projects, chats, connections, navigation, front, now, toast, offers: accountProjects?.offers, projectAct: accountProjects?.request, clipboard: props.clipboard, hold, selectionDrag, resolveKey: keymap.resolve, hops })
   const projectsView = accountProjects && createTerminalProjectsView({ modal: overlay.dialog, projects: accountProjects, accountHome: props.directories.accountHome, navigation, addProject: () => { report(async () => (await drawer.load())?.openAddProject()) }, now, toast })
@@ -225,8 +225,6 @@ export function TerminalShell(props: Pick<ProjectShellHost, "directories" | "app
   /* eslint-enable solid/reactivity */
   // The readings belong to the chat in front, so a preview shows without them.
   const readings = () => drawer.previews() ? undefined : frontView()
-  // The inbox covers the drawer too. Its backdrop must take presses on both sides.
-  const overlayArea = () => drawer.inboxOpen() ? { ...dimensions(), left: 0 } : drawer.chat()
   const tabsColumns = () => readings()?.tabsColumns() ?? Math.max(0, drawer.chat().width - 2 * HEADER_MARGIN)
 
   return (
@@ -248,8 +246,8 @@ export function TerminalShell(props: Pick<ProjectShellHost, "directories" | "app
       </TerminalSizeScope>
       <drawer.Drawer />
     </box>
-    <box position="absolute" top={0} left={overlayArea().left} zIndex={3000}>
-      <TerminalSizeScope value={overlayArea}>
+    <box position="absolute" top={0} left={drawer.chat().left} zIndex={3000}>
+      <TerminalSizeScope value={drawer.chat}>
       <Show when={frontView()} keyed fallback={<OverlayHost clipboard={host.clipboard} />}>{(view) => <view.Overlays />}</Show>
       </TerminalSizeScope>
     </box>

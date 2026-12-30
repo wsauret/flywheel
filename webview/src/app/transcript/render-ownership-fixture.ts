@@ -24,9 +24,10 @@ import type { MutationEvidenceReader } from "../../../../src/protocol/client/cha
 import { actionKey } from "../../client/action-key.js"
 import { ClientContext } from "../client-context.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
-import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
+import type { TranscriptChange, TranscriptStore } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
+import { useSessionActions } from "../sessions/session-actions.js"
 import { statusView } from "../../../../tests/helpers/runtime-views.js"
-import { fakeClient, fakeClientActions, fakePanelSettings, fakeRuntimeSession, fakeViewState } from "../client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakeClientHost, fakePanelSettings, fakeRuntimeSession, fakeViewState } from "../client-context-fixture.js"
 import { createReadingPlaces, type ReadingPlaces } from "../../client/reading/reading-place.js"
 import type { ReadingState } from "../../client/reading/reading-state.js"
 import type { SessionMemory } from "../../client/session/residents/session-residents.js"
@@ -37,7 +38,8 @@ type HostNode = ReturnType<typeof createElement>
 /** Publishes resident frames through the production transcript and its row
  *  ownership. `restored` is the place a reload handed this mount, or the
  *  places of the page, which two mounts share as pages of one browser do. */
-export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored?: ReadingState | ReadingPlaces, showThinking = false, canOpenFiles = false, evidenceReader?: MutationEvidenceReader, find?: FakeConnectionScript, end?: string) {
+export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessionId: string; store: TranscriptStore }, restored?: ReadingState | ReadingPlaces, showThinking = false, canOpenFiles = false, evidenceReader?: MutationEvidenceReader, find?: FakeConnectionScript, end?: string) {
+  const arrival = "store" in initial ? initial : undefined
   const noop = () => {}
   const frames = new Map<number, FrameRequestCallback>()
   let frameId = 0
@@ -85,7 +87,7 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
   for (const [name, value] of Object.entries(shims)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   return createRoot(dispose => {
     const [state, setState] = createSignal(fakeViewState({
-      sessionId: "render-ownership", blocks: initial, roleAssignments: () => undefined,
+      sessionId: arrival?.sessionId ?? "render-ownership", blocks: "store" in initial ? [] : initial, roleAssignments: () => undefined,
       subscribeRoleAssignments: () => noop, subscribeStatus: () => noop,
       groups: {}, bodies: {}, streamingToolText: {}, visibleMessageCount: 0,
       atTail: true, localSubmissions: [], hasBefore: false, status: "ready",
@@ -110,17 +112,10 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
     let requestedNewer = 0
     const aroundRequests: { readonly index: number; readonly signal: AbortSignal; readonly settle: (answer: "held" | "gone" | "unread") => void }[] = []
     const connection = fakeRuntimeConnection(find)
-    const actions = fakeClientActions({
-      searchTranscripts: request => connection.query({ type: "transcriptSearch", request }),
-      canOpenFiles, openFile: (path) => { openedFiles.push(path) }, working: (key) => working() === key, hydrateBody: id => { hydrationRequests.push(id) }, hydrateGroup: noop, mutationEvidence: evidenceReader,
-      openAround: async (_session, id, mode) => { watchRequests.push(id); return mode === "block" ? id : `tool:${id}` },
-      detachBash: id => { detached.push(id) }, terminateBackground: (_session, id) => { terminated.push(id) },
-      loadOlder: () => new Promise<boolean>(resolve => { pageRequests.push(resolve); requestedPages += 1 }), jumpToLatest: () => { jumps++ },
-      loadNewer: () => new Promise<boolean>(resolve => { newerRequests.push(resolve); requestedNewer += 1 }),
-      loadAround: (index, signal) => new Promise(settle => { aroundRequests.push({ index, signal, settle }) }),
-    })
     const memories = new Map<string, SessionMemory>()
+    let store = arrival?.store
     const residents = fakeRuntimeSession({
+      get transcript() { return store },
       memory: (id) => {
         let memory = memories.get(id)
         if (memory === undefined) {
@@ -133,14 +128,27 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
         return memory
       },
     })
+    const actions = fakeClientActions({
+      selectSession: noop,
+      searchTranscripts: request => connection.query({ type: "transcriptSearch", request }),
+      canOpenFiles, openFile: (path) => { openedFiles.push(path) }, working: (key) => working() === key, hydrateBody: id => { hydrationRequests.push(id) }, hydrateGroup: noop, mutationEvidence: evidenceReader,
+      openAround: async (_session, id, mode) => { watchRequests.push(id); return mode === "block" ? id : `tool:${id}` },
+      detachBash: id => { detached.push(id) }, terminateBackground: (_session, id) => { terminated.push(id) },
+      loadOlder: () => new Promise<boolean>(resolve => { pageRequests.push(resolve); requestedPages += 1 }), jumpToLatest: () => { jumps++ },
+      loadNewer: () => new Promise<boolean>(resolve => { newerRequests.push(resolve); requestedNewer += 1 }),
+      loadAround: (index, signal) => new Promise(settle => { aroundRequests.push({ index, signal, settle }) }),
+    }, residents)
     const readingPlaces = restored && "keep" in restored ? restored : createReadingPlaces({ tab: undefined, shared: undefined, adopted: restored })
-    const client = fakeClient({ state, actions, residents, readingPlaces, attention, markedBlock, markBlock, connection })
+    const host = fakeClientHost(arrival && { initialAccountTarget: { kind: "session", sessionId: arrival.sessionId } })
+    const client = fakeClient({ state, actions, residents, readingPlaces, attention, markedBlock, markBlock, connection, host })
     const root = createElement("root")
     root.properties.class = "pane-resident"
     let change: ((id: string, value: TranscriptChange) => void) | undefined
+    let select!: ReturnType<typeof useSessionActions>["onSelect"]
     insert(root, createComponent(ClientContext.Provider, {
       value: client,
       get children() {
+        select = useSessionActions().onSelect
         const transcript = () => createComponent(Transcript, {
           get paging() { return readAhead() === undefined ? "manual" : readAhead() ? "ahead" : "paused" },
         })
@@ -168,6 +176,11 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
         }
       },
       publish: (changes: Partial<ClientViewState>) => setState({ ...state(), ...changes }),
+      openWaiting(sessionId: string, since: number, transcript: TranscriptStore) {
+        store = transcript
+        setState({ ...state(), waitingById: new Map([[sessionId, { sessionId, openedAt: since }]]) })
+        select(sessionId)
+      },
       transcriptChange: (value: TranscriptChange) => change?.("render-ownership", value),
       markBlock,
       highlights,

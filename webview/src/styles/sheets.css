@@ -258,19 +258,6 @@
 .access-checks { min-width: 0; overflow: hidden; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); text-overflow: ellipsis; white-space: nowrap; }
 .access-mark { display: inline-block; width: 1.5em; }
 
-.decision-inbox-button { flex: none; white-space: nowrap; padding-inline: var(--fw-s2); color: var(--fw-fg); }
-.decision-row { padding-block-end: var(--fw-s2); border-bottom: 1px solid var(--fw-hairline); }
-.decision-row .sheet-row-actions { padding-inline: var(--fw-s2); }
-.decision-message {
-  min-height: 1lh;
-  margin: 0 var(--fw-s2) var(--fw-s2);
-  overflow-wrap: anywhere;
-  font-size: var(--fw-text-sm);
-}
-@media (pointer: coarse) {
-  .decision-inbox-button, .decision-row button { min-height: 44px; }
-}
-
 .sheet-empty {
   padding: var(--fw-s5) var(--fw-s3);
   color: var(--fw-fg-muted);

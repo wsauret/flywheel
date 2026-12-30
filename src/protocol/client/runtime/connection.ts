@@ -113,7 +113,7 @@ export interface RuntimeConnection extends AttachedRuntimeClient {
   dispatch<C extends FrontendMutation>(mutation: C): Promise<MutationResult<C>>
   /** Live runtime events. Subscribing starts the event lane; the last
    *  subscriber leaving releases it. */
-  subscribe: AttachedRuntimeClient["subscribe"]
+  subscribe(listener: (event: FrontendEvent) => void): Unsubscribe
   onStateChange(listener: (state: ConnectionState) => void): Unsubscribe
   readonly state: ConnectionState
   /** Whether the runtime answers this client; see `RuntimeTransportHealth`. Also
@@ -848,8 +848,7 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
     dispatch,
     watchOutput,
     reportDiagnostic: report,
-    subscribe(listener, initial) {
-      if (initial?.currentHealth) listener({ type: "runtime.health", health })
+    subscribe(listener) {
       listeners.add(listener)
       ensureEventLoop()
       return () => {

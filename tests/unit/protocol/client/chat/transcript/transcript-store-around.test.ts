@@ -1,10 +1,94 @@
 import { describe, expect, test } from "bun:test"
 
 import type { FrontendOutputBlock } from "../../../../../../src/protocol/runtime/app-service-types.js"
+import { questionExplanation } from "../../../../../../src/protocol/client/chat/questions/question-explanation.js"
 import { createTranscriptStore } from "../../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { deltaPatch, fakeConnection, SESSION, settle, textBlock } from "./_transcript-store-fixtures.js"
 
 describe("transcript store: opening around a chat entry", () => {
+  const ask = { kind: "question" as const, toolUseId: "ask", timestamp: 2, questions: [{ question: "Which?", choices: [], multiSelect: false }] }
+  const pending = { ...ask, timestamp: 3 }
+
+  test("a question opens its exact block and needs at most one older page for its explanation", async () => {
+    const explanation = textBlock("reply:0", "Why this choice matters")
+    const context = textBlock("reply:1:lead", "One decision is needed")
+    const request: FrontendOutputBlock = { kind: "userMessage", id: "u", content: "Go", timestamp: 1, pending: false, injected: false }
+    const fake = fakeConnection({
+      windows: [
+        { blocks: [textBlock("old")], startBlockIndex: 0, totalBlocks: 5, hasAfter: true },
+        { blocks: [context, ask], startBlockIndex: 3, totalBlocks: 5, hasBefore: true },
+      ],
+      ranges: [{ blocks: [request, explanation, context], startBlockIndex: 1, hasBefore: true }],
+    })
+    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
+    const { signal } = new AbortController()
+    try {
+      await settle()
+      expect(await questionExplanation(store, pending, signal)).toEqual(explanation)
+      expect(fake.windowAnchors.at(-1)).toEqual({ kind: "residentSpan", blockIds: ["tool:ask"], candidates: [] })
+      expect(questionExplanation(store, pending, signal), "resident text answers synchronously").toEqual(explanation)
+      expect(fake.windowCalls).toBe(2)
+      expect(fake.anchors).toHaveLength(1)
+    } finally { store.dispose() }
+  })
+
+  test("a question accepts ordinary reply text but never reaches across thinking to earlier text", async () => {
+    const reply = textBlock("reply:0", "A visible reply")
+    const thinking: FrontendOutputBlock = { kind: "thinking", id: "thought", content: "private", status: "completed", timestamp: 1 }
+    const next = { ...ask, toolUseId: "next" }
+    const fake = fakeConnection({ windows: [{ blocks: [reply, ask, textBlock("other"), thinking, next], startBlockIndex: 0, totalBlocks: 5 }] })
+    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
+    const { signal } = new AbortController()
+    try {
+      await settle()
+      expect(questionExplanation(store, pending, signal)).toEqual(reply)
+      expect(questionExplanation(store, next, signal)).toBeUndefined()
+      expect(fake.windowCalls).toBe(1)
+      expect(fake.anchors).toEqual([])
+    } finally { store.dispose() }
+  })
+
+  test("leaving during a question lookup discards the late window before it replaces the reader's place", async () => {
+    const controller = new AbortController()
+    const fake = fakeConnection({ windows: [
+      { blocks: [textBlock("current")], startBlockIndex: 0, totalBlocks: 3, hasAfter: true },
+      { blocks: [], startBlockIndex: 0, totalBlocks: 0, unavailable: { title: "Unavailable", message: "Unavailable", diagnostic: "Unavailable" } },
+      () => {
+        controller.abort()
+        return { blocks: [textBlock("reply"), ask], startBlockIndex: 1, totalBlocks: 3, hasBefore: true }
+      },
+    ] })
+    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
+    try {
+      await settle()
+      const view = store.view
+      expect(await questionExplanation(store, pending, controller.signal), "unavailable window").toBeUndefined()
+      expect(store.view).toBe(view)
+      expect(await questionExplanation(store, pending, controller.signal)).toBeUndefined()
+      expect(controller.signal.aborted).toBe(true)
+      expect(store.view).toBe(view)
+    } finally { store.dispose() }
+  })
+
+  test("scrolling while the explanation loads cancels the landing, not the shared history page", async () => {
+    const controller = new AbortController()
+    const page = Promise.withResolvers<{ blocks: FrontendOutputBlock[]; startBlockIndex: number }>()
+    const fake = fakeConnection({
+      windows: [{ blocks: [ask], startBlockIndex: 1, totalBlocks: 2, hasBefore: true }],
+      ranges: [page.promise],
+    })
+    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
+    try {
+      await settle()
+      const landing = questionExplanation(store, pending, controller.signal)
+      await settle()
+      controller.abort()
+      page.resolve({ blocks: [textBlock("reply"), ask], startBlockIndex: 0 })
+      expect(await landing).toBeUndefined()
+      expect(store.view.blocks[0]).toEqual(textBlock("reply"))
+    } finally { store.dispose() }
+  })
+
   test("an exact argument match pages past a resident invocation divider and keeps its own identity", async () => {
     const divider: FrontendOutputBlock = { kind: "divider", id: "e:boundary", label: "/review", timestamp: 1 }
     const message: FrontendOutputBlock = { kind: "userMessage", id: "e", content: "parser", timestamp: 1, pending: false, injected: false }

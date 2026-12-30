@@ -28,6 +28,7 @@ import { createTranscriptTiming, TranscriptClock } from "./reading/row-time.js"
 import { createHeldViewport } from "./reading/held-viewport.js"
 import { bindTranscriptTimeReveal } from "./reading/transcript-time-reveal.js"
 import { createFindLanding } from "./blocks/find-landing.js"
+import { createQuestionLanding } from "./question-landing.js"
 import { ActivityStatus } from "./activity/activity-status.js"
 
 /** How many older pages a restore reads back to find the row the reader was
@@ -52,7 +53,7 @@ const blockBodyId = (block: FrontendOutputBlock): string => block.kind === "ques
  *  Ordering, recovery, and paging live in the transcript store; this owns only
  *  the scroll position and the disclosure state of its rows. A phone draws
  *  pages ahead while visible and keeps its reading place while hidden. */
-export function Transcript(props: { readonly phoneSelection?: boolean; readonly paging?: "manual" | "ahead" | "paused" } = {}) {
+export function Transcript(props: { readonly phoneSelection?: boolean; readonly paging?: "manual" | "ahead" | "paused"; readonly hidden?: boolean } = {}) {
   const paging = () => props.paging ?? "manual"
   const client = useClient()
   const state = client.state
@@ -262,7 +263,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   const fontsReady = typeof document === "undefined" || document.fonts === undefined ? Promise.resolve() : document.fonts.ready.then(() => {})
   const attemptRestore = (): void => {
     const current = untrack(mode)
-    if (current.kind !== "restoring" || !scroller || untrack(sessionId) !== current.restore.place.sessionId) return
+    if (current.kind !== "restoring" || !scroller || untrack(sessionId) !== current.restore.place.sessionId || question.pending()) return
     if (paging() !== "manual" && !lead()) return
     current.restore.pager.attempt()
   }
@@ -291,7 +292,9 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
       // Growth after this is the observer's to pin; only the switch itself
       // scrolls here, so a publish can never yank a reader who has just
       // begun to scroll away.
-      if (currentBlocks.length > 0) queueMicrotask(viewport.landAtEnd)
+      if (currentBlocks.length > 0) queueMicrotask(() => {
+        if (current === sessionId() && following()) viewport.landAtEnd()
+      })
       return
     }
     const reader = untrack(mode).kind
@@ -481,7 +484,11 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     }))
     target.addEventListener("click", noteDisclosure, { capture: true })
     onCleanup(viewport.watch(target, event => lead()?.touch(event)))
-    const noteGesture = () => { gestured = true }
+    const noteGesture = () => {
+      gestured = true
+      if (question.pending() && untrack(mode).kind === "restoring") dispatch({ kind: "blockLanded" })
+      question.cancel()
+    }
     for (const type of ["wheel", "touchmove", "pointerdown", "keydown"] as const) {
       target.addEventListener(type, noteGesture, { passive: true })
       onCleanup(() => target.removeEventListener(type, noteGesture))
@@ -540,6 +547,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
    *  its latest window. The local scroll makes the response immediate while
    *  that read brings a detached window back to the live end. */
   const jumpToLatest = () => {
+    question.cancel()
     releaseReader()
     dispatch({ kind: "jumpedToLatest" })
     client.actions.jumpToLatest()
@@ -620,11 +628,14 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   const landing = createFindLanding({
     rows, blocks, sessionId, disclosure, scroller: () => scroller,
     onLand: () => {
+      question.landed()
       readerAnchor = undefined
       dispatch({ kind: "blockLanded" })
     },
     rememberReaderAnchor: rememberReader,
+    fromStart: blockId => question.marks(blockId),
   })
+  const question = createQuestionLanding(() => props.hidden || paging() === "paused" ? undefined : sessionId(), () => { void fontsReady.then(attemptRestore) })
 
   return (
     <TranscriptClock.Provider value={{ now: timing.now, end: timing.end, running: timing.running }}>

@@ -34,7 +34,6 @@ export const ADD_PROJECT_KEYS = {
 
 /** The keys of the list itself, which every selectable row shares. */
 export const SESSION_LIST_KEYS = {
-  inbox: { key: "ctrl+q", label: "Needs you" },
   open: { key: "enter", label: "open" },
   newChat: { key: "enter", label: "start a session on a project heading", shortLabel: "start a session" },
   viewAll: { key: "enter", label: "view all" },

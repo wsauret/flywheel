@@ -9,6 +9,8 @@ import { createScrollFightMonitor } from "./output-window-scroll-anomalies.js"
 import type { TranscriptWindowProjection } from "./output-window-projection.js"
 import {
   anchorAtOffset,
+  type BlockLanding,
+  BlockTargets,
   centredTop,
   createViewport,
   createScrollSteps,
@@ -81,8 +83,9 @@ export interface OutputScrollController extends ScrollPreserveChannel {
   readonly toBottom: () => void
   /** Lands on a block: centres it, or, with `focus`, centres the row that
    *  `focus` names within the block's laid-out rows. `focus` runs once on the
-   *  block's layout; undefined centres the block. */
-  readonly toBlock: (blockIndex: number, focus?: () => number | undefined) => void
+   *  block's layout; undefined centres the block. A question landing
+   *  adjusts to the dock until its signal aborts. */
+  readonly toBlock: (blockIndex: number, focus?: () => number | undefined, question?: AbortSignal) => void
   readonly wheel: (event: MouseEvent) => void
   readonly selectionAutoScroll: TranscriptSelectionAutoScroll
   readonly returnToLatestBaseline: Accessor<number | undefined>
@@ -145,17 +148,9 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   let el: ScrollBoxRenderable | undefined
   const selection = createSelectionAutoScroll(() => el, deps.updateSelection)
   let tailingNow = false
-  // The place the next frame takes: a handed-on place in a block, or a
-  // landing that centres a block.
-  let pendingBlockTarget:
-    | { readonly kind: "restore"; readonly blockIndex: number; readonly rowOffsetWithinBlock: number }
-    | { readonly kind: "land"; readonly blockIndex: number; readonly focus: (() => number | undefined) | undefined }
-    | undefined
-  // The block a taken landing centres. It stays set until the block's
-  // laid-out row places the offset, before the frame that mounts it paints.
-  let landing: number | undefined
-  // The row within the landing block that the landing centres instead of the block.
-  let landingFocus: (() => number | undefined) | undefined
+  const targets = new BlockTargets()
+  // Hold the landing until the mounted block lays out before paint.
+  let landing: BlockLanding | undefined
   // The extent the frame decision stood on. Reactive spacers can trigger
   // another native layout round after onFrame; its size callbacks then
   // reconcile the offset against that round's extent and reading anchor.
@@ -275,6 +270,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   function adoptUserOffset(e: ScrollBoxRenderable, target: number, source: string): void {
     Reflect.deleteProperty(deps.slot, "restoreAnchor")
     landing = undefined
+    targets.releaseExplanation()
     const direction = Math.sign(target - state.offset)
     if (direction === -1 || direction === 1) inputDirection = direction
     state.offset = Math.max(0, Math.min(target, maxScrollTop(e)))
@@ -353,7 +349,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
       state.offset = Math.max(0, leadingRows() + index.blockIndexToRowOffset(snap.window.startBlockIndex))
     }
     const handed = deps.slot.restoreAnchor
-    if (handed && handed.blockIndex < snap.totalBlocks) pendingBlockTarget = { kind: "restore", ...handed }
+    if (handed && handed.blockIndex < snap.totalBlocks) targets.queue({ kind: "restore", ...handed })
     return placed
   }
 
@@ -420,21 +416,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
 
     // Apply the reports that the previous frame's later layout rounds queued.
     // This frame's rows report after the decision, for onRowsMeasured.
-    index.flushMeasurements()
-    const corrections = index.takeCorrections()
-    // Render-probe-gated telemetry: how often estimates are wrong enough to
-    // correct mid-scroll, and whether the hop lands upstream of the anchor
-    // (= moves the thumb). Steady-state scrolling over a measured transcript
-    // should drain zero corrections.
-    if (corrections.length > 0) {
-      telemetry.event("corrections drained", e, {
-        count: corrections.length,
-        totalRows: corrections.reduce((sum, c) => sum + c.deltaRows, 0),
-        upstreamRows: state.anchor ? upstreamCorrectionRows(corrections, state.anchor.blockIndex) : 0,
-        firstBlock: corrections[0]?.blockIndex,
-        lastBlock: corrections.at(-1)?.blockIndex,
-      })
-    }
+    const corrections = drainCorrections(e, index)
 
     let placed = adoptCoordinateRevision(snap, index)
     // A landing whose block did not lay out before its frame painted keeps
@@ -449,9 +431,8 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
 
     // A target placed this frame already stands on this frame's extents and
     // leading rows, so the compensation below must not move it again.
-    const target = pendingBlockTarget
+    const target = targets.take(viewportGrowth)
     if (target !== undefined) {
-      pendingBlockTarget = undefined
       const top = index.blockIndexToRowOffset(target.blockIndex)
       // A landing's estimate decides which rows this frame mounts and stands
       // until landOnLayout places the block on their layout, before paint.
@@ -463,8 +444,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
       transition({ kind: "target", land: target.kind === "land" })
       pendingToggle = undefined
       steps.clear()
-      landing = target.kind === "land" ? target.blockIndex : undefined
-      landingFocus = target.kind === "land" ? target.focus : undefined
+      landing = target.kind === "land" ? target : undefined
       captureAnchor(snap)
       landOnLayout(e)
     }
@@ -603,11 +583,10 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     if (cut !== undefined) deps.transcript.evictBefore(cut)
   }
 
-  function holdMeasuredReadingPosition(e: ScrollBoxRenderable): void {
-    const index = untrack(heightIndex)
+  function drainCorrections(e: ScrollBoxRenderable, index: HeightIndex) {
     index.flushMeasurements()
     const corrections = index.takeCorrections()
-    if (corrections.length === 0) return
+    if (corrections.length === 0) return corrections
     telemetry.event("corrections drained", e, {
       count: corrections.length,
       totalRows: corrections.reduce((sum, c) => sum + c.deltaRows, 0),
@@ -615,7 +594,12 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
       firstBlock: corrections[0]?.blockIndex,
       lastBlock: corrections.at(-1)?.blockIndex,
     })
-    if (tailingNow || restoringNow() || readingOnLayout || !state.anchor) return
+    return corrections
+  }
+
+  function holdMeasuredReadingPosition(e: ScrollBoxRenderable): void {
+    const corrections = drainCorrections(e, untrack(heightIndex))
+    if (corrections.length === 0 || tailingNow || restoringNow() || readingOnLayout || !state.anchor) return
     const rows = upstreamCorrectionRows(corrections, state.anchor.blockIndex)
     if (rows === 0) return
     state.offset = Math.max(0, state.offset + rows)
@@ -647,6 +631,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   function onWheel(e: ScrollBoxRenderable, event: MouseEvent): void {
     const direction = event.scroll?.direction
     if (direction !== "up" && direction !== "down") return
+    deps.slot.questionLanding?.abort()
     steps.report(direction === "down" ? 1 : -1, now())
     e.requestRender()
   }
@@ -663,11 +648,13 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
       captureUserOffset(e, state.offset + steps.pageRows(action, e.viewport.height), `command.${action}`)
       return
     }
+    deps.slot.questionLanding?.abort()
     steps.page(action)
     e.requestRender()
   }
 
-  function cancelJump(): void {
+  function cancelJump(question?: AbortSignal): void {
+    if (!question) deps.slot.questionLanding?.abort()
     jump?.controller.abort()
     jump = undefined
   }
@@ -725,18 +712,18 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   function returnToLatest(): void {
     cancelJump()
     steps.clear()
-    pendingBlockTarget = undefined
+    targets.queue(undefined)
     Reflect.deleteProperty(deps.slot, "restoreAnchor")
     transition({ kind: "returnToLatest" })
     void deps.transcript.jumpToLatest()
   }
 
-  function toBlock(blockIndex: number, focus?: () => number | undefined): void {
+  function toBlock(blockIndex: number, focus?: () => number | undefined, question?: AbortSignal): void {
     const e = el
     if (!e) return
-    cancelJump()
+    cancelJump(question)
     Reflect.deleteProperty(deps.slot, "restoreAnchor")
-    pendingBlockTarget = { kind: "land", blockIndex, focus }
+    targets.queue({ kind: "land", blockIndex, focus, question })
     e.requestRender()
   }
 
@@ -747,9 +734,10 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
    *  lay out above it later in this frame or after do not move it. Returns
    *  false while the block has no layout yet. */
   function landOnLayout(e: ScrollBoxRenderable): boolean {
-    const blockIndex = landing
-    const rows = blockIndex === undefined ? undefined : deps.mountedRows?.layoutRows(blockIndex)
-    if (blockIndex === undefined || rows === undefined) return false
+    if (!landing) return false
+    const { blockIndex, focus, question } = landing
+    const rows = deps.mountedRows?.layoutRows(blockIndex)
+    if (rows === undefined) return false
     landing = undefined
     repositioned = true
     // The mounted range follows both the index and the published offset. It
@@ -766,10 +754,17 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
       index.flushMeasurements()
       index.takeCorrections()
       frameExtent = e.scrollHeight
-      const focusRow = landingFocus?.()
-      landingFocus = undefined
-      const top = focusRow === undefined ? centredTop(rows.top, rows.height, e.viewport.height) : rows.top + focusRow - Math.floor(e.viewport.height / 2)
-      state.offset = Math.max(0, Math.min(top, maxScrollTop(e)))
+      const focusRow = focus?.()
+      // More of the explanation can follow its first block, so a question
+      // starts at the top where another short block is centred.
+      const top = question ? rows.top : focusRow === undefined ? centredTop(rows.top, rows.height, e.viewport.height) : rows.top + focusRow - Math.floor(e.viewport.height / 2)
+      const bottom = maxScrollTop(e)
+      // A text block starts with one margin row. When its text fits, follow
+      // the tail so the Latest control does not cover the last line.
+      if (question && rows.top + 1 >= bottom && !untrack(snapshot)?.window.hasAfter) {
+        state.offset = bottom
+        transition({ kind: "toBottom", hasAfter: false })
+      } else state.offset = Math.max(0, Math.min(top, bottom))
       writeScroll(e, state.offset, "command.block")
       state.anchor = { kind: "block", blockIndex, rowOffsetWithinBlock: state.offset - rows.top }
       state.anchorIdentity = identityAt(untrack(snapshot), blockIndex)
@@ -790,6 +785,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     captureAnchor(snap)
     // A toggle is explicit input: a deferred End intent must not re-pin the
     // tail the frame the release window expires.
+    targets.releaseExplanation()
     pendingToggle = { extent: e.scrollHeight, retry: false }
     transition({ kind: "preserve" })
     mutate()
@@ -811,6 +807,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     let dragFrame: number | undefined
     let dragTarget: number | undefined
     const onScrollbarDrag = (event: MouseEvent) => {
+      deps.slot.questionLanding?.abort()
       steps.clear()
       dragging = event.type === "drag"
       // Drag-end and release can report the same position after paint. Its

@@ -59,6 +59,8 @@ export function createFindLanding(deps: {
   readonly disclosure: BlockDisclosure
   readonly onLand: () => void
   readonly rememberReaderAnchor: () => void
+  /** Whether a short block lands at the top, because what follows belongs to it. */
+  readonly fromStart: (blockId: string) => boolean
 }) {
   const client = useClient()
   const selection = useFindTarget()
@@ -145,10 +147,11 @@ export function createFindLanding(deps: {
           : block.watchCommand ? [...row.querySelectorAll<HTMLElement>("[data-watch-tool]")].find(header => header.dataset.watchTool === block.id)
           : rowId === blockId ? row : callInGroup()
         if (!target) return false
+        const fromStart = deps.fromStart(blockId)
         deps.onLand()
         const covered = coveredHeights(scroller)
         const room = scroller.clientHeight - covered.top - covered.bottom
-        target.scrollIntoView({ block: target.offsetHeight > room ? "start" : "center", behavior: "instant" })
+        target.scrollIntoView({ block: fromStart || target.offsetHeight > room ? "start" : "center", behavior: "instant" })
       }
       deps.rememberReaderAnchor()
       return true

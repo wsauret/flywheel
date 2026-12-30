@@ -61,7 +61,7 @@ export function mountTranscript(
       loadAround: async (target) => {
         const id = untrack(sessionId)
         await view.loadAround(target)
-        if (!id || typeof target === "string" || target.signal.aborted) return
+        if (!id || typeof target === "string" || !("blockIndex" in target) || target.signal.aborted) return
         const window = view.visibleRange()?.window
         if (window && target.blockIndex >= (window.startBlockIndex ?? Infinity) && target.blockIndex <= (window.endBlockIndex ?? -1)) return
         session.onFailure(id, new Error("Could not read that part of the transcript."))

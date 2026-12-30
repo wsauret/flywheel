@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, untrack } from "solid-js"
+import { createEffect, createSignal, on, onCleanup, untrack, type Accessor } from "solid-js"
 
 import type { ReadingState } from "../../client/reading/reading-state.js"
 import type { SessionMemory } from "../../client/session/residents/session-residents.js"
@@ -65,9 +65,10 @@ export function createWatchVisibility() {
  *  to that shared pane as the CSS length `property`, and follows it as the
  *  element resizes. The transcript reads the length to keep its newest output
  *  and the row a landing centers clear of the element. Measured, not
- *  declared, because the element grows with its content. Disposing stops the
+ *  declared, because the element grows with its content. A change to `remeasureOn`
+ *  publishes the height before a landing can run, ahead of ResizeObserver. Disposing stops the
  *  observation and removes the length. */
-export function publishPaneHeight(element: HTMLElement, property: string): () => void {
+export function publishPaneHeight(element: HTMLElement, property: string, remeasureOn?: Accessor<unknown>): () => void {
   // SAFETY: Composer and FindBar mount inside PersistentPane before their onMount callbacks run.
   const pane = element.closest<HTMLElement>(".pane-resident")!
   const measure = (): void => pane.style.setProperty(property, `${element.offsetHeight}px`)
@@ -76,7 +77,8 @@ export function publishPaneHeight(element: HTMLElement, property: string): () =>
   // alone, such as the home-indicator inset returning as the keyboard closes,
   // leaves the content box as it was.
   observer.observe(element, { box: "border-box" })
-  measure()
+  if (remeasureOn) createEffect(on(remeasureOn, measure))
+  else measure()
   return () => {
     observer.disconnect()
     pane.style.removeProperty(property)

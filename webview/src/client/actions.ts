@@ -1,7 +1,8 @@
 import { createRoot, createSelector, createSignal } from "solid-js"
 
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
-import type { AgentInputAnswer } from "../../../src/protocol/session/question-protocol-types.js"
+import type { AgentInputAnswer, PendingQuestionView } from "../../../src/protocol/session/question-protocol-types.js"
+import { questionExplanation } from "../../../src/protocol/client/chat/questions/question-explanation.js"
 import type { ChatSearchRequest, ChatSearchResult, ProjectFileEntry, TranscriptSearchRequest, TranscriptSearchResult } from "../../../src/protocol/transcript/transcript-protocol-types.js"
 import type { CommandOutcome } from "../../../src/protocol/commands/command-catalog-protocol-types.js"
 import type { CommandRoute } from "./commands/command-choices.js"
@@ -104,6 +105,8 @@ export interface ClientActions {
   projectFiles(query: string, limit: number): Promise<readonly ProjectFileEntry[]>
   /** Answers the identity of the block the transcript landed on, if any. */
   openAround: RuntimeSession["openAround"]
+  /** Locate the text before the docked question. A missing window or cancellation gives no target. */
+  questionExplanation(question: PendingQuestionView, signal: AbortSignal): ReturnType<typeof questionExplanation>
   compact(): void
   /** Dispatches and records one command. On refusal or failure each caller
    *  gets its own callback after submission, even when calls join. */
@@ -120,6 +123,8 @@ export interface ClientActions {
    *  for it. */
   routeSlashCommand(name: string): SlashRoute<SlashOwner>
   answer(toolUseId: string, answers: { readonly [question: string]: AgentInputAnswer }): void
+  /** Consume the next list opening owed to an answer or skip, even while its reply is pending. */
+  takeQuestionReturn(): boolean
   cancelQuestion(toolUseId: string): void
   terminateBackground(sessionId: string, toolUseId: string): void
   detachBash(toolUseId: string): void
@@ -238,6 +243,14 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
   /** An attempt recorded under `key`, for an action that acts on something. */
   const perform = <T>(key: string, work: () => Promise<T>, onFailure?: (cause: unknown) => void): Promise<boolean> =>
     join(key, () => attempt(work, onFailure))
+  let questionReturn: symbol | undefined
+  const settleQuestion = async (key: string, send: () => Promise<void>) => {
+    const submission = Symbol(key)
+    questionReturn = submission
+    const accepted = await perform(key, send)
+    if (!accepted && questionReturn === submission) questionReturn = undefined
+    return accepted
+  }
   const mark = async (mutation: Extract<FrontendMutation, { readonly type: "chat.mark_read" | "chat.mark_unread" }>): Promise<void> => {
     const result = await deps.connection.dispatch(mutation)
     if (!result.ok) throw new Error(result.error)
@@ -431,8 +444,14 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       const refusal = offCommandRefusal(session.commands.offCommands, name)
       return refusal === undefined ? undefined : { kind: "refused", refusal }
     }),
-    answer: (toolUseId, answers) => perform(actionKey("answer", toolUseId), () => session.answer(toolUseId, answers)),
-    cancelQuestion: (toolUseId) => perform(actionKey("skip", toolUseId), () => session.cancelQuestion(toolUseId)),
+    questionExplanation: (question, signal) => session.transcript && questionExplanation(session.transcript, question, signal),
+    answer: (toolUseId, answers) => settleQuestion(actionKey("answer", toolUseId), () => session.answer(toolUseId, answers)),
+    cancelQuestion: (toolUseId) => settleQuestion(actionKey("skip", toolUseId), () => session.cancelQuestion(toolUseId)),
+    takeQuestionReturn() {
+      const owed = questionReturn !== undefined
+      questionReturn = undefined
+      return owed
+    },
     terminateBackground: (sessionId, toolUseId) => perform(actionKey("stop-tool", toolUseId), () => session.terminateBackground(sessionId, toolUseId)),
     detachBash: (toolUseId) => perform(actionKey("detach", toolUseId), () => session.detachBash(toolUseId)),
     hydrateBody: (blockId) => attempt(async () => { await session.transcript?.hydrateBody(blockId) }),

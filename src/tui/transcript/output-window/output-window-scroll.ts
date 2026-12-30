@@ -34,18 +34,8 @@ export interface WindowGeometry {
 }
 
 export function windowGeometry(snapshot: TranscriptSnapshot): WindowGeometry {
-  return {
-    startBlockIndex: snapshot.window.startBlockIndex,
-    endBlockIndex: snapshot.window.endBlockIndex,
-    totalBlocks: snapshot.totalBlocks,
-  }
-}
-
-interface SpacerRows {
-  /** Estimated rows of every block above the hydrated window. */
-  readonly top: number
-  /** Estimated rows of every block below the hydrated window. */
-  readonly bottom: number
+  const { startBlockIndex, endBlockIndex } = snapshot.window
+  return { startBlockIndex, endBlockIndex, totalBlocks: snapshot.totalBlocks }
 }
 
 /** Top/bottom spacer heights for the hydrated window. The top spacer is the
@@ -53,7 +43,7 @@ interface SpacerRows {
  *  hydrated rows in between mount real content, so scrollHeight = top + measured
  *  window + bottom = the HeightIndex's totalRows(). An empty window collapses to
  *  a single bottom spacer covering the whole transcript. */
-function spacerRows(geometry: WindowGeometry, index: HeightIndex): SpacerRows {
+function spacerRows(geometry: WindowGeometry, index: HeightIndex) {
   const total = geometry.totalBlocks
   if (geometry.startBlockIndex === null || geometry.endBlockIndex === null) {
     return { top: 0, bottom: index.blockIndexToRowOffset(total) }
@@ -79,7 +69,7 @@ export function createSnapshotHeightIndex(deps: {
   readonly onDemote?: (index: HeightIndex) => void
 }): Accessor<TranscriptHeightIndexRecord> {
   const { slot } = deps
-  const record = createMemo<TranscriptHeightIndexRecord>(() => {
+  return createMemo<TranscriptHeightIndexRecord>(() => {
     const snap = deps.snapshot()
     const generation = snap?.generation ?? -1
     const nextToggles = String(deps.showThinking())
@@ -116,7 +106,6 @@ export function createSnapshotHeightIndex(deps: {
     }
     return slot.heightIndex
   })
-  return record
 }
 
 export interface TranscriptHeightIndexRecord {
@@ -141,6 +130,10 @@ export interface TranscriptLayoutSlot {
   /** The session the slot holds; the layout cache sets it. Diagnostic
    *  records of the transcript name it. */
   readonly sessionId?: string
+  /** The last question displayed at this reading place, including a live arrival. */
+  shownQuestionAt?: number
+  /** User navigation cancels an outstanding first visit, even before the snapshot arrives. */
+  questionLanding?: AbortController
   /** The generation-keyed measured extents; createSnapshotHeightIndex adopts
    *  and maintains it. */
   heightIndex?: TranscriptHeightIndexRecord
@@ -282,11 +275,7 @@ function readMouseEvent<Target extends object>(target: Target): ((event: MouseEv
  *  through one pre-paint decision. Returns the function that restores the hooks. */
 export function patchScrollBoxHooks(e: ScrollBoxRenderable, handlers: ScrollBoxHookHandlers): () => void {
   const baseMouseEvent = readMouseEvent(e)
-  const restoreLayoutHooks = patchScrollBoxLayoutHooks(e, {
-    onFrameStart: handlers.onFrameStart,
-    onFrame: handlers.onFrame,
-    onResize: handlers.onResize,
-  })
+  const restoreLayoutHooks = patchScrollBoxLayoutHooks(e, handlers)
   Reflect.set(e, "onMouseEvent", (event: MouseEvent) => {
     // Ownership inversion: wheel input never reaches OpenTUI's base scroll
     // handler - the controller computes and writes the offset itself. Every
@@ -523,6 +512,34 @@ export function createMountedRowRegistry(): MountedRowRegistry {
       }
       return rowsByBlock.size === 0 ? undefined : { first, last, count: rowsByBlock.size }
     },
+  }
+}
+
+export interface BlockLanding {
+  readonly kind: "land"
+  readonly blockIndex: number
+  readonly focus: (() => number | undefined) | undefined
+  readonly question: AbortSignal | undefined
+}
+type BlockTarget = BlockLanding | { readonly kind: "restore"; readonly blockIndex: number; readonly rowOffsetWithinBlock: number }
+
+/** Take one target per frame. Only a question can land again when the dock
+ *  takes its rows after the first layout. */
+export class BlockTargets {
+  private pending: BlockTarget | undefined
+  private explanation: BlockLanding | undefined
+
+  queue(target: BlockTarget | undefined): void { this.pending = target }
+
+  releaseExplanation(): void { this.explanation = undefined }
+
+  take(viewportGrowth: number): BlockTarget | undefined {
+    if (viewportGrowth > 0 || this.explanation?.question?.aborted) this.explanation = undefined
+    const next = this.pending
+    this.pending = undefined
+    if (!next || (next.kind === "land" && next.question?.aborted)) return viewportGrowth < 0 ? this.explanation : undefined
+    this.explanation = next.kind === "land" && next.question ? next : undefined
+    return next
   }
 }
 
@@ -774,16 +791,6 @@ export function createScrollSteps(profile: WheelProfile, mounted: MountedRowRegi
   }
 }
 
-/** Underfill: the hydrated window is shorter than the viewport, so even pinned to
- *  the bottom there is empty space. An empty window is repaired by ONE
- *  tail read (the cold-open seed); a resident window's deficit is above it
- *  (underfill implies hasBefore) and repairs through an older page. Returns the
- *  row deficit, or 0 when the window fills the viewport. */
-function underfillRows(windowRows: number, viewportRows: number, hasBefore: boolean): number {
-  if (!hasBefore) return 0
-  return Math.max(0, viewportRows - windowRows)
-}
-
 /** The paging signals for one scrolled frame: which unhydrated edge the viewport
  *  approaches, and the underfill deficit that warrants a tail read. Pure
  *  window math over the extent index; the scroll controller acts on the result. */
@@ -807,7 +814,8 @@ export function frameEdgeSignals(
   const older = snapshot.window.hasBefore && top - spacers.top <= (direction < 0 ? lead : NEAR_EDGE_ROWS)
   const newer = snapshot.window.hasAfter && bottom - top - viewportRows <= (direction > 0 ? lead : NEAR_EDGE_ROWS)
   const edge: EdgeDirection | null = older && (!newer || direction <= 0) ? "older" : newer ? "newer" : null
-  return { edge, deficit: underfillRows(windowRows, viewportRows, snapshot.window.hasBefore) }
+  const deficit = snapshot.window.hasBefore ? Math.max(0, viewportRows - windowRows) : 0
+  return { edge, deficit }
 }
 
 export interface ScrollGeometryElement {

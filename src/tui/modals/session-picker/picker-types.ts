@@ -139,7 +139,6 @@ export interface PickerStatus {
 
 /** The rows the session picker shows for the current filter. */
 export interface SessionPickerResult {
-  readonly openInbox?: () => void
   /** The page of Add project, in the place of the sessions. */
   readonly addView?: { readonly backArrow: "left" | "right"; back(): void }
   /** The words under Add project, while the person has at most one project. */

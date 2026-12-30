@@ -110,10 +110,18 @@ export function ShellComposer(props: {
   /** How many tabs, and how many chats other than the one in front that need the person, over every project. */
   readonly openTabs: Accessor<number>
   readonly needsYouCount: Accessor<number>
+  readonly questionSubmitted: (openedAt: number) => () => void
 }) {
   /* eslint-disable solid/reactivity -- the shell's owners are static for the shell's lifetime */
   const { composer, commands, places, overlays, runtimeFault, navigation } = props
   /* eslint-enable solid/reactivity */
+  async function settleQuestion(send: () => Promise<boolean>): Promise<boolean> {
+    const question = signals.pendingQuestion()
+    const undo = question && props.questionSubmitted(question.timestamp)
+    const accepted = await send()
+    if (!accepted) undo?.()
+    return accepted
+  }
   const { modals, slots } = overlays
   const { signals, services } = useShellState()
   const { keymap } = useKeymap()
@@ -182,8 +190,8 @@ export function ShellComposer(props: {
           const sessionId = signals.foregroundId()
           return sessionId ? composer.submissions.recallQueued(sessionId, () => services.appService.query({ type: "recallQueuedMessage", sessionId })) : { kind: "history" }
         }}
-        onAnswerQuestion={(toolUseId, answers) => composer.chat.answerQuestion(toolUseId, answers)}
-        onCancelQuestion={(toolUseId) => composer.chat.cancelQuestion(toolUseId)}
+        onAnswerQuestion={(toolUseId, answers) => settleQuestion(() => composer.chat.answerQuestion(toolUseId, answers))}
+        onCancelQuestion={(toolUseId) => settleQuestion(() => composer.chat.cancelQuestion(toolUseId))}
         questionDock={QuestionDock}
         draftCache={composer.draftCache}
         onOpenSessions={modals.openSessionsModal}

@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { createEffect, createMemo, createSignal, ErrorBoundary, onCleanup, onMount, Show, type Accessor, type ParentProps } from "solid-js"
+import { createEffect, createMemo, createSignal, ErrorBoundary, on, onCleanup, onMount, Show, untrack, type Accessor, type ParentProps } from "solid-js"
 import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { OverlayHost, OverlayScope, useOverlay } from "@tui/components/modal/modal"
 import { NavigationProvider } from "@tui/context/navigation.js"
@@ -16,6 +16,7 @@ import type { AccountDirectories } from "../../../infra/platform/files/directory
 import type { LauncherScope } from "../../../infra/process-supervisor.js"
 import { openExternalUrl } from "../../../infra/substrate/output/notify/open-external-url.js"
 import { cardProfileName } from "../../../protocol/client/chat/new-chat-card.js"
+import { questionExplanation } from "../../../protocol/client/chat/questions/question-explanation.js"
 import { questionImageReads } from "../../../protocol/client/chat/questions/question-images.js"
 import { providerSetupAction } from "../../../protocol/client/providers/provider-summary.js"
 import { providerSetup } from "../../../protocol/client/providers/provider-setup.js"
@@ -41,6 +42,7 @@ import { hasStartedChat } from "../../hooks/state/session-empty-state.js"
 import { startWhenReady } from "../../hooks/state/start-when-ready.js"
 import type { TranscriptSelectionDrag } from "../../hooks/transcript/create-transcript-selection-drag.js"
 import { useReleaseNotice } from "../../hooks/welcome/use-release-notice.js"
+import { onceWhen } from "../../hooks/wiring/once-when.js"
 import { createLateBinding } from "../../hooks/wiring/late-binding.js"
 import { confirmChildCancel } from "../../modals/child-cancel-confirmation.js"
 import { createTuiErrorReports, TUI_MODULES, tuiFaultNotice } from "../../modules.js"
@@ -49,6 +51,7 @@ import { exitTUI } from "../../terminal/exit.js"
 import { createFindBar } from "../../transcript/output-window/create-find-bar.js"
 import { FindBar } from "../../transcript/output-window/find-bar.js"
 import { createTranscriptLayoutCache } from "../../transcript/output-window/output-window-scroll.js"
+import { snapshotSeeded } from "../../transcript/transcript-store/output-transcript-cache-types.js"
 import { OutputWindow, type OutputWindowCommand, type OutputWindowCommandType } from "../../transcript/output-window/output-window.js"
 import { createShellComposer } from "../shell-composer-core.js"
 import { createShellCommands, ShellComposer } from "../shell-composer.js"
@@ -72,6 +75,8 @@ export interface ProjectShellHost {
   readonly sessionList: Pick<LazyController<SessionModalHook>, "load"> & {
     /** Whether the list or a preview lies over the chat in front. */
     readonly coversFront: Accessor<boolean>
+    readonly questionAt: Accessor<number | undefined>
+    readonly questionSubmitted: (openedAt: number) => () => void
   }
   /** The Projects view, which a terminal on another machine does not have. */
   readonly projectsView: Pick<LazyController<ProjectsModalHook>, "load"> | undefined
@@ -167,12 +172,44 @@ function ProjectLayout(props: ProjectShellProps) {
   let outputCommandId = 0
   const dispatchOutputCommand = (type: OutputWindowCommandType) => setOutputCommand({ id: ++outputCommandId, type })
   const navigateToProcess = (entryId: string) => setOutputCommand({ id: ++outputCommandId, type: "block", entryId })
+  const transcriptLayout = createTranscriptLayoutCache(() => signals.sessionCatalogRows().filter((row) => row.lifecycleState === "active").length)
+  const frontSession = createMemo(() => place.isFront() && !host.sessionList.coversFront() ? signals.foregroundId() : undefined)
+  createEffect(on(frontSession, id => {
+    if (id === undefined) return
+    const slot = transcriptLayout(id)
+    const requested = host.sessionList.questionAt()
+    if (requested !== undefined && slot.shownQuestionAt !== requested) {
+      slot.questionLanding = new AbortController()
+      onCleanup(() => { slot.questionLanding?.abort(); Reflect.deleteProperty(slot, "questionLanding") })
+    }
+    const displayed = createMemo(() => signals.pendingQuestion()?.timestamp)
+    createEffect(on(displayed, timestamp => {
+      if (timestamp === undefined || slot.shownQuestionAt === timestamp) return
+      slot.shownQuestionAt = timestamp
+      const controller = slot.questionLanding
+      if (timestamp !== requested || !controller) return
+      onCleanup(() => controller.abort())
+      const showExplanation = () => {
+        const store = services.transcripts.residentStore(id)
+        const question = signals.pendingQuestion()
+        if (!store || question?.timestamp !== timestamp || controller.signal.aborted) return
+        const text = questionExplanation(store, question, controller.signal)
+        const land = (block: Awaited<typeof text>) => {
+          if (block && !controller.signal.aborted && frontSession() === id && displayed() === timestamp) {
+            setOutputCommand({ id: ++outputCommandId, type: "block", entryId: block.id, question: controller.signal })
+          }
+        }
+        if (text instanceof Promise) void text.then(land)
+        else land(text)
+      }
+      onceWhen(() => snapshotSeeded(services.transcripts.visibleRange(id)), () => untrack(showExplanation))
+    }))
+  }))
   const releaseNotice = () => signals.updateStatus()?.releaseNotice
   const releaseNoticeActions = useReleaseNotice(releaseNotice, runtimeConfig, appService, services.showToast)
   const ready = () => host.drawn() && signals.startupStatus() === null
   startWhenReady(ready, services.startDeferredReadings)
   const processControls = createSessionProcessControls({ appService, signals, showToast: services.showToast, confirmCancel: (name, options) => confirmChildCancel(overlay.dialog, name, options) })
-  const transcriptLayout = createTranscriptLayoutCache(() => signals.sessionCatalogRows().filter((row) => row.lifecycleState === "active").length)
   // A send waits for the auth of the chat in front. The card draws the last auth meanwhile.
   const setup = createMemo(() => providerSetup(currentOf(signals.auth())?.value))
   const shownAuth = createMemo(() => shownOf(signals.auth()))
@@ -377,7 +414,7 @@ function ProjectLayout(props: ProjectShellProps) {
 
       </box>
       <ShellComposer composer={composer} commands={commands} places={places} overlays={overlays} runtimeFault={() => foregroundKind() === "session" ? runtimeFault() : null} captureFocus={() => place.isFront() && !overlay.isOpen() && !findBar.focused()}
-        clipboard={clipboard} navigateToProcess={navigateToProcess} navigation={terminal} openTabs={host.openTabs} needsYouCount={host.needsYouCount} />
+        clipboard={clipboard} navigateToProcess={navigateToProcess} navigation={terminal} openTabs={host.openTabs} needsYouCount={host.needsYouCount} questionSubmitted={host.sessionList.questionSubmitted} />
     </Providers>
   )
 }

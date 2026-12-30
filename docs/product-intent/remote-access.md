@@ -60,7 +60,7 @@ Switching away from the phone app and back keeps the session's scroll position, 
 
 ## PI-REMOTE-043: A session loads ahead of the reader
 
-On a phone, a session opens at recent messages or the reader's saved place without waiting for the whole transcript. While the session is on screen, the rest loads in the background without waiting for the person to scroll. Reading through messages that have loaded needs no tap or further wait for the connection.
+On a phone, a session opens at its starting place, such as recent messages or the reader's saved place, without waiting for the whole transcript. While the session is on screen, the rest loads in the background without waiting for the person to scroll. Reading through messages that have loaded needs no tap or further wait for the connection.
 
 ## PI-REMOTE-009: A paired phone can open an asleep known project
 

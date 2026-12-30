@@ -11,22 +11,6 @@ import { closeClients, endedChannel, live, nextChange, openClient, paired, resto
 afterEach(closeClients)
 
 describe("relay client wake", () => {
-  test("a decision socket attaches only to the named placement and never moves the foreground", async () => {
-    const { client, stored } = await openClient(selected)
-    const target = { ...selected, placementId: "background" }
-    const lifetime = new AbortController()
-    watches[0]![3]([live, { ...live, id: target.placementId }])
-    using attach = spyOn(channel, "attachDeviceChannel").mockImplementation(async () => endedChannel())
-    const scoped = { ...client, socket: client.socketFor(target, lifetime.signal) }
-    await runSocket(scoped)
-    expect(attach.mock.calls.map(call => call[2])).toEqual(["background"])
-    expect(client.snapshot().selected).toEqual(selected)
-    expect(stored.selection).toEqual(selected)
-    lifetime.abort()
-    await runSocket(scoped)
-    expect(attach).toHaveBeenCalledTimes(1)
-  })
-
   test("a restored selection survives presence gaps and late removal answers cannot undo a new choice", async () => {
     const { client, stored, resolveLegacy } = await openClient(selected)
     const machine = { ...live, id: selected.runtimeId, protocolVersion: 137 }

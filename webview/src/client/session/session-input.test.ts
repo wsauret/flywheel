@@ -167,12 +167,14 @@ test("handoff refusal returns false with one warning and no failed-delivery row"
 
 test("an empty Resume is a notice, while refused controls reach the action boundary with the runtime's words", async () => {
   const refuse = (error: string) => async () => ({ ok: false as const, error })
+  const reply = Promise.withResolvers<{ ok: true }>()
+  const lateSkip = Promise.withResolvers<{ ok: false; error: string }>()
   const connection: RuntimeConnection = {
     ...deliveryConnection([CONNECTED_PROVIDER]).connection,
     dispatch: runtimeDispatch({
       "subagent.resume": async () => ({ ok: true, nothingToResume: true }),
-      "question.cancel": refuse("This question was already answered."),
-      "question.answer": refuse("This question was already skipped."),
+      "question.cancel": command => command.toolUseId === "late" ? lateSkip.promise : refuse("This question was already answered.")(),
+      "question.answer": command => command.toolUseId === "slow" ? reply.promise : refuse("This question was already skipped.")(),
       "chat.compact": refuse("No active context to compact yet"),
       "session_detail.release": async () => ({ ok: true }),
     }),
@@ -188,10 +190,30 @@ test("an empty Resume is a notice, while refused controls reach the action bound
     actions.resume()
     await settle()
     assert.deepEqual(reports.splice(0), ["Nothing to resume."])
+    actions.answer("slow", { "Pace?": { kind: "freeform", text: "Fast" } })
+    await settle()
+    assert.equal(actions.takeQuestionReturn(), true, "Back can show Needs you before the reply arrives")
+    reply.resolve({ ok: true })
+    await settle()
+    assert.equal(actions.takeQuestionReturn(), false, "the late reply does not redirect another opening")
+    actions.cancelQuestion("late")
+    await settle()
+    assert.equal(actions.takeQuestionReturn(), true)
+    actions.selectSession("other")
+    await settle()
+    assert.equal(session.sessionId, "other")
+    actions.answer("slow", { "Pace?": { kind: "freeform", text: "Fast" } })
+    await settle()
+    lateSkip.resolve({ ok: false, error: "The previous question expired." })
+    await settle()
+    assert.deepEqual(reports.splice(0), ["Flywheel could not complete that action: The previous question expired."])
+    assert.equal(actions.takeQuestionReturn(), true, "the previous session's refusal keeps the new answer's return")
+    assert.equal(actions.takeQuestionReturn(), false, "the new answer redirects only one opening")
     actions.cancelQuestion("ask-1")
     actions.answer("ask-1", { "Pace?": { kind: "freeform", text: "Fast" } })
     actions.compact()
     await settle()
+    assert.equal(actions.takeQuestionReturn(), false, "a refusal does not move the next session list")
     assert.deepEqual(reports, [
       "Flywheel could not complete that action: This question was already answered.",
       "Flywheel could not complete that action: This question was already skipped.",

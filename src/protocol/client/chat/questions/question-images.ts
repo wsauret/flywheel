@@ -32,7 +32,7 @@ const RETAINED_IMAGES = 32
 
 /** The two members of a runtime client that the reads use. */
 interface QuestionImageClient {
-  query(query: QuestionImageQuery, options?: { signal: AbortSignal }): Promise<QuestionImageResult>
+  query(query: QuestionImageQuery): Promise<QuestionImageResult>
   readonly onLane: AttachedRuntimeClient["onLane"]
 }
 
@@ -49,26 +49,17 @@ export function questionImageReads(client: QuestionImageClient, timers?: ReadTim
   return reads
 }
 
-/** Keep the previews and retries of a temporary question form separate from
- *  the foreground connection. Aborting the form ends outstanding reads. */
-export function scopedQuestionImageReads(client: QuestionImageClient, signal: AbortSignal, timers?: ReadTimers): QuestionImageReads {
-  return createQuestionImageReads(client, timers, signal)
-}
-
-function createQuestionImageReads(client: QuestionImageClient, timers?: ReadTimers, signal?: AbortSignal): QuestionImageReads {
+function createQuestionImageReads(client: QuestionImageClient, timers?: ReadTimers): QuestionImageReads {
   const kept = new Map<string, QuestionImageResult>()
   const reading = new Map<string, Promise<QuestionImageResult>>()
   let lane = 0
   let opened = Promise.withResolvers<void>()
-  const detach = client.onLane((id) => {
+  client.onLane((id) => {
     lane = id
     opened.resolve()
     opened = Promise.withResolvers()
   })
-  const close = () => { detach(); opened.resolve() }
-  if (signal?.aborted) close()
-  else signal?.addEventListener("abort", close, { once: true })
-  const laneAfter = (seen: number): Promise<void> => lane > seen || signal?.aborted ? Promise.resolve() : opened.promise.then(() => laneAfter(seen))
+  const laneAfter = (seen: number): Promise<void> => lane > seen ? Promise.resolve() : opened.promise.then(() => laneAfter(seen))
   const keyOf = (address: QuestionImageAddress) => JSON.stringify([address.sessionId, address.toolUseId, address.question, address.choiceId ?? null])
   const keep = (key: string, result: QuestionImageResult) => {
     kept.delete(key)
@@ -80,16 +71,11 @@ function createQuestionImageReads(client: QuestionImageClient, timers?: ReadTime
   async function load(address: QuestionImageAddress): Promise<QuestionImageResult> {
     // The loop below reads again itself, so the retry's own callback has nothing to start.
     const retry = createReadRetry(client, "question image", () => {}, undefined, timers)
-    signal?.addEventListener("abort", retry.dispose, { once: true })
     try {
       for (;;) {
-        if (signal?.aborted) return { kind: "missing" }
         const seen = lane
         try {
-          const result = await retry.read(() => {
-            signal?.throwIfAborted()
-            return client.query({ type: "questionImage", ...address }, signal && { signal })
-          })
+          const result = await retry.read(() => client.query({ type: "questionImage", ...address }))
           retry.succeeded()
           return result
         } catch (cause) {
@@ -98,7 +84,6 @@ function createQuestionImageReads(client: QuestionImageClient, timers?: ReadTime
         }
       }
     } finally {
-      signal?.removeEventListener("abort", retry.dispose)
       retry.dispose()
     }
   }

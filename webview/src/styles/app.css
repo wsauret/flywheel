@@ -490,7 +490,7 @@
   line-height: 1.17;
 }
 .screen-sessions .toolbar-sessions .toolbar-title .icon { margin-top: var(--fw-s1); color: var(--fw-fg-muted); opacity: 1; }
-.screen-sessions .toolbar-subtitle { display: block; font-size: var(--fw-text-sm); }
+.screen-sessions .toolbar-subtitle { font-size: var(--fw-text-sm); }
 .screen-sessions .toolbar > .toolbar-heading .toolbar-title { color: var(--fw-fg-strong); font-size: var(--fw-text-lg); letter-spacing: -0.01em; }
 .screen-sessions .toolbar > .session-new { justify-content: end; padding-inline-end: var(--fw-s3); color: var(--fw-fg-strong); opacity: 1; }
 .screen-sessions .toolbar > .session-new .icon { width: 20px; height: 20px; }

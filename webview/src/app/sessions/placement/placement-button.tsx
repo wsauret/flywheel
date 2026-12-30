@@ -9,10 +9,9 @@ import { Icon, ICONS } from "../../controls/icons.js"
 export function PlacementButton(props: { title?: string | undefined; subtitle?: string | undefined }) {
   const client = useClient()
   const placement = () => client.stack?.placement()
-  const subtitle = () => props.subtitle ?? placement()?.machine ?? "No machine selected"
   const Heading = (heading: { chevron?: boolean }) => <span class="toolbar-heading">
     <span class="toolbar-title"><span class="toolbar-title-text">{props.title ?? placement()?.project ?? "Flywheel"}</span><Show when={heading.chevron}><Icon path={ICONS.chevronDown} size={14} /></Show></span>
-    <span class="toolbar-subtitle" title={subtitle()}>{subtitle()}</span>
+    <span class="toolbar-subtitle">{props.subtitle ?? placement()?.machine ?? "No machine selected"}</span>
   </span>
   return (
     <Show when={placement()?.action || !props.title} fallback={<Heading />}>

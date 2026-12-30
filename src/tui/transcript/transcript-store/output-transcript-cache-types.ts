@@ -1,3 +1,4 @@
+import type { TranscriptStore } from "../../../protocol/client/chat/transcript/transcript-store.js"
 import type { Accessor } from "solid-js"
 import type { FrontendOutputBlock } from "../../../protocol/runtime/app-service-types.js"
 import type { MutationEvidenceReader } from "../../../protocol/client/chat/transcript/mutation-evidence.js"
@@ -226,6 +227,8 @@ interface TranscriptReads {
    *  window + blocks) for the session, or undefined if never opened. Reactive:
    *  tracks the disposable Solid store. */
   visibleRange(sessionId: string): TranscriptSnapshot | undefined
+  /** The shared store behind a resident snapshot. Never opens a session. */
+  residentStore(sessionId: string): TranscriptStore | undefined
   /** The characters the session's current phase has streamed, or undefined
    *  until its first read lands. Reactive on its own, apart from `view()`:
    *  the count moves several times per second while a session streams, and

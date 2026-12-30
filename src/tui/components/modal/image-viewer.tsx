@@ -8,27 +8,15 @@ import { useTheme } from "@tui/context/theme.js"
 import { AttachmentImage } from "../image/attachment-image.js"
 import { Button } from "../controls/button.js"
 import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET } from "./modal-frame.js"
-import type { ModalContext } from "../modal-stack.js"
+import type { ViewerContext } from "../modal-stack.js"
 
-function createImageZoom() {
+/** Opens retained image bytes in the existing viewer layer; closing never changes the message. */
+export function openImageViewer(viewer: ViewerContext, image: UserMessageImage, label: string): void {
   const [zoom, setZoom] = createSignal(1)
-  const smaller = () => Math.max(0.25, zoom() / 2)
-  const larger = () => Math.min(16, zoom() * 2)
-  return {
-    zoom,
-    reset: () => setZoom(1),
-    increase: () => setZoom(larger()),
-    decrease: () => setZoom(smaller()),
-    atMinimum: () => zoom() === smaller(),
-    atMaximum: () => zoom() === larger(),
-  }
-}
-
-/** Opens retained image bytes above their owner; closing never changes the message. */
-export function openImageViewer(viewer: Pick<ModalContext, "push">, image: UserMessageImage, label: string): void {
-  const { zoom, reset, increase, decrease, atMinimum, atMaximum } = createImageZoom()
   let scroll: ScrollBoxRenderable | undefined
-  const fit = () => { reset(); scroll?.scrollTo({ x: 0, y: 0 }) }
+  const reset = () => { setZoom(1); scroll?.scrollTo({ x: 0, y: 0 }) }
+  const increase = () => setZoom((value) => Math.min(16, value * 2))
+  const decrease = () => setZoom((value) => Math.max(0.25, value / 2))
   const handle = viewer.push(() => {
     const dimensions = useTerminalSize()
     const { theme } = useTheme()
@@ -41,9 +29,9 @@ export function openImageViewer(viewer: Pick<ModalContext, "push">, image: UserM
         <AttachmentImage image={image} width={imageWidth()} height={height()} zoom={zoom()} />
       </scrollbox>
       <box flexDirection="row" gap={1}>
-        <Button label="-" onPress={decrease} disabled={atMinimum()} />
-        <Button label="Fit" onPress={fit} />
-        <Button label="+" onPress={increase} disabled={atMaximum()} />
+        <Button label="-" onPress={decrease} disabled={zoom() <= 0.25} />
+        <Button label="Fit" onPress={reset} />
+        <Button label="+" onPress={increase} disabled={zoom() >= 16} />
         <Button label="Close" onPress={() => handle.close()} />
       </box>
       <text fg={theme.textMuted}>arrows scroll · +/- zoom · 0 fit · esc close</text>
@@ -54,7 +42,7 @@ export function openImageViewer(viewer: Pick<ModalContext, "push">, image: UserM
         case "escape": handle.close(); break
         case "+": case "=": increase(); break
         case "-": decrease(); break
-        case "0": fit(); break
+        case "0": reset(); break
         case "up": scroll?.scrollBy({ x: 0, y: -3 }); break
         case "down": scroll?.scrollBy({ x: 0, y: 3 }); break
         case "left": scroll?.scrollBy({ x: -5, y: 0 }); break

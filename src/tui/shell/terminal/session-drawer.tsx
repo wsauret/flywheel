@@ -17,7 +17,6 @@ import type { DrawnSessionList, PickerRow } from "../../modals/session-picker/pi
 import type { AccountProjects } from "../../../protocol/client/projects/account-projects-reader.js"
 import type { Clipboard } from "../../terminal/clipboard.js"
 import type { Keymap, KeymapCommandId } from "../../terminal/keymap/keymap.js"
-import { openDecisionInbox } from "../question/decision-inbox.js"
 import { createDrawerDismissal } from "./drawer-dismissal.js"
 import { createDrawerSlide } from "./drawer-slide.js"
 import type { InputHold } from "./input-hold.js"
@@ -54,6 +53,7 @@ interface LoadedList {
 
 /** A move to another chat that is under way, by Enter in the list or by a key of the terminal. */
 interface Handoff {
+  readonly questionAt?: number | undefined
   /** Whether the chat that opens is in front. The list closes with it, and a refused open leaves the list as it is. */
   readonly arrived: Accessor<boolean>
   /** The row of that chat under the cursor. Its preview stays until the chat is drawn, if it shows the chat's own messages. */
@@ -109,15 +109,14 @@ export function createSessionDrawer(deps: {
     return list
   })
   const isOpen = createMemo(() => loaded()?.list.isOpen() ?? false)
-  const inboxOpen = () => loaded()?.list.inboxOpen() ?? false
   const close = (): void => { controller.current()?.closeSessionsModal() }
 
+  let questionReturn: (ReturnType<typeof deps.front> & { readonly openedAt: number }) | undefined
   function createList({ useSessionModal }: ListCode): SessionModalHook {
     return useSessionModal({
       userDataRoot: deps.userDataRoot,
       previewSize: () => settings()?.sessionListPreview,
       modal: deps.modal,
-      openDecisionInbox,
       keys: { resolve: deps.resolveKey, closingArrow: () => side() === "right" ? "left" : "right", ...deps.hops },
       now: deps.now,
       chats: deps.chats,
@@ -126,8 +125,14 @@ export function createSessionDrawer(deps: {
       connections: deps.connections,
       front: deps.front,
       tabs: places.tabs,
+      takeQuestionReturn() {
+        const returning = questionReturn
+        questionReturn = undefined
+        return returning
+      },
       async openChat(project, sessionId, title, landOn) {
-        await openChat(project, sessionId, title)
+        const questionAt = landOn === undefined ? deps.chats.needing().find(group => group.id === project)?.needing.get(sessionId)?.question?.openedAt : undefined
+        await openChat(project, sessionId, title, questionAt)
         if (landOn !== undefined && isFront(project, sessionId)) projects.find(project)?.view()?.landOnEntry(landOn)
       },
       newChat(project) {
@@ -203,9 +208,17 @@ export function createSessionDrawer(deps: {
   // The cursor brings the tab of its chat to the front (PI-INTERACTION-297).
   // The row that the list opens on brings none: the person did not go there.
   createEffect(on([() => loaded()?.row()?.id, beside], ([id, wide], before) => {
-    if (!wide || id === undefined || before?.[0] === undefined || untrack(handoff) !== undefined || inboxOpen()) return
+    if (!wide || id === undefined || before?.[0] === undefined || untrack(handoff) !== undefined) return
     const row = untrack(() => loaded()?.row())
     if (row?.kind === "session" || row?.kind === "found") navigation.showTab(tabKey({ project: row.project.id, target: { kind: "session", sessionId: row.chat.id } }))
+  }))
+  // Capture why this chat came to the front before the handoff or highlight goes away.
+  const questionAt = createMemo(on(deps.front, ({ project, sessionId }) => {
+    const move = handoff()
+    if (move) return move.arrived() ? move.questionAt : undefined
+    const row = loaded()?.row()
+    if (row?.kind === "session" && row.project.id === project && row.chat.id === sessionId) return row.chat.question?.openedAt
+    return undefined
   }))
   /** The chat that was in front when the list opened. */
   const cameFrom = createMemo<ReturnType<typeof deps.front> | undefined>((held) => isOpen() ? held ?? untrack(deps.front) : undefined)
@@ -270,8 +283,8 @@ export function createSessionDrawer(deps: {
 
   /** Moves to another chat. What the person types meanwhile goes to it, and
    *  a move that does not arrive drops that. Rejects with why a chat cannot open. */
-  function leaveFor(to: { readonly move: () => Promise<void>; readonly arrived: Accessor<boolean>; readonly cover?: PickerRow | undefined; readonly takesInput: "on arrival" | "once open" }): Promise<void> {
-    const own: Handoff = { arrived: to.arrived, cover: to.cover }
+  function leaveFor(to: { readonly move: () => Promise<void>; readonly questionAt?: number | undefined; readonly arrived: Accessor<boolean>; readonly cover?: PickerRow | undefined; readonly takesInput: "on arrival" | "once open" }): Promise<void> {
+    const own: Handoff = { arrived: to.arrived, cover: to.cover, questionAt: to.questionAt }
     setHandoff(own)
     const moving = to.move()
     const open = to.takesInput === "once open" ? moving : Promise.race([moving, until(to.arrived)])
@@ -286,7 +299,8 @@ export function createSessionDrawer(deps: {
     return front.project === project && front.sessionId === sessionId
   }
 
-  const openChat = (project: string, sessionId: string, title: string | undefined): Promise<void> => leaveFor({
+  const openChat = (project: string, sessionId: string, title: string | undefined, openedAt?: number): Promise<void> => leaveFor({
+    questionAt: openedAt,
     move: () => navigation.openChat(project, sessionId, title),
     arrived: () => isFront(project, sessionId),
     cover: coverOf(project, sessionId),
@@ -354,13 +368,20 @@ export function createSessionDrawer(deps: {
       const { project, sessionId } = deps.front()
       if (sessionId !== undefined) (await controller.load())?.togglePin(project, sessionId)
     },
-    load, isOpen, chat, openChat, Drawer, coversFront, setChatArea, inboxOpen,
+    load, isOpen, chat, openChat, Drawer, coversFront, setChatArea,
+    questionAt: () => arrived() ? handoff()?.questionAt : questionAt(),
+    // The dock can close before the reply. A late refusal must not undo a newer answer.
+    questionSubmitted(openedAt: number) {
+      const submitted = { ...deps.front(), openedAt }
+      questionReturn = submitted
+      return () => { if (questionReturn === submitted) questionReturn = undefined }
+    },
     /** The arrow that opens the list, which points to its side. */
     openingArrow: side,
     /** Whether the person is not at the chat in front: something else covers it,
      *  or the cursor of the list only passes its tab. The list stays open until
      *  the chat that opens is in front, and its preview is that chat. */
-    hidesFront: () => isOpen() && (inboxOpen() || coversFront() || looksElsewhere() || browses()),
+    hidesFront: () => isOpen() && (coversFront() || looksElsewhere() || browses()),
     /** Whether the preview of another chat shows, whose readings the header does not have. */
     previews: () => beside() && preview() !== undefined,
   }
