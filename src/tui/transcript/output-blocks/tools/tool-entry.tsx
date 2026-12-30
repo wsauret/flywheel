@@ -4,7 +4,7 @@ import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
 import { showsMadePicture } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
-import { disclosedCommand, fileChangeDetail, fileChangeHeading, isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { disclosedCommand, fileChangeDetail, fileDiffFiles, fileChangeHeading, isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
 import { StyledText, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { highlightExecuteInputs, highlightToolDetail, linkifyChunks } from "@tui/adapters/tool-detail-highlight.js"
@@ -24,8 +24,10 @@ import { fileDisclosureKey, useBlockDisclosure } from "@tui/context/transcript/b
 import { useLandingBackground } from "@tui/context/transcript/landing-highlight.js"
 import type { DiffColorMode } from "../../../../orchestration/config/schema/schema.js"
 import { BlockFrame, BLOCK_GUTTER_WIDTH } from "../block-frame.js"
+import { useRowGeometry } from "@tui/context/transcript/row-geometry.js"
 import { useRowWidth } from "@tui/context/transcript/row-width.js"
 import { DiffPreview, MutationEvidencePreview, parseDiffs } from "./diff-preview.js"
+import { Button } from "../../../components/controls/button.js"
 import {
   getToolContentPreview,
   LIVE_EXECUTION_OUTPUT_TAIL_LIMIT,
@@ -38,10 +40,20 @@ import { markToolResultMounted } from "../../../../infra/substrate/output/render
 import { PreviewViewport } from "./preview-viewport.js"
 import { MessageImages } from "../message-images.js"
 import { ToolRow } from "./tool-row.js"
+import { createLiveOutput } from "./live-output.js"
 import { createVisibleFetch } from "./visible-fetch.js"
 import { disclosesAuthoredText, toolRowBody } from "./tool-row-body.js"
+import type { MutationEvidenceHandle, MutationPatchHandle } from "../../../../protocol/client/chat/transcript/mutation-evidence.js"
 
-
+/** How far a settled call's evidence is from taking the place of the proposal on screen. */
+interface ProposalHandover {
+  readonly handle: MutationEvidenceHandle
+  /** The evidence can draw every row that the proposal shows, or is unavailable for good. */
+  readonly ready: boolean
+  readonly failed: boolean
+  /** The patches of expanded files that are still short, each with the rows that it lacks. */
+  readonly patches: readonly { readonly patch: MutationPatchHandle; readonly missingRows: number }[]
+}
 
 interface StreamingToolTextById { readonly [toolUseId: string]: ToolStreamingText }
 interface ToolEntryProps {
@@ -96,10 +108,11 @@ function AgentToolEntry(props: ToolEntryProps) {
   const bodyExpanded = () => disclosure.disclosure(bodyKey()) ?? opensItself()
   const setBodyExpanded = (expanded: boolean) => disclosure.setDisclosure(bodyKey(), expanded)
   // Byte publications keep the metadata view, so they leave the file list and its dependents alone.
-  const evidenceMetadata = createMemo(() => {
+  const evidenceHandle = () => {
     const manifest = bodyExpanded() ? evidence()?.manifest : undefined
-    return manifest === undefined ? undefined : openEvidence(identity(), manifest, props.block.executionCwd)?.files
-  })
+    return manifest === undefined ? undefined : openEvidence(identity(), manifest, props.block.executionCwd)
+  }
+  const evidenceMetadata = createMemo(() => evidenceHandle()?.files)
   const evidenceFiles = createMemo(() => evidenceMetadata()?.files.filter(entry => entry.kind === "applied" || entry.kind === "display") ?? [])
   const contentKey = () => `${identity()}#content`
   const isWrite = () => props.block.fileChangeKind === "create" || toolAction() === "file_write"
@@ -138,24 +151,65 @@ function AgentToolEntry(props: ToolEntryProps) {
   })
   const suppressesFileBody = () => isFileChange()
     && (props.block.status === "error" || selectedFileBody().kind === "advisory")
-  const proposedFiles = () => {
+  const fileKey = (file: { readonly id: string; readonly path?: string }) =>
+    fileDisclosureKey(disclosure, blockIdentity(props.block), file, props.block.fileChangeKind === "create" || props.block.fileChangeKind === "replace")
+  /** A collapsed file needs only its page preview. An expanded one needs as many patch rows as its proposal shows.
+   *  Once ready, the evidence stays on screen, so a file that is expanded later never brings the proposal back. */
+  const handover = createMemo<ProposalHandover | undefined>((previous) => {
     const selected = selectedFileBody()
-    return presentsEdit() && selected.kind === "proposed" ? selected.proposedDiff.files : []
+    const handle = evidenceHandle()
+    if (selected.kind !== "actual" || selected.pendingProposal === undefined || handle === undefined) return undefined
+    if (previous?.ready && previous.handle === handle) return previous
+    const { files } = handle
+    if (files.files.length === 0 && files.status !== "ready" && files.status !== "unavailable") {
+      return { handle, ready: false, failed: files.status === "error", patches: [] }
+    }
+    const patches = fileDiffFiles(selected.pendingProposal).flatMap((proposed) => {
+      const key = fileKey(proposed)
+      if (disclosure.disclosure(key) !== true) return []
+      const entry = files.files.find(candidate => (candidate.kind === "applied" || candidate.kind === "display")
+        && fileKey({ id: candidate.file.path, path: candidate.file.displayPath }) === key)
+      const patch = entry && handle.patch(entry)
+      if (entry === undefined || patch === undefined || patch.view.status === "unavailable") return []
+      const actual = fileDiffFiles(selected, true, "none", { files: { ...files, files: [entry] }, patch: patch.view })
+      const loadedRows = actual.reduce((sum, file) => sum + file.rows.filter(row => !row.partial).length, 0)
+      const missingRows = patch.view.complete ? 0 : proposed.renderedLines - loadedRows
+      return patch.view.status === "ready" && missingRows <= 0 ? [] : [{ patch, missingRows }]
+    })
+    return { handle, ready: patches.length === 0, failed: patches.some(({ patch }) => patch.view.status === "error"), patches }
+  })
+  /** The proposal on screen: the call's own, and after the call settles the last one, until its evidence takes its place. */
+  const proposal = createMemo(() => {
+    const selected = selectedFileBody()
+    return selected.kind === "proposed" ? selected : selected.kind === "actual" && handover()?.ready === false ? selected.pendingProposal : undefined
+  })
+  /** Continues what the evidence lacks. A failed read waits for the person's Retry. */
+  const readEvidence = (retry: boolean) => {
+    const current = handover()
+    if (current === undefined || current.ready) return
+    const { files } = current.handle
+    if (files.files.length === 0 && (files.status === "idle" || (retry && files.status === "error"))) void current.handle.loadFiles()
+    for (const { patch, missingRows } of current.patches) {
+      const { status } = patch.view
+      if (status === "idle" || status === "ready" || (retry && status === "error")) void patch.continue(missingRows)
+    }
   }
+  createEffect(() => readEvidence(false))
+  // The evidence can have another height than the proposal, and a row that unmounts stops reading.
+  // eslint-disable-next-line solid/reactivity -- the row reads the hold in its own geometry memo
+  useRowGeometry().hold(() => handover()?.ready !== false || handover()?.failed === true)
+  const proposedFiles = () => presentsEdit() ? proposal()?.proposedDiff.files ?? [] : []
   const diffFiles = createMemo((): readonly { readonly id: string; readonly path?: string }[] =>
-    presentsEdit() && selectedFileBody().kind === "actual" ? evidenceFiles().map(({ file }) => ({ id: file.path, path: file.displayPath })) : proposedFiles())
+    presentsEdit() && proposal() === undefined && selectedFileBody().kind === "actual" ? evidenceFiles().map(({ file }) => ({ id: file.path, path: file.displayPath })) : proposedFiles())
   const activeProcessControl = () => rowProcessControl(props.rowControls, props.block.id)
   const isActive = () => !isInterrupted() && toolActivity(props.block, {
     held: false,
     managed: toolProcess(props.rowControls?.status(), props.block.id).managed,
   }).active
-  const executionOutput = () => {
-    if (props.block.id === undefined) return undefined
-    if (authored() || props.block.status === "streaming") return undefined
-    return props.streamingToolText?.[props.block.id]
-  }
+  const shownLive = createLiveOutput(() => props.block, () => props.streamingToolText)
+  const executionOutput = () => authored() ? undefined : shownLive()
   const hasStreamingContent = () => !presentsEdit() && !!streamingText()?.content
-  const hasExecutionOutput = () => (!presentsEdit() || showsSettledShellOutput()) && !!executionOutput()?.content
+  const hasExecutionOutput = () => (!presentsEdit() || showsSettledShellOutput()) && !!executionOutput()
   // Lines the derived-history wire edge omitted from this block; the full body
   // is fetched lazily on expand (onHydrateBody).
   const remoteContentOmitted = () => suppressesFileBody() || (isShellMutation() && !showsSettledShellOutput()) || authored() || hasOutcome() ? 0 : props.block.contentOmittedLines ?? 0
@@ -185,10 +239,7 @@ function AgentToolEntry(props: ToolEntryProps) {
     // A single-file header can be disclosed before its first metadata page.
     const samplePath = evidence()?.samples[index]?.path
     const source: { readonly id: string; readonly path?: string } = diffFiles()[index] ?? { id: samplePath ?? "file", ...(samplePath === undefined ? {} : { path: samplePath }) }
-    return fileDisclosureKey(disclosure, blockIdentity(props.block), {
-      id: source.id,
-      ...(source.path !== undefined ? { path: source.path } : {}),
-    }, props.block.fileChangeKind === "create" || props.block.fileChangeKind === "replace")
+    return fileKey(source)
   }
   const fileDiffExpanded = (index: number) => disclosure.disclosure(fileDiffKey(index)) === true
   const setFileDiffExpanded = (index: number, expanded: boolean) => disclosure.setDisclosure(fileDiffKey(index), expanded)
@@ -198,7 +249,7 @@ function AgentToolEntry(props: ToolEntryProps) {
   // parses the complete diff when the user discloses it.
   const diffExpanded = () => contentExpanded() || (isMutationArtifact() && bodyExpanded())
   const parsedDiff = createMemo(() => parseDiffs(
-    evidence() !== undefined || !bodyExpanded() ? [] : proposedFiles(),
+    bodyExpanded() ? proposedFiles() : [],
     hasFileDiffDisclosure() ? fileDiffExpanded : diffExpanded(),
     rowWritePolicy(props.block),
   ))
@@ -229,7 +280,7 @@ function AgentToolEntry(props: ToolEntryProps) {
     contentExpanded() ? content() ?? "" : contentPreview().content
   )
 
-  const executionOutputLines = createMemo(() => tailExecutionOutputLines(executionOutput()?.content, LIVE_EXECUTION_OUTPUT_TAIL_LIMIT))
+  const executionOutputLines = createMemo(() => tailExecutionOutputLines(executionOutput(), LIVE_EXECUTION_OUTPUT_TAIL_LIMIT))
 
   // Live execution output and settled plain content share ONE renderable and
   // ONE StyledText memo: at completion the element's content is overwritten in
@@ -470,10 +521,16 @@ function AgentToolEntry(props: ToolEntryProps) {
           <Show when={messageOutcome() && props.block.status === "blocked" ? props.block.statusMessage : undefined}>
             {(message) => <text fg={theme.warning} wrapMode="word">{message()}</text>}
           </Show>
-          <Show when={evidence() === undefined && selectedFileBody().kind === "proposed"}>
-            <text fg={theme.textMuted} selectable={false}>Proposed changes</text>
+          <Show when={proposal() !== undefined}>
+            <box flexDirection="row" flexShrink={0}>
+              <text fg={theme.textMuted} selectable={false}>Proposed changes</text>
+              <Show when={handover()?.failed}>
+                <text fg={theme.textMuted}> · Could not load change evidence.</text>
+                <Button label="Retry" onPress={() => readEvidence(true)} />
+              </Show>
+            </box>
           </Show>
-          <Show when={hasDiff() && evidence() === undefined}>
+          <Show when={proposedFiles().length > 0}>
             <DiffPreview
               parsed={parsedDiff()}
               onToggleFile={hasFileDiffDisclosure()
@@ -483,7 +540,7 @@ function AgentToolEntry(props: ToolEntryProps) {
               onTruncated={reportDiffTruncated}
             />
           </Show>
-          <Show when={previewedEvidence()}>
+          <Show when={proposal() === undefined && previewedEvidence()}>
             {(manifest) => <MutationEvidencePreview
               ownerId={identity()}
               executionCwd={props.block.executionCwd}
@@ -492,10 +549,6 @@ function AgentToolEntry(props: ToolEntryProps) {
               writes={rowWritePolicy(props.block)}
               hideSingleHeading={previewsMutation() && !props.block.watchCommand}
               showActions={presentsEdit()}
-              pendingProposal={(() => {
-                const selected = selectedFileBody()
-                return selected.kind === "actual" ? selected.pendingProposal : undefined
-              })()}
               onToggleFile={hasFileDiffDisclosure() ? (index) => setFileDiffExpanded(index, !fileDiffExpanded(index)) : undefined}
               diffColors={props.diffColors}
               onTruncated={reportDiffTruncated}

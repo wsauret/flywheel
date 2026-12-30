@@ -3,9 +3,11 @@ import { describe, test } from "node:test"
 
 import type { FrontendEvent } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
-import { MODULE_DOMAIN_BINDINGS } from "../../../../src/protocol/client/modules/module-domain.js"
+import { MODULE_DOMAIN_BINDINGS, moduleDomainReader } from "../../../../src/protocol/client/modules/module-domain.js"
 import type { FrontendExperimentView } from "../../../../src/protocol/modules/experiments.js"
 import { sessionDomainCursor } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
+import type { GithubStatusView } from "../../../../src/protocol/modules/github-status.js"
+import { composeHeader } from "../../../../src/protocol/client/session/header/header-composition.js"
 import { workflowViewCursor } from "../../../../src/protocol/modules/workflows.js"
 import { createModuleDomainMonitor } from "./module-domain-monitor.js"
 import { fakeLanes, LANE_BREAK } from "../../../../tests/helpers/fake-lanes.js"
@@ -227,6 +229,30 @@ describe("module domain monitor", () => {
       assert.equal(first.view?.runs.length, 4)
     } finally {
       first.dispose()
+    }
+  })
+
+  test("a reread that knows less keeps the header's last pull request, marked as updating, until GitHub answers the restarted service", async () => {
+    const answer = (number: number): GithubStatusView => ({ directories: { "/repo": { branch: "feature", reading: { kind: "commit", pullRequest: { number, state: "open", review: null }, checks: null } } } })
+    const answers = [answer(1), { directories: {} }, answer(2)]
+    const lanes = fakeLanes()
+    const query = runtimeQuery({ githubStatusSnapshot: async () => ({ status: answers.shift() ?? null, snapshotPosition: 100 }) })
+    const monitor = createModuleDomainMonitor({ binding: MODULE_DOMAIN_BINDINGS.github_status, connection: { query, onLane: lanes.onLane, subscribe: () => () => {} } })
+    const pullRequest = () => composeHeader({
+      choice: ["pull-request"], enabled: ["github-status"], editing: false,
+      views: { surface: "webview", project: "repo", statistics: undefined, directory: "/repo", branch: "feature", read: moduleDomainReader((domain) => domain.domain === "github_status" ? monitor.view : undefined) },
+    }).chosen.map(({ parts, words }) => ({ parts, words }))
+    try {
+      await settle()
+      assert.deepEqual(pullRequest(), [{ parts: [{ text: "#1" }], words: "#1 open" }])
+      lanes.open()
+      await settle()
+      assert.deepEqual(pullRequest(), [{ parts: [{ text: "#1", tone: "muted" }], words: "#1 open, updating" }])
+      lanes.open()
+      await settle()
+      assert.deepEqual(pullRequest(), [{ parts: [{ text: "#2" }], words: "#2 open" }])
+    } finally {
+      monitor.dispose()
     }
   })
 

@@ -1,8 +1,8 @@
 import type { AttachedRuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
 import { isRolePayload, rolesCursor, type RoleAssignmentView } from "../../../../protocol/auth/role-protocol-types.js"
-import { createPerSessionCache, type PerSessionCache } from "./create-per-session-cache.js"
+import { createPerSessionCache, type PerSessionReadings } from "./create-per-session-cache.js"
 
-export type RoleCache = PerSessionCache<RoleAssignmentView>
+export type RoleCache = PerSessionReadings<RoleAssignmentView>
 
 export function createRoleCache(deps: { appService: Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane"> }): RoleCache {
   return createPerSessionCache({

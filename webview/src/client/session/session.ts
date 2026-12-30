@@ -3,7 +3,7 @@ import { blockIdentity } from "../../../../src/protocol/transcript/block-identit
 import type { CommandOutcome } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { isActiveActivity, type FrontendActivity, type FrontendEvent, type FrontendMutation, type RuntimeTransportHealth, type SessionCatalogRow, type SessionRow, type SessionTitlePatch } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createWorkspaceStatusViews, WORKSPACE_STATUS_DOMAINS } from "./workspace/workspace-status-views.js"
-import type { GitView } from "../../../../src/protocol/git/git-protocol-types.js"
+import { holdGitDirectories, type HeldGitView } from "../../../../src/protocol/git/held-git-directories.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import { isLaneBreak } from "../../../../src/protocol/client/runtime/cursor-intake.js"
 import { runtimeHealth } from "../../../../src/protocol/client/runtime/runtime-health.js"
@@ -201,7 +201,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   let sessionId: string | undefined
   let transportHealth: RuntimeTransportHealth = connection.health
   let initialSessionId = options.initialSessionId
-  let git: GitView = { directories: {} }
+  let git: HeldGitView = { directories: {} }
   let disposed = false
 
   // Every resident's readers listen through the residency, which makes a
@@ -497,7 +497,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
 
   const readWorkspace = createWorkspaceReader({ connection, isDisposed: () => disposed, changed: emit })
 
-  const refreshGit = () => readWorkspace("git", () => connection.query({ type: "gitSnapshot" }), (snapshot) => { git = { directories: snapshot.git.directories } })
+  const refreshGit = () => readWorkspace("git", () => connection.query({ type: "gitSnapshot" }), (snapshot) => { git = holdGitDirectories(git, snapshot.git) })
 
   // The seat in use depends on which providers are usable, so a landed auth
   // patch reads it again; a read answers with the seat's own read beside it.

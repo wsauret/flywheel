@@ -151,7 +151,7 @@ async function renderInTranscript(content: (create: typeof import("solid-js/web"
     }),
     { width: opts?.width ?? 80, height: opts?.height ?? 32 },
   )
-  return { ...result, scrollTo: (row: number) => viewport?.scrollTo(row) }
+  return { ...result, scrollTo: (row: number) => viewport?.scrollTo(row), scrollTop: () => viewport?.scrollTop }
 }
 
 /** Resting frame of a 64-row render, as its non-blank lines: the mouse parks

@@ -68,6 +68,7 @@ export function headerDisplay(options: {
       runtimeHealth: () => ({ kind: "healthy" }),
       sessionRow: () => undefined,
       branch: () => "pd-704",
+      branchUpdating: () => false,
       ...options.signals,
     },
     settings: options.settings ?? headerSettings().settings,

@@ -111,6 +111,8 @@ export function createFindBar(deps: FindBarDeps) {
     if (found === undefined) return "…"
     const total = found.more ? `${TRANSCRIPT_FIND_LIMIT}+` : String(found.matches.length)
     const at = found.cursor
+    // The count of the earlier search keeps its place until the new one is counted.
+    if (found.earlier) return found.matches.length === 0 ? "…" : `${at === undefined ? total : `${at + 1}/${total}`} …`
     if (at !== undefined) return `${at + 1}/${total}`
     if (found.matches.length === 0) return "No matches"
     return found.matches.length === 1 ? "1 match" : `${total} matches`
@@ -124,7 +126,8 @@ export function createFindBar(deps: FindBarDeps) {
     matcher,
     landing,
     status,
-    matchCount: (): number => scan()?.matches.length ?? 0,
+    /** Whether Next and Previous have matches of the current search to move through. */
+    canMove: (): boolean => { const found = scan(); return found !== undefined && !found.earlier && found.matches.length > 0 },
     presentation: (): TextEditorPresentation => editor.presentation(),
     open,
     close,

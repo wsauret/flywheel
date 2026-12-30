@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { createRoot } from "solid-js"
 import { createOutputTranscriptCache } from "../../../../../src/tui/transcript/transcript-store/create-output-transcript-cache.js"
 import { createForegroundOutputPager } from "../../../../../src/tui/hooks/state/sessions/create-foreground-output-pager.js"
-import { fakeRuntimeClient, flushRecovery, rangeOk, rangeUnavailable } from "../../hooks/_output-transcript-cache-fixtures.js"
+import { fakeRuntimeClient, flushRecovery, INSTANT_BACKOFF, rangeOk, rangeUnavailable } from "../../hooks/_output-transcript-cache-fixtures.js"
 import { scrollFrameHook } from "../../../../helpers/scroll-frame-hook.js"
 import { renderWindow, textBlock } from "./_output-window-transcript.js"
 
@@ -48,6 +48,27 @@ describe("OutputWindow failed transcript reads", () => {
       expect(output.visibleRange("chat")?.window.startBlockIndex).toBe(1067)
       expect(failures.length).toBeGreaterThan(0)
       expect(failures).toHaveLength(fake.rangeCalls().length - 1)
+    } finally {
+      result.renderer.destroy()
+      dispose()
+    }
+  })
+
+  it("keeps the intro card and the notice of an empty chat in place while its failed transcript is read again", async () => {
+    const fake = fakeRuntimeClient()
+    const { dispose, output } = createRoot(cleanup => ({ dispose: cleanup, output: createOutputTranscriptCache({ appService: fake.client, recoveryBackoff: INSTANT_BACKOFF }) }))
+    // The failures end the first read, and the next read stays unanswered.
+    fake.failOutputWindow(4)
+    await expect(output.open("chat")).rejects.toThrow()
+    const { result } = await renderWindow(output.bindSession(() => "chat"), 20)
+    try {
+      await result.flush()
+      const failed = result.captureCharFrame()
+      expect(failed).toContain("Output recovery failed.")
+      void output.refresh("chat")
+      await flushRecovery()
+      await result.flush()
+      expect(result.captureCharFrame()).toBe(failed)
     } finally {
       result.renderer.destroy()
       dispose()

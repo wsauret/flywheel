@@ -2,6 +2,7 @@
 import type { TextareaRenderable, TextRenderable } from "@opentui/core"
 import { StyledText, fg as stFg } from "@opentui/core"
 import { useTheme } from "@tui/context/theme"
+import { Button } from "../../controls/button.js"
 import { type Accessor, createEffect, createMemo, createSignal, Show } from "solid-js"
 import type { TextEntryKeyEvent } from "../../../terminal/keymap/text-entry.js"
 import { createGhostText } from "./create-ghost-text.js"
@@ -128,6 +129,8 @@ export function createComposerEditor(options: ComposerSuggestions & {
 
   function acceptSuggestion(submit: boolean, index?: number): void {
     const active = popup()
+    const placeholder = active?.placeholder?.()
+    if (placeholder) return placeholder.retry?.()
     if (!active?.claim(index)) return
     const text = active.completedText()
     if (text === undefined) return
@@ -184,6 +187,7 @@ export function createComposerEditor(options: ComposerSuggestions & {
 
   const popupHeight = createMemo(() => {
     const active = popup()
+    if (active?.placeholder?.()) return 1
     if (active !== undefined) return Math.min(active.matches().length, PROMPT_POPUP_MAX_VISIBLE_ROWS)
     if (historyPopup.visible()) return Math.min(historyPopup.rows().length, PROMPT_POPUP_MAX_VISIBLE_ROWS)
     return 0
@@ -201,11 +205,20 @@ export function createComposerEditor(options: ComposerSuggestions & {
           />
         }>
           {(active) => (
-            <SlashSuggestions
-              suggestions={active()}
-              width={width}
-              onActivate={(index) => acceptSuggestion(true, index)}
-            />
+            <Show when={active().placeholder?.()} fallback={
+              <SlashSuggestions
+                suggestions={active()}
+                width={width}
+                onActivate={(index) => acceptSuggestion(true, index)}
+              />
+            }>
+              {(placeholder) => <box flexDirection="row" width={width()}>
+                <text selectable={false} fg={placeholder().retry ? theme.error : theme.textMuted} flexShrink={1} overflow="hidden" wrapMode="none" truncate>{placeholder().text}</text>
+                <Show when={placeholder().retry}>
+                  {(retry) => <Button label="Retry" hotkey="enter" onPress={() => retry()()} />}
+                </Show>
+              </box>}
+            </Show>
           )}
         </Show>
       </box>
@@ -227,7 +240,12 @@ export function createComposerEditor(options: ComposerSuggestions & {
     )
   }
 
-  return { attach, handleKey, claimsPopupKey: (key: TextEntryKeyEvent) => popupKey(key) !== undefined, historyPopup, popupHeight, Popup, Ghost }
+  return {
+    attach, handleKey, claimsPopupKey: (key: TextEntryKeyEvent) => popupKey(key) !== undefined, historyPopup, popupHeight,
+    /** What the open list waits for, for the divider under it. */
+    popupNote: () => popup()?.note?.(),
+    Popup, Ghost,
+  }
 }
 
 export type ComposerEditor = ReturnType<typeof createComposerEditor>

@@ -11,7 +11,7 @@ import { writeEntry } from "./_write-entry-fixture.js"
 import { createSignal } from "solid-js"
 import { mutationEvidenceFixture } from "../../../../../fixtures/mutation-evidence-fixture.js"
 import { buildMutationDiff } from "../../../../../../src/infra/substrate/file-mutations/mutation-diff.js"
-import { TextAttributes } from "@opentui/core"
+import { TextAttributes, TextRenderable, type Renderable } from "@opentui/core"
 
 const CWD = "/workspace"
 const theme = resolveTheme(flywheelThemeJson, "dark")
@@ -22,6 +22,8 @@ const proposedDiff: NonNullable<ToolEntryType["proposedDiff"]> = {
 }
 
 afterEach(() => { mock.restore() })
+
+const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
 
 it("retains one disclosure cell through path arrival and canonical file omissions", () => {
   const disclosure = createBlockDisclosureChannel()
@@ -201,25 +203,41 @@ describe("tool entry mutation rendering", () => {
     } finally { result.renderer.destroy(); fixture.reader.dispose() }
   })
 
-  it("clears a pending proposal on settlement before its metadata page arrives", async () => {
+  it.each([false, true])("keeps the opened proposal in place from settlement until its evidence arrives (first read fails: %s)", async (fails) => {
     const fixture = await mutationEvidenceFixture([{ path: "sanitized-example.ts", patch: editDiff(), lines: 26 }], { windowBytes: 180 })
     const gate = Promise.withResolvers<void>()
     fixture.holdFiles(gate.promise)
     const [block, setBlock] = createSignal<ToolEntryType>({ ...editEntry(), status: "pending", proposedDiff })
     const result = await renderToolEntry(block, { height: 32, evidenceReader: fixture.reader })
+    const body = () => result.captureCharFrame().split("\n").slice(1)
+    const proposal = () => descendants(result.renderer.root).find((node) => node instanceof TextRenderable && node.plainText.includes("const proposed = 2"))
     try {
       await openFileRow(result)
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("Proposed changes")
-      expect(result.captureCharFrame()).toContain("const proposed = 2")
-      expect(result.captureCharFrame()).not.toContain("const first = 1")
-      setBlock({ ...editEntry(), mutationEvidence: fixture.evidence })
+      const proposed = body()
+      const node = proposal()
+      expect(proposed.join("\n")).toContain("Proposed changes")
+      expect(node).toBeDefined()
+      expect(proposed.join("\n")).not.toContain("const first = 1")
+      fixture.failFiles(fails)
+      // The transcript store keeps the last proposal beside the evidence until the evidence can be read.
+      setBlock({ ...editEntry(), proposedDiff, mutationEvidence: fixture.evidence })
       await result.renderOnce()
       await result.renderOnce()
-      expect(result.captureCharFrame()).not.toContain("Proposed changes")
-      expect(result.captureCharFrame()).toContain("Loading")
+      expect(body()).toEqual(proposed)
+      expect(proposal()).toBe(node)
       gate.resolve()
       await fixture.settle()
+      if (fails) {
+        for (let frame = 0; frame < 2; frame++) { await result.renderOnce(); await fixture.settle() }
+        const failed = body()
+        const label = failed.findIndex((line) => line.includes("Proposed changes"))
+        expect(failed[label]).toContain("Could not load change evidence.")
+        expect(failed.toSpliced(label, 1)).toEqual(proposed.toSpliced(label, 1))
+        expect(proposal()).toBe(node)
+        fixture.failFiles(false)
+        await result.mockMouse.click(failed[label]!.indexOf("Retry") + 1, label + 1)
+      }
       for (let frame = 0; frame < 4; frame++) { await result.renderOnce(); await fixture.settle() }
       const actual = result.captureCharFrame()
       expect(actual).not.toContain("Proposed changes")

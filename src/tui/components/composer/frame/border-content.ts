@@ -61,7 +61,7 @@ export function bottomBorderContent(theme: TuiTheme, width: number, left: readon
 }
 
 /** One divider line for inside the frame: the side borders continue through
- *  the row and the rule is inset one cell from each. */
-export function dividerContent(theme: TuiTheme, width: number): StyledText {
-  return labeledRule(theme, width, [], [], "│ ", " │")
+ *  the row and the rule is inset one cell from each. `note` is a label at its right. */
+export function dividerContent(theme: TuiTheme, width: number, note?: string): StyledText {
+  return labeledRule(theme, width, [], note === undefined ? [] : [stFg(theme.textMuted)(` ${note} `)], "│ ", " │")
 }

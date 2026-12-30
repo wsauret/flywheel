@@ -39,6 +39,7 @@ import { fakeAccountProjects, projectRow } from "../../../../../helpers/account-
 import { fakeLanes } from "../../../../../helpers/fake-lanes.js"
 import { feedChat, feedProject } from "../../../../../helpers/feed-projects.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../../../helpers/runtime-dispatch.js"
+import { projectFilesFrom } from "../../../../../helpers/project-files.js"
 import { workflowDetail } from "../../../../../helpers/runtime-views.js"
 import { testRender } from "../../../../../helpers/tui-render.js"
 import { drive, frontendView, items, mapBindings, mapControl, mapOutcome, startNext, wideBindings, wideControl } from "../../../../workflows/vm/_tree-fixtures.js"
@@ -424,14 +425,14 @@ describe.each(["key", "press"])("the chosen file of the @ picker, by %s", (by) =
         const [text, setText] = createSignal("@x")
         const files: readonly string[][] = [["a", "b", "c"], [...answer]]
         const picker = createMentionSuggestions({
-          textBeforeCursor: text, inputText: text, cursorOffset: () => text().length, debounceMs: 0,
-          projectFiles: async (query) => (files[query.length - 1] ?? []).map((path) => ({ path, directory: false })),
+          textBeforeCursor: text, inputText: text, cursorOffset: () => text().length,
+          projectFiles: projectFilesFrom(async (query) => files[query.length - 1] ?? []),
         })
         const read = async () => { await Bun.sleep(0); await Bun.sleep(1) }
         await read()
         setText("@xy")
         picker.moveSelection(1)
-        for (let step = 1; step < 4 && picker.completedText() !== `@${chosen} `; step++) picker.moveSelection(1)
+        for (let step = 1; step < 4 && picker.matches()[picker.selectedIndex()]?.id !== chosen; step++) picker.moveSelection(1)
         await read()
         const target = neighbour ?? chosen
         expect(picker.completedText()).toBe(`@${target} `)

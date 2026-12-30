@@ -9,6 +9,23 @@ const fixture: typeof import("./toolbar-fixture.js") = await buildMemoryHostFixt
 test("every header layout keeps the title in place through live mark and branch updates", async () => {
   for (const layout of ["wide", "folded", "phone", "narrow"] as const) {
     const mounted = fixture.mountToolbarBudget(layout)
+    const switched = { branch: "switched", worktreeRoot: "/linked" }
+    const assertBranchMarkedInPlace = (places: number) => {
+      const before = mounted.branches()
+      assert.equal(before.length, places, layout)
+      mounted.setLocation("/linked/package", { directories: { "/linked/package": { ...switched, updating: true } } })
+      const marked = mounted.branches()
+      assert.equal(marked.length, places, layout)
+      for (const [index, { node, text, title, muted }] of marked.entries()) {
+        assert.equal(node, before[index]?.node, `${layout}: the branch keeps its node`)
+        assert.match(text, /switched, updating$/, layout)
+        assert.deepEqual([title, muted], ["switched, updating", true], layout)
+      }
+      mounted.setLocation("/linked/package", { directories: { "/linked/package": switched } })
+      const read = mounted.branches()
+      assert.ok(read.every(({ node }, index) => node === before[index]?.node), layout)
+      assert.deepEqual(read, before, `${layout}: the mark leaves with the next view`)
+    }
     try {
       if (layout === "wide" || layout === "folded") {
         const label = mounted.stableControl()?.properties.title
@@ -38,16 +55,19 @@ test("every header layout keeps the title in place through live mark and branch 
         const details = mounted.popover("More header readings")
         assert.ok(details)
         assert.deepEqual(mounted.lines(details), ["Project", project.textContent, "Linked directory", "linked", "Branch", "feature", "Edit header"])
-        mounted.setLocation("/linked/package", { directories: { "/linked/package": { branch: "switched", worktreeRoot: "/linked" } } })
+        mounted.setLocation("/linked/package", { directories: { "/linked/package": switched } })
         assert.equal(mounted.project(), project)
         assert.equal(mounted.popover("More header readings"), details)
         assert.deepEqual(mounted.lines(details), ["Project", project.textContent, "Linked directory", "linked", "Branch", "switched", "Edit header"])
+        assertBranchMarkedInPlace(2)
+        assert.equal(mounted.popover("More header readings"), details)
         continue
       }
       assert.equal(mounted.location()?.properties.title, "/linked/package")
       assert.match(mounted.locationText() ?? "", /^project · linked ·\s*branch\s+feature$/)
-      mounted.setLocation("/linked/package", { directories: { ...directories, "/linked/package": { branch: "switched", worktreeRoot: "/linked" } } })
+      mounted.setLocation("/linked/package", { directories: { ...directories, "/linked/package": switched } })
       assert.match(mounted.text(), /linked ·\s*branch\s+switched/)
+      assertBranchMarkedInPlace(1)
     } finally { mounted.dispose() }
   }
 })

@@ -93,6 +93,35 @@ describe("createFindBar", () => {
     } finally { h.dispose() }
   })
 
+  it("keeps the count and the landing while a changed search is counted, and moves through none of them", async () => {
+    let answer = Promise.withResolvers<TranscriptFindResult>()
+    const h = harness(() => answer.promise)
+    try {
+      h.bar.open()
+      h.type("x")
+      answer.resolve(result([match(1), match(2), match(3)], 4, 5))
+      await settle()
+      h.key("return")
+      h.key("return")
+      const landing = h.bar.landing()
+      expect([h.bar.status(), h.bar.canMove(), landing?.blockId]).toEqual(["2/3", true, "text:b2"])
+      answer = Promise.withResolvers()
+      h.type("y")
+      for (const _moment of ["before the read", "during the read"]) {
+        h.key("return")
+        h.bar.next()
+        expect([h.bar.status(), h.bar.canMove(), h.bar.landing()]).toEqual(["2/3 …", false, landing])
+        await settle()
+      }
+      answer.resolve(result([match(3)], 4, 5))
+      await settle()
+      expect([h.bar.status(), h.bar.canMove(), h.bar.landing()]).toEqual(["1 match", true, undefined])
+      h.key("backspace")
+      h.key("backspace")
+      expect([h.bar.status(), h.bar.canMove()]).toEqual(["", false])
+    } finally { h.dispose() }
+  })
+
   it("reads toggles, reports a bad pattern without asking, and shows a capped count as 1000+", async () => {
     const h = harness(() => result(Array.from({ length: 1000 }, (_, index) => match(index)), 999, 2000, true))
     h.bar.open()

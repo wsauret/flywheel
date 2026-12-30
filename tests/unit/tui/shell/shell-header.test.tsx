@@ -336,6 +336,32 @@ describe("dragging a reading", () => {
     await view.drop(from - 45)
     expect(view.saved.writes).toHaveLength(1)
   })
+
+  it("starts nothing from a press on a reading that left since the last frame", async () => {
+    const project: HeaderRow = { id: "project", label: "Project", parts: [{ text: "project" }], words: "project" }
+    const [drawn, setDrawn] = createSignal<readonly HeaderRow[]>([project, pullRequest])
+    const view = await renderHeader({ get drawn() { return drawn() } })
+    const mouse = view.result.mockMouse
+    for (const target of ["#5401", "project"]) {
+      setDrawn([project, pullRequest])
+      await view.result.flush()
+      const from = view.text().indexOf("#5401")
+      // The removed cell takes no more events after the press, so the drag ends over the reading that stays.
+      const to = view.text().lastIndexOf(target)
+      expect(from).toBeGreaterThan(0)
+      setDrawn([project])
+      // The screen still shows the reading, because no frame has drawn its removal.
+      expect(view.text().indexOf("#5401")).toBe(from)
+      await mouse.pressDown(from, 1)
+      if (to !== from) await mouse.moveTo(to, 1)
+      await mouse.release(to, 1)
+      await view.result.flush()
+      expect(view.text()).not.toContain("#5401")
+    }
+    expect(view.saved.writes).toEqual([])
+    expect(view.activated).toEqual([])
+    expect(view.links).toEqual([])
+  })
 })
 
 describe("the switcher", () => {

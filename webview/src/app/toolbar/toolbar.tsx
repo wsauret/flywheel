@@ -8,6 +8,7 @@ import { Icon, ICONS } from "../controls/icons.js"
 import { SessionMark } from "./session-mark.js"
 import { ComposerStatus } from "./composer-status.js"
 import { HeaderReadings } from "./readings/header-readings.js"
+import { branchUpdating } from "../../../../src/protocol/git/held-git-directories.js"
 import { describeUpdateStatus } from "../../../../src/protocol/client/runtime/copy/update-status-copy.js"
 
 /** The header row: which chat this is, the readings that the person chose, and
@@ -41,11 +42,12 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
     return needsYou().count - (need()?.kind === "question" ? 1 : 0)
   })
   const location = createMemo(() => sessionLocationOf(state(), client.stack?.placement()?.project))
+  const oldBranch = createMemo(() => branchUpdating(state().git, location().directory))
   const locationLine = () => (
     <>
       <Show when={location().project}>{(project) => <span class="toolbar-location-name">{project()}</span>}</Show>
       <Show when={location().worktree}>{(worktree) => <><Show when={location().project}><span aria-hidden="true"> · </span></Show><span class="toolbar-location-name">{worktree()}</span></>}</Show>
-      <Show when={location().branch}>{(branch) => <><Show when={location().project || location().worktree}><span aria-hidden="true"> · </span></Show><span class="toolbar-location-branch" title={branch()}><Icon path={ICONS.branch} /><span class="visually-hidden">branch </span> {branch()}</span></>}</Show>
+      <Show when={location().branch}>{(branch) => <><Show when={location().project || location().worktree}><span aria-hidden="true"> · </span></Show><span class="toolbar-location-branch" classList={{ "reading-muted": oldBranch() }} title={oldBranch() ? `${branch()}, updating` : branch()}><Icon path={ICONS.branch} /><span class="visually-hidden">branch </span> {branch()}<Show when={oldBranch()}><span class="visually-hidden">, updating</span></Show></span></>}</Show>
     </>
   )
   // A child still opening knows its parent from the tap, so Back shows at once.

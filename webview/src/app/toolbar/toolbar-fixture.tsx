@@ -166,6 +166,9 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
         const location = withClass(root, layout === "phone" ? "toolbar-subtitle" : "toolbar-location")
         return location === undefined ? undefined : textContent(location)
       },
+      /** Each place that shows the branch: the header, then the open details. */
+      branches: () => nodes(root).filter((node, index, all) => node.properties.class === "toolbar-location-branch" || (node.tag === "dd" && textContent(all.slice(0, index).findLast(({ tag }) => tag === "dt") ?? root) === "Branch"))
+        .map((node) => ({ node, text: textContent(node).trim(), title: node.properties.title, muted: new Map(Object.entries(node.properties.classList ?? {})).get("reading-muted") })),
       setSession(sessionId: string, budget: BudgetSummary = LOADING_BUDGET) { setCurrent((value) => ({ ...value, budget, sessionId })) },
       setUpdate(status: UpdateStatus) { setCurrent((value) => ({ ...value, update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status } })) },
       updateChip: () => withClass(root, "connection-update"),

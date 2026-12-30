@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { spinnerPattern } from "../../../../helpers/tui-render.js"
 import { RGBA, createTextAttributes, type CapturedFrame } from "@opentui/core"
 import { testRender } from "@opentui/solid"
-import { createSignal } from "solid-js"
+import { batch, createSignal } from "solid-js"
 import { createComponent } from "solid-js/web"
 import type { TabInfo } from "../../../../../src/tui/hooks/create-tabs.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
@@ -297,6 +297,44 @@ describe("TabsBar", () => {
       await result.mockMouse.release(30, 1)
       await Bun.sleep(0)
       expect(calls).toEqual([{ id: "first", beforeId: "third" }])
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
+  // The mouse still hits the cells of the last frame until the next one draws.
+  it.each([
+    ["a tab", 100, "Third"],
+    ["an arrow of the switcher", 10, "›"],
+  ])("ignores a press on %s whose chat left since the last frame", async (_cell, width, target) => {
+    const all: TabInfo[] = ["First", "Second", "Third"].map((title, index) => ({
+      kind: "session", id: title.toLowerCase(), title, isForeground: index === 1, isBusy: false,
+    }))
+    const [tabs, setTabs] = createSignal<readonly TabInfo[]>(all)
+    const [availableWidth, setAvailableWidth] = createSignal(width)
+    const activated: string[] = []
+    const reordered: string[] = []
+    const failures: unknown[] = []
+    const result = await renderTabsFixture(tabs, availableWidth, (id) => { reordered.push(id) }, (id) => { activated.push(id) })
+    result.renderer.on("handler:error", ({ error }: { error: unknown }) => { failures.push(error) })
+    try {
+      await result.renderOnce()
+      const column = tabLabelRow(result.captureCharFrame()).indexOf(target)
+      expect(column).toBeGreaterThanOrEqual(0)
+      await result.mockMouse.pressDown(column, 1)
+      await result.mockMouse.release(column, 1)
+      expect(activated.splice(0)).toEqual(["third"])
+
+      batch(() => { setTabs(all.slice(0, 2)); setAvailableWidth(100) })
+      await result.mockMouse.pressDown(column, 1)
+      await result.mockMouse.moveTo(2, 1)
+      await result.mockMouse.release(2, 1)
+      expect(failures).toEqual([])
+      expect(activated).toEqual([])
+      expect(reordered).toEqual([])
+      await result.renderOnce()
+      expect(tabLabelRow(result.captureCharFrame())).toMatch(/First.*Second/)
+      expect(tabLabelRow(result.captureCharFrame())).not.toContain("Third")
     } finally {
       result.renderer.destroy()
     }
