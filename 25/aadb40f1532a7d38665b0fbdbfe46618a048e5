@@ -1,0 +1,168 @@
+src/orchestration/modules/workflows/protocol/view-protocol.ts
+  h_4b47e9e4a8b456 27-28,88,94
+src/protocol/client/modules/module-domain.ts
+  h_4b47e9e4a8b456 14-15,30-31,57,61
+src/protocol/client/session/held-session-details.ts
+  h_4b47e9e4a8b456 92-94,224-228,307
+src/protocol/client/work/session-controls.ts
+  h_4b47e9e4a8b456 11,210,219
+src/protocol/client/work/workflow/workflow-agent-labels.ts
+  h_4b47e9e4a8b456 1-33
+src/protocol/client/work/workflow/workflow-agent.ts
+  h_4b47e9e4a8b456 71-72,74-78,160-163,167-168
+src/protocol/client/work/workflow/workflow-card-preparation.ts
+  h_4b47e9e4a8b456 1,13,39-40,49
+src/protocol/client/work/workflow/workflow-card.ts
+  h_4b47e9e4a8b456 634,655-657
+src/protocol/client/work/workflow/workflow-model-settings.ts
+  h_4b47e9e4a8b456 14,91-96,132,135-138
+src/protocol/client/work/workflow/workflow-readings.ts
+  h_4b47e9e4a8b456 7-8,24-28,30-32,44,48,56,86-88,92-95,99-105,108,111-115,119-121,123,125,148-154
+src/protocol/modules/workflows.ts
+  h_4b47e9e4a8b456 7,69,71-72,175-179
+src/protocol/protocol-module.ts
+  h_4b47e9e4a8b456 48-50
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 473-475,477
+src/protocol/session/workflow-view-protocol-types.ts
+  h_4b47e9e4a8b456 247-253,256-258
+src/tui/adapters/session-detail-cache.ts
+  h_4b47e9e4a8b456 12-13,71
+src/tui/child-viewer/child-readings.ts
+  h_4b47e9e4a8b456 1-23
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 3,6-8,20-21,25,30-31,58-69,84,98-104,121-125,127,130-131,150,157-161,176-178
+src/tui/child-viewer/child-session-viewer.tsx
+  h_4b47e9e4a8b456 18-21,51-53,90,154-160,163,212,228,286,290-291,369-378
+src/tui/child-viewer/child-transcript.tsx
+  h_4b47e9e4a8b456 1-75
+src/tui/hooks/state/domains/create-workflow-domain-intake.ts
+  h_4b47e9e4a8b456 12,31-34
+src/tui/hooks/state/sessions/create-session-surface.ts
+  h_4b47e9e4a8b456 33-34,151-155
+src/tui/modules/workflows/activity-block.tsx
+  h_4b47e9e4a8b456 26-27,71-72,83-90,94
+src/tui/modules/workflows/agent-header.tsx
+  h_4b47e9e4a8b456 36,45
+src/tui/modules/workflows/agent-viewer.tsx
+  h_4b47e9e4a8b456 9-10,20,30-33,61,81-86,115,117-119,141-144,146-163,172-178,196,226,228-232,247-271,274,276,281-288,293-294,305,339-340,342-347,353-367
+src/tui/modules/workflows/card-viewer.tsx
+  h_4b47e9e4a8b456 15-17,42,48,52,56,101,212-213,215,232,297-305
+src/tui/modules/workflows/cards.ts
+  h_4b47e9e4a8b456 9,25,57
+src/tui/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 74
+src/tui/modules/workflows/inspection.ts
+  h_4b47e9e4a8b456 1,3,5,10-13,27,29,32-33
+src/tui/modules/workflows/serving-labels.ts
+  h_4b47e9e4a8b456 4-5,7,29,32-35
+src/tui/transcript/transcript-store/output-transcript-cache-types.ts
+  h_4b47e9e4a8b456 161-162
+src/tui/transcript/transcript-store/transcript-mount.ts
+  h_4b47e9e4a8b456 72-75
+tests/integration/local/_replacement-harness.ts
+  h_4b47e9e4a8b456 193
+tests/integration/local/chat-workflow-interrupt-resume.test.ts
+  h_4b47e9e4a8b456 267-268
+tests/unit/orchestration/app-service/rpc-protocol-mapping.test.ts
+  h_4b47e9e4a8b456 235-236
+tests/unit/orchestration/app-service/workflow-view-protocol-projection.test.ts
+  h_4b47e9e4a8b456 303,333,341
+tests/unit/protocol/client/session/held-session-details.test.ts
+  h_4b47e9e4a8b456 340-355
+tests/unit/tui/child-viewer/_child-session-viewer-fixtures.ts
+  h_4b47e9e4a8b456 3,7,17,33,43
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 5,119-138,144,199,367,456,515
+tests/unit/tui/components/workflow-agent-viewer.test.tsx
+  h_4b47e9e4a8b456 6-7,9,23-24,64-81,84-86,88-89,91-92,94,96-97,101-103,107-109,112,132-134,434,464-642,645,653
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 4,15-16,43,45,55,127,149,186,216,218,278,292,314-373,490
+tests/unit/tui/hooks/overlays/modals/terminal-list-highlight.test.ts
+  h_4b47e9e4a8b456 6,22,552-553
+tests/unit/tui/hooks/state/domains/create-workflow-domain-intake.test.ts
+  h_4b47e9e4a8b456 113-153
+tests/unit/tui/hooks/state/sessions/_session-surface-transcript-fixture.ts
+  h_4b47e9e4a8b456 25
+tests/unit/tui/modules/_workflow-inspection-fixtures.ts
+  h_4b47e9e4a8b456 1-9
+tests/unit/tui/modules/workflows.test.tsx
+  h_4b47e9e4a8b456 9-10,56-58,73,75,90-103,111,135,139,147,210-300
+tests/unit/webview/local-route.test.ts
+  h_4b47e9e4a8b456 9-10,320,338,375,537
+tests/unit/workflows/vm/host/host.test.ts
+  h_4b47e9e4a8b456 127
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 16,18,32,39-41,80-81,162-165,173-176,179-180,282,339-342,475,592-594,683,691,693,700
+webview/src/app/composer/drafts/composer-session-drafts.ts
+  h_4b47e9e4a8b456 19-20,53-54,56-61,76
+webview/src/app/screens/tests/screen-stack-history.test.ts
+  h_4b47e9e4a8b456 8,30
+webview/src/app/screens/tests/screen-stack.test.ts
+  h_4b47e9e4a8b456 1,14,161,347,439,464,511
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 274-280
+webview/src/app/transcript/render-continuity.test.ts
+  h_4b47e9e4a8b456 1,456,514,517,532,544,548,554,556,562
+webview/src/client/domains/workflow-monitor.test.ts
+  h_4b47e9e4a8b456 10-11,45,48,50,90
+webview/src/client/reading/run-controls.ts
+  h_4b47e9e4a8b456 1-44
+webview/src/modules/workflows/activity-fixture-loader.ts
+  h_4b47e9e4a8b456 1-19
+webview/src/modules/workflows/activity-fixture.tsx
+  h_4b47e9e4a8b456 3,7-10,20-21,27-32,34,117-132,149-150
+webview/src/modules/workflows/activity.tsx
+  h_4b47e9e4a8b456 14,27,50-51,67,105
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 16-18,302,325,328,336-340
+webview/src/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 13,18,30,35-36,38,42,44-48,54,90-91,93-99,102-103
+webview/src/modules/workflows/inspection.test.ts
+  h_4b47e9e4a8b456 9-10,20,301,321,327,351,359,361,363,382,441,473,475,509,512
+webview/src/modules/workflows/inspection.ts
+  h_4b47e9e4a8b456 4-5,11-12,16-21,46-49,61,87
+webview/src/modules/workflows/navigation.ts
+  h_4b47e9e4a8b456 7,44-47,75,108-109,112-114,116,182-186,208-209,223-225
+webview/src/modules/workflows/screen/agent-header-fixture.tsx
+  h_4b47e9e4a8b456 1,51-52,72
+webview/src/modules/workflows/screen/agent-header.tsx
+  h_4b47e9e4a8b456 8,11,15-16,22,57-62,66,74-92,95,97-98,107,152,158-161,163-168,170-171,173-174
+webview/src/modules/workflows/screen/card-screen-fixture.tsx
+  h_4b47e9e4a8b456 11-12,28,46-47,61,63
+webview/src/modules/workflows/screen/card-screen.tsx
+  h_4b47e9e4a8b456 18-19,34-36,38-42,49-50,54,73,90,92,96,119,125,140-142,160,165,167
+webview/src/modules/workflows/screen/models-sheet.tsx
+  h_4b47e9e4a8b456 1,11,13,17,53-54,56-57,60-65,67-68,70-81,97,115,152,156,159-161,178,183,193-194,202,208,211
+webview/src/modules/workflows/screen/workflow-card-screen.test.ts
+  h_4b47e9e4a8b456 335-480
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 250-251,260-261,265,286-300,481-482
+webview/src/modules/workflows/workflow-agent.test.ts
+  h_4b47e9e4a8b456 6-7,44,97,99,101,131,145,150
+webview/src/modules/workflows/workflow-places.test.ts
+  h_4b47e9e4a8b456 1-367
+webview/src/styles/composer.css
+  h_4b47e9e4a8b456 61-68
+webview/src/styles/workflow-agent-header.css
+  h_4b47e9e4a8b456 155,157-159,167-168,170-171
+webview/src/styles/workflow-card.css
+  h_4b47e9e4a8b456 128-131,147-148
+webview/src/test-support/stability.test.ts
+  h_4b47e9e4a8b456 15-36
+webview/src/web-module-client.ts
+  h_4b47e9e4a8b456 4,34-42,47-49
+webview/test-support/web-blocks-render.ts
+  h_4b47e9e4a8b456 13,33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "25aadb40f1532a7d38665b0fbdbfe46618a048e5",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
