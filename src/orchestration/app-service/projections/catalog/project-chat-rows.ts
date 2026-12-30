@@ -38,7 +38,8 @@ export interface ProjectChatRows {
   startStatusRead(): (views: readonly { readonly sessionId: string; readonly view: StatusView | null }[]) => void
   /** The executor is gone, and with it every live session and step. */
   executionReset(): void
-  /** Follows the listed chats. While nothing follows, no feed row is computed. */
+  /** Follows the listed chats until the release. Each follower hears every
+   *  change, whichever others follow. While nothing follows, no feed row is computed. */
   follow(options: ListedChatsOptions): ListedChats
 }
 
@@ -52,20 +53,21 @@ export function createProjectChatRows<Connection>(inputs: Pick<ListedChatsInputs
   // later read of the executor answers it for the feed.
   const held = new Map<string, boolean>()
   let heardDuringRead: Set<string> | undefined
-  let listed: ListedChats | undefined
+  const followers = new Set<ListedChats>()
 
+  const touch = (sessionId: string): void => { for (const follower of followers) follower.touch(sessionId) }
   const working = (sessionId: string): boolean => held.get(sessionId) === true
   // A running turn publishes many statuses, and only one that starts or ends
   // the work changes the feed row.
   function hold(sessionId: string, works: boolean): void {
     const changes = works !== working(sessionId)
     held.set(sessionId, works)
-    if (changes) listed?.touch(sessionId)
+    if (changes) touch(sessionId)
   }
   function letGo(sessionId: string): void {
     const changes = working(sessionId)
     held.delete(sessionId)
-    if (changes) listed?.touch(sessionId)
+    if (changes) touch(sessionId)
   }
   function set(row: SessionCatalogRow): SessionCatalogRow {
     const admitted = withDetailEvidence(row, admissions.get(row.id))
@@ -73,7 +75,7 @@ export function createProjectChatRows<Connection>(inputs: Pick<ListedChatsInputs
     rows.set(row.id, admitted)
     // Each model call of a chat, and of every agent under it, moves its usage.
     // The end of the work touches the row, so the feed takes the usage then.
-    if (!working(row.id) || JSON.stringify(titleOf(before)) !== JSON.stringify(titleOf(admitted))) listed?.touch(row.id)
+    if (!working(row.id) || JSON.stringify(titleOf(before)) !== JSON.stringify(titleOf(admitted))) touch(row.id)
     return admitted
   }
 
@@ -84,7 +86,7 @@ export function createProjectChatRows<Connection>(inputs: Pick<ListedChatsInputs
     set,
     remove(sessionId) {
       const removed = rows.delete(sessionId)
-      if (removed) listed?.touch(sessionId)
+      if (removed) touch(sessionId)
       return removed
     },
     admit(sessionId, detail) {
@@ -128,12 +130,12 @@ export function createProjectChatRows<Connection>(inputs: Pick<ListedChatsInputs
         unread: inputs.unread,
         working,
       }, options)
-      listed = followed
+      followers.add(followed)
       return {
         ...followed,
         release() {
           followed.release()
-          if (listed === followed) listed = undefined
+          followers.delete(followed)
         },
       }
     },
