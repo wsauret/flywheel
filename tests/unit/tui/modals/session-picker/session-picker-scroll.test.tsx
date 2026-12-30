@@ -258,7 +258,7 @@ describe("session picker scroll ownership", () => {
     }
   })
 
-  it("rewraps a relative time row when its date needs more room", async () => {
+  it("cuts the title of a relative time row when its date needs more room", async () => {
     const row = sessionRow(0)
     const title = "Can't open algodb project in dev lane"
     const lastActiveAt = new Date(2026, 0, 1, 0, 5).getTime()
@@ -269,7 +269,7 @@ describe("session picker scroll ownership", () => {
       expect(rendered.captureCharFrame()).toContain(title + "  • 14h")
       setNow(lastActiveAt + 7 * 86_400_000)
       await rendered.flush()
-      expect(rendered.captureCharFrame()).toMatch(/project in dev +• Jan 1 *\n +lane/)
+      expect(rendered.captureCharFrame()).toContain("Can't open algodb project in dev l…  • Jan 1")
     } finally {
       rendered.renderer.destroy()
     }
@@ -279,7 +279,7 @@ describe("session picker scroll ownership", () => {
   it.each([20, 180])("measures only changed titles among %i, updates only visible times, and draws nothing at rest", async (count) => {
     const rows = Array.from({ length: count }, (_, index): PickerSessionRow => {
       const row = sessionRow(index)
-      return { ...row, lastActiveAt: Date.parse("2026-01-01T00:05:00.000Z"), chat: { ...row.chat, title: `A title of row ${index} that goes on in a second line of the list`, working: index === 3 } }
+      return { ...row, lastActiveAt: Date.parse("2026-01-01T00:05:00.000Z"), chat: { ...row.chat, title: `A title of row ${index} that is too long for one line of the list`, working: index === 3 } }
     })
     const { rendered, setResult, setCursor, setNow } = await renderPicker(rows, 0, undefined, HEIGHT, 50)
     using segment = spyOn(Intl.Segmenter.prototype, "segment")
@@ -305,10 +305,9 @@ describe("session picker scroll ownership", () => {
       expect(rendered.captureCharFrame()).toContain("6m")
       expect(timeReads).toBeLessThan(HEIGHT)
       // A change of the feed makes every row again, and one title differs.
-      const renamed = "A new title of row 7 that goes on in a second line of the list"
+      const renamed = "A new title of row 7 that is too long for one line of the list"
       const changes = await measured(() => { setResult(resultOf(rows.map((row, index) => ({ ...row, chat: { ...row.chat, ...(index === 7 ? { title: renamed } : {}) } })))) })
-      // One for each of its lines.
-      expect(changes).toBe(2)
+      expect(changes).toBe(1)
       // Only an idle list has no animated tab spinner.
       setResult(resultOf(rows.map(row => ({ ...row, chat: { ...row.chat, working: false } }))))
       await rendered.flush()

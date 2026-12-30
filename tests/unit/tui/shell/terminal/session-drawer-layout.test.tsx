@@ -6,11 +6,10 @@ import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { fakeAccountProjects } from "../../../../helpers/account-projects.js"
 import { accountFeed, handed, ALPHA, BETA, chatLine, click, feedLine, focusedPrompts, GAMMA, opens, terminals, waitUntil, whole } from "./_terminal-shell-fixtures.js"
-import { drawerTerminals, listAt } from "./_session-drawer-fixtures.js"
+import { drawerTerminals, LIST_COLUMNS, LIST_LEFT, listAt } from "./_session-drawer-fixtures.js"
 
 const terminal = terminals()
 const drawerTerminal = drawerTerminals(terminal)
-const LIST_COLUMNS = 50
 const theme = resolveTheme(flywheelTheme, "dark")
 
 describe("session drawer layout and motion", () => {
@@ -78,7 +77,7 @@ describe("session drawer layout and motion", () => {
     expect(reads).toBe(3)
     t.mockInput.pressEnter()
     await waitUntil(t, "Close it there, then try again.")
-    await t.mockMouse.click(75, t.lines().findIndex((line) => line.slice(70).includes("data")))
+    await t.mockMouse.click(75, t.lines().findIndex((line) => line.slice(LIST_LEFT).includes("data")))
     await waitUntil(t, "Opening…")
     await t.mockInput.typeText("a")
     opening.resolve({ kind: "added", project: GAMMA })
@@ -102,7 +101,7 @@ describe("session drawer layout and motion", () => {
     expect(label?.attributes).toBe(createTextAttributes({ bold: true }))
     expect(label?.fg.equals(theme.text)).toBe(true)
     expect(t.screen()).toContain("ctrl+n new in")
-    const first = () => t.screen().split("\n")[4]?.slice(70)
+    const first = () => t.screen().split("\n")[4]?.slice(LIST_LEFT)
     expect(first()).toContain("Long list 0")
     await t.mockMouse.scroll(85, 8, "down")
     await t.settle()
@@ -111,20 +110,20 @@ describe("session drawer layout and motion", () => {
     expect(t.screen()).toContain("A project is a folder. You can have several.")
   })
 
-  it("stands beside the chat in 50 columns over the whole height, with no line between, and takes nothing once it is closed", async () => {
+  it("stands beside the chat in 61 columns over the whole height, with no line between, and takes nothing once it is closed", async () => {
     const t = await drawerTerminal({ drafts: true })
     await waitUntil(t, "The words of alpha same.")
     await t.open()
-    expect(listAt(t)).toBe(120 - LIST_COLUMNS)
+    expect(listAt(t)).toBe(LIST_LEFT)
     // The message box ends before the list, and so does every other part of the chat.
-    expect(t.lines().find((line) => line.startsWith("╭"))?.indexOf("╮")).toBe(120 - LIST_COLUMNS - 1)
+    expect(t.lines().find((line) => line.startsWith("╭"))?.indexOf("╮")).toBe(LIST_LEFT - 1)
     expect(t.screen()).toContain("The words of alpha same.")
     const spans = t.captureSpans().lines
     for (const line of spans.slice(0, 30)) {
       let column = 0
       const at = (x: number) => { column = 0; return line.spans.find((span) => { column += span.width; return column > x }) }
-      expect(at(120 - LIST_COLUMNS - 1)?.bg.equals(theme.background)).toBe(true)
-      const first = at(120 - LIST_COLUMNS)
+      expect(at(LIST_LEFT - 1)?.bg.equals(theme.background)).toBe(true)
+      const first = at(LIST_LEFT)
       expect(first?.bg.equals(theme.backgroundDrawer) || first?.bg.equals(theme.backgroundDrawerSelected)).toBe(true)
       expect(first?.text).toMatch(/^[ >]/)
     }
@@ -150,7 +149,7 @@ describe("session drawer layout and motion", () => {
     )
     t.mockInput.pressKey("s", { ctrl: true })
     await waitUntil(t, "Could not open: missing")
-    const headings = t.screen().split("\n").filter((line) => line.trimEnd().endsWith("+")).map((line) => line.slice(70).trim().replace(/ +/g, " "))
+    const headings = t.screen().split("\n").filter((line) => line.trimEnd().endsWith("+")).map((line) => line.slice(LIST_LEFT).trim().replace(/ +/g, " "))
     expect(headings).toEqual([
       "gamma Asleep × +", "beta Asleep +", "alpha +",
       "recent Could not open × +", "older Asleep × +",
@@ -202,7 +201,7 @@ describe("session drawer layout and motion", () => {
     expect(t.screen()).toContain("Add project gamma")
     t.mockInput.pressKey("a", { ctrl: true })
     await waitUntil(t, "← Add project")
-    expect(t.screen().split("\n").some((line) => line.slice(70).trimEnd().endsWith("gamma"))).toBe(true)
+    expect(t.screen().split("\n").some((line) => line.slice(LIST_LEFT).trimEnd().endsWith("gamma"))).toBe(true)
     expect(t.screen()).not.toContain("in your list")
     expect(reads).toBe(2)
   })
@@ -250,9 +249,9 @@ describe("session drawer layout and motion", () => {
     t.mockInput.pressEnter()
     await t.settle()
     expect(choices).toEqual([[GAMMA, 1]])
-    const heading = t.screen().split("\n").findIndex((line) => line.slice(70).startsWith("> gamma"))
+    const heading = t.screen().split("\n").findIndex((line) => line.slice(LIST_LEFT).startsWith("> gamma"))
     expect(heading, t.screen()).toBeGreaterThan(1)
-    await t.mockMouse.click(72, heading)
+    await t.mockMouse.click(LIST_LEFT + 2, heading)
     await waitUntil(t, "Aqua")
     await click(t, "Aqua")
     await t.settle()
@@ -278,11 +277,11 @@ describe("session drawer layout and motion", () => {
     t.renderer.on("frame", record)
     t.press("s")
     await t.settled()
-    expect(widths).toEqual([120, 70])
+    expect(widths).toEqual([120, LIST_LEFT])
     // It slid in from the right edge, never backward.
     expect(edges.length).toBeGreaterThan(2)
     expect(edges).toEqual([...edges].sort((left, right) => right - left))
-    expect(edges.at(-1)).toBe(70)
+    expect(edges.at(-1)).toBe(LIST_LEFT)
     let frames = 0
     t.renderer.on("frame", () => { frames += 1 })
     expect(t.renderer.isRunning).toBe(false)
@@ -292,7 +291,7 @@ describe("session drawer layout and motion", () => {
     t.press("s")
     await t.settled()
     expect(widths.at(-1)).toBe(120)
-    expect(widths.filter((width) => width === 70).length).toBeLessThanOrEqual(1)
+    expect(widths.filter((width) => width === LIST_LEFT).length).toBeLessThanOrEqual(1)
     expect(t.renderer.isRunning).toBe(false)
   })
 
@@ -309,7 +308,7 @@ describe("session drawer layout and motion", () => {
     t.renderer.on("frame", () => { edges.add(listAt(t)) })
     t.press("s")
     await t.settled()
-    expect([...edges]).toEqual([width === 120 ? 70 : 0])
+    expect([...edges]).toEqual([width === 120 ? LIST_LEFT : 0])
   })
 
   it("stands at the left with the side setting, where the two arrows change places", async () => {
@@ -356,7 +355,7 @@ describe("session drawer layout and motion", () => {
     await waitUntil(t, "The words of alpha older.")
     t.resize(120, 30)
     await t.settled()
-    expect(listAt(t)).toBe(70)
+    expect(listAt(t)).toBe(LIST_LEFT)
     expect(t.screen()).toContain("The words of alpha older.")
   })
 })

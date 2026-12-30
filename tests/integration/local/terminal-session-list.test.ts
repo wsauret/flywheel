@@ -15,7 +15,7 @@ const NAMES = ["alpha", "beta", "gamma"] as const
 type Name = typeof NAMES[number]
 const env = { FLYWHEEL_PROJECT_IDLE_TIMEOUT_SECONDS: "0.5" }
 /** The columns of the list, at the right of the terminal. */
-const LIST_COLUMNS = 50
+const LIST_COLUMNS = 61
 
 const isOpen = (screen: string): boolean => screen.includes("esc close")
 const isRenaming = (screen: string): boolean => screen.includes("Terminal tab title")

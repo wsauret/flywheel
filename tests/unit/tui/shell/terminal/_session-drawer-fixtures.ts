@@ -8,6 +8,11 @@ import { catalogRow } from "../../../../helpers/session-catalog.js"
 import { configValues } from "../../modals/settings/_settings-modal-fixtures.js"
 import { accountFeed, ALPHA, BETA, chatLine, GAMMA, handed, type terminals, type TestTerminal, waitUntil, whole } from "./_terminal-shell-fixtures.js"
 
+/** The columns of the list beside the chat. */
+export const LIST_COLUMNS = 61
+/** The first column of the list at the right of a terminal of 120 columns. */
+export const LIST_LEFT = 120 - LIST_COLUMNS
+
 /** What a chat holds: one line that names its project and itself. */
 export function rangeOf(project: string, sessionId: string, request: OutputRangeRequest, content = `The words of ${project} ${sessionId}.`) {
   const blocks: AnyBlock[] = [{ kind: "text", id: "t", timestamp: 1, content }]

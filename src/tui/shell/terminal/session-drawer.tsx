@@ -26,7 +26,8 @@ import type { TerminalChats } from "./terminal-chats.js"
 import type { TerminalNavigation } from "./terminal-navigation.js"
 import type { TerminalProjects } from "./terminal-projects.js"
 
-const DRAWER_COLUMNS = 50
+/** Fits a generated title of `TITLE_MAX_CHARS` on one line, beside its mark, its unread dot, and a date. */
+const DRAWER_COLUMNS = 61
 /** In a narrower terminal the list takes the whole width and stands above the chat under the cursor. */
 const BESIDE_MIN_COLUMNS = 100
 /** Over the chat, and under every dialog and toast. */

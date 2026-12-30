@@ -552,7 +552,7 @@ Session navigation lists sessions only. The terminal session picker, the web ses
 
 ## PI-INTERACTION-041: Generated tab titles use title case
 
-Automatically generated tab titles capitalize the first letter of every word. Their longer session titles keep natural sentence casing.
+Automatically generated tab titles capitalize the first letter of every word. Their longer session titles keep natural sentence casing. A generated session title has at most 46 characters, so that it fits one line of the terminal session list beside an unread mark and a date. A longer title ends in … there.
 
 People can edit a session's title and its shorter terminal tab title independently. A tab title has at most 14 characters. A generated one ends at a whole word, unless its first word alone is too long.
 
@@ -831,7 +831,7 @@ A session with agent messages that the person has not read shows an unread mark 
 
 ## PI-INTERACTION-282: The terminal session list stands beside the session that it shows
 
-The full-height terminal list opens on the right unless the person chose the left. Titles wrap in full. The highlight covers the whole row, with > in the first column. The session in front has a bold title and a quieter background when another row has the highlight. For a session without a tab, a read-only preview beside the list shows its project, title, statistics and changed line counts without opening tabs, marking sessions read or starting projects. The list omits line counts. Enter opens the session. Escape closes the list. Narrow terminals show the list above the preview.
+The full-height terminal list opens on the right unless the person chose the left. Titles take one line. The highlight covers the whole row, with > in the first column. The session in front has a bold title and a quieter background when another row has the highlight. For a session without a tab, a read-only preview beside the list shows its project, title, statistics and changed line counts without opening tabs, marking sessions read or starting projects. The list omits line counts. Enter opens the session. Escape closes the list. Narrow terminals show the list above the preview.
 
 ## PI-INTERACTION-296: The terminal session list marks sessions with a tab
 

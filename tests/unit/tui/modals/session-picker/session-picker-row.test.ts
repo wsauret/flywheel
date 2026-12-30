@@ -5,11 +5,12 @@ import { createComponent } from "solid-js/web"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme, type ThemeJson } from "../../../../../src/tui/context/theme/resolve.js"
 import { chatDiffStats } from "../../../../../src/tui/modals/session-picker/picker-helpers.js"
-import { createAccountFeedLineReader, encodeAccountFeedLine } from "../../../../../src/protocol/rpc/account-feed.js"
 import type { SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { TITLE_MAX_CHARS } from "../../../../../src/orchestration/session/metadata/session-title.js"
 import { measurePickerRow, SessionPickerRow } from "../../../../../src/tui/modals/session-picker/session-picker-row.js"
 import { chunksWidth } from "../../../../../src/tui/terminal/text.js"
 import { feedChatOf, feedProject } from "../../../../helpers/feed-projects.js"
+import { LIST_COLUMNS } from "../../shell/terminal/_session-drawer-fixtures.js"
 import type { PickerCorruptRow, PickerFoundRow, PickerSessionRow, SelectablePickerRow } from "../../../../../src/tui/modals/session-picker/picker-types.js"
 
 const themeJson: ThemeJson = flywheelTheme
@@ -56,7 +57,7 @@ function pickerRow(rowSession: SessionCatalogRow, overrides: Partial<PickerSessi
 
 type RowOptions = Partial<Omit<Parameters<typeof SessionPickerRow>[0], "measured">> & { readonly width?: number; readonly front?: boolean; readonly hoverName?: boolean; readonly dated?: boolean; readonly highlightedWidths?: readonly number[] }
 
-/** The styled chunks of every line that a mounted SessionPickerRow shows, in the drawer's 50 columns unless the test says otherwise. */
+/** The styled chunks of every line that a mounted SessionPickerRow shows, in 50 columns unless the test says otherwise. */
 async function rowLines(row: SelectablePickerRow, { width = 50, front = false, hoverName, dated = false, highlightedWidths, ...options }: RowOptions = {}): Promise<TextChunk[][]> {
   const measured = measurePickerRow(row, { rowWidth: width, dated })
   const result = await testRender(() => createComponent(SessionPickerRow, { measured, theme, now, selected: false, front, spinner: "⠖", ...options, rowIndex: 0, onRowClick: () => {} }), { width, height: 8 })
@@ -119,25 +120,21 @@ describe("SessionPickerRow", () => {
     expect(chunkOf(lines[0], "Session")?.fg).toEqual(theme.selectedListItemText)
   })
 
-  it("wraps the whole title without moving it for unread, reserving more room for dates", async () => {
-    const compact = pickerRow(session({ title: "Can't open algodb project in dev lane" }))
-    expect(await texts(compact)).toEqual(["    Can't open algodb project in dev lane".padEnd(46) + "5m"])
-    const title = "Move the checkout to the new payment service without losses for open carts"
-    const row = pickerRow(session({ title }))
-    const lines = await texts(row)
-    expect(lines).toEqual(["    Move the checkout to the new payment".padEnd(46) + "5m", "    service without losses for open carts"])
+  it("fits the longest generated title whole beside unread and a date in the drawer", async () => {
+    const title = "x".repeat(TITLE_MAX_CHARS)
+    const row = pickerRow(session({ title }), { lastActiveAt: new Date(2026, 5, 20).getTime() })
+    expect(await texts({ ...row, chat: { ...row.chat, unread: true } }, { width: LIST_COLUMNS, dated: true })).toEqual([`    ${title} • Jun 20`])
+  })
+
+  it("keeps a long title on one line, cut at the same column with and without unread and earlier for a date", async () => {
+    const row = pickerRow(session({ title: "Move Checkout to the New Payment Service Today" }))
     const unread = { ...row, chat: { ...row.chat, unread: true } }
-    expect(await texts(unread)).toEqual(["    Move the checkout to the new payment".padEnd(44) + "• 5m", ...lines.slice(1)])
-    expect(await texts({ ...unread, lastActiveAt: new Date(2026, 5, 20).getTime() }, { dated: true })).toEqual(["    Move the checkout to the new".padEnd(40) + "• Jun 20", "    payment service without losses for", "    open carts"])
-    await rowLines(row, { selected: true, highlightedWidths: [48, 48] })
+    expect(await texts(row)).toEqual(["    Move Checkout to the New Payment Serv…".padEnd(46) + "5m"])
+    expect(await texts(unread)).toEqual(["    Move Checkout to the New Payment Serv…  • 5m"])
+    expect(await texts({ ...unread, lastActiveAt: new Date(2026, 5, 20).getTime() }, { dated: true })).toEqual(["    Move Checkout to the New Payment S… • Jun 20"])
+    await rowLines(row, { selected: true, highlightedWidths: [48] })
     const wide = "日本語のとても長いタイトルがここにあります。日本語のとても長いタイトル"
-    const titles = (text: string) => text.slice(4).replace(/ +5m$/, "")
-    expect((await texts(pickerRow(session({ title: wide })))).map(titles).join("")).toBe(wide)
-    const typed = `${"keep ".repeat(60)}FINAL`
-    const [line] = createAccountFeedLineReader().push(new TextEncoder().encode(encodeAccountFeedLine({ kind: "chat", project: "p", chat: feedChatOf(session({ title: typed })) }))).lines
-    if (line?.kind !== "chat") throw new Error("no chat line")
-    const { catalog: _connected, ...asleep } = pickerRow(session())
-    expect((await texts({ ...asleep, chat: line.chat })).map(titles).join(" ")).toBe(typed)
+    expect(await texts(pickerRow(session({ title: wide })))).toEqual(["    日本語のとても長いタイトルがここにあ…     5m"])
   })
 
   it("keeps the chat in front bold on a quieter background until selected", async () => {
@@ -155,11 +152,11 @@ describe("SessionPickerRow", () => {
   })
 
   it("marks a chat with a tab by a bar on its first line only, beside its mark and without moving its text", async () => {
-    const row = pickerRow(session({ title: "Move the checkout to the new payment service" }), { pinned: true, projectName: "storefront" })
+    const row = pickerRow(session({ title: "Move the checkout" }), { pinned: true, projectName: "storefront" })
     const lines = await rowLines(row, { inTab: true })
-    expect(lines).toHaveLength(3)
+    expect(lines).toHaveLength(2)
     expect(lines[0]?.[1]).toMatchObject({ text: "▎", fg: theme.primary })
-    expect(lines.slice(1).map((line) => line[1]?.text)).toEqual([" ", " "])
+    expect(lines.slice(1).map((line) => line[1]?.text)).toEqual([" "])
     expect(lines.map((line) => textOf(line).replace("▎", " "))).toEqual(await texts(row))
   })
 
@@ -215,10 +212,10 @@ describe("SessionPickerRow", () => {
     const stopped = { sessionId: "session-1", ending: { kind: "failed", failure: "api_overloaded" }, firstLine: "", stoppedAt: now - 60_000, stopKey: "entry-1" } as const
     const catalog = session({ title: "Move the checkout to the new payment service without losses" })
     const row = pickerRow(catalog, { group: "Needs you", lastActiveAt: stopped.stoppedAt, stopped, chat: feedChatOf(catalog, { stopped }) })
-    const confirming = await rowLines(row, { selected: true, confirming: true, highlightedWidths: [48, 48, 48] })
-    expect(confirming.map(textOf)).toEqual(["> Press ctrl+d again to delete Move the checkou…", "", "    The provider is overloaded"])
+    const confirming = await rowLines(row, { selected: true, confirming: true, highlightedWidths: [48, 48] })
+    expect(confirming.map(textOf)).toEqual(["> Press ctrl+d again to delete Move the checkou…", "    The provider is overloaded"])
     for (const chunk of confirming.flat().filter((part) => part.bg)) expect(chunk.fg).toEqual(theme.background)
-    expect(await texts(row, { deleting: true })).toEqual(["  ! Deleting…".padEnd(46) + "1m", "", "    The provider is overloaded"])
+    expect(await texts(row, { deleting: true })).toEqual(["  ! Deleting…".padEnd(46) + "1m", "    The provider is overloaded"])
   })
 
   it("starts a command row at the cursor, and cuts its words to the width", async () => {

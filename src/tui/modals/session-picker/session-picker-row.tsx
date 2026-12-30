@@ -53,7 +53,7 @@ export interface MeasuredPickerRow<Row extends PickerRow = PickerRow> {
 interface MeasuredChat {
   readonly name: string
   readonly titleRoom: number
-  readonly title: readonly string[]
+  readonly title: string
   readonly mark: RowMark | undefined
   readonly project: string | undefined
   /** The question, or what the chat stopped with. */
@@ -82,12 +82,12 @@ interface SessionPickerRowProps extends Omit<BuildSessionRowChunksInput, "hovere
   onRowClick: (rowIndex: number, mark?: HeadingMark) => void
 }
 
-/** Where the parts of a chat stand. The title is never cut (PI-INTERACTION-282). */
+/** Where the parts of a chat stand. The title takes one line (PI-INTERACTION-282). */
 function measureChat(row: PickerChatRow, layout: PickerRowLayout, before: MeasuredChat | undefined): MeasuredChat {
   const room = Math.max(1, layout.rowWidth - BESIDE_TEXT)
   const name = chatName(row.chat)
   const titleRoom = Math.max(1, room - (layout.dated ? DATE_COLUMNS : TIME_COLUMNS))
-  const title = before?.name === name && before.titleRoom === titleRoom ? before.title : wrapToWidth(name, titleRoom)
+  const title = before?.name === name && before.titleRoom === titleRoom ? before.title : truncateToWidth(name, titleRoom, TITLE_ELLIPSIS)
   const project = row.projectName === undefined ? undefined : projectNameToWidth(row.projectName, room)
   const detail = row.kind === "session" ? row.chat.question?.line ?? (row.stopped && stopWords(row.stopped)) : undefined
   const free = room - (project ? displayWidth(project) + GAP.length : 0)
@@ -116,7 +116,7 @@ export function measurePickerRow(row: PickerRow, layout: PickerRowLayout, before
   }
   if (row.kind !== "session" && row.kind !== "found") return { row, layout, lines: 1 }
   const chat = measureChat(row, layout, before?.chat)
-  const lines = chat.title.length + (chat.project || chat.words ? 1 : 0) + (row.kind === "found" ? 1 : 0) + (chat.excerpt ? 1 : 0)
+  const lines = 1 + (chat.project || chat.words ? 1 : 0) + (row.kind === "found" ? 1 : 0) + (chat.excerpt ? 1 : 0)
   return { row, layout, lines, chat }
 }
 
@@ -182,11 +182,9 @@ function chatLines(input: BuildSessionRowChunksInput, row: PickerChatRow, chat: 
   const muted = (text: string) => stFg(theme.textMuted)(text)
   const { mark } = chat
   const dot = showsUnread(row.chat.unread, mark) ? [stFg(markColor(theme, "unread"))(MARK_GLYPHS.unread), muted(" ")] : []
-  const lines: Line[] = chat.title.map((text, index) => {
-    if (index > 0) return input.confirming || input.deleting ? [] : [indent, paint(text)]
-    if (input.confirming) return [stFg(theme.text)(deletePrompt(chat.name, width))]
-    return spread([statusMark(input, mark), paint(input.deleting ? "Deleting…" : text)], [...dot, muted(formatTimeAgo(row.lastActiveAt, input.now))], width, theme)
-  })
+  const lines: Line[] = [input.confirming
+    ? [stFg(theme.text)(deletePrompt(chat.name, width))]
+    : spread([statusMark(input, mark), paint(input.deleting ? "Deleting…" : chat.title)], [...dot, muted(formatTimeAgo(row.lastActiveAt, input.now))], width, theme)]
   if (chat.project || chat.words) {
     const details = [indent]
     if (chat.project) details.push(stFg(projectColor(theme, row.project.colorSlot) ?? theme.textMuted)(chat.project))

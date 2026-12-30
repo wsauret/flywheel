@@ -20,6 +20,7 @@ import { detailView, tailWindow } from "../../../../helpers/runtime-views.js"
 import { viewerSurface } from "../../child-viewer/_child-session-viewer-fixtures.js"
 import { configValues } from "../../modals/settings/_settings-modal-fixtures.js"
 import { accountFeed, ALPHA, BETA, GAMMA, IDLE, NOTIFICATIONS, NO_PROVIDER, betaDraft, chatLine, click, discards, feedLine, focusedPrompts, handed, opens, presence, terminals, waitUntil, whole } from "./_terminal-shell-fixtures.js"
+import { LIST_LEFT } from "./_session-drawer-fixtures.js"
 
 const makeDirectory = temporaryDirectories()
 const terminal = terminals()
@@ -84,7 +85,7 @@ describe("a terminal with two projects", () => {
       expect(t.projects.places.frontProject()).toBe(ALPHA)
       t.mockInput.pressKey("e", { ctrl: true, shift: true })
     } else {
-      const heading = lines().findIndex((line) => line.slice(70).includes("beta") && line.trimEnd().endsWith("+"))
+      const heading = lines().findIndex((line) => line.slice(LIST_LEFT).includes("beta") && line.trimEnd().endsWith("+"))
       expect(heading, t.screen()).toBeGreaterThan(1)
       await t.mockMouse.click(80, heading)
       await waitUntil(t, "> beta")

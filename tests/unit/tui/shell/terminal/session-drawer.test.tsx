@@ -7,7 +7,7 @@ import { fakeAccountProjects } from "../../../../helpers/account-projects.js"
 import { catalogRow } from "../../../../helpers/session-catalog.js"
 import { detailView } from "../../../../helpers/runtime-views.js"
 import { accountFeed, ALPHA, BETA, chatLine, focusedPrompts, GAMMA, handed, opens, presence, terminals, type TestTerminal, waitUntil, whole } from "./_terminal-shell-fixtures.js"
-import { drawerTerminals, listAt, rangeOf } from "./_session-drawer-fixtures.js"
+import { drawerTerminals, LIST_LEFT, listAt, rangeOf } from "./_session-drawer-fixtures.js"
 
 const terminal = terminals()
 const drawerTerminal = drawerTerminals(terminal)
@@ -92,7 +92,7 @@ describe("the session list as a drawer", () => {
     const chats = Array.from({ length: 212 }, (_, i) => chatLine(BETA, i === 0 ? "same" : `s${i}`, { title: `Record ${i}`, lastActiveAt: 500 - i }))
     t.fed.send(...chats)
     await t.open()
-    const rowOf = (label: string) => t.lines().findIndex((line) => line.slice(70).includes(label))
+    const rowOf = (label: string) => t.lines().findIndex((line) => line.slice(LIST_LEFT).includes(label))
     for (let i = 0; i < 32 && rowOf("View all 212") < 0; i++) {
       await t.mockMouse.scroll(85, 8, "down")
       await t.settled()
@@ -188,12 +188,12 @@ describe("the session list as a drawer", () => {
     await t.open()
     const frontOf = () => { const { project, target } = t.projects.places.front(); return `${project === ALPHA ? "alpha" : "beta"} ${target?.kind === "session" ? target.sessionId : ""}` }
     // The bar marks the two chats with a tab and not the one without.
-    const barred = () => t.lines().map((line) => line.slice(70)).filter((line) => line[1] === "▎").map((line) => line.slice(4).trim().split("  ")[0])
+    const barred = () => t.lines().map((line) => line.slice(LIST_LEFT)).filter((line) => line[1] === "▎").map((line) => line.slice(4).trim().split("  ")[0])
     expect(barred()).toEqual(["Alpha chat", "Beta chat"])
     await downTo(t, 1, "The words of alpha older.")
     expect([t.screen().includes("Preview · alpha"), frontOf()]).toEqual([true, "alpha same"])
     await downTo(t, 2, "The words of beta same.")
-    expect([t.screen().includes("Preview"), frontOf(), listAt(t)]).toEqual([false, "beta same", 70])
+    expect([t.screen().includes("Preview"), frontOf(), listAt(t)]).toEqual([false, "beta same", LIST_LEFT])
     expect([presence(t.alpha.commands), presence(t.beta.commands)]).toEqual([["same", "none"], []])
     t.mockInput.pressEscape()
     await t.settled()
@@ -212,7 +212,7 @@ describe("the session list as a drawer", () => {
     t.projects.places.setFront(front)
     await t.settled()
     await t.open()
-    expect(t.lines().find((line) => line[70] === ">")).toContain("▎  Alpha chat")
+    expect(t.lines().find((line) => line[LIST_LEFT] === ">")).toContain("▎  Alpha chat")
     expect(t.projects.places.front()).toEqual(front)
     expect(t.screen()).not.toContain("Preview")
   })
@@ -223,8 +223,8 @@ describe("the session list as a drawer", () => {
     await t.open()
     for (let step = 0; step < 5; step++) t.mockInput.pressArrow("down")
     await waitUntil(t, "Opening this session starts gamma.")
-    expect(t.lines().map((line) => line.slice(0, 70)).join("\n")).toContain("+125 ~32 -4")
-    expect(t.lines().map((line) => line.slice(70)).join("\n")).not.toContain("+125")
+    expect(t.lines().map((line) => line.slice(0, LIST_LEFT)).join("\n")).toContain("+125 ~32 -4")
+    expect(t.lines().map((line) => line.slice(LIST_LEFT)).join("\n")).not.toContain("+125")
     expect(t.screen()).toContain("Preview · gamma")
     expect(t.connects()).toBe(1)
   })
@@ -269,10 +269,10 @@ describe("the session list as a drawer", () => {
     await t.open()
     t.fed.send(...whole(GAMMA, { state: { kind: "held", by: "dev" } }, chatLine(GAMMA, "g", { title: "Gamma chat", lastActiveAt: 3 })))
     for (let step = 0; step < 5; step++) t.mockInput.pressArrow("down")
-    await waitUntil(t, "Nothing here can open while gamma is open in the dev Flywheel.")
+    await waitUntil(t, "Nothing here can open while gamma is open")
     t.mockInput.pressEnter()
-    await waitUntil(t, "! gamma is open in the dev Flywheel. Close it there,")
-    expect(listAt(t)).toBe(70)
+    await waitUntil(t, "! gamma is open in the dev Flywheel.")
+    expect(listAt(t)).toBe(LIST_LEFT)
     expect(t.projects.places.front()).toEqual({ project: ALPHA, target: { kind: "session", sessionId: "same" } })
   })
 
@@ -522,10 +522,10 @@ describe("the session list as a drawer", () => {
     await t.mockMouse.click(...at("sessions"))
     await waitUntil(t, "Search")
     await t.settled()
-    expect(listAt(t)).toBe(70)
+    expect(listAt(t)).toBe(LIST_LEFT)
     await t.mockMouse.drag(4, 12, 20, 12)
     await t.settled()
-    expect(listAt(t)).toBe(70)
+    expect(listAt(t)).toBe(LIST_LEFT)
     await t.mockMouse.click(30, 15)
     await t.settled()
     expect(listAt(t)).toBeUndefined()
@@ -554,7 +554,7 @@ describe("the session list as a drawer", () => {
     expect(t.renderer.getSelection()?.getSelectedText()).toStartWith("words of")
     await t.mockMouse.release(column + 8, row)
     await t.settled()
-    expect(listAt(t)).toBe(70)
+    expect(listAt(t)).toBe(LIST_LEFT)
     const long = Array.from({ length: 80 }, (_, line) => `Line ${line} of the long chat.`).join("\n\n")
     t.alpha.queries.outputWindow = async ({ request }) => ({ range: await rangeOf("alpha", "older", request.range, long), totalBlocks: 1, visibleMessageCount: 1, snapshotPosition: 0 })
     t.press("s")
@@ -567,7 +567,7 @@ describe("the session list as a drawer", () => {
     await t.settled()
     expect(t.screen()).not.toContain("Line 79 of")
     expect(t.screen()).toMatch(/Line \d+ of/)
-    expect(listAt(t)).toBe(70)
+    expect(listAt(t)).toBe(LIST_LEFT)
   })
 
   it("goes back to the last chat with ctrl+o and on to the next that waits with ctrl+l, also from the list", async () => {
@@ -626,7 +626,7 @@ describe("the session list as a drawer", () => {
     expect(t.screen()).toContain("enter to join the sessions, esc to close")
     t.mockInput.pressEnter()
     await waitUntil(t, "Has the other Flywheel ended?")
-    expect(listAt(t)).toBe(70)
+    expect(listAt(t)).toBe(LIST_LEFT)
     t.mockInput.pressArrow("up")
     t.mockInput.pressEnter()
     await t.settle()
@@ -634,6 +634,6 @@ describe("the session list as a drawer", () => {
     await account.answer({ kind: "done", project: GAMMA })
     await t.settled()
     expect(t.screen()).not.toContain("Has the other Flywheel ended?")
-    expect(listAt(t)).toBe(70)
+    expect(listAt(t)).toBe(LIST_LEFT)
   })
 })

@@ -1,6 +1,6 @@
 import { effectiveSessionShortTitle, fitSessionTabTitle, SHORT_TITLE_MAX_CHARS } from "../../../protocol/runtime/app-service-types.js"
 
-// Keep generated session titles short. The picker fits them around the current mark, counts and time.
+/** The longest title that fits one line of the terminal's session list: its 61 columns, less 6 for the margins and the mark, and 9 for the unread dot and a date. */
 export const TITLE_MAX_CHARS = 46
 const FORK_SHORT_PREFIX = "Fork: "
 
