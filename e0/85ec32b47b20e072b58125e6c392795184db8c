@@ -1,0 +1,72 @@
+src/tui/context/transcript/scroll-preserve.ts
+  h_4b47e9e4a8b456 1,8,11
+src/tui/hooks/overlays/modals/profile/use-profile-modal.ts
+  h_4b47e9e4a8b456 3,5,81,84,95-98,102-103,105,107,116-117
+src/tui/hooks/overlays/modals/session/create-message-search.ts
+  h_4b47e9e4a8b456 69
+src/tui/transcript/output-blocks/tools/live-output.ts
+  h_4b47e9e4a8b456 2,8-13,24,30-41,48-64,67
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  h_4b47e9e4a8b456 578
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 372-374,456-460
+src/tui/transcript/output-window/create-output-scroll-controller.ts
+  h_4b47e9e4a8b456 187
+src/tui/transcript/output-window/output-window-row-hold.ts
+  h_4b47e9e4a8b456 2,21-24,48-54,57-60,91-98
+tests/unit/tui/hooks/overlays/modals/profile/profile-modal.test.ts
+  h_4b47e9e4a8b456 3-7,40,56,61-63,76-82,91,177-201,204,206
+tests/unit/tui/modals/session-picker/session-list-readings.test.tsx
+  h_4b47e9e4a8b456 6-7,44-45,52-60,83,99,176-177,180,190
+tests/unit/tui/transcript/output-blocks/tools/call-line.test.ts
+  h_4b47e9e4a8b456 181-182
+tests/unit/tui/transcript/output-window/output-window.test.tsx
+  h_4b47e9e4a8b456 36,75,113-122,124,128-131,133,137-138,142-144,147-151,155-156,159,163-171,173
+webview/src/app/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 37,85
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 29,660
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 190
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 161
+webview/src/app/sheets/workspace/status-sheet-held.test.ts
+  h_4b47e9e4a8b456 62-86
+webview/src/app/sheets/workspace/status-sheet.tsx
+  h_4b47e9e4a8b456 4,180-190,192
+webview/src/app/toolbar/composer-status-fixture.ts
+  h_4b47e9e4a8b456 7,26
+webview/src/app/toolbar/composer-status.test.ts
+  h_4b47e9e4a8b456 28,35-37
+webview/src/app/toolbar/composer-status.tsx
+  h_4b47e9e4a8b456 22,30-40
+webview/src/app/toolbar/header-place.ts
+  h_4b47e9e4a8b456 15-16,45
+webview/src/app/toolbar/readings/header-readings.tsx
+  h_4b47e9e4a8b456 227-230,237
+webview/src/app/toolbar/toolbar-budget.test.tsx
+  h_4b47e9e4a8b456 113-119,134
+webview/src/app/toolbar/toolbar.tsx
+  h_4b47e9e4a8b456 50,54-56,71-76,102-103
+webview/src/modules/workflows/screen/agent-description.ts
+  h_4b47e9e4a8b456 156-157
+webview/src/modules/workflows/workflow-places.test.ts
+  h_4b47e9e4a8b456 437,453-455,457
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 543,555
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 224
+webview/src/styles/tokens.css
+  h_4b47e9e4a8b456 90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e085ec32b47b20e072b58125e6c392795184db8c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
