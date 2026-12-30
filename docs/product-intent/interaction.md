@@ -788,7 +788,7 @@ The web list shows Needs you, then Working, then Recent. Needs you and Working u
 
 In the web session list, a session that waits on an answer is a card tinted with the theme's warning color. The card shows the title, the question in at most two lines, the project, the time, and an Answer control that opens the session. Unread stops in Needs you share one raised card, and working sessions share another, where each row shows its latest activity. Sessions under a project are flat rows. The open session's row takes a stronger ground and keeps its weight.
 
-## PI-INTERACTION-304: A working row says what the session does now
+## PI-INTERACTION-305: A working row says what the session does now
 
 In the web session list, a working session's row shows the latest activity of its own turn, or Thinking before the turn has produced any. While the session waits on agents, a workflow or a background command, the row shows how many it waits on and what they do now, and follows them about once a second. Before an awaited agent has any activity, the row names the awaited work, or else states the count. The row never shows raw shell text.
 
