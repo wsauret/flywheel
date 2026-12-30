@@ -1,0 +1,28 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 287
+src/protocol/modules/experiments.ts
+  h_4b47e9e4a8b456 89-120
+src/tui/modules/experiments/dashboard-lines.ts
+  h_4b47e9e4a8b456 2-3,131-147,153
+tests/unit/tui/modules/experiment-dashboard-lines.test.ts
+  h_4b47e9e4a8b456 66,99-126,188-189
+tests/unit/tui/modules/experiments.test.tsx
+  h_4b47e9e4a8b456 58,231
+webview/src/modules/experiments/strip.css
+  h_4b47e9e4a8b456 64-78
+webview/src/modules/experiments/strip.test.tsx
+  h_4b47e9e4a8b456 89-109
+webview/src/modules/experiments/strip.tsx
+  h_4b47e9e4a8b456 1,4,47-50,61,166-173
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d1dc45876194a059c316a7bbaf27a52969d551a5",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
