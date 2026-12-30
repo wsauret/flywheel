@@ -1,0 +1,36 @@
+src/tui/hooks/overlays/modals/profile/use-profile-modal.ts
+  h_4b47e9e4a8b456 79-87,89,115
+src/tui/hooks/overlays/modals/session/create-message-search.ts
+  h_4b47e9e4a8b456 5,18-21,26,33,35,47-49,62,84,103-104
+src/tui/hooks/overlays/modals/session/create-session-search.ts
+  h_4b47e9e4a8b456 84-91
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 132-133
+src/tui/modals/session-picker/session-reading-pane.tsx
+  h_4b47e9e4a8b456 141,231
+tests/unit/tui/hooks/overlays/modals/profile/profile-modal.test.ts
+  h_4b47e9e4a8b456 63,197-200
+tests/unit/tui/modals/session-picker/session-list-readings.test.tsx
+  h_4b47e9e4a8b456 154,156-158,180-181,184-186,251-259
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 660,662
+webview/src/app/toolbar/composer-status.test.ts
+  h_4b47e9e4a8b456 28-30,39-45
+webview/src/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 48,90-91
+webview/src/modules/workflows/screen/agent-header.tsx
+  h_4b47e9e4a8b456 8,58,64-67,91,106-107
+webview/src/modules/workflows/workflow-places.test.ts
+  h_4b47e9e4a8b456 469-472,474-476
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "27654f65c728719c8f31c49b9536468776df5480",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
