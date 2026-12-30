@@ -1,0 +1,16 @@
+tests/unit/workflows/vm/_sqlite-vm-driver.ts
+  h_4b47e9e4a8b456 471,486
+tests/unit/workflows/vm/concurrent-attempts.test.ts
+  h_4b47e9e4a8b456 3,6-7,15,23-30,149,152,247-333
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5a5741a4a8c61d420d900fc13607ff7c0470155a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
