@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "sol
 import { isProfileModelRole } from "../../../../../src/protocol/auth/brief-role-id.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 import { modelScopeNote } from "../../../../../src/protocol/client/format.js"
-import { currentOf, hold, IDLE, READING, readingOf, shownOf, standsIn, type Current, type Held } from "../../../../../src/protocol/client/reading.js"
+import { currentOf, hold, IDLE, READING, readingOf, shownOf, standsIn, type Current, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, ModelSelectionSlot, RuntimeModelAssignmentScope, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { actionKey } from "../../../client/action-key.js"
 import { createReading } from "../../../client/reading/create-reading.js"
@@ -197,10 +197,12 @@ export function ModelSheet() {
 
   return (
     <Sheet title={heading()} fill onClose={client.closeSheet} onBack={picked() ? leavePicked : undefined}>
-      <ReadingView of={content()} what="the models" onRetry={retry}>{(shown) => {
+      <ReadingView of={content()} what="the models" choice={client.state().sessionId ?? "defaults"} onRetry={retry}>{(shown) => {
         const fast = () => shown().seat.seatSpeed === "fast"
         const waiting = () => standsIn(content())
         const working = () => client.actions.working(seatKey(shown().slot))
+        /** The scope that the content answers, which names one seat of one chat under one profile. */
+        const target = () => { const held = content(); return held.kind === "ready" ? held.scope : undefined }
         const optionOf = (model: ModelOptionRow["model"] | undefined) => shown().options.find((option) => option.model === model)
         /** The option row of the model in force, which says whether its route offers Fast. */
         const inForce = () => optionOf(shown().seat.seatModel ?? shown().assignment?.model)
@@ -236,8 +238,6 @@ export function ModelSheet() {
           >
             {(chosen) => {
               const option = () => optionOf(chosen().model) ?? chosen()
-              /** The scope that the content answers, which names one seat of one chat under one profile. */
-              const target = () => { const held = content(); return held.kind === "ready" ? held.scope : undefined }
               return (
                 <ReadingView of={efforts.held()} what="the efforts" onRetry={() => { void efforts.refresh() }}>{(rows) => (
                   <EffortOptionList option={option()} efforts={rows()} fast={fast()} target={target()} waiting={waiting() || standsIn(efforts.held())}

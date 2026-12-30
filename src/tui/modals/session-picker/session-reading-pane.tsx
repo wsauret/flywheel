@@ -1,18 +1,21 @@
 /** @jsxImportSource @opentui/solid */
 
 import { useTheme } from "@tui/context/theme"
-import { createMemo, For, Index, Match, Show, Switch, type Accessor, type JSX } from "solid-js"
+import { createEffect, createMemo, For, Index, Match, onCleanup, Show, Switch, type Accessor, type JSX } from "solid-js"
 import type { DiffColorMode } from "../../../orchestration/config/schema/schema.js"
 import { formatCostSplit } from "../../../protocol/client/format.js"
+import { currentOf, newerOf, offersRetry, standsIn } from "../../../protocol/runtime/reading.js"
 import type { AccountFeedChat } from "../../../protocol/rpc/account-feed.js"
 import { AttachmentImagesProvider, useAttachmentImages } from "../../context/attachment-images.js"
 import { TranscriptPlaceProvider } from "../../context/navigation.js"
 import { BOLD } from "../../terminal/text-attributes.js"
 import { HINT_SEPARATOR, wrapHintRows, wrapHints } from "../../terminal/hint-lines.js"
-import { displayWidth, wrapToWidth } from "../../terminal/text.js"
+import { displayWidth, truncateToWidth, wrapToWidth } from "../../terminal/text.js"
 import { chatDiffStats, chatName, chatUsage, commandRowText, diffLabels } from "./picker-helpers.js"
 import { projectFailure, projectStateWords } from "./picker-rows.js"
-import type { PickerCorruptRow, PickerRow, PreviewedSessionList } from "./picker-types.js"
+import type { PickerChatRow, PickerCommandRow, PickerCorruptRow, PickerOfferRow, PickerRow, PreviewedSessionList } from "./picker-types.js"
+import { readingFailure } from "../../components/modal/reading-view.js"
+import { SESSION_LIST_KEYS } from "../../terminal/keymap/session-list-keys.js"
 import { ADD_PROJECT_COPY } from "../../../protocol/client/projects/add-project.js"
 import { ProjectFactsPane } from "./project-facts-pane.js"
 import { SessionPreviewPane } from "./session-preview-pane.js"
@@ -32,9 +35,19 @@ interface SessionReadingPaneProps {
   readonly diffColors: Accessor<DiffColorMode>
   /** Follows a link in a project whose chat is in front. */
   readonly onFollowLink: (project: string, uri: string) => void
+  /** Hears the id of `row` while the pane shows that chat's own messages, else undefined. */
+  readonly onMessagesOf: (row: string | undefined) => void
+}
+
+/** What the pane draws: a row, and whether its messages or the facts of its project show. */
+interface ShownRow {
+  readonly row: PickerRow
+  readonly messages: boolean
 }
 
 const FRAME_INSET = 6
+/** The columns of the top border that its words leave free. */
+const BORDER_WORDS_INSET = 6
 /** The columns beside a transcript, and the blank lines under it and under a
  *  message box, as a chat in front has them. A chat that Enter opens then
  *  takes the place of its preview without a move. */
@@ -43,21 +56,39 @@ const TRANSCRIPT_RIGHT = 1
 const BLANK_UNDER_TRANSCRIPT = 1
 const BLANK_UNDER_FRAME = 1
 const KEY_SEPARATOR = ", "
+const ESCAPE_WORDS = "esc to close"
+/** The longest words of an offered folder. */
+const OFFER_ROOM = ["enter to complete the path", ESCAPE_WORDS]
+/** The least columns that say which chat Enter opens. In a narrower frame only the border says it. */
+const LEAST_NAME_CELLS = 4
 
 /** The chat under the cursor in the place of a chat, to read only
  *  (PI-INTERACTION-282). Where the message box would be, a frame says which
- *  chat it is and what the two keys do, so that nobody writes to it. */
+ *  chat it is and what the two keys do, so that nobody writes to it. While the
+ *  messages of that chat are read, the pane stays whole at the row before, and
+ *  the frame also says which chat opens (PI-INTERACTION-298). A failure of
+ *  those messages offers a key of the list, which reads them again. */
 export function SessionReadingPane(props: SessionReadingPaneProps): JSX.Element {
   const { theme } = useTheme()
   const images = useAttachmentImages()
-  const chat = createMemo(() => props.row.kind === "session" || props.row.kind === "found" ? props.row : undefined)
-  const subject = createMemo<(PreviewSubject & { readonly project: string }) | undefined>(() => {
-    const row = chat()
-    const client = row && projectFailure(row.project) === undefined ? props.list.previewClient(row.project) : undefined
-    return row && client && { id: row.id, sessionId: row.chat.id, project: row.project.id, client }
+  const subject = createMemo<PreviewSubject | undefined>(() => {
+    const row = chatOf(props.row)
+    return row && { id: row.id, sessionId: row.chat.id, client: projectFailure(row.project) === undefined ? props.list.previewClient(row.project) : undefined }
   })
+  let reader: SessionPreviewReader | undefined
+  const preview = useSessionPreview(subject, () => bodyRows(), undefined, () => reader)
+  const waits = () => preview.held().kind === "reading" || preview.held().kind === "delayed"
+  const shown = createMemo<ShownRow>((before) => {
+    if (before === undefined || !(standsIn(preview.held()) || (waits() && !before.messages))) return { row: props.row, messages: preview.held().kind !== "idle" }
+    return before.row.id === props.row.id ? { ...before, row: props.row } : before
+  })
+  const chat = createMemo(() => chatOf(shown().row))
+  createEffect(() => { props.onMessagesOf(currentOf(preview.held())?.scope) })
+  const offersReread = createMemo(() => offersRetry(preview.held()))
+  createEffect(() => { props.list.onPreviewRetry(offersReread() ? () => { void preview.refresh() } : undefined) })
+  onCleanup(() => { props.onMessagesOf(undefined); props.list.onPreviewRetry(undefined) })
   const textWidth = () => Math.max(1, props.width - FRAME_INSET)
-  const title = createMemo(() => wrapToWidth(rowTitle(props.row), textWidth()))
+  const title = createMemo(() => wrapToWidth(rowTitle(shown().row), textWidth()))
   /** The lines that the chat changed, which the list leaves out. */
   const counts = createMemo(() => {
     const row = chat()
@@ -78,33 +109,71 @@ export function SessionReadingPane(props: SessionReadingPaneProps): JSX.Element 
   })
   /** The readings and the keys, each whole: one that does not fit goes on in the next line (PI-INTERACTION-192). */
   const factLines = createMemo(() => props.compact && facts() === "" ? [] : wrapHintRows([facts()], textWidth()))
-  const keys = () => rowKeys(props.row)
-  const keyLines = createMemo(() => wrapHints(keys().split(KEY_SEPARATOR), textWidth(), KEY_SEPARATOR))
+  /** The key words that take the frame's lines: the longer ones of the row on screen and the highlighted row. So the
+   *  frame keeps its height while the one stands in for the other. */
+  const roomKeys = createMemo(() => {
+    const [own, held] = [roomOf(props.row), roomOf(shown().row)]
+    return keysWidth(held) > keysWidth(own) ? held : own
+  })
+  const withFacts = (words: readonly string[]) => [words.join(KEY_SEPARATOR), facts()].filter(Boolean).join(HINT_SEPARATOR)
   /** A short terminal gives both one line where they fit in it. */
-  const oneLine = () => props.compact && displayWidth([keys(), facts()].filter(Boolean).join(HINT_SEPARATOR)) <= textWidth()
-  const frameRows = () => 2 + title().length + (oneLine() ? 1 : factLines().length + keyLines().length)
+  const oneLine = () => props.compact && displayWidth(withFacts(roomKeys())) <= textWidth()
+  const keyRows = createMemo(() => wrapHints(roomKeys(), textWidth(), KEY_SEPARATOR).length)
+  /** What the keys do now. Enter acts on the highlighted row, so it names that chat under the title of another row, and
+   *  it does nothing on a row that waits, except for a typed path that it checks. */
+  const keys = createMemo((): readonly string[] => {
+    if ("waits" in props.row && props.row.waits) return props.row.kind === "offer" && props.row.checks ? ["enter to check the folder", ESCAPE_WORDS] : [ESCAPE_WORDS]
+    const own = rowKeys(props.row)
+    const opens = chatOf(props.row)
+    const [enter, ...others] = own
+    if (opens === undefined || enter === undefined || shown().row.id === opens.id) return own
+    const beside = oneLine() ? withFacts(own) : keysWidth(own) <= textWidth() ? own.join(KEY_SEPARATOR) : enter
+    const room = textWidth() - displayWidth(beside) - 1
+    return room < LEAST_NAME_CELLS ? own : [`${enter} ${truncateToWidth(rowTitle(opens), room)}`, ...others]
+  })
+  const keyLines = createMemo(() => wrapHints(keys(), textWidth(), KEY_SEPARATOR))
+  const frameRows = () => 2 + title().length + (oneLine() ? 1 : factLines().length + keyRows())
   const bodyWidth = () => Math.max(1, props.width - TRANSCRIPT_LEFT - TRANSCRIPT_RIGHT)
   const bodyRows = () => Math.max(1, props.height - frameRows() - (props.compact ? 0 : BLANK_UNDER_TRANSCRIPT + BLANK_UNDER_FRAME))
-  let reader: SessionPreviewReader | undefined
-  const preview = useSessionPreview(subject, bodyRows, undefined, () => reader)
-  const place = () => props.row.kind === "retry" || props.row.kind === "add" || props.row.kind === "offer" ? ADD_PROJECT_COPY.action : ["Preview", rowProject(props.row), preview().status === "unavailable" ? preview().blocks.length ? "out of date" : "unavailable" : undefined].filter(Boolean).join(" · ")
+  const placeWidth = () => Math.max(1, props.width - BORDER_WORDS_INSET)
+  const placeName = createMemo(() => {
+    const { row } = shown()
+    if ((row.kind === "retry" || row.kind === "reading") && row.id !== "read") return "Message search"
+    return (row.kind === "retry" || row.kind === "add" || row.kind === "offer" ? [ADD_PROJECT_COPY.action] : ["Preview", rowProject(row)]).filter(Boolean).join(HINT_SEPARATOR)
+  })
+  /** The reason and the key of a reread that failed keep two thirds of the border, however long the name is. */
+  const failedNameWidth = () => Math.min(displayWidth(placeName()), Math.floor(placeWidth() / 3))
+  const failure = () => readingFailure({ of: preview.held(), what: "the messages", retryHotkey: SESSION_LIST_KEYS.retryPreview.key },
+    placeWidth() - failedNameWidth() - displayWidth(HINT_SEPARATOR))
+  /** What the frame says of the content beside its name. */
+  const currency = () => {
+    if (shown().row.id !== props.row.id) return `opening ${rowTitle(props.row)}`
+    if (preview.held().kind === "failed") return "unavailable"
+    const newer = shown().messages ? newerOf(preview.held()) : waits() ? preview.held() : undefined
+    return newer && (newer.kind === "reading" ? "updating" : "out of date")
+  }
+  const place = () => newerOf(preview.held())?.kind === "failed"
+    ? [truncateToWidth(placeName(), failedNameWidth()), failure()].join(HINT_SEPARATOR)
+    : truncateToWidth([placeName(), currency()].filter(Boolean).join(HINT_SEPARATOR), placeWidth())
+  /** Opens the chat from its own messages. A press does nothing on the messages of the chat before, or while the row
+   *  answers an earlier search than the typed one. */
   function openShown(open: () => void): void {
     const row = chat()
-    if (row) props.list.openFromPreview(row, open)
+    if (row && !row.waits && currentOf(preview.held())?.scope === row.id) props.list.openFromPreview(row, open)
   }
   return (
     <AttachmentImagesProvider value={{ ...images, visible: () => true }}>
     <box width={props.width} height={props.height} flexDirection="column">
       <box flexGrow={1} flexBasis={0} minHeight={0} paddingLeft={TRANSCRIPT_LEFT} paddingRight={TRANSCRIPT_RIGHT} overflow="hidden">
         <Switch>
-          <Match when={subject()}>{(shown) => (
+          <Match when={shown().messages ? chat() : undefined}>{(row) => (
             <TranscriptPlaceProvider value={openShown}>
-              <SessionPreviewPane subject={shown().id} preview={preview()} project={shown().project} foreign={shown().project !== props.frontProject} width={bodyWidth()} height={bodyRows()}
+              <SessionPreviewPane subject={row().id} preview={preview.held()} onRetry={() => { void preview.refresh() }} project={row().project.id} foreign={row().project.id !== props.frontProject} width={bodyWidth()} height={bodyRows()}
                 onReader={(value) => { reader = value }} showThinking={props.showThinking} diffColors={props.diffColors} onFollowLink={props.onFollowLink} />
             </TranscriptPlaceProvider>
           )}</Match>
-          <Match when={props.row.kind === "corrupt" ? props.row : undefined}>{(row) => <CorruptSessionPane row={row()} />}</Match>
-          <Match when={props.row.kind !== "header" && props.row.kind !== "note" && props.row.kind !== "corrupt" ? props.row : undefined}>
+          <Match when={corruptOf(shown().row)}>{(row) => <CorruptSessionPane row={row()} />}</Match>
+          <Match when={factsOf(shown().row)}>
             {(row) => <ProjectFactsPane row={row()} now={props.list.pickerNow()} width={bodyWidth()} height={bodyRows()} />}
           </Match>
         </Switch>
@@ -114,14 +183,26 @@ export function SessionReadingPane(props: SessionReadingPaneProps): JSX.Element 
         <text fg={theme.text} attributes={BOLD} wrapMode="none" overflow="hidden">{title().join("\n")}</text>
         <Show when={oneLine()} fallback={<>
           <Show when={factLines().length > 0}><text flexShrink={0} height={factLines().length} fg={theme.textMuted} wrapMode="none" overflow="hidden"><Index each={factLines()}>{(line, index) => <>{index ? "\n" : ""}<FactLine text={line()} /></>}</Index></text></Show>
-          <text flexShrink={0} height={keyLines().length} fg={theme.primary} wrapMode="none" overflow="hidden">{keyLines().join("\n")}</text>
+          <text flexShrink={0} height={keyRows()} fg={theme.primary} wrapMode="none" overflow="hidden">{keyLines().join("\n")}</text>
         </>}>
-          <text fg={theme.textMuted} wrapMode="none" overflow="hidden"><span style={{ fg: theme.primary }}>{keys()}</span>{facts() && HINT_SEPARATOR}<FactLine text={facts()} /></text>
+          <text fg={theme.textMuted} wrapMode="none" overflow="hidden"><span style={{ fg: theme.primary }}>{keys().join(KEY_SEPARATOR)}</span>{facts() && HINT_SEPARATOR}<FactLine text={facts()} /></text>
         </Show>
       </box>
     </box>
     </AttachmentImagesProvider>
   )
+}
+
+function chatOf(row: PickerRow): PickerChatRow | undefined {
+  return row.kind === "session" || row.kind === "found" ? row : undefined
+}
+
+function corruptOf(row: PickerRow): PickerCorruptRow | undefined {
+  return row.kind === "corrupt" ? row : undefined
+}
+
+function factsOf(row: PickerRow): PickerChatRow | PickerCommandRow | undefined {
+  return row.kind === "header" || row.kind === "note" || row.kind === "reading" || row.kind === "corrupt" ? undefined : row
 }
 
 function rowTitle(row: PickerRow): string {
@@ -144,19 +225,31 @@ function rowProject(row: PickerRow): string | undefined {
   return "project" in row ? row.project.label : undefined
 }
 
-function rowKeys(row: PickerRow): string {
-  const escape = "esc to close"
+/** What Enter does on a row that acts, and what Escape does, each in words. */
+function rowKeys(row: PickerRow): readonly string[] {
   switch (row.kind) {
-    case "corrupt": return escape
-    case "new": return `enter to start a session, ${escape}`
-    case "more": return `enter to view all, ${escape}`
-    case "search": return `enter to search, ${escape}`
-    case "retry": return `enter to try again, ${escape}`
-    case "add": return `enter to choose a folder, ${escape}`
-    case "offer": return row.opening ? escape : `enter to ${row.row.offer.completion ? "complete the path" : row.row.offer.kind === "listed" ? "start a session" : "add"}, ${escape}`
-    case "waiting": return mayHaveEnded(row.project) ? `enter to join the sessions, ${escape}` : escape
-    default: return `enter to open, ${escape}`
+    case "reading":
+    case "corrupt": return [ESCAPE_WORDS]
+    case "new": return ["enter to start a session", ESCAPE_WORDS]
+    case "more": return ["enter to view all", ESCAPE_WORDS]
+    case "search": return ["enter to search", ESCAPE_WORDS]
+    case "retry": return ["enter to try again", ESCAPE_WORDS]
+    case "add": return ["enter to choose a folder", ESCAPE_WORDS]
+    case "offer": return row.opening ? [ESCAPE_WORDS] : [`enter to ${offerKey(row)}`, ESCAPE_WORDS]
+    case "waiting": return mayHaveEnded(row.project) ? ["enter to join the sessions", ESCAPE_WORDS] : [ESCAPE_WORDS]
+    default: return ["enter to open", ESCAPE_WORDS]
   }
+}
+
+/** The key words that the frame keeps room for. An offer keeps its room while it is read again, checked or opened. */
+const roomOf = (row: PickerRow): readonly string[] => row.kind === "offer" ? OFFER_ROOM : rowKeys(row)
+
+const keysWidth = (words: readonly string[]): number => displayWidth(words.join(KEY_SEPARATOR))
+
+/** What Enter does on an offered folder, as the footer of the list says it. */
+function offerKey({ row }: PickerOfferRow): string {
+  if (row.offer.completion) return "complete the path"
+  return row.offer.kind === "listed" ? "start a session" : "add"
 }
 
 /** What a chat used, in the readings of the statistics line. */
@@ -180,9 +273,9 @@ function CorruptSessionPane(props: { readonly row: PickerCorruptRow }): JSX.Elem
       <box paddingTop={1}>
         <text fg={theme.textMuted} wrapMode="word">{`This session's saved data can't be read: ${props.row.reason}`}</text>
       </box>
-      <box paddingTop={1}>
+      <Show when={!props.row.waits}><box paddingTop={1}>
         <text fg={theme.text} wrapMode="word">Press ctrl+d twice to delete this unreadable session.</text>
-      </box>
+      </box></Show>
     </box>
   )
 }

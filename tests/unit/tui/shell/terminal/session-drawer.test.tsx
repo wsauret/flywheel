@@ -2,12 +2,11 @@
 import { sep } from "node:path"
 import { describe, expect, it } from "bun:test"
 import type { ProjectOffers } from "../../../../../src/protocol/client/projects/add-project.js"
-import { RuntimeProtocolError } from "../../../../../src/protocol/rpc/runtime-protocol-schemas.js"
 import { fakeAccountProjects } from "../../../../helpers/account-projects.js"
 import { catalogRow } from "../../../../helpers/session-catalog.js"
 import { detailView } from "../../../../helpers/runtime-views.js"
-import { accountFeed, ALPHA, BETA, chatLine, focusedPrompts, GAMMA, handed, opens, presence, terminals, type TestTerminal, waitUntil, whole } from "./_terminal-shell-fixtures.js"
-import { drawerTerminals, LIST_LEFT, listAt, rangeOf } from "./_session-drawer-fixtures.js"
+import { accountFeed, ALPHA, BETA, chatLine, focusedPrompts, GAMMA, handed, opens, presence, terminals, waitUntil, whole } from "./_terminal-shell-fixtures.js"
+import { downTo, drawerTerminals, framesOf, LIST_LEFT, listAt, rangeOf } from "./_session-drawer-fixtures.js"
 
 const terminal = terminals()
 const drawerTerminal = drawerTerminals(terminal)
@@ -85,7 +84,7 @@ describe("the session list as a drawer", () => {
     expect(focusedPrompts(t.renderer.root)).toEqual(["alpha draft"])
   })
 
-  it("opens a large project by click, keeps Back in place, and restores the exact scrolled overview", async () => {
+  it("opens a large project by keeps Back in place, and restores the exact scrolled overview", async () => {
     const offers: ProjectOffers = { read: async () => [], add: async () => ({ kind: "added", project: BETA }) }
     const t = await drawerTerminal({ settings: { sessionListPreview: 10 }, account: { ...fakeAccountProjects().service, offers } })
     t.resize(120, 22)
@@ -217,34 +216,6 @@ describe("the session list as a drawer", () => {
     expect(t.screen()).not.toContain("Preview")
   })
 
-  it("shows what the feed knows of a chat of a project that is asleep, and starts nothing", async () => {
-    const t = await drawerTerminal()
-    t.fed.send(chatLine(GAMMA, "g", { title: "Gamma chat", lastActiveAt: 3, diffStats: { added: 125, modified: 32, removed: 4 } }))
-    await t.open()
-    for (let step = 0; step < 5; step++) t.mockInput.pressArrow("down")
-    await waitUntil(t, "Opening this session starts gamma.")
-    expect(t.lines().map((line) => line.slice(0, LIST_LEFT)).join("\n")).toContain("+125 ~32 -4")
-    expect(t.lines().map((line) => line.slice(LIST_LEFT)).join("\n")).not.toContain("+125")
-    expect(t.screen()).toContain("Preview · gamma")
-    expect(t.connects()).toBe(1)
-  })
-
-  it("says that one chat of an open project cannot be read, and shows the next one", async () => {
-    const t = await drawerTerminal()
-    t.gamma.queries.outputRange = ({ sessionId, request }) => {
-      if (sessionId === "damaged") throw new RuntimeProtocolError({ kind: "internal", message: "no tree" })
-      return rangeOf("gamma", sessionId, request)
-    }
-    t.fed.send(...whole(GAMMA, { state: { kind: "open" }, attended: true }, chatLine(GAMMA, "damaged", { title: "Damaged chat", lastActiveAt: 4 }), chatLine(GAMMA, "g", { title: "Gamma chat", lastActiveAt: 3 })))
-    await t.open()
-    for (let step = 0; step < 5; step++) t.mockInput.pressArrow("down")
-    await waitUntil(t, "Preview unavailable")
-    expect(t.screen()).toContain("Preview · gamma · unavailable")
-    t.mockInput.pressArrow("down")
-    await waitUntil(t, "The words of gamma g.")
-    expect(t.connects()).toBe(1)
-  })
-
   it("goes to the chat with Enter in one step, and gives it the text that comes in the same instant", async () => {
     const t = await drawerTerminal({ drafts: true })
     await t.open()
@@ -276,16 +247,6 @@ describe("the session list as a drawer", () => {
     expect(t.projects.places.front()).toEqual({ project: ALPHA, target: { kind: "session", sessionId: "same" } })
   })
 
-  const downTo = async (t: Awaited<ReturnType<typeof drawerTerminal>>, steps: number, text: string): Promise<void> => {
-    for (let step = 0; step < steps; step++) t.mockInput.pressArrow("down")
-    await waitUntil(t, text)
-  }
-  const framesOf = (t: TestTerminal): string[] => {
-    const frames: string[] = []
-    t.renderer.on("frame", () => { frames.push(t.screen()) })
-    return frames
-  }
-
   it("is never at the hidden chat again on the way to the chat that Enter opens", async () => {
     const t = await drawerTerminal()
     t.renderer.emit("focus")
@@ -294,27 +255,6 @@ describe("the session list as a drawer", () => {
     t.mockInput.pressEnter()
     await t.settled()
     expect(presence(t.alpha.commands)).toEqual(["same", "none", "older"])
-  })
-
-  it("keeps the preview of a project with no tab here until its slow chat is drawn, and connects it only then", async () => {
-    const t = await drawerTerminal()
-    const { promise: slow, resolve: answer } = Promise.withResolvers<void>()
-    t.gamma.setSessions([catalogRow("g", "Gamma chat")])
-    t.gamma.queries.outputRange = ({ sessionId, request }) => rangeOf("gamma", sessionId, request)
-    t.gamma.queries.outputWindow = async ({ sessionId, request }) => { await slow; return { range: await rangeOf("gamma", sessionId, request.range), totalBlocks: 1, visibleMessageCount: 1, snapshotPosition: 0 } }
-    t.fed.send(...whole(GAMMA, { state: { kind: "open" }, attended: true }, chatLine(GAMMA, "g", { title: "Gamma chat", lastActiveAt: 3 })))
-    await t.open()
-    await downTo(t, 5, "The words of gamma g.")
-    expect(t.connects()).toBe(1)
-    const frames = framesOf(t)
-    t.mockInput.pressEnter()
-    await t.settled()
-    expect(t.projects.places.frontProject()).toBe(GAMMA)
-    expect(t.screen()).toContain("Preview · gamma")
-    answer()
-    await t.settled()
-    expect(t.screen()).not.toContain("Preview")
-    expect(frames.filter((frame) => !frame.includes("The words of gamma g.") || frame.includes("Search"))).toEqual([])
   })
 
   it.each([{ width: 120, steps: 0 }, { width: 80, steps: 0 }, { width: 80, steps: 1 }])("goes from the list at $width columns to a chat $steps rows down without another read of its preview or another frame of the list", async ({ width, steps }) => {

@@ -3,8 +3,10 @@ import { afterEach, describe, expect, it } from "bun:test"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { createSignal } from "solid-js"
+import { reopenFailedNodes } from "../../../../src/workflows/vm/transitions/resume-transitions.js"
+import { workflowInspection } from "../modules/_workflow-inspection-fixtures.js"
 import { testRender } from "../../../helpers/tui-render.js"
-import { TextAttributes, TextRenderable, type Renderable } from "@opentui/core"
+import { TextareaRenderable, TextAttributes, TextRenderable, type Renderable } from "@opentui/core"
 import { WorkflowAgentViewer, type WorkflowAgentViewerProps } from "../../../../src/tui/modules/workflows/agent-viewer.js"
 import { createTranscriptInView } from "../../../../src/tui/hooks/transcript/transcript-in-view.js"
 import { createChildSessionViewerInput } from "../../../../src/tui/child-viewer/child-session-viewer.js"
@@ -18,6 +20,8 @@ import { drive, frontendView, items, mapBindings, mapControl, mapOutcome, phaseB
 import { childBodyProps, viewerSurface, viewerComposer } from "../child-viewer/_child-session-viewer-fixtures.js"
 import { statusView, workflowDetail } from "../../../helpers/runtime-views.js"
 import { transcriptOf } from "../transcript/output-window/_output-window-transcript.js"
+import { isInterruptible } from "../../../../src/protocol/client/work/session-controls.js"
+import { sessionServingLabel, type RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
 import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
@@ -57,31 +61,55 @@ function mapRun(): LoadedWorkflowView {
 
 const unexpectedQuery = async (query: RuntimeQuery): Promise<never> => { throw new Error(`unexpected query ${query.type}`) }
 
-async function renderAgent(props: Partial<WorkflowAgentViewerProps> & Pick<WorkflowAgentViewerProps, "target">, view: () => LoadedWorkflowView, options: { readonly admitted?: readonly ("session.send" | "workflow.interrupt" | "workflow.resume")[]; readonly live?: () => readonly WorkflowAgentLive[]; readonly interruptible?: () => boolean; readonly status?: () => StatusView | undefined; readonly streamingOutputChars?: () => number; readonly width?: number; readonly blocks?: readonly FrontendOutputBlock[]; readonly sessionless?: true } = {}) {
-  const loaded = () => options.sessionless ? view() : { ...view(), attempts: view().attempts.map((attempt) => ({ ...attempt, sessionId: `member-${attempt.id}` })) }
+const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
+
+async function renderAgent(props: Partial<WorkflowAgentViewerProps> & Pick<WorkflowAgentViewerProps, "target">, view: () => LoadedWorkflowView, options: { readonly admitted?: readonly ("session.send" | "workflow.interrupt" | "workflow.resume")[]; readonly live?: () => readonly WorkflowAgentLive[]; readonly interruptible?: () => boolean; readonly status?: () => StatusView | undefined; readonly streamingOutputChars?: () => number; readonly width?: number; readonly blocks?: readonly FrontendOutputBlock[]; readonly sessionless?: true;
+  /** The sessions whose detail and transcript have not answered, or failed to. */
+  readonly late?: () => ReadonlySet<string>; readonly failed?: () => ReadonlySet<string>;
+  /** The run controls that each session's row admits, and the status that has answered for it. */
+  readonly admits?: (sessionId: string) => readonly ("chat.interrupt" | "chat.resume")[]; readonly statusOf?: (sessionId: string) => StatusView | undefined;
+  /** Names the session of each attempt. Without it, every attempt has one. */
+  readonly sessionOf?: (attempt: LoadedWorkflowView["attempts"][number]) => string | undefined } = {}) {
+  const sessionOf = options.sessionOf ?? (({ id }) => `member-${id}`)
+  const loaded = (): LoadedWorkflowView => options.sessionless ? view() : { ...view(), attempts: view().attempts.map((attempt) => {
+    const sessionId = sessionOf(attempt)
+    return sessionId === undefined ? attempt : { ...attempt, sessionId, conversationId: attempt.conversationId ?? `conversation-${attempt.id}` }
+  }) }
+  const failure = "the connection timed out"
+  const failed = (sessionId: string | undefined) => options.failed?.().has(sessionId ?? "") === true
+  const unread = (sessionId: string | undefined) => failed(sessionId) || options.late?.().has(sessionId ?? "") === true
+  const retried: (string | undefined)[] = []
   const base = viewerSurface("workflow-agent").summary()
   if (base?.kind !== "workflow-agent") throw new Error("Expected a member row")
-  const surfaces = (sessionId: () => string | undefined) => viewerSurface("workflow-agent", {
+  const surfaces = (sessionId: () => string | undefined) => {
+    const status = options.statusOf ? () => options.statusOf?.(sessionId() ?? "") : options.status ?? (() => undefined)
+    return viewerSurface("workflow-agent", {
     sessionId,
+    retry: () => { retried.push(sessionId()) },
+    loadResult: () => failed(sessionId()) ? { id: sessionId()!, view: null, loadError: failure } : undefined,
     summary: () => {
-      const attempt = loaded().attempts.find((candidate) => candidate.sessionId === sessionId())
+      if (unread(sessionId())) return null
+      const attempt = loaded().attempts.findLast((candidate) => candidate.sessionId === sessionId())
       const held = options.live?.().some((agent) => agent.attemptId === attempt?.id && agent.interruptedAt !== undefined)
-      return { ...base, id: sessionId() ?? "", admittedActions: attempt?.status === "running" ? ["session.send", "chat.interrupt", ...(held ? ["chat.resume" as const] : [])] : [] }
+      return { ...base, id: sessionId() ?? "", admittedActions: options.admits ? options.admits(sessionId() ?? "") : attempt?.status === "running" ? ["session.send", "chat.interrupt", ...(held ? ["chat.resume" as const] : [])] : [] }
     },
-    transcript: { ...transcriptOf([]), visibleRange: () => transcriptOf(options.blocks ?? [{ kind: "text", id: `text-${sessionId()}`, content: `Transcript of ${sessionId()?.replace("member-", "")}`, timestamp: 1 }]).visibleRange() },
-    status: options.status ?? (() => undefined),
+    transcript: { ...transcriptOf([]), visibleRange: () => failed(sessionId()) ? { ...transcriptOf([]).visibleRange()!, status: { kind: "recovery-failed", message: failure, updatedAt: 0 } } : unread(sessionId()) ? undefined : transcriptOf(options.blocks ?? [{ kind: "text", id: `text-${sessionId()}`, content: `Transcript of ${sessionId()?.replace("member-", "")}`, timestamp: 1 }]).visibleRange() },
+    status,
     streamingOutputChars: options.streamingOutputChars ?? (() => 0),
     agentState: () => options.status?.()?.activity === "idle" ? "idle" : "active",
     waitingOnBackgroundWork: () => options.status?.()?.waitingOnBackgroundWork ?? false,
-    interruptible: options.interruptible ?? (() => !options.live?.().some((agent) => agent.sessionId === sessionId() && agent.interruptedAt !== undefined)),
-  })
+    interruptible: options.statusOf ? () => isInterruptible(status()) : options.interruptible ?? (() => !options.live?.().some((agent) => agent.sessionId === sessionId() && agent.interruptedAt !== undefined)),
+    })
+  }
   const dispatched: FrontendMutation[] = []
   const answered = async (command: FrontendMutation) => { dispatched.push(command); return { ok: true as const } }
   const events: string[] = []
-  const input = createChildSessionViewerInput({ onClose: () => events.push("back"), dispatchCommand: async () => false, ...viewerComposer() })
+  const reports: string[] = []
+  const commands: string[] = []
+  const input = createChildSessionViewerInput({ onClose: () => events.push("back"), dispatchCommand: async (text) => { commands.push(text); return false }, ...viewerComposer(), report: (message) => { reports.push(message) } })
   const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
     <WorkflowAgentViewer workflowId="child" origin="chat" createSurface={surfaces}
-      inspectWorkflow={() => ({ detail: () => workflowDetail(), view: loaded, live: options.live ?? (() => []) })}
+      inspectWorkflow={() => workflowInspection({ detail: () => workflowDetail(), view: loaded, live: options.live ?? (() => []) })}
       body={childBodyProps} input={input} active={() => true} focused={() => true}
       appService={{
         dispatch: runtimeDispatch({ "session.send": answered, "chat.interrupt": answered, "chat.resume": answered, "workflow.interrupt": async (command) => { dispatched.push(command); return { ok: true, kind: "interrupt", interrupted: true } } }),
@@ -101,7 +129,9 @@ async function renderAgent(props: Partial<WorkflowAgentViewerProps> & Pick<Workf
     await render.mockMouse.release(rows[y]!.indexOf(label) + 1, y)
     await render.flush()
   }
-  return { render, input, dispatched, events, press, frame: () => render.captureCharFrame() }
+  const type = (text: string) => { for (const letter of text) input.onKey({ name: letter, sequence: letter }) }
+  const textarea = () => descendants(render.renderer.root).find((node) => node instanceof TextareaRenderable)
+  return { render, input, dispatched, events, press, type, textarea, reports, commands, retried, frame: () => render.captureCharFrame() }
 }
 
 describe("workflow agent viewer", () => {
@@ -109,7 +139,6 @@ describe("workflow agent viewer", () => {
     const initial = mapRun()
     const [view, setView] = createSignal({ ...initial, attempts: [{ ...initial.attempts[0]!, id: "earlier", agentNodeId: stage(2, 1), conversationId: "old-conversation" }, ...initial.attempts] })
     const shown = await renderAgent({ target: { agentNodeId: stage(2, 1) } }, view)
-    const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
     const nodes = descendants(shown.render.renderer.root)
     const earlier = nodes.find(node => node instanceof TextRenderable && node.plainText.includes("Earlier run 1"))
     const transcript = nodes.find(node => node instanceof TextRenderable && node.plainText.includes("Transcript of"))
@@ -402,9 +431,7 @@ describe("workflow agent viewer", () => {
   })
 
   it("sends a message whose image still loads to the agent that it was sent to, after a move to another running agent", async () => {
-    const view = frontendView(startNext(startNext(phaseControl(true))), phaseBindings(true))
-    const [first, second] = view.tree.nodes.filter((node) => node.kind === "agent" && node.disposition === "running")
-    if (first?.kind !== "agent" || second?.kind !== "agent") throw new Error("running agents required")
+    const { view, first, second } = pairRun()
     const end = messageEnd()
     const { input, frame, render } = await renderAgent({ target: { agentNodeId: second.id, follow: false }, ...end.props }, () => view)
     input.onPaste(imageFile())
@@ -434,11 +461,188 @@ describe("workflow agent viewer", () => {
     expect(input.text()).toBe("")
   })
 
+  /** A run whose two agents of one phase run at the same time. */
+  function pairRun() {
+    const view = frontendView(startNext(startNext(phaseControl(true))), phaseBindings(true))
+    const [first, second] = view.tree.nodes.filter((node) => node.kind === "agent" && node.disposition === "running")
+    if (first?.kind !== "agent" || second?.kind !== "agent") throw new Error("running agents required")
+    const session = (agent: typeof first) => `member-${agent.currentAttemptId}`
+    return { view, first, second, sessions: { first: session(first), second: session(second) } }
+  }
+
+  it.each(["tab", "press"])("moves to an agent that is not read yet by %s with its frame, controls, composer and typed text in place, and sends nothing until it is", async (by) => {
+    const { view, first, sessions } = pairRun()
+    const [late, setLate] = createSignal<ReadonlySet<string>>(new Set([sessions.second]))
+    const transcriptInView = createTranscriptInView(() => {})
+    const shown = await renderAgent({ target: { agentNodeId: first.id, follow: false }, body: () => ({ ...childBodyProps(), transcriptInView }) }, () => view, { late })
+    shown.type("dra")
+    await shown.render.flush()
+    const textarea = shown.textarea()
+    const rowOf = (text: string) => shown.frame().split("\n").findIndex((row) => row.includes(text))
+    const before = ["Interrupt", "> dra", "Next agent", "esc back"].map(rowOf)
+    expect(before).not.toContain(-1)
+    const origin = transcriptInView.currentAgent()
+
+    if (by === "tab") shown.input.onKey({ name: "tab" })
+    else await shown.press("Next agent")
+    await shown.render.flush()
+    expect(shown.frame()).toContain("build › review")
+    expect(shown.frame()).toContain("Loading the transcript...")
+    expect(shown.frame()).not.toContain("Transcript of")
+    expect(["Interrupt", "> dra", "Next agent", "esc back"].map(rowOf)).toEqual(before)
+    shown.type("ft")
+    shown.input.onKey({ name: "left" })
+    shown.input.onKey({ name: "return" })
+    shown.input.onKey({ name: "r", ctrl: true })
+    await shown.press("Interrupt")
+    expect(shown.input.text()).toBe("draft")
+    expect(shown.dispatched).toEqual([])
+    expect(shown.commands).toEqual([])
+    expect(shown.events).toEqual([])
+    expect(shown.reports.length).toBeGreaterThan(0)
+    // A command that waited since the first agent must not reach this one.
+    expect(transcriptInView.currentAgent()).not.toBe(origin)
+    expect(transcriptInView.editableAgentId()).toBeUndefined()
+
+    setLate(new Set<string>())
+    await shown.render.flush()
+    expect(shown.frame()).toContain(`Transcript of ${sessions.second.replace("member-", "")}`)
+    expect(shown.frame()).not.toMatch(/Loading|Updating/)
+    expect(["Interrupt", "> draft", "Next agent", "esc back"].map(rowOf)).toEqual(before)
+    expect(shown.textarea()).toBe(textarea)
+    expect(transcriptInView.editableAgentId()).toBe(sessions.second)
+    await shown.press("Interrupt")
+    shown.input.onKey({ name: "return" })
+    await shown.render.flush()
+    expect(shown.dispatched).toEqual([
+      { type: "chat.interrupt", sessionId: sessions.second },
+      { type: "session.send", sessionId: sessions.second, input: { text: "draft" } },
+    ])
+  })
+
+  /** A move from a running agent to one whose row has answered and whose status is `status`. */
+  async function moveToSecond(admits: readonly ("chat.interrupt" | "chat.resume")[], agent: Partial<WorkflowAgentLive>, status: () => StatusView | undefined) {
+    const { view, first, second, sessions } = pairRun()
+    const live = [{ attemptId: second.currentAttemptId!, sessionId: sessions.second, duration: 0, revision: 1, ...agent }]
+    const shown = await renderAgent({ target: { agentNodeId: first.id, follow: false } }, () => view, {
+      live: () => live, admits: (id) => id === sessions.second ? admits : ["chat.interrupt"], statusOf: (id) => id === sessions.second ? status() : statusView("thinking"),
+    })
+    shown.input.onKey({ name: "tab" })
+    await shown.render.flush()
+    expect(shown.frame()).toContain(`Transcript of ${second.currentAttemptId}`)
+    return { ...shown, sessionId: sessions.second }
+  }
+
+  it.each([
+    ["runs", ["chat.interrupt"], "thinking", "Interrupt", "chat.interrupt"],
+    ["runs again after an interrupt that its row still names", ["chat.interrupt", "chat.resume"], "thinking", "Interrupt", "chat.interrupt"],
+    ["is interrupted", ["chat.interrupt", "chat.resume"], "idle", "Resume", "chat.resume"],
+  ] as const)("keeps the last agent's control, which does nothing, until the status of an agent that %s answers after its row", async (_case, admits, activity, label, type) => {
+    const [status, setStatus] = createSignal<StatusView>()
+    const { frame, press, render, dispatched, sessionId } = await moveToSecond(admits, { runtimeActivity: activity }, status)
+    expect(frame()).not.toContain("Resume")
+    await press("Interrupt")
+    expect(dispatched).toEqual([])
+    setStatus(statusView(activity))
+    await render.flush()
+    await press(label)
+    expect(dispatched).toEqual([{ type, sessionId }])
+  })
+
+  it("offers Resume at once for an interrupted agent that no runner holds, whose status never comes", async () => {
+    const { press, dispatched, sessionId } = await moveToSecond(["chat.interrupt", "chat.resume"], { operations: 0, interruptedAt: 1 }, () => undefined)
+    await press("Resume")
+    expect(dispatched).toEqual([{ type: "chat.resume", sessionId }])
+  })
+
+  it("shows only the last agent of two quick moves, and says why one cannot be read with its draft kept and Retry", async () => {
+    const { view, first, sessions } = pairRun()
+    const [late, setLate] = createSignal<ReadonlySet<string>>(new Set([sessions.second]))
+    const [failed, setFailed] = createSignal<ReadonlySet<string>>(new Set())
+    const shown = await renderAgent({ target: { agentNodeId: first.id, follow: false } }, () => view, { late, failed })
+    shown.type("draft")
+    shown.input.onKey({ name: "tab" })
+    shown.input.onKey({ name: "tab", shift: true })
+    await shown.render.flush()
+    setLate(new Set<string>())
+    await shown.render.flush()
+    expect(shown.frame()).toContain(`Transcript of ${sessions.first.replace("member-", "")}`)
+
+    setFailed(new Set([sessions.second]))
+    shown.input.onKey({ name: "tab" })
+    await shown.render.flush()
+    expect(shown.frame().match(/[^│\n]*the connection timed out/g)?.map((line) => line.trim()), "the frame does not repeat the reason").toEqual(["Could not read the transcript: the connection timed out"])
+    expect(shown.frame()).not.toMatch(/Transcript of|Interrupt/)
+    expect(shown.input.text()).toBe("draft")
+    shown.input.onKey({ name: "return" })
+    shown.input.onKey({ name: "r", ctrl: true })
+    expect(shown.retried).toEqual([sessions.second])
+    expect(shown.dispatched).toEqual([])
+    expect(shown.commands).toEqual([])
+  })
+
+  it.each([["in its own session", true], ["in a new session", false]] as const)("keeps an agent's transcript, composer and draft while a new attempt %s waits and is read, and sends to that attempt only", async (_case, reuses) => {
+    const failedRun = drive(phaseControl(false), () => ({ fail: "The provider rejected the request." }))
+    const agentNodeId = agentOf(frontendView(failedRun, phaseBindings(false)))
+    const waiting = reopenFailedNodes(failedRun)
+    const [view, setView] = createSignal(frontendView(startNext(phaseControl(false)), phaseBindings(false)))
+    const [late, setLate] = createSignal<ReadonlySet<string>>(new Set())
+    const newSession = reuses ? "member-one" : "member-two"
+    const serving = (model?: string): RoleAssignmentView => ({ assignments: {}, serving: { slot: { kind: "role", roleId: "implementer" }, ...(model === undefined ? {} : { selection: { model } }) } })
+    const [roles, setRoles] = createSignal<ReadonlyMap<string, RoleAssignmentView>>(new Map([["member-one", serving("Sonnet-one")]]))
+    const roleView = (sessionId: string) => roles().get(sessionId)
+    const shown = await renderAgent({ target: { agentNodeId, follow: false }, body: (sessionId) => ({ ...childBodyProps(), roleView, modelLabel: () => sessionServingLabel(roleView(sessionId)) }) }, view, {
+      late, sessionOf: ({ id, status }) => id.endsWith("attempt:1") ? status === "pending" ? undefined : "member-one" : status === "pending" ? undefined : newSession,
+    })
+    shown.type("draft")
+    await shown.render.flush()
+    const textarea = shown.textarea()
+    const transcript = () => descendants(shown.render.renderer.root).find((node) => node instanceof TextRenderable && node.plainText.includes("Transcript of one"))
+    const row = transcript()
+    expect(row).toBeDefined()
+
+    const steps = [frontendView(waiting, phaseBindings(false)), frontendView(startNext(waiting), phaseBindings(false))]
+    if (!reuses) setLate(new Set([newSession]))
+    for (const [index, step] of steps.entries()) {
+      setView(step)
+      await shown.render.flush()
+      if (index === 1 && reuses) break
+      expect(transcript()).toBe(row)
+      expect(shown.textarea()).toBe(textarea)
+      expect(shown.frame()).toContain("> draft")
+      // The agent line and the composer's border both name the model.
+      expect(shown.frame().match(/Sonnet-one/g)).toHaveLength(2)
+      expect(shown.frame()).not.toMatch(/This agent has not started|Loading/)
+      expect(shown.frame().includes("Earlier run 1")).toBe(index === 1)
+      shown.input.onKey({ name: "return" })
+      if (shown.frame().includes("Interrupt")) await shown.press("Interrupt")
+      expect(shown.dispatched).toEqual([])
+      expect(shown.input.text()).toBe("draft")
+    }
+    setLate(new Set<string>())
+    await shown.render.flush()
+    if (reuses) expect(transcript()).toBe(row)
+    else {
+      expect(shown.frame()).toContain("Transcript of two")
+      expect(shown.frame().match(/Sonnet-one/g)).toHaveLength(2)
+      setRoles(new Map([["member-one", serving("Sonnet-one")], ["member-two", serving("Sonnet-two")]]))
+      await shown.render.flush()
+      expect(shown.frame().match(/Sonnet-\w+/g)).toEqual(["Sonnet-two", "Sonnet-two"])
+      expect(shown.frame()).toContain("Earlier run 1")
+    }
+    // An answer that names no model is a real none, so neither place keeps the last one.
+    setRoles(new Map([[newSession, serving()]]))
+    await shown.render.flush()
+    expect(shown.frame()).not.toContain("Sonnet")
+    expect(shown.textarea()).toBe(textarea)
+    shown.input.onKey({ name: "return" })
+    await shown.render.flush()
+    expect(shown.dispatched).toEqual([{ type: "session.send", sessionId: newSession, input: { text: "draft" } }])
+  })
+
   it("names the agent of a phase of one agent by its phase alone and addresses it by its record id", async () => {
     const view = { ...frontendView(startNext(phaseControl(false)), phaseBindings(false)), name: "Phases" }
-    const running = view.tree.nodes.find((node) => node.kind === "agent" && node.disposition === "running")
-    if (running === undefined) throw new Error("a running agent required")
-    const { frame } = await renderAgent({ target: { agentNodeId: running.id } }, () => view)
+    const { frame } = await renderAgent({ target: { agentNodeId: agentOf(view) } }, () => view)
     expect(frame()).toContain("Message implement")
     expect(frame()).toMatch(/│ {2}implement +Running {3}Interrupt +│/)
     expect(frame()).not.toContain("implement › ")
@@ -446,9 +650,7 @@ describe("workflow agent viewer", () => {
   })
 
   it("gives each concurrent agent its own Interrupt, and its own Resume while an interrupt holds it", async () => {
-    const view = frontendView(startNext(startNext(phaseControl(true))), phaseBindings(true))
-    const [first, second] = view.tree.nodes.filter((node) => node.kind === "agent" && node.disposition === "running")
-    if (first?.kind !== "agent" || second?.kind !== "agent") throw new Error("running agents required")
+    const { view, first, second } = pairRun()
     const [live, setLive] = createSignal<readonly WorkflowAgentLive[]>([])
     const startedAt = Date.now() - 20_000
     const { press, dispatched, frame, render } = await renderAgent({ target: { agentNodeId: second.id, follow: false } },

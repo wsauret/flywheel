@@ -3,6 +3,11 @@ import { test } from "node:test"
 import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { buildMemoryHostFixture } from "../../../../test-support/budget-render-test-loader.js"
 import { afterAll } from "bun:test"
+import { createTranscriptStore } from "../../../../../../src/protocol/client/chat/transcript/transcript-store.js"
+import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity.js"
+import { outputCursor, type OutputDelta } from "../../../../../../src/protocol/transcript/output-protocol-types.js"
+import type { HydratedOutputBlockBody } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import { fakeConnection, SESSION, settle } from "../../../../../../tests/unit/protocol/client/chat/transcript/_transcript-store-fixtures.js"
 import { mutationEvidenceFixture } from "../../../../../../tests/fixtures/mutation-evidence-fixture.js"
 
 const originalObserver = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver")
@@ -196,6 +201,76 @@ test("a command that never declares mutations stays a command with its output", 
   } finally {
     row.dispose()
   }
+})
+
+const lines = (count: number, name: string) => Array.from({ length: count }, (_, index) => `${name} ${index}`).join("\n")
+
+for (const change of ["settles", "is read again"] as const) test(`an opened output keeps its node, its Show all and its text when the command ${change} and its text is still read`, async () => {
+  const { content: _content, ...bare } = command
+  const live = lines(30, "live")
+  const before: FrontendToolEntry = change === "settles" ? { ...bare, status: "pending" } : { ...bare, content: live }
+  const after: FrontendToolEntry = { ...bare, contentOmittedLines: 30 }
+  const answer = Promise.withResolvers<HydratedOutputBlockBody>()
+  const window = { startBlockIndex: 0, totalBlocks: 1 }
+  const fake = fakeConnection({ body: () => answer.promise, windows: [
+    { ...window, blocks: [before], streamingToolText: change === "settles" ? { [command.id]: { content: live } } : {} },
+    { ...window, blocks: [after] },
+  ] })
+  const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
+  await settle()
+  const row = fixture.mountToolRow(before, undefined, id => { void store.hydrateBody(id) })
+  const publish = () => {
+    const [block] = store.view.blocks
+    if (block?.kind === "tool") row.publish(block, store.view.bodies[block.id], store.view.streamingToolText[block.id])
+  }
+  store.onChange(publish)
+  publish()
+  try {
+    row.open()
+    row.click("Show all")
+    const output = row.output()
+    assert.ok(output)
+    assert.equal(output.innerHTML, live)
+    if (change === "settles") {
+      const delta: OutputDelta = { visibleMessageCount: 1, blocks: [{ kind: "upsert", index: 0, blockId: blockIdentity(after), block: after }], streamingToolTextOps: [{ kind: "remove", toolUseId: command.id }] }
+      fake.emit({ type: "patch", patch: { cursor: outputCursor(SESSION), position: 101, prevPosition: 100, payload: { kind: "output.delta", delta } } })
+    } else await store.refresh()
+    assert.equal(row.output(), output, "the text on screen stays until its replacement is read")
+    assert.equal(output.innerHTML, live)
+    assert.match(row.text(), /Show less/)
+    assert.equal(row.heading()?.properties["aria-busy"], true, "the earlier text is not shown as the result")
+    assert.equal(row.hydrationRequests(), 1)
+    const result = lines(40, "result")
+    answer.resolve({ blockId: blockIdentity(after), content: result })
+    await settle()
+    assert.equal(row.output(), output)
+    assert.equal(output.innerHTML, result)
+    assert.equal(row.heading()?.properties["aria-busy"], undefined)
+  } finally { row.dispose(); store.dispose() }
+})
+
+for (const failed of [false, true]) test(`Show all keeps the preview of a diff while its patch is read${failed ? ", and when the read fails" : ""}`, async () => {
+  const patch = `@@ -0,0 +1,45 @@\n${Array.from({ length: 45 }, (_, index) => `+line ${index}`).join("\n")}\n`
+  const stored = await mutationEvidenceFixture([{ path: "src/long.ts", patch, lines: 45 }], { windowBytes: 64 * 1024 })
+  await stored.reader.open(command.id, stored.evidence.manifest, { previews: true }).loadFiles()
+  const row = fixture.mountToolRow({ ...command, name: "edit", action: "file_edit", fileChangeKind: "patch", mutationEvidence: stored.evidence }, stored.reader)
+  const shown = () => row.files()[0]!.html.match(/diff-add/g)?.length ?? 0
+  const gate = Promise.withResolvers<void>()
+  try {
+    row.open()
+    const preview = row.files()[0]!.html
+    assert.equal(shown(), 20)
+    stored.holdPatches(gate.promise)
+    if (failed) stored.failPatches("error")
+    row.click("Show all")
+    assert.equal(row.files()[0]!.html, preview, "the rows on screen stay while the patch is read")
+    gate.resolve()
+    await stored.settle()
+    assert.equal(shown(), failed ? 20 : 45)
+    if (failed) assert.match(row.text(), /Could not read the changes: Read service disconnected Retry/)
+    row.click("Show less")
+    assert.equal(row.files()[0]!.html, preview)
+  } finally { row.dispose(); stored.reader.dispose() }
 })
 
 test("an opened row keeps one box for each image of its result while the bytes arrive", () => {

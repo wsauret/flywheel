@@ -63,7 +63,7 @@ export function createModuleDomainMonitor<Domain extends string, Scope extends "
       try {
         const snapshot = await retry.read(() => binding.read(connection, options.ownerId))
         if (disposed) return
-        view = snapshot.view
+        view = binding.settle(view ?? undefined, snapshot.view)
         intake.seed(snapshot.snapshotPosition)
         retry.succeeded()
         emit()

@@ -178,7 +178,8 @@ describe("a line of repeated calls", () => {
         `• Ran 4 commands (1 failed) ▾ ${formatMoment(0)}`, `└ ${single} ×4 (1 failed) ▾`,
         `├ ${single} ▸`, `├ ${single} ▾`, "│ sqlite3 facts 1", "│ result 1", "│", `├ ${single} No such table ▸`, `└ ${single} ▸`,
       ])
-      expect(mounted).toHaveLength(7)
+      // The opened call has separate command and output texts so a rewrap cannot renumber its output.
+      expect(mounted).toHaveLength(8)
       // Indices, because a matcher that fails on renderables prints the whole tree of each.
       expect(rows().map(text => mounted.indexOf(text))).toEqual(mounted.map((_, index) => index))
     } finally { result.renderer.destroy() }

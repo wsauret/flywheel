@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { awaitedWorkStep, workingStep, type AwaitedWorkReading } from "../../../../../src/protocol/client/session/working-step.js"
+import { awaitedWorkStep, workingStep, type AwaitedWorkReading } from "../../../../../../src/orchestration/app-service/projections/catalog/working-step.js"
 
 const words = (reading: Partial<AwaitedWorkReading>) => awaitedWorkStep({ agents: 0, workflows: 0, commands: 0, replies: 0, activity: undefined, name: undefined, ...reading })
 

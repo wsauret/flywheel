@@ -16,6 +16,8 @@ export function createComposerSessionDrafts(options: {
   readonly created: () => boolean
   /** Whether `sessionId`, the shown session or the one shown before it, takes no more input. */
   readonly finished: (sessionId: string | undefined) => boolean
+  /** Whether `next` is a newer run of the agent of `left`, so the draft goes on with it. */
+  readonly continues?: (left: string, next: string) => boolean
   readonly inactive: SessionDrafts["inactive"]
   readonly orphaned?: SessionDrafts["orphaned"]
   readonly read: () => ProtocolChatInputObject
@@ -48,11 +50,15 @@ export function createComposerSessionDrafts(options: {
     const active = options.read()
     options.write({ text: active.text ? `${active.text}\n\n${input.text}` : input.text, attachments: [...active.attachments ?? [], ...input.attachments ?? []] })
   }
-  function transfer(source: string | undefined, chat: string | undefined): void {
-    if (!source || !chat) return
+  /** Moves the draft of `source` to `target`, and answers whether there was one. */
+  function hand(source: string, target: string): boolean {
     const input = options.read()
-    const result = drafts.finish(source, chat, { text: input.text, attachments: input.attachments ?? [] })
-    if (result.moved) { options.write(result.active); options.report() }
+    const result = drafts.finish(source, target, { text: input.text, attachments: input.attachments ?? [] })
+    if (result.moved) options.write(result.active)
+    return result.moved
+  }
+  function transfer(source: string | undefined, chat: string | undefined): void {
+    if (source && chat && hand(source, chat)) options.report()
   }
   /** Hands the draft of `source`, once it finished, to `chat`. While `chat` is unknown the draft waits. */
   function finish(source: string | undefined, chat: string | undefined): void {
@@ -67,6 +73,7 @@ export function createComposerSessionDrafts(options: {
       const active = options.read()
       const kept = drafts.move(next, { text: active.text, attachments: active.attachments ?? [] }, options.created())
       options.write(kept ?? empty)
+      if (left !== undefined && next !== undefined && options.continues?.(left, next)) hand(left, next)
       // A view that follows its item can move on in the update that finishes
       // the session it leaves.
       finish(left, over)

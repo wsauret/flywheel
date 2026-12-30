@@ -11,7 +11,7 @@ import { RowTime } from "../../app/transcript/reading/row-time.js"
 import { actionKey, controlActionKey } from "../../client/action-key.js"
 import { WORKFLOW_CONTROL_TITLES, WorkflowCard } from "./card.js"
 import { useWorkflows } from "./context.js"
-import type { WorkflowReading } from "./inspection.js"
+import { NO_READING, planOf, type WorkflowReading } from "./inspection.js"
 import { workflowSurfaceReads } from "../../../../src/protocol/client/work/workflow/workflow-surface.js"
 import { agentGroupInFlight } from "../../../../src/protocol/client/work/agent-group-summary.js"
 import { CARD_ACTION_COPY, CardActionHeader, type CardAction } from "../../app/transcript/blocks/agents/card-action-header.js"
@@ -24,7 +24,7 @@ export function WorkflowActivity(props: BlockProps) {
   const workflowId = createMemo(() => parseWorkflowLink(block()?.linkUri)?.workflowId)
   // A forked chat's copy follows no run (ARCH-SESSIONS-057): its block is all it draws.
   const ownRun = createMemo(() => block()?.copied ? undefined : workflowId())
-  const [reading, setReading] = createSignal<WorkflowReading>({ detail: undefined, view: undefined, live: [] })
+  const [reading, setReading] = createSignal<WorkflowReading>(NO_READING)
   const key = () => JSON.stringify([props.sessionId, block()?.id])
   const choices = () => client.choices(key())
   const surface = createMemo(() => ({ kind: "card" as const, status: block()?.status ?? "completed", hasChoices: choices() !== undefined, agentModels: workflowRunConfigurable(block()?.status ?? "completed") }),
@@ -47,8 +47,8 @@ export function WorkflowActivity(props: BlockProps) {
     onCleanup(() => clearInterval(timer))
   })
   const outline = createMemo(() => {
-    const view = reading().view
-    return view?.attemptsStatus === "loaded" ? workflowOutline(view, workflowCardCut(block()?.status ?? "completed"), reading().live, reading().detail ?? undefined) : undefined
+    const view = planOf(reading())
+    return view ? workflowOutline(view, workflowCardCut(block()?.status ?? "completed"), reading().live, reading().detail ?? undefined) : undefined
   })
   const card = createMemo(() => {
     const current = block()
@@ -64,7 +64,7 @@ export function WorkflowActivity(props: BlockProps) {
   const roles = untrack(() => props.roleAssignments)
   const controls = () => {
     const status = block()?.status ?? "completed"
-    return workflowCardControls(workflowSurfaceReads(surface()).detail && !childCardFinal(status) ? reading().detail : undefined, active(), status === "paused", reading().view)
+    return workflowCardControls(workflowSurfaceReads(surface()).detail && !childCardFinal(status) ? reading().detail : undefined, active(), status === "paused", planOf(reading()))
   }
   const open = () => { const id = workflowId(); if (id !== undefined) client.open(id) }
   const parts = () => { const current = block(); return current ? workflowCardHeaderParts(current, now()) : [] }
@@ -102,7 +102,7 @@ export function WorkflowActivity(props: BlockProps) {
         const id = workflowId()
         if (id === undefined) return
         if (action.kind === "agent") client.open(id, workflowAgentOpenTarget(action))
-        else if (action.kind === "configure") { const view = reading().view; client.configure(id, view?.attemptsStatus === "loaded" ? workflowAgentRecord(view.tree, action.agentNodeId) : undefined) }
+        else if (action.kind === "configure") client.configure(id, workflowAgentRecord(planOf(reading())?.tree, action.agentNodeId))
         else client.choose(key(), workflowCardChoice(choices(), action, card(), current().status))
       }} />}</Show>
     <Show when={workflowPlanAbsence(reading().detail, { ...current(), card: card() })}>{absence => <div class="group-loading" classList={{ "plan-notice": absence().notice }}>{absence().text}</div>}</Show>

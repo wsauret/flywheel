@@ -6,7 +6,8 @@ import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.jso
 import { createModalStack } from "../../../../src/tui/components/modal-stack.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
-import { openDoctorModal } from "../../../../src/tui/modals/doctor-modal.js"
+import { openDoctorModal } from "../../../../src/tui/hooks/overlays/modals/use-doctor-modal.js"
+import { fakeLanes } from "../../../helpers/fake-lanes.js"
 import { runtimeQuery } from "../../../helpers/runtime-dispatch.js"
 import { testRender } from "../../../helpers/tui-render.js"
 
@@ -18,7 +19,7 @@ test("Doctor wraps and scrolls at 44 columns, checks again on r, and closes even
     reads.push(read)
     return read.promise
   } })
-  openDoctorModal(modal, { query })
+  openDoctorModal(modal, { query, onLane: fakeLanes().onLane })
   const rendered = await testRender(() => (
     <ThemeProvider mode="dark">
       <For each={modal.stack.slice(-1)}>{(entry) => typeof entry.element === "function" ? entry.element() : entry.element}</For>
@@ -28,14 +29,15 @@ test("Doctor wraps and scrolls at 44 columns, checks again on r, and closes even
     await rendered.flush()
     const frame = () => rendered.captureCharFrame()
     const frameRows = () => frame().split("\n").filter(row => row.trim()).length
-    expect(frame()).toContain("Checking…")
+    expect(frame()).toContain("Loading the health report...")
     const pendingRows = frameRows()
     modal.input({ name: "r" })
     expect(reads).toHaveLength(1)
     reads[0]!.reject(new Error("Connection lost"))
     await rendered.flush()
+    expect(frame()).toContain("Could not read the health report:")
     expect(frame()).toContain("Connection lost")
-    expect(frame()).toContain("Check again")
+    expect(frame()).toContain("Retry r")
     const failedRows = frameRows()
     modal.input({ name: "r" })
     reads[1]!.resolve([
@@ -63,7 +65,7 @@ test("Doctor wraps and scrolls at 44 columns, checks again on r, and closes even
     expect(frame()).toContain("Check 16")
     modal.input({ name: "r" })
     await rendered.flush()
-    expect(frame()).toContain("Checking…")
+    expect(frame()).toContain("Updating...")
     modal.input({ name: "escape" })
     reads[3]!.resolve([])
     await rendered.flush()
@@ -83,7 +85,7 @@ test.each([[44, 24], [60, 24], [100, 24], [60, 12]])("Doctor at %i by %i holds t
     const read = Promise.withResolvers<readonly DoctorSection[]>()
     reads.push(read)
     return read.promise
-  } }) })
+  } }), onLane: fakeLanes().onLane })
   const rendered = await testRender(() => (
     <ThemeProvider mode="dark">
       <box width="100%" height="100%" justifyContent="center" alignItems="center">
@@ -94,7 +96,8 @@ test.each([[44, 24], [60, 24], [100, 24], [60, 12]])("Doctor at %i by %i holds t
   const sections = Array.from({ length: 18 }, (_, index) => ({ title: "Check " + index, attention: false, findings: [], details: [] }))
   const rows = () => rendered.captureCharFrame().split("\n").map((line) => line.replace(/[│█▀▄]/g, "").trim())
   /** Each line of the report with its screen row, and the rows of the button and the hints. */
-  const report = () => rows().flatMap((line, row) => /Check \d|Nothing to report|esc close/.test(line) ? [`${row} ${line.replace(/^(Check again|Checking…)\s+r/, "button")}`] : [])
+  const report = () => rows().flatMap((line, row) => /Check \d|Nothing to report|esc close/.test(line) ? [`${row} ${line.replace(/^Check again\s+r/, "button")}`] : [])
+  const border = () => rows().find((line) => line.startsWith("╭")) ?? ""
   const reason = "Flywheel did not respond within 12s. It may be busy or starting up. Try again in a moment."
   try {
     await rendered.flush()
@@ -113,15 +116,15 @@ test.each([[44, 24], [60, 24], [100, 24], [60, 12]])("Doctor at %i by %i holds t
     reads[1]!.reject(new Error(reason))
     await rendered.flush()
     expect(report()).toEqual(place)
-    expect(rows().join(" ")).toContain(`Could not check: ${reason}`)
+    expect(border()).toMatch(/Flywheel did not .* · r retry/)
     modal.input({ name: "r" })
     await rendered.flush()
     expect(report()).toEqual(place)
-    expect(rows().join(" ")).toContain(`Could not check: ${reason}`)
+    expect(border()).toContain("Updating...")
     reads[2]!.resolve(sections.map((section) => ({ ...section })))
     await rendered.flush()
     expect(report()).toEqual(place)
-    expect(rendered.captureCharFrame()).not.toContain("Could not check")
+    expect(border()).not.toMatch(/retry|Updating/)
   } finally {
     modal.clear()
     rendered.renderer.destroy()

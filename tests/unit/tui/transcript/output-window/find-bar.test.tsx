@@ -1,16 +1,19 @@
 /** @jsxImportSource @opentui/solid */
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, jest } from "bun:test"
 import { testRender } from "@opentui/solid"
 import { RowWidthProvider } from "@tui/context/transcript/row-width.js"
 import { ThemeProvider } from "@tui/context/theme.js"
 import { FindBar } from "@tui/transcript/output-window/find-bar.js"
 import { createFindBar, type FindBar as FindBarModel } from "@tui/transcript/output-window/create-find-bar.js"
 
-async function renderBar(width: number) {
+async function renderBar(width: number, failure?: Error) {
   let bar!: FindBarModel
   function Harness() {
     bar = createFindBar({
-      client: { query: async () => ({ matches: [], more: false, openFromBlockIndex: 0, blockCount: 0 }) },
+      client: { query: async () => {
+        if (failure) throw failure
+        return { matches: [], more: false, openFromBlockIndex: 0, blockCount: 0 }
+      } },
       sessionId: () => "s1",
       includeThinking: () => false,
       transcript: () => ({ freshness: () => undefined }),
@@ -35,6 +38,24 @@ describe("FindBar", () => {
       expect(bar.isOpen()).toBe(false)
       expect(bar.focused()).toBe(false)
     } finally { result.renderer.destroy() }
+  })
+
+  it("shows the reason and retry key on the border without covering the pattern or count", async () => {
+    const { result, bar, row } = await renderBar(36, new Error("index closed"))
+    try {
+      jest.useFakeTimers()
+      bar.paste("log")
+      jest.advanceTimersByTime(200)
+      for (let turn = 0; turn < 6; turn++) await Promise.resolve()
+      jest.useRealTimers()
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("index closed · enter retry")
+      expect(row()).toContain("log")
+      expect(row()).toContain("Find failed")
+    } finally {
+      jest.useRealTimers()
+      result.renderer.destroy()
+    }
   })
 
   it.each([80, 44, 36])("keeps the Find field inside a %i column transcript at one width while the status changes", async (width) => {

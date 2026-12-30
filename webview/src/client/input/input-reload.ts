@@ -1,4 +1,4 @@
-import { reconnectBackoffMs } from "../../../../src/protocol/runtime/reconnect-backoff.js"
+import { reconnectBackoffMs } from "../../../../src/protocol/runtime-liveness.js"
 import type { InputReloadCheckpoint } from "./input-reload-checkpoint.js"
 
 /** How long a preparation may show no life after the page returns. A live link

@@ -74,4 +74,24 @@ describe("Button", () => {
       expect(labelSpan().fg.equals(colors.background)).toBe(true)
     } finally { result.renderer.destroy() }
   })
+
+  it("keeps the marker and the columns of a focused action that waits, without its highlight or its press", async () => {
+    const press = mock(() => {})
+    const [waiting, setWaiting] = createSignal(false)
+    const result = await testRender(() => <ThemeProvider mode="dark"><box flexDirection="row"><Button label="Apply" focused waiting={waiting()} onPress={press} /><text>next</text></box></ThemeProvider>, { width: 30, height: 3 })
+    try {
+      await result.renderOnce()
+      const ready = result.captureCharFrame()
+      expect(ready).toContain("> Apply")
+      const background = () => result.captureSpans().lines[0]?.spans.find((span) => span.text.includes("Apply"))?.bg
+      const highlight = background()
+      setWaiting(true)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toBe(ready)
+      expect(highlight && background()?.equals(highlight)).toBe(false)
+      await result.mockMouse.pressDown(1, 0)
+      await result.mockMouse.release(1, 0)
+      expect(press).not.toHaveBeenCalled()
+    } finally { result.renderer.destroy() }
+  })
 })

@@ -1,4 +1,4 @@
-import { hold, IDLE, type Held, type Reading } from "../../../../../src/protocol/client/reading.js"
+import { hold, IDLE, type Held, type Reading } from "../../../../../src/protocol/runtime/reading.js"
 import type { RuntimeAuthStatusSnapshotResult } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { PanelEffortOption, PanelSeat, PanelSettings, WorkspaceReading } from "../../session-settings.js"
 import type { SeatReading } from "./session-seat.js"
@@ -25,7 +25,7 @@ export function createShownReadings(deps: {
   readonly sessionId: () => string | undefined
   readonly auth: () => Pick<AuthMonitor, "reading">
   readonly seat: () => Pick<SeatReading, "seat" | "efforts">
-  readonly workspace: () => WorkspaceReading | undefined
+  readonly workspace: () => Reading<WorkspaceReading>
 }): ShownReadings {
   const auth = heldReading<RuntimeAuthStatusSnapshotResult>()
   const seat = heldReading<PanelSeat>()
@@ -34,18 +34,20 @@ export function createShownReadings(deps: {
   const authStatus = () => auth(scope(), deps.auth().reading)
 
   // The rows keep their identity until a source changes.
-  let settings: { readonly workspace: WorkspaceReading; readonly from: Held<RuntimeAuthStatusSnapshotResult>; readonly held: Held<PanelSettings> } | undefined
+  let settings: { readonly workspace: Reading<WorkspaceReading>; readonly value: WorkspaceReading; readonly from: Held<RuntimeAuthStatusSnapshotResult>; readonly held: Held<PanelSettings> } | undefined
   function panelSettings(): Held<PanelSettings> {
     const workspace = deps.workspace()
     const from = authStatus()
+    // Nothing shows without the workspace's settings, so their failure shows at once, also while the profile is read.
+    if (workspace.kind === "failed") return hold(IDLE, scope(), workspace)
     if (from.kind !== "ready") return from
-    if (workspace === undefined) return { kind: "reading" }
+    if (workspace.kind !== "ready") return hold(IDLE, scope(), workspace)
     if (settings?.workspace === workspace && settings.from === from) return settings.held
     const { profile } = from.value.auth
-    const last = settings?.workspace === workspace && settings.held.kind === "ready" ? settings.held.value : undefined
+    const last = settings?.value === workspace.value && settings.held.kind === "ready" ? settings.held.value : undefined
     const kept = last?.profileId === profile.id && last.profile.displayName === profile.displayName && last.profile.count === profile.availableProfiles.length
-    const { forProfile, ...shared } = workspace
-    settings = { workspace, from, held: { ...from, value: kept ? last : { ...shared, ...forProfile(profile) } } }
+    const { forProfile, ...shared } = workspace.value
+    settings = { workspace, value: workspace.value, from, held: { ...from, newer: from.newer ?? workspace.newer, value: kept ? last : { ...shared, ...forProfile(profile) } } }
     return settings.held
   }
 

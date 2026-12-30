@@ -1,6 +1,5 @@
 import { createAccountFeedLineReader, type AccountFeedChat, type AccountFeedLine, type AccountFeedProject } from "../../rpc/account-feed.js"
-import { MAX_RECONNECT_ATTEMPT, reconnectBackoffMs } from "../../runtime/reconnect-backoff.js"
-import { RUNTIME_LIVENESS_POLICY } from "../../runtime-liveness.js"
+import { MAX_RECONNECT_ATTEMPT, reconnectBackoffMs, RUNTIME_LIVENESS_POLICY } from "../../runtime-liveness.js"
 import { compareNeedingChats, firstPosition, needGroups, needKind, needsPerson, replaceNeedingChat, type NeedingChat, type NeedingChats } from "./needing-chats.js"
 
 /** A known project and its listed chats, in no stated order. */

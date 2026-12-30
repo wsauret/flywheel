@@ -1,5 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
+import type { RuntimeAuthProfileDeletionPreview } from "../../../../../src/protocol/auth/auth-profile-selection-protocol-types.js"
+import { currentHeld } from "../../../../helpers/current-held.js"
 import { describe, expect, it, spyOn } from "bun:test"
 import { type Renderable, ScrollBoxRenderable } from "@opentui/core"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
@@ -123,11 +125,11 @@ describe("AuthModal list scrolling", () => {
 describe("AuthModal profile row", () => {
   it.each(["dark", "light"] as const)("bounds deletion choices and renders disabled and busy states in %s", async (mode) => {
     const candidates = Array.from({ length: 40 }, (_, index) => ({ id: `profile-${index}`, displayName: `Destination ${index} ${"long name ".repeat(10)}` }))
-    const initial = { kind: "profile-delete-confirmation", phase: "ready", id: "work", label: "Work", choice: "cancel", preview: { kind: "choose", source: { id: "work", displayName: "Work" }, candidates } } as const
-    const [view, setView] = createSignal<AuthView>(initial)
-    const [pending, setPending] = createSignal(false)
+    const question = { displayName: "Work", others: candidates.map(({ displayName }) => displayName), choice: "cancel", deleting: false, error: undefined, successorId: undefined, preview: currentHeld<RuntimeAuthProfileDeletionPreview>({ kind: "choose", source: { id: "work", displayName: "Work" }, candidates }) } as const
+    const [view, setView] = createSignal<AuthView>({ kind: "profile-deletion", question })
+    const [busy, setBusy] = createSignal<string>()
     const result = await testRender(() => createComponent(ThemeProvider, { mode, get children() {
-      return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, get view() { return view() }, get profileAttemptPending() { return pending() }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp })
+      return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, get view() { return view() }, get busy() { return busy() }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp })
     } }), { width: 80, height: 20 })
     const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
     try {
@@ -137,16 +139,20 @@ describe("AuthModal profile row", () => {
       expect(result.captureCharFrame()).toContain("> Cancel")
       const scroll = descendants(result.renderer.root).find((node): node is ScrollBoxRenderable => node instanceof ScrollBoxRenderable)!
       expect(scroll.height).toBeLessThan(10)
-      setView({ ...initial, successorId: "profile-39" })
+      setView({ kind: "profile-deletion", question: { ...question, successorId: "profile-39" } })
       await result.renderOnce()
       await result.renderOnce()
       expect(scroll.scrollTop).toBeGreaterThan(0)
       expect(result.captureCharFrame()).toContain("> Destination 39")
       expect(result.captureCharFrame()).not.toContain("Delete (disabled)")
-      setPending(true)
+      const asked = result.captureCharFrame().split("\n").slice(1)
+      setView({ kind: "profile-deletion", question: { ...question, successorId: "profile-39", deleting: true } })
+      setBusy("Deleting...")
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("Deleting...")
-      expect(result.captureCharFrame()).not.toContain("Cancel")
+      const deleting = result.captureCharFrame().split("\n")
+      expect(deleting[0]).toContain("Deleting...")
+      expect(deleting.slice(1)).toEqual(asked)
+      expect(result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("> Cancel"))?.fg.equals(resolveTheme(flywheelTheme, mode).textMuted)).toBe(true)
     } finally { result.renderer.destroy() }
   })
 
@@ -236,7 +242,7 @@ describe("AuthModal provider settings", () => {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "provider-settings", option, target: { kind: "provider", modelTarget: { kind: "singleton", providerId: option.id } }, originCursor: 1 }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
+          view: { kind: "provider-settings", option, target: { kind: "provider", modelTarget: { kind: "singleton", providerId: option.id } } }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
         })
       },
     }), { width: 80, height: 20 })
@@ -271,7 +277,6 @@ describe("AuthModal provider settings", () => {
             kind: "provider-settings",
             option,
             target: { kind: "provider", modelTarget: { kind: "singleton", providerId: option.id } },
-            originCursor: 1,
             freeRoutes: { enabled: true, eligibilityRevision: 2, changing: false },
           },
           rows: [],
@@ -304,7 +309,7 @@ describe("AuthModal provider settings", () => {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "provider-settings", option, target: { kind: "account", account, modelTarget: { kind: "subscription", providerId: option.id, accountCorrelationId: "opaque" } }, originCursor: 1 },
+          view: { kind: "provider-settings", option, target: { kind: "account", account, modelTarget: { kind: "subscription", providerId: option.id, accountCorrelationId: "opaque" } } },
           rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
         })
       },
@@ -337,7 +342,7 @@ describe("AuthModal provider settings", () => {
     const settings = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {
-        return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, view: { kind: "provider-settings", option, target: { kind: "account", account: option.accounts[0]!, modelTarget: { kind: "subscription", providerId: option.id, accountCorrelationId: "opaque" } }, originCursor: 1, attentionPath: "/profile/auth.json" }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp })
+        return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, view: { kind: "provider-settings", option, target: { kind: "account", account: option.accounts[0]!, modelTarget: { kind: "subscription", providerId: option.id, accountCorrelationId: "opaque" } }, attentionPath: "/profile/auth.json" }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp })
       },
     }), { width: 80, height: 20 })
     try {
@@ -375,7 +380,7 @@ describe("AuthModal provider settings", () => {
     const settings = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {
-        return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, view: { kind: "provider-settings", option, target: { kind: "account", account: person, modelTarget: { kind: "subscription", providerId: option.id, accountCorrelationId: "opaque-person" } }, originCursor: 2 }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp })
+        return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, view: { kind: "provider-settings", option, target: { kind: "account", account: person, modelTarget: { kind: "subscription", providerId: option.id, accountCorrelationId: "opaque-person" } } }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp })
       },
     }), { width: 100, height: 20 })
     try {
@@ -396,7 +401,7 @@ describe("AuthModal provider settings", () => {
 
   it("renders wrapped file attention after the profile row", async () => {
     const path = "/a/very/long/profile/directory/whose/authentication/file/path/is/selectable/auth.json"
-    const rows = buildAuthRows([], { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] }, "New sessions", false, undefined, { kind: "malformed", path, message: "The authentication file is malformed." })
+    const rows = buildAuthRows([], { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] }, "New sessions", undefined, { kind: "malformed", path, message: "The authentication file is malformed." })
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {
@@ -463,7 +468,7 @@ describe("AuthModal attention footers", () => {
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {
-        return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, view: { kind: "provider-settings", option, target: { kind: "provider", modelTarget: { kind: "singleton", providerId: option.id } }, originCursor: 1, attentionPath: path }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp })
+        return createComponent(AuthModal, { onAnswerLoginQuestion: () => {}, view: { kind: "provider-settings", option, target: { kind: "provider", modelTarget: { kind: "singleton", providerId: option.id } }, attentionPath: path }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp })
       },
     }), { width: 80, height: 20 })
     try {
@@ -500,7 +505,7 @@ describe("AuthModal subscription rows", () => {
     [1, "warning", "Usage low"],
   ] as const)("warns about usage with a valid login (%i accounts, %s)", async (count, providerStatus, label) => {
     const provider = option([account("one", "personal"), account("two", "work")].slice(0, count))
-    const rows = buildAuthRows([provider], undefined, "New sessions", false, {
+    const rows = buildAuthRows([provider], undefined, "New sessions", {
       kind: "available", profileId: "p", usageGeneration: 1, authorityIncarnation: "a", authorityRevision: 1,
       accounts: [{ providerId: provider.id, providerDisplayName: provider.label, accountCorrelationId: "opaque-one", providerStatus, modes: [] }],
     })

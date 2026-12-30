@@ -1,4 +1,4 @@
-import { shownOf } from "../../../../src/protocol/client/reading.js"
+import { shownOf } from "../../../../src/protocol/runtime/reading.js"
 import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import { mixedPanelSettings } from "../../../test-support/mixed-panel-settings.js"
 import type { ClientContextValue } from "../../app/client-context.js"
@@ -14,9 +14,10 @@ import type { ClientViewState } from "../../client/session/view-state.js"
 import { PersistentPane } from "../../app/screens/persistent-pane.js"
 import { createQuestionInteractions, QuestionPanel } from "../../app/composer/questions/question-panel.js"
 import { SessionNotices } from "../../app/sessions/session-notices.js"
+import { keepRowFocus } from "../../app/controls/row-focus.js"
 import { ProviderModelsSheet } from "../../app/sheets/providers/provider-models-sheet.js"
 import { AgentHeader } from "./screen/agent-header.js"
-import { createWorkflowAgentDescription } from "./agent-description.js"
+import { createWorkflowAgentDescription } from "./screen/agent-description.js"
 import type { WorkflowAgentModel } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import { WorkflowCard } from "./card.js"
 import { workflowCard } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
@@ -31,7 +32,7 @@ import { actionOwner } from "../../app/action-owner-fixture.js"
 import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 
 const tick = async (): Promise<void> => {
-  for (let turn = 0; turn < 8; turn += 1) await Promise.resolve()
+  for (let turn = 0; turn < 30; turn += 1) await Promise.resolve()
 }
 
 const authFor = (providerId: string): RuntimeAuthView => ({
@@ -58,7 +59,7 @@ export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheet
     const root = createElement("root")
     let authStatus: RuntimeAuthStatusSnapshotResult = { snapshotPosition: 1, auth: initialAuth }
     const defaults = authFor("default-provider")
-    const defaultAuthStatus = { snapshotPosition: 1, auth: { ...defaults, profile: { ...defaults.profile, id: "work", displayName: "Work" } } }
+    const defaultAuthStatus = { kind: "ready", value: { snapshotPosition: 1, auth: { ...defaults, profile: { ...defaults.profile, id: "work", displayName: "Work" } } } } as const
     const [state, setState] = createSignal(fakeViewState({ authStatus: currentHeld(authStatus), defaultAuthStatus, sessionId: "chat" }))
     const publishAuth = (next: RuntimeAuthStatusSnapshotResult) => {
       authStatus = next
@@ -142,7 +143,7 @@ export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheet
       actions: fakeClientActions(actionOwner((message) => reports.push(message)), fakeRuntimeSession(), connection),
     })
     Reflect.set(globalThis, "__flywheelStabilityTestClient", client)
-    insert(root, createComponent(ProviderModelsSheet, {}))
+    insert(root, <div ref={keepRowFocus}><ProviderModelsSheet /></div>)
     return {
       dispose() { disposeRoot(); Reflect.deleteProperty(globalThis, "__flywheelStabilityTestClient") },
       ready: tick,
@@ -247,6 +248,8 @@ export function mountWorkflowIdentity(inline = false) {
     let reading: RoleAssignmentView = { assignments: { chat: { model: "wrong-chat", effort: "low" } }, serving: { slot: { kind: "role", roleId: "brief.x.at.agent" }, selection: { model: "worker-model", effort: "high" } } }
     const roleListeners = new Set<(view: RoleAssignmentView | undefined) => void>()
     const [mixed, setMixed] = createSignal(false)
+    /** The readings that a session's roles wait for. */
+    const unread = new Map<string, Set<(view: RoleAssignmentView | undefined) => void>>()
     const actions: unknown[] = []
     insert(root, createComponent(WorkflowCard, {
       get card() { return workflowCard(outline(), { settled: false, size: inline ? "inline" : "full" }) },
@@ -255,11 +258,12 @@ export function mountWorkflowIdentity(inline = false) {
       now: () => 0,
       get sessions() { return new Map(outline().phases.flatMap(phase => phase.agents.flatMap(agent => agent.sessionId === undefined ? [] : [[agent.agentNodeId, agent.sessionId] as const]))) },
       roles: {
-        get: () => reading,
-        subscribe: (id, listener) => { if (id !== "leaf-2") roleListeners.add(listener); listener(reading); return () => { roleListeners.delete(listener) } },
+        get: id => unread.has(id) ? undefined : reading,
+        subscribe: (id, listener) => { const waiting = unread.get(id); if (waiting) { waiting.add(listener); return () => { waiting.delete(listener) } } if (id !== "leaf-2") roleListeners.add(listener); listener(reading); return () => { roleListeners.delete(listener) } },
       },
       get full() { return inline ? undefined : { outline: outline(), chosen: () => undefined, onSelect() {} } },
       onAction(action) { actions.push(action) },
+      pendingModel: () => ({ kind: "ready", value: "pending-model low" }),
     }))
     const row = () => nodes(root).find((node) => String(node.properties.class).startsWith("workflow-card-phase state-running") && textContent(node).includes("survey"))
     return {
@@ -278,6 +282,21 @@ export function mountWorkflowIdentity(inline = false) {
       refresh: async () => { setView((current) => structuredClone(current)); await tick() },
       completeCell: async () => {
         setView((current) => ({ ...current, tree: { ...current.tree, nodes: current.tree.nodes.map((node) => node.id === "leaf" ? { ...node, disposition: "completed" } : node) } }))
+        await tick()
+      },
+      /** Puts the first listed agent at an attempt that waits, or that runs in a session whose roles no one read yet. */
+      attempt: async (sessionId?: string) => {
+        if (sessionId !== undefined) unread.set(sessionId, new Set())
+        const { sessionId: _last, ...base } = attempt
+        const next = { ...base, id: "leaf", definitionId: "survey", briefId: "survey", ...(sessionId === undefined ? { status: "pending" as const } : { sessionId }) }
+        setView((current) => ({ ...current, attempts: current.attempts.map((entry) => entry.id === "leaf" ? next : entry),
+          tree: { ...current.tree, nodes: current.tree.nodes.map((node) => node.id === "leaf" ? { ...node, disposition: sessionId === undefined ? "pending" : "running" } : node) } }))
+        await tick()
+      },
+      answerRoles: async (sessionId: string) => {
+        const waiting = unread.get(sessionId)
+        unread.delete(sessionId)
+        for (const listener of waiting ?? []) listener(reading)
         await tick()
       },
       attention: async (id: string) => {
@@ -461,7 +480,7 @@ export function mountWorkflowAgent() {
     insert(root, createComponent(AgentHeader, {
       agent: createWorkflowAgentDescription({
         host, place: () => ({ kind: "agent", workflowId: "workflow", chatSessionId: "chat", target: { agentNodeId: "leaf", follow: true }, origin: "card" }), model,
-        reading: () => ({ detail: undefined, view: { attemptsStatus: "loaded", name: "Map Run", attempts: [], tree: { nodes: [] } }, live: live() }),
+        reading: () => ({ detail: undefined, plan: currentHeld({ attemptsStatus: "loaded", name: "Map Run", attempts: [], tree: { nodes: [] } }), live: live() }),
       }),
       back() {}, move() {}, history() {},
     }))

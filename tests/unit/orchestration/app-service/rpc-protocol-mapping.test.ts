@@ -232,8 +232,8 @@ describe("Runtime protocol RPC mapping", () => {
     const rows = { attempts: [], cursor: 0, status: "idle", mutationLog: [] }
     expect<unknown>(Schema.decodeUnknownSync(WorkflowRowsSchema)(rows)).toEqual(rows)
     expect(() => Schema.decodeUnknownSync(WorkflowViewSchema)(rows)).toThrow()
-    expect<unknown>(decode(patch({ attempts: [], attemptsStatus: "unavailable" }))).toEqual(patch({ attempts: [], attemptsStatus: "unavailable" }))
-    expect(() => decode(patch({ attempts: queue.attempts, attemptsStatus: "unavailable" }))).toThrow()
+    expect<unknown>(decode(patch({ attemptsStatus: "failed", reason: "unreadable" }))).toEqual(patch({ attemptsStatus: "failed", reason: "unreadable" }))
+    expect(() => decode(patch({ attemptsStatus: "failed" }))).toThrow()
     expect(() => decode(patch({ ...queue, attempts: [{ ...queue.attempts[0], status: "conditional" }] }))).toThrow()
   })
 

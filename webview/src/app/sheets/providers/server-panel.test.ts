@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import type { RuntimeAuthLoginResult } from "../../../../../src/protocol/auth/auth-login-protocol-types.js"
 import { mountProviderBrowserLogin } from "./providers-sheet-loader-fixture.js"
 
 const OLLAMA_ROW = { providerId: "ollama", kind: "singleton", source: "keyless", expired: false, modelCapable: true, loginMethod: "none", statusRank: 50, group: "model", displayName: "ollama", accounts: [], server: { id: "ollama", section: "local_providers", api: "chat-completions", removable: true } } as const
@@ -207,4 +208,52 @@ test("a server without a key offers Remove alone, also when its entry is misconf
     mounted.publishProviders([{ ...REJECTED_BOX_ROW, server: { id: "box", section: "custom_providers", removable: false } }])
     assert.deepEqual(buttons("[local_providers.box]"), [], "an entry whose key the profile holds is fixed first")
   } finally { mounted.dispose() }
+})
+
+test("the status of Add server has a permanent place under the button, so no answer moves the button", async () => {
+  const mounted = mountProviderBrowserLogin(undefined, [], undefined, undefined, undefined, undefined, { suggestion: null, add: () => ({ ok: false, error: "Could not connect." }) })
+  try {
+    mounted.clickButton(ADD_SERVER)
+    const status = () => mounted.elements().find((node) => node.tag === "p" && node.properties.role === "status")
+    const line = status()
+    assert.ok(line)
+    assert.match(line.textContent, /Looking for a server/)
+    const all = mounted.elements()
+    assert.ok(all.indexOf(line) > all.findIndex((node) => node.tag === "button" && node.properties.type === "submit"))
+    await mounted.ready()
+    assert.equal(line.textContent, "")
+    assert.equal(status(), line)
+    mounted.typeServerAddress("http://localhost:1234")
+    mounted.submit()
+    await mounted.ready()
+    assert.equal(line.textContent, "Could not connect.")
+    assert.equal(status(), line)
+  } finally { mounted.dispose() }
+})
+
+test("Add server keeps its address and half-typed key while a login that the runtime asked for runs, fails, or is cancelled", async () => {
+  const question = { questionId: "login-1", providerId: "chatgpt", instanceId: "one", profileId: "personal", profileDisplayName: "Personal", providerDisplayName: "ChatGPT", accountDisplayName: "Account one" }
+  for (const end of ["fail", "cancel"] as const) {
+    const answer = Promise.withResolvers<RuntimeAuthLoginResult>()
+    const mounted = mountProviderBrowserLogin(undefined, [], { question, response: answer.promise, manualResponse: answer.promise }, undefined, undefined, undefined, { suggestion: null, add: () => ({ ok: false, needsKey: true, error: "The server needs an API key." }) })
+    try {
+      await mounted.ready()
+      mounted.clickButton(ADD_SERVER)
+      await mounted.ready()
+      mounted.typeServerAddress("https://llm.corp.example")
+      mounted.submit()
+      await mounted.ready()
+      mounted.typeKey("half-ty")
+      const fields = [mounted.field("Server address"), mounted.field("API key")]
+      mounted.focus({ kind: "reconnect-account", question })
+      assert.match(mounted.text(), /Connect ChatGPT/)
+      if (end === "cancel") mounted.clickButton("Cancel")
+      else answer.reject(new Error("offline"))
+      await mounted.ready()
+      assert.doesNotMatch(mounted.text(), /Connect ChatGPT/)
+      assert.ok(mounted.field("Server address") === fields[0] && mounted.field("API key") === fields[1], end)
+      assert.deepEqual(fields.map((field) => field?.properties.value), ["https://llm.corp.example", "half-ty"])
+      assert.ok(fields.every((field) => !field?.closest("[hidden]")))
+    } finally { mounted.dispose() }
+  }
 })

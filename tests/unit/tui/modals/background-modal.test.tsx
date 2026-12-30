@@ -28,7 +28,7 @@ const commandRow: BackgroundWorkRow = {
   stop: { sessionId: "chat", toolUseId: "tool-review" },
 }
 const command: BackgroundIndexEntry = { row: commandRow, depth: 0, dimmed: false }
-const MODAL_ACTIONS = { hasOutput: false, navigationRevision: 0, hasWork: true, filter: "active" as const, empty: "No active background work · a shows all", onClose: () => {}, onRowClick: () => {}, onStopClick: () => {}, onFilter: () => {}, onCancelAnswer: () => {} }
+const MODAL_ACTIONS = { togglesOutput: () => false, navigationRevision: 0, hasWork: true, filter: "active" as const, empty: "No active background work · a shows all", onClose: () => {}, onRowClick: () => {}, onStopClick: () => {}, onFilter: () => {}, onCancelAnswer: () => {} }
 
 const entry = (fields: Partial<BackgroundWorkRow>, depth = 0): BackgroundIndexEntry => {
   const row = { ...commandRow, ...fields }
@@ -321,7 +321,7 @@ describe("BackgroundModal", () => {
     const result = flattenWithCategories(entries.map((value) => ({ id: value.row.id, title: value.row.title, value })), false)
     const rendered = await testRender(() => <ThemeProvider mode="dark">
       <box width="100%" height="100%" alignItems="center" justifyContent="center">
-        <BackgroundModal {...MODAL_ACTIONS} result={result} cursor={cursor()} hasOutput={cursor() === 0} tail={() => undefined} />
+        <BackgroundModal {...MODAL_ACTIONS} result={result} cursor={cursor()} togglesOutput={() => cursor() === 0} tail={() => undefined} />
       </box>
     </ThemeProvider>, { width, height })
     try {

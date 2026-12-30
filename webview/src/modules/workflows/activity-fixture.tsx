@@ -1,10 +1,13 @@
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import { mountAgentGroup } from "../../app/transcript/render-ownership-fixture.js"
-import { fakeClient, fakeRuntimeSession, fakeWebModuleHost } from "../../app/client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakeRuntimeSession, fakeWebModuleHost } from "../../app/client-context-fixture.js"
 import type { WebModuleClient, WebModuleClientHost } from "../../web-module-client.js"
 import { WorkflowsProvider, type WorkflowsClient } from "./context.js"
 import { WorkflowActivity } from "./activity.js"
-import { createRoot, createSignal, getOwner, onCleanup, runWithOwner } from "solid-js"
+import { ClientContext } from "../../app/client-context.js"
+import { PersistentPane } from "../../app/screens/persistent-pane.js"
+import { Composer } from "../../app/composer/composer.js"
+import { createComponent, createRoot, createSignal, getOwner, onCleanup, runWithOwner } from "solid-js"
 import type { ScreenStackNavigation } from "../../app/screens/screen-stack.js"
 import { sessionOf } from "../../client/session/navigation/history-place.js"
 import { createRuntimeSession } from "../../client/session/session.js"
@@ -13,10 +16,11 @@ import { memoryNavigation } from "../../test-support/browser-history-fixture.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { createElement, insert, MemoryElement, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
-import { ClientContext } from "../../app/client-context.js"
 import { ClientExtensionsProvider } from "../../app/client-extensions.js"
 import { Toolbar } from "../../app/toolbar/toolbar.js"
 import { workflowsWeb } from "./index.js"
+import { READING } from "../../../../src/protocol/runtime/reading.js"
+import { NO_READING } from "./inspection.js"
 import type { WorkflowCardChoices } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
 
 type PopListener = Parameters<ScreenStackNavigation["addPopStateListener"]>[0]
@@ -27,8 +31,14 @@ interface PageGlobals {
   readonly window: { readonly addEventListener: PopRegistration; readonly removeEventListener: PopRegistration }
 }
 
+/** What the composer asks of a page. */
+const COMPOSER_GLOBALS = {
+  document: { addEventListener() {}, removeEventListener() {} }, matchMedia: () => ({ matches: false }),
+  MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} },
+}
+
 /** Puts `values` in place of the globals of the same names, until the returned call. */
-function replaceGlobals(values: PageGlobals | { readonly document: object; readonly Node: object }): () => void {
+function replaceGlobals(values: PageGlobals | typeof COMPOSER_GLOBALS | { readonly document: object; readonly Node: object }): () => void {
   const replaced = Object.keys(values).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
   for (const [name, value] of Object.entries(values)) Object.defineProperty(globalThis, name, { configurable: true, value })
   return () => {
@@ -111,6 +121,22 @@ export function mountWorkflowPlaces(connection: RuntimeConnection) {
           },
         }
       },
+      /** Draws the whole pane as the page composes it, with the real composer and the real actions. */
+      drawPane() {
+        const restore = replaceGlobals(COMPOSER_GLOBALS)
+        const root = createElement("pane")
+        const reports: string[] = []
+        const pane = runWithOwner(owner, () => {
+          const actions = fakeClientActions({}, session, connection)
+          const context = fakeClient({ state, connection, actions, report: (_severity, message) => { reports.push(message) } })
+          insert(root, createComponent(ClientContext.Provider, { value: context, get children() {
+            return client.provide(() => <PersistentPane active={true} takeover={undefined}>{client.header()}{client.surface()}<Composer register={() => {}} input={client.input} /></PersistentPane>)
+          } }))
+          return { composerHidden: () => client.coversConversation() || client.input()?.hidden === true }
+        })
+        if (!pane) throw new Error("The page has no owner")
+        return { ...pane, reports, restore, root, elements: () => nodes(root) }
+      },
       /** Draws the page's session header over the module, in a pane too narrow for the module's own header. */
       drawNarrowHeader() {
         const root = createElement("pane")
@@ -148,8 +174,8 @@ export function mountWorkflowActivity(initial: Extract<FrontendOutputBlock, { ki
   const context: WorkflowsClient = {
     choices: key => choices().get(key), choose: (key, value) => setChoices(current => new Map(current).set(key, value)),
     host, place: () => undefined, control: options?.control ?? (() => {}), open: id => { openedWorkflows.push(id) },
-    configure: (id, definitionId) => { configured.push(definitionId ?? id) }, models: { pendingLabel: () => undefined },
-    subscribe: options?.subscribe ?? ((_id, notify) => { notify({ detail: undefined, view: undefined, live: [] }); return Object.assign(() => {}, { update() {} }) }),
+    configure: (id, definitionId) => { configured.push(definitionId ?? id) }, models: { pendingLabel: () => READING },
+    subscribe: options?.subscribe ?? ((_id, notify) => { notify(NO_READING); return Object.assign(() => {}, { update() {} }) }),
   }
   const extension: WebModuleClient = {
     provide: render => render(), header: () => undefined, surface: () => undefined, input: () => undefined, coversConversation: () => false, openUri: () => false, move: () => false, back: () => false,

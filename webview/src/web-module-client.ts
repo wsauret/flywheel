@@ -1,6 +1,7 @@
 import type { Accessor, Component, JSX } from "solid-js"
 import type { RuntimeConnection } from "../../src/protocol/client/runtime/connection.js"
 import type { FrontendOutputBlock } from "../../src/protocol/runtime/app-service-types.js"
+import type { Held } from "../../src/protocol/runtime/reading.js"
 import type { ClientViewState } from "./client/session/view-state.js"
 import type { ClientActions } from "./client/actions.js"
 import type { RuntimeSession } from "./client/session/session.js"
@@ -31,10 +32,22 @@ export interface ConversationInput {
   readonly placeholder: string
   readonly wordsOnly: boolean
   readonly hidden: boolean
+  /** Whether the runtime has not said yet that the shown agent takes a message.
+   *  The box stays editable, and nothing in it acts. */
+  readonly waiting?: boolean
+  /** Whether a runner holds the shown agent, so its status arrives if it is
+   *  still unread. False for an agent that the runtime has no status for. */
+  readonly statusDue?: boolean
+  /** The reading that names the shown agent. Above the box, also a hidden one,
+   *  the composer says why that reading was not updated, with Retry. */
+  readonly source?: { readonly reading: Held<unknown>; readonly retry: () => void }
   /** Whether `sessionId`, the shown session or the one that the view just moved
    *  on from, completed and reads no more input, so its unsent draft goes to the
    *  chat that the view returns to. Absent when the module completes no session. */
   readonly finished?: (sessionId: string) => boolean
+  /** Whether `next` is a newer run of the agent of `left`, which takes over
+   *  the unsent draft. */
+  readonly continues?: (left: string, next: string) => boolean
 }
 
 export interface WebModuleClient {

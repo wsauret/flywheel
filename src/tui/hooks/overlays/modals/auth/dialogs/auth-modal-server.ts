@@ -114,7 +114,7 @@ export function createAuthModalServer(deps: AuthModalServerDeps) {
     const submitted = ++generation
     const profile = current.kind === "key" ? current.profile : deps.profile()
     const credential = current.kind === "key" ? { apiKey: Redacted.make(key()), profileId: current.profile.id } : undefined
-    setDialog(current.kind === "key" ? { ...current, checking: true } : { kind: "address", phase: "checking", found: current.found })
+    setDialog(current.kind === "key" ? { ...current, checking: true } : { ...current, phase: "checking" })
     const failed = (error: string) => {
       if (submitted !== generation) deps.showToast({ message: error, variant: "error" })
       else if (current.kind === "key") setDialog({ ...current, answer: { text: error, problem: true } })

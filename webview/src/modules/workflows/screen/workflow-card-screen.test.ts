@@ -332,6 +332,78 @@ test("a section keeps its heading when an earlier phase gains a model", async ()
   } finally { mounted.dispose() }
 })
 
+const MODEL_SLOT = { kind: "role", roleId: "brief:build" } as const
+const UNSET = { kind: "absent" } as const
+
+test("workflow Models of another profile holds the old rows without their actions, and drops them when the new ones cannot be read", async () => {
+  const settle = () => new Promise<void>(resolve => { setImmediate(resolve) })
+  const running = workflowDetail({ workflowId: "run-42", workflowState: "running", auth: AUTH })
+  const work = { ...running, auth: { ...AUTH, profile: { ...AUTH.profile, id: "work", displayName: "Work" } } }
+  let read: PromiseWithResolvers<void> | undefined
+  let options: PromiseWithResolvers<void> | undefined
+  let model = "home-model"
+  let reads = 0
+  let optionReads = 0
+  const mounted = fixture.mountRunModels({
+    queries: {
+      "workflow.modelRecords": async () => { reads += 1; await read?.promise; return { records: [{ phaseId: "plan", definitionId: "build", roleId: MODEL_SLOT.roleId }] } },
+      modelAssignments: () => [{ slot: MODEL_SLOT, label: "build", model, effort: "low", modelSource: "explicit", matchesInheritedPair: false, configured: UNSET }],
+      modelOptions: async () => { optionReads += 1; await options?.promise; return [] },
+    },
+    mutations: { "auth.catalog.refresh": () => ({ ok: true }) },
+  }, running)
+  const rows = () => [mounted.button("build"), mounted.button("Reset all")]
+  const press = () => { for (const row of rows()) row?.click() }
+  try {
+    await settle()
+    assert.equal(reads, 1, "a held detail names the profile before the first read")
+    const shown = rows()
+    assert.ok(shown.every(row => row !== undefined))
+
+    // The options of the old profile are on their way when the profile changes.
+    options = Promise.withResolvers()
+    mounted.button("build")?.click()
+    await settle()
+    assert.equal(optionReads, 1)
+    read = Promise.withResolvers()
+    model = "work-model"
+    mounted.publish(work)
+    options.resolve()
+    await settle()
+    assert.deepEqual(rows(), shown)
+    assert.match(mounted.text(), /home-model low.*Updating…|Updating….*home-model low/)
+    press()
+    await settle()
+    assert.equal(optionReads, 1, "a row of the old profile opened")
+    assert.equal(mounted.confirmations.length, 0, "Reset all acted on the old profile's rows")
+    read.resolve()
+    await settle()
+    assert.deepEqual(rows(), shown)
+    assert.match(mounted.text(), /work-model low/)
+    assert.doesNotMatch(mounted.text(), /Updating…/)
+
+    // A page of options belongs to the profile that it was opened under.
+    mounted.button("build")?.click()
+    await settle()
+    assert.match(mounted.text(), /Model for build/)
+    read = Promise.withResolvers()
+    mounted.publish(running)
+    await settle()
+    assert.match(mounted.text(), /Models of this workflow/)
+    read.reject(new Error("offline"))
+    await settle()
+    assert.deepEqual(rows(), [undefined, undefined])
+    assert.match(mounted.text(), /Could not read this workflow's models: offline/)
+    read = undefined
+    model = "home-model"
+    mounted.button("Retry")?.click()
+    await settle()
+    assert.match(mounted.text(), /home-model low/)
+    press()
+    await settle()
+    assert.equal(optionReads, 3)
+  } finally { mounted.dispose() }
+})
 test("workflow Models leads with the profile while the run can start agents and another profile exists, also when it lists no agent", async () => {
   const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
   const writes: unknown[] = []

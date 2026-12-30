@@ -112,7 +112,7 @@ test("Doctor stays open on the phone through a slow read, a disconnect and a ret
   try {
     await settle()
     mounted.command({ type: "openSurface", surface: "doctor" })
-    const button = mounted.elements().find(node => node.tag === "button" && mounted.textOf(node) === "Check again")
+    const button = mounted.elements().find(node => node.properties.class === "ghost-text doctor-check")
     assert.ok(button && typeof button.properties.onClick === "function")
     const sheet = button.closest(".sheet")
     assert.ok(sheet)
@@ -186,5 +186,39 @@ test("Doctor keeps the empty line of a section through an equal report and repla
     await settle()
     assert.equal(empty(), undefined)
     assert.ok(mounted.elements().some(node => node.tag === "div" && mounted.textOf(node) === "Sign in again."))
+  } finally { mounted.dispose() }
+})
+
+test("Doctor keeps a failure and the report under it in place until the next check answers", async () => {
+  const reads: PromiseWithResolvers<readonly DoctorSection[]>[] = []
+  const connection = fakeRuntimeConnection({ queries: { doctorReport: () => {
+    const read = Promise.withResolvers<readonly DoctorSection[]>()
+    reads.push(read)
+    return read.promise
+  } } })
+  const mounted = mountAppReadiness({ chat: true, connection })
+  try {
+    await settle()
+    mounted.command({ type: "openSurface", surface: "doctor" })
+    reads[0]!.resolve([{ title: "Logins", attention: false, findings: [], details: [] }])
+    await settle()
+    const again = mounted.elements().find(node => node.tag === "button" && mounted.textOf(node) === "Check again")
+    const section = mounted.elements().find(node => node.properties.class === "doctor-section")
+    assert.ok(again && section)
+    const above = () => section.parentNode?.children.slice(0, section.parentNode.children.indexOf(section)).map(mounted.textOf).join("")
+    again.click()
+    reads[1]!.reject(new Error("Check timed out"))
+    await settle()
+    const failure = () => mounted.elements().findLast(node => node.tag !== undefined && /Check timed out/.test(mounted.textOf(node)))
+    const line = failure()
+    assert.ok(line)
+    assert.equal(above(), "", "a failure takes no room above the report")
+    again.click()
+    assert.equal(failure(), line)
+    assert.ok(section.isConnected)
+    reads[2]!.resolve([{ title: "Logins", attention: false, findings: [], details: [] }])
+    await settle()
+    assert.equal(failure(), undefined)
+    assert.ok(section.isConnected)
   } finally { mounted.dispose() }
 })

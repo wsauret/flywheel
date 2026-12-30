@@ -7,7 +7,7 @@ import { MODAL_FRAME_CLOSE_WIDTH, MODAL_FRAME_HORIZONTAL_INSET, ModalFrame, moda
 import { READING_RETRY_HOTKEY } from "@tui/components/modal/reading-retry"
 import { displayWidth, truncateToWidth, useWrappedLineCount } from "@tui/terminal/text"
 import { BOLD } from "@tui/terminal/text-attributes"
-import { createEffect, createMemo, createSignal, For, Index, Match, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, Index, Match, Show, Switch } from "solid-js"
 import { ModalSelect } from "../../components/modal/select/modal-select.js"
 import type { FilteredResult } from "../../components/modal/select/modal-select-types.js"
 import { refusalReason, type SettingsView, type SettingsVisibleRow } from "./settings-modal-types.js"
@@ -16,15 +16,18 @@ import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { MODAL_CONTROL_COPY, MODAL_FRAME_WIDTHS } from "../../components/modal/modal-copy.js"
 import { ControlledTextField } from "../../components/controls/controlled-text-field.js"
 import { useKeyedListScroll } from "../../components/modal/scroll/use-keyed-list-scroll.js"
+import { ProfileDeletionQuestionView, profileDeletionReading } from "../auth/profile-deletion-question.js"
 import { fittedScopeMark, scopeMarkText } from "./scope-mark.js"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
-import type { Held } from "../../../protocol/client/reading.js"
+import type { Held } from "../../../protocol/runtime/reading.js"
 import { SETTINGS_INDEX } from "../../../protocol/settings/setting-catalog.js"
 interface SettingsModalProps {
   cursor: number
   /** The auth behind the rows. The frame's border says that it is read, or why it failed with the key that retries. */
   auth?: Held<unknown>
   view: SettingsView
+  /** The write that runs, which the border names in place of the auth. */
+  busy?: string | undefined
   onClose: () => void
   onEditBlur?: () => void
   onActivate: (index: number) => void
@@ -43,6 +46,7 @@ export function SettingsModal(props: SettingsModalProps) {
     if (view.kind === "multiselect") return [MODAL_CONTROL_COPY.settings.multiselect, ""]
     if (view.kind === "single-select") return [MODAL_CONTROL_COPY.settings.singleSelect, view.hotkeyHint ?? ""]
     if (view.kind === "confirmation") return [MODAL_CONTROL_COPY.settings.confirmation]
+    if (view.kind === "profile-deletion") return [MODAL_CONTROL_COPY.profileDeletion]
     if (view.kind === "list") {
       if (view.rows.length === 0) return [view.label ? MODAL_CONTROL_COPY.settings.emptyTopic : MODAL_CONTROL_COPY.settings.empty]
       if (view.rows.some(row => row.kind === "group")) return [MODAL_CONTROL_COPY.settings.topics]
@@ -124,6 +128,8 @@ export function SettingsModal(props: SettingsModalProps) {
     const path = `${KERNEL_COMMAND_NAMES.settings} › ${label}`
     return displayWidth(path) <= titleRoom() ? path : truncateToWidth(label, titleRoom())
   })
+  const reading = () => props.view.kind === "profile-deletion" ? profileDeletionReading(props.view.question)
+    : props.auth && { of: props.auth, what: "the active profile", retryHotkey: READING_RETRY_HOTKEY }
   const [scrollboxRef, setScrollboxRef] = createSignal<ScrollBoxRenderable>()
   const listLines = () => viewport() * rowHeight()
   useKeyedListScroll({
@@ -135,7 +141,7 @@ export function SettingsModal(props: SettingsModalProps) {
 
   return (
     <ModalFrame
-      title={title()} width={modalWidth()} reading={props.auth && { of: props.auth, what: "the active profile", retryHotkey: READING_RETRY_HOTKEY }} onClose={() => props.onClose()} onMouseDown={props.onEditBlur}
+      title={title()} width={modalWidth()} busy={props.busy} reading={reading()} onClose={() => props.onClose()} onMouseDown={props.onEditBlur}
       back={props.view.kind === "list" && props.view.back ? { label: "Back", onPress: props.view.back } : undefined}
       titleAccessory={counter() ? <text fg={theme.textMuted}>{counter()}</text> : undefined}
     >
@@ -210,7 +216,10 @@ export function SettingsModal(props: SettingsModalProps) {
           )}
         </Match>
         <Match when={props.view.kind === "confirmation" ? props.view : null}>
-          {(view) => <SettingsConfirmation view={view()} question={longQuestion()} maxHeight={listMaxHeight()} />}
+          {(view) => <SettingsConfirmation view={view()} question={longQuestion()} />}
+        </Match>
+        <Match when={props.view.kind === "profile-deletion" ? props.view : null}>
+          {(view) => <ProfileDeletionQuestionView question={view().question} maxHeight={listMaxHeight()} />}
         </Match>
       </Switch>
     </ModalFrame>
@@ -305,40 +314,26 @@ function SettingsEditor(props: { view: Extract<SettingsView, { kind: "edit" }>; 
         <ControlledTextField presentation={props.view.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder={props.view.current} width={props.width} textColor={theme.text} placeholderColor={theme.textMuted} />
       </box>
       <text fg={theme.error} wrapMode="word">{props.view.error ?? " "}</text>
-      <ModalFooter rows={[props.view.saving ? "Saving..." : props.view.action ? MODAL_CONTROL_COPY.settings.action : MODAL_CONTROL_COPY.settings.edit]} align="left" />
+      <ModalFooter rows={[props.view.action ? MODAL_CONTROL_COPY.settings.action : MODAL_CONTROL_COPY.settings.edit]} align="left" />
     </box>
   )
 }
 
-function SettingsConfirmation(props: { view: Extract<SettingsView, { kind: "confirmation" }>; question: string | undefined; maxHeight: number }) {
+function SettingsConfirmation(props: { view: Extract<SettingsView, { kind: "confirmation" }>; question: string | undefined }) {
   const { theme } = useTheme()
-  const selection = () => "phase" in props.view ? props.view : undefined
-  const candidates = () => selection()?.candidates ?? []
-  const [scroll, setScroll] = createSignal<ScrollBoxRenderable>()
-  const cursor = () => candidates().findIndex((candidate) => candidate.id === selection()?.selectedId)
-  const height = () => Math.min(candidates().length, Math.max(1, props.maxHeight - 8))
-  const disabled = () => selection()?.phase === "loading" || (candidates().length > 0 && selection()?.selectedId === undefined)
-  useKeyedListScroll({ scrollbox: scroll, keys: () => candidates().map((candidate) => candidate.id), cursor, anchor: cursor, height })
+  const color = (choice: "cancel" | "confirm") => props.view.choice === choice ? theme.primary : theme.text
+  const marker = (choice: "cancel" | "confirm") => props.view.choice === choice ? "> " : "  "
   return (
     <box flexDirection="column" gap={1}>
       <box flexDirection="column">
         <Show when={props.question}>{(question) => <text fg={theme.text} attributes={BOLD} wrapMode="word">{question()}</text>}</Show>
         <text fg={theme.text} wrapMode="word">{props.view.message}</text>
       </box>
-      <Show when={candidates().length > 0}>
-        <text fg={theme.textMuted}>Move sessions to (required, Up/Down to choose)</text>
-        <scrollbox ref={setScroll} height={height()} scrollbarOptions={{ visible: false }}>
-          <For each={candidates()}>{(candidate) => <text fg={candidate.id === selection()?.selectedId ? theme.primary : theme.text} wrapMode="none" overflow="hidden">{candidate.id === selection()?.selectedId ? "> " : "  "}{candidate.displayName}</text>}</For>
-        </scrollbox>
-      </Show>
-      <Show when={selection()?.error}><text fg={theme.error} wrapMode="word">{selection()?.error}</text></Show>
-      <Show when={!selection()?.pending} fallback={<text fg={theme.textMuted}>Deleting...</text>}>
-        <box flexDirection="row" gap={2}>
-          <text fg={props.view.choice === "cancel" ? theme.primary : theme.text}>{props.view.choice === "cancel" ? "> " : "  "}Cancel</text>
-          <text fg={disabled() ? theme.textMuted : props.view.choice === "confirm" ? theme.primary : theme.text}>{props.view.choice === "confirm" ? "> " : "  "}{props.view.actionLabel}{disabled() ? " (disabled)" : ""}</text>
-        </box>
-        <ModalFooter rows={[MODAL_CONTROL_COPY.settings.confirmation]} align="left" />
-      </Show>
+      <box flexDirection="row" gap={2}>
+        <text fg={color("cancel")}>{marker("cancel")}Cancel</text>
+        <text fg={color("confirm")}>{marker("confirm")}{props.view.actionLabel}</text>
+      </box>
+      <ModalFooter rows={[MODAL_CONTROL_COPY.settings.confirmation]} align="left" />
     </box>
   )
 }

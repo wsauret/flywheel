@@ -1,11 +1,11 @@
-import { createRoot, createSignal } from "solid-js"
+import { batch, createRoot, createSignal } from "solid-js"
 
-import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
+import type { FrontendToolEntry, FrontendToolStreamingText } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { createBlockDisclosure } from "../block-disclosure.js"
 import { Block } from "../blocks.js"
 import { presentedBlock } from "../../../../client/session/residents/presented-block-fixture.js"
 import { createElement, insert, nodes, textContent } from "../../../../test-support/render-ownership-host-fixture.js"
-import type { HydratedOutputBlockBody } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import type { ResidentBody } from "../../../../../../src/protocol/client/chat/transcript/transcript-view.js"
 import type { MutationEvidenceReader } from "../../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 
 type HostNode = ReturnType<typeof createElement>
@@ -16,11 +16,12 @@ function withoutRowMeta(node: HostNode): HostNode {
 
 /** Mounts one tool row in the in-memory host with an entry the test repaves,
  *  the way a background command's row changes when it settles. */
-export function mountToolRow(entry: FrontendToolEntry, evidenceReader?: MutationEvidenceReader) {
+export function mountToolRow(entry: FrontendToolEntry, evidenceReader?: MutationEvidenceReader, onHydrate?: (id: string) => void) {
   const root = createElement("root")
   const disclosure = createBlockDisclosure()
   const [block, setBlock] = createSignal(entry)
-  const [hydratedBody, setBody] = createSignal<HydratedOutputBlockBody>()
+  const [hydratedBody, setBody] = createSignal<ResidentBody>()
+  const [streaming, setStreaming] = createSignal<FrontendToolStreamingText>()
   const openedPaths: string[] = []
   let hydrationRequests = 0
   const dispose = createRoot((disposeRoot) => {
@@ -30,10 +31,11 @@ export function mountToolRow(entry: FrontendToolEntry, evidenceReader?: Mutation
         sessionId="session-1"
         disclosure={disclosure}
         body={hydratedBody()}
+        streaming={streaming()}
         mutationEvidence={evidenceReader}
         canOpenFiles={true}
         onOpenFile={path => { openedPaths.push(path) }}
-        onHydrate={() => { hydrationRequests += 1 }}
+        onHydrate={id => { hydrationRequests += 1; onHydrate?.(id) }}
         onTerminateBackground={() => {}}
         onDetachBash={() => {}}
         working={() => false}
@@ -53,6 +55,9 @@ export function mountToolRow(entry: FrontendToolEntry, evidenceReader?: Mutation
     imageBoxes: () => nodes(root).filter(node => node.tag === "button" && node.properties.class === "image-box"),
     images: () => nodes(root).filter(node => node.tag === "img"),
     settle: (next: FrontendToolEntry) => setBlock(next),
+    /** One publication of the transcript, as the page takes it from the store. */
+    publish: (next: FrontendToolEntry, body: ResidentBody | undefined, live: FrontendToolStreamingText | undefined) => batch(() => { setBlock(next); setBody(() => body); setStreaming(() => live) }),
+    heading: () => nodes(root).find(node => node.tag === "button" && "aria-expanded" in node.properties && String(node.properties.class).includes("disclosure")),
     /** The row's own text, without its time corner, which these tests do not assert. */
     text: () => textContent(withoutRowMeta(root)),
     openedPaths,

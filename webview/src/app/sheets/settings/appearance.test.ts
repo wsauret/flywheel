@@ -185,3 +185,27 @@ test("Font identifies the serving computer and only dispatches the fixed install
     ])
   } finally { ui.dispose() }
 })
+
+test("Font keeps its last status when a check fails, says why, and installs nothing until a check succeeds", async () => {
+  const ui = mountAppearance()
+  try {
+    ui.open("font")
+    await settle()
+    const check = ui.row("Check status")
+    ui.failFont(true)
+    ui.click("Check status")
+    await settle()
+    assert.match(ui.text(), /Check statusNot installed/)
+    assert.match(ui.text(), /Not updated: offline/)
+    assert.equal(ui.row("Install")?.properties["aria-disabled"], true)
+    ui.click("Install")
+    await settle()
+    assert.equal(ui.confirmations.length, 0)
+    ui.failFont(false)
+    ui.click("Retry")
+    await settle()
+    assert.ok(ui.row("Check status") === check)
+    assert.doesNotMatch(ui.text(), /Not updated/)
+    assert.equal(ui.row("Install")?.properties["aria-disabled"], undefined)
+  } finally { ui.dispose() }
+})

@@ -7,7 +7,7 @@ import type { TextEditorPresentation } from "../../../../../src/tui/terminal/key
 import type { SessionModalAction } from "../../../../../src/tui/hooks/overlays/modals/session/use-session-modal-types.js"
 import { SESSION_ROW_KEYS } from "../../../../../src/tui/terminal/keymap/session-list-keys.js"
 import { feedChat, feedProject } from "../../../../helpers/feed-projects.js"
-import type { DrawnSessionList, PickerRow, SessionPickerResult } from "../../../../../src/tui/modals/session-picker/picker-types.js"
+import type { DrawnSessionList, PickerRow, PickerStatus, SessionPickerResult } from "../../../../../src/tui/modals/session-picker/picker-types.js"
 import { createModal, pressCtrl, session } from "../../hooks/_session-modal-fixtures.js"
 
 const presentation: TextEditorPresentation = {
@@ -201,13 +201,13 @@ describe("session picker text entry", () => {
 
   it.each([[80, 24, true], [50, 32, false]] as const)("keeps the list inside its column at %ix%i when only the row that searches more projects is left, or a search runs", async (width, height, above) => {
     const project = feedProject("data", [])
-    const note = (text: string): PickerRow => ({ kind: "note", id: text, text, failed: false })
-    const states: readonly { readonly rows: readonly PickerRow[]; readonly shows: readonly string[] }[] = [
+    const searching = "Searching messages…"
+    const states: readonly { readonly rows: readonly PickerRow[]; readonly status?: PickerStatus; readonly shows: readonly string[] }[] = [
       { rows: [{ kind: "search", id: "search", projects: [project] }], shows: ['No sessions match "kafka"', ">   Search messages in data too", "enter search more projects · esc close"] },
-      { rows: [note("Searching messages…")], shows: ["Searching messages…", "esc close"] },
+      { rows: [], status: { text: searching }, shows: [searching, "esc close"] },
     ]
-    for (const { rows, shows } of states) {
-      const field = { result: { ...EMPTY_RESULT, rows, searchingMessages: rows[0]?.kind === "note" }, filterQuery: "kafka", inputPresentation: presentation, actions: [], cursor: rows.length - 1 }
+    for (const { rows, status, shows } of states) {
+      const field = { result: { ...EMPTY_RESULT, rows, status, searchingMessages: status !== undefined }, filterQuery: "kafka", inputPresentation: presentation, actions: [], cursor: rows.length - 1 }
       const { frame } = await columnFrame(field, { width, height, above })
       const lines = frame.split("\n").map((line) => line.trim())
       for (const text of shows) expect(lines.filter((line) => line === text)).toEqual([text])

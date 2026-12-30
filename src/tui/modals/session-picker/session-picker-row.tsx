@@ -152,7 +152,7 @@ function rowLines(input: BuildSessionRowChunksInput): Line[] {
     const right = row.opening ? ADD_PROJECT_COPY.opening : end ?? time
     const room = Math.max(1, width - MARK_COLUMNS - displayWidth(right) - 1)
     const label = truncateToWidth(commandRowText(row), room, TITLE_ELLIPSIS)
-    const title = stFg(input.selected ? theme.selectedListItemText : theme.text)(label)
+    const title = stFg(row.waits ? theme.textMuted : input.selected ? theme.selectedListItemText : theme.text)(label)
     const detail = stFg(row.problem ? theme.error : theme.textMuted)
     return [
       spread([statusMark(input, row.opening ? "working" : undefined), title], [muted(right)], width, theme),
@@ -162,7 +162,7 @@ function rowLines(input: BuildSessionRowChunksInput): Line[] {
   if (row.kind === "corrupt") {
     const right = [stFg(theme.error)("unreadable")]
     const title = input.confirming ? deletePrompt(row.sessionId, width) : input.deleting ? "Deleting…" : truncateToWidth(row.sessionId, Math.max(1, width - 14), TITLE_ELLIPSIS)
-    return [input.confirming ? [stFg(theme.text)(title)] : spread([stFg(theme.error)("! "), stFg(theme.text)(title)], right, width, theme)]
+    return [input.confirming ? [stFg(theme.text)(title)] : spread([stFg(theme.error)("! "), stFg(row.waits ? theme.textMuted : theme.text)(title)], right, width, theme)]
   }
   if (row.kind !== "session" && row.kind !== "found") return [commandLine(input, row, width)]
   // SAFETY: measurePickerRow measures the chat for both kinds of chat row.
@@ -178,7 +178,7 @@ function spread(left: Line, right: Line, width: number, theme: TuiTheme): Line {
 function chatLines(input: BuildSessionRowChunksInput, row: PickerChatRow, chat: MeasuredChat, width: number): Line[] {
   const { theme, selected, front } = input
   const indent = stFg(theme.text)(" ".repeat(MARK_COLUMNS))
-  const paint = (text: string) => front ? stBold(stFg(theme.text)(text)) : stFg(selected ? theme.selectedListItemText : theme.text)(text)
+  const paint = (text: string) => row.waits ? stFg(theme.textMuted)(text) : front ? stBold(stFg(theme.text)(text)) : stFg(selected ? theme.selectedListItemText : theme.text)(text)
   const muted = (text: string) => stFg(theme.textMuted)(text)
   const { mark } = chat
   const dot = showsUnread(row.chat.unread, mark) ? [stFg(markColor(theme, "unread"))(MARK_GLYPHS.unread), muted(" ")] : []

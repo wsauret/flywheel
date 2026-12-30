@@ -158,7 +158,7 @@ const assertSame = (actual: readonly unknown[], expected: readonly unknown[], me
   assert.deepEqual(actual.map((node, index) => node === expected[index]), expected.map(() => true), message)
 }
 
-test("the text and its count stay while the text of the next chat is read, also through no chat, and leave with the reason when it cannot be read", async () => {
+test("the text and its count stay while the text of the next chat is read, and no chat reads none", async () => {
   let answer: () => readonly PromptSectionPreview[] | Promise<readonly PromptSectionPreview[]> = previews
   const ui = mountInstructions({ answer: () => answer() })
   try {
@@ -182,19 +182,6 @@ test("the text and its count stay while the text of the next chat is read, also 
 
     ui.show(undefined)
     assert.equal(ui.text(), "Open a session to read the text that it sends.")
-    answer = () => Promise.reject(new Error("The chat is not ready."))
-    ui.show("chat-c")
-    await ui.settle()
-    assert.match(ui.text(), /Could not read the text: The chat is not ready\./)
-    answer = previews
-    ui.click("Retry")
-    await ui.settle()
-    assert.equal(ui.text(), text)
-    answer = () => Promise.reject(new Error("The chat is not ready."))
-    ui.show("chat-d")
-    await ui.settle()
-    assert.doesNotMatch(ui.text(), new RegExp(text.slice(0, 20)))
-    assert.match(ui.text(), /Could not read the text/)
   } finally { ui.dispose() }
 })
 

@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
+import { offersRetry } from "../../../../../protocol/runtime/reading.js"
 import { createMemo, createSignal, type Accessor } from "solid-js"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { PROMPT_SECTION_RESULTS, promptSectionsSummary, promptSectionState } from "../../../../../protocol/settings/prompt-section-copy.js"
@@ -7,7 +8,6 @@ import { changePromptSections, PROMPT_SECTION_SWITCHES, promptSectionsOff, type 
 import type { SettingCatalogRow } from "../../../../../protocol/settings/setting-catalog.js"
 import type { ModalContext, ModalHandle } from "../../../../components/modal-stack.js"
 import { createModalScrollController } from "../../../../components/modal/scroll/modal-scroll-controller.js"
-import { offersRetry } from "../../../../components/modal/reading-retry.js"
 import { createListModalKeys } from "../../../../components/modal/select/modal-list-keys.js"
 import { INSTRUCTIONS_RETRY_KEY, InstructionsModal } from "../../../../modals/settings/instructions-modal.js"
 import type { SettingsRow } from "../../../../modals/settings/settings-modal-types.js"
@@ -40,7 +40,6 @@ export function createInstructionSwitches(input: {
   const saved = createMemo<readonly string[]>((held) => settings.disabledPromptSections() ?? held, [])
   /** The saved list after the changes that are still being saved, so a quick second press turns the first one back. */
   const intended = createMemo(() => pending().reduce(changePromptSections, saved()))
-  const saving = (id: PromptSectionSwitch): boolean => promptSectionsOff(intended()).includes(id) !== promptSectionsOff(saved()).includes(id)
 
   async function save(change: PromptSectionChange): Promise<void> {
     setPending((changes) => [...changes, change])
@@ -86,7 +85,7 @@ export function createInstructionSwitches(input: {
     const handle: ModalHandle = modal.push(() => {
       const reading = useInstructionTexts(client, chatId, saved)
       texts = reading
-      return <InstructionsModal selected={selected()} disabled={saved()} saving={saving} texts={reading.held()} onRetry={retry} textScroll={textScroll}
+      return <InstructionsModal selected={selected()} disabled={intended()} saving={pending().length > 0} texts={reading.held()} onRetry={retry} textScroll={textScroll}
         onSelect={setSelected} onToggle={toggle} onAllOn={turnAllOn} onBack={() => handle.close()} onClose={() => modal.clear()} />
     }, {
       onKey: createListModalKeys({

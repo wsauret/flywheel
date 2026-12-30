@@ -1,5 +1,5 @@
 import { activeModelOf } from "./active-model.js"
-import { shownOf } from "../../../../../src/protocol/client/reading.js"
+import { shownOf } from "../../../../../src/protocol/runtime/reading.js"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { jest } from "bun:test"

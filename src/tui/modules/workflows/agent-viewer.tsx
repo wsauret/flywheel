@@ -6,16 +6,18 @@ import { createEffect, createMemo, createSignal, Show, untrack, type Accessor, t
 import { Key } from "@solid-primitives/keyed"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ChatInput } from "../../../infra/substrate/events/chat-input.js"
-import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
+import { sessionServingLabel } from "../../../protocol/auth/role-protocol-types.js"
+import type { RuntimeClient, SessionRow } from "../../../protocol/runtime/app-service-types.js"
 import { dispatchInterrupt, offeredSessionControls, resumeMutation, resumeNotice, sessionControls, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
 import { workflowAgentPlace, workflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
-import { workflowAgentBand, workflowAgentHeaderDrops, workflowAgentModel, workflowAgentMove, workflowAgentOpenTarget, workflowBriefLine, NEXT_AGENT_LABEL, type WorkflowAgentFailure, type WorkflowAgentHeaderDrop, type WorkflowAgentTarget } from "../../../protocol/client/work/workflow/workflow-agent.js"
+import { runnerHoldsAgent, workflowAgentBand, workflowAgentHeaderDrops, workflowAgentModel, workflowAgentMove, workflowAgentOpenTarget, workflowBriefLine, NEXT_AGENT_LABEL, type WorkflowAgentFailure, type WorkflowAgentHeaderDrop, type WorkflowAgentTarget } from "../../../protocol/client/work/workflow/workflow-agent.js"
 import { workflowAgentAddress } from "../../../protocol/client/work/workflow/workflow-addresses.js"
 import { workflowRunName, workflowRunState } from "../../../protocol/client/work/workflow/workflow-card.js"
 import { CHIT_SLOTS } from "../../../protocol/client/work/workflow/workflow-chits.js"
 import { WORKFLOW_GLYPH } from "../../../protocol/client/work/glyphs.js"
 import type { SessionSurface } from "@tui/hooks/state/sessions/create-session-surface.js"
 import type { WorkflowInspection } from "./inspection.js"
+import type { TextEntryKeyEvent } from "@tui/terminal/keymap/text-entry.js"
 import { useTheme } from "@tui/context/theme.js"
 import { useTickPool } from "@tui/context/tick-pool-context.js"
 import { workflowProgressChunks } from "@tui/transcript/output-blocks/agents/workflow-card.js"
@@ -25,7 +27,10 @@ import { chunksWidth, displayWidth, shareWidth, truncateToWidth } from "@tui/ter
 import { Button } from "@tui/components/controls/button.js"
 import { ModalFrame, MODAL_FRAME_CLOSE_WIDTH, MODAL_FRAME_HORIZONTAL_INSET, modalFrameBackWidth, sessionViewerBodyHeight, sessionViewerWidth } from "@tui/components/modal/modal-frame.js"
 import { WorkflowAgentHeader } from "./agent-header.js"
-import { ChildSessionBody, type ChildMessaging, type ChildSessionBodyProps } from "@tui/child-viewer/child-session-body.js"
+import { ChildSessionBody, type ChildMessaging, type ChildSessionViewProps } from "@tui/child-viewer/child-session-body.js"
+import { rowReading, transcriptReading } from "@tui/child-viewer/child-readings.js"
+import { asksRetry, READING_RETRY_HOTKEY } from "@tui/components/modal/reading-retry.js"
+import { currentOf, hold, IDLE, newerOf, READING, readingOf, shownOf, standsIn, type Held, type Reading } from "../../../protocol/runtime/reading.js"
 import type { ChildSessionViewerInput } from "@tui/child-viewer/child-session-viewer.js"
 
 /** The agent that an agent viewer opens, with `follow` once the viewer knows
@@ -53,7 +58,7 @@ export interface WorkflowAgentViewerProps {
   readonly origin: "chat" | "card"
   readonly createSurface: (sessionId: () => string | undefined) => SessionSurface
   readonly inspectWorkflow: (workflowId: () => string) => WorkflowInspection
-  readonly body: (sessionId: string) => Omit<ChildSessionBodyProps, "sessionId" | "surface" | "input" | "width" | "height" | "header" | "navigation" | "messaging" | "placeholder" | "controls" | "active" | "focused" | "agentKind">
+  readonly body: (sessionId: string) => ChildSessionViewProps
   readonly appService: Pick<RuntimeClient, "dispatch" | "query">
   /** The title of the view that the way back returns to. */
   readonly returnsTo: () => string | undefined
@@ -71,6 +76,12 @@ export interface WorkflowAgentViewerProps {
   readonly onShown?: (target: WorkflowAgentTarget) => void
   readonly onHistoryShown?: (sessionId: string | undefined) => void
   readonly showToast: (opts: { message: string; variant: "info" | "warning" | "error" | "success" }) => void
+}
+
+/** What the agent line's own button does, and the row that it acts on. */
+interface AgentControl {
+  readonly kind: "interrupt" | "resume"
+  readonly row: SessionRow
 }
 
 /** Why the agent failed: the whole reason in the error color, and under it
@@ -101,10 +112,11 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
   const width = createMemo(() => sessionViewerWidth(dimensions().width))
   const contentWidth = () => width() - MODAL_FRAME_HORIZONTAL_INSET
   const height = createMemo(() => sessionViewerBodyHeight(dimensions().height))
-  const row = workflow.detail
+  const detail = workflow.detail
   const live = workflow.live
-  const view = createMemo(() => { const loaded = workflow.view(); return loaded?.attemptsStatus === "loaded" ? loaded : undefined })
-  const cut = () => workflowRunState(view()?.state, row(), live()).label
+  const plan = workflow.plan
+  const view = createMemo(() => shownOf(plan()) ?? undefined)
+  const cut = () => workflowRunState(view()?.state, detail(), live()).label
   const outline = createMemo(() => { const loaded = view(); return loaded === undefined ? undefined : workflowOutline(loaded, cut(), live()) })
 
   // The agent that the view shows: a link's agent takes `follow` from its
@@ -126,8 +138,29 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
   })
   const [history, setHistory] = createSignal<string | undefined>(untrack(() => props.target.historySessionId))
   createEffect(() => props.onHistoryShown?.(history()))
-  const shownSessionId = () => history() ?? model()?.sessionId
+  // While a new attempt of the agent waits for its session, the view stays on
+  // the earlier one, and nothing acts on it.
+  const shownSessionId = createMemo(() => history() ?? model()?.shownSessionId)
+  const actsOnShown = () => history() === undefined && model()?.sessionId !== undefined
   const surface = untrack(() => props.createSurface(shownSessionId))
+  const row = createMemo(() => rowReading(surface))
+  /** A value of the shown agent, which holds through a new attempt of it.
+   *  Another agent starts with none, because it is another conversation. */
+  function createAgentHeld<Value>(scope: Accessor<string | undefined>, read: () => Reading<Value>): Accessor<Held<Value>> {
+    const last = createMemo<{ readonly agent: string | undefined; readonly held: Held<Value> }>((shown) => {
+      const agent = model()?.agentNodeId
+      return { agent, held: hold(shown.agent === agent ? shown.held : IDLE, scope(), read()) }
+    }, { agent: undefined, held: IDLE })
+    return createMemo(() => last().held)
+  }
+  const transcript = createAgentHeld<string>(
+    () => shownSessionId() ?? (plan().kind === "ready" ? undefined : workflowId),
+    () => shownSessionId() === undefined ? unreadPlan() : transcriptReading(surface))
+  /** Why no agent can be named yet: the first read of the plan. */
+  function unreadPlan(): Reading<never> {
+    const reading = readingOf(plan())
+    return reading.kind === "ready" ? READING : reading
+  }
   const tick = useTickPool().createSharedTick(1000, () => props.active() && model()?.state === "running")
   const now = () => { tick(); return Date.now() }
 
@@ -136,8 +169,13 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
     const loaded = view()
     return shown === undefined || loaded === undefined ? undefined : workflowAgentAddress(loaded, shown, cut())
   })
-  const messageable = () => sessionControls(surface.summary() ?? undefined).message && history() === undefined
-  const composerOpen = () => messageable() && address() !== undefined
+  const messageable = () => actsOnShown() && sessionControls(surface.summary() ?? undefined).message
+  // The composer stays while the agent's row is read, or while a new attempt
+  // of it waits to start. Only a row that refuses a message hides it.
+  const composerOpen = () => {
+    const known = currentOf(row())
+    return history() === undefined && shownSessionId() !== undefined && address() !== undefined && !(actsOnShown() && known !== undefined && !messageable())
+  }
   const report = (result: { ok: true; starting?: true; nothingToResume?: true } | { ok: false; error: string }): boolean => {
     if (!result.ok) {
       props.showToast({ message: result.error, variant: "error" })
@@ -155,7 +193,7 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
       props.input.finish()
       return false
     }
-    if (to === untrack(shownSessionId) && !untrack(composerOpen)) return false
+    if (to === untrack(shownSessionId) && !untrack(messageable)) return false
     try {
       return report(await props.appService.dispatch({ type: "session.send", sessionId: to, input }))
     } catch (error) {
@@ -185,7 +223,13 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
     props.input.bindMessaging(messaging)
     props.input.bindBack(() => "close")
     props.input.bindAgentMove(move)
+    props.input.bindRetry(retryKey)
   })
+  function retryKey(event: TextEntryKeyEvent): boolean {
+    const asked = [plan(), row(), transcript()].some((held) => asksRetry(event, held))
+    if (asked) retry()
+    return asked
+  }
   function move(direction: 1 | -1): boolean {
     const loaded = untrack(view)
     if (loaded === undefined) return false
@@ -200,27 +244,51 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
   const reportRefusal = (refusal: ControlRefusal | undefined): void => {
     if (refusal) props.showToast({ message: `Interrupt failed: ${refusal.reason}`, variant: refusal.variant })
   }
-  const control = createMemo(() => history() === undefined ? offeredSessionControls(surface.summary(), surface.interruptible()).primary : null)
+  /** Whether the shown agent's status is still to come. */
+  const statusUnread = createMemo(() => surface.status() === undefined && runnerHoldsAgent(live(), shownSessionId()))
+  /** The agent's own control with the row that it acts on, from its row and
+   *  its status. A new attempt that waits has neither yet. */
+  function controlReading(): Reading<AgentControl | null> {
+    const none = { kind: "ready", value: null } as const
+    if (history() !== undefined || model()?.state === "done" || model()?.state === "skipped") return none
+    if (!actsOnShown()) return READING
+    const answered = readingOf(row())
+    if (answered.kind !== "ready") return answered
+    const known = answered.value
+    const admitted = sessionControls(known ?? undefined)
+    if (known === null || !(admitted.interrupt || admitted.resume)) return none
+    if (statusUnread()) return READING
+    const { primary } = offeredSessionControls(known, surface.interruptible())
+    return primary === null ? none : { kind: "ready", value: { kind: primary, row: known } }
+  }
+  /** A move to another agent keeps the control of the last one in its place,
+   *  where it does nothing, until the new agent answers what it offers. A new
+   *  attempt that waits is a scope of its own, so nothing acts on the session
+   *  that shows meanwhile. */
+  const control = createMemo<Held<AgentControl | null>>((shown) => hold(shown, history() ?? model()?.sessionId ?? (shownSessionId() && "next attempt"), controlReading()), IDLE)
   // A failed agent's session takes no turn of its own: the workflow's Resume
   // runs it again, also while its siblings run (PI-AGENT-072).
-  const resumesFailed = createMemo(() => history() === undefined && model()?.state === "failed" && sessionControls(row() ?? undefined).resume)
+  const resumesFailed = createMemo(() => history() === undefined && model()?.state === "failed" && sessionControls(detail() ?? undefined).resume)
   const press = (): void => {
-    const workflowRow = row()
+    const workflowRow = detail()
     if (resumesFailed() && workflowRow) {
       void props.appService.dispatch(resumeMutation(workflowRow)).then(report)
       return
     }
-    const current = surface.summary()
-    const selected = control()
-    if (!current || selected === null) return
-    if (selected === "interrupt") void dispatchInterrupt(props.appService, current).then(reportRefusal)
-    else void props.appService.dispatch(resumeMutation(current)).then(report)
+    const selected = currentOf(control())?.value
+    if (!selected) return
+    if (selected.kind === "interrupt") void dispatchInterrupt(props.appService, selected.row).then(reportRefusal)
+    else void props.appService.dispatch(resumeMutation(selected.row)).then(report)
+  }
+  function retry(): void {
+    if (newerOf(plan())?.kind === "failed" || plan().kind === "failed") workflow.retryPlan()
+    surface.retry()
   }
   // The agent's own Interrupt or Resume, at the end of its agent line.
   const agentControl = createMemo(() => {
     if (resumesFailed()) return { label: "Resume", onPress: press }
-    const shown = control()
-    return shown === null ? undefined : { label: shown === "interrupt" ? "Interrupt" : "Resume", onPress: press }
+    const shown = shownOf(control())
+    return shown ? { label: shown.kind === "interrupt" ? "Interrupt" : "Resume", onPress: press, disabled: standsIn(control()) } : undefined
   })
 
   // The workflow band: the way back as a button, the workflow's name in
@@ -231,7 +299,7 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
   // A band that would cut either of them below NAME_MIN_WIDTH columns takes
   // two lines: the way back and the name, and under them the progress.
   const band = createMemo(() => {
-    const shown = workflowAgentBand(props.origin, { chat: props.returnsTo() ?? "Session", workflow: workflowRunName(view(), row()?.title) }, outline())
+    const shown = workflowAgentBand(props.origin, { chat: props.returnsTo() ?? "Session", workflow: workflowRunName(view(), detail()?.title) }, outline())
     const progress = shown.progress
     const slots = CHIT_SLOTS.terminalFull.plan
     const progressChunks = (dropped: ReadonlySet<WorkflowAgentHeaderDrop<"band">>): TextChunk[] => progress === undefined ? [] : [
@@ -265,29 +333,43 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
   })
   // The transcript does not record the failure, so the view states it.
   const failure = (): JSX.Element => <Show when={history() === undefined ? model()?.failure : undefined}>{(failed) => <AgentFailure failure={failed()} />}</Show>
-  function seat(): string | undefined {
+  // An answered role view that names no model is a real none, which clears the label.
+  const seat = createAgentHeld<string | undefined>(shownSessionId, () => {
     const id = shownSessionId()
-    return id === undefined ? undefined : props.body(id).modelLabel()
+    const roles = id === undefined ? undefined : props.body(id).roleView(id)
+    return roles === undefined ? READING : { kind: "ready", value: sessionServingLabel(roles) }
+  })
+  /** Whether the body already gives the reason why the agent's row cannot be read. One lost read of the runtime fails the
+   *  row and the transcript alike, and Retry reads both. */
+  const bodySaysWhy = () => {
+    const own = row()
+    const newest = own.kind === "ready" ? own.newer : own
+    const body = transcript()
+    return newest?.kind === "failed" && body.kind === "failed" && errorMessage(newest.cause) === errorMessage(body.cause)
   }
-  return <ModalFrame title="" width={width()} onClose={props.onClose} back={{ label: band().back, onPress: props.onBack }}
+  /** The frame speaks for the plan once that shows, and for the agent's row. */
+  const frameReading = () => newerOf(plan())?.kind === "failed" ? { of: plan(), what: "this workflow's plan", retryHotkey: READING_RETRY_HOTKEY }
+    : bodySaysWhy() ? undefined : { of: row(), what: "this agent", retryHotkey: READING_RETRY_HOTKEY }
+  return <ModalFrame title="" width={width()} onClose={props.onClose} back={{ label: band().back, onPress: props.onBack }} reading={frameReading()}
     titleContent={<text ref={bindStyledTextContent(() => band().content)} wrapMode="none" overflow="hidden" />}>
     <Show when={band().second}>{(second) => <text ref={bindStyledTextContent(second)} wrapMode="none" overflow="hidden" flexShrink={0} />}</Show>
     {/* The rule closes the workflow band: everything under it is about one
         phase or one agent. */}
     <text fg={theme.borderSubtle} wrapMode="none" overflow="hidden" flexShrink={0}>{"─".repeat(contentWidth())}</text>
-    <Show when={shownSessionId()} keyed fallback={<Show when={model()?.failure === undefined} fallback={failure()}><text fg={theme.textMuted}>{view() === undefined ? "Loading…" : model()?.emptyText ?? "The transcript of this agent is unavailable."}</text></Show>}>{(sessionId) =>
-      <ChildSessionBody {...props.body(sessionId)} agentKind="workflow-agent" sessionId={sessionId} surface={surface} input={props.input}
-        active={props.active} focused={props.focused} width={contentWidth()} height={Math.max(1, height() - (band().second === undefined ? 1 : 2))}
-        messaging={messaging} placeholder={address()?.placeholder ?? ""} controls={() => ({})}
-        initialMessageLabel={(block) => { const shown = model(); return shown === undefined ? "Request" : workflowBriefLine(shown, block) }}
-        transcriptEnd={failure}
-        header={<WorkflowAgentHeader model={model} seat={seat} now={now} control={agentControl} />}
-        navigation={<box flexDirection="row" flexWrap="wrap" columnGap={1} flexShrink={0}>
-          <Show when={canMove()}><Button label={model()?.next ?? NEXT_AGENT_LABEL} hotkey="tab" muted onPress={() => move(1)} /></Show>
-          <Key each={model()?.history} by="sessionId">{(past, index) => <Button label={`Earlier run ${index() + 1}`} muted onPress={() => { setTarget((current) => current ? { ...current, follow: false } : current); setHistory(past().sessionId) }} />}</Key>
-          <Show when={history() !== undefined}><Button label="Latest run" muted onPress={() => setHistory(undefined)} /></Show>
-          <text fg={theme.textMuted}>esc back</text>
-        </box>} />
-    }</Show>
+    <ChildSessionBody {...props.body(shownSessionId() ?? workflowId)} modelLabel={() => shownOf(seat())} agentKind="workflow-agent" sessionId={shownSessionId()} surface={surface} input={props.input}
+      transcript={transcript()} transcriptOf={(sessionId) => ({ ...props.body(sessionId), surface: props.createSurface(() => sessionId) })} onRetry={retry}
+      onOpenModel={(name) => { const id = history() ?? model()?.sessionId; if (id !== undefined) props.body(id).onOpenModel(name) }}
+      withoutTranscript={<Show when={model()?.failure === undefined} fallback={failure()}><text fg={theme.textMuted}>{model()?.emptyText ?? "The transcript of this agent is unavailable."}</text></Show>}
+      active={props.active} focused={props.focused} width={contentWidth()} height={Math.max(1, height() - (band().second === undefined ? 1 : 2))}
+      messaging={messaging} placeholder={address()?.placeholder ?? ""} controls={() => ({})}
+      initialMessageLabel={(block) => { const shown = model(); return shown === undefined ? "Request" : workflowBriefLine(shown, block) }}
+      transcriptEnd={failure}
+      header={<WorkflowAgentHeader model={model} seat={() => shownOf(seat())} now={now} control={agentControl} />}
+      navigation={<box flexDirection="row" flexWrap="wrap" columnGap={1} flexShrink={0}>
+        <Show when={canMove()}><Button label={model()?.next ?? NEXT_AGENT_LABEL} hotkey="tab" muted onPress={() => move(1)} /></Show>
+        <Key each={model()?.history} by="sessionId">{(past, index) => <Button label={`Earlier run ${index() + 1}`} muted onPress={() => { setTarget((current) => current ? { ...current, follow: false } : current); setHistory(past().sessionId) }} />}</Key>
+        <Show when={history() !== undefined}><Button label="Latest run" muted onPress={() => setHistory(undefined)} /></Show>
+        <text fg={theme.textMuted}>esc back</text>
+      </box>} />
   </ModalFrame>
 }

@@ -4,7 +4,7 @@ import type { BoxRenderable, MouseEvent, ScrollBoxRenderable } from "@opentui/co
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show, type JSX } from "solid-js"
 import { PROMPT_SECTIONS_ALL_ON, PROMPT_SECTIONS_APPLY, PROMPT_SECTIONS_NO_CHAT, promptSectionHead, promptSectionOffHeading, promptSectionReaderHeading, promptSectionState } from "../../../protocol/settings/prompt-section-copy.js"
 import { PROMPT_SECTION_SWITCHES, promptSectionsOff, type PromptSectionPreview, type PromptSectionSwitch } from "../../../protocol/settings/prompt-sections.js"
-import { shownOf, type Held } from "../../../protocol/client/reading.js"
+import { shownOf, type Held } from "../../../protocol/runtime/reading.js"
 import { settingCatalogRow } from "../../../protocol/settings/setting-catalog.js"
 import { Button } from "../../components/controls/button.js"
 import { useHoverHighlight } from "../../components/controls/use-hover-highlight.js"
@@ -24,10 +24,10 @@ type Section = (typeof PROMPT_SECTION_SWITCHES)[number]
 
 interface InstructionsModalProps {
   readonly selected: PromptSectionSwitch
-  /** The saved list of the sections that are off. */
+  /** The intended list of the sections that are off. */
   readonly disabled: readonly string[]
-  /** Whether a change of this section is being saved. */
-  readonly saving: (id: PromptSectionSwitch) => boolean
+  /** Whether any change is being saved. */
+  readonly saving: boolean
   readonly texts: Held<readonly PromptSectionPreview[]>
   /** Reads the text again after a failure. */
   readonly onRetry: () => void
@@ -70,6 +70,7 @@ export function InstructionsModal(props: InstructionsModalProps): JSX.Element {
 
   return (
     <ModalFrame title={settingCatalogRow("disabled-prompt-sections").label} width={modalWidth()} onClose={() => props.onClose()}
+      busy={props.saving ? "Saving..." : undefined}
       back={{ label: "Back", onPress: () => props.onBack() }}
       titleAccessory={<Button label={PROMPT_SECTIONS_ALL_ON} hotkey="a" disabled={promptSectionsOff(props.disabled).length === 0} onPress={() => props.onAllOn()} />}>
       <text fg={theme.textMuted} wrapMode="word">{PROMPT_SECTIONS_APPLY}</text>
@@ -77,7 +78,7 @@ export function InstructionsModal(props: InstructionsModalProps): JSX.Element {
       <box flexDirection={stacked() ? "column" : "row"} gap={layout().gap}>
         <scrollbox ref={(element: ScrollBoxRenderable) => list.attach(element)} width={layout().listWidth} height={layout().listHeight} verticalScrollbarOptions={scrollbarStyle(theme)}>
           <For each={PROMPT_SECTION_SWITCHES}>{(section) => (
-            <SwitchRow section={section} selected={props.selected === section.id} disabled={props.disabled} saving={props.saving(section.id)} stacked={stacked()}
+            <SwitchRow section={section} selected={props.selected === section.id} disabled={props.disabled} stacked={stacked()}
               scroll={list} onSelect={() => props.onSelect(section.id)} onToggle={() => props.onToggle(section.id)} />
           )}</For>
         </scrollbox>
@@ -96,7 +97,6 @@ function SwitchRow(props: {
   readonly section: Section
   readonly selected: boolean
   readonly disabled: readonly string[]
-  readonly saving: boolean
   readonly stacked: boolean
   readonly scroll: ModalScrollController
   readonly onSelect: () => void
@@ -124,7 +124,7 @@ function SwitchRow(props: {
         <box flexShrink={0} onMouseDown={toggle}><text selectable={false} fg={state().held === undefined ? color() : theme.textMuted}>{state().on ? "[x] " : "[ ] "}</text></box>
         <text selectable={false} flexShrink={0} fg={color()} attributes={props.selected ? BOLD : undefined}>{props.section.name}</text>
         <box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden" alignItems="flex-end" paddingLeft={2}>
-          <text selectable={false} fg={props.saving ? theme.textMuted : theme.warning} wrapMode="none" truncate>{props.saving ? "Saving..." : state().held ?? ""}</text>
+          <text selectable={false} fg={theme.warning} wrapMode="none" truncate>{state().held ?? ""}</text>
         </box>
       </box>
       <Show when={!props.stacked}><text selectable={false} fg={theme.textMuted} wrapMode="word" paddingLeft={6}>{props.section.description}</text></Show>

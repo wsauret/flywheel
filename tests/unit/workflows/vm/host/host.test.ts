@@ -124,7 +124,7 @@ describe("workflow VM host", () => {
     expect(frontendAttempts(restored)[0]?.toolUses).toBe(3)
     await store.append({ aggregateId: "workflow:session", sessionId: "session", timestamp: 10, actor: "flywheel", type: "workflow.run.registered", version: 1,
       payload: { settings: { workflowDefinitionId: workflow.id, label: "Fixture", createdAt: new Date(10).toISOString(), lastUpdated: new Date(10).toISOString(), roleAssignments: { defaults: {}, overrides: {} } }, request: "Work", launchedFrom: { parentSessionId: "parent", conversationId: "parent-conversation", toolUseId: "launch" } } })
-    expect((await createWorkflowViewProtocolReader(asAsyncEventReadSurface(store))("session"))?.attempts[0]?.toolUses).toBe(3)
+    expect(await createWorkflowViewProtocolReader(asAsyncEventReadSurface(store))("session")).toMatchObject({ attempts: [{ toolUses: 3 }] })
   })
 
   it("refuses abort during and after the completed run's last queue read without another read", async () => {

@@ -5,8 +5,7 @@ import type { RuntimeClient } from "../../../../../protocol/runtime/app-service-
 import { paidModeAwaitsAnswer, subscriptionSpendAccountCorrelationId } from "../../../../../protocol/auth/subscription-spend-consent-protocol-types.js"
 import type { ModalHandle } from "../../../../components/modal-stack.js"
 import type { ShellServices } from "../../../state/shell-state.js"
-import type { AuthProfileScopeLabel } from "../profile/auth-profile-selection.js"
-import { buildAuthRows, buildProviderOptions, type AuthView, type ProviderOption, type ProviderSettingsTarget, type SubscriptionCapabilityAccount } from "../../../../modals/auth/auth-modal-options.js"
+import { buildProviderOptions, type AuthView, type ProviderOption, type ProviderSettingsTarget, type SubscriptionCapabilityAccount } from "../../../../modals/auth/auth-modal-options.js"
 import type { SubscriptionSpendConsentControl } from "./use-subscription-spend-consent-control.js"
 import type { ManualLogin, SubscriptionAccountTarget } from "./auth-modal-types.js"
 import { automaticDialogsEnabled } from "../../questions/automatic-dialogs.js"
@@ -18,19 +17,22 @@ type ProviderSettingsKeyEvent = { name: string; sequence?: string; preventDefaul
 
 interface AuthModalProviderSettingsDeps {
   readonly appService: Pick<RuntimeClient, "dispatch" | "query">
-  readonly consent: Pick<SubscriptionSpendConsentControl, "openProviderSettings" | "openQuestion" | "close">
+  readonly consent: Pick<SubscriptionSpendConsentControl, "openProviderSettings" | "openQuestion">
   readonly showToast: ShellServices["showToast"]
   readonly openBrowser: ExternalUrlOpener
-  readonly profileScopeLabel: () => AuthProfileScopeLabel
   readonly profileId: () => string | undefined
   readonly scope: () => RuntimeAuthStatusScope
   readonly owner: () => ModalHandle | undefined
   readonly currentView: () => AuthView
+  /** Whether the provider list is on screen, with no question over it. */
+  readonly listShows: () => boolean
   readonly attemptCurrent: (attemptId: number) => boolean
   readonly showSettings: (view: ProviderSettingsView | PaidUseQuestionView, providers?: ProviderOption[]) => void
   readonly openAuthModal: () => void
   readonly closeAuthModal: () => void
-  readonly returnToList: (originCursor: number) => void
+  readonly returnToList: () => void
+  /** Whether a login or a disconnect of the page runs. The page then takes no other action. */
+  readonly working: () => boolean
   readonly reconnectAccount: (option: ProviderOption, account: AuthProviderAccountStatus) => void
   /** Asks the person to confirm a disconnect of the account, or of the whole provider without one. */
   readonly requestDisconnect: (option: ProviderOption, account?: AuthProviderAccountStatus) => void
@@ -41,26 +43,24 @@ interface AuthModalProviderSettingsDeps {
   readonly authFilePath: () => string | undefined
 }
 
-function resolveProviderSettings(auth: RuntimeAuthView, { providerId, accountCorrelationId }: SubscriptionAccountTarget, profileScopeLabel: AuthProfileScopeLabel): { readonly providers: ProviderOption[]; readonly view: ProviderSettingsView } | undefined {
+function resolveProviderSettings(auth: RuntimeAuthView, { providerId, accountCorrelationId }: SubscriptionAccountTarget): { readonly providers: ProviderOption[]; readonly view: ProviderSettingsView } | undefined {
   const providers = buildProviderOptions(auth.providers, auth.subscriptionSpendConsent)
   const option = providers.find((candidate) => candidate.id === providerId)
   const capability = option?.capabilityAccounts.find((candidate) => candidate.accountCorrelationId === accountCorrelationId)
   const account = option?.accounts.find((candidate) => candidate.accountCorrelationId === accountCorrelationId)
   if (!option || !capability || !account) return undefined
-  const originCursor = Math.max(0, buildAuthRows(providers, auth.profile, profileScopeLabel, false, auth.subscriptionSpendConsent).findIndex((row) => row.kind === "account"
-    ? row.option.id === providerId && row.account.instanceId === account.instanceId
-    : row.kind === "provider" && row.option.id === providerId))
-  return { providers, view: { kind: "provider-settings", option, target: { kind: "account", account, modelTarget: { kind: "subscription", providerId, accountCorrelationId }, capability }, originCursor, ...(account.freeRoutes === undefined ? {} : { freeRoutes: { ...account.freeRoutes, changing: false } }) } }
+  return { providers, view: { kind: "provider-settings", option, target: { kind: "account", account, modelTarget: { kind: "subscription", providerId, accountCorrelationId }, capability }, ...(account.freeRoutes === undefined ? {} : { freeRoutes: { ...account.freeRoutes, changing: false } }) } }
 }
 
 export function createAuthModalProviderSettings(deps: AuthModalProviderSettingsDeps) {
+  let pagesAsked = 0
   /** Shows the paid-use question for one exact account inside the open modal. */
   function showPaidUseQuestion(auth: RuntimeAuthView, snapshotPosition: number, target: SubscriptionAccountTarget, owner: ModalHandle, returnTo: PaidUseQuestionView["returnTo"]): boolean {
-    const resolved = resolveProviderSettings(auth, target, deps.profileScopeLabel())
+    const resolved = resolveProviderSettings(auth, target)
     if (!resolved || resolved.view.target.kind !== "account" || resolved.view.target.capability === undefined) return false
     const { account, capability } = resolved.view.target
     batch(() => {
-      deps.showSettings({ kind: "paid-use-question", option: resolved.view.option, account, capability, originCursor: resolved.view.originCursor, returnTo }, resolved.providers)
+      deps.showSettings({ kind: "paid-use-question", option: resolved.view.option, account, capability, returnTo }, resolved.providers)
       deps.consent.openQuestion(auth.subscriptionSpendConsent, snapshotPosition, target.accountCorrelationId, owner)
     })
     return true
@@ -100,35 +100,39 @@ export function createAuthModalProviderSettings(deps: AuthModalProviderSettingsD
     return owner?.isOpen() === true && showPaidUseQuestion(auth, snapshotPosition, target, owner, "close")
   }
 
-  async function openAccountSettings(option: ProviderOption, account: AuthProviderAccountStatus, capability: SubscriptionCapabilityAccount | undefined, originCursor: number): Promise<void> {
+  /** Opens one account's page once its paid-use answers are read. The last page that the person asked for opens, and only
+   *  while they still wait for it on the list. */
+  async function openAccountSettings(option: ProviderOption, account: AuthProviderAccountStatus, capability: SubscriptionCapabilityAccount | undefined): Promise<void> {
+    const asked = ++pagesAsked
     const profileId = deps.profileId()
     if (profileId === undefined) return
     const modelTarget = { kind: "subscription" as const, providerId: option.id, accountCorrelationId: account.accountCorrelationId }
     const attentionPath = option.attention?.kind === "malformed" ? deps.authFilePath() : undefined
-    const view: ProviderSettingsView = { kind: "provider-settings", option, target: { kind: "account", account, modelTarget, ...(capability === undefined ? {} : { capability }) }, originCursor, ...(attentionPath === undefined ? {} : { attentionPath }), ...(account.freeRoutes === undefined ? {} : { freeRoutes: { ...account.freeRoutes, changing: false } }) }
+    const view: ProviderSettingsView = { kind: "provider-settings", option, target: { kind: "account", account, modelTarget, ...(capability === undefined ? {} : { capability }) }, ...(attentionPath === undefined ? {} : { attentionPath }), ...(account.freeRoutes === undefined ? {} : { freeRoutes: { ...account.freeRoutes, changing: false } }) }
     const owner = deps.owner()
     if (capability === undefined || !owner?.isOpen()) { deps.showSettings(view); return }
+    const waitsFor = (): boolean => asked === pagesAsked && owner.isOpen() && deps.listShows() && deps.profileId() === profileId
     try {
       const snapshot = await deps.appService.query({ type: "authStatusSnapshot", scope: deps.scope() })
-      if (!owner.isOpen() || deps.currentView().kind !== "list") return
+      if (!waitsFor()) return
       batch(() => {
         deps.showSettings(view)
         deps.consent.openProviderSettings(snapshot.auth.subscriptionSpendConsent, snapshot.snapshotPosition, capability.accountCorrelationId, owner)
       })
     } catch {
-      if (!owner.isOpen()) return
+      if (!waitsFor()) return
       deps.showSettings(view)
       deps.showToast({ message: PAID_USE_SETTINGS_LOAD_FAILURE, variant: "warning" })
     }
   }
 
-  function openProviderSettings(option: ProviderOption, target: ProviderSettingsTarget, originCursor: number): void {
+  function openProviderSettings(option: ProviderOption, target: ProviderSettingsTarget): void {
     const attentionPath = option.attention?.kind === "malformed" ? deps.authFilePath() : undefined
-    deps.showSettings({ kind: "provider-settings", option, target, originCursor, ...(attentionPath === undefined ? {} : { attentionPath }), ...(option.freeRoutes === undefined ? {} : { freeRoutes: { ...option.freeRoutes, changing: false } }) })
+    deps.showSettings({ kind: "provider-settings", option, target, ...(attentionPath === undefined ? {} : { attentionPath }), ...(option.freeRoutes === undefined ? {} : { freeRoutes: { ...option.freeRoutes, changing: false } }) })
   }
 
   function openAuthAccountDetail(auth: RuntimeAuthView, snapshotPosition: number, target: SubscriptionAccountTarget, focusEnvelopeId?: string): boolean {
-    const resolved = resolveProviderSettings(auth, target, deps.profileScopeLabel())
+    const resolved = resolveProviderSettings(auth, target)
     if (!resolved) return false
     deps.openAuthModal()
     const owner = deps.owner()
@@ -146,13 +150,14 @@ export function createAuthModalProviderSettings(deps: AuthModalProviderSettingsD
     const key = event.name.toLowerCase()
     const account = view.target.kind === "account" ? view.target.account : undefined
     const capability = view.target.kind === "account" ? view.target.capability : undefined
-    if (key === "escape") { event.preventDefault?.(); deps.consent.close(); deps.closeAuthModal(); return }
-    if (key === "left" || key === "backspace") { event.preventDefault?.(); deps.consent.close(); deps.returnToList(view.originCursor); return }
+    if (key === "escape") { event.preventDefault?.(); deps.closeAuthModal(); return }
+    if (key === "left" || key === "backspace") { event.preventDefault?.(); deps.returnToList(); return }
+    if (deps.working()) { event.preventDefault?.(); return }
     // A provider that takes no credential has no login to add, reconnect, or disconnect.
     const signsIn = view.option.loginMethod !== "none"
-    if (key === "a" && view.option.kind === "subscription") { event.preventDefault?.(); deps.consent.close(); deps.addAccount(view.option); return }
-    if (key === "r" && account !== undefined) { event.preventDefault?.(); deps.consent.close(); deps.reconnectAccount(view.option, account); return }
-    if (key === "r" && view.target.kind === "provider" && signsIn) { event.preventDefault?.(); deps.consent.close(); deps.addAccount(view.option); return }
+    if (key === "a" && view.option.kind === "subscription") { event.preventDefault?.(); deps.addAccount(view.option); return }
+    if (key === "r" && account !== undefined) { event.preventDefault?.(); deps.reconnectAccount(view.option, account); return }
+    if (key === "r" && view.target.kind === "provider" && signsIn) { event.preventDefault?.(); deps.addAccount(view.option); return }
     if (key === "d" && signsIn) { event.preventDefault?.(); deps.requestDisconnect(view.option, account); return }
     if (key === "n" && account !== undefined && view.option.loginProgram === undefined) { event.preventDefault?.(); deps.renameAccount(view.option, account); return }
     if ((key === "m" || key === "enter" || key === "return") && view.option.modelSelectionAvailable) { event.preventDefault?.(); deps.openModels(); return }

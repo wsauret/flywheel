@@ -1,4 +1,4 @@
-import { currentOf, shownOf } from "../../../../../src/protocol/client/reading.js"
+import { currentOf, shownOf, standsIn } from "../../../../../src/protocol/runtime/reading.js"
 import { Key } from "@solid-primitives/keyed"
 import { createMemo, createSignal, Show, untrack, type Accessor, type JSX } from "solid-js"
 
@@ -19,7 +19,7 @@ import { WRITE_SYNTAX_THEME_OPTIONS } from "../../../../../src/protocol/settings
 import { namedTheme } from "../../../../../src/protocol/settings/themes.js"
 import { moduleRows, PROTOCOL_MODULE_DOMAINS, settingQuickAccess } from "../../../../../src/protocol/modules.js"
 import { pageDomainReader } from "../../../client/domains/module-domain-views.js"
-import { moduleMenuRows } from "../module-menu-rows.js"
+import { moduleMenuRows } from "../modules/module-menu-rows.js"
 import type { WebMenuRows } from "../../../web-module.js"
 import { sessionLocationOf } from "../../../client/session/view-state.js"
 import type { PanelModuleSetting, PanelProviderSetting, PanelSettings } from "../../../client/session-settings.js"
@@ -53,12 +53,15 @@ export interface SettingRowState {
   readonly problem: (row: SettingId, configId?: string) => string | undefined
   /** Whether any write of the setting `row` is in flight. */
   readonly busy: (row: SettingId) => boolean
+  /** Whether the shown chat's settings are not there, so no row writes: they are read, their read failed, or the last
+   *  chat's stand in. */
+  readonly waiting: () => boolean
   /** Whether a write of exactly this value is in flight, for one segment option. */
   readonly writing: (action: InlineSettingAction) => boolean
 }
 
 export function createSettingRowState(client: ClientContextValue): SettingRowState {
-  const settings = () => currentOf(client.state().panelSettings)?.value
+  const settings = () => shownOf(client.state().panelSettings)
   const [refusals, setRefusals] = createSignal<ReadonlyMap<SettingId, string>>(new Map())
   const record = (rowId: SettingId, outcome: SettingOutcome | undefined) => {
     setRefusals((current) => {
@@ -87,6 +90,7 @@ export function createSettingRowState(client: ClientContextValue): SettingRowSta
       return configId === undefined ? undefined : settings()?.problems.find((entry) => entry.settingId === configId)?.message
     },
     busy: (row) => client.actions.working(settingRowKey(row)),
+    waiting: () => currentOf(client.state().panelSettings) === undefined,
     writing: (action) => client.actions.working(settingKeys(action, settings()).write),
   }
 }
@@ -104,6 +108,8 @@ interface InPlaceShown {
   readonly problem: string | undefined
   /** Whether a write of the row's setting is in flight. */
   readonly working: boolean
+  /** Whether the value belongs to the last chat, so the control changes nothing until the shown chat's arrives. */
+  readonly waiting: boolean
 }
 
 interface SwitchShown extends InPlaceShown {
@@ -156,16 +162,16 @@ function inPlaceControl(row: Exclude<InPlaceRowModel, { kind: "picker" }>): JSX.
   switch (row.kind) {
     case "switch": {
       const { read } = row
-      return <SheetSwitch label={read().detailTone ? `${read().label}: ${read().detail}` : read().label} on={read().on} disabled={read().disabled} working={read().working} onChange={(on) => read().set(on)} />
+      return <SheetSwitch label={read().detailTone ? `${read().label}: ${read().detail}` : read().label} on={read().on} disabled={read().disabled} waiting={read().waiting} working={read().working} onChange={(on) => read().set(on)} />
     }
     case "choice": {
       const { read } = row
       const option = (value: string) => read().options.find((candidate) => candidate.value === value)
-      return <SheetSegment disabled={read().disabled === true} picker={read().picker === true} label={read().label} value={read().value} options={read().options} working={read().working} writing={(value) => option(value)?.writing ?? false} onChange={(value) => option(value)?.select()} />
+      return <SheetSegment disabled={read().disabled === true} picker={read().picker === true} label={read().label} value={read().value} options={read().options} waiting={read().waiting} working={read().working} writing={(value) => option(value)?.writing ?? false} onChange={(value) => option(value)?.select()} />
     }
     case "field": {
       const { read } = row
-      return <SheetField label={read().label} value={read().text} inputMode={read().numeric ? "numeric" : "text"} working={read().working} validate={(draft) => read().validate(draft)} onCommit={read().commit} />
+      return <SheetField label={read().label} value={read().text} inputMode={read().numeric ? "numeric" : "text"} waiting={read().waiting} working={read().working} validate={(draft) => read().validate(draft)} onCommit={read().commit} />
     }
   }
 }
@@ -192,13 +198,14 @@ function moduleSwitchModel(client: ClientContextValue, view: () => RuntimeModule
     const on = view().moduleIds.includes(id)
     const provider = setting?.providerId === undefined || !on
       ? undefined
-      : accountStateReading(currentOf(client.state().authStatus)?.value.auth, setting.providerId)
+      : accountStateReading(shownOf(client.state().authStatus)?.auth, setting.providerId)
     return {
       label: setting?.label ?? id,
       detail: provider?.text ?? setting?.description,
       detailTone: provider?.tone,
       problem: reason,
       working: client.actions.working(settingRowKey(`module:${id}`)),
+      waiting: standsIn(client.state().panelSettings),
       on,
       disabled: view().error !== undefined || (reason !== undefined && !on),
       set: (next) => {
@@ -253,11 +260,16 @@ function hasKind<K extends SettingResult["kind"]>(item: Accessor<SettingResult>,
 /** The same controls, writes and readings serve the sheet and the slash panel. */
 function browserSettingParts(client: ClientContextValue, state: SettingRowState, current: () => PanelSettings, index: Accessor<boolean> = () => false) {
   const named = (id: SettingRowId) => settingCatalogRow(id)
-  const profile = () => currentOf(client.state().authStatus)?.value.auth.profile
-  const settings = createMemo(() => currentOf(client.state().panelSettings)?.value)
+  const profile = () => shownOf(client.state().authStatus)?.auth.profile
+  const settings = createMemo(() => shownOf(client.state().panelSettings))
   const profileName = createMemo(() => settings()?.profile.displayName)
   const projectName = createMemo(() => sessionLocationOf(client.state(), client.stack?.placement()?.project).project)
-  const target = createMemo(() => client.state().sessionId ? "session" : "defaults")
+  // The marks name the scope of the values beside them: the one that stands in, or else the shown chat's.
+  const target = createMemo(() => {
+    const { panelSettings: held, sessionId } = client.state()
+    const session = held.kind === "ready" && !held.current ? held.scope !== "defaults" : sessionId !== undefined
+    return session ? "session" : "defaults"
+  })
   const mark = (scope: SettingScope) => settingScopeMark(scope, { profile: profileName(), project: projectName() }, target())
 
   /** One module's configuration row. */
@@ -272,6 +284,7 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
         detail: (desktop ? desktopPermissionDetail(client.state().desktopPermission) : undefined) ?? setting().description,
         problem: state.problem(row, moduleConfigId(setting())),
         working: state.busy(row),
+        waiting: state.waiting(),
       }
     }
     if (setting().control === "config-boolean") {
@@ -309,6 +322,7 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
       detail: setting().description,
       problem: state.problem(row),
       working: state.busy(row),
+      waiting: state.waiting(),
       text: setting().value === setting().off ? "off" : setting().value.toLocaleString(),
       numeric: true,
       validate: (draft) => { const parsed = parseProviderSetting(asTyped(draft), setting()); return "problem" in parsed ? parsed.problem : undefined },
@@ -323,6 +337,7 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     detail: detail ?? named(id).description,
     problem: state.problem(row, settingConfigId(named(id))),
     working: state.busy(row),
+    waiting: state.waiting(),
   })
   const choice = (value: string, label: string, action: InlineSettingAction): ChoiceOption => ({ value, label, writing: state.writing(action), select: () => { void state.apply(action) } })
 
@@ -471,7 +486,7 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     "disabled-prompt-sections": entry => [<SheetRow label={entry.label} detail={current().problems.find(problem => problem.settingId === entry.setting)?.message ?? entry.description} value={promptSectionsSummary(current().disabledPromptSections)} onClick={() => openBuiltInInstructions(client)} />],
     sessions: () => [<SheetRow label={named("sessions").label} mark={mark(named("sessions").scope)} detail={named("sessions").description} value={`${client.state().sessions.length}`} onClick={() => client.openSheet("sessions")} />],
     "reset-defaults": () => [
-      <SheetRow label={named("reset-defaults").label} mark={mark(named("reset-defaults").scope)} detail={named("reset-defaults").description} tone="warn" working={state.busy("reset")} disabled={state.busy("reset")} onClick={() => {
+      <SheetRow label={named("reset-defaults").label} mark={mark(named("reset-defaults").scope)} detail={named("reset-defaults").description} tone="warn" working={state.busy("reset")} disabled={state.busy("reset") || state.waiting()} onClick={() => {
         const { profileId, profile: owner, capabilities } = current()
         if (!prepareSettingsReset(capabilities, client.state().update?.autoInstall)) {
           client.report("warning", RESET_POLICIES_PENDING)

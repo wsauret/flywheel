@@ -1,8 +1,10 @@
 import { createMemo, createSignal, type Accessor } from "solid-js"
 import type { WorkflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
 import { createWorkflowModelSettingsCache, type WorkflowModelSettingsCache, type WorkflowModelSettingsReader, type WorkflowModelSettingsRun } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
+import { createAgentModelLabels } from "../../../protocol/client/work/workflow/workflow-agent-labels.js"
+import { READING } from "../../../protocol/runtime/reading.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
-import { sessionServingLabel, type RoleAssignmentView } from "../../../protocol/auth/role-protocol-types.js"
+import type { RoleAssignmentView } from "../../../protocol/auth/role-protocol-types.js"
 
 /** The role readings that a workflow card reads its agents' models from. The
  *  card preparation starts the reading of each agent's session. */
@@ -24,10 +26,13 @@ export function createReactiveWorkflowModelSettings(client: Pick<RuntimeClient, 
  *  settings, which `pending.run` holds the detail of. */
 export function createWorkflowServingLabels(outline: Accessor<WorkflowOutline | undefined>, roles: WorkflowRoleReadings, pending?: { readonly run: Accessor<WorkflowModelSettingsRun | null | undefined>; readonly settings: WorkflowModelSettingsCache }): (agentNodeId: string, configures: boolean) => string | undefined {
   const agents = createMemo(() => new Map(outline()?.phases.flatMap((phase) => phase.agents.map((agent) => [agent.agentNodeId, agent] as const))))
+  const labels = createAgentModelLabels()
   function modelLabel(agentNodeId: string, configures: boolean): string | undefined {
     const agent = agents().get(agentNodeId)
-    if (agent?.sessionId !== undefined) return sessionServingLabel(roles.roleView(agent.sessionId))
-    return configures ? pending?.settings.pendingLabel(pending.run(), agent?.definitionId) : undefined
+    return labels(agentNodeId, {
+      sessionId: agent?.sessionId, roles: roles.roleView,
+      pending: () => configures && pending ? pending.settings.pendingLabel(pending.run(), agent?.definitionId) : READING,
+    })
   }
   return modelLabel
 }

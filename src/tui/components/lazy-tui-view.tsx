@@ -6,6 +6,7 @@ import { useTheme } from "../context/theme.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { OpaqueBox } from "./layout/opaque-box.js"
+import { firstReadWords } from "../../protocol/runtime/reading.js"
 
 const log = Log.create({ service: "lazy-tui-view" })
 
@@ -19,7 +20,7 @@ function LoadingView(props: LazyTuiViewChrome): JSX.Element {
     <OpaqueBox flexDirection="column" borderColor={props.theme.primary} border={["top", "bottom", "left", "right"]} borderStyle="rounded" paddingLeft={2} paddingRight={2} paddingTop={1} paddingBottom={1}>
       <text fg={props.theme.primary}>{props.title}</text>
       <box height={1} />
-      <text fg={props.theme.textMuted}>Loading...</text>
+      <text fg={props.theme.textMuted}>{firstReadWords("Loading", "...")}</text>
       <text fg={props.theme.textMuted}>esc close</text>
     </OpaqueBox>
   )

@@ -1,5 +1,5 @@
-import { webModuleEnabled, type WebMenuRows } from "../../web-module.js"
-import type { ClientContextValue } from "../client-context.js"
+import { webModuleEnabled, type WebMenuRows } from "../../../web-module.js"
+import type { ClientContextValue } from "../../client-context.js"
 
 /** The menu rows of each enabled module of `client`, for the command panel
  *  or the complete settings sheet. */

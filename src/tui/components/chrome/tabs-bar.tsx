@@ -2,7 +2,8 @@
 
 import type { MouseEvent } from "@opentui/core"
 import type { Accessor } from "solid-js"
-import { For, createEffect, createMemo, createSignal, on, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, on, untrack } from "solid-js"
+import { Key } from "@solid-primitives/keyed"
 import { fitSessionTabTitle } from "../../../protocol/runtime/app-service-types.js"
 import { projectColor } from "../../context/theme/project-color.js"
 import { BOLD } from "../../terminal/text-attributes.js"
@@ -146,13 +147,13 @@ function tabGutter(tab: TabPresentation, dragging: boolean, theme: TuiTheme): Gu
 }
 
 /** One arrow of the switcher. It rests when the chat in front is the only one. */
-function switchArrow(text: string, target: TabPresentation | undefined, bar: Pick<TabsBarProps, "theme" | "onActivate">): Partial<Cell> {
+function switchArrow(text: string, target: TabPresentation | undefined, theme: TuiTheme, onActivate: (id: string) => void): Partial<Cell> {
   const rests = target === undefined || target.isForeground
   return {
     text,
     textCentered: true,
-    textFg: rests ? bar.theme.textMuted : bar.theme.text,
-    ...(rests ? {} : { textFgHover: bar.theme.primary, onClick: () => bar.onActivate(target.id) }),
+    textFg: rests ? theme.textMuted : theme.text,
+    ...(rests ? {} : { textFgHover: theme.primary, onClick: () => onActivate(target.id) }),
   }
 }
 
@@ -214,6 +215,11 @@ export function TabsBar(props: TabsBarProps) {
     const rawTarget = Math.round((state.startIndex * (TAB_WIDTH + TAB_GAP) + currentX - state.startX) / (TAB_WIDTH + TAB_GAP))
     const targetIndex = Math.max(state.minIndex, Math.min(state.maxIndex, rawTarget))
     return without[targetIndex]?.id ?? null
+  }
+
+  // The mouse hits the cells of the last drawn frame, so a press can reach a tab that has already left.
+  const activate = (id: string): void => {
+    if (props.tabs().some((tab) => tab.id === id)) props.onActivate(id)
   }
 
   const startTabDrag = (sessionId: string, event: MouseEvent): void => {
@@ -279,14 +285,15 @@ export function TabsBar(props: TabsBarProps) {
   const switcherCells = (): Cell[] => {
     const neighbor = (step: 1 | -1) => previewTabs().at((foregroundIndex() + step) % previewTabs().length)
     return [
-      chromeCell("switch-previous", SWITCH_WIDTH, switchArrow(ARROW_LEFT, neighbor(-1), props)),
+      chromeCell("switch-previous", SWITCH_WIDTH, switchArrow(ARROW_LEFT, neighbor(-1), props.theme, activate)),
       chromeCell("switch-place", switchPlaceColumns(previewTabs().length), { text: `${foregroundIndex() + 1}/${previewTabs().length}`, textFg: props.theme.text, textCentered: true }),
-      chromeCell("switch-next", SWITCH_WIDTH, switchArrow(ARROW_RIGHT, neighbor(1), props)),
+      chromeCell("switch-next", SWITCH_WIDTH, switchArrow(ARROW_RIGHT, neighbor(1), props.theme, activate)),
     ]
   }
 
   // Replacing a cell leaves a no-hit interval between frames and loses drag
-  // capture. Stable semantic keys preserve controls while their positions change.
+  // capture. Stable semantic keys preserve controls while their positions change,
+  // and Key leaves a column its last cell until the column itself leaves.
   const cells = createMemo<Cell[]>(() => {
     const items = visibleItems()
     const hasOverflow = layout().hasOverflow
@@ -294,7 +301,7 @@ export function TabsBar(props: TabsBarProps) {
     const result: Cell[] = []
     for (let i = 0; i < items.length; i++) {
       const item = items[i]
-      if (item) appendTabCells(result, { item, colorSlot: visibleSlots()[i], index: i, items, state, theme: props.theme, onActivate: props.onActivate, startTabDrag })
+      if (item) appendTabCells(result, { item, colorSlot: visibleSlots()[i], index: i, items, state, theme: props.theme, onActivate: activate, startTabDrag })
     }
     const switcher = hasOverflow && items.length === 0
     if (switcher) result.push(...switcherCells())
@@ -339,24 +346,17 @@ export function TabsBar(props: TabsBarProps) {
     if (trailingWidth > 0) result.push(chromeCell("trailing", trailingWidth))
     return result
   })
-  const cellsByKey = createMemo(() => new Map(cells().map((cell) => [cell.key, cell])))
-  const cellKeys = createMemo(() => cells().map((cell) => cell.key))
-  const cellForKey = (key: string): Cell => {
-    const cell = cellsByKey().get(key)
-    if (!cell) throw new Error(`Missing tab bar cell: ${key}`)
-    return cell
-  }
   return (
     <box flexDirection="row" overflow="hidden" flexShrink={1} onMouse={handleTabBarMouse}>
-      <For each={cellKeys()}>
-        {(key) => (
+      <Key each={cells()} by="key">
+        {(cell) => (
           <CellColumn
-            cell={() => cellForKey(key)}
-            hovered={() => hoveredKey() === key}
-            onHover={(hovered) => setHoveredKey((current) => hovered ? key : (current === key ? null : current))}
+            cell={cell}
+            hovered={() => hoveredKey() === cell().key}
+            onHover={(hovered) => setHoveredKey((current) => hovered ? cell().key : (current === cell().key ? null : current))}
           />
         )}
-      </For>
+      </Key>
     </box>
   )
 }

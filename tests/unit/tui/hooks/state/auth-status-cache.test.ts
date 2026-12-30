@@ -4,7 +4,7 @@ import type { AttachedRuntimeClient, FrontendEvent } from "../../../../../src/pr
 import { authStatusCursor, type RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { createRuntimeUiPatchSequencer } from "../../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
 import { createAuthStatusCache } from "../../../../../src/tui/hooks/state/create-auth-status-cache.js"
-import { shownOf } from "../../../../../src/protocol/client/reading.js"
+import { shownOf } from "../../../../../src/protocol/runtime/reading.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 

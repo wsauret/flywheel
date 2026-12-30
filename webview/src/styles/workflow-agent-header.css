@@ -146,9 +146,11 @@
 .workflow-agent-failure-reason { color: var(--fw-error); }
 .workflow-agent-failure-detail { color: var(--fw-fg-muted); }
 /* The same words for an agent that has no conversation to scroll. */
-.workflow-agent-sessionless { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-inline: var(--fw-workflow-inset); }
+.workflow-agent-sessionless { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-inline: var(--fw-workflow-inset); padding-bottom: var(--fw-composer-height, 0px); }
 
-.workflow-agent-empty { color: var(--fw-fg-muted); font-size: var(--fw-text-sm); }
+/* The words of a read, of its failure, and of an empty answer stand at one
+   height, whichever element holds them. */
+.workflow-agent-empty { margin: var(--fw-s3) 0 0; color: var(--fw-fg-muted); font-size: var(--fw-text-sm); }
 
 @media (pointer: coarse) {
   .workflow-agent-back, .workflow-agent-next, .workflow-agent-controls > .workflow-action { min-height: 44px; }
@@ -156,6 +158,8 @@
 
 /* The transcript and the composer stay mounted while a workflow's full-size
    card or an agent view shows in their place. The composer shows for an
-   agent view whose agent takes a message. */
+   agent view whose agent takes a message. A hidden one still says why the
+   plan was not updated. */
 .transcript-slot, .composer-slot { display: contents; }
-.transcript-slot.hidden-for-workflow, .composer-slot.hidden-for-workflow { display: none; }
+.transcript-slot.hidden-for-workflow, .composer-slot.hidden-for-workflow:not(:has(.sheet-notice)) { display: none; }
+.composer-slot.hidden-for-workflow .composer > :not(.composer-notice) { display: none; }

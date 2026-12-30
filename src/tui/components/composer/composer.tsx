@@ -516,6 +516,7 @@ export function Composer(props: ComposerProps) {
               chat: backToChat,
             }}
             popupHeight={editor.popupHeight()}
+            popupNote={editor.popupNote()}
             popup={<editor.Popup width={geometry().width} />}
           >
             <ComposerBody theme={theme} width={props.lineWidth()} lines={promptHeight()} shell={shell()} text={inputText()} placeholder={placeholder()} onSubmit={handleSubmit}

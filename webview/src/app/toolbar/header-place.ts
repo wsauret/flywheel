@@ -1,3 +1,5 @@
+import { createMemo, type Accessor } from "solid-js"
+
 import type { RowMark } from "../../../../src/protocol/client/session/row-marks.js"
 
 /** A row of the header's More menu that acts. */
@@ -10,6 +12,8 @@ export interface HeaderAction {
   readonly value?: string | undefined
   /** Keeps the menu open after the press, for an action that a person repeats. */
   readonly staysOpen?: boolean
+  /** Relative navigation acts on the latest choice, not the readings on screen. */
+  readonly relative?: boolean
   readonly run: () => void
 }
 
@@ -20,6 +24,13 @@ export interface HeaderFact {
   readonly text: string
 }
 
+/** A value of the header that follows the selected session. While the place is `updating`, the last value stays, because
+ *  it is of the session that the place still names. */
+export function keptWithPlace<Value>(place: Accessor<HeaderPlace | undefined>, read: Accessor<Value>): Accessor<Value> {
+  const kept = createMemo<{ readonly value: Value } | undefined>((last) => last && place()?.updating ? last : { value: read() }, undefined, { equals: (left, right) => left?.value === right?.value })
+  return () => kept()!.value
+}
+
 /** A module's view of a session, as the session header of a narrow pane shows
  *  it. A wide pane has room for the module's own `header` instead. */
 export interface HeaderPlace {
@@ -28,6 +39,11 @@ export interface HeaderPlace {
   readonly id: string
   /** The name of what the place shows. Absent while the module does not know it. */
   readonly title?: string
+  /** Present while the place still shows what the person moved away from,
+   *  because the next thing is not read yet. The header then keeps the mark,
+   *  the location, and the readings that it drew with this name, marks them,
+   *  and holds actions on those readings. */
+  readonly updating?: true
   /** Present when what the place shows has no session. The header then draws
    *  this mark, and none of the readings of the session selected under it. */
   readonly sessionless?: { readonly mark: RowMark | undefined }

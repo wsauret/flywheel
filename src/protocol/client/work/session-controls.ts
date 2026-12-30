@@ -8,7 +8,7 @@
 
 import { isActiveActivity, type FrontendMutation, type RuntimeClient, type ChatSessionAction, type SessionCatalogRow, type SessionRow, type StoppedBy, type SubagentSessionAction, type WorkflowDefinitionDrift, type WorkflowSessionAction } from "../../runtime/app-service-types.js"
 import type { AgentEnvironmentReading, StatusView } from "../../session/status-protocol-types.js"
-import type { FrontendWorkflowView, LoadedWorkflowView, WorkflowAgentLive } from "../../session/workflow-view-protocol-types.js"
+import type { LoadedWorkflowView, WorkflowAgentLive } from "../../session/workflow-view-protocol-types.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { AgentGroupBlock, PausedBy } from "../../../infra/substrate/events/output-blocks.js"
 import { lostToCleanClose } from "../runtime/connection-failures.js"
@@ -207,7 +207,7 @@ export interface WorkflowCardControls {
  *  block can stop while its run goes on and the row admits while the call
  *  still waits. `view` is the workflow's view, which says whether an agent
  *  failed. */
-export function workflowCardControls(row: ControlRow | undefined, inFlight: boolean, parked: boolean, view?: FrontendWorkflowView): WorkflowCardControls {
+export function workflowCardControls(row: ControlRow | undefined, inFlight: boolean, parked: boolean, view?: Pick<LoadedWorkflowView, "tree">): WorkflowCardControls {
   const admitted = sessionControls(row)
   const primary = workflowPrimaryControl(admitted, parked)
   // While other agents run, the row admits Resume for the agents that an
@@ -216,7 +216,7 @@ export function workflowCardControls(row: ControlRow | undefined, inFlight: bool
   // a held run also runs its failed agents again.
   const resumeBeside = primary !== "interrupt" || !admitted.resume ? undefined
     : row !== undefined && "startsHeld" in row && row.startsHeld ? "held"
-      : view?.attemptsStatus === "loaded" && workflowHoldsFailedAgent(view) ? "failed" : undefined
+      : view && workflowHoldsFailedAgent(view) ? "failed" : undefined
   return { ...(primary === undefined ? {} : { primary }), ...(resumeBeside === undefined ? {} : { resumeBeside }), stop: inFlight || admitted.stop }
 }
 

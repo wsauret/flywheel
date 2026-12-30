@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Index, on, onMount, Show } from "solid-js"
 
-import { shownOf } from "../../../../../../src/protocol/client/reading.js"
+import { shownOf } from "../../../../../../src/protocol/runtime/reading.js"
 import { PROMPT_SECTIONS_ALL_ON, PROMPT_SECTIONS_APPLY, PROMPT_SECTIONS_NO_CHAT, promptSectionHead, promptSectionOffHeading, promptSectionReaderHeading, promptSectionState } from "../../../../../../src/protocol/settings/prompt-section-copy.js"
 import { PROMPT_SECTION_SWITCHES, promptSectionsOff, type PromptSectionChange, type PromptSectionPreview, type PromptSectionSwitch } from "../../../../../../src/protocol/settings/prompt-sections.js"
 import { settingCatalogRow } from "../../../../../../src/protocol/settings/setting-catalog.js"
@@ -9,7 +9,8 @@ import { settingKeys, type InlineSettingAction } from "../../../../client/settin
 import { useClient, type ClientContextValue } from "../../../client-context.js"
 import { scrollEdges } from "../../../controls/scroll-edges.js"
 import { SheetSwitch } from "../../controls.js"
-import { ReadingView, Sheet, SheetLoading } from "../../sheet.js"
+import { ModuleView } from "../../modules/module-view.js"
+import { ReadingView, Sheet } from "../../sheet.js"
 import "../../../../styles/built-in-instructions.css"
 
 const ROW = settingCatalogRow("disabled-prompt-sections")
@@ -29,9 +30,9 @@ export function openBuiltInInstructions(client: ClientContextValue, start?: Prom
         <span class="instructions-note">{PROMPT_SECTIONS_APPLY}</span>
         <button class="secondary" aria-disabled={allOn() || undefined} onClick={() => { void client.actions.applySetting(edit({ kind: "all-on" })) }}>{PROMPT_SECTIONS_ALL_ON}</button>
       </>}>
-        <Show when={disabled()} fallback={<SheetLoading />}>
+        <ModuleView of={disabled()}>
           {(off) => <Instructions disabled={off()} start={start} />}
-        </Show>
+        </ModuleView>
       </Sheet>
     )
   })

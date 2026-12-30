@@ -93,6 +93,35 @@ describe("createFindBar", () => {
     } finally { h.dispose() }
   })
 
+  it("keeps the count and the landing while a changed search is counted, and moves through none of them", async () => {
+    let answer = Promise.withResolvers<TranscriptFindResult>()
+    const h = harness(() => answer.promise)
+    try {
+      h.bar.open()
+      h.type("x")
+      answer.resolve(result([match(1), match(2), match(3)], 4, 5))
+      await settle()
+      h.key("return")
+      h.key("return")
+      const landing = h.bar.landing()
+      expect([h.bar.status(), h.bar.canMove(), landing?.blockId]).toEqual(["2/3", true, "text:b2"])
+      answer = Promise.withResolvers()
+      h.type("y")
+      for (const _moment of ["before the read", "during the read"]) {
+        h.key("return")
+        h.bar.next()
+        expect([h.bar.status(), h.bar.canMove(), h.bar.landing()]).toEqual(["2/3 …", false, landing])
+        await settle()
+      }
+      answer.resolve(result([match(3)], 4, 5))
+      await settle()
+      expect([h.bar.status(), h.bar.canMove(), h.bar.landing()]).toEqual(["1 match", true, undefined])
+      h.key("backspace")
+      h.key("backspace")
+      expect([h.bar.status(), h.bar.canMove()]).toEqual(["", false])
+    } finally { h.dispose() }
+  })
+
   it("reads toggles, reports a bad pattern without asking, and shows a capped count as 1000+", async () => {
     const h = harness(() => result(Array.from({ length: 1000 }, (_, index) => match(index)), 999, 2000, true))
     h.bar.open()
@@ -165,7 +194,12 @@ describe("createFindBar", () => {
 
   it.each([true, false])("retains output during the first scan only if it succeeds (success: %s)", async success => {
     const initial = Promise.withResolvers<TranscriptFindResult>()
-    const h = harness(request => request.fromBlockIndex === 0 ? initial.promise : result([match(1)], 1, 2))
+    let first = true
+    const h = harness(() => {
+      if (!first) return result([match(1)], 1, 2)
+      first = false
+      return initial.promise
+    })
     try {
       await h.seed()
       h.bar.open()
@@ -181,7 +215,16 @@ describe("createFindBar", () => {
       h.stream("x")
       await settle()
       expect(h.requests).toHaveLength(success ? 3 : 1)
-      expect(h.reports).toEqual(success ? [] : ["Find failed: worker failed"])
+      if (!success) {
+        expect(h.bar.status()).toBe("Find failed")
+        expect(h.bar.failure(36)).toContain("worker failed · enter retry")
+        expect(h.reports).toEqual([])
+        h.key("return")
+        expect(h.bar.failure(36)).toBeUndefined()
+        await settle()
+        expect(h.requests).toHaveLength(2)
+        expect(h.bar.status()).toBe("1 match")
+      }
     } finally { h.dispose() }
   })
 })

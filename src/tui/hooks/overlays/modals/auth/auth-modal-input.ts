@@ -29,14 +29,11 @@ interface AuthModalInputDeps {
   submitTextAnswer: () => void
   handleSettingKey: (event: ListModalKeyEvent, editor: ControlledTextEditor) => void
   beginSettingEdit: () => void
-  submitProfileDelete: () => void
   setLoginChoice: (view: Extract<AuthView, { kind: "login-question" }>) => void
   answerLoginQuestion: (login: boolean) => void
   setConfirmationChoice: (view: Extract<AuthView, { kind: "login-confirmation" }>) => void
   answerLoginConfirmation: (replace: boolean) => void
   navigateToList: () => void
-  setDeleteConfirmation: (view: Extract<AuthView, { kind: "profile-delete-confirmation" }>) => void
-  navigateToProfile: () => void
   closeAuthModal: () => void
   returnToProviderList: () => void
   copyDeviceCode: () => void
@@ -98,6 +95,7 @@ export function createAuthModalInput(deps: AuthModalInputDeps) {
         runEditor(apiKeyEditor, evt, deps.submitApiKey, deps.navigateToList)
         return
       case "login-prompt":
+        if (view.submitted && evt.name !== "escape") { evt.preventDefault?.(); return }
         runEditor(promptEditor, evt, deps.submitTextAnswer, deps.navigateToList)
         return
       case "rename-input":
@@ -107,27 +105,6 @@ export function createAuthModalInput(deps: AuthModalInputDeps) {
       case "profile-rename-input":
         deps.handleSettingKey(evt, profileEditor)
         return
-      case "profile-delete-confirmation":
-        if (evt.name === "escape") { evt.preventDefault?.(); deps.navigateToProfile(); return }
-        if ((evt.name === "up" || evt.name === "down") && view.phase === "ready" && view.preview.kind === "choose") {
-          evt.preventDefault?.()
-          const candidates = view.preview.candidates
-          const index = candidates.findIndex((candidate) => candidate.id === view.successorId)
-          const next = candidates[(index + (evt.name === "down" ? 1 : candidates.length - 1)) % candidates.length]
-          if (next) deps.setDeleteConfirmation({ ...view, successorId: next.id })
-          return
-        }
-        if (evt.name === "left" || evt.name === "right" || evt.name === "tab") {
-          evt.preventDefault?.()
-          const next = view.choice === "cancel" ? "confirm" : "cancel"
-          deps.setDeleteConfirmation({ ...view, choice: next })
-          return
-        }
-        if (evt.name === "enter" || evt.name === "return") {
-          evt.preventDefault?.()
-          deps.submitProfileDelete()
-        }
-        return
       case "device-code":
         if (evt.name === "escape") { evt.preventDefault?.(); deps.closeAuthModal(); return }
         if (evt.name === "left") { evt.preventDefault?.(); if (view.question) deps.closeAuthModal(); else deps.navigateToList(); return }
@@ -136,6 +113,7 @@ export function createAuthModalInput(deps: AuthModalInputDeps) {
       case "browser-auth":
         // The left arrow moves through a typed code, and goes back to the list from an empty field.
         if (evt.name === "left" && deps.draft().text === "") { evt.preventDefault?.(); if (view.question) deps.closeAuthModal(); else deps.navigateToList(); return }
+        if (view.submitted && evt.name !== "escape") { evt.preventDefault?.(); return }
         runEditor(browserCodeEditor, evt, deps.submitTextAnswer, deps.closeAuthModal)
         return
     }
@@ -143,8 +121,8 @@ export function createAuthModalInput(deps: AuthModalInputDeps) {
 
   function handlePaste(text: string): void {
     const view = deps.view()
-    const editor = textEditorOf(view)
-    editor?.handlePaste(text)
+    if ("submitted" in view && view.submitted) return
+    textEditorOf(view)?.handlePaste(text)
   }
 
   /** Whether the code field holds a login token. The text stays hidden until the field is empty, so an edit at the

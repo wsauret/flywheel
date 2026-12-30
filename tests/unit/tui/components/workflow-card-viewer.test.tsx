@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, describe, expect, it, spyOn } from "bun:test"
 import { createSignal } from "solid-js"
+import { workflowInspection } from "../modules/_workflow-inspection-fixtures.js"
 import { testRender } from "../../../helpers/tui-render.js"
 import { createWorkflowCardViewerInput, WorkflowCardViewer, type WorkflowCardViewerProps } from "../../../../src/tui/modules/workflows/card-viewer.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
@@ -11,6 +12,8 @@ import type { WorkflowAgentTarget } from "../../../../src/protocol/client/work/w
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { attemptOf, stage } from "../../workflows/vm/_map-fixtures.js"
 import { drive, frontendView, items, mapBindings, mapControl, mapOutcome, startNext, wideBindings, wideControl } from "../../workflows/vm/_tree-fixtures.js"
+import { currentHeld } from "../../../helpers/current-held.js"
+import { hold, READING, type Held } from "../../../../src/protocol/runtime/reading.js"
 import { workflowDetail } from "../../../helpers/runtime-views.js"
 import { resolvedTheme, sameColor } from "./composer/frame/prompt-border-fixtures.js"
 import { runtimeDispatch } from "../../../helpers/runtime-dispatch.js"
@@ -37,9 +40,9 @@ async function renderCard(view: LoadedWorkflowView, row: { readonly admittedActi
   const dispatched: FrontendMutation[] = []
   const [shown, setView] = createSignal(view)
   const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
-    <WorkflowCardViewer workflowId="child" inspectWorkflow={() => ({ detail: () => detail, view: shown, live: () => [] })} input={input} active={() => true}
+    <WorkflowCardViewer workflowId="child" inspectWorkflow={() => workflowInspection({ detail: () => detail, view: shown, live: () => [] })} input={input} active={() => true}
       roleView={() => undefined}
-      models={{ pendingLabel: () => undefined }} onOpenModels={(agentNodeId) => events.push(`models:${agentNodeId ?? ""}`)}
+      models={{ pendingLabel: () => READING }} onOpenModels={(agentNodeId) => events.push(`models:${agentNodeId ?? ""}`)}
       appService={{ dispatch: runtimeDispatch({ "workflow.restart": async (command) => { dispatched.push(command); return { ok: true } } }) }}
       returnsTo={() => "Fanout-fail"}
       onClose={() => events.push("close")} onOpenAgent={(target) => events.push(target)} showToast={() => {}} confirmCancel={async () => true} {...props} />
@@ -49,7 +52,7 @@ async function renderCard(view: LoadedWorkflowView, row: { readonly admittedActi
   await render.flush()
   const key = async (name: string) => { input.onKey({ name }); await render.flush() }
   const selected = () => render.captureCharFrame().split("\n").find((line) => line.includes("> ")) ?? ""
-  return { render, events, dispatched, key, selected, setView, frame: () => render.captureCharFrame() }
+  return { render: Object.assign(render, { input: async (event: Parameters<typeof input.onKey>[0]) => { input.onKey(event); await render.flush() } }), events, dispatched, key, selected, setView, frame: () => render.captureCharFrame() }
 }
 
 describe("workflow full-size card", () => {
@@ -121,7 +124,7 @@ describe("workflow full-size card", () => {
     const view = frontendView(drive(wideControl(40), () => ({ handoff: { summary: "done" } })), wideBindings)
     const attempts = view.attempts.map((attempt) => ({ ...attempt, startedAt: 1, completedAt: 12_001 }))
     const live = attempts.map(({ id }) => ({ attemptId: id, sessionId: `session-${id}`, duration: 12_000, revision: 1 }))
-    const { frame, key } = await renderCard({ ...view, attempts }, {}, { inspectWorkflow: () => ({ detail: () => workflowDetail({}), view: () => ({ ...view, attempts }), live: () => live }) }, 80)
+    const { frame, key } = await renderCard({ ...view, attempts }, {}, { inspectWorkflow: () => workflowInspection({ detail: () => workflowDetail({}), view: () => ({ ...view, attempts }), live: () => live }) }, 80)
     await key("home")
     await key("right")
     const agents = frame().split("\n").filter((line) => /✓ Target/.test(line))
@@ -143,7 +146,7 @@ describe("workflow full-size card", () => {
     try {
       const view = frontendView(startNext(wideControl(40)), wideBindings)
       let reads = 0
-      const { render, frame, key, setView } = await renderCard(view, { streamingStartedAt: start }, { models: { pendingLabel: () => { reads++; return undefined } } })
+      const { render, frame, key, setView } = await renderCard(view, { streamingStartedAt: start }, { models: { pendingLabel: () => { reads++; return READING } } })
       const tick = intervals.mock.calls.find(([, delay]) => delay === 1000)?.[0]
       if (typeof tick !== "function") throw new TypeError("TickPool did not subscribe")
       for (let index = 0; index < 12; index++) { await render.mockMouse.scroll(10, 15, "down"); await render.flush() }
@@ -180,7 +183,7 @@ describe("workflow full-size card", () => {
       const agent = { attemptId: running.id, sessionId: "running-agent", operations: 1, duration: 0, revision: 1 }
       const [detail, setDetail] = createSignal(workflowDetail({ admittedActions: ["workflow.interrupt"], durationMs: 80_000, streamingStartedAt: start }))
       const [live, setLive] = createSignal<readonly WorkflowAgentLive[]>([agent])
-      const { render, frame } = await renderCard(view, {}, { inspectWorkflow: () => ({ detail, view: () => view, live }) })
+      const { render, frame } = await renderCard(view, {}, { inspectWorkflow: () => workflowInspection({ detail, view: () => view, live }) })
       const tick = intervals.mock.calls.find(([, delay]) => delay === 1000)?.[0]
       if (typeof tick !== "function") throw new TypeError("TickPool did not subscribe")
       const republish = async () => { setDetail((current) => ({ ...current })); await render.flush() }
@@ -210,9 +213,9 @@ describe("workflow full-size card", () => {
     if (waiting?.kind !== "agent") throw new Error("the run has no agent that waits")
     const asked: string[] = []
     const { frame, key, selected, events } = await renderCard(view, {}, { models: { pendingLabel: (run, definitionId) => {
-      if (definitionId !== waiting.definitionId || !run) return undefined
+      if (definitionId !== waiting.definitionId || !run) return READING
       asked.push(run.workflowId)
-      return "chosen-model low"
+      return { kind: "ready", value: "chosen-model low" }
     } } })
     expect(asked).toContain("child")
     expect(frame()).toMatch(/└ ○ Item c\s+chosen-model low/)
@@ -272,7 +275,7 @@ describe("workflow full-size card", () => {
     expect(events.slice(-2)).toEqual(["close", "close"])
   })
 
-  it.each(["key", "click"])("moves the selection to the phase when the phase of a selected agent ends and folds, and the next %s only confirms it", async (first) => {
+  it.each(["return", "left", "click"])("moves the selection to the phase when the phase of a selected agent ends and folds, and the next %s only confirms it", async (first) => {
     const after = (completed: number): LoadedWorkflowView => ({
       ...frontendView(startNext(drive(wideControl(3), () => ({ handoff: { summary: "done" } }), ({ attempts }) => attempts.filter(({ state }) => state._tag === "completed").length >= completed)), wideBindings),
       name: "Survey",
@@ -286,7 +289,7 @@ describe("workflow full-size card", () => {
     expect(selected()).toMatch(/> +✓ implement ▸/)
     const lines = frame().split("\n")
     const y = lines.findIndex((line) => line.includes("implement ▸"))
-    if (first === "key") await key("return")
+    if (first !== "click") await key(first)
     else { await render.mockMouse.click(lines[y]!.indexOf("implement"), y); await render.flush() }
     expect(events).toEqual([])
     expect(selected()).toMatch(/> +✓ implement ▸/)
@@ -306,6 +309,66 @@ describe("workflow full-size card", () => {
     setView(viewOf(implemented(count)(nearly)))
     await render.flush()
     expect(selected()).toMatch(/> +✓ implement ▸/)
+  })
+
+  it("keeps the chosen line in view when a phase above it starts and lists more agents than fit", async () => {
+    const planned = wideControl(45)
+    const viewOf = (control: ReturnType<typeof wideControl>): LoadedWorkflowView => ({ ...frontendView(control, wideBindings), name: "Survey" })
+    const { key, selected, setView, render, frame } = await renderCard(viewOf(planned))
+    await key("end")
+    expect(selected()).toMatch(/> +\S+ tail/)
+    // The key's own reveal ends one frame after it.
+    await render.renderOnce()
+    await render.renderOnce()
+    setView(viewOf(startNext(planned)))
+    await render.flush()
+    expect(frame().match(/Target \d+/g)?.length).toBeGreaterThan(10)
+    expect(selected()).toMatch(/> +\S+ tail/)
+  })
+
+  it("keeps its lines and its selection when a newer plan cannot be read, says why without a new row, and reads again on Retry", async () => {
+    const view = mapRun()
+    const [plan, setPlan] = createSignal<Held<LoadedWorkflowView | null>>(currentHeld<LoadedWorkflowView | null>(view))
+    let retries = 0
+    const { key, selected, frame, render, events } = await renderCard(view, {}, { inspectWorkflow: () => workflowInspection({ detail: () => workflowDetail(), view: () => view, live: () => [], plan, retryPlan: () => { retries++ } }) })
+    await key("down")
+    const before = frame()
+    expect(selected()).toContain("Item a")
+    const failed = { kind: "failed", cause: "Its saved progress cannot be read." } as const
+    setPlan(hold(plan(), "wanted", failed))
+    await render.flush()
+    const [border, ...rows] = frame().split("\n")
+    expect(border).toContain("Not updated: Its saved progress cannot be read. · ctrl+r retry")
+    expect(rows).toEqual(before.split("\n").slice(1))
+    await render.input({ name: "r", ctrl: true })
+    expect(retries).toBe(1)
+    setPlan(currentHeld<LoadedWorkflowView | null>(view))
+    await render.flush()
+    expect(frame()).toBe(before)
+
+    setPlan({ ...failed, scope: "wanted" })
+    await render.flush()
+    expect(frame()).toContain("Could not read this workflow's plan: Its saved progress cannot be read.")
+    expect(frame()).toContain("Retry ctrl+r")
+    expect(events).toEqual([])
+  })
+
+  it("starts the words of a late, a failed and an absent plan at one place", async () => {
+    const [plan, setPlan] = createSignal<Held<LoadedWorkflowView | null>>(currentHeld<LoadedWorkflowView | null>(undefined))
+    const { frame, render } = await renderCard(mapRun(), {}, { inspectWorkflow: () => workflowInspection({ detail: () => workflowDetail(), view: () => undefined, live: () => [], plan }) })
+    const place = (words: string) => {
+      const lines = frame().split("\n")
+      const y = lines.findIndex((line) => line.includes(words))
+      return { x: lines[y]?.indexOf(words), y }
+    }
+    const late = place("Loading this workflow's plan...")
+    expect(late.y).toBeGreaterThan(0)
+    setPlan({ kind: "failed", cause: "disk broke", scope: "wanted" })
+    await render.flush()
+    expect(place("Could not read this workflow's plan: disk broke")).toEqual(late)
+    setPlan(currentHeld<LoadedWorkflowView | null>(null))
+    await render.flush()
+    expect(place("This workflow's plan is unavailable.")).toEqual(late)
   })
 
   it("keeps the highlight of a control under a still pointer in every frame while the run changes", async () => {
@@ -424,7 +487,7 @@ describe("workflow full-size card", () => {
     const dispatched: FrontendMutation[] = []
     const { frame, render } = await renderCard(view, { admittedActions: ["workflow.interrupt", "workflow.resume", "session.delete"] }, {
       appService: { dispatch: runtimeDispatch({ "workflow.resume": async (command) => { dispatched.push(command); return { ok: true } } }) },
-      inspectWorkflow: () => ({ detail: () => workflowDetail({ admittedActions: ["workflow.interrupt", "workflow.resume", "workflow.delete"], ...(others === "failed" ? {} : { startsHeld: true as const }) }), view: () => view, live: () => [{ attemptId: running.id, sessionId: "running-agent", operations: 1, duration: 0, revision: 1 }] }),
+      inspectWorkflow: () => workflowInspection({ detail: () => workflowDetail({ admittedActions: ["workflow.interrupt", "workflow.resume", "workflow.delete"], ...(others === "failed" ? {} : { startsHeld: true as const }) }), view: () => view, live: () => [{ attemptId: running.id, sessionId: "running-agent", operations: 1, duration: 0, revision: 1 }] }),
     }, 120)
     const notices = frame().match(/! An interrupt holds[^│\n]*/g)?.map((notice) => notice.trimEnd()) ?? []
     expect(notices).toEqual(others === "failed" ? [] : [`! An interrupt holds the agents still to start. Resume starts them${others === "held" ? "" : " and runs failed agents again"}.`])

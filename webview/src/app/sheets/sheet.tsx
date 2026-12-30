@@ -1,9 +1,9 @@
-import { createContext, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, useContext, type Accessor, type JSX } from "solid-js"
+import { createContext, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, untrack, useContext, type Accessor, type JSX } from "solid-js"
 
 import { trapFocus } from "../dialogs/focus-trap.js"
 import { scrollEdges } from "../controls/scroll-edges.js"
 import { Icon, ICONS } from "../controls/icons.js"
-import { newerOf, type Held, type Unanswered } from "../../../../src/protocol/client/reading.js"
+import { firstReadWords, newerOf, newerWords, type Held, type Unanswered } from "../../../../src/protocol/runtime/reading.js"
 import { describeFailure } from "../../client/format/failure-message.js"
 import type { ModuleRow, ModuleRowAction } from "../../../../src/protocol/protocol-module.js"
 import "../../styles/sheets.css"
@@ -42,8 +42,10 @@ export function Sheet(props: {
   readonly onClose: () => void
   /** A local page returns before the sheet returns to its origin. */
   readonly onBack?: (() => void) | undefined
-  /** A docked destination keeps its origin mounted without modal isolation. */
+  /** The sheet stays mounted out of sight, without modal isolation, as under a destination that is docked. */
   readonly suspended?: boolean | undefined
+  /** The frame stands as a panel beside the page, which stays in reach. A change keeps the frame and all in it. */
+  readonly docked?: boolean | undefined
   /** A row of controls beside the title: a refresh button, a filter. */
   readonly tools?: JSX.Element
   /** Keep search visible when focus or selection scrolls the results. */
@@ -58,8 +60,8 @@ export function Sheet(props: {
   readonly wide?: boolean
   /** Holds the frame's full height whatever the body shows, for a body whose
    *  rows come and go under a search field, so the field and the rows above a
-   *  change keep their place on the screen. */
-  readonly fill?: boolean
+   *  change keep their place on the screen. A compact frame holds a short fixed set of rows and a notice. */
+  readonly fill?: boolean | "compact"
   /** Names the page a sheet with several pages shows. The body keeps each
    *  page's scroll position, so a return from a sub-page lands where the
    *  person left. */
@@ -75,10 +77,11 @@ export function Sheet(props: {
   let body: HTMLDivElement | undefined
   const titleId = createUniqueId()
   const origin = useContext(SheetOrigin)
+  const closeLabel = () => props.docked ? "Close panel" : "Close"
   // A memo, because each run of the trap puts this sheet on top. A run for an unchanged reading, as after a change of
   // the window's width, would take the input from a sheet that this one opened.
   const suspended = createMemo(() => props.suspended)
-  trapFocus(() => suspended() ? undefined : root)
+  trapFocus(() => suspended() ? undefined : root, () => !props.docked)
   const offsets = new Map<string, number>()
   // The new page has rendered when this runs, so its saved offset applies to its own content.
   // A memo, so a page that re-renders under the same name keeps its offset.
@@ -92,7 +95,7 @@ export function Sheet(props: {
   onCleanup(() => props.backdrop?.release())
   return (
     <div
-      class="scrim sheet-scrim"
+      class={props.docked ? "workspace-panel" : "scrim sheet-scrim"}
       classList={{ "scrim-backdrop": props.backdrop !== undefined }}
       data-suspended={props.suspended || undefined}
       onPointerDown={(event) => { taken = event.target === event.currentTarget && props.backdrop?.press(event) === true }}
@@ -101,16 +104,23 @@ export function Sheet(props: {
       onPointerMove={(event) => props.backdrop?.onPointerMove(event)}
       onPointerUp={(event) => props.backdrop?.onPointerUp(event)}
       onPointerCancel={(event) => props.backdrop?.onPointerCancel(event)}
-      onClick={(event) => { if (event.target === event.currentTarget && !taken) props.onClose() }}
+      onClick={(event) => { if (event.target === event.currentTarget && !taken && !props.docked) props.onClose() }}
     >
       <section
         class="sheet"
         classList={{ "sheet-wide": props.wide === true, "sheet-fill": props.fill === true }}
-        role="dialog"
-        aria-modal="true"
+        data-size={props.fill === "compact" ? "compact" : undefined}
+        role={props.docked ? "complementary" : "dialog"}
+        aria-modal={props.docked ? undefined : "true"}
         aria-labelledby={titleId}
         ref={(el) => (root = el)}
-        onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); props.onClose() } }}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return
+          event.preventDefault()
+          // Beside the page, Escape must not also reach the transcript's interrupt.
+          if (props.docked) event.stopPropagation()
+          props.onClose()
+        }}
       >
         <header class="sheet-header">
           <h2 class="sheet-title" id={titleId}>{props.title}<ScopeMark mark={props.mark} /></h2>
@@ -123,14 +133,14 @@ export function Sheet(props: {
               {props.tools}
             </div>
           </Show>
-          <button class="ghost" title="Close" aria-label="Close" onClick={props.onClose}>
+          <button class="ghost" title={closeLabel()} aria-label={closeLabel()} data-autofocus={props.docked ? "" : undefined} onClick={props.onClose}>
             <Icon path={ICONS.close} />
           </button>
         </header>
         <Show when={props.search}>{search => <div class="sheet-filter">{search()}</div>}</Show>
         <div class="sheet-body scroll-edges" ref={(el) => { body = el; scrollEdges(el) }} onScroll={remember}><div ref={element => props.contentRef?.(element)}><ReadingMarks.Provider value={addMark}>{props.children}</ReadingMarks.Provider></div></div>
         <SheetNotUpdated marks={marks()} />
-        <Show when={props.footer}><footer class="sheet-footer">{props.footer}</footer></Show>
+        <Show when={props.footer}>{(footer) => <footer class="sheet-footer">{footer()}</footer>}</Show>
       </section>
     </div>
   )
@@ -222,9 +232,9 @@ export function SheetEmpty(props: { readonly children: JSX.Element }) {
   return <div class="sheet-empty">{props.children}</div>
 }
 
-/** The words of a first read. A surface that shows a `Held` value leaves them to `ReadingView`. */
-export function SheetLoading(props: { readonly class?: string | undefined }) {
-  return <div class={props.class ?? "sheet-empty"} aria-busy="true">Reading…</div>
+/** The words of a first read. */
+function SheetLoading(props: { readonly class?: string | undefined }) {
+  return <div class={props.class ?? "sheet-empty"} aria-busy="true">{firstReadWords()}</div>
 }
 
 /** What one reading of a sheet says beside its content. */
@@ -238,7 +248,7 @@ const ReadingMarks = createContext<(mark: ReadingMark) => void>()
  *  no room from the title and move no row. */
 function SheetUpdating(props: { readonly marks: readonly ReadingMark[] }) {
   const says = (kind: Unanswered["kind"]) => props.marks.some(({ newer }) => newer()?.kind === kind)
-  return <span class="sheet-updating" aria-live="polite">{says("reading") ? "Updating…" : says("delayed") ? "Update delayed" : ""}</span>
+  return <span class="sheet-updating" aria-live="polite">{newerWords(says("reading") ? "reading" : says("delayed") ? "delayed" : undefined)}</span>
 }
 
 /** The one place where a sheet says why its content was not updated. The strip stands under the scrolling body, so it
@@ -262,33 +272,81 @@ function SheetNotUpdated(props: { readonly marks: readonly ReadingMark[] }) {
   )
 }
 
+/** Says why the reading of a page outside a sheet was not updated, with Retry. The page places it where it moves no
+ *  row. */
+export function ReadingNotUpdated(props: { readonly of: Held<unknown>; readonly onRetry: () => void }) {
+  const newer = createMemo(() => newerOf(props.of))
+  return <SheetNotUpdated marks={[{ newer, retry: () => props.onRetry() }]} />
+}
+
+/** Whether the `ReadingView` around a control takes it away: its content is another scope's, which leaves when the wanted
+ *  scope answers, or it has no content any more. For a cleanup, so it reads no reactive value. */
+export const ReadingTakesAway = createContext<() => boolean>()
+
+const isUnanswered = (held: Held<unknown>) => held.kind === "reading" || held.kind === "delayed"
+
 /** Draws one reading inside a `Sheet`. It alone decides between the content, the words of a first read, and the reason
  *  why a first read failed. Content stays mounted while the reading has a value, also another scope's, and the sheet's
- *  frame says that a newer one is on its way or why it did not come (PI-INTERACTION-298). */
+ *  frame says that a newer one is on its way or why it did not come (PI-INTERACTION-298). Outside a sheet the surface
+ *  marks its own content as updating, and the view itself says under it why a newer one did not come. */
 export function ReadingView<Value>(props: {
   readonly of: Held<Value>
   /** What is read, which completes "Could not read". */
   readonly what: string
+  /** What the person chose, for a reading whose scope also names what its own Retry finds out, such as the profile of a
+   *  chat. The reason of a failure then stays until the whole Retry ends. Without it the scope of `of` is the choice. */
+  readonly choice?: string
   /** Shown while nothing is chosen. */
   readonly idle?: JSX.Element
   /** The class of the words of a first read and of its failure, for a region inside the body whose own remarks they
    *  replace. Without it they are the empty state of the whole body. */
   readonly remark?: string
+  /** The frame says nothing about a newer read: the region is out of sight, or a line of its own says it. */
+  readonly quiet?: boolean
   readonly onRetry: () => void
   readonly children: (value: Accessor<Value>) => JSX.Element
 }) {
   // A memo, because the frame reads the mark, and `props.of` of a nested region can throw once the content around it left.
-  const newer = createMemo(() => newerOf(props.of))
-  useContext(ReadingMarks)?.({ newer, retry: () => props.onRetry() })
-  const ready = createMemo(() => props.of.kind === "ready" ? props.of : undefined)
-  const failure = createMemo(() => props.of.kind === "failed" ? describeFailure(props.of.cause) : undefined)
+  const newer = createMemo(() => props.quiet ? undefined : newerOf(props.of))
+  const mark: ReadingMark = { newer, retry: () => props.onRetry() }
+  const addMark = useContext(ReadingMarks)
+  addMark?.(mark)
+  // A cleanup of the content runs before the effects of the update that removes it. So a reading that lost its value says
+  // so at once, and the end of a hold says so only after what left with it is gone.
+  let takesAway = false
+  const ready = createMemo(() => {
+    if (props.of.kind === "ready") return props.of
+    takesAway = true
+    return undefined
+  })
+  createEffect(() => { takesAway = ready()?.current !== true })
+  const outer = useContext(ReadingTakesAway)
+  // The reason stays while its Retry reads, so the pressed button keeps the focus and a second failure changes only the
+  // reason. A press lasts until its read ends, because the old failure can be published again before that read starts, or
+  // until the person chose something else, whose own read has not failed.
+  let retry: "pressed" | "reads" | undefined
+  let chosen: string | undefined
+  const failure = createMemo<string | undefined>((last) => {
+    const choice = props.choice ?? (props.of.kind === "idle" ? undefined : props.of.scope)
+    if (choice !== chosen) {
+      chosen = choice
+      retry = undefined
+    }
+    if (isUnanswered(props.of)) {
+      if (retry !== undefined) retry = "reads"
+      return retry && last
+    }
+    if (props.of.kind !== "failed" || retry === "reads") retry = undefined
+    return props.of.kind === "failed" ? describeFailure(props.of.cause) : undefined
+  })
   return <>
     <Show when={failure()}>{(reason) => (
-      <div class={props.remark ?? "sheet-empty"} role="alert">Could not read {props.what}: {reason()} <button class="ghost-text" onClick={() => props.onRetry()}>Retry</button></div>
+      <div class={props.remark ?? "sheet-empty"} role="alert">Could not read {props.what}: {reason()} <button class="ghost-text" aria-busy={isUnanswered(props.of) || undefined} onClick={() => { retry = "pressed"; props.onRetry() }}>Retry</button></div>
     )}</Show>
-    <Show when={props.of.kind === "reading" || props.of.kind === "delayed"}><SheetLoading class={props.remark} /></Show>
+    <Show when={isUnanswered(props.of) && failure() === undefined}><SheetLoading class={props.remark} /></Show>
     <Show when={props.of.kind === "idle"}>{props.idle}</Show>
-    <Show when={ready()}>{(held) => props.children(() => held().value)}</Show>
+    <Show when={ready()}>{(held) => <ReadingTakesAway.Provider value={() => takesAway || outer?.() === true}>{untrack(() => props.children(() => held().value))}</ReadingTakesAway.Provider>}</Show>
+    <Show when={addMark === undefined}><SheetNotUpdated marks={[mark]} /></Show>
   </>
 }
 

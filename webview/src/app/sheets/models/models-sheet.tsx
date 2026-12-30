@@ -1,11 +1,13 @@
-import { currentOf } from "../../../../../src/protocol/client/reading.js"
-import { createEffect, createMemo, createResource, createSignal, on, onCleanup, Show, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
-import type { EffortOptionRow, ModelOptionRow, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
+import type { RuntimeAuthProfileView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
+import type { EffortOptionRow, ModelOptionRow, ModelSelectionSlot, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { chatScopeChoices, modelProfileMark, modelScopeNote, modelScopeRestriction } from "../../../../../src/protocol/client/format.js"
+import { currentOf, hold, IDLE, READING, readingOf, shownOf, standsIn, type Current, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import { summaryOf } from "../../../client/session/view-state.js"
 import { actionKey } from "../../../client/action-key.js"
+import { createReading } from "../../../client/reading/create-reading.js"
 import { isProfileModelRole } from "../../../../../src/protocol/auth/brief-role-id.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import { roleGroups, type ModelScope, type SeatGroup, type SeatRow } from "./model-roles.js"
@@ -13,136 +15,206 @@ import { useClient } from "../../client-context.js"
 import { createModelCatalog } from "./model-catalog.js"
 import { EffortOptionList, ModelOptionList, effortWithoutPage, offersEffortPage } from "./model-option-list.js"
 import { SettingRow, SheetSegment } from "../controls.js"
-import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
+import { ReadingView, Sheet, SheetRow } from "../sheet.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 
 type Choice = ReturnType<typeof chatScopeChoices>[number]
-interface ScopeOwner {
-  readonly scope: ModelScope
+
+/** What a role table belongs to: the scope that it reads and writes, and the profile whose entries it holds. */
+interface TableOwner {
+  /** Both scopes at once read the chat, whose profile entries they share. */
+  readonly read: ModelScope
   readonly write: Choice["scope"]
-  readonly profileId: string | undefined
+  readonly label: string
+  readonly profile: RuntimeAuthProfileView
+  readonly workflowAgent: boolean
 }
-type ScopedPage = {
-  readonly owner: ScopeOwner
+interface RoleTable {
+  readonly roleIds: readonly string[]
+  readonly groups: readonly SeatGroup[]
 }
+type OwnedTable = RoleTable & { readonly owner: TableOwner }
+
+/** The models of one role, with what they apply to. */
+interface RoleModels {
+  readonly note: string
+  readonly options: readonly ModelOptionRow[]
+}
+
+/** The role whose models are open, and the model whose efforts are. Both stay open over a change of the scope. */
 type Page =
   | { readonly kind: "roles" }
-  | ({ readonly kind: "options"; readonly seat: SeatRow; readonly options: readonly ModelOptionRow[] } & ScopedPage)
-  | ({ readonly kind: "effort"; readonly seat: SeatRow; readonly option: ModelOptionRow; readonly efforts: readonly EffortOptionRow[] } & ScopedPage)
+  | { readonly kind: "options"; readonly seat: Pick<SeatRow, "roleId" | "label"> }
+  | { readonly kind: "effort"; readonly seat: Pick<SeatRow, "roleId" | "label">; readonly option: ModelOptionRow }
 
+const slotOf = (roleId: string): ModelSelectionSlot => ({ kind: "role", roleId })
+const seatOf = (table: RoleTable, roleId: string) => table.groups.flatMap((group) => group.rows).find((row) => row.roleId === roleId)
+const profileRole = (owner: TableOwner, roleId: string) => isProfileModelRole(roleId) && !(owner.read.kind === "session" && owner.workflowAgent)
+/** What a write of the role changes, in the words of the scope row. */
+const targetName = (owner: TableOwner, roleId: string) => profileRole(owner, roleId) ? "This profile" : owner.label
+
+/** What a tap already read for the page that it opens, which the first read of that page takes. */
+function createTapped<Row>() {
+  let left: { readonly key: string; readonly rows: readonly Row[] } | undefined
+  return {
+    leave(key: string, rows: readonly Row[]) { left = { key, rows } },
+    take(key: string): readonly Row[] | undefined {
+      const rows = left?.key === key ? left.rows : undefined
+      left = undefined
+      return rows
+    },
+  }
+}
+
+/** The models of every role. A new scope, chat or profile keeps the rows of the last one, under its name, until its own
+ *  arrive, and no row acts meanwhile (PI-INTERACTION-298). */
 export function ModelsSheet() {
   const client = useClient()
   const sessionId = createMemo(() => client.state().sessionId)
   const sessionKind = createMemo(() => summaryOf(client.state(), sessionId())?.kind)
-  const chatProfile = () => currentOf(client.state().authStatus)?.value.auth.profile
-  const defaultProfile = () => client.state().defaultAuthStatus?.auth.profile
-  const bothRestriction = createMemo(() => modelScopeRestriction(sessionKind() === "workflow-agent", chatProfile()?.id, defaultProfile()?.id))
+  const chatProfileId = () => currentOf(client.state().authStatus)?.value.auth.profile.id
+  const defaultProfileId = () => { const { defaultAuthStatus } = client.state(); return defaultAuthStatus.kind === "ready" ? defaultAuthStatus.value.auth.profile.id : undefined }
+  // Until both profiles are known, the last answer keeps the choices in place. Both has no owner then, so it writes nothing.
+  const bothRestriction = createMemo<string | undefined>((last) => {
+    const workflowAgent = sessionKind() === "workflow-agent"
+    const [chat, defaults] = [chatProfileId(), defaultProfileId()]
+    return workflowAgent || (chat !== undefined && defaults !== undefined) ? modelScopeRestriction(workflowAgent, chat, defaults) : last
+  })
   const choices = createMemo(() => chatScopeChoices(sessionId()).filter(({ scope }) => scope.kind !== "defaults-and-session" || !bothRestriction()))
   const [scopeKind, setScopeKind] = createSignal<Choice["scope"]["kind"]>("session")
   const selected = createMemo(() => choices().find(({ scope }) => scope.kind === scopeKind()) ?? choices()[0]!)
-  // Both reads the chat's profile and its expected profile entries.
   const readScope = createMemo<ModelScope>(() => {
     const write = selected().scope
     return write.kind === "defaults-and-session" ? { kind: "session", sessionId: write.sessionId } : write
   })
-  const { profile, revision: catalogRevision } = createModelCatalog(readScope)
-  const scopeOwner = createMemo<ScopeOwner, undefined>(() => ({ scope: readScope(), write: selected().scope, profileId: profile()?.id }), undefined, {
-    equals: (a, b) => a?.profileId === b.profileId && a?.write.kind === b.write.kind &&
-      (a.write.kind === "defaults" || (b.write.kind !== "defaults" && a.write.sessionId === b.write.sessionId)),
+  const { profile, revision } = createModelCatalog(readScope)
+  /** Names what the choice applies to, also while its profile is unread. */
+  const appliesTo = createMemo(() => { const { scope } = selected(); return [scope.kind, scope.kind === "defaults" ? "" : scope.sessionId].join("/") })
+  /** Names the scope whose roles are wanted. */
+  const wanted = createMemo(() => [appliesTo(), profile()?.id ?? ""].join("/"))
+  /** Both writes the defaults too, so it has an owner only when their profile is known. */
+  const owner = createMemo<TableOwner | undefined>(() => {
+    const [current, { scope, label }] = [profile(), selected()]
+    if (scope.kind === "defaults-and-session" && defaultProfileId() === undefined) return undefined
+    return current && { read: readScope(), write: scope, label, profile: current, workflowAgent: sessionKind() === "workflow-agent" }
   })
-  const openAvailable = () => {
-    const { scope, profileId } = scopeOwner()
-    if (profileId) client.openSheet("provider-models", { kind: "provider-models", scope, profileId })
+  /** An auth view that names a profile of the choice cannot be read, so the roles cannot be either. */
+  const authFailure = () => {
+    const { authStatus, defaultAuthStatus } = client.state()
+    const { kind } = selected().scope
+    if (kind !== "defaults" && authStatus.kind === "failed") return authStatus
+    return kind !== "session" && defaultAuthStatus.kind === "failed" ? defaultAuthStatus : undefined
   }
-  const profileRole = (seat: SeatRow) => isProfileModelRole(seat.roleId) && !(scopeOwner().scope.kind === "session" && sessionKind() === "workflow-agent")
-  const target = (seat?: SeatRow) => seat && profileRole(seat) ? "This profile" : selected().label
-  const appliesTo = (seat: SeatRow) => modelScopeNote(profileRole(seat) ? "profile" : selected().scope.kind, profile())
-  const [page, setPage] = createSignal<Page>({ kind: "roles" })
-  const seeded = () => scopeOwner().profileId !== undefined
-  const [generation, setGeneration] = createSignal(0)
-  let navigation = 0
-  let disposed = false
-  onCleanup(() => { disposed = true; navigation += 1 })
-  const reread = () => setGeneration((count) => count + 1)
-  createEffect(on(scopeOwner, () => { navigation += 1; setPage({ kind: "roles" }) }, { defer: true }))
-
-  const [table] = createResource(() => seeded() && ({ owner: scopeOwner(), generation: generation() }), async ({ owner }, previous): Promise<{
-    owner: ScopeOwner; roleIds: readonly string[]; groups: readonly SeatGroup[]
-  }> => {
-    const current = owner.scope
-    try {
-      const roles = await client.connection.query({ type: "modelRoles" })
-      const assignments = await client.connection.query({ type: "modelAssignments", scope: current, slots: roles.roles.map((role) => ({ kind: "role" as const, roleId: role.id })) })
-      return {
-        owner,
-        roleIds: roles.roles.map((role) => role.id),
-        groups: roleGroups(roles.roles, assignments),
-      }
-    } catch (cause) {
-      if (previous.value?.owner === owner) return previous.value
-      throw cause
-    }
+  const readTable = async (scope: ModelScope): Promise<RoleTable> => {
+    const { roles } = await client.connection.query({ type: "modelRoles" })
+    const assignments = await client.connection.query({ type: "modelAssignments", scope, slots: roles.map(({ id }) => slotOf(id)) })
+    return { roleIds: roles.map(({ id }) => id), groups: roleGroups(roles, assignments) }
+  }
+  const roleTable = createReading<RoleTable>(client.connection, () => {
+    const failure = authFailure()
+    if (failure) return { key: wanted(), revision: "failed", read: () => Promise.reject(failure.cause) }
+    const scope = readScope()
+    return { key: wanted(), revision: revision(), read: owner() && (() => readTable(scope)) }
   })
-  // The rows of the previous target stay on screen until those of the new one replace their values in place.
-  // Their profile entries belong to the previous target, so no row opens or resets while they show.
-  const visibleTable = () => table.error === undefined ? table.latest : undefined
-  const held = () => { const shown = visibleTable(); return shown !== undefined && shown.owner !== scopeOwner() }
+  const table = createMemo<Held<OwnedTable>>((previous) => {
+    const answer = readingOf(roleTable.held())
+    const current = owner()
+    if (answer.kind !== "ready") return hold(previous, wanted(), answer)
+    return hold(previous, wanted(), current ? { ...answer, value: { ...answer.value, owner: current } } : READING)
+  }, IDLE)
+  const reread = () => authFailure() ? client.actions.rereadShown() : roleTable.refresh()
+  const waiting = () => standsIn(table())
+
+  const openAvailable = () => {
+    const current = owner()
+    if (current) client.openSheet("provider-models", { kind: "provider-models", scope: current.read, profileId: current.profile.id })
+  }
+
+  const [page, setPage] = createSignal<Page>({ kind: "roles" })
+  const pageRole = createMemo(() => { const current = page(); return current.kind === "roles" ? undefined : current.seat.roleId })
+  const tappedOptions = createTapped<ModelOptionRow>()
+  const tappedEfforts = createTapped<EffortOptionRow>()
+  const optionsKey = (roleId: string) => [wanted(), roleId].join("/")
+  const effortsKey = (roleId: string, model: string | null) => [optionsKey(roleId), model ?? ""].join("/")
+  const readOptions = (scope: ModelScope, roleId: string) => client.connection.query({ type: "modelOptions", scope, slot: slotOf(roleId) })
+  const roleModels = createReading<RoleModels>(client.connection, () => {
+    const roleId = pageRole()
+    if (roleId === undefined) return undefined
+    const key = optionsKey(roleId)
+    const failed = table()
+    if (failed.kind === "failed") return { key, revision: "failed", read: () => Promise.reject(failed.cause) }
+    const target = currentOf(table())?.value.owner
+    return { key, revision: revision(), read: target && (async () => ({
+      note: modelScopeNote(profileRole(target, roleId) ? "profile" : target.write.kind, target.profile),
+      options: tappedOptions.take(key) ?? await readOptions(target.read, roleId),
+    })) }
+  })
+  const rereadModels = () => { void (table().kind === "failed" ? reread() : roleModels.refresh()) }
+  // A session snapshot cannot store a concrete model with inherited effort.
+  const readEfforts = async (target: TableOwner, roleId: string, model: string | null) =>
+    (await client.connection.query({ type: "effortOptions", scope: target.read, slot: slotOf(roleId), model }))
+      .filter((entry) => entry.selectable && (entry.effort !== null || target.write.kind === "defaults"))
+  const efforts = createReading<readonly EffortOptionRow[]>(client.connection, () => {
+    const current = page()
+    if (current.kind !== "effort") return undefined
+    const { seat: { roleId }, option: { model } } = current
+    const key = effortsKey(roleId, model)
+    const target = currentOf(roleModels.held()) && currentOf(table())?.value.owner
+    return { key, read: target && (async () => tappedEfforts.take(key) ?? await readEfforts(target, roleId, model)) }
+  })
+
+  // A page whose role or model a new scope does not have gives its place to the page before it. A reread of the same scope
+  // closes no page, because the person is choosing there.
+  const answered = createMemo(() => `${currentOf(table())?.scope} ${currentOf(roleModels.held())?.scope}`)
+  createEffect(on(answered, () => {
+    const current = page()
+    if (current.kind === "roles") return
+    const roles = currentOf(table())?.value
+    if (roles && !seatOf(roles, current.seat.roleId)) setPage({ kind: "roles" })
+    else if (current.kind === "effort" && currentOf(roleModels.held())?.value.options.some(({ model, selectable }) => model === current.option.model && selectable) === false) setPage({ kind: "options", seat: current.seat })
+  }))
+
+  // A read or save that the person navigated away from, or whose scope changed, opens and closes no page.
+  let navigation = 0
+  createEffect(on(wanted, () => { navigation += 1 }, { defer: true }))
+  onCleanup(() => { navigation += 1 })
+  const show = (next: Page) => { navigation += 1; setPage(next) }
 
   const failed = (verb: string) => (cause: unknown) => client.report("warning", `Flywheel could not ${verb}: ${describeFailure(cause)}`)
-  const isCurrent = (owner: ScopeOwner) => !disposed && scopeOwner() === owner
-  const failedFor = (owner: ScopeOwner, verb: string) => (cause: unknown) => {
-    if (isCurrent(owner)) failed(verb)(cause)
-  }
-  createEffect(on([scopeOwner, catalogRevision], ([owner], previous) => {
-    // A new target starts its own table read. Only revisions within that target need a refresh.
-    if (owner !== previous?.[0]) return
-    const source = page()
-    if (source.kind === "roles") { reread(); return }
-    if (source.kind !== "options") return
-    let active = true
-    onCleanup(() => { active = false })
-    void client.connection.query({ type: "modelOptions", scope: source.owner.scope, slot: { kind: "role", roleId: source.seat.roleId } })
-      .then((options) => {
-        if (active && page() === source && isCurrent(source.owner)) setPage({ ...source, options })
-      })
-      .catch(failedFor(source.owner, "refresh the models"))
-  }))
+  const failedAt = (read: number, verb: string) => (cause: unknown) => { if (read === navigation) failed(verb)(cause) }
 
   // Every row works from its tap until the runtime answers it, and a second
   // tap joins the running read or write. Each read takes its navigation
   // number when it starts, inside the action, so a joining tap does not make
   // the running read stale.
-  const scopedKey = (action: "model-role" | "model-reset", ...parts: string[]) => {
-    const { write, profileId } = scopeOwner()
-    return actionKey(action, write.kind, write.kind === "defaults" ? undefined : write.sessionId, profileId, ...parts)
-  }
-  const seatKey = (seat: SeatRow) => scopedKey("model-role", seat.roleId)
-  const optionKey = (seat: SeatRow, option: ModelOptionRow) => scopedKey("model-role", seat.roleId, option.model ?? "")
-  const effortKey = (seat: SeatRow, option: ModelOptionRow, effort: EffortOptionRow["effort"]) => scopedKey("model-role", seat.roleId, option.model ?? "", String(effort))
+  const scopedKey = (action: "model-role" | "model-reset", ...parts: string[]) => actionKey(action, wanted(), ...parts)
+  const seatKey = (roleId: string) => scopedKey("model-role", roleId)
+  const optionKey = (roleId: string, option: ModelOptionRow) => scopedKey("model-role", roleId, option.model ?? "")
+  const effortKey = (roleId: string, option: ModelOptionRow, effort: EffortOptionRow["effort"]) => scopedKey("model-role", roleId, option.model ?? "", String(effort))
 
   /** Reads a role's options and opens them. A catalog change during the read
    *  reads again inside the same action. */
-  const readSeat = async (seat: SeatRow): Promise<void> => {
+  const readSeat = async (target: TableOwner, seat: SeatRow): Promise<void> => {
     const read = ++navigation
-    const owner = scopeOwner()
-    const revision = catalogRevision()
+    const asked = revision()
     try {
-      const options = await client.connection.query({ type: "modelOptions", scope: owner.scope, slot: { kind: "role", roleId: seat.roleId } })
-      if (!isCurrent(owner) || read !== navigation) return
-      if (revision !== catalogRevision()) {
-        await readSeat(seat)
-        return
-      }
+      const options = await readOptions(target.read, seat.roleId)
+      if (read !== navigation) return
+      if (asked !== revision()) return await readSeat(target, seat)
       if (options.length === 0) {
         client.report("info", `No models are available for ${seat.label}.`)
         return
       }
-      setPage({ kind: "options", seat, options, owner })
+      tappedOptions.leave(optionsKey(seat.roleId), options)
+      show({ kind: "options", seat })
     } catch (cause) {
-      failedFor(owner, "list the models")(cause)
+      failedAt(read, "list the models")(cause)
     }
   }
-  const openSeat = (seat: SeatRow) => { if (!held()) void client.actions.run(seatKey(seat), () => readSeat(seat)) }
+  const openSeat = (seat: SeatRow) => {
+    const current = currentOf(table())?.value.owner
+    if (current) void client.actions.run(seatKey(seat.roleId), () => readSeat(current, seat))
+  }
 
   // Saves to one seat run in order, from this sheet or the chat model sheet.
   // Each expects the profile entry its seat row showed, so the runtime
@@ -150,22 +222,22 @@ export function ModelsSheet() {
   // second tap queued behind a save to the same seat is refused that way.
   // Either answer returns to the roles and reads them again, so a retry
   // starts from a row that shows the entry the file holds.
-  const save = (source: ScopedPage, seat: SeatRow, option: ModelOptionRow, effort: EffortOptionRow["effort"], speed?: RuntimeSaveModelEffortMutation["speed"]): Promise<boolean> => {
-    const destination = target(seat)
-    return client.actions.runInOrder(actionKey("model-seat", seat.roleId), effortKey(seat, option, effort), () => {
-      if (!isCurrent(source.owner)) {
-        client.report("warning", `The model target changed. Reopen ${seat.label} to try again.`)
+  const save = ({ value: roles }: Current<OwnedTable>, seat: SeatRow, option: ModelOptionRow, effort: EffortOptionRow["effort"], speed?: RuntimeSaveModelEffortMutation["speed"]): Promise<boolean> => {
+    const target = wanted()
+    return client.actions.runInOrder(actionKey("model-seat", seat.roleId), effortKey(seat.roleId, option, effort), () => {
+      if (target !== wanted()) {
+        client.report("warning", `The model target changed. Choose the model for ${seat.label} again.`)
         return Promise.resolve()
       }
       const read = ++navigation
       const settled = () => {
-        if (isCurrent(source.owner) && read === navigation) setPage({ kind: "roles" })
-        reread()
+        if (read === navigation) show({ kind: "roles" })
+        void reread()
       }
-      return client.connection.dispatch({ type: "model.save_effort", scope: source.owner.write, slot: { kind: "role", roleId: seat.roleId }, model: option.model, effort, ...(speed === undefined ? {} : { speed }), expected: seat.configured ?? { kind: "absent" } })
+      return client.connection.dispatch({ type: "model.save_effort", scope: roles.owner.write, slot: slotOf(seat.roleId), model: option.model, effort, ...(speed === undefined ? {} : { speed }), expected: seat.configured ?? { kind: "absent" } })
         .then((result) => {
           if (result.warning) client.report("warning", result.warning)
-          else client.report("info", `${destination} · ${seat.label}: ${result.label}`)
+          else client.report("info", `${targetName(roles.owner, seat.roleId)} · ${seat.label}: ${result.label}`)
           settled()
         }, (cause: unknown) => {
           failed("change the model")(cause)
@@ -174,66 +246,76 @@ export function ModelsSheet() {
     })
   }
 
-  const choose = (source: ScopedPage, seat: SeatRow, option: ModelOptionRow) => {
-    if (!option.selectable) return
+  /** The table and the seat that a tap on the open page writes, or undefined while either stands in. */
+  const writeTarget = () => {
+    const current = page()
+    const roles = currentOf(table())
+    const seat = roles && currentOf(roleModels.held()) && current.kind !== "roles" ? seatOf(roles.value, current.seat.roleId) : undefined
+    return roles && seat && { roles, seat }
+  }
+  const choose = (option: ModelOptionRow) => {
+    const target = writeTarget()
+    if (!option.selectable || target === undefined) return
+    const { roles, seat } = target
     if (option.model === null) {
-      void save(source, seat, option, null)
+      void save(roles, seat, option, null)
       return
     }
-    void client.actions.run(optionKey(seat, option), () => {
+    void client.actions.run(optionKey(seat.roleId, option), async () => {
       const read = ++navigation
-      return client.connection.query({ type: "effortOptions", scope: source.owner.scope, slot: { kind: "role", roleId: seat.roleId }, model: option.model })
-        .then(async (efforts) => {
-          if (!isCurrent(source.owner) || read !== navigation) return
-          // A session snapshot cannot store a concrete model with inherited effort.
-          const selectable = efforts.filter((entry) => entry.selectable && (entry.effort !== null || source.owner.write.kind === "defaults"))
-          if (offersEffortPage(option, selectable)) {
-            setPage({ kind: "effort", seat, option, efforts: selectable, owner: source.owner })
-            return
-          }
-          await save(source, seat, option, effortWithoutPage(option, selectable))
-        })
-        .catch(failedFor(source.owner, "list the efforts"))
+      try {
+        const selectable = await readEfforts(roles.value.owner, seat.roleId, option.model)
+        if (read !== navigation) return
+        if (offersEffortPage(option, selectable)) {
+          tappedEfforts.leave(effortsKey(seat.roleId, option.model), selectable)
+          show({ kind: "effort", seat, option })
+        } else await save(roles, seat, option, effortWithoutPage(option, selectable))
+      } catch (cause) {
+        failedAt(read, "list the efforts")(cause)
+      }
     })
+  }
+  const chooseEffort = (option: ModelOptionRow, effort: EffortOptionRow, speed: RuntimeSaveModelEffortMutation["speed"]) => {
+    const target = writeTarget()
+    if (target && currentOf(efforts.held())) void save(target.roles, target.seat, option, effort.effort, speed)
   }
 
   const resetAll = () => {
-    const current = table()
-    if (!current || held()) return
-    const owner = scopeOwner()
-    const resetTarget = target()
+    const current = currentOf(table())?.value
+    if (!current) return
+    const target = wanted()
+    const { owner: { write, label } } = current
     const detail = {
       session: "Remove this session's overrides so its roles inherit the defaults again.",
       defaults: "Reset the role defaults for new sessions. This does not reset open sessions.",
       "defaults-and-session": "Reset the role defaults for new sessions and remove this session's overrides.",
-    }[owner.write.kind]
+    }[write.kind]
+    const failedReset = (cause: unknown) => { if (target === wanted()) failed("reset the roles")(cause) }
     const run = async () => {
       const confirmed = await client.confirm({
-        title: `Reset every role? ${resetTarget}`,
+        title: `Reset every role? ${label}`,
         detail,
         confirmLabel: "Reset all",
         destructive: true,
       })
-      if (!confirmed || !isCurrent(owner)) return
+      if (!confirmed || target !== wanted()) return
       await client.actions.run(scopedKey("model-reset"), async () => {
         const expected = Object.fromEntries(current.groups.flatMap((group) => group.rows).flatMap((seat) => seat.configured === undefined ? [] : [[seat.roleId, seat.configured]]))
-        const result = await client.connection.dispatch({ type: "model.reset_assignments", scope: owner.write, slots: current.roleIds.map((roleId) => ({ kind: "role" as const, roleId })), expected })
-        if (!isCurrent(owner)) return
+        const result = await client.connection.dispatch({ type: "model.reset_assignments", scope: write, slots: current.roleIds.map(slotOf), expected })
+        if (target !== wanted()) return
         if (result.warning) client.report("warning", result.warning)
-        else client.report("info", `Roles reset: ${resetTarget}`)
-        reread()
+        else client.report("info", `Roles reset: ${label}`)
+        void reread()
       }, (cause) => {
-        failedFor(owner, "reset the roles")(cause)
+        failedReset(cause)
         // A refused reset read rows that are out of date; a retry needs the entries the file holds now.
-        reread()
+        void reread()
       })
     }
-    void run().catch(failedFor(owner, "reset the roles"))
+    void run().catch(failedReset)
   }
 
-  // Solid's Show narrows on what `when` returns, so each page kind gets an
-  // accessor that returns it or nothing.
-  const optionsPage = () => { const current = page(); return current.kind === "options" ? current : undefined }
+  // Solid's Show narrows on what `when` returns, so the efforts page gets an accessor that returns it or nothing.
   const effortPage = () => { const current = page(); return current.kind === "effort" ? current : undefined }
 
   const title = () => {
@@ -248,16 +330,20 @@ export function ModelsSheet() {
   /** The page the sheet body shows, so each keeps its own scroll position. */
   const place = () => {
     const current = page()
-    return current.kind === "options" || current.kind === "effort" ? `${current.kind}:${current.seat.roleId}` : current.kind
+    return current.kind === "roles" ? current.kind : `${current.kind}:${current.seat.roleId}`
   }
   const back = () => {
-    navigation += 1
     const current = page()
-    // Back from an effort re-reads the options: a save may have moved the
-    // current mark since the list was fetched.
-    if (current.kind === "effort" && isCurrent(current.owner)) openSeat(current.seat)
-    else setPage({ kind: "roles" })
+    if (current.kind !== "effort") { show({ kind: "roles" }); return }
+    show({ kind: "options", seat: current.seat })
+    // A save may have moved the current mark since the list was read.
+    void roleModels.refresh()
   }
+
+  /** The models on screen, or the seats that a choice writes, are of another scope. */
+  const modelsWait = () => waiting() || standsIn(roleModels.held())
+  const modelsScope = () => { const held = roleModels.held(); return held.kind === "ready" ? held.scope : undefined }
+  const savedModel = () => { const roles = shownOf(table()); return roles && seatOf(roles, pageRole() ?? "")?.savedModel }
 
   const seatGroups = (groups: Accessor<readonly SeatGroup[]>) => (
     <Key each={groups()} by={(group) => group.title}>
@@ -275,8 +361,8 @@ export function ModelsSheet() {
                     mark={row().mark}
                     detail={row().detail}
                     value={row().value}
-                    valueBusy={held()}
-                    working={client.actions.working(seatKey(row()))}
+                    disabled={waiting()}
+                    working={client.actions.working(seatKey(row().roleId))}
                     onClick={() => openSeat(row())}
                   />
                 </div>
@@ -289,60 +375,50 @@ export function ModelsSheet() {
   )
 
   return (
-    <Sheet title={title()} mark={page().kind === "roles" ? modelProfileMark(profile()) : undefined} place={place()} onClose={client.closeSheet} onBack={page().kind === "roles" ? undefined : back}>
-      <Show when={page().kind === "roles"}>
-        <SheetRow label={KERNEL_COMMAND_NAMES.available} disabled={!profile()} onClick={openAvailable} />
-        <Show when={sessionId() !== undefined} fallback={<div class="sheet-section">{target()}</div>}>
+    <Sheet title={title()} mark={page().kind === "roles" ? modelProfileMark(shownOf(table())?.owner.profile) : undefined} fill place={place()} onClose={client.closeSheet} onBack={page().kind === "roles" ? undefined : back}>
+      <Show when={page().kind === "roles"} fallback={
+        <ReadingView of={roleModels.held()} what="the models" choice={[appliesTo(), pageRole()].join("/")} onRetry={rereadModels}>{(models) => (
+          <Show when={effortPage()} fallback={
+            <>
+              <Show when={savedModel()}>{(saved) => <div class="sheet-section">Saved: {saved()}</div>}</Show>
+              <ModelOptionList options={models().options} scope={models().note} waiting={modelsWait()}
+                working={(option) => client.actions.working(optionKey(pageRole() ?? "", option))} onChoose={choose} />
+            </>
+          }>
+            {(current) => {
+              const option = () => models().options.find(({ model }) => model === current().option.model) ?? current().option
+              return <>
+                <div class="sheet-section">{models().note}</div>
+                <ReadingView of={efforts.held()} what="the efforts" onRetry={() => { void efforts.refresh() }}>{(rows) => (
+                  <EffortOptionList option={option()} efforts={rows()} fast={option().speed === "fast"} target={modelsScope()} waiting={modelsWait() || standsIn(efforts.held())}
+                    working={(effort) => client.actions.working(effortKey(current().seat.roleId, option(), effort.effort))}
+                    onChoose={(effort, speed) => chooseEffort(option(), effort, speed)} />
+                )}</ReadingView>
+              </>
+            }}
+          </Show>
+        )}</ReadingView>
+      }>
+        <SheetRow label={KERNEL_COMMAND_NAMES.available} disabled={!owner()} onClick={openAvailable} />
+        <Show when={sessionId() !== undefined} fallback={<div class="sheet-section">{selected().label}</div>}>
           <SettingRow label="Apply to" detail={bothRestriction()}>
             <SheetSegment
               label="Apply to"
               options={choices().map(({ scope, label }) => ({ value: scope.kind, label }))}
               value={selected().scope.kind}
-              writing={(kind) => held() && kind === selected().scope.kind}
               onChange={setScopeKind}
             />
           </SettingRow>
         </Show>
-      </Show>
-      <Show when={(seeded() && !table.loading) || visibleTable() !== undefined || page().kind !== "roles"} fallback={<SheetLoading />}>
-        <Show when={table.error === undefined || visibleTable() !== undefined} fallback={<SheetEmpty>Could not read the roles: {describeFailure(table.error)}</SheetEmpty>}>
-          <Show when={page().kind === "roles" ? visibleTable() : undefined}>
-            {(current) => (
-              <>
-                <div class="model-roles">{seatGroups(() => current().groups)}</div>
-                <div class="sheet-section">Reset</div>
-                <SheetRow label="Reset every role to its default…" mark={target()} tone="warn" working={client.actions.working(scopedKey("model-reset"))} onClick={resetAll} />
-              </>
-            )}
-          </Show>
-          <Show when={optionsPage()}>
-            {(current) => (
-              <>
-                <Show when={current().seat.savedModel}>{(saved) => <div class="sheet-section">Saved: {saved()}</div>}</Show>
-                <ModelOptionList
-                  options={current().options}
-                  scope={appliesTo(current().seat)}
-                  working={(option) => client.actions.working(optionKey(current().seat, option))}
-                  onChoose={(option) => choose(current(), current().seat, option)}
-                />
-              </>
-            )}
-          </Show>
-          <Show when={effortPage()}>
-            {(current) => (
-              <>
-                <div class="sheet-section">{appliesTo(current().seat)}</div>
-                <EffortOptionList
-                  option={current().option}
-                  efforts={current().efforts}
-                  fast={current().option.speed === "fast"}
-                  working={(effort) => client.actions.working(effortKey(current().seat, current().option, effort.effort))}
-                  onChoose={(effort, speed) => { void save(current(), current().seat, current().option, effort.effort, speed) }}
-                />
-              </>
-            )}
-          </Show>
-        </Show>
+        <ReadingView of={table()} what="the roles" choice={appliesTo()} onRetry={() => { void reread() }}>
+          {(current) => (
+            <>
+              <div class="model-roles">{seatGroups(() => current().groups)}</div>
+              <div class="sheet-section">Reset</div>
+              <SheetRow label="Reset every role to its default…" mark={current().owner.label} tone="warn" disabled={waiting()} working={client.actions.working(scopedKey("model-reset"))} onClick={resetAll} />
+            </>
+          )}
+        </ReadingView>
       </Show>
     </Sheet>
   )

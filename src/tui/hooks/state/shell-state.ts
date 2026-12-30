@@ -7,10 +7,11 @@ import type { ToolStreamingText } from "../../../infra/substrate/events/output-b
 import type { OutputView } from "../../../protocol/transcript/output-protocol-types.js"
 import type { OutputTranscriptCache, OutputTranscriptView } from "../../transcript/transcript-store/output-transcript-cache-types.js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
-import { shownOf, type Held } from "../../../protocol/client/reading.js"
+import { shownOf, type Held } from "../../../protocol/runtime/reading.js"
 import type { BudgetView } from "../../../protocol/session/budget-protocol-types.js"
 import { waitingSessionsCursor, type PendingQuestionView, type WaitingSessionsView } from "../../../protocol/session/question-protocol-types.js"
 import { foldUnreadChatsPatch, unreadChatsCursor, type UnreadChatsView } from "../../../protocol/session/unread-protocol-types.js"
+import { holdGitDirectories, type HeldGitView } from "../../../protocol/git/held-git-directories.js"
 import type { ListedTurns } from "../../../protocol/client/session/session-list-groups.js"
 import { noticeText, selectPrimarySessionNotice, sessionNoticeChannel, type SessionNotice } from "../../../infra/substrate/events/session-notice.js"
 import { createToastPresenter } from "../../context/toast-presenter.js"
@@ -59,7 +60,7 @@ import { createSessionDetailCache, type SessionDetailCache } from "../../adapter
 import { isEmptyNewChat } from "./session-empty-state.js"
 import type { SpinnerStatusSource } from "../../components/activity/create-spinner-status.js"
 import { providerSetup } from "../../../protocol/client/providers/provider-setup.js"
-import { sessionModelLabel } from "./active-model-label.js"
+import { sessionModelLabel, UNREAD_MODEL_LABEL } from "./active-model-label.js"
 import type { ForegroundTarget, ProjectPlace } from "../../terminal/terminal-places.js"
 
 interface StreamingToolTextById {
@@ -161,10 +162,13 @@ export interface ShellSignals {
   gitAiAttribution: Accessor<GitAiAttributionStatus | undefined>
   /** Reads the branch for a session, or the project directory before its row is known. */
   branch(sessionId?: string): string | undefined
+  /** Whether that branch is the last known one, which the service has not read again. */
+  branchUpdating(sessionId?: string): boolean
   /** A session's catalog row, or the held detail row of a session the
    *  catalog does not list, such as a child. */
   sessionRow(sessionId: string): SessionRow | undefined
-  /** The model the foreground session serves, or the new-chat default. */
+  /** The model the foreground session serves, or the new-chat default without
+   *  a session or an assignment. An ellipsis while the session's is not read. */
   activeModelLabel: Accessor<string | undefined>
   /** Slash token -> lifetime use count, account-global, as the runtime publishes it. */
   commandUsage: Accessor<ReadonlyMap<string, number>>
@@ -309,8 +313,9 @@ function createGitAiAttributionCache(deps: { appService: Pick<AttachedRuntimeCli
   return { status }
 }
 
+/** The Git state of each directory as last read, held by the rule of `holdGitDirectories`. */
 function createGitCache(deps: { appService: Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane"> }) {
-  const [view, setView] = createSignal<GitView>({ directories: {} })
+  const [view, setView] = createSignal<HeldGitView>({ directories: {} })
   const held = createHeldView<GitView>({
     client: deps.appService,
     cursor: gitCursor(),
@@ -319,7 +324,7 @@ function createGitCache(deps: { appService: Pick<AttachedRuntimeClient, "query" 
       return { view: snapshot.git, position: snapshot.snapshotPosition }
     },
     adopt: (payload) => (payload.kind === "git.changed" ? payload.git : undefined),
-    changed: (next) => setView(next),
+    changed: (next) => setView((last) => holdGitDirectories(last, next)),
     label: "Git",
   })
   onCleanup(held.dispose)
@@ -489,9 +494,16 @@ export function createShellState(deps: {
   } satisfies RuntimeDomainIntakeBindings
   const { output: transcriptCache, status: statusCache, budget: budgetCache, question: questionCache, roles: roleCache, runtime: transportHealth, auth: authCache, updates: updateCache, modules: moduleCache, config, commands: commandCatalog, gitAiAttribution, git, commandUsage } = intake
   const sessionRow = (sessionId: string): SessionRow | undefined => sessionCatalog.row(sessionId) ?? intake.session_detail.view(sessionId)?.row
+  const gitDirectory = (sessionId = foregroundId()) => {
+    const row = sessionId === undefined ? undefined : sessionRow(sessionId)
+    return git.view().directories[row?.executionCwd ?? sessionCatalog.projectRoot()]
+  }
+  // The chats that this terminal opened. Each starts on the new-chat default, so its model is known before its roles are read.
+  const openedHere = new Set<string>()
   const activeModelLabel = createMemo(() => {
     if (providerSetup(shownOf(authCache.view())) === "none") return "no model"
     const id = foregroundId()
+    if (id !== undefined && !openedHere.has(id) && roleCache.reading(id).kind !== "ready") return UNREAD_MODEL_LABEL
     return sessionModelLabel(id === undefined ? undefined : roleCache.view(id), sessionCatalog.chatDefault())
   })
   const [pendingDiscards, setPendingDiscards] = createSignal<ReadonlySet<string>>(new Set())
@@ -542,7 +554,11 @@ export function createShellState(deps: {
     toasts.present("transcript.load_failed", { message: extractErrorMessage(cause), variant: "error", duration: 7000 })
   }
   function showMountedTranscriptFailure(sessionId: string, cause: unknown): void {
-    toasts.present("transcript.load_failed", { message: extractErrorMessage(cause), variant: "error", duration: 7000, dedupeKey: sessionId })
+    // The child viewer already shows a failed read with Retry. A failed jump or page still needs a notice.
+    const status = transcriptCache.visibleRange(sessionId)?.status
+    const message = extractErrorMessage(cause)
+    if (status?.kind === "recovery-failed" && status.message === message) return
+    toasts.present("transcript.load_failed", { message, variant: "error", duration: 7000, dedupeKey: sessionId })
   }
 
   createTranscriptVisibilityRefresh({
@@ -711,10 +727,8 @@ export function createShellState(deps: {
     listed: (id: string) => sessionCatalog.row(id) !== undefined && !hiddenSessions().has(id),
     display,
     gitAiAttribution: gitAiAttribution.status,
-    branch: (sessionId = foregroundId()) => {
-      const row = sessionId === undefined ? undefined : sessionRow(sessionId)
-      return git.view().directories[row?.executionCwd ?? sessionCatalog.projectRoot()]?.branch
-    },
+    branch: (sessionId?: string) => gitDirectory(sessionId)?.branch,
+    branchUpdating: (sessionId?: string) => gitDirectory(sessionId)?.updating ?? false,
     sessionRow,
     activeModelLabel,
     commandUsage: commandUsage.counts,
@@ -753,7 +767,10 @@ export function createShellState(deps: {
     showToast: deps.showToast,
     seedSessionCatalogRow: sessionCatalog.seed,
     beginDiscard,
-    startKnownEmptyTranscript: transcriptCache.startKnownEmpty,
+    startKnownEmptyTranscript: (sessionId: string) => {
+      openedHere.add(sessionId)
+      transcriptCache.startKnownEmpty(sessionId)
+    },
     pageForegroundOutput: foregroundSurface.pageOutput,
     refreshCommandCatalog: commandCatalog.refresh,
     commandCatalogReadiness: commandCatalog,

@@ -1,4 +1,4 @@
-import { currentOf } from "../../../src/protocol/client/reading.js"
+import { currentOf } from "../../../src/protocol/runtime/reading.js"
 import { createEffect, createMemo, createSignal, ErrorBoundary, For, on, onCleanup, onMount, Show, type Component, type JSX } from "solid-js"
 
 import { Dynamic } from "solid-js/web"
@@ -26,7 +26,7 @@ import { createConfirmationQueue } from "./dialogs/confirmation-queue.js"
 import { observeLoginQuestions } from "./dialogs/login-question.js"
 import type { ComposerHandle } from "./composer/composer.js"
 import { ConversationBody } from "./composer/conversation-body.js"
-import { RuntimeFaultNotice } from "./toolbar/composer-status.js"
+import { BackgroundNotice, RuntimeFaultNotice } from "./toolbar/composer-status.js"
 import { FindBar } from "./transcript/reading/find-bar.js"
 import { FindProvider } from "./transcript/reading/find-target.js"
 import { createShownTheme } from "../client/reading/shown-theme.js"
@@ -41,7 +41,7 @@ import { AccountArrival } from "./sessions/account-arrival.js"
 import { createAccountSessions } from "../client/session/account/account-sessions.js"
 import { createWorkspaceNavigation } from "./screens/workspace-navigation.js"
 import { keepRowFocus } from "./controls/row-focus.js"
-import { createPaintedFrame } from "../client/session/painted-frame.js"
+import { createPaintedFrame } from "../client/reading/painted-frame.js"
 import { SessionNotices } from "./sessions/session-notices.js"
 import { SessionsScreen } from "./sessions/sessions-screen.js"
 import { BackgroundSheet } from "./sheets/workspace/background-sheet.js"
@@ -348,7 +348,7 @@ export function App(props: AppProps) {
   const captureSurfaceOpener = createSurfaceOpener({
     sessionId: () => props.session.sessionId,
     placement: () => props.session.navigationVersion,
-    surfaces: () => [sheet(), moduleSheet(), navigation.panel(), surfaceIntent],
+    surfaces: () => [sheet(), moduleSheet(), navigation.workspace(), surfaceIntent],
     openSurface: (id, _isCurrent, opening) => openSurface(id, opening),
   })
   onCleanup(props.onCaptureSurfaceOpener(captureSurfaceOpener))
@@ -551,11 +551,12 @@ export function App(props: AppProps) {
   }
 
   const surfaces = {
-    sessions: SessionsSheet, status: StatusSheet, capabilities: CapabilitiesSheet,
+    sessions: SessionsSheet, capabilities: CapabilitiesSheet,
     model: ModelSheet, providers: ProvidersSheet, profiles: ProfilesSheet,
     models: ModelsSheet, "provider-models": ProviderModelsSheet, settings: () => <SettingsSheet suspended={navigation.dockedFromSettings()} />,
-    background: BackgroundSheet, commands: CommandsSheet, shortcuts: ShortcutsSheet,
-  } satisfies { readonly [Id in ClientSheetId]: Component }
+    commands: CommandsSheet, shortcuts: ShortcutsSheet,
+  } satisfies { readonly [Id in Exclude<ClientSheetId, "status" | "background">]: Component }
+  const workspacePlace = navigation.place(() => moduleSheet() !== undefined, closeSheet)
   const origins = new Map<ClientSheetId, string>([
     ["settings", KERNEL_COMMAND_NAMES.settings], ["models", KERNEL_COMMAND_NAMES.model],
     ["model", KERNEL_COMMAND_NAMES.effort], ["providers", KERNEL_COMMAND_NAMES.auth],
@@ -656,23 +657,21 @@ export function App(props: AppProps) {
                   </Show>
 
                   <Show when={finding()} keyed>{(find) => <FindBar query={find.query} onClose={closeFind} onTranscriptChange={props.session.onTranscriptChange} />}</Show>
-                  <For each={clients}>{client => <>{client.header()}{client.surface()}</>}</For>
+                  <For each={clients}>{client => client.header()}</For>
+                  <BackgroundNotice />
+                  <For each={clients}>{client => client.surface()}</For>
                 </>}
               />
             </FindProvider>
           </PersistentPane>
         </div>
 
-        {/* Session-scoped reads and subscriptions restart only when selection changes. */}
-        <Show when={hasProject() && navigation.panel()} keyed>
-          {id => <For each={[state().sessionId]}>
-            {() => id === "background" ? <BackgroundSheet docked onClose={navigation.closePanel} /> : <StatusSheet docked onClose={navigation.closePanel} onBack={navigation.dockedFromSettings() ? navigation.back : undefined} />}
-          </For>}
-        </Show>
-
         </div>
         <Toasts toasts={toasts()} onDismiss={dismissToast} />
         <Show when={!moduleSheet() || sheet() === "settings"}>{sheetAt(0)}</Show>
+        <Show when={hasProject() || !navigation.docked() ? navigation.workspace() : undefined} keyed>
+          {id => id === "background" ? <BackgroundSheet place={workspacePlace} /> : <StatusSheet place={workspacePlace} />}
+        </Show>
         <Show when={moduleSheet()} keyed>{surface =>
           <SheetOrigin.Provider value={sheet() === "settings" ? { label: KERNEL_COMMAND_NAMES.settings, back: () => setModuleSheet(undefined) } : undefined}>
             <surface.sheet argument={surface.argument} />

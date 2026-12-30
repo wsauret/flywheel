@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -14,7 +15,7 @@ import type { WorkflowSurface } from "../../../../src/protocol/client/work/workf
 import { mountMarkdown, mountToolGroup } from "./render-ownership-loader-fixture.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createElement, createTextNode, MemoryElement, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
-import { patchMarkdownChildren } from "./blocks/text/markdown-dom.js"
+import { patchMarkdownChildren } from "../controls/markdown-dom.js"
 import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
 import type { LocalChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import type { ComposerCheckpoint } from "../../client/input/input-reload-checkpoint.js"
@@ -452,7 +453,7 @@ test("workflow summary publications keep their live subscription and label nodes
         roleAssignments: { defaults: {}, overrides: {} }, launchedFrom: { parentSessionId: "chat", conversationId: "conversation", toolUseId: "call" },
         auth: null, readability: "readable", admittedActions: ["workflow.interrupt", "workflow.resume"],
         totals, policyUsage: totals, attribution: "available", durationMs: 0, streamingStartedAt: null, activeIntervals: [], totalsLoading: false,
-      }, view, live: [{ attemptId: "draft", sessionId: "member", operations: 1, duration: 0, revision: 1, activity: { name: "Read", detail: "current.ts" } }] })
+      }, plan: currentHeld(view), live: [{ attemptId: "draft", sessionId: "member", operations: 1, duration: 0, revision: 1, activity: { name: "Read", detail: "current.ts" } }] })
       return Object.assign(() => { releases += 1 }, { update(surface: WorkflowSurface) { updates.push(surface) } })
     },
   })
@@ -510,10 +511,10 @@ test("a live workflow card keeps its plan bar, phase rows, and cells while the r
   }
   let publish: ((reading: WorkflowReading) => void) | undefined
   const mounted = mountWorkflowActivity(block, {
-    subscribe(_id, listener) { publish = listener; listener({ detail: undefined, view: fanoutView(run.launched), live: [] }); return Object.assign(() => {}, { update() {} }) },
+    subscribe(_id, listener) { publish = listener; listener({ detail: undefined, plan: currentHeld(fanoutView(run.launched)), live: [] }); return Object.assign(() => {}, { update() {} }) },
   })
   const withClass = (name: string) => mounted.elements().filter(node => String(node.properties.class).split(" ").includes(name))
-  const scoutCall = (operations: number, name: string, detail: string) => ({ detail: undefined, view: fanoutView(run.scout), live: [{ attemptId: "scout-1", sessionId: "scout-session", operations, duration: 0, revision: operations, activity: { name, detail } }] })
+  const scoutCall = (operations: number, name: string, detail: string) => ({ detail: undefined, plan: currentHeld(fanoutView(run.scout)), live: [{ attemptId: "scout-1", sessionId: "scout-session", operations, duration: 0, revision: operations, activity: { name, detail } }] })
   try {
     const [bar] = withClass("workflow-card-bar")
     assert.ok(bar)
@@ -528,7 +529,7 @@ test("a live workflow card keeps its plan bar, phase rows, and cells while the r
       assert.ok(rows.every((row, index) => withClass("workflow-card-phase")[index] === row), `${step}: every phase row keeps its node`)
       assert.ok(rows.every((row, index) => cells[index]!.every((cell, at) => row.children[at] === cell)), `${step}: every phase cell keeps its node`)
     }
-    publish?.({ detail: undefined, view: fanoutView(run.scout), live: [] })
+    publish?.({ detail: undefined, plan: currentHeld(fanoutView(run.scout)), live: [] })
     steady("the first agent starts")
     assert.equal(withClass("workflow-card-next")[0], next)
     assert.equal(textContent(next), "○Next: probe, check, review, gates, report")
@@ -540,25 +541,25 @@ test("a live workflow card keeps its plan bar, phase rows, and cells while the r
     steady("its next call replaces the first")
     assert.deepEqual(withClass("workflow-card-tool"), [tool], "a newer call rewrites the call's text in place")
     assert.match(mounted.text(), /Bash ls/)
-    publish?.({ detail: undefined, view: fanoutView(run.lanes), live: [] })
+    publish?.({ detail: undefined, plan: currentHeld(fanoutView(run.lanes)), live: [] })
     steady("a list reads its items and its agents run")
     const agents = withClass("workflow-card-agent")
     assert.ok(agents.length > 0)
-    publish?.({ detail: undefined, view: fanoutView(run.reviews), live: [] })
+    publish?.({ detail: undefined, plan: currentHeld(fanoutView(run.reviews)), live: [] })
     steady("the next list runs")
     assert.equal(textContent(next), "○Next: gates, report")
     const result = withClass("workflow-card-detail").find(node => textContent(node) === "3 results")
     assert.ok(result)
     assert.ok(withClass("wide-only").includes(result), "the phone does not repeat the completed count")
-    publish?.({ detail: undefined, view: fanoutView(run.reviewsFailing), live: [] })
+    publish?.({ detail: undefined, plan: currentHeld(fanoutView(run.reviewsFailing)), live: [] })
     steady("an agent fails")
-    publish?.({ detail: undefined, view: fanoutView({ ...run.scout, lanes: [], report: { disposition: "skipped" } }), live: [] })
+    publish?.({ detail: undefined, plan: currentHeld(fanoutView({ ...run.scout, lanes: [], report: { disposition: "skipped" } })), live: [] })
     assert.equal(textContent(next), "○Next: review, gates", "empty lists and skipped phases have their own result")
     const long = fanoutView(run.scout)
     const later = ["build", "publish", "verify", "cleanup"].map((id) => ({
       id, kind: "phase" as const, form: "single" as const, phaseId: id, label: id, parentId: null, disposition: id === "cleanup" ? "conditional" as const : "pending" as const,
     }))
-    publish?.({ detail: undefined, view: { ...long, tree: { nodes: [...long.tree.nodes, ...later] } }, live: [] })
+    publish?.({ detail: undefined, plan: currentHeld({ ...long, tree: { nodes: [...long.tree.nodes, ...later] } }), live: [] })
     assert.equal(textContent(next), "○Next: probe, check, review, gates, report, build, publish, verify, cleanup")
   } finally { mounted.dispose() }
 })

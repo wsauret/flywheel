@@ -1,15 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
-import type { ProjectFileEntry } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
+import { projectFilesFrom } from "../../../helpers/project-files.js"
 import { createMentionSuggestions } from "../../../../src/tui/components/composer/suggestions/create-mention-suggestions.js"
 
-const ENTRIES: ProjectFileEntry[] = [
-  { path: "src", directory: true },
-  { path: "src/app/composer.tsx", directory: false },
-  { path: "docs/my notes.md", directory: false },
-]
+const ENTRIES = ["src/", "src/app/composer.tsx", "docs/my notes.md"]
 
-const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+const settle = async () => { await Bun.sleep(0); await Bun.sleep(1) }
 
 function harness(initial: string) {
   const [text, setText] = createSignal(initial)
@@ -19,8 +15,8 @@ function harness(initial: string) {
       textBeforeCursor: text,
       inputText: text,
       cursorOffset: () => text().length,
-      projectFiles: async (query) => { queries.push(query); return ENTRIES },
-      debounceMs: 0,
+      projectFiles: projectFilesFrom(async (query) => { queries.push(query); return ENTRIES }),
+     
     })
     return { hook, setText, queries, dispose }
   })
@@ -31,7 +27,7 @@ describe("createMentionSuggestions", () => {
     await createRoot(async (dispose) => {
       const [text, setText] = createSignal("@a")
       const answers = new Map([["a", ["one", "two", "three"]], ["ab", ["four", "one", "two"]], ["abc", ["five", "four"]]])
-      const hook = createMentionSuggestions({ textBeforeCursor: text, inputText: text, cursorOffset: () => text().length, projectFiles: async (query) => (answers.get(query) ?? []).map((path) => ({ path, directory: false })), debounceMs: 0 })
+      const hook = createMentionSuggestions({ textBeforeCursor: text, inputText: text, cursorOffset: () => text().length, projectFiles: projectFilesFrom(async (query) => answers.get(query) ?? []) })
       try {
         await settle()
         setText("@ab")
@@ -41,7 +37,7 @@ describe("createMentionSuggestions", () => {
         await settle()
         setText("@ab")
         hook.moveSelection(1)
-        expect(hook.completedText()).toBe("@two ")
+        expect(hook.matches()[hook.selectedIndex()]?.id).toBe("two")
         await settle()
         expect(hook.completedText()).toBe("@two ")
         hook.moveSelection(1)

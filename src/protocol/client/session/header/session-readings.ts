@@ -169,9 +169,10 @@ export const KERNEL_HEADER_READINGS = [
   },
   {
     id: "branch", label: "Branch",
-    select: ({ surface, branch }) => {
+    select: ({ surface, branch, branchUpdating }) => {
       if (surface === "webview") return BESIDE_THE_TITLE
-      return branch === undefined ? nothing("not on a branch", "no branch") : plain(branch)
+      if (branch === undefined) return nothing("not on a branch", "no branch")
+      return branchUpdating ? { parts: [{ text: branch, tone: "muted" }], words: `${branch}, updating` } : plain(branch)
     },
   },
 ] as const satisfies readonly HeaderReading[]

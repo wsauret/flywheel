@@ -3,7 +3,8 @@ import { blockEntryKeys, blockIdentity } from "../../../transcript/block-identit
 import type { HydratedOutputRange, OutputRangeAnchor } from "../../../transcript/transcript-protocol-types.js"
 import type { OutputDelta } from "../../../transcript/output-protocol-types.js"
 import { foldAgentGroupBlock, totalBlocksAfterDelta } from "./transcript-delta.js"
-import type { TranscriptReader, TranscriptView } from "./transcript-view.js"
+import { READING } from "../../../runtime/reading.js"
+import type { ResidentBody, TranscriptReader, TranscriptView } from "./transcript-view.js"
 import type { RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
 import { watchEventLineCount } from "../../../../infra/substrate/events/output-blocks.js"
 
@@ -336,6 +337,50 @@ export function unchangedOwner(view: TranscriptView, index: ReadonlyMap<string, 
   return prior !== undefined && (prior === next || JSON.stringify(prior) === JSON.stringify(next))
 }
 
+/** The body that `block` shows in the next window: the fetched one while its owner is unchanged, otherwise what the
+ *  call had on screen of each part that `block` leaves out. A proposal stays only beside the evidence of a completed edit
+ *  that landed files, because their rows replace it once the client reads them. Nothing would replace the proposal of an
+ *  edit that failed or landed no file. */
+function carriedBody(previous: TranscriptView, index: ReadonlyMap<string, number>, block: FrontendOutputBlock): ResidentBody | undefined {
+  const id = bodyId(block)
+  const body = previous.bodies[id]
+  if (body !== undefined && unchangedOwner(previous, index, block)) return body
+  if (block.kind !== "tool") return undefined
+  const offset = index.get(blockIdentity(block))
+  const prior = offset === undefined ? undefined : previous.blocks[offset]
+  if (prior?.kind !== "tool") return undefined
+  const live = previous.streamingToolText[id]
+  // While a call's input still streams, its live text is that input, not output.
+  const output = prior.status === "streaming" ? undefined : live
+  const content = block.contentOmittedLines && block.content === undefined ? output?.content ?? body?.content ?? prior.content : undefined
+  const filetype = content === undefined ? undefined : output?.filetype ?? body?.filetype ?? prior.filetype
+  const invocationBody = block.invocationBodyOmittedBytes && block.invocationBody === undefined ? body?.invocationBody ?? prior.invocationBody : undefined
+  const images = block.imageCount ? body?.images : undefined
+  const landed = block.status === "completed" && block.mutationEvidence !== undefined && block.mutationEvidence.applied > 0
+  const proposedDiff = landed && block.proposedDiff === undefined ? live?.proposedDiff ?? prior.proposedDiff ?? body?.proposedDiff : undefined
+  if (content === undefined && invocationBody === undefined && images === undefined && proposedDiff === undefined) return undefined
+  return {
+    blockId: blockIdentity(block), newer: READING,
+    ...(content === undefined ? {} : { content }),
+    ...(filetype === undefined ? {} : { filetype }),
+    ...(invocationBody === undefined ? {} : { invocationBody }),
+    ...(images === undefined ? {} : { images }),
+    ...(proposedDiff === undefined ? {} : { proposedDiff }),
+  }
+}
+
+/** `bodies` after `blocks` changed, with the same reference when no body did. */
+function carryBodies(bodies: TranscriptView["bodies"], previous: TranscriptView, index: ReadonlyMap<string, number>, blocks: Iterable<FrontendOutputBlock>): TranscriptView["bodies"] {
+  let next = bodies
+  for (const block of blocks) {
+    const id = bodyId(block)
+    const body = carriedBody(previous, index, block)
+    if (body === next[id]) continue
+    next = body === undefined ? retainPayloads(next, (key) => key !== id) : { ...next, [id]: body }
+  }
+  return next
+}
+
 /** When many calls fold into one row, an entire new page can be smaller than
  *  one screen. Keep the requested edge and room to change direction. The
  *  ordinary block budget applies again outside that measured span. */
@@ -370,10 +415,7 @@ export function boundedWindow(
   const droppedHead = first === undefined || last === undefined ? desiredStart : Math.max(0, last - size + 1, Math.min(desiredStart, first))
   const blocks = excess === 0 ? next.blocks : next.blocks.slice(droppedHead, Math.max(droppedHead + size, (last ?? -1) + 1))
   const resident = new Map(blocks.map((block) => [bodyId(block), block]))
-  const bodies = retainPayloads(next.bodies, (id) => {
-    const block = resident.get(id)
-    return block !== undefined && unchangedOwner(previous, previousIndex, block)
-  })
+  const bodies = carryBodies(retainPayloads(next.bodies, (id) => resident.has(id)), previous, previousIndex, blocks)
   const groups = retainPayloads(next.groups, (id) => resident.get(id)?.kind === "agentGroup")
   const groupRequests = retainPayloads(next.groupRequests, (id) => resident.get(id)?.kind === "agentGroup")
   const trimmedEnd = droppedHead + blocks.length < next.blocks.length
@@ -410,8 +452,8 @@ export function coversResidentSpan(range: ReadWindow["range"], anchor: Extract<O
 /** The window after a delta that only rewrote resident slots, without the
  *  whole-window pass of `boundedWindow`. The window keeps its length, so the
  *  bound trims nothing, and every slot the delta did not touch still holds the
- *  block its payloads were admitted for. So only a fetched body whose owner
- *  slot changed can lose its owner. Groups need no pass: an agent group folds
+ *  block its payloads were admitted for. So only the body of a rewritten slot,
+ *  or of a call in `endedLive`, whose live text the delta removed, can change. Groups need no pass: an agent group folds
  *  its fetched children as its slot changes, and group payloads exist only for
  *  resident groups. Answers undefined when a rewrite changed a slot's identity
  *  or kind; the caller then bounds the window whole, as for any other delta. */
@@ -420,14 +462,20 @@ export function rewrittenWindow(
   previous: TranscriptView,
   previousIndex: ReadonlyMap<string, number>,
   rewrites: readonly { readonly localIndex: number; readonly prior: FrontendOutputBlock | undefined }[],
+  endedLive: readonly string[],
 ): TranscriptView | undefined {
-  let bodies = next.bodies
+  const changed: FrontendOutputBlock[] = []
   for (const { localIndex, prior } of rewrites) {
     const block = next.blocks[localIndex]
     if (block === undefined || prior?.kind !== block.kind || blockIdentity(prior) !== blockIdentity(block)) return undefined
-    const id = bodyId(block)
-    if (bodies[id] !== undefined && !unchangedOwner(previous, previousIndex, block)) bodies = retainPayloads(bodies, (key) => key !== id)
+    changed.push(block)
   }
+  for (const id of endedLive) {
+    const localIndex = previousIndex.get(`tool:${id}`)
+    const block = localIndex === undefined ? undefined : next.blocks[localIndex]
+    if (block !== undefined) changed.push(block)
+  }
+  const bodies = carryBodies(next.bodies, previous, previousIndex, changed)
   return bodies === next.bodies ? next : { ...next, bodies }
 }
 

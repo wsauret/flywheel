@@ -240,3 +240,27 @@ test("a stale question follows the answer another surface saved first", async ()
     assert.match(mounted.text(), /No bug report was sent because automatic crash reports are off\./)
   } finally { mounted.dispose() }
 })
+
+test("a second send keeps the reason and Copy report of the first until its own answer arrives, and Copy gives the report that failed", async () => {
+  const second = Promise.withResolvers<BugReportResult>()
+  const answers = [Promise.resolve<BugReportResult>({ ok: false, kind: "unavailable", error: "service unavailable" }), second.promise]
+  const mounted = mountReports({ kind: "manual", argument: "First note", respond: () => answers.shift()! })
+  try {
+    mounted.click("Send report")
+    await mounted.settle()
+    const copy = mounted.button("Copy report")
+    mounted.type("Second note")
+    mounted.click("Send report")
+    await mounted.settle()
+    assert.match(mounted.text(), /Could not send report: service unavailable/)
+    assert.equal(mounted.button("Copy report"), copy)
+    assert.equal(mounted.button("Send report").properties["aria-busy"], true)
+    mounted.click("Copy report")
+    await mounted.settle()
+    assert.equal(JSON.parse(mounted.copied[0]!).note, "First note")
+    second.resolve({ ok: false, kind: "unavailable", error: "still unavailable" })
+    await mounted.settle()
+    assert.match(mounted.text(), /Could not send report: still unavailable/)
+    assert.equal(mounted.button("Copy report"), copy)
+  } finally { mounted.dispose() }
+})

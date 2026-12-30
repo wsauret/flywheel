@@ -1,4 +1,4 @@
-import { DELAYED, type Unanswered } from "../reading.js"
+import { DELAYED, type Unanswered } from "../../runtime/reading.js"
 import { PROJECT_RELEASED_CLOSE_CODE } from "../../runtime/serve-handshake.js"
 import { Socket } from "effect/socket"
 

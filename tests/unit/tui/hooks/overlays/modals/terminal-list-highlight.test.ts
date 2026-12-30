@@ -3,6 +3,7 @@ import { createComputed, createRoot, createSignal, type Accessor, type JSX } fro
 import { createComponent } from "solid-js/web"
 import type { RuntimeAuthView } from "../../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { moduleDomainReader } from "../../../../../../src/protocol/client/modules/module-domain.js"
+import { READING } from "../../../../../../src/protocol/runtime/reading.js"
 import type { CloudAgentsProjectFiles, CloudAgentsView } from "../../../../../../src/protocol/modules/cloud-agents.js"
 import type { ContextText, ContextView } from "../../../../../../src/protocol/modules/context-view.js"
 import type { FrontendMutation } from "../../../../../../src/protocol/runtime/app-service-types.js"
@@ -18,6 +19,7 @@ import { createHeaderEditor } from "../../../../../../src/tui/hooks/overlays/mod
 import { useBackgroundModal } from "../../../../../../src/tui/hooks/overlays/modals/use-background-modal.js"
 import { useCommandPalette } from "../../../../../../src/tui/hooks/overlays/modals/use-command-palette.js"
 import { useStatusModal } from "../../../../../../src/tui/hooks/overlays/modals/use-status-modal.js"
+import { workflowInspection } from "../../../modules/_workflow-inspection-fixtures.js"
 import { currentHeld } from "../../../../../helpers/current-held.js"
 import { createAuthProfileSelection } from "../../../../../../src/tui/hooks/overlays/modals/profile/auth-profile-selection.js"
 import { useProfileModal } from "../../../../../../src/tui/hooks/overlays/modals/profile/use-profile-modal.js"
@@ -36,7 +38,9 @@ import { newProjectView, planAnswer, profilesAnswer } from "../../../../../fixtu
 import { fakeAccountProjects, projectRow } from "../../../../../helpers/account-projects.js"
 import { fakeLanes } from "../../../../../helpers/fake-lanes.js"
 import { feedChat, feedProject } from "../../../../../helpers/feed-projects.js"
+import { NO_MODULE_STATUS } from "../../../../../helpers/module-status.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../../../helpers/runtime-dispatch.js"
+import { projectFilesFrom } from "../../../../../helpers/project-files.js"
 import { workflowDetail } from "../../../../../helpers/runtime-views.js"
 import { testRender } from "../../../../../helpers/tui-render.js"
 import { drive, frontendView, items, mapBindings, mapControl, mapOutcome, startNext, wideBindings, wideControl } from "../../../../workflows/vm/_tree-fixtures.js"
@@ -198,7 +202,7 @@ const LISTS: readonly (readonly [name: string, list: Mount, traits?: Traits])[] 
   }],
   ["status", (ids, acted, modal) => {
     const hook = useStatusModal({
-      modal, renderModal: () => null, rows: () => ids().map((id) => ({ label: id, value: id, action: { kind: "command", id } as const })),
+      modal, renderModal: () => null, followModules: () => NO_MODULE_STATUS, rows: () => ids().map((id) => ({ label: id, value: id, action: { kind: "command", id } as const })),
       copy: async () => "clipboard", showToast: () => {}, activate: (action) => { if (action.kind === "command") acted(action.id) },
     })
     hook.openStatusModal()
@@ -250,27 +254,29 @@ const LISTS: readonly (readonly [name: string, list: Mount, traits?: Traits])[] 
     return { highlighted: () => hook.rows()[hook.cursor()]?.id, act: () => { modal.input({ name: "return" }) } }
   }, { pressSelects: true }],
   ...(["accounts", "spend"] as const).map((view): readonly [string, Mount, Traits] => [`usage ${view}`, async (ids, acted, modal) => {
-    const hook = useUsageModal({
-      initialView: view, modal, renderModal: () => null, foregroundId: () => undefined, effectiveProfileId: () => "profile",
-      appService: {
-        dispatch: async ({ type }) => type === "usage.open" ? usageOpenResult : usageRefreshResult,
-        query: async ({ type }) => type === "usage.spend"
-          ? { ...usageSpend, sources: usageSpend.sources.slice(0, 1).flatMap((source) => ids().map((sourceId) => ({ ...source, sourceId, models: [] }))) }
-          : { ...usageAccounts, sources: usageAccounts.sources.slice(0, 1).flatMap((source) => ids().map((sourceId) => ({ ...source, sourceId }))) },
-      },
-    })
+    const client = {
+      onLane: () => () => {},
+      dispatch: runtimeDispatch({ "usage.open": () => usageOpenResult, "usage.refresh": () => usageRefreshResult }),
+      query: runtimeQuery({
+        "usage.accounts": () => ({ ...usageAccounts, sources: usageAccounts.sources.slice(0, 1).flatMap((source) => ids().map((sourceId) => ({ ...source, sourceId }))) }),
+        "usage.spend": () => ({ ...usageSpend, sources: usageSpend.sources.slice(0, 1).flatMap((source) => ids().map((sourceId) => ({ ...source, sourceId, models: [] }))) }),
+      }),
+    }
+    const auth = authView([])
+    const hook = useUsageModal({ initialView: view, modal, renderModal: () => null, foregroundId: () => undefined, client, showToast: () => {}, auth: () => currentHeld({ ...auth, profile: { ...auth.profile, id: "profile" } }) })
+    const selected = () => hook.selectedIn(hook.usageView()).sourceId
     const settle = async () => { await tick(); await tick() }
     hook.openUsageModal()
     await settle()
     return {
-      highlighted: hook.selectedSourceId, reread: hook.refreshUsage, settle,
+      highlighted: selected, reread: hook.refreshUsage, settle,
       // Enter reviews the reset of an account, and goes from Spend to the account.
       act: async () => {
         modal.input({ name: "return" })
         await settle()
         const attempt = hook.resetAttempt()
         if (attempt.kind === "reviewing") acted(attempt.sourceId)
-        else if (hook.usageView() !== view) acted(hook.selectedSourceId() ?? "none")
+        else if (hook.usageView() !== view) acted(selected() ?? "none")
       },
     }
   }, { pressSelects: true }]),
@@ -278,7 +284,7 @@ const LISTS: readonly (readonly [name: string, list: Mount, traits?: Traits])[] 
   ["context view", async (ids, acted, modal) => {
     const view = (): ContextView => ({ reading: 0, resetSince: false, request: null, own: ids().map((requestId) => ({ requestId, purpose: "session-title", model: "gpt", sentAt: 0, tokens: 1 })) })
     const model = createContextViewModel({
-      contextTokens: () => 0, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} },
+      onLane: fakeLanes().onLane, contextTokens: () => 0, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} },
       client: { query: runtimeQuery({ "context.request": ({ requestId }) => { if (requestId !== undefined) acted(requestId); return view() } }) },
     }, "chat", () => {})
     modal.push(() => null, { onKey: model.key })
@@ -422,14 +428,14 @@ describe.each(["key", "press"])("the chosen file of the @ picker, by %s", (by) =
         const [text, setText] = createSignal("@x")
         const files: readonly string[][] = [["a", "b", "c"], [...answer]]
         const picker = createMentionSuggestions({
-          textBeforeCursor: text, inputText: text, cursorOffset: () => text().length, debounceMs: 0,
-          projectFiles: async (query) => (files[query.length - 1] ?? []).map((path) => ({ path, directory: false })),
+          textBeforeCursor: text, inputText: text, cursorOffset: () => text().length,
+          projectFiles: projectFilesFrom(async (query) => files[query.length - 1] ?? []),
         })
         const read = async () => { await Bun.sleep(0); await Bun.sleep(1) }
         await read()
         setText("@xy")
         picker.moveSelection(1)
-        for (let step = 1; step < 4 && picker.completedText() !== `@${chosen} `; step++) picker.moveSelection(1)
+        for (let step = 1; step < 4 && picker.matches()[picker.selectedIndex()]?.id !== chosen; step++) picker.moveSelection(1)
         await read()
         const target = neighbour ?? chosen
         expect(picker.completedText()).toBe(`@${target} `)
@@ -447,7 +453,7 @@ it("the context view opens the switch of a section only on the second key, after
       const opened: unknown[] = []
       const pages: ContextText[] = [{ text: "first", next: 1 }, { text: "last", next: null }]
       const model = createContextViewModel({
-        contextTokens: () => 0, navigate: { openSettings: async (destination) => { opened.push(destination) }, openSurface: () => {}, navigateSession: () => {} },
+        onLane: fakeLanes().onLane, contextTokens: () => 0, navigate: { openSettings: async (destination) => { opened.push(destination) }, openSurface: () => {}, navigateSession: () => {} },
         client: { query: runtimeQuery({
           "context.request": () => ({ reading: 1, resetSince: false, own: [], request: { requestId: "r", model: "gpt", sentAt: 0, total: 1, exact: true, groups: [{ id: "system", parts: [{ id: "section:logging", name: "Logging", tokens: 1, section: { switch: "logging" } }] }] } }),
           "context.text": ({ offset }) => pages[offset]!,
@@ -455,10 +461,10 @@ it("the context view opens the switch of a section only on the second key, after
       }, "chat", () => {})
       await tick()
       for (const name of ["return", "down", "return", "down"]) { model.key({ name }); await tick() }
-      expect(model.selected()).toBe("r/section:logging#action")
+      expect(model.selected()).toBe("latest/section:logging#action")
       model.key({ name: "return" })
       await tick()
-      expect(model.selected()).toBe("r/section:logging")
+      expect(model.selected()).toBe("latest/section:logging")
       model.key({ name: "s" })
       expect(opened).toEqual([])
       model.key({ name: "s" })
@@ -517,13 +523,13 @@ describe.each(["key", "press"])("Cloud agents, by %s", (by) => {
     const t = await cloudAgents([".a", ".b"])
     await t.goTo("Upload .b")
     await t.rereadFiles(".a")
-    expect(t.highlighted()).toBe("Region")
+    expect(t.highlighted()).toBe("Projects")
     const act = () => by === "key" ? t.key("return") : t.click("Upload .a")
     await act()
     expect(t.text()).toContain("Upload .a Off")
-    expect(t.text()).not.toContain("r-2")
+    expect(t.text()).toContain("[Each project you open]")
     await act()
-    expect(t.text()).toContain(by === "key" ? "r-2" : "Upload .a On")
+    expect(t.text()).toContain(by === "key" ? "[This project]" : "Upload .a On")
   })
 
   // The list of regions is read once for an opening, so one region cannot arrive or leave while it shows.
@@ -547,8 +553,8 @@ async function workflowCardViewer(first: LoadedWorkflowView) {
   const opened: string[] = []
   const detail = workflowDetail({ admittedActions: [] })
   const shown = await draw(() => createComponent(TickPoolProvider, { get children() { return createComponent(WorkflowCardViewer, {
-    workflowId: "run", inspectWorkflow: () => ({ detail: () => detail, view, live: () => [] }), input, active: () => true, roleView: () => undefined,
-    models: { pendingLabel: () => undefined }, appService: { dispatch: runtimeDispatch({}) }, returnsTo: () => "Chat", showToast: () => {}, confirmCancel: async () => false,
+    workflowId: "run", inspectWorkflow: () => workflowInspection({ detail: () => detail, view, live: () => [] }), input, active: () => true, roleView: () => undefined,
+    models: { pendingLabel: () => READING }, appService: { dispatch: runtimeDispatch({}) }, returnsTo: () => "Chat", showToast: () => {}, confirmCancel: async () => false,
     onClose: () => { opened.push("close") }, onOpenAgent: ({ agentNodeId }) => { opened.push(agentNodeId) }, onOpenModels: (agentNodeId) => { opened.push(`models ${agentNodeId}`) },
   }) } }))
   const selected = () => shown.lines().find((line) => line.includes("> ")) ?? ""

@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, it, mock, spyOn } from "bun:test"
 import { testRender } from "@opentui/solid"
-import { createRoot, createSignal } from "solid-js"
+import { batch, createRoot, createSignal } from "solid-js"
 import { marked } from "marked"
 import { createComponent } from "solid-js/web"
 import type { AgentGroupBlock, AnyBlock, TextBlock, ToolEntry, ToolStreamingText } from "../../../../../src/infra/substrate/events/output-blocks.js"
@@ -10,7 +10,7 @@ import type { OutputTranscriptView, TranscriptSnapshot } from "../../../../../sr
 import type { RowProcessControls } from "../../../../../src/tui/transcript/output-blocks/stop-affordance.js"
 import { createOutputTranscriptCache } from "../../../../../src/tui/transcript/transcript-store/create-output-transcript-cache.js"
 import { fakeRuntimeClient } from "../../hooks/_output-transcript-cache-fixtures.js"
-import { renderWindow, transcriptOf } from "./_output-window-transcript.js"
+import { makeView, renderWindow, transcriptOf } from "./_output-window-transcript.js"
 import { heightEstimatesFromBlocks } from "../../../../../src/tui/transcript/transcript-store/output-height-estimates.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
@@ -33,6 +33,7 @@ async function mountOutputWindow(
   transcriptOverride?: OutputTranscriptView,
   running = false,
   processControls?: RowProcessControls,
+  width = 100,
 ) {
   const [{ OutputWindow }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
     import("../../../../../src/tui/transcript/output-window/output-window.js"),
@@ -46,13 +47,14 @@ async function mountOutputWindow(
       get children() {
         return createComponent(TickPoolProvider, { get children() { return createComponent(OutputWindow, {
           layoutSlot: {},
+          wheel: { baseRows: 1, frameShare: 1 },
           sessionIntro: {
             moduleRows: () => [],
             runtimeIdentity: () => ({ version: "0.0.1", buildId: null }), showBuild: () => false,
             projectRoot: () => "/Users/test/project",
             accountHome: "/Users/test",
             userDataRoot: "/Users/test/.flywheel",
-            branchName: () => undefined,
+            branchName: () => undefined, branchUpdating: () => false,
             sessionKind: () => sessionKind,
             modelLabel: () => "gpt-5.5 xhigh",
             profileName: () => "default",
@@ -70,7 +72,7 @@ async function mountOutputWindow(
         }) } })
       },
     }),
-    { width: 100, height },
+    { width, height },
   )
 }
 
@@ -108,6 +110,70 @@ function pendingBash(id = "bash-live"): ToolEntry {
 }
 
 describe("OutputWindow", () => {
+  it.each([
+    { width: 100, height: 12, scroll: 18, cut: 10 },
+    { width: 160, height: 40, scroll: 0, cut: 0 },
+    { width: 80, height: 24, scroll: 20, cut: 0 },
+    { width: 80, height: 24, scroll: -1, cut: 0 },
+    { width: 80, height: 24, scroll: 21, cut: 0, inline: true },
+  ])("keeps visible output through the last live tail and the full result at $width x $height, scroll $scroll", async ({ width, height, scroll, cut, inline }) => {
+    const tool: ToolEntry = { ...pendingBash(), presentation: width === 80
+      ? { name: "Bash", summary: "bun run test", detail: "x".repeat(207) }
+      : { name: "Bash", detail: "bun run test" } }
+    const output = Array.from({ length: 160 }, (_, index) => `output line ${index + 1}`)
+    if (inline) output[21] = "y".repeat(207)
+    // The line at the top repeats later, but its neighbours distinguish it.
+    output[126] = "output line 27"
+    const [streaming, setStreaming] = createSignal<StreamingText>({ [tool.id]: { content: output.slice(0, 120).join("\n") } })
+    const snapshot = (entry: ToolEntry) => transcriptOf(width === 160 ? [
+      { kind: "text", id: "above", content: "above\n".repeat(42), timestamp: 0 }, entry,
+      { kind: "text", id: "below", content: "below\n".repeat(10), timestamp: 2 },
+    ] : [entry]).visibleRange()
+    const { view, set } = makeView(snapshot(tool))
+    const result = await mountOutputWindow([], height, streaming, "chat", undefined, view, false, undefined, width)
+    const lines = () => result.captureCharFrame().split("\n").map(line => line.match(/output line \d+/)?.[0])
+    try {
+      await result.flush()
+      const commandRow = () => result.captureCharFrame().split("\n").findIndex(line => line.includes("bun run test"))
+      const row = commandRow()
+      expect(row).toBeGreaterThanOrEqual(0)
+      await result.mockMouse.click(8, row)
+      await result.flush()
+      const first = lines().findIndex(Boolean)
+      if (scroll <= 0) expect(first).toBeGreaterThan(0)
+      for (let i = 0; i < (scroll < 0 ? first - 1 : scroll); i++) await result.mockMouse.scroll(2, 2, "down")
+      await result.flush()
+      const before = lines()
+      if (scroll === 18) expect(before[0]).toBe("output line 27")
+      if (scroll === 20) expect(before[0]).toBeDefined()
+      if (scroll < 0) expect(before[1]).toBe("output line 21")
+      if (scroll === 0) expect(before[first]).toBe("output line 21")
+      const heading = commandRow()
+      setStreaming({ [tool.id]: { content: output.join("\n") } })
+      await result.renderOnce()
+      expect(lines()).toEqual(before)
+      expect(commandRow()).toBe(heading)
+      const settled = { ...tool, status: "completed" as const, content: output.slice(cut).join("\n") }
+      batch(() => {
+        setStreaming({})
+        set(snapshot(inline ? settled : { ...settled, content: output.join("\n"), contentOmittedLines: output.length - cut }))
+      })
+      await result.renderOnce()
+      expect(lines()).toEqual(before)
+      expect(commandRow()).toBe(heading)
+      if (!inline) {
+        set(snapshot(settled))
+        await result.renderOnce()
+      }
+      // The extra output above these lines takes the place of the heading.
+      const depth = before.findIndex(Boolean)
+      expect(depth).toBeGreaterThanOrEqual(0)
+      expect(lines().slice(depth)).toEqual(before.slice(depth))
+      await result.flush()
+      expect(lines().slice(depth)).toEqual(before.slice(depth))
+    } finally { result.renderer.destroy() }
+  })
+
   it("clips a growing image sibling in the first painted frame without losing transcript extent", async () => {
     const { chunks, stdout, nativeSession } = captureNativeOutput(20, 12)
     const [height, setHeight] = createSignal(2)

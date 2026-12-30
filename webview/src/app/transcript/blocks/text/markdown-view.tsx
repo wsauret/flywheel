@@ -1,8 +1,8 @@
 import { createMemo, createRenderEffect } from "solid-js"
 
-import { copyFrom } from "../../reading/copy.js"
+import { copyFrom } from "../../../../client/input/copy.js"
 import { createMarkdownStream } from "./markdown.js"
-import { patchMarkdownChildren } from "./markdown-dom.js"
+import { patchMarkdownChildren } from "../../../controls/markdown-dom.js"
 
 /** Rendered markdown that may still be arriving.
  *

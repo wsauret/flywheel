@@ -17,7 +17,7 @@ export async function prepareBrowserLogin(page: AuthModalDeps["signInPage"], url
 export function createAuthModalLoginInput(deps: {
   auth: () => RuntimeAuthView | undefined
   scope: () => ManualLogin["scope"]
-  state: Pick<AuthModalState, "login" | "apiKeyDraft" | "attemptKind">
+  state: Pick<AuthModalState, "login" | "apiKeyDraft" | "attemptId">
   setLogin: (login: ManualLogin) => void
   run: (login: ManualLogin, key?: string) => Promise<void>
   view: () => AuthView
@@ -50,8 +50,8 @@ export function createAuthModalLoginInput(deps: {
     }
   }
   function submitApiKey(): void {
-    const { login, apiKeyDraft, attemptKind } = deps.state
-    if (deps.view().kind !== "api-key-input" || !login || attemptKind !== undefined || deps.auth() === undefined) return
+    const { login, apiKeyDraft, attemptId } = deps.state
+    if (deps.view().kind !== "api-key-input" || !login || attemptId !== 0 || deps.auth() === undefined) return
     const key = apiKeyDraft.trim()
     if (key) void deps.run(login, key)
   }
@@ -66,8 +66,10 @@ export function createAuthModalLoginInput(deps: {
     }
     if (answer === undefined || (view.kind === "browser-auth" && text === "")) return
     textAnswer = undefined
-    deps.reset()
-    if (view.kind === "browser-auth") deps.show({ ...view, submitted: true }, "")
+    if (view.kind === "browser-auth") {
+      deps.reset()
+      deps.show({ ...view, submitted: true }, "")
+    } else if (view.kind === "login-prompt") deps.show({ ...view, submitted: true })
     answer(text)
   }
   function awaitAnswer(signal: AbortSignal): Promise<string> {

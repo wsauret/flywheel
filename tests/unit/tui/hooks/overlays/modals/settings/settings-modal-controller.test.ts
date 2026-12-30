@@ -252,15 +252,18 @@ describe("settings modal controller editing", () => {
       modals.paste("12")
 
       expect(submitted).toEqual(["7"])
-      expect(controller.view()).toMatchObject({ kind: "edit", saving: true, presentation: { value: "<7>" } })
+      expect(controller.view()).toMatchObject({ kind: "edit", presentation: { value: "<7>" } })
       modals.input({ name: "escape" })
       const view = controller.view()
       expect(view.kind).toBe("list")
       const row = view.kind === "list" ? view.rows[ROW.edit] : undefined
-      expect(row?.kind === "edit" ? row.value() : undefined).toBe("Saving...")
+      expect(row?.kind === "edit" ? row.value() : undefined).toBe("42")
+      expect(controller.saving()).toBe(true)
       settle({ ok: false, error: "runtime refused" })
       await pending
-      await Promise.resolve()
+      for (let turn = 0; turn < 4; turn++) await Promise.resolve()
+
+      expect(controller.saving()).toBe(false)
 
       expect(controller.view().kind).toBe("list")
       expect(errors).toEqual(["runtime refused"])

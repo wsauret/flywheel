@@ -4,6 +4,7 @@ import type { ChatInput } from "../../../../src/infra/substrate/events/chat-inpu
 import { createChatSubmissions } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import { createOutputTranscriptCache } from "../../../../src/tui/transcript/transcript-store/create-output-transcript-cache.js"
 import { runtimeQuery } from "../../../helpers/runtime-dispatch.js"
+import { tailWindow } from "../../../helpers/runtime-views.js"
 import { content, fakeRuntimeClient, flushRecovery, liveView, rangeOk, seedComplete, textBlock, toolEntry } from "./_output-transcript-cache-fixtures.js"
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { OutputView } from "../../../../src/protocol/transcript/output-protocol-types.js"
@@ -43,6 +44,34 @@ describe("createOutputTranscriptCache (residency and fetch dedupe)", () => {
       expect(reads).toEqual(["tool:child#2"])
       expect(cache.visibleRange("s1")?.blocks[2]).toEqual({ ...toolEntry("child#2"), invocationBody, content: "result" })
       dispose()
+    })
+  })
+
+  it("keeps small live output through a reread that leaves it out, and still reads the row's own body", async () => {
+    await createRoot(async (dispose) => {
+      const live = { ...toolEntry("command"), content: "one\ntwo" }
+      const rows: FrontendOutputBlock[] = [live]
+      const fake = fakeRuntimeClient({ s1: rows })
+      const reads: string[] = []
+      const query = runtimeQuery({
+        // Cloned as the wire does, because the client keeps and edits the blocks that it receives.
+        outputWindow: () => tailWindow(structuredClone(rows)),
+        outputBlockBody: ({ request }) => { reads.push(request.blockId); return { blockId: request.blockId, content: "one\ntwo, complete" } },
+      }, fake.client.query)
+      const cache = createOutputTranscriptCache({ appService: { ...fake.client, query } })
+      try {
+        await cache.open("s1")
+        expect(cache.visibleRange("s1")?.blocks).toEqual([live])
+        rows[0] = { ...toolEntry("command"), contentOmittedLines: 2 }
+        await cache.refresh("s1")
+        await flushRecovery()
+        // The marker stays, because an opened row asks for its body by it.
+        expect(cache.visibleRange("s1")?.blocks).toEqual([{ ...live, contentOmittedLines: 2 }])
+        cache.bindSession(() => "s1").hydrateBlockBody("tool:command")
+        await flushRecovery()
+        expect(reads).toEqual(["tool:command"])
+        expect(cache.visibleRange("s1")?.blocks).toEqual([{ ...live, content: "one\ntwo, complete" }])
+      } finally { dispose() }
     })
   })
 

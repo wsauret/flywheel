@@ -1,4 +1,4 @@
-import { hold, IDLE, READING, readingOf, shownOf, type Held } from "../../../../src/protocol/client/reading.js"
+import { hold, IDLE, READING, readingOf, shownOf, type Held } from "../../../../src/protocol/runtime/reading.js"
 import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import { batch, createComponent, createRoot, createSignal } from "solid-js"
 import type { FrontendActivity, FrontendMutation, ProtocolChatAttachment } from "../../../../src/protocol/runtime/app-service-types.js"
@@ -163,7 +163,9 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
   const recalledEntries: (string | undefined)[] = []
   const questionAnswers: { readonly toolUseId: string; readonly answers: unknown }[] = []
   const questionSkips: string[] = []
+  const resumes: (string | undefined)[] = []
   const session = fakeRuntimeSession({
+    async resume() { resumes.push(state().sessionId); return undefined },
     get sessionId() { return state().sessionId },
     async newChat() {
       await answered()
@@ -378,6 +380,8 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
         if (!row) throw new Error(`No menu item: ${item}`)
         dispatch(row, "onClick", {})
       },
+      /** The open chat waits to continue. */
+      stopChat: () => setState((current) => ({ ...current, interruptible: false, sessions: [fakeSessionSummary({ id: "chat", kind: "chat", title: "Chat", admittedActions: ["chat.resume"] })] })),
       openStoppedSubagent: (runOutcome: "failed" | "partial" = "failed") => setState((current) => ({ ...current, sessionId: "child", children: [fakeSessionSummary({ id: "child", kind: "subagent", title: "Stopped child", admittedActions: ["subagent.resume"], runOutcome })] })),
       paneHeight: () => pane.properties["style:--fw-composer-height"],
       wrapperHeight: () => slot.properties["style:--fw-composer-height"],
@@ -470,6 +474,8 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
         dispatch(control, "onClick", {})
       },
       resumeOffered: () => nodes(root).some((node) => node.properties["aria-label"] === "Resume"),
+      /** The session of each Resume that reached the runtime session. */
+      resumes,
       question: () => nodes(root).some((node) => node.properties.class === "command-panel question-panel"),
       publishBackground: (pending: boolean) => setState((current) => ({
         ...current,

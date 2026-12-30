@@ -24,7 +24,6 @@ export const ADD_PROJECT_COPY = {
   projects: "Projects",
   create: "Create new project",
   noMatch: (text: string) => `No folder matches "${text.trim()}".`,
-  reading: "Looking for folders…",
   opening: "Opening…",
   unreadable: "Could not read the project list.",
   retry: "Try again",

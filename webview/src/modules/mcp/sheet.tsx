@@ -4,7 +4,8 @@ import { Key } from "@solid-primitives/keyed"
 import { mcpClientAction, mcpClientDetail, mcpClientReason, mcpDescriptionLabel, mcpDomain, mcpEnabledAction, mcpProjectEnabledAction, mcpRemovable, mcpRepairAction, mcpScopeDetail, mcpStateLine, MCP_CLAUDE_AI_CONNECTORS, MCP_COMMAND_NAME } from "../../../../src/protocol/modules/mcp.js"
 import { useClient } from "../../app/client-context.js"
 import { SettingRow, SheetSwitch } from "../../app/sheets/controls.js"
-import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../../app/sheets/sheet.js"
+import { ModuleView } from "../../app/sheets/modules/module-view.js"
+import { Sheet, SheetEmpty, SheetRow } from "../../app/sheets/sheet.js"
 import { sessionLocationOf } from "../../client/session/view-state.js"
 import { createMcpMutation } from "./mutation.js"
 
@@ -24,7 +25,7 @@ export function McpSheet() {
   const connectors = operations(client.report)
   return (
     <Sheet title={MCP_COMMAND_NAME} onClose={client.closeSheet}>
-      <Show when={view()} fallback={<SheetLoading />}>{(current) => <>
+      <ModuleView of={view()}>{(current) => <>
         <Show when={current().servers.length > 0} fallback={<SheetEmpty>No MCP servers configured.</SheetEmpty>}>
           <Key each={current().servers} by="name">
             {(server) => {
@@ -72,7 +73,7 @@ export function McpSheet() {
         <SettingRow label={MCP_CLAUDE_AI_CONNECTORS.label} detail={MCP_CLAUDE_AI_CONNECTORS.description}>
           <SheetSwitch on={current().claudeAiConnectors} label={MCP_CLAUDE_AI_CONNECTORS.label} working={connectors.claudeAiConnectorsWorking()} onChange={(enabled) => { void connectors.claudeAiConnectors(enabled) }} />
         </SettingRow>
-      </>}</Show>
+      </>}</ModuleView>
     </Sheet>
   )
 }

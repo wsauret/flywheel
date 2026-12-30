@@ -4,7 +4,7 @@
 .context-note { margin: 0; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 @media (pointer: coarse) { .context-row { min-height: 44px; } }
 
-.context-open { display: flex; flex-direction: column; min-width: 0; padding-inline-start: var(--fw-s4); }
+.context-open:not([hidden]) { display: flex; flex-direction: column; min-width: 0; padding-inline-start: var(--fw-s4); }
 .context-open > :is(.context-note, button:not(.context-row)) { align-self: start; margin: var(--fw-s1) var(--fw-s2); }
 
 /* The frame stands outside the scroller, because the scroller's edge mask fades everything on its own element. */

@@ -1,4 +1,6 @@
 import { type Accessor, batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
+import { hold, IDLE, offersRetry, READING, shownOf, type Held } from "../../../protocol/runtime/reading.js"
+import { readingFailure } from "../../components/modal/reading-view.js"
 import { compileFind, TRANSCRIPT_FIND_LIMIT, type FindMatcher } from "../../../protocol/transcript/transcript-find.js"
 import type { TranscriptFindRequest, TranscriptFindResult } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { FindTarget } from "../../context/find/find-highlight.js"
@@ -19,7 +21,7 @@ interface FindBarDeps {
   /** The transcript of the session in front. Its freshness revision moves
    *  with every write, a streamed delta included. */
   readonly transcript: Accessor<Pick<OutputTranscriptView, "freshness">>
-  readonly report: (message: string) => void
+  readonly report?: (message: string) => void
 }
 
 /** A landing the transcript runs once: `id` grows with each move. */
@@ -38,7 +40,9 @@ export function createFindBar(deps: FindBarDeps) {
   const [pattern, setPattern] = createSignal("")
   const [regex, setRegex] = createSignal(false)
   const [matchCase, setMatchCase] = createSignal(false)
-  const [scan, setScan] = createSignal<FindPage>()
+  const [reading, setReading] = createSignal<Held<FindPage>>(IDLE)
+  const scan = () => shownOf(reading())
+  const [tries, setTries] = createSignal(0)
   const [landing, setLanding] = createSignal<FindLanding | undefined>()
   const editor = createControlledTextEditor({ value: pattern, setValue: setPattern, policy: SINGLE_LINE_TEXT_ENTRY_POLICY })
   const compiled = createMemo(() => compileFind({ pattern: pattern(), regex: regex(), matchCase: matchCase() }))
@@ -50,13 +54,13 @@ export function createFindBar(deps: FindBarDeps) {
   const reader = createTranscriptFind({
     query: request => deps.client.query(request),
     publish: page => batch(() => {
-      setScan(page)
+      setReading(hold<FindPage>(IDLE, pattern(), page ? { kind: "ready", value: page } : READING))
       if (page?.cursor === undefined) setLanding(undefined)
     }),
-    fail: error => deps.report(`Find failed: ${error instanceof Error ? error.message : String(error)}`),
+    fail: cause => setReading({ kind: "failed", scope: pattern(), cause }),
   })
   onCleanup(() => reader.reset())
-  createEffect(on([matcher, deps.sessionId, deps.includeThinking], ([find, sessionId, includeThinking]) => {
+  createEffect(on([matcher, deps.sessionId, deps.includeThinking, tries], ([find, sessionId, includeThinking]) => {
     reader.reset(find && sessionId !== undefined ? {
       sessionId, request: { pattern: pattern(), regex: regex(), matchCase: matchCase(), includeThinking },
     } : undefined)
@@ -94,7 +98,11 @@ export function createFindBar(deps: FindBarDeps) {
     const name = event.name
     const handled = (): true => { event.preventDefault?.(); return true }
     if (name === "escape") { close(); return handled() }
-    if (name === "return" || name === "enter" || name === "kpenter" || isLinefeedKey(event)) { move(event.shift ? -1 : 1); return handled() }
+    if (name === "return" || name === "enter" || name === "kpenter" || isLinefeedKey(event)) {
+      if (offersRetry(reading())) setTries(value => value + 1)
+      else move(event.shift ? -1 : 1)
+      return handled()
+    }
     if (name === "down") { move(1); return handled() }
     if (name === "up") { move(-1); return handled() }
     if (event.meta && name === "r") { setRegex((enabled) => !enabled); return handled() }
@@ -107,10 +115,13 @@ export function createFindBar(deps: FindBarDeps) {
     const find = compiled()
     if (find.kind === "empty") return ""
     if (find.kind === "bad-pattern") return "bad pattern"
+    if (offersRetry(reading())) return "Find failed"
     const found = scan()
     if (found === undefined) return "…"
     const total = found.more ? `${TRANSCRIPT_FIND_LIMIT}+` : String(found.matches.length)
     const at = found.cursor
+    // The count of the earlier search keeps its place until the new one is counted.
+    if (found.earlier) return found.matches.length === 0 ? "…" : `${at === undefined ? total : `${at + 1}/${total}`} …`
     if (at !== undefined) return `${at + 1}/${total}`
     if (found.matches.length === 0) return "No matches"
     return found.matches.length === 1 ? "1 match" : `${total} matches`
@@ -124,7 +135,9 @@ export function createFindBar(deps: FindBarDeps) {
     matcher,
     landing,
     status,
-    matchCount: (): number => scan()?.matches.length ?? 0,
+    failure: (room: number) => readingFailure({ of: reading(), what: "matches", retryHotkey: "enter" }, room),
+    /** Whether Next and Previous have matches of the current search to move through. */
+    canMove: (): boolean => { const found = scan(); return found !== undefined && !found.earlier && found.matches.length > 0 },
     presentation: (): TextEditorPresentation => editor.presentation(),
     open,
     close,

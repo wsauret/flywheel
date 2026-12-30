@@ -3,9 +3,10 @@ import { createEffect, createMemo, createSignal, Index, on, onCleanup, onMount, 
 
 import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
 import { contextContentsCommand, countThatFit, type HeaderRow } from "../../../../../src/protocol/client/session/header/header-composition.js"
+import { branchUpdating } from "../../../../../src/protocol/git/held-git-directories.js"
 import { totalValueCopy } from "../../../../../src/protocol/client/session/header/session-readings.js"
 import type { sessionLocationOf } from "../../../client/session/view-state.js"
-import type { HeaderPlace } from "../header-place.js"
+import { keptWithPlace, type HeaderPlace } from "../header-place.js"
 import { actionKey } from "../../../client/action-key.js"
 import { useClient } from "../../client-context.js"
 import { keyedRows } from "../../controls/keyed-rows.js"
@@ -38,7 +39,11 @@ export function HeaderReadings(props: {
   readonly twoLines: Signal<boolean>
 }) {
   const client = useClient()
-  const { rows, statistics, move } = client.header
+  const { move } = client.header
+  const updating = createMemo(() => props.place?.updating === true)
+  const rows = keptWithPlace(() => props.place, client.header.rows)
+  const statistics = keptWithPlace(() => props.place, client.header.statistics)
+  const waiting = () => updating() || client.header.waiting()
   const placeId = createMemo(() => props.place?.id)
   const sessionless = createMemo(() => props.place?.sessionless !== undefined)
   const drawn = createMemo(() => sessionless() ? [] : rows().chosen.filter(({ parts }) => parts.length > 0))
@@ -89,6 +94,7 @@ export function HeaderReadings(props: {
   const [open, setOpen] = createSignal<Popover>()
   const available = createMemo(() => ({ context: context() !== undefined, "total-value": totalValue() !== null, more: props.place !== undefined || showLocation() || hidden().length > 0 }))
   createEffect(on(available, (can) => { const shown = untrack(open); if (shown && !can[shown]) setOpen(undefined) }))
+  const oldBranch = createMemo(() => branchUpdating(client.state().git, props.location?.directory))
   const chat = createMemo(() => client.state().sessionId)
   // The menu of a place belongs to the place, which can move to another session.
   createEffect(on(chat, () => { if (open() !== "more" || placeId() === undefined) setOpen(undefined) }, { defer: true }))
@@ -116,6 +122,7 @@ export function HeaderReadings(props: {
   }
 
   const run = ({ action }: HeaderRow) => {
+    if (updating()) return
     switch (action?.kind) {
       case "context":
       case "total-value": toggle(action.kind); return
@@ -130,7 +137,7 @@ export function HeaderReadings(props: {
     return action?.kind === "command" && client.actions.commandWorking(sessionId, action.id)
   }
   const onScreen = (id: string) => (hidden().some((row) => row.id === id) ? undefined : elements.get(id))
-  const reorder = createReorder({ axis: "x", ids: () => rows().chosen.map(({ id }) => id), element: onScreen, move })
+  const reorder = createReorder({ axis: "x", ids: () => rows().chosen.map(({ id }) => id), element: onScreen, waiting, move })
   const { onPointerMove, onPointerUp, onPointerCancel } = reorder.list
   const [, setBackdrop] = client.header.backdrop
   onMount(() => setBackdrop({
@@ -173,7 +180,7 @@ export function HeaderReadings(props: {
         style={{ order: reorder.order(id) }}
         title={tooltip()}
         aria-label={described()}
-        aria-disabled={row().action === undefined || undefined}
+        aria-disabled={row().action === undefined || updating() || undefined}
         tabindex={row().action === undefined ? -1 : 0}
         aria-expanded={explained() ? "true" : undefined}
         aria-busy={busy(row()) || undefined}
@@ -199,7 +206,7 @@ export function HeaderReadings(props: {
         event.stopPropagation()
         dismiss(shown)
       }}>
-        <div class="toolbar-reading-list" {...reorder.list} ref={(parent) => keyedRows(parent, drawn, ({ id }) => id, (row, index) => <Reading row={row} index={index} />)} />
+        <div class="toolbar-reading-list" classList={{ "reading-muted": updating() }} {...reorder.list} ref={(parent) => keyedRows(parent, drawn, ({ id }) => id, (row, index) => <Reading row={row} index={index} />)} />
         <button
           type="button"
           ref={(element) => { more = element }}
@@ -217,24 +224,29 @@ export function HeaderReadings(props: {
         <Show when={open() === "total-value" && totalValue()}>{(copy) => <TotalValueBreakdown copy={copy()} />}</Show>
         <Show when={open() === "more"}>
           <div class="toolbar-popover toolbar-more-list" role="dialog" aria-label={moreLabel()}>
-            <Key each={props.place?.actions} by="id">{(action) => (
-              <button type="button" class="toolbar-more-row" onClick={() => { if (!action().staysOpen) setOpen(undefined); action().run() }}>
+            <Key each={props.place?.actions} by="id">{(action) => {
+              const held = () => updating() && !action().relative
+              return <button type="button" class="toolbar-more-row" aria-disabled={held() || undefined} onClick={() => {
+                if (held()) return
+                if (!action().staysOpen) setOpen(undefined)
+                action().run()
+              }}>
                 <span><Show when={action().glyph}>{(glyph) => <span aria-hidden="true">{`${glyph()} `}</span>}</Show>{action().label}</span>
                 <Show when={action().value}>{(value) => <span class="toolbar-more-value">{value()}</span>}</Show>
               </button>
-            )}</Key>
+            }}</Key>
             <Show when={showLocation() || props.place}>
               <dl class="toolbar-more-facts">
-                <Key each={props.place?.facts} by="id">{(fact) => <><dt>{fact().label}</dt><dd>{fact().text}</dd></>}</Key>
+                <Key each={props.place?.facts} by="id">{(fact) => <><dt>{fact().label}</dt><dd classList={{ "reading-muted": updating() }}>{fact().text}</dd></>}</Key>
                 <Show when={projectName()}>{(label) => <><dt>Project</dt><dd>{label()}</dd></>}</Show>
                 <Show when={props.location?.worktree}>{(directory) => <><dt>Linked directory</dt><dd title={props.location?.directory}>{directory()}</dd></>}</Show>
-                <Show when={props.location?.branch}>{(branch) => <><dt>Branch</dt><dd>{branch()}</dd></>}</Show>
+                <Show when={props.location?.branch}>{(branch) => <><dt>Branch</dt><dd classList={{ "reading-muted": oldBranch() }} title={oldBranch() ? `${branch()}, updating` : undefined}>{branch()}<Show when={oldBranch()}><span class="visually-hidden">, updating</span></Show></dd></>}</Show>
               </dl>
             </Show>
             <Key each={hidden()} by="id">{(row) => (
-              <button type="button" class="toolbar-more-row" aria-disabled={row().action === undefined || undefined} aria-busy={busy(row()) || undefined}
+              <button type="button" class="toolbar-more-row" aria-disabled={row().action === undefined || updating() || undefined} aria-busy={busy(row()) || undefined}
                 onClick={() => {
-                  if (row().action === undefined) return
+                  if (row().action === undefined || updating()) return
                   setOpen(undefined)
                   run(row())
                 }}>

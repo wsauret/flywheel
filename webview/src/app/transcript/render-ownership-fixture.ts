@@ -21,6 +21,7 @@ import { presentedBlock } from "../../client/session/residents/presented-block-f
 import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
 import { createUnreadWatches, type UnreadWatch } from "../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
 import type { MutationEvidenceReader } from "../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
+import { actionKey } from "../../client/action-key.js"
 import { ClientContext } from "../client-context.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
@@ -101,14 +102,17 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
     const pageRequests: ((loaded: boolean) => void)[] = []
     const newerRequests: ((loaded: boolean) => void)[] = []
     const [readAhead, setReadAhead] = createSignal<boolean>()
+    const [working, setWorking] = createSignal<string>()
     const openedFiles: string[] = []
     const detached: string[] = []
     const terminated: string[] = []
     let requestedPages = 0
     let requestedNewer = 0
     const aroundRequests: { readonly index: number; readonly signal: AbortSignal; readonly settle: (answer: "held" | "gone" | "unread") => void }[] = []
+    const connection = fakeRuntimeConnection(find)
     const actions = fakeClientActions({
-      canOpenFiles, openFile: (path) => { openedFiles.push(path) }, working: () => false, hydrateBody: id => { hydrationRequests.push(id) }, hydrateGroup: noop, mutationEvidence: evidenceReader,
+      searchTranscripts: request => connection.query({ type: "transcriptSearch", request }),
+      canOpenFiles, openFile: (path) => { openedFiles.push(path) }, working: (key) => working() === key, hydrateBody: id => { hydrationRequests.push(id) }, hydrateGroup: noop, mutationEvidence: evidenceReader,
       openAround: async (_session, id, mode) => { watchRequests.push(id); return mode === "block" ? id : `tool:${id}` },
       detachBash: id => { detached.push(id) }, terminateBackground: (_session, id) => { terminated.push(id) },
       loadOlder: () => new Promise<boolean>(resolve => { pageRequests.push(resolve); requestedPages += 1 }), jumpToLatest: () => { jumps++ },
@@ -130,8 +134,9 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
       },
     })
     const readingPlaces = restored && "keep" in restored ? restored : createReadingPlaces({ tab: undefined, shared: undefined, adopted: restored })
-    const client = fakeClient({ state, actions, residents, readingPlaces, attention, markedBlock, markBlock, connection: fakeRuntimeConnection(find) })
+    const client = fakeClient({ state, actions, residents, readingPlaces, attention, markedBlock, markBlock, connection })
     const root = createElement("root")
+    root.properties.class = "pane-resident"
     let change: ((id: string, value: TranscriptChange) => void) | undefined
     insert(root, createComponent(ClientContext.Provider, {
       value: client,
@@ -183,6 +188,8 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
       /** How many newer pages the transcript asked for, and settling the oldest open one. */
       newerRequests: () => requestedNewer,
       settleNewer: (loaded: boolean) => newerRequests.shift()?.(loaded),
+      /** Runs the action that loads a page in one direction, or none. */
+      loading: (direction: "older" | "newer" | undefined) => setWorking(direction && actionKey(`load-${direction}`, state().sessionId)),
       /** The control that asks for earlier messages, when it shows. */
       loadControl: () => withClass("load-older")[0],
       laterControl: () => withClass("load-newer")[0],
@@ -476,6 +483,7 @@ export function mountMarkdown(initial: string) {
 export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "agentGroup" }>, extension?: WebModuleClient, admittedActions: readonly ("subagent.interrupt" | "subagent.resume")[] = [], failDetail = false) {
   return createRoot((dispose) => {
     const [children, setChildren] = createSignal<{ readonly children: readonly FrontendToolEntry[]; readonly total: number } | undefined>()
+    const [request, setRequest] = createSignal<ClientViewState["groupRequests"][string]>()
     const [block, setBlock] = createSignal(initial)
     const statusListeners = new Map<string, (view: import("../../../../src/protocol/session/status-protocol-types.js").StatusView | undefined) => void>()
     const root = createElement("root")
@@ -509,6 +517,7 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
         },
       },
       get group() { return children() },
+      get groupRequest() { return request() },
       writeSyntaxTheme: "nord",
       }) },
     }) },
@@ -524,6 +533,7 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
       text: () => textContent(root),
       elements: () => nodes(root).filter(node => node.tag !== undefined),
       hydrationRequests: () => hydrationRequests,
+      setRequest,
       selectedSessions: () => selectedSessions,
       mutations: controls.mutations, terminated, failures: controls.failures, detailReads: controls.detailReads, confirmations: controls.confirmations,
       heldDetails: controls.heldDetails, replaceAdmission: controls.replaceAdmission,

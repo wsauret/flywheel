@@ -1,3 +1,4 @@
+import { projectFilesFrom } from "../../../../helpers/project-files.js"
 import type { QuestionBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
 import type { LocalRecall } from "../../../../../src/protocol/client/chat/chat-submissions.js"
 import type { ComposerHandle, ComposerProps } from "../../../../../src/tui/components/composer/composer-types.js"
@@ -38,6 +39,8 @@ interface MountOptions {
   readonly slashCatalog?: () => ComposerProps["slashCatalog"]
   readonly dispatchableNames?: ComposerProps["dispatchableNames"]
   readonly promptPopupKeySlot?: ComposerProps["promptPopupKeySlot"]
+  readonly projectFiles?: ComposerProps["projectFiles"]
+  readonly height?: number
   readonly kittyKeyboard?: boolean
   readonly clipboardImage?: Promise<{ mediaType: string; data: string } | null>
   readonly spinnerSource?: SpinnerStatusSource
@@ -91,7 +94,7 @@ export async function mountPrompt(options: MountOptions) {
                   completableNames: () => options.slashCatalog?.().map(row => row.value.slice(1)) ?? [],
                   dispatchableNames: options.dispatchableNames ?? (() => options.slashCatalog?.().map(row => row.value.slice(1)) ?? []),
                   get slashCatalog() { return options.slashCatalog?.() ?? [] },
-                  projectFiles: async () => [],
+                  projectFiles: options.projectFiles ?? projectFilesFrom(),
                   promptPopupKeySlot: options.promptPopupKeySlot ?? { register: () => {}, input: () => false },
                   promptAttachSlot: { register: () => () => {}, capture: () => undefined },
                   spinnerSource: options.spinnerSource ?? idleSpinnerSource(),
@@ -124,7 +127,7 @@ export async function mountPrompt(options: MountOptions) {
         })
       },
     }),
-    { width: options.width ?? 100, height: 8, kittyKeyboard: options.kittyKeyboard },
+    { width: options.width ?? 100, height: options.height ?? 8, kittyKeyboard: options.kittyKeyboard },
   )
 }
 

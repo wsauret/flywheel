@@ -55,6 +55,37 @@ describe("a phone chat that reads its history ahead", () => {
     }
   })
 
+  test("each page button keeps its node and its label from the press until its page lands, and only it says that it is busy", async () => {
+    for (const direction of ["older", "newer"] as const) {
+      const mounted = mountToolGroup(tail)
+      try {
+        const older = direction === "older"
+        const button = () => older ? mounted.loadControl() : mounted.laterControl()
+        mounted.readAhead(true)
+        mounted.publish(older ? { startBlockIndex: 2, hasBefore: true } : { hasBefore: false, hasNewer: true, atTail: false })
+        paint(mounted, 791)
+        mounted.mutate()
+        if (older) mounted.settlePage(false)
+        else mounted.settleNewer(false)
+        await settle()
+        const pressed = button()
+        const label = older ? "Load earlier messages" : "Load later messages"
+        assert.deepEqual([pressed?.textContent, pressed?.properties["aria-busy"]], [label, undefined])
+        const click = pressed?.properties.onClick
+        if (typeof click !== "function") throw new TypeError(`Missing ${label}`)
+        click()
+        mounted.loading(older ? "newer" : "older")
+        assert.equal(button()?.properties["aria-busy"], undefined, "the other direction loads")
+        mounted.loading(direction)
+        assert.ok(button() === pressed)
+        assert.deepEqual([pressed?.textContent, pressed?.properties["aria-busy"]], [label, true])
+        mounted.loading(undefined)
+        assert.ok(button() === pressed)
+        assert.equal(pressed?.properties["aria-busy"], undefined)
+      } finally { mounted.dispose() }
+    }
+  })
+
   test("a page interrupted by recovery cannot block the same rows after reactivation", async () => {
     const mounted = mountToolGroup(tail)
     try {

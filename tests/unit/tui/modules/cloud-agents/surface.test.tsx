@@ -1,86 +1,10 @@
-/** @jsxImportSource @opentui/solid */
-import { expect, setSystemTime, test } from "bun:test"
-import { type CloudAgentsAccountPlan, type CloudAgentsProjectFiles, type CloudAgentsView, cloudAgentsDomain } from "../../../../../src/protocol/modules/cloud-agents.js"
-import { moduleDomainReader } from "../../../../../src/protocol/client/modules/module-domain.js"
-import type { FrontendMutation } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { expect, test } from "bun:test"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
-import type { ToastInput } from "../../../../../src/tui/context/toast.js"
-import { accountReadyView, allowingView, CLOUD_AGENTS_ACCOUNT, CLOUD_AGENTS_NOW, failedBuildView, machinesView, newProjectView, planAnswer, profilesAnswer, projectFilesAnswer, removalAnswer, runningView, setupView } from "../../../../fixtures/cloud-agents.js"
-import { fakeLanes } from "../../../../helpers/fake-lanes.js"
-import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
-const [{ testRender }, { createSignal }, { createComponent }, { ThemeProvider }, { createCloudAgentsSurface }, { createModalStack }] = await Promise.all([
-  import("../../../../helpers/tui-render.js"), import("solid-js"), import("solid-js/web"), import("../../../../../src/tui/context/theme.js"),
-  import("../../../../../src/tui/modules/cloud-agents/surface.js"), import("../../../../../src/tui/components/modal-stack.js"),
-])
+import { accountReadyView, allowingView, CLOUD_AGENTS_ACCOUNT, CLOUD_AGENTS_NOW, failedBuildView, machinesView, newProjectView, runningView, setupView } from "../../../../fixtures/cloud-agents.js"
+import { open } from "./_surface-harness.js"
+
 const theme = resolveTheme(flywheelTheme, "dark")
-
-interface Answers {
-  readonly plan?: CloudAgentsAccountPlan
-  readonly files?: CloudAgentsProjectFiles
-  readonly refusal?: string
-  readonly regions?: readonly string[]
-  /** The runtime answers no act, as after a lost connection. */
-  readonly silent?: true
-}
-
-async function open(initial: CloudAgentsView, answers: Answers = {}, size = { width: 80, height: 60 }, argument?: string) {
-  setSystemTime(CLOUD_AGENTS_NOW)
-  const commands: FrontendMutation[] = []
-  const copied: string[] = []
-  const toasts: ToastInput[] = []
-  const lanes = fakeLanes()
-  const modal = createModalStack()
-  const [view, setView] = createSignal(initial)
-  const done = async () => answers.silent ? await new Promise<never>(() => {}) : answers.refusal === undefined ? { ok: true as const } : { ok: false as const, error: answers.refusal }
-  function Surface() {
-    createCloudAgentsSurface({
-      modal, enabled: () => true, runtimeOpensBrowser: true, onLane: lanes.onLane,
-      read: moduleDomainReader((domain) => domain.domain === cloudAgentsDomain.domain ? view() : undefined),
-      clipboard: { copy: async (text) => { copied.push(text); return "clipboard" } },
-      showToast: (toast) => { toasts.push(toast) },
-      client: {
-        query: runtimeQuery({ "cloud_agents.build_log": async () => ({ log: "E: Unable to locate package libfoo" }) }),
-        dispatch: recordedDispatch((command) => commands.push(command), runtimeDispatch({
-          "cloud_agents.watch": async () => ({ ok: true }),
-          "cloud_agents.profiles": async () => answers.regions === undefined ? profilesAnswer : { ...profilesAnswer, regions: answers.regions },
-          "cloud_agents.account_plan": async () => answers.plan ?? planAnswer,
-          "cloud_agents.project_files": async () => answers.files ?? projectFilesAnswer,
-          "cloud_agents.removal_plan": async () => removalAnswer,
-          "cloud_agents.automatic": done, "cloud_agents.open_project": done,
-          "cloud_agents.sign_in": done, "cloud_agents.set_up": done, "cloud_agents.start_setup": done, "cloud_agents.place": done,
-          "cloud_agents.allow_file": done, "cloud_agents.build": done, "cloud_agents.remove": done,
-        })),
-      },
-    })(argument)
-    const entry = modal.stack[0]
-    if (!entry) throw new Error("Cloud agents did not open")
-    return typeof entry.element === "function" ? entry.element() : entry.element
-  }
-  const rendered = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() { return createComponent(Surface, {}) } }), size)
-  const settle = async () => { for (let turn = 0; turn < 12; turn++) await Promise.resolve(); await rendered.renderOnce(); await rendered.renderOnce() }
-  await settle()
-  const spans = () => rendered.captureSpans().lines.flatMap((line) => line.spans)
-  return {
-    commands, copied, toasts, modal, lanes, settle, spans, rendered,
-    /** Without the frame, so a check reads wrapped sentences whole. */
-    text: () => rendered.captureCharFrame().split("\n").map((line) => line.replace(/[│╭╮╰╯─]/g, "").trim()).filter(Boolean).join(" ").replace(/ +/g, " "),
-    lines: () => rendered.captureCharFrame().split("\n"),
-    sent: () => commands.filter(({ type }) => !["cloud_agents.watch", "cloud_agents.profiles", "cloud_agents.account_plan", "cloud_agents.project_files", "cloud_agents.removal_plan"].includes(type)),
-    async press(...names: readonly string[]) { for (const name of names) { modal.stack[0]?.onKey?.({ name }); await settle() } },
-    /** Moves the cursor to the control whose line starts with `label`, as a person does. */
-    async goTo(label: string) {
-      for (let step = 0; step < 20; step++) {
-        if (rendered.captureCharFrame().includes(`> ${label}`)) return
-        modal.stack[0]?.onKey?.({ name: "down" })
-        await settle()
-      }
-      throw new Error(`No control "${label}" in\n${rendered.captureCharFrame()}`)
-    },
-    async publish(next: CloudAgentsView) { setView(next); await settle() },
-    [Symbol.dispose]() { rendered.renderer.destroy(); setSystemTime() },
-  }
-}
 
 test("one confirmation names the account, the price, the files, and the model, and starts the whole setup", async () => {
   using surface = await open(newProjectView)
@@ -414,6 +338,59 @@ test("a refused act says why, and the control works again", async () => {
   expect(surface.spans().find(({ text }) => text.includes("The account changed."))?.fg.equals(theme.error)).toBe(true)
   await surface.press("return")
   expect(surface.sent()).toHaveLength(2)
+})
+
+test.each([{ width: 80, height: 22 }, { width: 44, height: 22 }])("the reason of a refused act stays in sight below a page that scrolls, at $width by $height, and moves no line", async (size) => {
+  using surface = await open(runningView, { refusal: "The account changed." }, size)
+  const top = () => surface.lines().findIndex((line) => line.includes("Run this proj"))
+  const line = top()
+  expect(line).toBeGreaterThan(-1)
+  await surface.press("return")
+  expect(surface.text()).toContain("The account changed.")
+  expect(top()).toBe(line)
+  await surface.press("pagedown", "pagedown")
+  expect(surface.text()).toContain("The account changed.")
+})
+
+/** An account that refuses each act for `refusal`, until the test deletes it. */
+interface RefusingAccount { refusal?: string }
+
+const ONE_LINE = "The account changed."
+const TWO_LINES = "Work in the AWS account runs for this project. Wait until it ends, then look at the page again."
+const LONG = `${Array.from({ length: 12 }, (_, index) => `config/environments/service-${index}.env`).join(", ")} can no longer go to AWS. Look at the files again, then build.`
+
+test.each([80, 44].flatMap((width) => [30, 22].flatMap((height) => [ONE_LINE, TWO_LINES, LONG].map((refusal) => ({ width, height, refusal })))))("a refusal and its end move no row from under a control at the end of a page, at $width by $height: $refusal", async ({ refusal, ...size }) => {
+  const answers: RefusingAccount = { refusal }
+  using surface = await open(newProjectView, answers, size)
+  await surface.press("return")
+  // The highlight wraps, so one step back from the first control is the last one.
+  await surface.press("left")
+  const button = () => surface.control("set-up")?.screenY
+  const page = () => surface.lines().slice(0, (button() ?? 0) + 1)
+  const before = page()
+  await surface.press("return")
+  expect(surface.sent()).toHaveLength(1)
+  expect(surface.text()).toContain(refusal.slice(0, 20))
+  expect(page()).toEqual(before)
+  delete answers.refusal
+  await surface.press("return")
+  expect(surface.sent()).toHaveLength(2)
+  expect(surface.text()).not.toContain(refusal.slice(0, 20))
+  expect(page()).toEqual(before)
+})
+
+test("a reason longer than its place is read to its end with the page keys, before they move the page", async () => {
+  using surface = await open(runningView, { refusal: LONG }, { width: 44, height: 22 })
+  await surface.press("return")
+  const page = () => surface.lines().findIndex((line) => line.includes("Run this proj"))
+  const place = page()
+  expect(place).toBeGreaterThan(-1)
+  expect(surface.text()).not.toContain("then build.")
+  for (let step = 0; step < 20 && !surface.text().includes("then build."); step++) await surface.press("pagedown")
+  expect(surface.text()).toContain("then build.")
+  expect(page()).toBe(place)
+  await surface.press("pagedown")
+  expect(page()).not.toBe(place)
 })
 
 test("a rebuild asks first, with the files, the model, and the charges", async () => {

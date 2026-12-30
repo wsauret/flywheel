@@ -9,7 +9,8 @@ import { Icon, ICONS } from "../controls/icons.js"
 import { SessionMark } from "./session-mark.js"
 import { ComposerStatus } from "./composer-status.js"
 import { HeaderReadings } from "./readings/header-readings.js"
-import type { HeaderPlace } from "./header-place.js"
+import { branchUpdating } from "../../../../src/protocol/git/held-git-directories.js"
+import { keptWithPlace, type HeaderPlace } from "./header-place.js"
 import { describeUpdateStatus } from "../../../../src/protocol/client/runtime/copy/update-status-copy.js"
 
 /** The header row: which chat this is, the readings that the person chose, and
@@ -46,18 +47,20 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
   // measure which layout they drew.
   const twoLines = createSignal(false)
   const extensions = useClientExtensions()
-  /** The module place that a narrow header shows. A wide pane has the module's own header. */
-  const place = createMemo(() => {
-    if (!twoLines[0]()) return undefined
+  const modulePlace = createMemo(() => {
     for (const extension of extensions) { const shown = extension.headerPlace?.(); if (shown) return shown }
     return undefined
   })
-  const location = createMemo(() => sessionLocationOf(state(), client.stack?.placement()?.project))
+  // A wide pane has its own module controls, but both titles follow the same move.
+  const place = createMemo(() => twoLines[0]() ? modulePlace() : undefined)
+  const updating = () => modulePlace()?.updating === true
+  const location = keptWithPlace(place, () => sessionLocationOf(state(), client.stack?.placement()?.project))
+  const oldBranch = createMemo(() => branchUpdating(state().git, location().directory))
   const locationLine = () => (
     <>
       <Show when={location().project}>{(project) => <span class="toolbar-location-name">{project()}</span>}</Show>
       <Show when={location().worktree}>{(worktree) => <><Show when={location().project}><span aria-hidden="true"> · </span></Show><span class="toolbar-location-name">{worktree()}</span></>}</Show>
-      <Show when={location().branch}>{(branch) => <><Show when={location().project || location().worktree}><span aria-hidden="true"> · </span></Show><span class="toolbar-location-branch" title={branch()}><Icon path={ICONS.branch} /><span class="visually-hidden">branch </span> {branch()}</span></>}</Show>
+      <Show when={location().branch}>{(branch) => <><Show when={location().project || location().worktree}><span aria-hidden="true"> · </span></Show><span class="toolbar-location-branch" classList={{ "reading-muted": oldBranch() }} title={oldBranch() ? `${branch()}, updating` : branch()}><Icon path={ICONS.branch} /><span class="visually-hidden">branch </span> {branch()}<Show when={oldBranch()}><span class="visually-hidden">, updating</span></Show></span></>}</Show>
     </>
   )
   // A child still opening knows its parent from the tap, so Back shows at once.
@@ -65,16 +68,19 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
   // The way back can lead to a chat that did not start the child, such as a
   // fork, so the label never calls it the parent.
   const backLabel = () => parent() === undefined ? "Back" : `Back to ${parent()!.title}`
-  // A destination still opening is named by what the person tapped, or
-  // "New session", so the title moves with the tap.
-  const title = () => place()?.title ?? state().destinationName ?? (state().sessions.length === 0 ? "Flywheel" : "Select a session")
+  const title = () => {
+    const destination = state().destinationName
+    const name = modulePlace()?.title
+    if (name && (twoLines[0]() || updating() || !destination)) return name
+    return destination ?? (state().sessions.length === 0 ? "Flywheel" : "Select a session")
+  }
   // Close, Delete, and Rename of the open chat often start from the command
   // panel, which closes at once, so the chat's own title shows that they work.
   const acting = () => {
     const sessionId = state().sessionId
     return (sessionId !== undefined && client.actions.sessionWorking(sessionId)) || undefined
   }
-  const mark = createMemo(() => {
+  const mark = keptWithPlace(place, () => {
     const sessionless = place()?.sessionless
     if (sessionless) return sessionless.mark
     const chat = current()
@@ -93,8 +99,8 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
     return { label: backLabel(), run: () => { if (client.stack) client.stack.openChat(id); else client.actions.selectSession(id) } }
   }
   const heading = () => (
-    <span class="toolbar-title-text" title={title()}>
-      {title()}
+    <span class="toolbar-title-text" classList={{ "reading-muted": updating() }} title={updating() ? `${title()}, updating` : title()}>
+      {title()}<Show when={updating()}><span class="visually-hidden">, updating</span></Show>
     </span>
   )
   const [dismissed, setDismissed] = createSignal<string>()

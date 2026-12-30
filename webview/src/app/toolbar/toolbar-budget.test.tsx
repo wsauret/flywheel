@@ -9,6 +9,23 @@ const fixture: typeof import("./toolbar-fixture.js") = await buildMemoryHostFixt
 test("every header layout keeps the title in place through live mark and branch updates", async () => {
   for (const layout of ["wide", "folded", "phone", "narrow"] as const) {
     const mounted = fixture.mountToolbarBudget(layout)
+    const switched = { branch: "switched", worktreeRoot: "/linked" }
+    const assertBranchMarkedInPlace = (places: number) => {
+      const before = mounted.branches()
+      assert.equal(before.length, places, layout)
+      mounted.setLocation("/linked/package", { directories: { "/linked/package": { ...switched, updating: true } } })
+      const marked = mounted.branches()
+      assert.equal(marked.length, places, layout)
+      for (const [index, { node, text, title, muted }] of marked.entries()) {
+        assert.equal(node, before[index]?.node, `${layout}: the branch keeps its node`)
+        assert.match(text, /switched, updating$/, layout)
+        assert.deepEqual([title, muted], ["switched, updating", true], layout)
+      }
+      mounted.setLocation("/linked/package", { directories: { "/linked/package": switched } })
+      const read = mounted.branches()
+      assert.ok(read.every(({ node }, index) => node === before[index]?.node), layout)
+      assert.deepEqual(read, before, `${layout}: the mark leaves with the next view`)
+    }
     try {
       if (layout === "wide" || layout === "folded") {
         const label = mounted.stableControl()?.properties.title
@@ -38,16 +55,19 @@ test("every header layout keeps the title in place through live mark and branch 
         const details = mounted.popover("More header readings")
         assert.ok(details)
         assert.deepEqual(mounted.lines(details), ["Project", project.textContent, "Linked directory", "linked", "Branch", "feature", "Edit header"])
-        mounted.setLocation("/linked/package", { directories: { "/linked/package": { branch: "switched", worktreeRoot: "/linked" } } })
+        mounted.setLocation("/linked/package", { directories: { "/linked/package": switched } })
         assert.equal(mounted.project(), project)
         assert.equal(mounted.popover("More header readings"), details)
         assert.deepEqual(mounted.lines(details), ["Project", project.textContent, "Linked directory", "linked", "Branch", "switched", "Edit header"])
+        assertBranchMarkedInPlace(2)
+        assert.equal(mounted.popover("More header readings"), details)
         continue
       }
       assert.equal(mounted.location()?.properties.title, "/linked/package")
       assert.match(mounted.locationText() ?? "", /^project · linked ·\s*branch\s+feature$/)
-      mounted.setLocation("/linked/package", { directories: { ...directories, "/linked/package": { branch: "switched", worktreeRoot: "/linked" } } })
+      mounted.setLocation("/linked/package", { directories: { ...directories, "/linked/package": switched } })
       assert.match(mounted.text(), /linked ·\s*branch\s+switched/)
+      assertBranchMarkedInPlace(1)
     } finally { mounted.dispose() }
   }
 })
@@ -90,6 +110,13 @@ test("a module's place gives the narrow header its name, Back, and first menu ro
       const back = () => mounted.controls().find((node) => node.properties["aria-label"] === place.back.label)
       if (layout === "wide") {
         assert.deepEqual([mounted.titleText()?.textContent, back(), mounted.isOut(mounted.more())], ["Session A", undefined, true])
+        const title = mounted.titleText()
+        mounted.setPlace({ ...place, title: "Session A", updating: true })
+        mounted.setFrame({ sessionId: "session-b", destinationName: undefined })
+        assert.equal(title?.textContent, "Session A, updating")
+        mounted.setFrame({ destinationName: "Session B" })
+        mounted.setPlace({ ...place, title: "Session B" })
+        assert.equal(title?.textContent, "Session B")
         continue
       }
       assert.deepEqual([mounted.titleText()?.textContent, mounted.hidden(), mounted.isOut(mounted.more())], ["Agent", [], false])
@@ -104,6 +131,19 @@ test("a module's place gives the narrow header its name, Back, and first menu ro
       assert.equal(mounted.popover("More"), menu, "the menu stays with the place through a move to another session")
       assert.equal(mounted.moreRows()[0], next)
       assert.ok(mounted.lines(menu).includes("Failed"))
+      // While the next session is read, the readings stay with the name that they are of, and actions on the old readings wait.
+      mounted.setBudget({ ...ready, averageGenerationTokensPerSecond: 18 })
+      const [texts, list] = [mounted.texts(), mounted.readings()]
+      assert.ok(texts.length > 0)
+      mounted.setPlace({ ...place, title: "Other", updating: true })
+      mounted.setSession("session-c")
+      assert.equal(mounted.titleText()?.textContent, "Other, updating")
+      assert.deepEqual(mounted.texts(), texts)
+      assert.ok(mounted.readings().every((node, index) => node === list[index]))
+      mounted.click(mounted.moreRows()[1])
+      assert.deepEqual(runs, ["back", "next"])
+      mounted.setPlace(place)
+      assert.notDeepEqual(mounted.texts(), texts, "the readings of the next session take their place")
       mounted.click(mounted.moreRows()[1])
       assert.deepEqual(mounted.moreRows(), [])
       assert.deepEqual(runs, ["back", "next", "card"])
@@ -296,6 +336,13 @@ test("a mouse drag moves a reading, a press acts, and a finger only presses", as
     const stats = mounted.invoked.length
     touch.down(250); touch.up(250)
     assert.equal(mounted.invoked.length, stats + 1, "a tap after a mouse drag is a press")
+    again.down(250); again.move(10)
+    const { changes, invoked } = mounted
+    const before = [changes.length, invoked.length]
+    mounted.setFrame({ panelSettings: { kind: "failed", cause: new Error("offline"), scope: "session" } })
+    assert.deepEqual(mounted.readings().map(mounted.order), [undefined, undefined, undefined], "a drag ends when the settings are not there")
+    again.up(10)
+    assert.deepEqual([changes.length, invoked.length], before, "and its release neither moves nor presses")
   } finally { mounted.dispose() }
   const narrow = fixture.mountToolbarBudget("wide", ["money-spent", "subscription-value", "token-speed"])
   try {

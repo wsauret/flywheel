@@ -46,7 +46,7 @@ describe("auth modal options", () => {
 
     expect(options.map((option) => option.id)).toEqual(["anthropic_api", "openai_api", "google_api", "chatgpt", "exa"])
     const pinned = new Map<string, number>()
-    const render = (items: typeof options) => buildAuthRows(items, undefined, "New sessions", false, undefined, undefined, pinned)
+    const render = (items: typeof options) => buildAuthRows(items, undefined, "New sessions", undefined, undefined, pinned)
     const rows = render(options)
     expect(rows.map(rowKey)).toEqual([
       "Your providers", "chatgpt", "one", "two", "Add a provider", "chatgpt", "anthropic_api", "openai_api", "google_api", "exa", "add-server",
@@ -56,7 +56,7 @@ describe("auth modal options", () => {
     expect(rows[1]).toMatchObject({ kind: "provider-group", option: { id: "chatgpt" } })
     const order = new Map<string, number>()
     const problem = { ...options[3]!, accounts: accounts.map(account => ({ ...account, expired: account.instanceId === "two" })) }
-    const list = (provider: typeof problem) => buildAuthRows([provider], undefined, "New sessions", false, undefined, undefined, order).map(rowKey)
+    const list = (provider: typeof problem) => buildAuthRows([provider], undefined, "New sessions", undefined, undefined, order).map(rowKey)
     expect(list(problem).slice(2, 4)).toEqual(["two", "one"])
     expect(list({ ...problem, accounts: [...accounts] }).slice(2, 4)).toEqual(["two", "one"])
   })
@@ -86,6 +86,6 @@ describe("auth modal options", () => {
 
     const [option] = buildProviderOptions([status("chatgpt", { kind: "subscription", accounts })], consent)
     expect(option?.capabilityAccounts).toHaveLength(1)
-    expect(buildAuthRows([option!], undefined, "New sessions", false, consent)[1]).toMatchObject({ kind: "provider", capabilityAccount: consent.accounts[0] })
+    expect(buildAuthRows([option!], undefined, "New sessions", consent)[1]).toMatchObject({ kind: "provider", capabilityAccount: consent.accounts[0] })
   })
 })

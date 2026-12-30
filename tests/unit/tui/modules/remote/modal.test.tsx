@@ -145,6 +145,28 @@ it("retains device and project renderables while current labels and presence cha
   } finally { result.renderer.destroy() }
 })
 
+it("starts the first-read line in the column where the headings then arrive", async () => {
+  const [view, setView] = createSignal<RuntimeRemoteView>()
+  const result = await testRender(() => createComponent(ThemeProvider, {
+    mode: "dark",
+    get children() {
+      return createComponent(RemoteModal, { get view() { return view() }, now: 0, cursor: 0, currentProjectRoot: "/repo", rename: undefined, processInitiationPending: false, onSelect: () => {}, onClose: () => {} })
+    },
+  }), { width: 80, height: 30 })
+  const columnOf = (text: string) => result.captureCharFrame().split("\n").find((line) => line.includes(text))?.indexOf(text)
+  try {
+    await result.renderOnce()
+    const loading = columnOf("Loading remote state...")
+    expect(loading).toBeDefined()
+    setView(baseView)
+    await result.renderOnce()
+    expect(result.captureCharFrame()).not.toContain("Loading remote state...")
+    expect(columnOf("Devices")).toBe(loading)
+  } finally {
+    result.renderer.destroy()
+  }
+})
+
 async function renderedText(view: RuntimeRemoteView, cursor = 0): Promise<string> {
   const result = await renderModal(view, 80, 30, cursor)
   try {

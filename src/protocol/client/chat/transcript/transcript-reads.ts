@@ -65,7 +65,8 @@ export async function readTranscriptWindow<T>(options: TranscriptLanes & {
         continue
       }
       options.onDiagnostic?.("transcript window read failed", cause)
-      return { failure: { title: "Transcript could not be recovered", message: "Could not read this session's transcript.", diagnostic: errorMessage(cause) } }
+      const message = errorMessage(cause)
+      return { failure: { title: "Transcript could not be recovered", message, diagnostic: message } }
     }
   }
 }

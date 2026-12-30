@@ -18,6 +18,8 @@ interface AuthModalDisconnectDeps {
   readonly profileId: () => string | undefined
   readonly target: () => AuthActionTarget | undefined
   readonly setTarget: (target: AuthActionTarget | undefined) => void
+  /** Whether a disconnect runs. No other one is asked meanwhile. */
+  readonly busy: () => boolean
   /** Runs the disconnect that the person confirmed. */
   readonly disconnect: (target: AuthActionTarget, label: string) => void
 }
@@ -32,24 +34,19 @@ export function createAuthModalDisconnect(deps: AuthModalDisconnectDeps) {
 
   function request(option: ProviderOption, account?: AuthProviderAccountStatus): void {
     const profileId = deps.profileId()
-    if (profileId === undefined) return
+    if (profileId === undefined || deps.busy()) return
     deps.setTarget({ profileId, providerId: option.id, ...(account === undefined ? {} : { instanceId: account.instanceId, accountCorrelationId: account.accountCorrelationId }) })
   }
 
   /** Asks about the list row that d acts on: an account, a subscription's one account, or a provider's stored
-   *  credential. Returns false when the row has nothing to disconnect. */
-  function requestRow(row: AuthRow | undefined): boolean {
-    if (row?.kind === "account") { request(row.option, row.account); return true }
-    if (row?.kind !== "provider") return false
-    const account = soleAccount(row.option)
+   *  credential. A row without one asks nothing. */
+  function requestRow(row: AuthRow): void {
+    if (row.kind === "account") { request(row.option, row.account); return }
+    if (row.kind !== "provider") return
     if (row.option.kind === "subscription") {
-      if (account === undefined) return false
-      request(row.option, account)
-      return true
-    }
-    if (row.option.source !== "stored_key" && row.option.source !== "oauth") return false
-    request(row.option)
-    return true
+      const account = soleAccount(row.option)
+      if (account) request(row.option, account)
+    } else if (row.option.source === "stored_key" || row.option.source === "oauth") request(row.option)
   }
 
   function confirm(): void {

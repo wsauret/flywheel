@@ -1,8 +1,10 @@
 import { Redacted } from "effect"
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 
 import type { ServerAddResult } from "../../../../../src/protocol/auth/auth-login-protocol-types.js"
 import { SERVER_COPY } from "../../../../../src/protocol/client/auth/server-copy.js"
+import { shownOf } from "../../../../../src/protocol/runtime/reading.js"
+import { createReading } from "../../../client/reading/create-reading.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import { useClient } from "../../client-context.js"
 
@@ -18,18 +20,20 @@ export type ServerPanelPhase = "form" | "checking" | "added"
  *  The runtime cannot stop an add that it started, so `onPhase` tells the sheet to hold its Cancel, and the outcome is
  *  reported also when the sheet closed meanwhile. `onDone` gets the id of the entry when the person leaves the result. */
 export function ServerPanel(props: {
-  /** The profile that the sheet shows. The key goes into the one shown when the server asked for it. */
-  readonly profile: { readonly id: string; readonly displayName: string }
+  /** The profile of the sheet's scope, or undefined while it is read. A key goes into the first one known after the
+   *  server asked for it, which the key step names. */
+  readonly profile: { readonly id: string; readonly displayName: string } | undefined
   readonly onPhase: (phase: ServerPanelPhase) => void
   readonly onDone: (id: string) => void
 }) {
   const client = useClient()
   const [address, setAddress] = createSignal("")
   const [key, setKey] = createSignal("")
+  const [needsKey, setNeedsKey] = createSignal(false)
   /** The profile that the key step names and that receives the key, also when the sheet's profile changes meanwhile.
    *  Undefined until the server asks for a key. */
-  const [keyProfile, setKeyProfile] = createSignal<{ readonly id: string; readonly displayName: string }>()
-  const [phase, setPhase] = createSignal<"searching" | "ready" | "checking">("searching")
+  const keyProfile = createMemo<{ readonly id: string; readonly displayName: string } | undefined>((named) => needsKey() ? named ?? props.profile : undefined)
+  const [checking, setChecking] = createSignal(false)
   const [found, setFound] = createSignal(false)
   /** Why the runtime saved nothing. The first request for a key is an answer to act on, not a problem. */
   const [answer, setAnswer] = createSignal<{ readonly text: string; readonly problem: boolean }>()
@@ -41,24 +45,23 @@ export function ServerPanel(props: {
   let disposed = false
   onCleanup(() => { disposed = true; props.onPhase("form") })
 
-  onMount(() => {
-    addressField?.focus()
-    void client.connection.query({ type: "serverSuggestion" }).then((suggestion) => {
-      if (disposed) return
-      if (suggestion.address === null || edited) return
-      setAddress(suggestion.address)
-      setFound(true)
-      // Selected, so that another address replaces the suggestion as the person types it.
-      addressField?.select()
-    }).catch(() => undefined).finally(() => { if (!disposed && phase() === "searching") setPhase("ready") })
-  })
+  onMount(() => addressField?.focus())
+  const suggestion = createReading(client.connection, () => ({ key: "server", read: () => client.connection.query({ type: "serverSuggestion" }) }))
+  const searching = () => suggestion.held().kind === "reading"
+  createEffect(on(() => shownOf(suggestion.held())?.address, (suggested) => {
+    if (suggested === undefined || suggested === null || edited) return
+    setAddress(suggested)
+    setFound(true)
+    // Selected, so that another address replaces the suggestion as the person types it.
+    addressField?.select()
+  }))
 
   /** A key belongs to the server that asked for it, so another address never gets it. */
   const editAddress = (value: string) => {
     edited = true
     setAnswer(undefined)
     setFound(false)
-    setKeyProfile(undefined)
+    setNeedsKey(false)
     setKey("")
     setAddress(value)
   }
@@ -66,17 +69,16 @@ export function ServerPanel(props: {
   const refused = (text: string, problem: boolean) => {
     if (disposed) { client.report("warning", text); return }
     setAnswer({ text, problem })
-    setPhase("ready")
+    setChecking(false)
     props.onPhase("form")
   }
 
-  const checking = () => phase() === "checking"
-  const incomplete = () => address().trim().length === 0 || (keyProfile() !== undefined && key().trim().length === 0)
+  const incomplete = () => address().trim().length === 0 || (needsKey() && (keyProfile() === undefined || key().trim().length === 0))
   const submit = async () => {
     if (checking() || incomplete()) return
     const profile = keyProfile()
     const credential = profile === undefined ? undefined : { apiKey: Redacted.make(key().trim()), profileId: profile.id }
-    setPhase("checking")
+    setChecking(true)
     setAnswer(undefined)
     props.onPhase("checking")
     try {
@@ -85,7 +87,7 @@ export function ServerPanel(props: {
         refused(result.error, credential !== undefined || result.needsKey !== true)
         if (result.needsKey !== true || disposed) return
         setKey("")
-        if (profile === undefined) setKeyProfile({ id: props.profile.id, displayName: props.profile.displayName })
+        setNeedsKey(true)
         keyField?.focus()
         return
       }
@@ -99,7 +101,7 @@ export function ServerPanel(props: {
     }
   }
 
-  const status = () => answer()?.text ?? (checking() ? SERVER_COPY.checking : phase() === "searching" ? SERVER_COPY.searching : found() ? SERVER_COPY.found : undefined)
+  const status = () => answer()?.text ?? (checking() ? SERVER_COPY.checking : searching() ? SERVER_COPY.searching : found() ? SERVER_COPY.found : "")
   return (
     <div class="login-panel">
       <Show when={added()} fallback={
@@ -111,10 +113,11 @@ export function ServerPanel(props: {
             {/* The field is the only place the key is ever held, and it is a credential. */}
             <input class="sheet-input" type="password" aria-label={SERVER_COPY.keyPlaceholder} autocomplete="off" spellcheck={false} placeholder={SERVER_COPY.keyPlaceholder} readOnly={checking()} value={key()} ref={(element) => { keyField = element }} onInput={(event) => { setAnswer(undefined); setKey(event.currentTarget.value) }} />
           </>}</Show>
-          <Show when={status()}>{(text) => <p classList={{ "card-problem": answer()?.problem === true, "login-wait": answer()?.problem !== true }} role="status" aria-busy={phase() !== "ready" || undefined}>{text()}</p>}</Show>
           <div class="login-actions">
             <button class="primary" type="submit" disabled={incomplete()} aria-busy={checking() || undefined}>{SERVER_COPY.action}</button>
           </div>
+          {/* Under the button, so a line that comes, goes or wraps never moves it. */}
+          <p classList={{ "card-problem": answer()?.problem === true, "login-wait": answer()?.problem !== true }} role="status" aria-busy={checking() || searching() || undefined}>{status()}</p>
         </form>
       }>
         {(server) => <>

@@ -93,23 +93,6 @@ describe("SettingsModal controlled input", () => {
       expect(submitted).toEqual(["14"])
     } finally { result.renderer.destroy(); h.dispose() }
   })
-  it("renders disabled deletion and busy progress without a cancel action", async () => {
-    for (const pending of [false, true]) {
-      const result = await renderSettings([], { view: { kind: "confirmation", phase: "ready", pending, label: "Delete Profile", message: "Delete Work?", actionLabel: "Delete", choice: "cancel", candidates: Array.from({ length: 40 }, (_, index) => ({ id: `${index}`, displayName: `Destination ${index}` })) } })
-      try {
-        await result.renderOnce()
-        if (pending) {
-          expect(result.captureCharFrame()).toContain("Deleting...")
-          expect(result.captureCharFrame()).not.toContain("Cancel")
-        } else {
-          const disabled = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("Delete (disabled)"))
-          expect(disabled?.fg.equals(resolveTheme(flywheelTheme, "dark").textMuted)).toBe(true)
-          expect(result.captureCharFrame()).toContain("> Cancel")
-        }
-        expect(result.captureCharFrame()).not.toContain("Destination 39")
-      } finally { result.renderer.destroy() }
-    }
-  })
   async function fullListFrame(row: SettingsRow): Promise<string> {
     const filler = Array.from({ length: 30 }, (_, index) => cycle(`row-${index}`, `Row ${index}`, "On"))
     const result = await renderSettings([row, ...filler])

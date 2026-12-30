@@ -1,8 +1,8 @@
 import { batch, createMemo, createSignal, type Accessor, type JSX } from "solid-js"
 import { chatScopeChoices } from "../../../../../protocol/client/format.js"
-import { AUTH_PROFILE_PENDING, type AuthProfileSelection } from "./auth-profile-selection.js"
+import type { AuthProfileSelection } from "./auth-profile-selection.js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import { shownOf, standsIn, type Held } from "../../../../../protocol/client/reading.js"
+import { currentOf, shownOf, type Held } from "../../../../../protocol/runtime/reading.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import { authSource } from "../../../state/create-auth-status-cache.js"
 import { createLiveReading } from "../../../state/domains/create-reading.js"
@@ -76,12 +76,20 @@ export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
 
   // A profile can have the id of a scope, so the key says which of the two pages holds the row.
   const pageKey = (scopes: boolean, id: string) => `${scopes ? "scope" : "profile"}:${id}`
-  const selection = createKeyedListSelection(() => { const { rows, scopeFor } = result(); return rows.map((row) => pageKey(scopeFor !== undefined, row.id)) })
+  const selection = createKeyedListSelection(() => {
+    const { rows, scopeFor } = result()
+    return rows.map((row) => pageKey(scopeFor !== undefined, row.id))
+  }, {
+    initial: () => {
+      const profile = shownProfile()
+      return profile && pageKey(false, profile.id)
+    },
+  })
 
-  function showProfiles(currentId: string): void {
+  function showProfiles(currentId?: string): void {
     batch(() => {
       setTargetId(undefined)
-      selection.choose(pageKey(false, currentId))
+      selection.choose(currentId === undefined ? undefined : pageKey(false, currentId))
     })
   }
 
@@ -92,26 +100,19 @@ export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
     })
   }
 
-  function editableProfile() {
-    const profile = shownProfile()
-    if (!profile) {
-      deps.showToast({ message: AUTH_PROFILE_PENDING, variant: "error" })
-      return
-    }
-    if (profile.source === "environment") {
-      deps.showToast({ message: `${AUTH_CONTROL_COPY.environmentProfile}: ${profile.displayName}`, variant: "warning" })
-      return
-    }
-    return profile
+  function locked(profile: RuntimeAuthView["profile"] | undefined): boolean {
+    if (profile?.source !== "environment") return false
+    deps.showToast({ message: `${AUTH_CONTROL_COPY.environmentProfile}: ${profile.displayName}`, variant: "warning" })
+    return true
   }
 
   function openProfileSwitcher(arg?: string, nested = false): void {
-    const profile = editableProfile()
-    if (!profile) return
+    const profile = currentOf(deps.auth())?.value.profile
+    if (locked(profile)) return
     const wanted = arg?.trim().toLowerCase()
-    const match = wanted ? profile.availableProfiles.find(item => item.displayName.toLowerCase() === wanted) : undefined
+    const match = wanted ? profile?.availableProfiles.find(item => item.displayName.toLowerCase() === wanted) : undefined
     if (match) showScopes(match.id)
-    else showProfiles(profile.id)
+    else showProfiles()
     const options = { onKey: handleKey, onClose: () => setOpen(false) }
     entry = nested ? deps.modal.push(deps.renderModal, options) : deps.modal.replace(deps.renderModal, options)
     setOpen(true)
@@ -120,7 +121,8 @@ export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
   function selectProfileRow(rowIndex: number): void {
     const { rows, scopeFor } = result()
     const row = rows[rowIndex]
-    if (row?.kind !== "option" || !selection.claim(rowIndex) || standsIn(deps.auth()) || !editableProfile()) return
+    const profile = currentOf(deps.auth())?.value.profile
+    if (!profile || row?.kind !== "option" || !selection.claim(rowIndex) || locked(profile)) return
     const id = targetId()
     if (scopeFor === undefined || id === undefined) {
       showScopes(row.option.value)

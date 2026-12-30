@@ -1,3 +1,5 @@
+import { errorMessage } from "../../infra/diagnostics/error-message.js"
+
 /** The newest attempt runs, waits for the connection, whose next lane reads again, or failed on its own. */
 export type Unanswered =
   | { readonly kind: "reading" }
@@ -10,11 +12,12 @@ export type Reading<Value> =
   | Unanswered
   | { readonly kind: "ready"; readonly value: Value; readonly newer?: Unanswered | undefined }
 
-/** What a surface draws for the scope that it wants. `scope` names whose value it is, and `current` is false while
- *  another scope's value stands in: that value is safe to draw, never to act on. `idle` means that no scope is wanted. */
+/** What a surface draws for the scope that it wants. `scope` names the wanted scope while that has no value, and whose
+ *  value it is once there is one, so a renderer never has to be told the scope. `current` is false while another scope's
+ *  value stands in: that value is safe to draw, never to act on. `idle` means that no scope is wanted. */
 export type Held<Value> =
   | { readonly kind: "idle" }
-  | Unanswered
+  | (Unanswered & { readonly scope: string })
   | HeldValue<Value>
 
 interface HeldValue<Value> {
@@ -47,8 +50,14 @@ export const DELAYED = { kind: "delayed" } as const
 export function hold<Value>(previous: Held<Value>, wanted: string | undefined, reading: Reading<Value>): Held<Value> {
   if (wanted === undefined) return IDLE
   if (reading.kind === "ready") return settled(previous, { ...reading, scope: wanted, current: true })
-  if (previous.kind !== "ready" || (reading.kind === "failed" && previous.scope !== wanted)) return reading
+  if (previous.kind !== "ready" || (reading.kind === "failed" && previous.scope !== wanted)) return unread(previous, wanted, reading)
   return settled(previous, { ...previous, newer: reading, current: previous.scope === wanted })
+}
+
+function unread<Value>(previous: Held<Value>, scope: string, reading: Unanswered): Held<Value> {
+  const same = previous.kind === reading.kind && previous.scope === scope
+    && (reading.kind !== "failed" || (previous.kind === "failed" && previous.cause === reading.cause))
+  return same ? previous : { ...reading, scope }
 }
 
 function settled<Value>(previous: Held<Value>, next: HeldValue<Value>): Held<Value> {
@@ -82,12 +91,61 @@ export function newerOf(held: Held<unknown>): Unanswered | undefined {
   return held.kind === "ready" ? held.newer : undefined
 }
 
+/** What the newest read of the wanted scope came to: the reread behind a value, else the first read. It is undefined once
+ *  that read answered, and while nothing is chosen. */
+export function newestAttempt(held: Held<unknown>): Unanswered | undefined {
+  if (held.kind === "idle") return undefined
+  return held.kind === "ready" ? held.newer : held
+}
+
+/** Whether a read of the wanted scope runs now. A second one would take its place, so a repeated key and a timer wait. */
+export function isReading(held: Held<unknown>): boolean {
+  return newestAttempt(held)?.kind === "reading"
+}
+
+/** Whether a surface offers to read `held` again: its first read failed, or the reread behind its value did. */
+export function offersRetry(held: Held<unknown>): boolean {
+  return newestAttempt(held)?.kind === "failed"
+}
+
+/** A value that a live view keeps up to date by itself, so it is here or still being read, and nothing has to be read
+ *  again. Undefined means that it has not arrived. */
+export function arriving<Value>(value: Value | undefined): Held<Value> {
+  return hold<Value>(IDLE, "live", value === undefined ? READING : { kind: "ready", value })
+}
+
 /** What the wanted scope itself has answered, without the value that stands in for it. A reading that depends on
  *  `held` starts from this. */
 export function readingOf<Value>(held: Held<Value>): Reading<Value> {
   if (held.kind === "idle") return READING
   return held.kind === "ready" && !held.current ? held.newer ?? READING : held
 }
+
+/** The web writes one character, and most of the terminal's words write three dots. */
+export type Ellipsis = "…" | "..."
+
+/** The words while nothing is there to show yet. `doing` names a read that the place of the words does not name. Every
+ *  surface takes the words of a running read from here, so each says the same thing for the same state, and
+ *  `bun run lint:client-readings` refuses any others. */
+export const firstReadWords = (doing = "Reading", ellipsis: Ellipsis = "…"): string => `${doing}${ellipsis}`
+
+/** The words beside content that a newer read is about to replace. A failure has words of its own. */
+export function newerWords(newer: "reading", ellipsis?: Ellipsis): string
+export function newerWords(newer: Unanswered["kind"] | undefined, ellipsis?: Ellipsis): string | undefined
+export function newerWords(newer: Unanswered["kind"] | undefined, ellipsis: Ellipsis = "…"): string | undefined {
+  return newer === "reading" ? `Updating${ellipsis}` : newer === "delayed" ? "Update delayed" : undefined
+}
+
+/** What a place outside a `ReadingView` says of `held` while it is read, or undefined once the newest read ended. */
+export function readingWords(held: Held<unknown>, doing?: string, ellipsis?: Ellipsis): string | undefined {
+  const newest = newestAttempt(held)?.kind
+  if (newest === undefined || newest === "failed") return undefined
+  return held.kind === "ready" ? newerWords(newest, ellipsis) : firstReadWords(doing, ellipsis)
+}
+
+/** The words for a first read that failed, whose content `what` names. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a rejection can carry any value.
+export const firstReadFailure = (what: string, cause: unknown): string => `Could not read ${what}: ${errorMessage(cause)}`
 
 /** `next`, or `previous` when both hold the same data, so an equal answer under a fresh identity rebuilds nothing. */
 export function keepEqual<Value>(previous: Value | undefined, next: Value): Value {

@@ -16,7 +16,7 @@ export function listFooter(rows: AuthRow[], cursor: number): readonly [string, s
   const navigation = AUTH_CONTROL_COPY.navigation
   if (row?.kind === "profile") {
     if (row.profile.source === "environment") return ENVIRONMENT_PROFILE_FOOTER
-    const canDelete = !row.pending && row.profile.availableProfiles.some((profile) => profile.id === row.profile.id)
+    const canDelete = row.profile.availableProfiles.some((profile) => profile.id === row.profile.id)
     return [AUTH_LIST_ACTION_COPY[canDelete ? 0 : 1], navigation]
   }
   if (row?.kind === "account") {

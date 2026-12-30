@@ -10,6 +10,7 @@ import type { ProjectNotificationEpisode } from "../../../protocol/modules/proje
 import { Button } from "../../components/controls/button.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { ModalFrame } from "../../components/modal/modal-frame.js"
+import { ModuleView } from "../../components/modal/reading-view.js"
 import { useTheme } from "../../context/theme.js"
 import { useModalDimensions } from "../../components/modal/use-modal-dimensions.js"
 import { useWrappedLineCount } from "../../terminal/text.js"
@@ -55,7 +56,7 @@ export function NotificationsModal(props: TuiSurfaceProps) {
   return (
     <ModalFrame title={NOTIFICATIONS_COMMAND_NAME} width={modalWidth()} onClose={props.onClose}>
       <box height={1} />
-      <Show when={notifications()} fallback={<text fg={theme.textMuted}>Loading notifications...</text>}>{(rows) =>
+      <ModuleView of={notifications()} what="notifications">{(rows) =>
       <Show when={rows().length > 0} fallback={
         <box flexDirection="column" paddingLeft={2}>
           <text fg={theme.textMuted}>{NO_NOTIFICATIONS}</text>
@@ -84,7 +85,7 @@ export function NotificationsModal(props: TuiSurfaceProps) {
         </scrollbox>
         <box paddingTop={1}><ModalFooter rows={props.controls} /></box>
       </Show>
-      }</Show>
+      }</ModuleView>
     </ModalFrame>
   )
 }

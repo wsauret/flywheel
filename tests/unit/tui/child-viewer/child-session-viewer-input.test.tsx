@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import { projectFilesFrom } from "../../../helpers/project-files.js"
 import { afterEach, describe, expect, it, mock } from "bun:test"
 import * as fs from "node:fs"
 import * as path from "node:path"
@@ -65,7 +66,7 @@ describe("child session viewer input owner", () => {
       composer: viewerComposer({
         keymap: createKeymap({ help: "ctrl+g" }).keymap,
         history: { entries: () => history, add: (text) => { history.push(text) } },
-        projectFiles: async (token) => { query.resolve(token); return [{ path: "src/view.ts", directory: false }] },
+        projectFiles: projectFilesFrom(async (token) => { query.resolve(token); return ["src/view.ts"] }),
       }),
       viewer: () => openerViewerProps(),
     })

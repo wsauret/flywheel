@@ -158,6 +158,8 @@ export interface MountedTranscript {
   /** The shown session's streamed character count; see
    *  `TranscriptReads.streamingOutputChars`. Reactive. */
   readonly streamingOutputChars: Accessor<number | undefined>
+  /** Reads the shown session's transcript again when its last read failed. */
+  readonly retry: () => void
 }
 
 /** Which sessions stay resident, and when their tails are read. */

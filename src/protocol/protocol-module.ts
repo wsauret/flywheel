@@ -45,6 +45,9 @@ export interface ProtocolSnapshotSpec<Query extends string, Input extends Schema
 interface ProtocolViewFold<Snapshot, Patch, View> {
   snapshot(result: Snapshot): View | null
   patch(payload: Patch, current: View | undefined): View | null
+  /** Why the runtime could not read the view, when the answer says so. The
+   *  folds then give no view, and a client keeps the last one that it has. */
+  failure?(answer: Snapshot | Patch): string | undefined
 }
 
 export interface ProtocolDomain<
@@ -64,6 +67,10 @@ export interface ProtocolDomain<
   readonly snapshot: Spec
   readonly patch: Schema.Codec<Patch>
   readonly view: ProtocolViewFold<Snapshot, Patch, View>
+  /** The view that a client holds once `fresh` arrives over `held`, for a
+   *  domain whose fresh view can know less than the held one, as after a
+   *  restart of its service. The fresh view when absent. */
+  settle?(held: View, fresh: View): View
   /** The view as a client may show it while the runtime does not answer.
    *  A client holds the runtime's last view through an outage; a domain
    *  whose view claims what holds right now, such as an attachment, states
@@ -184,6 +191,9 @@ export interface HeaderViews {
   readonly directory: string | undefined
   /** The branch of `directory`, absent for a detached HEAD or no repository. */
   readonly branch: string | undefined
+  /** True while `branch` is the last known one and the runtime has not read
+   *  the directory again. */
+  readonly branchUpdating?: boolean
   /** The module views of the session that the header names. */
   readonly read: DomainReader
   /** The command that an enabled module declares under a `hostCommands` key. */
@@ -196,7 +206,8 @@ export interface HeaderViews {
 export type HeaderReadingAction = ModuleRowAction | { readonly kind: "context" | "total-value" } | { readonly kind: "link"; readonly url: string }
 
 /** One run of a reading's text. Only a mark takes color (PI-INTERACTION-129).
- *  `muted` dims a placeholder, which `composeHeader` alone makes. */
+ *  `muted` dims a placeholder, which `composeHeader` alone makes, and a last
+ *  known value that the runtime has not read again. */
 export interface HeaderReadingPart {
   readonly text: string
   readonly tone?: "success" | "error" | "muted"

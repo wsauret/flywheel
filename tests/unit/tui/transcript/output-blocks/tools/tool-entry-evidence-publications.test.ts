@@ -3,7 +3,8 @@ import type { ToolEntry as ToolEntryType } from "../../../../../../src/infra/sub
 import type { MutationEvidenceHandle, MutationPatchHandle, MutationPatchView } from "../../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import { TOOL_PREVIEW_LINE_LIMIT } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { mutationEvidenceFixture } from "../../../../../fixtures/mutation-evidence-fixture.js"
-import { renderToolEntries } from "./_tool-entry-render.js"
+import { createSignal } from "solid-js"
+import { renderToolEntries, renderToolEntry } from "./_tool-entry-render.js"
 import { buildMutationDiff } from "../../../../../../src/infra/substrate/file-mutations/mutation-diff.js"
 import { createBlockDisclosureChannel } from "../../../../../../src/tui/context/transcript/block-disclosure.js"
 
@@ -318,5 +319,103 @@ describe("tool entry evidence publications", () => {
       expect(frame).toContain(message)
       expect(frame).not.toContain("Loading")
     } finally { result.renderer.destroy(); fixture.reader.dispose() }
+  })
+
+  it.each([false, true])("keeps an expanded proposal and its scroll place until the patch can draw its rows (first patch read fails: %s)", async (fails) => {
+    const total = 120
+    const content = Array.from({ length: total }, (_, index) => `const value${index} = ${index}`)
+    const expandedProposal: NonNullable<ToolEntryType["proposedDiff"]> = { files: [{ id: "file-0", path: "example.ts", action: "add",
+      hunks: [{ id: "hunk-0", oldStart: 0, newStart: 1, omittedBefore: 0, omittedAfter: 0,
+        lines: content.map((text, index) => ({ id: `row-${index}`, kind: "add" as const, text, partial: false })) }] }] }
+    const fixture = await mutationEvidenceFixture(
+      buildMutationDiff([{ path: "example.ts", before: { kind: "absent" }, after: { kind: "text", text: content.join("\n") } }]), { windowBytes: 900 })
+    const files = Promise.withResolvers<void>()
+    const patches = Promise.withResolvers<void>()
+    fixture.holdFiles(files.promise)
+    fixture.holdPatches(patches.promise)
+    const running: ToolEntryType = { ...editEntry("edit-1", undefined, "create"), status: "pending", proposedDiff: expandedProposal }
+    const [block, setBlock] = createSignal<ToolEntryType>(running)
+    const height = 20
+    const result = await renderToolEntry(block, { height, evidenceReader: fixture.reader, scroll: true })
+    const frame = () => result.captureCharFrame().split("\n")
+    const values = () => frame().flatMap(line => line.match(/const value\d+ = \d+/)?.[0] ?? [])
+    const paint = async () => { for (let step = 0; step < 3; step++) await result.renderOnce() }
+    try {
+      await result.renderOnce()
+      await result.mockMouse.click(4, 0)
+      await paint()
+      await result.mockMouse.click(8, frame().findIndex(line => line.includes("const value5 =")))
+      await result.mockMouse.moveTo(79, height - 1)
+      await paint()
+      result.scrollTo(60)
+      await paint()
+      const before = frame()
+      expect(result.scrollTop()).toBe(60)
+      expect(values()).toHaveLength(height)
+
+      setBlock({ ...running, status: "completed", mutationEvidence: fixture.evidence })
+      await paint()
+      expect(frame()).toEqual(before)
+      files.resolve()
+      await fixture.reader.open("tool:edit-1", fixture.evidence.manifest).loadFiles()
+      await paint()
+      expect(fixture.calls.some(call => call.type === "mutationPatchWindow")).toBe(true)
+      expect(frame()).toEqual(before)
+      expect(result.scrollTop()).toBe(60)
+
+      if (fails) fixture.failPatches("error")
+      patches.resolve()
+      const patch = fixture.reader.open("tool:edit-1", fixture.evidence.manifest).patch(fixture.entries[0]!)!
+      if (fails) {
+        await patch.continue()
+        await paint()
+        expect(frame()).toEqual(before)
+        expect(result.scrollTop()).toBe(60)
+        result.scrollTo(0)
+        await paint()
+        const label = frame().findIndex(line => line.includes("Proposed changes"))
+        expect(frame()[label]).toContain("Could not load change evidence.")
+        fixture.failPatches(undefined)
+        await result.mockMouse.click(frame()[label]!.indexOf("Retry") + 1, label)
+        await result.mockMouse.moveTo(79, height - 1)
+        result.scrollTo(60)
+      }
+      // Each window holds fewer rows than the proposal shows, so no window but the last can take its place.
+      for (let window = 0; window < 6; window++) {
+        await fixture.settle()
+        await paint()
+        expect(result.scrollTop()).toBe(60)
+        expect(values()).toHaveLength(height)
+      }
+      expect(patch.view.complete).toBe(true)
+      result.scrollTo(0)
+      await paint()
+      expect(result.captureCharFrame()).not.toContain("Proposed changes")
+      expect(values()[0]).toBe("const value0 = 0")
+    } finally { files.resolve(); patches.resolve(); result.renderer.destroy(); fixture.reader.dispose() }
+  })
+
+  it("does not bring the proposal back when a file is expanded after its evidence is on screen", async () => {
+    const fixture = await mutationEvidenceFixture([{ path: "sanitized-example.ts", patch: editDiff(26), lines: 26 }])
+    const gate = Promise.withResolvers<void>()
+    fixture.holdPatches(gate.promise)
+    const proposedDiff: NonNullable<ToolEntryType["proposedDiff"]> = { files: [{ id: "file-0", path: "sanitized-example.ts", action: "update",
+      hunks: [{ id: "hunk-0", oldStart: 1, newStart: 1, omittedBefore: 0, omittedAfter: 0,
+        lines: [{ id: "row-0", kind: "add", text: "const proposed = 2", partial: false }] }] }] }
+    const edit = editEntry("edit-1", fixture.evidence)
+    const result = await renderToolEntry({ ...edit, proposedDiff }, { height: 40, evidenceReader: fixture.reader, disclosure: openRows(edit) })
+    try {
+      await result.renderOnce()
+      await result.renderOnce()
+      await fixture.settle()
+      await result.renderOnce()
+      const collapsed = result.captureCharFrame().split("\n")
+      await result.mockMouse.click(8, collapsed.findIndex(line => line.includes("Show all")))
+      await result.renderOnce()
+      const waiting = result.captureCharFrame()
+      expect(waiting).toContain("const first = 1")
+      expect(waiting).toContain("Loading...")
+      expect(waiting).not.toContain("Proposed changes")
+    } finally { gate.resolve(); result.renderer.destroy(); fixture.reader.dispose() }
   })
 })

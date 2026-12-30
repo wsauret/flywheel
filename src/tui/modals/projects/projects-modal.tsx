@@ -20,6 +20,7 @@ import { displayWidth } from "../../terminal/text.js"
 import { ProjectPane } from "./project-pane.js"
 import { ProjectColumns, ProjectRow } from "./project-row.js"
 import type { ProjectsView } from "./projects-modal-types.js"
+import { firstReadWords } from "../../../protocol/runtime/reading.js"
 
 /** The frame, the blank lines above the panes and above the footer, and one
  *  line that stays free on the screen. */
@@ -98,7 +99,7 @@ function ProjectList(props: { readonly view: ProjectsView; readonly visible: boo
   })
 
   const nothing = () => {
-    if (!props.view.ready()) return "Reading the projects…"
+    if (!props.view.ready()) return firstReadWords("Reading the projects")
     return props.view.filterPresentation().value.trim() === "" ? "No projects yet" : "No results found"
   }
   return (

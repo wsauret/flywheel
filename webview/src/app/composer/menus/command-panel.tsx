@@ -1,4 +1,4 @@
-import { currentOf } from "../../../../../src/protocol/client/reading.js"
+import { shownOf } from "../../../../../src/protocol/runtime/reading.js"
 import { HOST_ACTION_NAMES } from "../../../../../src/protocol/client/host/host-action-names.js"
 import { Key } from "@solid-primitives/keyed"
 import { scrollEdges } from "../../controls/scroll-edges.js"
@@ -6,11 +6,12 @@ import { createEffect, createMemo, createSignal, on, Show } from "solid-js"
 
 import type { BuiltInCommandDescriptor } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { CAPABILITIES_DETAIL } from "../../../../../src/protocol/client/capabilities.js"
-import { moduleMenuRows } from "../../sheets/module-menu-rows.js"
+import { moduleMenuRows } from "../../sheets/modules/module-menu-rows.js"
 import { catalogSummary, commandDetail, COMMAND_MENU_SECTIONS } from "../../../client/commands/command-choices.js"
 import { searchCommands } from "../../../../../src/protocol/settings/setting-catalog.js"
 import type { PanelSettings } from "../../../client/session-settings.js"
-import { offeredControls, sessionNoun, summaryOf } from "../../../client/session/view-state.js"
+import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"
+import { offeredSessionControls } from "../../../../../src/protocol/client/work/session-controls.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { copySessionId } from "../../sessions/copy/session-copy.js"
 import { childCancelRequest } from "../../controls/child-cancel.js"
@@ -71,6 +72,8 @@ export interface PanelRow {
    *  open after it acts can show it; another control for the same action,
    *  such as the composer's Interrupt, shows it for a row that closes. */
   readonly working?: boolean
+  /** The row shows the last chat's value until the shown chat's arrives, so its value does not change. */
+  readonly waiting?: boolean
   readonly run: () => void
 }
 
@@ -97,19 +100,20 @@ function settingRow({ id, model, keywords, tokens, topic }: InPlaceSettingRow, c
   // The problem leads the hover text, because it says why the value may not be in force.
   const row = {
     id: `setting:${id}`, label: shown.label, mark: shown.mark, topic,
-    description: [shown.problem, shown.detail].filter(Boolean).join(" · "), working: shown.working,
+    description: [shown.problem, shown.detail].filter(Boolean).join(" · "), working: shown.working, waiting: shown.waiting,
     ...(keywords ? { keywords: [keywords] } : {}), ...(tokens ? { tokens } : {}),
   }
   switch (model.kind) {
     case "switch": {
       const { on: switchedOn, disabled, set } = model.read()
-      return { ...row, toggle: switchedOn, keepOpen: true, run: () => { if (!disabled) set(!switchedOn) } }
+      return { ...row, toggle: switchedOn, keepOpen: true, run: () => { if (!disabled && !shown.waiting) set(!switchedOn) } }
     }
     case "choice": {
       const { value, options, picker } = model.read()
       const at = options.findIndex((option) => option.value === value)
       if (picker) return { ...row, value: options[at]?.label ?? value, run: openSettings }
       const cycle = (direction: 1 | -1) => {
+        if (shown.waiting) return
         const next = options[(at + direction + options.length) % options.length]
         if (next !== undefined && next.value !== value) next.select()
       }
@@ -132,7 +136,7 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
   const state = client.state()
   const sessionId = state.sessionId
   const selectedSession = summaryOf(state, sessionId)
-  const offered = offeredControls(state, selectedSession)
+  const offered = offeredSessionControls(selectedSession, state.interruptible)
   // A child's rows differ from a listed session's; its actions are read as
   // one list so the row checks stay string checks.
   const childActions: readonly string[] | undefined = selectedSession && selectedSession.kind !== "chat" ? selectedSession.admittedActions ?? [] : undefined
@@ -175,7 +179,7 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
   // A shortcut supplies the position and current setting, not a second
   // route around the command's availability, invocation and usage count.
   const shortcuts = new Set<string>()
-  const settings = currentOf(state.panelSettings) === undefined ? [] : settingRows().flatMap(entry => {
+  const settings = shownOf(state.panelSettings) === undefined ? [] : settingRows().flatMap(entry => {
     const row = settingRow(entry, client)
     const tokens = row.tokens
     if (!tokens) return [row]
@@ -295,7 +299,7 @@ export function createCommandPanel(deps: PanelDeps) {
   let moved = false
   const settingState = createSettingRowState(deps.client)
   const current = (): PanelSettings => {
-    const settings = currentOf(deps.client.state().panelSettings)?.value
+    const settings = shownOf(deps.client.state().panelSettings)
     if (settings === undefined) throw new Error("The command menu lists settings only once they are read")
     return settings
   }
@@ -434,6 +438,7 @@ export function createCommandPanel(deps: PanelDeps) {
                   role="option"
                   aria-selected={row().id === selectedId()}
                   aria-busy={row().working || undefined}
+                  aria-disabled={row().waiting || undefined}
                   data-active={row().id === selectedId()}
                   title={row().command ? undefined : row().description}
                   onMouseEnter={() => {

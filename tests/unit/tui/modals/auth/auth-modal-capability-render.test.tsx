@@ -43,7 +43,7 @@ describe("AuthModal capability detail", () => {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "provider-settings", option, target: { kind: "account", account, modelTarget: { kind: "subscription", providerId: option.id, accountCorrelationId: capability.accountCorrelationId }, capability }, originCursor: 1 }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, consent: consentState, onSelect: noOp, onClose: noOp, onToggleConsent: (id) => { toggles.push(id) },
+          view: { kind: "provider-settings", option, target: { kind: "account", account, modelTarget: { kind: "subscription", providerId: option.id, accountCorrelationId: capability.accountCorrelationId }, capability } }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, consent: consentState, onSelect: noOp, onClose: noOp, onToggleConsent: (id) => { toggles.push(id) },
         })
       },
     }), { width: 90, height: 24 })
@@ -83,7 +83,8 @@ describe("AuthModal capability detail", () => {
       expect(toggles).toEqual(["prepaid"])
       setConsentState({ ...consent, savingEnvelopeIds: ["automatic"] })
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("> [ ] Allow automatic billing  Saving...")
+      expect(result.captureCharFrame()).toMatch(/─ Saving\.\.\. ─*╮/)
+      expect(result.captureCharFrame()).toContain("> [ ] Allow automatic billing  Provider billing: on")
       setConsentState({ kind: "closed" })
       await result.renderOnce()
       const closedFrame = result.captureCharFrame()
@@ -117,7 +118,7 @@ describe("AuthModal capability detail", () => {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "paid-use-question", option, account, capability, originCursor: 1, returnTo: "close" }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, consent: () => consent, onSelect: () => {}, onClose: () => {}, onContinueConsent: () => { answers.continued = true },
+          view: { kind: "paid-use-question", option, account, capability, returnTo: "close" }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, consent: () => consent, onSelect: () => {}, onClose: () => {}, onContinueConsent: () => { answers.continued = true },
         })
       },
     }), size)
@@ -135,7 +136,8 @@ describe("AuthModal capability detail", () => {
       expect(frame.replace(/[│\n]/g, " ").replace(/\s+/g, " ")).toContain("Modes you leave unticked stay off.")
       expect(frame).toContain("Allow paid use in Flywheel")
       expect(frame).toContain("  [ ] Use prepaid credits      ")
-      expect(frame).toContain("> [ ] Allow automatic billing  Saving...")
+      expect(frame).toMatch(/─ Saving\.\.\. ─*╮/)
+      expect(frame).toContain("> [ ] Allow automatic billing  Provider billing: on")
       expect(frame).toContain("Continue")
       expect(frame).toContain("esc continue · b billing")
       expect(frame).not.toContain("exit Flywheel")
@@ -179,7 +181,7 @@ describe("AuthModal capability detail", () => {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "provider-settings", option, target: { kind: "account", account, modelTarget: { kind: "subscription", providerId: option.id, accountCorrelationId: capability.accountCorrelationId }, capability }, originCursor: 1 }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, consent: () => consent, onSelect: noOp, onClose: noOp,
+          view: { kind: "provider-settings", option, target: { kind: "account", account, modelTarget: { kind: "subscription", providerId: option.id, accountCorrelationId: capability.accountCorrelationId }, capability } }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, consent: () => consent, onSelect: noOp, onClose: noOp,
         })
       },
     }), { width: 90, height: 24 })

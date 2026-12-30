@@ -10,6 +10,7 @@ import type { SessionCatalogError, SessionCatalogRow } from "../../../protocol/r
 import { firstSelectableRow, MAX_RENDERED_ROWS } from "../../components/modal/select/modal-select-helpers.js"
 import { parseSessionIdQuery } from "./picker-helpers.js"
 import type { PickerCorruptRow, PickerRow, PickerSessionRow, SelectablePickerRow } from "./picker-types.js"
+import { firstReadWords } from "../../../protocol/runtime/reading.js"
 
 /** What a connected project adds to its chats from its own catalog. */
 export interface ConnectedCatalog {
@@ -23,6 +24,8 @@ export interface PickerRowsInput {
   readonly colorFor?: (project: FeedProjectChats) => (() => void) | undefined
   readonly removalFor?: (project: FeedProjectChats) => (() => void) | undefined
   readonly query: string
+  /** Whether `query` is an earlier one than the person typed, so its rows wait. */
+  readonly waits?: boolean
   /** The minimum number of Recent sessions per project, when available. */
   readonly previewSize?: typeof SESSION_LIST_PREVIEWS[number] | undefined
   /** A project view lists every title match, even past the global search limit. */
@@ -58,14 +61,15 @@ export function pickerRowsFor(input: PickerRowsInput): PickerRows {
   const catalogs = new Map(list.projects.map(({ project }) => [project.id, catalogOf(project.id)]))
   const names = new Map(list.projects.map(({ project, path }) => [project.id, path ?? project.label]))
   const nameOf = ({ project }: AccountListedChat): Pick<PickerSessionRow, "projectName"> => ({ projectName: names.get(project.id) ?? project.label })
+  const held = input.waits ? { waits: true } : {}
   const rowOf = (entry: AccountListedChat, shown: Pick<PickerSessionRow, "projectName"> = {}): PickerSessionRow => {
     const { row: chat, project, group, lastActiveAt, stopped } = entry
     const catalog = catalogs.get(project.id)?.rows.get(chat.id)
-    return { kind: "session", id: chatRowId(project.id, chat.id), chat, project, group, lastActiveAt, pinned: entry.pinned ?? false, ...(stopped ? { stopped } : {}), ...(catalog ? { catalog } : {}), ...shown }
+    return { kind: "session", id: chatRowId(project.id, chat.id), chat, project, group, lastActiveAt, pinned: entry.pinned ?? false, ...held, ...(stopped ? { stopped } : {}), ...(catalog ? { catalog } : {}), ...shown }
   }
   const corruptOf = (project: FeedProjectChats): PickerCorruptRow[] => (catalogs.get(project.id)?.errors ?? [])
     .filter((error) => error.scope === "metadata")
-    .map(({ sessionId, reason }) => ({ kind: "corrupt", id: chatRowId(project.id, sessionId), project, sessionId, reason }))
+    .map(({ sessionId, reason }) => ({ kind: "corrupt", id: chatRowId(project.id, sessionId), project, sessionId, reason, ...held }))
 
   const query = input.query.trim()
   if (query) {
@@ -123,7 +127,7 @@ function projectRows({ list, tabRows, removalFor, colorFor, previewSize = SESSIO
     rows.push({ kind: "new", id: `header:${projectId}`, project, ...(color ? { color } : {}), ...(remove ? { remove } : {}), ...(path === undefined ? {} : { path }), ...(words === undefined ? {} : { state: words }) })
     const failure = projectFailure(project)
     if (failure !== undefined) rows.push({ kind: "note", id: `failure:${projectId}`, text: failure, failed: true })
-    else if (chats.kind === "reading" && listed.length === 0) rows.push({ kind: "note", id: `reading:${projectId}`, text: "Reading sessions…", failed: false })
+    else if (chats.kind === "reading" && listed.length === 0) rows.push({ kind: "note", id: `reading:${projectId}`, text: firstReadWords("Reading sessions"), failed: false })
     let hasMore = false
     for (const [index, entry] of recent.entries()) {
       const row = rowOf(entry)
@@ -231,7 +235,7 @@ export function firstPreview(rows: readonly PickerRow[]): number {
 }
 
 export function isSelectablePickerRow(row: PickerRow | undefined): row is SelectablePickerRow {
-  return row !== undefined && row.kind !== "header" && row.kind !== "note"
+  return row !== undefined && row.kind !== "header" && row.kind !== "note" && row.kind !== "reading"
 }
 
 /** Whether the 200-row cap counts a row. Every chat that waits on the

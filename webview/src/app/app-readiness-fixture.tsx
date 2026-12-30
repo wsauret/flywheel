@@ -2,6 +2,7 @@ import { currentHeld } from "../../../tests/helpers/current-held.js"
 import { createComponent, createRoot } from "solid-js"
 import type { CaptureSurfaceOpener } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { RuntimeCommandCatalog } from "../../../src/protocol/commands/command-catalog-protocol-types.js"
+import { createReadRetry } from "../../../src/protocol/client/runtime/background-reads.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { RuntimeHealth } from "../../../src/protocol/runtime/app-service-types.js"
 import type { LocalChatSubmission } from "../../../src/protocol/client/chat/chat-submissions.js"
@@ -33,7 +34,7 @@ interface HeldProject {
   modules: Partial<ReturnType<typeof fakeViewState>["modules"]>
 }
 
-export function createAppReadiness(options: { readonly phone?: boolean; readonly watching?: boolean; readonly account?: AccountHostCapability; readonly initialAccountTarget?: AccountTarget; readonly push?: PushHostCapability; readonly cold?: boolean; readonly settingsUnread?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection; /** What a settings read answers after a write. */ readonly written?: Partial<PanelSettings> } = {}) {
+export function createAppReadiness(options: { readonly phone?: boolean; readonly watching?: boolean; readonly account?: AccountHostCapability; readonly initialAccountTarget?: AccountTarget; readonly push?: PushHostCapability; readonly cold?: boolean; readonly settingsUnread?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly notices?: AppProps["session"]["notices"]; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection; readonly searchChats?: ReturnType<typeof fakeRuntimeSession>["searchChats"]; /** What a settings read answers after a write. */ readonly written?: Partial<PanelSettings> } = {}) {
   const changes = new Set<() => void>()
   const sent: string[] = []
   const uses: string[] = []
@@ -77,9 +78,11 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     compactionThreshold: 270_000,
     ...written,
   })
+  let selectedSession = options.child ? "chat-1" : options.chat ? "chat" : undefined
   const session = fakeRuntimeSession({
-    sessionId: options.child ? "chat-1" : options.chat ? "chat" : undefined, rootSessionId: options.chat || options.child ? "chat" : undefined,
+    get sessionId() { return selectedSession }, rootSessionId: options.chat || options.child ? "chat" : undefined,
     get projectRoot() { return held.projectRoot },
+    ...(options.notices ? { notices: options.notices } : {}),
     get providerSetup() { return held.providerSetup },
     get health() { return held.health },
     get localSubmissions() { return held.localSubmissions },
@@ -95,6 +98,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     },
     get modules() { return { ...idle.modules, ...(options.phone ? { remote: { relayUrl: "wss://example.invalid", connection: "connected" as const, devices: [], attachedClients: 1, pairing: null, lastError: null, pushPublicKey: "key", projects: [] } } : {}), ...held.modules } },
     send: async (text) => { sent.push(text) },
+    ...(options.searchChats === undefined ? {} : { searchChats: options.searchChats }),
     openNew: async () => { newChats.push("opened") },
     recordCommandUse: async name => { uses.push(name) },
     get settings() { return settingsRead ? panelSettings() : undefined },
@@ -128,6 +132,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   }
   return {
     props,
+    backgroundRead: () => createReadRetry(connection, "view", () => {}),
     uses,
     themeBackgrounds,
     needsYou,
@@ -154,6 +159,11 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
       held.providerSetup = providerSetup
       held.projectRoot = projectRoot
       held.localSubmissions = []
+      for (const listener of changes) listener()
+    },
+    /** Another session is selected, as by the runtime, Back or a notification. */
+    select(sessionId: string) {
+      selectedSession = sessionId
       for (const listener of changes) listener()
     },
     views(modules: HeldProject["modules"]) {
@@ -225,10 +235,11 @@ export function mountAppReadiness(options: Parameters<typeof createAppReadiness>
       elements: () => nodes(root),
       textOf: textContent,
       text: () => textContent(root),
-      layout() {
+      /** Lays the page out with a pane of `paneWidth`; a workspace panel needs 600. */
+      layout(paneWidth = 1000) {
         const client = nodes(root).find(node => node.properties.class === "client")
         if (client) client.clientWidth = options.phone && !options.wide ? 390 : 1600
-        for (const node of nodes(root)) Object.assign(node, { getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600, width: node.properties.class === "workspace-fit" ? 600 : 1000 }) })
+        for (const node of nodes(root)) Object.assign(node, { getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600, width: node.properties.class === "workspace-fit" ? 600 : node.properties.class === "workspace-panel" ? 0 : paneWidth }) })
         for (const resize of resizes) resize()
       },
       dispose() {

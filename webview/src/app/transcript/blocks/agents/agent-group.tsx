@@ -8,7 +8,10 @@ import type { RoleAssignmentView } from "../../../../../../src/protocol/auth/rol
 import type { StatusView } from "../../../../../../src/protocol/session/status-protocol-types.js"
 import { blockEndTimes } from "../../../../client/session/residents/tool-runs.js"
 import { RowTime, TranscriptClock } from "../../reading/row-time.js"
-import { createSessionReading, type SessionReadingSource } from "./session-reading.js"
+import { createSessionReading, type SessionReadingSource } from "../../../../client/reading/session-reading.js"
+import { hold, IDLE, READING, type Held } from "../../../../../../src/protocol/runtime/reading.js"
+import type { TranscriptView } from "../../../../../../src/protocol/client/chat/transcript/transcript-view.js"
+import { ReadingView } from "../../../sheets/sheet.js"
 import { CompactToolRows } from "../compact-tool-rows.js"
 import { AgentLineCells } from "./agent-line.js"
 import { SubagentHeader } from "./subagent-header.js"
@@ -24,6 +27,8 @@ type AgentGroupBlock = Extract<FrontendOutputBlock, { kind: "agentGroup" }>
 export function AgentGroup(props: {
   block: AgentGroupBlock
   children?: { readonly children: readonly FrontendToolEntry[]; readonly total: number } | undefined
+  /** The read of `children`, while it runs or when it failed. */
+  request?: TranscriptView["groupRequests"][string] | undefined
   onSelectSession: (sessionId: string, label: string) => void
   onTerminateBackground: (sessionId: string, toolUseId: string) => void
   working: (key: string) => boolean
@@ -36,6 +41,11 @@ export function AgentGroup(props: {
   const [open, setOpen] = createSignal(false)
   const count = () => props.block.totalToolCount
   const loaded = () => props.children ?? (props.block.children.length === count() ? { children: props.block.children, total: count() } : undefined)
+  const reading = createMemo((): Held<NonNullable<ReturnType<typeof loaded>>> => {
+    const group = loaded()
+    return hold(IDLE, props.block.id, group !== undefined ? { kind: "ready", value: group }
+      : props.request?.kind === "failed" ? { kind: "failed", cause: props.request.message } : READING)
+  })
   const active = () => agentGroupInFlight(props.block)
   const client = useContext(ClientContext)
   const clock = useContext(TranscriptClock)
@@ -117,10 +127,10 @@ export function AgentGroup(props: {
     </div>
     <Show when={line().failureDetail}>{detail => <div class="subagent-line subagent-failure"><span class="subagent-line-detail">{detail()}</span></div>}</Show>
     <Show when={open() && !active()}><div class="group-body">
-      <Show when={loaded()} fallback={<div class="group-loading">Loading what this agent did…</div>}>{group => <>
+      <ReadingView of={reading()} what="what this agent did" remark="group-loading" onRetry={() => props.onHydrateGroup(props.block.id)}>{group => <>
         <CompactToolRows blocks={group().children} onOpenFile={props.onOpenFile} endOf={id => ends().get(id)} />
         <Show when={group().children.length < group().total}><div class="group-loading">{group().total - group().children.length} more not shown</div></Show>
-      </>}</Show>
+      </>}</ReadingView>
     </div></Show>
   </div>
 }

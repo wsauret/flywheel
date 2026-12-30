@@ -1,10 +1,13 @@
 import { Key } from "@solid-primitives/keyed"
-import { batch, createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js"
+import { createComputed, createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js"
 import { scrollEdges } from "../../controls/scroll-edges.js"
 
 import type { ProjectFileEntry } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import type { ClientContextValue } from "../../client-context.js"
 import type { MentionToken } from "../../../../../src/protocol/client/chat/mention.js"
+import { newestAttempt, readingWords, shownOf } from "../../../../../src/protocol/runtime/reading.js"
+import { createReading } from "../../../client/reading/create-reading.js"
+import { describeFailure } from "../../../client/format/failure-message.js"
 
 const DEBOUNCE_MS = 100
 const ROW_LIMIT = 40
@@ -20,20 +23,29 @@ interface MentionPanelDeps {
  *  the `@`, best match first, over the composer like the `/` panel. The
  *  runtime lists and ranks; this asks on each keystroke, shows, and inserts. */
 export function createMentionPanel(deps: MentionPanelDeps) {
-  // The files found and the query they answer, so rows of an earlier query stay in view but cannot be picked.
-  const [found, setFound] = createSignal<{ readonly query: string | undefined; readonly entries: readonly ProjectFileEntry[] }>({ query: undefined, entries: [] })
-  const files = () => found().entries
-  const searching = () => {
-    const query = deps.token()?.query
-    return query !== undefined && found().query !== query
-  }
-  const [reading, setReading] = createSignal(false)
+  const wanted = createMemo(() => deps.token()?.query)
+  // A search per keystroke would reach the runtime for every letter, so each waits for a pause in the typing.
+  const [asked, setAsked] = createSignal<string>()
+  // The list is one scope and the query its revision, so a search that fails keeps the rows of the last one. Each value
+  // names the query that it answers, and only a file of the typed query can be picked.
+  const found = createReading(deps.client.connection, () => {
+    const query = wanted()
+    if (query === undefined) return undefined
+    const read = async () => ({ query, entries: await deps.client.actions.projectFiles(query, ROW_LIMIT) })
+    return { key: "project-files", revision: query, read: asked() === query ? read : undefined }
+  })
+  const files = () => shownOf(found.held())?.entries ?? []
+  const searching = () => wanted() !== undefined && shownOf(found.held())?.query !== wanted()
+  const unanswered = () => newestAttempt(found.held())
+  const reading = () => unanswered()?.kind === "reading"
   /** Why the last search failed. It stays until an answer, so the panel and Retry keep their place while the next search runs. */
-  const [failure, setFailure] = createSignal<string>()
+  const failure = createMemo<string | undefined>((last) => {
+    const now = unanswered()
+    return now === undefined ? undefined : now.kind === "failed" ? describeFailure(now.cause) : last
+  })
   const status = () => {
-    if (reading()) return files().length > 0 ? "Updating…" : "Finding files…"
-    const message = failure()
-    return message === undefined ? "" : `Could not list files: ${message}`
+    const now = unanswered()
+    return now?.kind === "failed" ? `Could not list files: ${failure()}` : readingWords(found.held(), "Finding files") ?? ""
   }
   // The highlight is a file, not a place in the list. Without a choice of the person it is the best match.
   const [chosen, setChosen] = createSignal<string>()
@@ -58,56 +70,25 @@ export function createMentionPanel(deps: MentionPanelDeps) {
     highlight(path)
   }
   let scroll: HTMLDivElement | undefined
-  let generation = 0
-  let timer: ReturnType<typeof setTimeout> | undefined
-
   const open = () => deps.token() !== undefined
 
-  const show = (query: string, entries: readonly ProjectFileEntry[]) => {
-    const before = files()
-    const choice = chosen()
+  createComputed(on(() => shownOf(found.held())?.entries, (entries, last) => {
+    const before = last ?? []
+    const choice = untrack(chosen)
+    if (entries === undefined) { setChosen(undefined); return }
     const same = before.length === entries.length && before.every(({ path }, place) => path === entries[place]?.path)
     aimed = choice === undefined || same ? undefined : { key: moved ? choice : entries[0]?.path, press: choice }
     const place = before.findIndex(({ path }) => path === choice)
-    const neighbour = entries[Math.min(place, entries.length - 1)]?.path
-    batch(() => {
-      setFound({ query, entries })
-      setFailure(undefined)
-      setReading(false)
-      if (!moved) setChosen(undefined)
-      else if (!entries.some(({ path }) => path === choice)) setChosen(neighbour)
-    })
-  }
-
-  const search = (query: string) => {
-    // An answer that is still on its way belongs to an earlier search.
-    const mine = ++generation
-    setReading(true)
-    void deps.client.actions.projectFiles(query, ROW_LIMIT).then((answer) => {
-      if (mine !== generation) return
-      if (answer.kind === "found") show(query, answer.entries)
-      else batch(() => { setFailure(answer.message); setReading(false) })
-    })
-  }
-  const retry = () => {
-    const query = deps.token()?.query
-    if (query !== undefined && !reading()) search(query)
-  }
-
-  createEffect(on(() => deps.token()?.query, (query) => {
-    if (timer !== undefined) clearTimeout(timer)
-    moved = false
-    generation++
-    batch(() => {
-      setReading(query !== undefined)
-      if (query !== undefined) return
-      setFound({ query: undefined, entries: [] })
-      setFailure(undefined)
-      setChosen(undefined)
-    })
-    if (query !== undefined) timer = setTimeout(() => search(query), DEBOUNCE_MS)
+    if (!moved) setChosen(undefined)
+    else if (!entries.some(({ path }) => path === choice)) setChosen(entries[Math.min(place, entries.length - 1)]?.path)
   }))
-  onCleanup(() => { if (timer !== undefined) clearTimeout(timer) })
+  createEffect(on(wanted, (query) => {
+    moved = false
+    if (query === undefined) return
+    const timer = setTimeout(() => setAsked(query), DEBOUNCE_MS)
+    onCleanup(() => clearTimeout(timer))
+  }))
+  const retry = () => { if (!reading()) void found.refresh() }
 
   createEffect(() => {
     active()
@@ -143,7 +124,7 @@ export function createMentionPanel(deps: MentionPanelDeps) {
 
   const view = () => (
     // After an answer without files the panel stays closed until files match or a search fails.
-    <Show when={open() && (files().length > 0 || found().query === undefined || failure() !== undefined)}>
+    <Show when={open() && (files().length > 0 || found.held().kind !== "ready" || failure() !== undefined)}>
       <div class="command-panel mention-panel">
         <div class="mention-head">
           <span>Project files</span>

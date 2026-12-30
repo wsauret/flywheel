@@ -30,7 +30,8 @@ import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
 import { disclosedCommand, fileChangeDetail, fileChangeHeading, isShellMutationRunning, rowPresentation, rowWritePolicy, selectFileChangeBody } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { mergeableRead, readRowLabel, readSummaryLabel, type CallLine } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
 import { splitLines } from "../markdown/format-token.js"
-import { liveExecutionOutput, toolRowBody } from "./tool-row-body.js"
+import { createLiveOutput, createOutputReading } from "./live-output.js"
+import { toolRowBody } from "./tool-row-body.js"
 import { createVisibleFetch } from "./visible-fetch.js"
 import { MutationEvidencePreview } from "./diff-preview.js"
 import { BlankVerticalBarBorder, TreeRailBorder } from "../border.js"
@@ -101,7 +102,9 @@ export function ToolRow(props: ToolRowProps) {
   // that churn, so formatting reruns only when what it reads changes.
   const rowBody = createMemo(() => toolRowBody(props.tool, { hideOutput: props.hideOutput, streamingToolText: props.streamingToolText }))
   const authored = createMemo(() => rowBody().disclosesInvocation)
-  const liveOutput = createMemo(() => authored() ? undefined : liveExecutionOutput(props.tool, props.streamingToolText))
+  const shownLive = createLiveOutput(() => props.tool, () => props.streamingToolText)
+  const reading = createOutputReading(() => authored() ? undefined : shownLive())
+  const liveOutput = reading.live
   const hasInlineInvocationBody = createMemo(() => props.line === undefined && rowBody().inline)
   const hasExpandableOutput = createMemo(() => props.line === undefined && rowBody().expandable)
   const identity = createMemo(() => rowBody().identity)
@@ -187,6 +190,7 @@ export function ToolRow(props: ToolRowProps) {
       batch(() => {
         props.onToggleOutput?.(open)
         disclosure.setDisclosure(outputKey(), open)
+        if (open && liveOutput() && !props.tool.personShell) disclosure.setDisclosure(contentKey(), true)
       })
       return
     }
@@ -365,8 +369,10 @@ export function ToolRow(props: ToolRowProps) {
     }
     return new StyledText(chunks)
   }
-  const outputContent = createMemo(() => styledLines([...commandLines(), ...outputPreview().lines]))
-  const canTogglePreview = () => contentExpanded() || outputPreview().truncated
+  // The command can wrap anew when a run loses its rail. Its rows are not output line numbers.
+  const commandContent = createMemo(() => styledLines(commandLines()))
+  const outputContent = createMemo(() => styledLines(outputPreview().lines))
+  const canTogglePreview = () => (contentExpanded() && liveOutput() === undefined) || outputPreview().truncated
   const bodyToggle = useBodyToggle(canTogglePreview, () => disclosure.setDisclosure(contentKey(), !contentExpanded()))
   // Wrap an inline body with the same tree rail on each continuation line.
   const invocationRowContent = createMemo(() => {
@@ -447,8 +453,11 @@ export function ToolRow(props: ToolRowProps) {
           paddingLeft={props.padLeft ?? 1} flexDirection="column">
           <MessageImages images={props.tool.images} />
           <Show when={rowBody().disclosesEvidence ? props.tool.mutationEvidence : undefined} fallback={<>
-            <Show when={!outputLines().match || outputContent().chunks.length}>
-              <text ref={bindSelectableStyledTextContent(outputContent)} wrapMode="word" />
+            <Show when={commandLines().length}>
+              <text ref={bindSelectableStyledTextContent(commandContent)} wrapMode="word" />
+            </Show>
+            <Show when={outputContent().chunks.length || (!commandLines().length && !outputLines().match)}>
+              <text ref={reading.bind(outputContent, () => ({ source: outputLines().before, wrapped: outputPreview().lines }))} wrapMode="word" />
             </Show>
             <Show when={canTogglePreview()}>
               <text selectable={false} ref={bindStyledTextContent(() => styledLines(wrapOutput([contentExpanded() ? "(click to collapse)" : "... more content (click to expand)"])))} />

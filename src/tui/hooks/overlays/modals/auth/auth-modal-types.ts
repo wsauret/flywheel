@@ -1,6 +1,6 @@
 import type { Accessor, JSX } from "solid-js"
 import type { RuntimeAuthProfileView, RuntimeAuthStatusScope, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import type { Held } from "../../../../../protocol/client/reading.js"
+import type { Held } from "../../../../../protocol/runtime/reading.js"
 import type { HeldReading } from "../../../state/domains/create-reading.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import type { ExternalUrlOpener } from "../../../../../infra/substrate/output/notify/open-external-url.js"
@@ -59,12 +59,11 @@ export interface AuthModalState {
   /** A Disconnect that waits on the person's answer. It covers the view without replacing it, so Cancel returns to
    *  the same list row or settings page. */
   disconnect: AuthActionTarget | undefined
-  cursor: number
   providers: ProviderOption[]
   apiKeyDraft: string
   textDraft: string
+  /** The login that runs, or 0. */
   attemptId: number
-  attemptKind: "provider" | "profile" | undefined
 }
 
 export interface AuthModalHook {
@@ -76,9 +75,15 @@ export interface AuthModalHook {
   serverDialog: Accessor<ServerDialog | undefined>
   confirmServerRemove: () => void
   leaveServerDialog: () => void
-  profileAttemptPending: Accessor<boolean>
+  /** The write that runs, which the border of the frame names. */
+  authBusy: Accessor<string | undefined>
+  /** Whether a login or a disconnect that a page started runs. The page then refuses its other actions. */
+  authWorking: Accessor<boolean>
   authRows: Accessor<AuthRow[]>
+  /** The highlighted row of the list that shows. */
   authModalCursor: Accessor<number>
+  /** Changes when the person moves that highlight. */
+  authNavigationRevision: Accessor<number>
   apiKeyDraft: Accessor<string>
   authInputPresentation: Accessor<TextEditorPresentation>
   profile: Accessor<RuntimeAuthProfileView | undefined>
@@ -102,6 +107,8 @@ export interface AuthModalHook {
   selectProviderModel: (index: number) => void
   toggleAutoEnable: () => void
   recheckProviderModels: () => void
+  /** Reads the models again after a failure. */
+  retryProviderModels: () => void
   openAccountModels: () => void
   toggleFreeRoutes: () => void
   subscriptionSpendConsent: SubscriptionSpendConsentControl

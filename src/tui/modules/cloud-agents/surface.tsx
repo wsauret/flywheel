@@ -4,15 +4,19 @@ import { Key } from "@solid-primitives/keyed"
 import { createEffect, createMemo, createRoot, createSignal, Index, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { formatClock, formatDateTime } from "../../../protocol/client/format.js"
-import { lostWithLane } from "../../../protocol/client/runtime/connection-failures.js"
+import { arriving, shownOf } from "../../../protocol/runtime/reading.js"
+import { createReadRetry } from "../../../protocol/client/runtime/background-reads.js"
+import { explainedByConnection, lostWithLane } from "../../../protocol/client/runtime/connection-failures.js"
 import { UNANSWERED_ACTION } from "../../../protocol/client/runtime/copy/runtime-fault-copy.js"
-import { CLOUD_AGENTS_COMMAND_NAME, cloudAgentsDomain } from "../../../protocol/modules/cloud-agents.js"
-import { type CloudAgentsAction, cloudAgentsCountsTime, type CloudAgentsItem, type CloudAgentsRow, cloudAgentsRows, cloudAgentsScreen, cloudAgentsStart } from "../../../protocol/modules/cloud-agents/surface.js"
+import { CLOUD_AGENTS_COMMAND_NAME, cloudAgentsDomain, type CloudAgentsView } from "../../../protocol/modules/cloud-agents.js"
+import { type CloudAgentsAction, cloudAgentsCountsTime, type CloudAgentsItem, type CloudAgentsRow, cloudAgentsRows, cloudAgentsScreen, cloudAgentsStart, keepCloudAgentsView } from "../../../protocol/modules/cloud-agents/surface.js"
 import { driveCloudAgentsSurface } from "../../../protocol/modules/cloud-agents/surface-driver.js"
 import { Button } from "../../components/controls/button.js"
 import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 import { createListModalKeys, type ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
 import { ModalSelect } from "../../components/modal/select/modal-select.js"
+import { asksRetry, READING_RETRY_HOTKEY } from "../../components/modal/reading-retry.js"
+import { ReadingView } from "../../components/modal/reading-view.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { ModalFrame } from "../../components/modal/modal-frame.js"
 import type { ModalHandle } from "../../components/modal-stack.js"
@@ -30,14 +34,15 @@ const isControl = (item: CloudAgentsItem): item is Control => item.kind === "cho
 
 /** One opening: the shared driver holds what the surface shows, and this holds the two highlights and which list of choices is open. */
 function createCloudAgentsModel(host: Host, argument: string | undefined, close: () => void) {
-  const view = createMemo(() => host.read(cloudAgentsDomain) ?? undefined)
+  const view = createMemo<CloudAgentsView | undefined>((last) => keepCloudAgentsView(last, host.read(cloudAgentsDomain) ?? undefined))
   const [state, setState] = createSignal(cloudAgentsStart(argument, untrack(view)))
   const [now, setNow] = createSignal(Date.now())
   const [list, setList] = createSignal<"profile" | "region">()
   const scroll = createModalScrollController()
+  const pinnedScroll = createModalScrollController()
 
   const driver = driveCloudAgentsSurface({
-    argument, view, client: { query: host.client.query, dispatch: host.client.dispatch, onLane: host.onLane }, show: setState,
+    argument, view, client: { query: host.client.query, dispatch: host.client.dispatch, onLane: host.onLane }, createReadRetry, explainedByConnection, show: setState,
     copy: (text, subject) => { void host.clipboard.copy(text).then((outcome) => { host.showToast(copyNotice(outcome, subject)) }) },
     failure: (cause) => lostWithLane(cause) ? UNANSWERED_ACTION : errorMessage(cause),
   })
@@ -51,11 +56,15 @@ function createCloudAgentsModel(host: Host, argument: string | undefined, close:
     onCleanup(() => { clearInterval(ticker) })
   }))
 
-  const screen = createMemo(() => { const current = view(); return current && cloudAgentsScreen(current, state(), { now: now(), formatClock, formatDateTime, opensBrowser: host.runtimeOpensBrowser }) })
+  const reading = createMemo(() => cloudAgentsScreen(view(), state(), { now: now(), formatClock, formatDateTime, opensBrowser: host.runtimeOpensBrowser }))
+  const screen = () => shownOf(reading())
+  const retry = () => { driver.act("retry", { type: "again" }) }
   const page = createMemo(() => screen()?.page)
-  const controls = createMemo(() => screen()?.items.filter(isControl) ?? [])
+  const controls = createMemo(() => [...screen()?.items ?? [], ...screen()?.notUpdated?.ways ?? []].filter(isControl))
   const selection = createKeyedListSelection(() => controls().map(({ id }) => id))
   createEffect(on(page, () => { selection.reset(); scroll.scrollTo(0) }, { defer: true }))
+  const refusal = createMemo(() => { const item = screen()?.refusal; return item?.kind === "text" ? item.text : undefined })
+  createEffect(on(refusal, () => { pinnedScroll.scrollTo(0) }, { defer: true }))
 
   const listed = createMemo(() => { const open = list(); return open && controls().find((item) => item.kind === "choice" && item.id === open) })
   const options = createMemo(() => { const item = listed(); return item?.kind === "choice" ? item.options.map((value, rowIndex) => ({ kind: "option" as const, id: value, rowIndex, option: { id: value, title: value, value } })) : [] })
@@ -94,12 +103,18 @@ function createCloudAgentsModel(host: Host, argument: string | undefined, close:
     onSelect: () => { const id = selection.key(); if (id !== undefined) activate(id) },
     onClose: back,
     extra: (event) => {
+      if (asksRetry(event, reading())) {
+        event.preventDefault?.()
+        retry()
+        return true
+      }
       const name = event.name.toLowerCase()
       const paged = name === "pageup" ? -1 : name === "pagedown" ? 1 : undefined
       const step = name === "left" || (name === "tab" && event.shift === true) ? -1 : name === "right" || name === "tab" ? 1 : undefined
       if (paged === undefined && step === undefined) return false
       event.preventDefault?.()
-      if (paged !== undefined) scroll.pageBy(paged)
+      // The reason is what the person reads first, and no other key reaches the rest of a long one.
+      if (paged !== undefined) ((paged > 0 ? pinnedScroll.hasBelow() : pinnedScroll.hasAbove()) ? pinnedScroll : scroll).pageBy(paged)
       else if (step !== undefined && controls().length > 0) selection.select((selection.cursor() + step + controls().length) % controls().length)
       return true
     },
@@ -108,13 +123,13 @@ function createCloudAgentsModel(host: Host, argument: string | undefined, close:
     rows: options, cursor: optionSelection.cursor, setCursor: optionSelection.select, onSelect: choose, onClose: back,
   })
   const key = (event: ListModalKeyEvent): void => { (list() === undefined ? pageKeys : listKeys)(event) }
-  return { screen, page, selected: selection.key, navigationRevision: selection.revision, listCursor: optionSelection.cursor, list, listed, options, choose, activate, back, canGoBack, key, close, scroll }
+  return { reading, retry, screen, page, selected: selection.key, navigationRevision: selection.revision, listCursor: optionSelection.cursor, list, listed, options, choose, activate, back, canGoBack, key, close, scroll, pinnedScroll }
 }
 type CloudAgentsModel = ReturnType<typeof createCloudAgentsModel>
 
 /** Lines that belong together stay together: the facts under their heading, and what a problem says with its advice. */
 function startsGroup(previous: CloudAgentsRow | undefined, row: CloudAgentsRow): boolean {
-  const kind = (of: CloudAgentsRow) => of.item === undefined ? "actions" : of.item.kind === "text" || of.item.kind === "list" || of.item.kind === "block" ? "prose" : of.item.kind === "heading" ? "heading" : "facts"
+  const kind = (of: CloudAgentsRow) => of.item === undefined ? "actions" : of.item.kind === "text" || of.item.kind === "reading" || of.item.kind === "list" || of.item.kind === "block" ? "prose" : of.item.kind === "heading" ? "heading" : "facts"
   if (previous === undefined || kind(previous) === "heading") return false
   return kind(previous) !== kind(row)
 }
@@ -129,7 +144,6 @@ function CloudAgentsModal(props: { readonly model: CloudAgentsModel }) {
   const [viewport, setViewport] = createSignal<ScrollBoxRenderable>()
   createEffect(on(viewport, (scrollbox) => {
     if (scrollbox) props.model.scroll.attach(scrollbox)
-    // A list of choices takes the place of the page, whose lines are then gone.
     onCleanup(() => { props.model.scroll.detach(); props.model.scroll.reset() })
   }))
   // Only the person's own move scrolls. An update from the runtime leaves the reader where they are.
@@ -143,17 +157,40 @@ function CloudAgentsModal(props: { readonly model: CloudAgentsModel }) {
   const title = () => { const page = props.model.screen()?.title; return page === undefined ? CLOUD_AGENTS_COMMAND_NAME : `${CLOUD_AGENTS_COMMAND_NAME} › ${page}` }
   return <ModalFrame title={title()} width={modalWidth()} onClose={props.model.close} back={props.model.canGoBack() ? { label: "Back", onPress: props.model.back } : undefined}>
     <box height={1} />
-    <Show when={props.model.list()} fallback={<>
-      <Show when={props.model.screen()} fallback={<text fg={theme.textMuted}>Loading cloud agents...</text>}>
-        <scrollbox ref={(element: ScrollBoxRenderable) => { setViewport(element) }} height={height()} maxHeight={listMaxHeight()} scrollbarOptions={{ visible: false }}>
-          <Key each={rows()} by="key">{(row, index) => <RowView row={row()} gap={startsGroup(rows()[index() - 1], row())} model={props.model} />}</Key>
-        </scrollbox>
-      </Show>
+    {/* The page stays mounted below a list of choices, so it comes back with its place. */}
+    <box flexDirection="column" visible={props.model.list() === undefined}>
+      <ReadingView of={props.model.reading()} what="cloud agents" retry={{ hotkey: READING_RETRY_HOTKEY, run: props.model.retry }}>{() =>
+        <box flexDirection="column" height={height()} maxHeight={listMaxHeight()}>
+          <scrollbox ref={(element: ScrollBoxRenderable) => { setViewport(element) }} flexGrow={1} flexShrink={1} minHeight={1} scrollbarOptions={{ visible: false }}>
+            <Key each={rows()} by="key">{(row, index) => <RowView row={row()} gap={startsGroup(rows()[index() - 1], row())} model={props.model} />}</Key>
+          </scrollbox>
+          <Pinned model={props.model} height={listMaxHeight()} />
+        </box>
+      }</ReadingView>
       <box paddingTop={1}><ModalFooter rows={[footer()]} /></box>
-    </>}>
+    </box>
+    <Show when={props.model.list()}>
       <ModalSelect result={{ rows: props.model.options(), totalMatches: props.model.options().length, capped: false }} cursor={props.model.listCursor()} current={currentChoice(props.model.listed())} theme={theme} listMaxHeight={listMaxHeight()} onRowClick={props.model.choose} footerRows={[footer()]} />
     </Show>
   </ModalFrame>
+}
+
+/** The rows that every page keeps for the reason of a refused act, so the page does not move when one comes or goes. */
+const REASON_ROWS = 2
+
+/** Why the runtime refused the last act, and why the page above could not be read again, with the ways on. A longer
+ *  refusal scrolls in its place. Only a failed reread takes more rows from the page, and the frame keeps its height. A
+ *  long policy scrolls in at most half of `height`, so the page and the buttons stay in sight. */
+function Pinned(props: { readonly model: CloudAgentsModel; readonly height: number }) {
+  const rows = createMemo(() => { const shown = props.model.screen(); return cloudAgentsRows([...shown?.refusal ? [shown.refusal] : [], ...shown?.notUpdated ? [shown.notUpdated.reason, ...shown.notUpdated.ways] : []]) })
+  const row = (shown: () => CloudAgentsRow) => <RowView row={shown()} gap={false} model={props.model} />
+  const most = () => Math.max(1, Math.floor(props.height / 2) - 2)
+  const place = () => Math.min(REASON_ROWS, most())
+  onCleanup(() => { props.model.pinnedScroll.detach(); props.model.pinnedScroll.reset() })
+  return <box flexDirection="column" flexShrink={0} paddingTop={1}>
+    <scrollbox ref={(element: ScrollBoxRenderable) => { props.model.pinnedScroll.attach(element) }} height="auto" contentOptions={{ minHeight: 0 }} minHeight={place()} maxHeight={props.model.screen()?.notUpdated === undefined ? place() : most()}><Key each={rows().filter(({ item }) => item !== undefined)} by="key">{row}</Key></scrollbox>
+    <Key each={rows().filter(({ actions }) => actions !== undefined)} by="key">{row}</Key>
+  </box>
 }
 
 const controlId = (id: string): string => `cloud-agents-${id}`
@@ -164,7 +201,7 @@ function RowView(props: { readonly row: CloudAgentsRow; readonly gap: boolean; r
     <Show when={props.row.actions}>{(shown) =>
       <box flexDirection="row" flexWrap="wrap" columnGap={1} paddingLeft={GUTTER}>
         <Key each={shown()} by="id">{(action) => <box id={controlId(action().id)}>
-          <Button label={action().working ? `${action().label}...` : action().label} muted={action().look === "plain"} disabled={action().working} focused={props.model.selected() === action().id} onPress={() => { props.model.activate(action().id) }} />
+          <Button label={action().working ? `${action().label}...` : action().label} muted={action().look === "plain"} waiting={action().working || action().act === undefined} focused={props.model.selected() === action().id} onPress={() => { props.model.activate(action().id) }} />
         </box>}</Key>
       </box>
     }</Show>
@@ -185,7 +222,7 @@ function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAc
       case "choice": return { label: item.label, value: item.id === "scope"
         ? item.options.map((option) => option === item.value ? `[${option}]` : option).join(" / ")
         : `${item.value ?? item.placeholder} ›`, valueColor: item.value === undefined ? theme.textMuted : theme.text, detail: undefined }
-      case "switch": return { label: item.label, value: item.working ? "saving..." : item.on ? "On" : "Off", valueColor: item.working || !item.on ? theme.textMuted : theme.success, detail: item.detail }
+      case "switch": return { label: item.label, value: item.working ? "saving..." : item.on ? "On" : "Off", valueColor: item.working || item.act === undefined || !item.on ? theme.textMuted : theme.success, detail: item.detail }
       case "disclosure": return { label: item.label, value: `${item.value} ${item.open ? "▾" : "▸"}`, valueColor: theme.text, detail: undefined }
       default: return undefined
     }
@@ -199,6 +236,9 @@ function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAc
       const tone = () => { const current = shown(); return current.kind === "text" ? current.tone : undefined }
       return <box paddingLeft={GUTTER}><text fg={color(tone())} attributes={heading() ? BOLD : undefined} wrapMode="word">{shown().text}</text></box>
     }}</Show>
+    <Show when={props.item.kind === "reading" ? props.item : undefined}>{(shown) =>
+      <box paddingLeft={GUTTER}><ReadingView of={arriving(undefined)} what={shown().what} retry={{ hotkey: READING_RETRY_HOTKEY, run: props.model.retry }}>{() => <></>}</ReadingView></box>
+    }</Show>
     <Show when={props.item.kind === "list" ? props.item : undefined}>{(list) =>
       <Index each={list().entries}>{(entry) => <box flexDirection="row" paddingLeft={GUTTER}><text flexShrink={0} fg={theme.text}>{"- "}</text><text flexShrink={1} fg={theme.text} wrapMode="word">{entry()}</text></box>}</Index>
     }</Show>

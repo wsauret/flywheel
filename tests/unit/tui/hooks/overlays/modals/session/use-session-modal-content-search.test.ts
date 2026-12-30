@@ -21,7 +21,7 @@ describe("useSessionModal search by what was said", () => {
         })
         hook.openSessionsModal()
         type(modals, "ka")
-        await Promise.resolve()
+        await pause()
         type(modals, "fka")
         const selected = () => hook.sessionModalResult().rows[hook.modalCursor()]?.kind
         expect(hook.sessionModalResult().rows.some(row => row.kind === "offer")).toBe(true)
@@ -147,7 +147,7 @@ describe("useSessionModal search by what was said", () => {
       await pause()
       answers.get("lagx")?.reject(new Error("index closed"))
       await pause()
-      expect(rowLabels(hook)).toEqual([])
+      expect(rowLabels(hook)).toEqual(["Try again"])
       expect(hook.sessionModalResult().searchingMessages).toBe(false)
 
       // The same words, asked again after a failure, search again.

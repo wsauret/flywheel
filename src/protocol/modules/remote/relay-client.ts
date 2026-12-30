@@ -3,7 +3,7 @@ import { Socket } from "effect/socket"
 
 import type { ProjectOffers } from "../../client/projects/add-project.js"
 import type { ForgetProjectOutcome } from "../../runtime/account-attach.js"
-import { reconnectBackoffMs } from "../../runtime/reconnect-backoff.js"
+import { reconnectBackoffMs } from "../../runtime-liveness.js"
 import { attachDeviceChannel, RelayRefusal, watchPresence, type PresenceWatch } from "./relay-channel.js"
 import type { MachinePicker, MachinePickerSnapshot, RemoteCreation, RemotePairing, RemoteStart } from "./machine-picker.js"
 import { parseRepository } from "../../git/repository-reference.js"
@@ -340,9 +340,13 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
   function adopt(paired: PairedRuntime): void {
     const existing = runtimes.get(paired.runtimeId)
     if (existing) stopWatching(existing)
-    const state: RuntimeState = { paired, lifetime: new AbortController(), controls: new Map(), checks: new Map(), placements: [], presence: "watching", watch: undefined, attempt: 0, retry: undefined }
+    // A machine that is paired again is the same machine: what it last offered stays until it reports, as it does while
+    // a lost presence socket is dialled again. An action that ran on the earlier pairing never settles on this one.
+    const settled = [...existing?.controls ?? []].filter(([, { status }]) => status !== "request" && status !== "cancel" && status !== "status" && status !== "open")
+    const state: RuntimeState = { paired, lifetime: new AbortController(), controls: new Map(settled), checks: new Map(), placements: existing?.placements ?? [], presence: "watching", watch: undefined, attempt: 0, retry: undefined }
     runtimes.set(paired.runtimeId, state)
     watch(state)
+    for (const [, { selection }] of settled) void projects.actions.refreshRelease(selection)
   }
 
   for (const paired of await store.runtimes()) adopt(paired)

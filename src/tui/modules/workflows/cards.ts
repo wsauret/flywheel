@@ -6,7 +6,7 @@ import { dispatchInterrupt, resumeMutation, resumeNotice, type ControlRefusal } 
 import { workflowAgentOpenTarget, type WorkflowAgentTarget } from "../../../protocol/client/work/workflow/workflow-agent.js"
 import type { WorkflowAgentState } from "../../../infra/substrate/events/output-blocks.js"
 import type { WorkflowCardChoices } from "../../../protocol/client/work/workflow/workflow-card.js"
-import type { FrontendWorkflowView, WorkflowAgentLive, WorkflowLiveView } from "../../../protocol/session/workflow-view-protocol-types.js"
+import type { LoadedWorkflowView, WorkflowAgentLive, WorkflowLiveView } from "../../../protocol/session/workflow-view-protocol-types.js"
 import type { WorkflowRoleReadings } from "./serving-labels.js"
 import type { WorkflowModelSettingsCache } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
 
@@ -22,7 +22,7 @@ import type { WorkflowModelSettingsCache } from "../../../protocol/client/work/w
 export interface WorkflowCards extends WorkflowRoleReadings {
   /** Shows a workflow's view and live state until the release. */
   follow(sessionId: string): { release(): void }
-  view(sessionId: string): FrontendWorkflowView | undefined
+  view(sessionId: string): LoadedWorkflowView | undefined
   live(sessionId: string): readonly WorkflowAgentLive[]
   /** Holds a workflow's detail while a card shows it, until the release. */
   hold(sessionId: string): { release(): void }
@@ -54,7 +54,7 @@ export function useWorkflowCards(): WorkflowCards | undefined {
 
 /** The terminal's one source of workflow cards, over its caches. */
 export function createWorkflowCards(deps: {
-  readonly views: { view(sessionId: string): FrontendWorkflowView | undefined; retain(sessionId: string): { release(): void } }
+  readonly views: { view(sessionId: string): LoadedWorkflowView | undefined; retain(sessionId: string): { release(): void } }
   readonly live: { view(sessionId: string): WorkflowLiveView | undefined; retain(sessionId: string): { release(): void } }
   readonly details: { retain(workflowId: string): { release(): void }; view(workflowId: string): WorkflowDetail | undefined }
   readonly roles: WorkflowRoleReadings

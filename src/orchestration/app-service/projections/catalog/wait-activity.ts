@@ -1,4 +1,4 @@
-import { awaitedWorkStep } from "../../../../protocol/client/session/working-step.js"
+import { awaitedWorkStep } from "./working-step.js"
 import type { Unsubscribe } from "../../../../protocol/runtime/app-service-types.js"
 import type { SessionEntry, SessionStoreReader } from "../../../session-store/types.js"
 

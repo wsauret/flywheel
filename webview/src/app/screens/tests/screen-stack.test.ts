@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createEffect, createRoot, createSignal } from "solid-js"
@@ -10,6 +11,7 @@ import { createViewProjection } from "../../../client/session/view-state.js"
 import { navigationConnection } from "../../../client/session/navigation/session-navigation-fixture.js"
 import { settle } from "../../../test-support/session-connection-fixture.js"
 import { memoryNavigation } from "../../../test-support/browser-history-fixture.js"
+import type { WorkflowReading } from "../../../modules/workflows/inspection.js"
 import { createWorkflowNavigation } from "../../../modules/workflows/navigation.js"
 import { plainAgentTree } from "../../../../../tests/helpers/workflow-view.js"
 import type { FrontendAttempt } from "../../../../../src/protocol/session/workflow-view-protocol-types.js"
@@ -156,7 +158,7 @@ test("an agent that a chat's inline card opened on a phone holds one entry with 
       )
       let stack = agentsFirst ? undefined : createStack()
       const agents = createWorkflowNavigation({
-        reading: () => ({ detail: undefined, view: { attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }, live: [] }),
+        reading: () => ({ detail: undefined, plan: currentHeld({ attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }), live: [] }),
         selected: () => selected().at(-1),
         select: sessionId => setSelected(current => [...current, sessionId]),
       }, memory.navigation)
@@ -342,7 +344,7 @@ test("a session link opens its child over its parent, so Back returns to the par
       const select = (sessionId: string, link?: SessionLink) => { setTapped(link); setSelected(sessionId) }
       // The app builds the agent navigation before the module host's stack.
       const agents = createWorkflowNavigation({
-        reading: () => ({ detail: undefined, view: { attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }, live: [] }),
+        reading: () => ({ detail: undefined, plan: currentHeld({ attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }), live: [] }),
         selected, select,
       }, memory.navigation)
       const stack = createScreenStack(() => undefined, {
@@ -434,7 +436,7 @@ test("Back from a child that a forked chat's card opened returns view by view to
 test("a selection that leaves an agent view takes the chat's entry without the agent's place, so a reload stays on the chat", () => {
   const memory = memoryNavigation()
   const attempts: readonly FrontendAttempt[] = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member" }]
-  const reading = () => ({ detail: undefined, view: { attemptsStatus: "loaded" as const, state: "running" as const, attempts, tree: plainAgentTree(attempts) }, live: [] })
+  const reading = (): WorkflowReading => ({ detail: undefined, plan: currentHeld({ attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }), live: [] })
   const mount = (initial: string | undefined) => createRoot((dispose) => {
     const [selected, setSelected] = createSignal<string | undefined>(initial)
     const select = (sessionId: string) => setSelected(sessionId)
@@ -459,7 +461,7 @@ test("a selection that leaves an agent view takes the chat's entry without the a
 
 test("Back from a chat that the person reached from a workflow's level goes to the list at once, whatever the level", () => {
   const attempts: readonly FrontendAttempt[] = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member" }]
-  const reading = () => ({ detail: undefined, view: { attemptsStatus: "loaded" as const, state: "running" as const, attempts, tree: plainAgentTree(attempts) }, live: [] })
+  const reading = (): WorkflowReading => ({ detail: undefined, plan: currentHeld({ attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }), live: [] })
   // The agent view from the chat's inline card, and from the full-size card,
   // which holds two entries over the chat's. Each is left by a selection
   // that the stack does not make (New session, a kept side question) and by an
@@ -506,7 +508,7 @@ test("a return to the list from a workflow's level ends where the person's lates
     return createRoot((dispose) => {
       const [selected, setSelected] = createSignal<string>()
       const [attempts, setAttempts] = createSignal(agent(member))
-      const reading = () => ({ detail: undefined, view: { attemptsStatus: "loaded" as const, state: "running" as const, attempts: attempts(), tree: plainAgentTree(attempts()) }, live: [] })
+      const reading = (): WorkflowReading => ({ detail: undefined, plan: currentHeld({ attemptsStatus: "loaded", state: "running", attempts: attempts(), tree: plainAgentTree(attempts()) }), live: [] })
       const select = (sessionId: string) => setSelected(sessionId)
       // The app builds the agent navigation before the module host's stack.
       const agents = createWorkflowNavigation({ reading, selected, select }, memory.navigation)

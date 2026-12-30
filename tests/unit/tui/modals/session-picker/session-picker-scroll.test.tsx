@@ -10,7 +10,7 @@ import { describe, expect, it, spyOn } from "bun:test"
 import { batch, createRoot, createSignal } from "solid-js"
 import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"
 import { useSessionModal } from "../../../../../src/tui/hooks/overlays/modals/session/use-session-modal.js"
-import type { PickerRow, PickerSessionRow } from "../../../../../src/tui/modals/session-picker/picker-types.js"
+import type { PickerRow, PickerSessionRow, SessionPickerResult } from "../../../../../src/tui/modals/session-picker/picker-types.js"
 import { feedChat, feedProject } from "../../../../helpers/feed-projects.js"
 
 const project = feedProject("project", [])
@@ -27,7 +27,7 @@ function sessionRow(index: number): PickerSessionRow {
   }
 }
 
-function resultOf(rows: readonly PickerRow[]) {
+function resultOf(rows: readonly PickerRow[]): SessionPickerResult {
   return { rows, totalMatches: rows.length, capped: false, effectiveHighlightQuery: "", searchingMessages: false }
 }
 
@@ -379,9 +379,9 @@ describe("session picker scroll ownership", () => {
       await rendered.flush()
       expect(rendered.captureCharFrame()).toContain("5 results (showing first 2)")
 
-      setResult({ ...resultOf([]), searchingMessages: true })
+      setResult({ ...resultOf([]), searchingMessages: true, status: { text: "Searching messages…" } })
       await rendered.flush()
-      expect(rendered.captureCharFrame()).toContain("Searching messages...")
+      expect(rendered.captureCharFrame()).toContain("Searching messages…")
       expect(rendered.captureCharFrame()).not.toContain("No sessions yet")
       setResult(resultOf([]))
       await rendered.flush()

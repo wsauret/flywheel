@@ -1,9 +1,11 @@
+import { projectFilesFrom } from "../../../helpers/project-files.js"
 import type { createChildViewerOpener } from "../../../../src/tui/child-viewer/create-child-viewer-opener.js"
 import { createChatSubmissions } from "../../../../src/protocol/client/chat/chat-submissions.js"
+import { READING } from "../../../../src/protocol/runtime/reading.js"
 import type { SessionSurface } from "../../../../src/tui/hooks/state/sessions/create-session-surface.js"
 import type { WorkflowCards } from "../../../../src/tui/modules/workflows/cards.js"
 import { transcriptOf } from "../transcript/output-window/_output-window-transcript.js"
-import type { ChildSessionBodyProps } from "../../../../src/tui/child-viewer/child-session-body.js"
+import type { ChildSessionViewProps } from "../../../../src/tui/child-viewer/child-session-body.js"
 import type { ViewerComposerHost } from "../../../../src/tui/child-viewer/child-session-viewer.js"
 import { createComposerAttachSlot } from "../../../../src/tui/components/composer/attachments/create-composer-attach-slot.js"
 import { createKeymap } from "../../../../src/tui/terminal/keymap/keymap.js"
@@ -13,7 +15,7 @@ export const noWorkflowCards: WorkflowCards = {
   follow: () => ({ release: () => {} }), view: () => undefined, live: () => [], hold: () => ({ release: () => {} }), row: () => undefined,
   choices: () => undefined, choose: () => {}, interrupt: () => {}, resume: () => {}, restart: () => {}, openAgent: () => {},
   roleView: () => undefined,
-  configure: () => {}, models: { pendingLabel: () => undefined },
+  configure: () => {}, models: { pendingLabel: () => READING },
 }
 
 
@@ -29,7 +31,7 @@ export function viewerSurface(kind: "subagent" | "workflow-agent", overrides: Pa
       totalsLoading: false, totalCost: 0, totalBilledCost: 0, priceUnavailable: false,
       totalTokens: 0, contextPercent: 0, contextPromptTokens: 0, durationMs: 0,
     }),
-    detail: () => null, loadResult: () => undefined, transcript: transcriptOf([]), outputView: () => undefined,
+    detail: () => null, loadResult: () => undefined, transcript: transcriptOf([]), retry: () => {}, outputView: () => undefined,
     status: () => undefined, budget: () => undefined,
     pendingQuestion: () => undefined, streamingToolText: () => ({}), streamingOutputChars: () => 0,
     agentState: () => "idle", interruptible: () => false, activeSubagentCount: () => 0, waitingOnBackgroundWork: () => false,
@@ -39,12 +41,12 @@ export function viewerSurface(kind: "subagent" | "workflow-agent", overrides: Pa
   }
 }
 
-export function childBodyProps(): Pick<ChildSessionBodyProps, "layoutSlot" | "createProcessControls" | "sessionIntro" | "showThinking" | "diffColors" | "roleView" | "childStatus" | "ensureChildViews" | "modelLabel" | "onOpenModel" | "transcriptInView" | "onOpenBackground" | "followBackground"> {
+export function childBodyProps(): ChildSessionViewProps {
   return {
     layoutSlot: {},
     createProcessControls: () => ({ status: () => undefined, onDetach: () => {}, onStop: () => {} }),
     sessionIntro: { runtimeIdentity: () => ({ version: "test", buildId: null }), showBuild: () => false, projectRoot: () => "/repo", accountHome: "/home", userDataRoot: "/home/.flywheel",
-      branchName: () => undefined, modelLabel: () => undefined, profileName: () => undefined,
+      branchName: () => undefined, branchUpdating: () => false, modelLabel: () => undefined, profileName: () => undefined,
       fontTipDismissed: () => true, onOpenProfile: () => {}, moduleRows: () => [] },
     showThinking: () => false, diffColors: () => "theme", roleView: () => undefined, childStatus: () => ({ waitingOn: undefined }), ensureChildViews: () => {},
     modelLabel: () => undefined, onOpenModel: () => {}, transcriptInView: { show: () => {} }, onOpenBackground: () => {}, followBackground: () => () => {},
@@ -76,7 +78,7 @@ export function viewerComposer(overrides: Partial<ViewerComposerHost> = {}): Vie
     dispatchableNames: () => ["effort", "settings", "config", "set", "help", "resume"],
     commandFrequency: () => new Map([["settings", 3]]),
     history: { entries: () => ["earlier message"], add: () => {} },
-    projectFiles: async () => [],
+    projectFiles: projectFilesFrom(),
     clipboard: { copy: async () => "clipboard", readImage: async () => null }, attachSlot: createComposerAttachSlot(), report: () => {}, ...overrides,
   }
 }

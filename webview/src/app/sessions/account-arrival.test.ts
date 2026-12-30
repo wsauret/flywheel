@@ -1,38 +1,16 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
-import { encodeAccountFeedLine, type AccountFeedLine } from "../../../../src/protocol/rpc/account-feed.js"
 import { createAccountFeedReader } from "../../../../src/protocol/client/session/account-feed-reader.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import { catalogRow } from "../../../../tests/helpers/session-catalog.js"
 import { detailView } from "../../../../tests/helpers/runtime-views.js"
 import { feedChat, feedProject } from "../../../../tests/helpers/feed-projects.js"
-import type { AccountHostCapability } from "../../host.js"
+import { accountHost } from "./rows/account-host-fixture.js"
 
 const fixture: typeof import("../app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
 type Mounted = ReturnType<typeof fixture.mountAppReadiness>
 const find = (mounted: Mounted, name: string) => mounted.elements().find(node => String(node.properties.class).split(" ").includes(name))
-
-function accountHost() {
-  let send: (chunk: Uint8Array) => void = () => {}
-  let revoke = () => {}
-  const connections: AbortSignal[] = []
-  const account: AccountHostCapability = {
-    machineId: "m", machineName: "Machine", projectId: "project",
-    onRevoked(listener) { revoke = listener; return () => { revoke = () => {} } },
-    connect(onData, signal) {
-      connections.push(signal)
-      send = onData
-      return new Promise(resolve => { signal.addEventListener("abort", () => resolve(), { once: true }) })
-    },
-    async open() { throw new Error("Unexpected open") },
-    async forget() { throw new Error("Unexpected removal") },
-  }
-  return {
-    account, connections, revoke: () => revoke(),
-    publish(...lines: AccountFeedLine[]) { send(new TextEncoder().encode(lines.map(encodeAccountFeedLine).join(""))) },
-  }
-}
 
 test("the phone adds from Start in but Back cancels an open from the fixed bar", async () => {
   const host = accountHost()
@@ -66,13 +44,13 @@ test("the phone adds from Start in but Back cancels an open from the fixed bar",
     list.scrollTop = 45
     bar.click()
     await Bun.sleep(1)
-    assert.match(mounted.text(), /Could not read the project list/)
+    assert.match(mounted.text(), /Could not read the project list: Unavailable/)
     const button = (label: string) => {
       const node = mounted.elements().find(item => item.tag === "button" && mounted.textOf(item).includes(label))
       assert.ok(node, label)
       return node
     }
-    button("Try again").click()
+    button("Retry").click()
     await Bun.sleep(1)
     assert.match(mounted.text(), /Projects.*projectin your list.*data.*Create new project.*tools/)
     const tools = button("tools")
@@ -330,7 +308,7 @@ test("the attached chat stays findable while the machine list loads", () => {
   try {
     const screen = find(mounted, "screen-sessions")
     assert.ok(screen)
-    assert.doesNotMatch(mounted.textOf(screen), /0 projects/)
+    assert.doesNotMatch(mounted.textOf(screen), /0 projects|Loading/)
     const row = find(mounted, "session-title")
     assert.ok(row)
     assert.equal(mounted.textOf(row), "Chat")
@@ -368,7 +346,7 @@ for (const named of [true, false]) {
       const own = [row("chat:project/chat"), row("chat:project/chat-1")]
       assert.ok(row("chat:other/away") === away && heading() === title, "another project's rows stay")
       assert.ok(away.ownerDocument.activeElement === away)
-      assert.doesNotMatch(mounted.text(), /Reading sessions/)
+      assert.doesNotMatch(mounted.text(), /Reading…/)
       if (named) assert.match(mounted.textOf(find(mounted, "session-list")!), /project.*Chat.*other.*away/)
 
       host.publish(

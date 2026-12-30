@@ -1,5 +1,5 @@
 import { MONEY_SPENT, SUBSCRIPTION_VALUE } from "../session/budget-protocol-types.js"
-import type { RuntimeAuthStatusScope, RuntimeAuthView } from "../auth/auth-status-protocol-types.js"
+import type { RuntimeAuthView } from "../auth/auth-status-protocol-types.js"
 import { paidModeAwaitsAnswer } from "../auth/subscription-spend-consent-protocol-types.js"
 import { Schema } from "effect"
 import { reportedUsageFraction, SubscriptionUsageMetricSchema, SubscriptionUsageSpendSourceSchema } from "../../infra/providers/llm/usage/subscription-usage.js"
@@ -7,14 +7,18 @@ import { RequestPurposeSchema, type RequestPurpose } from "../../infra/providers
 import { RuntimeAuthStatusScopeSchema } from "../auth/auth-status-protocol-schemas.js"
 import { defineProtocolModule, defineProtocolMutation, defineProtocolQuery, type ModuleRow } from "../protocol-module.js"
 import { formatGenerationSpeed, GenerationStatisticsSchema, type GenerationStatistics } from "../session/generation-statistics.js"
+import { newerWords, type Ellipsis } from "../runtime/reading.js"
 
 
 export const USAGE_HISTORY_RANGES = ["24h", "7d", "Month", "All"] as const
 export type UsageHistoryRange = (typeof USAGE_HISTORY_RANGES)[number]
 
+/** The authority incarnation that metadata states while the ledger does not open, which no ledger has. */
+export const USAGE_LEDGER_UNAVAILABLE = "unavailable"
+
 export type UsageProtocolMetadata = typeof UsageProtocolMetadataSchema.Type
 
-/** Current usage revision without aggregating recorded activity or checking providers. */
+/** Current usage revision, and whether a provider check has ended, without aggregating recorded activity or checking providers. */
 export interface UsageMetadataResult extends UsageProtocolMetadata { readonly kind: "usage.metadata" }
 
 export type UsageTokens = typeof UsageTokensSchema.Type
@@ -41,6 +45,9 @@ export type UsageAccountSource = typeof UsageAccountSourceSchema.Type
 
 export interface UsageAccountsResult extends UsageProtocolMetadata {
   readonly kind: "usage.accounts"
+  /** The ledger does not open now, and the activity and quota accounting are those that it gave at this time. Absent while
+   *  it answers, and when it never did, which reads `ledger-unavailable`. */
+  readonly ledgerHeldFrom?: number
   readonly sources: readonly UsageAccountSource[]
 }
 
@@ -254,12 +261,7 @@ export interface UsageHistoryResult extends UsageProtocolMetadata {
   readonly sources: readonly UsageHistorySource[]
 }
 
-export interface UsageAccountsQuery { readonly scope: RuntimeAuthStatusScope; readonly asOf?: number; readonly freshnessMs?: number }
-export interface UsageSpendQuery { readonly scope: RuntimeAuthStatusScope; readonly range?: UsageHistoryRange; readonly asOf?: number }
-export interface UsageHistoryQuery { readonly scope: RuntimeAuthStatusScope; readonly range: UsageHistoryRange; readonly asOf?: number }
-export interface UsageOpenMutation { readonly scope: RuntimeAuthStatusScope; readonly freshnessMs?: number }
 export type UsageMutationResult = { readonly ok: true; readonly usage: UsageProtocolMetadata } | { readonly ok: false; readonly error: string }
-export interface UsageApplyResetMutation { readonly scope: RuntimeAuthStatusScope; readonly sourceId: string; readonly authorityIncarnation: string; readonly revision: number; readonly redeemRequestId: string }
 export type UsageApplyResetResult = { readonly kind: "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed" | "uncertain" | "stale" }
 
 
@@ -274,6 +276,9 @@ const UsageProtocolMetadataSchema = Schema.Struct({
   revision: NonNegativeInt,
   generation: NonNegativeInt,
   asOf: NonNegativeInt,
+  /** No provider check has answered for the accounts of `generation` yet. A check that fails or finds nothing new ends
+   *  this without a new revision. */
+  checking: Schema.optionalKey(Schema.Literal(true)),
 })
 
 const UsageTokensSchema = Schema.Struct({ input: NonNegativeInt, output: NonNegativeInt, cacheRead: NonNegativeInt, cacheWrite: NonNegativeInt, reasoning: NonNegativeInt, total: NonNegativeInt })
@@ -310,7 +315,9 @@ const UsageQuotaAccountingSchema = Schema.Union([
   Schema.Struct({ state: Schema.Literal("ledger-unavailable") }),
   Schema.Struct({ state: Schema.Literal("window-unavailable") }),
 ])
-const UsageSubscriptionObservationBaseSchema = Schema.Struct({ plan: Schema.optionalKey(Schema.String), tier: Schema.optionalKey(Schema.String), providerStatus: ProviderStatusSchema, observedAtMs: NonNegativeInt, metrics: Schema.Array(SubscriptionUsageMetricSchema), spendSources: Schema.Array(SubscriptionUsageSpendSourceSchema) })
+const UsageSubscriptionObservationBaseSchema = Schema.Struct({ plan: Schema.optionalKey(Schema.String), tier: Schema.optionalKey(Schema.String), providerStatus: ProviderStatusSchema, observedAtMs: NonNegativeInt, metrics: Schema.Array(SubscriptionUsageMetricSchema), spendSources: Schema.Array(SubscriptionUsageSpendSourceSchema),
+  /** The last saved reading, which no check has confirmed since the profile's accounts changed. A reset waits for that check. */
+  checking: Schema.optionalKey(Schema.Literal(true)) })
 const UsageSubscriptionObservationSchema = Schema.Union([
   UsageSubscriptionObservationBaseSchema.pipe(Schema.fieldsAssign({ state: Schema.Literal("supported") })),
   UsageSubscriptionObservationBaseSchema.pipe(Schema.fieldsAssign({ state: Schema.Literal("stale"), message: Schema.optionalKey(Schema.String) })),
@@ -329,7 +336,7 @@ const UsageAccountSourceSchema = Schema.Union([
   UsageAccountSourceBaseSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("subscription"), quotaAccounting: UsageQuotaAccountingSchema, observation: UsageSubscriptionObservationSchema, bankedResets: Schema.optionalKey(UsageBankedResetsSchema), allowanceCap: Schema.optionalKey(UsageAllowanceCapSchema) })),
   UsageAccountSourceBaseSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("metered"), spendMode: Schema.Literals(["direct_api", "aggregator"]), observation: Schema.optionalKey(UsageSubscriptionObservationSchema) })),
 ])
-const UsageAccountsResultSchema: Schema.Codec<UsageAccountsResult> = UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("usage.accounts"), sources: Schema.Array(UsageAccountSourceSchema) }))
+const UsageAccountsResultSchema: Schema.Codec<UsageAccountsResult> = UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("usage.accounts"), ledgerHeldFrom: Schema.optionalKey(NonNegativeInt), sources: Schema.Array(UsageAccountSourceSchema) }))
 
 const UsageSpendSourceBaseSchema = Schema.Struct({ identity: Schema.optionalKey(Schema.NonEmptyString), sourceId: Schema.NonEmptyString, label: Schema.NonEmptyString, active: Schema.Boolean, spendModes: Schema.Array(SpendModeSchema), ...UsageCoverageCountsFields, tokens: UsageTokensSchema, estimatedBilledUsd: NonNegativeFinite, includedValueUsd: NonNegativeFinite, priceUnavailable: Schema.Boolean, models: Schema.Array(UsageModelSummarySchema) })
 const UsageSpendSourceSchema = Schema.Union([
@@ -391,10 +398,10 @@ export const subscriptionUsageProtocol = defineProtocolModule({
   ],
 })
 
-/** Current-month spend as one declarative status row. A missing authority
- *  contributes no reading, so unavailable accounting never appears as zero. */
+/** Current-month spend as one declarative status row. A missing reading has no
+ *  row, so unavailable accounting never appears as zero. */
 export function subscriptionUsageStatusRows(result: UsageSpendResult | undefined): readonly ModuleRow[] {
-  if (!result || result.authorityIncarnation === "unavailable") return []
+  if (!result) return []
   return [{ id: "subscription-usage", label: "Usage", value: `$${result.estimatedBilledUsd.toFixed(2)} this month`, action: { kind: "surface", id: USAGE_SURFACE } }]
 }
 
@@ -414,24 +421,63 @@ export interface UsageStatusLine {
 }
 
 /** What the usage status line says, in every client (PI-MODEL-010): the time
- *  of the reading on screen, that it refreshes, or that an update is delayed
- *  or a refresh failed. A delay or failure never replaces the reading's time,
- *  and only a failure the person caused reads as a warning. `waiting` is the
- *  client's text for a view without its first reading, and `ellipsis` its
- *  ellipsis glyph. */
-export function usageStatusLine(input: { readonly loading: boolean; readonly asOf: number | undefined; readonly failure: UsageReadFailure | undefined; readonly waiting: string; readonly ellipsis: string }): UsageStatusLine {
-  const { asOf, failure } = input
-  if (input.loading) return { text: asOf === undefined ? input.waiting : `Refreshing${input.ellipsis}`, tone: "muted" }
+ *  of the reading on screen, with its day unless that is today, that it
+ *  updates, or that an update is delayed or a refresh failed. A delay or
+ *  failure never replaces the reading's time, and only a failure the person
+ *  caused reads as a warning. `waiting` is the
+ *  client's text for a view without its first reading, `ellipsis` its
+ *  ellipsis glyph, and `heldFrom` is what `usageHeldFrom` says of the accounts. */
+export function usageStatusLine(input: { readonly loading: boolean; readonly asOf: number | undefined; readonly heldFrom?: number | undefined; readonly failure: UsageReadFailure | undefined; readonly waiting: string; readonly ellipsis: Ellipsis }): UsageStatusLine {
+  const asOf = input.heldFrom ?? input.asOf
+  const failure = input.failure ?? (input.heldFrom === undefined ? undefined : { kind: "delayed" as const })
+  if (input.loading) return { text: asOf === undefined ? input.waiting : newerWords("reading", input.ellipsis), tone: "muted" }
   if (asOf === undefined) {
     if (failure?.kind === "failed") return { text: "Could not read usage", tone: "warning", detail: failure.cause.split("\n", 1)[0] ?? failure.cause }
     // A delayed first read is still a wait: the next check, or the connection's recovery, reads again.
     return { text: failure === undefined ? "" : input.waiting, tone: "muted" }
   }
-  const time = `As of ${new Date(asOf).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
+  const day = new Date(asOf).toDateString() === new Date().toDateString() ? "" : `${shortDate(asOf)}, `
+  const time = `As of ${day}${new Date(asOf).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
   if (failure === undefined) return { text: time, tone: "muted" }
   return failure.kind === "delayed" ? { text: `${time} · update delayed`, tone: "muted" } : { text: `${time} · refresh failed`, tone: "warning" }
 }
 
+/** The oldest time that a part of `accounts` holds from, while the ledger does not open or no check has confirmed a reading
+ *  for the present accounts. Undefined while nothing in it is held. */
+export function usageHeldFrom(accounts: UsageAccountsResult): number | undefined {
+  const times = accounts.sources.flatMap(({ observation }) => observation !== undefined && "checking" in observation && observation.checking ? [observation.observedAtMs] : [])
+  if (accounts.ledgerHeldFrom !== undefined) times.push(accounts.ledgerHeldFrom)
+  return times.length === 0 ? undefined : Math.min(...times)
+}
+
+/** Whether a banked reset of `source` waits. The runtime refuses one that was reviewed on a reading that no check
+ *  confirmed, or that the ledger did not give. */
+export function usageResetWaits(accounts: UsageAccountsResult, source: UsageAccountSource): boolean {
+  const { observation } = source
+  return accounts.authorityIncarnation === USAGE_LEDGER_UNAVAILABLE || (observation !== undefined && "checking" in observation && observation.checking === true)
+}
+
+/** Decides for one open surface when what the runtime states of its usage asks for another read. */
+export function createUsageLedgerWatch() {
+  /** Whether the ledger did not open when it was last asked. */
+  let down = false
+  const stateOf = ({ profileId, authorityIncarnation, revision, generation, checking }: UsageProtocolMetadata) => JSON.stringify([profileId, authorityIncarnation, revision, generation, checking])
+  return {
+    /** `shown` is the reading on screen, or undefined when its newest read failed. A failed read is tried again once when
+     *  the ledger is back. Any other failure stays until the person acts. */
+    asksRead(next: UsageProtocolMetadata, shown: UsageProtocolMetadata | undefined): boolean {
+      const wasDown = down
+      down = next.authorityIncarnation === USAGE_LEDGER_UNAVAILABLE
+      return shown === undefined ? wasDown && !down : stateOf(next) !== stateOf(shown)
+    },
+  }
+}
+
+/** The auth view whose paid-use words belong to `accounts`. They are of one profile, so the words of the profile that was
+ *  left stay beside its accounts until the next accounts arrive. */
+export function usageAuthOf(previous: RuntimeAuthView | undefined, next: RuntimeAuthView | undefined, accounts: UsageAccountsResult | undefined): RuntimeAuthView | undefined {
+  return previous?.profile.id === accounts?.profileId && next?.profile.id !== accounts?.profileId ? previous : next
+}
 
 /** Usage history as every client draws it: one series per window the
  *  provider still reports that saw use in the range, and spend over the

@@ -6,17 +6,20 @@ import { useTheme } from "@tui/context/theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
 import { MODAL_FRAME_CHROME_ROWS, ModalFrame } from "@tui/components/modal/modal-frame"
 import { MODAL_CONTROL_COPY, MODAL_FRAME_WIDTHS } from "@tui/components/modal/modal-copy"
+import type { FrameReading } from "@tui/components/modal/reading-view"
 import { ModalFooter } from "@tui/components/modal/modal-footer"
 import { useListSelectionReveal } from "@tui/components/modal/scroll/use-list-selection-reveal"
 import { Key } from "@solid-primitives/keyed"
 import { createEffect, createSignal } from "solid-js"
 import { statusRowKey, type StatusRow } from "./status-modal-types.js"
-import { BOLD } from "../terminal/text-attributes.js"
+import { BOLD, HIDDEN } from "../terminal/text-attributes.js"
 import { KERNEL_COMMAND_NAMES } from "../../protocol/commands/command-names.js"
 
 interface StatusModalProps {
   rows: readonly StatusRow[]
   cursor: number
+  /** The reading behind the rows of the modules, which the frame's border speaks for. */
+  reading?: FrameReading | undefined
   onClose: () => void
   onRowClick: (rowIndex: number) => void
 }
@@ -46,7 +49,7 @@ export function StatusModal(props: StatusModalProps) {
   const labelColumn = (): number => Math.max(12, ...props.rows.map((row) => row.label.length + 1))
 
   return (
-    <ModalFrame title={KERNEL_COMMAND_NAMES.status} width={modalWidth()} onClose={() => props.onClose()} gap={FRAME_GAP}>
+    <ModalFrame title={KERNEL_COMMAND_NAMES.status} width={modalWidth()} reading={props.reading} onClose={() => props.onClose()} gap={FRAME_GAP}>
       <scrollbox ref={setViewport} maxHeight={listMaxHeight()} contentOptions={{ minHeight: 0 }} scrollbarOptions={{ visible: false }}>
         <Key each={props.rows} by={statusRowKey}>
           {(row, index) => (
@@ -57,13 +60,14 @@ export function StatusModal(props: StatusModalProps) {
               backgroundColor={props.cursor === index() ? theme.backgroundElement : undefined}
               onMouseDown={() => props.onRowClick(index())}
             >
-              <text width={labelColumn()} flexShrink={0} fg={row().tone === "warning" ? theme.warning : theme.text} attributes={BOLD}>{row().label}</text>
+              <text width={labelColumn()} flexShrink={0} fg={row().waits ? theme.textMuted : row().tone === "warning" ? theme.warning : theme.text} attributes={BOLD}>{row().label}</text>
               <text ref={(el: TextRenderable) => {
                 createEffect(() => {
-                  const { value, action, hint } = row()
+                  const { value, action, hint, waits } = row()
                   el.content = new StyledText([
                     stFg(theme.textMuted)(value),
-                    ...(action?.kind === "command" ? [stFg(theme.primary)(`  /${action.id}`)] : []),
+                    // A row that waits offers no command. The hidden words keep their cells, so the row wraps as before.
+                    ...(action?.kind === "command" ? [waits ? { ...stFg(theme.textMuted)(`  /${action.id}`), attributes: HIDDEN } : stFg(theme.primary)(`  /${action.id}`)] : []),
                     // A multi-line hint reads as one paragraph here and line by line in the web sheet.
                     ...(hint === undefined ? [] : [stFg(theme.textMuted)(`  ${hint.replace(/\n/g, " · ")}`)]),
                   ])

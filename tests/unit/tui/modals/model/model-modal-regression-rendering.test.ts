@@ -1,4 +1,4 @@
-import { READING } from "../../../../../src/protocol/client/reading.js";
+import { arriving } from "../../../../../src/protocol/runtime/reading.js";
 import { currentHeld } from "../../../../helpers/current-held.js"
 import { describe, expect, test } from "bun:test";
 import { markerKeyText, modelAssignmentText, modelLabelColumn, modelText, providerChainText } from "../../../../../src/tui/modals/model/model-modal-text.js";
@@ -185,7 +185,7 @@ test("the picker says it is loading, then opens with the current row in view", a
   }));
   const [state, setState] = createSignal<ModelModalState>({
     view: { kind: "models", displayLabel: "build", direct: true }, scope: "session", contentScope: "session", scopeToggleAvailable: false,
-    assignmentItems: [], modelOptions: [], highestInputPrice: 0, query: "", pendingEfforts: new Map(), cursor: 0, navigationRevision: 0, reading: READING, confirmReset: false,
+    assignmentItems: [], modelOptions: [], highestInputPrice: 0, query: "", pendingEfforts: new Map(), cursor: 0, navigationRevision: 0, reading: arriving<never>(undefined), confirmReset: false,
   });
   const result = await testRender(() => createComponent(ThemeProvider, {
     mode: "dark",

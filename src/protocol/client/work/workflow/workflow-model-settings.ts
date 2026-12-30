@@ -11,6 +11,7 @@ import { modelSeatLabel } from "../../../auth/role-protocol-types.js"
 import type { RuntimeAuthView } from "../../../auth/auth-status-protocol-types.js"
 import type { RuntimeClient } from "../../../runtime/app-service-types.js"
 import type { WorkflowTree } from "../../../session/workflow-view-protocol-types.js"
+import { READING, type Reading } from "../../../runtime/reading.js"
 import { workflowSection, type WorkflowSection } from "./workflow-outline.js"
 
 /** How a run-wide choice affects sessions that have already started. */
@@ -87,11 +88,12 @@ export function catalogRevision(auth: RuntimeAuthView): string {
 /** The model settings of the runs that cards show, which name the pair that
  *  each agent that has not started will start with. */
 export interface WorkflowModelSettingsCache {
-  /** The pair that the agents of record `definitionId` start with, or
-   *  undefined until the run's settings were read once. A run is read the
-   *  first time a card asks, and again each time its held detail changes
-   *  its settings or the catalog of its profile. */
-  pendingLabel(run: WorkflowModelSettingsRun | null | undefined, definitionId: string | undefined): string | undefined
+  /** The pair that the agents of record `definitionId` start with. It is
+   *  unread until the run's settings were read once, and a ready undefined
+   *  when they give the record no pair. A run is read the first time a card
+   *  asks, and again each time its held detail changes its settings or the
+   *  catalog of its profile. The last answer stays while that read runs. */
+  pendingLabel(run: WorkflowModelSettingsRun | null | undefined, definitionId: string | undefined): Reading<string | undefined>
 }
 
 /** The cache with the read that a card's first frame needs before it asks. */
@@ -127,11 +129,13 @@ export function createWorkflowModelSettingsCache(client: Pick<RuntimeClient, "qu
   return {
     ensure,
     pendingLabel(run, definitionId) {
-      if (!run || definitionId === undefined) return undefined
+      if (!run || definitionId === undefined) return READING
       signal.track()
       ensure(run)
-      const row = held.get(run.workflowId)?.settings?.records.get(definitionId)
-      return row === undefined ? undefined : modelSeatLabel(row)
+      const settings = held.get(run.workflowId)?.settings
+      if (settings === undefined) return READING
+      const row = settings.records.get(definitionId)
+      return { kind: "ready", value: row === undefined ? undefined : modelSeatLabel(row) }
     },
   }
 }

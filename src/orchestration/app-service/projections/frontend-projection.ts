@@ -18,7 +18,7 @@ import type {
 import type { RuntimeSummaryProjection } from "./catalog/runtime-summary-projection.js"
 import type { WaitActivity } from "./catalog/wait-activity.js"
 import { isTurnAtRest } from "../../../protocol/runtime/app-service-types.js"
-import { workingStep } from "../../../protocol/client/session/working-step.js"
+import { workingStep } from "./catalog/working-step.js"
 
 const DEFAULT_MAX_SNAPSHOT_HZ = 20
 

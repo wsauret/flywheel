@@ -2,7 +2,7 @@
 
 import { createContext, createMemo, createSignal, onCleanup, Show, useContext, type Accessor, type JSX } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
-import { newerOf, type Held, type Unanswered } from "../../../protocol/client/reading.js"
+import { arriving, firstReadFailure, firstReadWords, newerWords, newestAttempt, type Held, type Unanswered } from "../../../protocol/runtime/reading.js"
 import { useTheme } from "../../context/theme.js"
 import { displayWidth, truncateToWidth } from "../../terminal/text.js"
 import { Button } from "../controls/button.js"
@@ -16,47 +16,42 @@ export interface FrameReading {
   readonly retryHotkey: string
 }
 
-/** What the border says of one reading, with the key that reads it again after a failure. */
-interface Mark {
-  readonly says: Accessor<Unanswered | undefined>
-  /** The words before the reason of a failure. */
-  readonly lead: Accessor<string>
-  readonly retryHotkey: Accessor<string>
-}
 /** The least columns that the words before a reason leave to a reason. In a narrower frame the reason stands alone. */
 const LEAST_REASON_CELLS = 16
-const NOT_UPDATED = "Not updated: "
-const ReadingMarks = createContext<(mark: Mark) => void>()
+const ReadingMarks = createContext<(reading: Accessor<FrameReading | undefined>) => void>()
 
 /** What one frame's border says of its readings, in words of at most `room()` columns. Each `ReadingView` of the body
- *  reports what stands beside its content. `own` is the reading behind a body that draws content without it, such as rows
- *  that also hold other values, so the border speaks for it whole and no notice moves the body. A failure gives its reason
- *  and its key, and only the reason gives way in a narrow frame. */
+ *  reports its reading while that has content. `own` is the reading behind a body that draws content without it, such as
+ *  rows that also hold other values, so the border speaks for it whole and no notice moves the body. */
 export function createReadingMarks(room: Accessor<number>, own: Accessor<FrameReading | undefined>) {
-  const [marks, setMarks] = createSignal<readonly Mark[]>([])
-  const ownMark: Mark = {
-    says: () => { const held = own()?.of; return held === undefined || held.kind === "idle" ? undefined : held.kind === "ready" ? held.newer : held },
-    lead: () => own()?.of.kind === "ready" ? NOT_UPDATED : `Could not read ${own()?.what}: `,
-    retryHotkey: () => own()?.retryHotkey ?? "",
-  }
-  const all = () => [ownMark, ...marks()]
-  const says = (kind: Unanswered["kind"]) => all().some((mark) => mark.says()?.kind === kind)
-  const add = (mark: Mark): void => {
+  const [marks, setMarks] = createSignal<readonly Accessor<FrameReading | undefined>[]>([own])
+  // Solid compiles a prop such as `reading={held && {...}}` to give false without a reading, whatever its type says.
+  const readings = () => marks().flatMap((mark) => mark() || [])
+  const says = (kind: Unanswered["kind"]) => readings().some(({ of }) => newestAttempt(of)?.kind === kind)
+  const add = (mark: Accessor<FrameReading | undefined>): void => {
     setMarks((held) => [...held, mark])
     onCleanup(() => setMarks((held) => held.filter((entry) => entry !== mark)))
   }
   const failure = createMemo(() => {
-    for (const mark of all()) {
-      const said = mark.says()
-      if (said?.kind === "failed") return failureWords(mark.lead(), errorMessage(said.cause), mark.retryHotkey(), room())
+    for (const reading of readings()) {
+      const words = readingFailure(reading, room())
+      if (words !== undefined) return words
     }
     return undefined
   })
-  const words = createMemo(() => failure() ?? (says("reading") ? "Updating..." : says("delayed") ? "Update delayed" : undefined))
+  const words = createMemo(() => failure() ?? newerWords(says("reading") ? "reading" : says("delayed") ? "delayed" : undefined, "..."))
   return {
     words,
     Provider: (props: { readonly children: JSX.Element }) => <ReadingMarks.Provider value={add}>{props.children}</ReadingMarks.Provider>,
   }
+}
+
+/** What a border says of a reading whose newest read failed, in at most `room` columns, or undefined when it did not
+ *  fail. It gives the reason and the key that reads again, and only the reason gives way in a narrow frame. */
+export function readingFailure({ of, what, retryHotkey }: FrameReading, room: number): string | undefined {
+  const newest = newestAttempt(of)
+  if (newest?.kind !== "failed") return undefined
+  return failureWords(of.kind === "ready" ? "Not updated: " : `Could not read ${what}: `, errorMessage(newest.cause), retryHotkey, room)
 }
 
 function failureWords(lead: string, cause: string, hotkey: string, room: number): string {
@@ -86,17 +81,22 @@ export function ReadingView<Value>(props: {
   readonly children: (value: Accessor<Value>) => JSX.Element
 }): JSX.Element {
   const { theme } = useTheme()
-  useContext(ReadingMarks)?.({ says: () => newerOf(props.of), lead: () => NOT_UPDATED, retryHotkey: () => props.retry.hotkey })
-  const failure = createMemo(() => props.of.kind === "failed" ? errorMessage(props.of.cause) : undefined)
+  useContext(ReadingMarks)?.(createMemo(() => props.of.kind === "ready" ? { of: props.of, what: props.what, retryHotkey: props.retry.hotkey } : undefined))
+  const failure = createMemo(() => props.of.kind === "failed" ? firstReadFailure(props.what, props.of.cause) : undefined)
   const ready = createMemo(() => props.of.kind === "ready" ? props.of : undefined)
   const loading = () => props.of.kind === "reading" || props.of.kind === "delayed"
   return <>
     <Show when={failure()}>{(message) => <>
-      <text fg={theme.error} wrapMode="word">{`Could not read ${props.what}: ${message()}`}</text>
+      <text fg={theme.error} wrapMode="word">{message()}</text>
       <Button label="Retry" hotkey={props.retry.hotkey} onPress={() => props.retry.run()} />
     </>}</Show>
-    <Show when={loading()}><text fg={theme.textMuted}>{`Loading ${props.what}...`}</text></Show>
+    <Show when={loading()}><text fg={theme.textMuted}>{firstReadWords(`Loading ${props.what}`, "...")}</text></Show>
     <Show when={props.of.kind === "idle"}>{props.idle}</Show>
     <Show when={ready()}>{(held) => props.children(() => held().value)}</Show>
   </>
+}
+
+/** Draws a module view that the client follows. Its cursor reads again by itself, so there is nothing to retry. */
+export function ModuleView<View>(props: { readonly of: View | null | undefined; readonly what: string; readonly children: (view: Accessor<View>) => JSX.Element }): JSX.Element {
+  return <ReadingView of={arriving(props.of ?? undefined)} what={props.what} retry={{ hotkey: "", run: () => {} }}>{props.children}</ReadingView>
 }

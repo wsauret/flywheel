@@ -86,7 +86,8 @@ describe("AuthModal browser login view", () => {
       await result.renderOnce()
       const after = result.captureCharFrame()
       expect(after).toContain("Finishing login…")
-      expect(after).not.toContain("Code or address")
+      // The field keeps its place, so nothing moves while the login is checked.
+      expect(after.split("\n").slice(1)).toEqual(frame.split("\n").slice(1))
     } finally {
       result.renderer.destroy()
     }
@@ -128,11 +129,12 @@ describe("AuthModal browser login view", () => {
       expect(prose()).toContain("Claude refused this token.")
       expect(color("Claude refused")?.equals(theme.error)).toBe(true)
       expect(prose()).toContain("Code or address")
+      const refused = result.captureCharFrame().split("\n").slice(1)
 
       setView({ ...login, refusal: "Claude refused this token.", submitted: true })
       await result.renderOnce()
       expect(prose()).toContain("Finishing login…")
-      expect(prose()).not.toContain("Claude refused")
+      expect(result.captureCharFrame().split("\n").slice(1)).toEqual(refused)
     } finally {
       result.renderer.destroy()
     }

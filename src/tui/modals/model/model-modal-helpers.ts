@@ -1,8 +1,8 @@
+import { offersRetry } from "../../../protocol/runtime/reading.js"
 import { workflowModelPhaseHeading, workflowModelRowLabel, type WorkflowModelSettings } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
 import type { ModelAssignmentRow, ModelOptionRow } from "../../../protocol/auth/model-assignment-protocol-types.js"
 import { DEFAULT_ROLES, parentRoleId, ROLE_GROUP_ORDER } from "../../../orchestration/config/roles.js"
 import type { ModelAssignmentContent, ModelAssignmentItem, ModelModalState } from "./model-modal-types.js"
-import { offersRetry } from "../../components/modal/reading-retry.js"
 import { flattenModalDisclosureTree, type ModalDisclosureNode } from "./modal-disclosure.js"
 
 export function buildModelModalItems(

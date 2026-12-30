@@ -1,11 +1,13 @@
-import type { Renderable, ScrollBoxRenderable } from "@opentui/core"
+import { untrack } from "solid-js"
+import type { Renderable, ScrollBoxRenderable, TextRenderable } from "@opentui/core"
 import type { ScrollPreserveChannel } from "../../context/transcript/scroll-preserve.js"
 import type { HeightIndex } from "./create-height-index.js"
 import type { MountedRowRegistry, TranscriptScrollState } from "./output-window-scroll.js"
 
 type ReadingPosition = Pick<TranscriptScrollState, "offset" | "anchor" | "textPosition" | "textDepth">
 
-interface RowHold extends Pick<ScrollPreserveChannel, "holdRow" | "standIn"> {
+interface RowHold {
+  readonly channel: Omit<ScrollPreserveChannel, "preserveScroll">
   /** Ends the pending requests: the reader or a landing chose another place. */
   clear(): void
   /** Ends the pending requests and, when `apply` holds, places `reading` for
@@ -16,8 +18,10 @@ interface RowHold extends Pick<ScrollPreserveChannel, "holdRow" | "standIn"> {
 /** Places a reader's view for a change that text alone cannot hold, such as
  *  calls that fold into a line. A request lasts one frame. `viewRows` answers
  *  the height of the view while its reader is away from the tail. */
-export function createRowHold(mounted: MountedRowRegistry | undefined, reading: ReadingPosition, viewRows: () => number | undefined): RowHold {
-  type Request = { readonly row: Renderable; readonly depth: number }
+export function createRowHold(mounted: MountedRowRegistry | undefined, reading: ReadingPosition, viewRows: () => number | undefined, recapture: () => void): RowHold {
+  type Request =
+    | { readonly row: Renderable; readonly depth: number }
+    | { readonly row: TextRenderable; readonly depth: number; readonly line: number }
   let held: Request | undefined
   let heading: Renderable | undefined
 
@@ -40,18 +44,34 @@ export function createRowHold(mounted: MountedRowRegistry | undefined, reading: 
 
   return {
     clear,
-    holdRow(row) {
-      const rows = viewRows()
-      const depth = depthOf(row)
-      // Above the view, the reader's own text holds the place: rows of `row`
-      // that wrap anew above the top would move it.
-      if (rows !== undefined && depth !== undefined && depth >= 0 && depth < rows) held = { row, depth }
-    },
-    standIn(row, covers) {
-      if (viewRows() === undefined) return
-      const text = reading.textPosition?.text?.deref()
-      // Several headings can form at once. Use the one that took this call.
-      if (text && covers(text) && readingStands()) heading = row
+    channel: {
+      readingLine(text) {
+        const rows = viewRows()
+        if (rows === undefined) return undefined
+        if (reading.textPosition?.text?.deref() === text) return reading.textPosition.sourceLine
+        const depth = depthOf(text)
+        return depth !== undefined && depth >= 0 && depth < rows ? 0 : undefined
+      },
+      moveReadingLine(text, line) {
+        if (reading.textPosition?.text?.deref() === text) reading.textPosition = { ...reading.textPosition, sourceLine: line }
+        else {
+          const depth = depthOf(text)
+          if (depth !== undefined) held = { row: text, depth, line }
+        }
+      },
+      holdRow(row) {
+        const rows = untrack(viewRows)
+        const depth = depthOf(row)
+        // Above the view, the reader's own text holds the place: rows of `row`
+        // that wrap anew above the top would move it.
+        if (rows !== undefined && depth !== undefined && depth >= 0 && depth < rows) held = { row, depth }
+      },
+      standIn(row, covers) {
+        if (untrack(viewRows) === undefined) return
+        const text = reading.textPosition?.text?.deref()
+        // Several headings can form at once. Use the one that took this call.
+        if (text && covers(text) && readingStands()) heading = row
+      },
     },
     take(apply) {
       const above = heading
@@ -68,6 +88,14 @@ export function createRowHold(mounted: MountedRowRegistry | undefined, reading: 
       }
       const top = request && mounted.contentRow(request.row)
       if (request === undefined || top === undefined) return false
+      if ("line" in request) {
+        // Earlier lines can displace even the block at the top. Keep the visible output and anchor the new top.
+        const visual = request.row.lineInfo.lineSources.indexOf(request.line)
+        if (visual < 0) return false
+        reading.offset = Math.max(0, top + visual - request.depth)
+        recapture()
+        return true
+      }
       reading.offset = Math.max(0, top - request.depth)
       // The reader's text moves with the view. Capturing it again would walk every earlier call of the group.
       const textRow = reading.textPosition && mounted.resolveText(blockIndex, reading.textPosition)

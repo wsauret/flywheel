@@ -7,7 +7,8 @@ import { workflowLiveCursor, workflowViewCursor } from "../../../../src/protocol
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import { fakeLanes } from "../../../../tests/helpers/fake-lanes.js"
 import { plainAgentTree } from "../../../../tests/helpers/workflow-view.js"
-import { createWorkflowInspections, type WorkflowReading } from "../../modules/workflows/inspection.js"
+import { hold, IDLE } from "../../../../src/protocol/runtime/reading.js"
+import { createWorkflowInspections, planOf, type WorkflowReading } from "../../modules/workflows/inspection.js"
 
 const settle = () =>
   new Promise<void>((resolve) => {
@@ -41,12 +42,12 @@ test("a workflow ignores stale patches, advances its attempts in order, then cle
   try {
     await settle()
     emit({ type: "patch", patch: { cursor, position: 99, prevPosition: 98, payload: { kind: "workflow_view.updated", workflowView: view([], "idle") } } })
-    assert.deepEqual(reading?.view, initial)
+    assert.deepEqual(reading && planOf(reading), initial)
     const updated = view([attempt("plan", "completed"), attempt("build", "running")])
     emit({ type: "patch", patch: { cursor, position: 101, prevPosition: 100, payload: { kind: "workflow_view.updated", workflowView: updated } } })
-    assert.deepEqual(reading?.view, updated)
+    assert.deepEqual(reading && planOf(reading), updated)
     emit({ type: "patch", patch: { cursor, position: 102, prevPosition: 101, payload: { kind: "workflow_view.removed" } } })
-    assert.equal(reading?.view, undefined)
+    assert.equal(reading && planOf(reading), undefined)
   } finally { inspections.dispose() }
 })
 
@@ -86,7 +87,7 @@ test("passive workflow readers share run cursors, never hold a session, apply li
     assert.deepEqual(reading?.live, [parked], "a released reader hears nothing")
     const returned: WorkflowReading[] = []
     inspections.subscribe("run", next => { returned.push(next) })
-    assert.deepEqual(returned, [{ detail: undefined, view: view([attempt("plan", "running")]), live: [resumed] }])
+    assert.deepEqual(returned, [{ detail: undefined, plan: hold(IDLE, "run", { kind: "ready", value: view([attempt("plan", "running")]) }), live: [resumed] }])
     await settle()
     assert.equal(reads.length, 3)
   } finally { inspections.dispose() }

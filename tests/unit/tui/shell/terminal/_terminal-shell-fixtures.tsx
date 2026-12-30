@@ -72,7 +72,7 @@ function openedProject(id: string, title: string, root = rootOf(id)) {
     },
     release: async () => { released = true },
   }
-  return { connection, commands, asked, ended, queries, mutations, released: () => released, setSessions: catalog.setSessions, addSession: catalog.add,
+  return { connection, commands, asked, ended, queries, mutations, openLane: () => { lanes.open() }, released: () => released, setSessions: catalog.setSessions, addSession: catalog.add,
     fault: () => { emit({ type: "runtime.health", health: { kind: "faulted", since: 0, cause: "the disk sleeps" } }) },
     /** Refuses the project for a holder on another system that opened it at `since`. */
     heldElsewhere: (since: number) => { emit({ type: "runtime.health", health: { kind: "faulted", since: 0, cause: "open elsewhere", refusal: { kind: "open-on-another-system", since, running: false } } }) },

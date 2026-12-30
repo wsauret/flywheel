@@ -87,6 +87,7 @@
   /* Layers. Popovers float over content, tooltips over popovers, and sheets
      over those. Toasts float over everything: a toast often reports what the
      open sheet just did, so the sheet must never cover it. */
+  --fw-z-notice: 10;
   --fw-z-popover: 20;
   --fw-z-tooltip: 30;
   --fw-z-sheet: 40;

@@ -36,6 +36,8 @@
   z-index: var(--fw-z-popover);
   pointer-events: none;
 }
+/* These words show while the person types, so they cover only the end of the first row. */
+.session-updating > div { width: fit-content; margin-inline-start: auto; }
 /* The strip takes the list's own ground, which is opaque, and stands in the
    place of the first heading. The shadows draw its lower edge and cover the
    padding above the list in a sheet. */

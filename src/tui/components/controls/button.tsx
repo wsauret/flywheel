@@ -13,16 +13,20 @@ export function Button(props: {
   onPress: () => void
   muted?: boolean
   disabled?: boolean
+  /** The action waits for the runtime. It takes no press, and keeps the marker and the columns of its focus, so an update
+   *  moves nothing and the person still sees where they are. */
+  waiting?: boolean
   focused?: boolean
 }) {
   const { theme } = useTheme()
   const hover = useHoverHighlight()
-  const highlighted = () => !props.disabled && (props.focused || hover.hovered())
-  const foreground = () => highlighted() ? theme.background : props.muted || props.disabled ? theme.textMuted : theme.primary
+  const inert = () => props.disabled || props.waiting
+  const highlighted = () => !inert() && (props.focused || hover.hovered())
+  const foreground = () => highlighted() ? theme.background : props.muted || inert() ? theme.textMuted : theme.primary
   return <box flexDirection="row" alignSelf="flex-start" gap={1} paddingLeft={1} paddingRight={1} selectable={false}
     backgroundColor={highlighted() ? theme.primary : theme.backgroundElement}
-    {...hover.handlers} onMouseDown={() => { if (!props.disabled) props.onPress() }}>
-    <text selectable={false} fg={foreground()} attributes={props.muted || props.disabled ? undefined : BOLD}>{props.focused && !props.disabled ? `> ${props.label}` : props.label}</text>
+    {...hover.handlers} onMouseDown={() => { if (!inert()) props.onPress() }}>
+    <text selectable={false} fg={foreground()} attributes={props.muted || inert() ? undefined : BOLD}>{props.focused && !props.disabled ? `> ${props.label}` : props.label}</text>
     <Show when={props.hotkey}>{(hotkey) => <text selectable={false} fg={highlighted() ? theme.background : theme.textMuted}>{hotkey()}</text>}</Show>
   </box>
 }

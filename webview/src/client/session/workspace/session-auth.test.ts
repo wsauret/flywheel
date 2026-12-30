@@ -1,4 +1,4 @@
-import { currentOf, shownOf } from "../../../../../src/protocol/client/reading.js"
+import { currentOf, shownOf } from "../../../../../src/protocol/runtime/reading.js"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createRuntimeSession } from "../session.js"
@@ -55,7 +55,7 @@ test("the shown chat owns auth and profile settings across late reads, patches a
     assert.equal(current()?.gitAiAttribution, true)
     const frame = createViewProjection()(session)
     assert.equal(shownOf(frame.authStatus)?.auth.subscriptionSpendConsent.profileId, "work")
-    assert.equal(frame.defaultAuthStatus?.auth.profile.id, "default")
+    assert.equal(frame.defaultAuthStatus.kind === "ready" && frame.defaultAuthStatus.value.auth.profile.id, "default")
     assert.equal(session.providerSetup, "usable")
     for (const listener of listeners) listener({ type: "patch", patch: {
       cursor: { scope: "session", domain: "auth", sessionId: "cold-chat" },

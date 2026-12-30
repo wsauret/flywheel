@@ -3,7 +3,7 @@ import { personShellStatus } from "../../../../../../src/protocol/client/chat/pe
 import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity.js"
 import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { Icon, ICONS } from "../../../controls/icons.js"
-import { GrowingText } from "./growing-text.js"
+import { GrowingText } from "../../../controls/growing-text.js"
 import { createToolHydration } from "./tool-output.js"
 import "../../../../styles/shell-directory.css"
 

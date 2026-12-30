@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { createRoot } from "solid-js"
 import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
-import { openRouterAuthView, providerModelView } from "./_auth-modal-model-fixtures.js"
+import { openRouterAuthView, providerModelView, shownPage } from "./_auth-modal-model-fixtures.js"
 import { createModal, settle } from "./_auth-modal-model-harness.js"
 
 describe("auth modal provider model read and mutation ordering", () => {
@@ -27,7 +27,7 @@ describe("auth modal provider model read and mutation ordering", () => {
         await publishCatalog()
         await settle()
         expect(query).toHaveBeenCalledTimes(3)
-        expect(modal.authView()).toMatchObject({ loading: false, query: "opus", eligibilityRevision: 7 })
+        expect(shownPage(modal)).toMatchObject({ loading: false, query: "opus", eligibilityRevision: 7 })
         expect(dispatch).not.toHaveBeenCalled()
         releaseFirst()
         await settle()
@@ -65,7 +65,7 @@ describe("auth modal provider model read and mutation ordering", () => {
         await settle()
       }
       await openModels()
-      expect(modal.authView()).toMatchObject({ kind: "provider-models", loading: false })
+      expect(shownPage(modal)).toMatchObject({ kind: "provider-models", loading: false })
       const release = holdNextProviderModelQuery()
       setProviderModelQueryRevision(9)
       await publishCatalog()
@@ -103,11 +103,11 @@ describe("auth modal provider model read and mutation ordering", () => {
       modals.input({ name: "return" })
       await settle()
       modals.input({ name: "up" })
-      expect(modal.authView()).toMatchObject({ kind: "provider-models", cursor: 1 })
+      expect(shownPage(modal)).toMatchObject({ kind: "provider-models", cursor: 1 })
       modals.input({ name: "space" })
       await settle()
       expect(dispatch).toHaveBeenCalledWith({ type: "provider_model.set", queriedProfileId: "default", queriedEligibilityRevision: 7, target: { kind: "singleton", providerId: "anthropic_api" }, modelId: "claude-sonnet-4", checked: false })
-      const view = modal.authView()
+      const view = shownPage(modal)
       expect(view).toMatchObject({ kind: "provider-models", eligibilityRevision: 8 })
       expect(view.kind === "provider-models" ? view.rows.map((row) => row.checked) : []).toEqual([false, false])
       failNextProviderModelMutation("auth profile inputs changed during provider-model preference mutation")
@@ -118,8 +118,8 @@ describe("auth modal provider model read and mutation ordering", () => {
       for (let attempt = 0; attempt < 5 && query.mock.calls.length < 2; attempt += 1) await Bun.sleep(0)
 
       expect(query).toHaveBeenCalledTimes(2)
-      expect(modal.authView()).toMatchObject({ kind: "provider-models", eligibilityRevision: 9, cursor: 0 })
-      const refreshed = modal.authView()
+      expect(shownPage(modal)).toMatchObject({ kind: "provider-models", eligibilityRevision: 9, cursor: 0 })
+      const refreshed = shownPage(modal)
       expect(refreshed.kind === "provider-models" ? refreshed.error : undefined).toBeUndefined()
       dispose()
     })
@@ -142,7 +142,7 @@ describe("auth modal provider model read and mutation ordering", () => {
       release()
       for (let attempt = 0; attempt < 5 && dispatch.mock.calls.length < 2; attempt += 1) await Bun.sleep(0)
 
-      const view = modal.authView()
+      const view = shownPage(modal)
       expect(dispatch).toHaveBeenCalledTimes(2)
       expect(dispatch.mock.calls.map(([request]) => request.type === "provider_model.set" ? request.checked : undefined)).toEqual([false, true])
       expect(view.kind === "provider-models" ? view.rows[1]?.checked : undefined).toBe(true)
@@ -224,7 +224,7 @@ describe("auth modal provider model read and mutation ordering", () => {
 
       expect(query).toHaveBeenCalledTimes(2)
       expect(dispatch).toHaveBeenLastCalledWith({ type: "provider_model.set", queriedProfileId: "default", queriedEligibilityRevision: 9, target: { kind: "singleton", providerId: "anthropic_api" }, modelId: "claude-sonnet-4", checked: false })
-      expect(modal.authView()).toMatchObject({ kind: "provider-models", cursor: 0 })
+      expect(shownPage(modal)).toMatchObject({ kind: "provider-models", cursor: 0 })
       dispose()
     })
   })
@@ -248,7 +248,7 @@ describe("auth modal provider model read and mutation ordering", () => {
 
       expect(query).toHaveBeenCalledTimes(2)
       expect(dispatch).toHaveBeenCalledTimes(1)
-      expect(modal.authView()).toMatchObject({ kind: "provider-models", cursor: 0 })
+      expect(shownPage(modal)).toMatchObject({ kind: "provider-models", cursor: 0 })
       dispose()
     })
   })

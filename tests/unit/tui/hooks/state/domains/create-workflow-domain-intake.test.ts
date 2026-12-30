@@ -110,6 +110,47 @@ describe("workflow domain intake", () => {
       } finally { dispose() }
     })
   })
+  test.each(["patch", "lane"] as const)("history that the runtime cannot read keeps the last view and gives the reason, by %s, until a view or a refresh answers", async (path) => {
+    await createRoot(async (dispose) => {
+      try {
+        const f = runtime()
+        const broken = { attemptsStatus: "failed", reason: "Its saved progress cannot be read." } as const
+        const cache = createWorkflowDomainIntake(MODULE_DOMAIN_BINDINGS.workflow_view, f.client)
+        f.views.set("a", view("running")); f.views.set("cold", broken)
+        cache.retain("a"); cache.retain("cold")
+        expect(cache.reading("a")).toEqual({ kind: "reading" })
+        await Bun.sleep(0)
+        const held = cache.view("a")
+        expect(cache.reading("cold")).toEqual({ kind: "failed", cause: broken.reason })
+        f.publish("a", broken, path === "lane")
+        if (path === "lane") { f.emit(LANE_BREAK); f.lanes.end(); f.lanes.open(); await Bun.sleep(0) }
+        expect(cache.reading("a")).toEqual({ kind: "ready", value: view("running"), newer: { kind: "failed", cause: broken.reason } })
+        expect(cache.view("a")).toBe(held)
+        f.views.set("a", view("running"))
+        cache.refresh("a")
+        expect(cache.reading("a")).toMatchObject({ newer: { kind: "reading" } })
+        await Bun.sleep(0)
+        expect(cache.reading("a")).toEqual({ kind: "ready", value: view("running") })
+        expect(cache.view("a")).toBe(held)
+        f.publish("cold", view("paused"))
+        expect(cache.reading("cold")).toEqual({ kind: "ready", value: view("paused") })
+      } finally { dispose() }
+    })
+  })
+  test("a read that fails on its own keeps the last view beside its cause, and one lost with its lane says nothing", async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const cause = new Error("read timed out")
+        for (const [failure, expected] of [[cause, { kind: "failed", cause }], [new RuntimeLaneLost(cause), { kind: "reading" }]] as const) {
+          const f = runtime(failure)
+          const cache = createWorkflowDomainIntake(MODULE_DOMAIN_BINDINGS.workflow_view, f.client)
+          cache.retain("a")
+          await Bun.sleep(0)
+          expect(cache.reading("a")).toEqual(expected)
+        }
+      } finally { dispose() }
+    })
+  })
   test("a value reaches a reader that ran before the workflow was first held", async () => {
     await createRoot(async (dispose) => {
       try {

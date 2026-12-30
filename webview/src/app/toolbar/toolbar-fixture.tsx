@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { createComponent, createRoot, createSignal } from "solid-js"
 
+import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import { countStateRequests } from "../../../../tests/helpers/state-requests.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import { DEFAULT_HEADER, type HeaderChange } from "../../../../src/protocol/client/session/header/header-choice.js"
@@ -51,8 +52,11 @@ const isOut = (node: FixtureNode | undefined) => Object.entries(node?.properties
 /** Mounts the toolbar with `header` as the chosen readings and the module that owns Stats turned on. */
 export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow" = "wide", header: readonly string[] = DEFAULT_HEADER) {
   return createRoot((dispose) => {
-    const withHeader = (ids: readonly string[], moduleIds: EnabledModules = ["github-status", "subscription-usage"]) => fakePanelSettings({ header: ids, moduleIds })
-    const [current, setCurrent] = createSignal(frame({ settings: withHeader(header) }))
+    const withHeader = (ids: readonly string[], moduleIds: EnabledModules = ["github-status", "subscription-usage"]) => {
+      const settings = fakePanelSettings({ header: ids, moduleIds })
+      return { settings, panelSettings: currentHeld(settings) }
+    }
+    const [current, setCurrent] = createSignal(frame(withHeader(header)))
     const root = createElement("root")
     let compactions = 0
     let answerCompaction = () => {}
@@ -141,8 +145,8 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
         reads = 0
         return () => reads
       },
-      setModules(moduleIds: EnabledModules) { setCurrent((value) => ({ ...value, settings: withHeader(header, moduleIds) })) },
-      setHeader(ids: readonly string[]) { setCurrent((value) => ({ ...value, settings: withHeader(ids) })) },
+      setModules(moduleIds: EnabledModules) { setCurrent((value) => ({ ...value, ...withHeader(header, moduleIds) })) },
+      setHeader(ids: readonly string[]) { setCurrent((value) => ({ ...value, ...withHeader(ids) })) },
       async answerSetting(saved: boolean) { answerSetting(saved); await settle() },
       /** Gives the name and the readings `width` to share. A character is 8 wide. */
       setRoom(width: number) {
@@ -172,6 +176,9 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
         const location = withClass(root, layout === "phone" ? "toolbar-subtitle" : "toolbar-location")
         return location === undefined ? undefined : textContent(location)
       },
+      /** Each place that shows the branch: the header, then the open details. */
+      branches: () => nodes(root).filter((node, index, all) => node.properties.class === "toolbar-location-branch" || (node.tag === "dd" && textContent(all.slice(0, index).findLast(({ tag }) => tag === "dt") ?? root) === "Branch"))
+        .map((node) => ({ node, text: textContent(node).trim(), title: node.properties.title, muted: new Map(Object.entries(node.properties.classList ?? {})).get("reading-muted") })),
       setSession(sessionId: string, budget: BudgetSummary = LOADING_BUDGET) { setCurrent((value) => ({ ...value, budget, sessionId })) },
       setUpdate(status: UpdateStatus) { setCurrent((value) => ({ ...value, update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status } })) },
       updateChip: () => withClass(root, "connection-update"),

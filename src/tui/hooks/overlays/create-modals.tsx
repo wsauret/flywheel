@@ -5,7 +5,7 @@ import { batch, createEffect, createSignal, on, onCleanup, type Accessor } from 
 import type { AttachedRuntimeClient, RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import type { RuntimeAuthProfileScope } from "../../../protocol/auth/auth-profile-selection-protocol-types.js"
-import type { ModuleRow, ModuleRowAction, ModuleSettingsRow } from "../../../protocol/protocol-module.js"
+import type { ModuleRowAction, ModuleSettingsRow } from "../../../protocol/protocol-module.js"
 import type { AccountDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
@@ -30,13 +30,14 @@ import { createSettingsTree } from "./modals/settings/settings-tree.js"
 import { createAuthProfileSelection } from "./modals/profile/auth-profile-selection.js"
 import { automaticDialogsEnabled } from "./questions/automatic-dialogs.js"
 import { createLazyController, type LazyController } from "./lazy-controller.js"
+import type { ModuleSlots } from "./create-module-slots.js"
 import type { ProjectsModalHook } from "./modals/projects/use-projects-modal-types.js"
 import type { SessionModalHook } from "./modals/session/use-session-modal-types.js"
 import { PROJECTS_ELSEWHERE } from "../../../protocol/client/projects/project-data-copy.js"
 import { chatRowOf } from "../state/chat-row-of.js"
 import { settingsPlace, type SettingsDestination } from "../../modals/settings/settings-destination.js"
 import { kernelModalControllers, LazyAuthModal, LazyBackgroundModal, LazyCommandPalette, LazyModalHelp, LazyModelModal, LazyProfileModal, LazySettingsModal, LazyStatusModal, LazyThemeModal } from "../../modals/lazy-modal-registry.js"
-import { currentOf } from "../../../protocol/client/reading.js"
+import { currentOf } from "../../../protocol/runtime/reading.js"
 import { effectiveSessionShortTitle } from "../../../protocol/runtime/app-service-types.js"
 
 const log = Log.create({ service: "modals" })
@@ -119,9 +120,8 @@ interface ModalsDeps {
   signInPage: SignInPage
   onPaletteActivate: (slashText: string) => void
   commands: Accessor<readonly CommandSpec[]>
-  /** The status rows every module contributes, appended after the kernel rows. */
-  moduleStatusRows: Accessor<readonly ModuleRow[]>
-  refreshModuleStatus: () => void
+  /** What every module adds to Status, after the kernel rows. */
+  followModuleStatus: ModuleSlots["followStatus"]
   moduleSettingsRows: Accessor<readonly ModuleSettingsRow[]>
   /** Runs a module row's action: a runtime command or a client surface. */
   activateModuleRow: (action: ModuleRowAction) => void
@@ -314,7 +314,7 @@ export function createModalModals(deps: ModalsDeps) {
           filter={backgroundModal.backgroundModalFilter()}
           empty={backgroundModal.backgroundModalEmpty()}
           tail={backgroundModal.backgroundModalTail}
-          hasOutput={backgroundModal.backgroundModalHasOutput()}
+          togglesOutput={backgroundModal.backgroundModalTogglesOutput}
           onClose={() => modal.clear()}
           onRowClick={backgroundModal.landBackgroundRow}
           onStopClick={backgroundModal.stopBackgroundRow}
@@ -335,30 +335,26 @@ export function createModalModals(deps: ModalsDeps) {
     const statusModalRows = () => {
       const sessionId = signals.foregroundId()
       const foreground = signals.foregroundStatus()
-      return [
-        ...statusRows({
-          sessionId,
-          accountHome: deps.directories.accountHome,
-          sessionSource: sessionId ? services.sessionDetails.view(sessionId)?.source : undefined,
-          working: isWorkingStatus(foreground),
-          activity: foreground?.activity,
-          modelLabel: signals.activeModelLabel(),
-          budget: sessionId ? signals.budgetView(sessionId) : undefined,
-          context: deps.header.contextCopy(),
-          activeSessionCount: deps.activeSessionCount(),
-          sessionCount: signals.sessionCount(),
-          appVersion: deps.appVersion,
-          projectRoot: signals.projectRoot(),
-          executionCwd: signals.sessionExecutionCwd(),
-          update: signals.updateStatus(),
-        }),
-        ...deps.moduleStatusRows(),
-      ]
+      return statusRows({
+        sessionId,
+        accountHome: deps.directories.accountHome,
+        sessionSource: sessionId ? services.sessionDetails.view(sessionId)?.source : undefined,
+        working: isWorkingStatus(foreground),
+        activity: foreground?.activity,
+        modelLabel: signals.activeModelLabel(),
+        budget: sessionId ? signals.budgetView(sessionId) : undefined,
+        context: deps.header.contextCopy(),
+        activeSessionCount: deps.activeSessionCount(),
+        sessionCount: signals.sessionCount(),
+        appVersion: deps.appVersion,
+        projectRoot: signals.projectRoot(),
+        executionCwd: signals.sessionExecutionCwd(),
+        update: signals.updateStatus(),
+      })
     }
     const statusModal = useStatusModal({
-      onOpen: deps.refreshModuleStatus,
       modal,
-      renderModal: (rows) => {
+      renderModal: (rows, reading) => {
         // Listed sessions normally need only the catalog, which does not say who supplied the history.
         createEffect(on(signals.foregroundId, (id) => {
           if (id) onCleanup(services.sessionDetails.retain(id).release)
@@ -366,11 +362,13 @@ export function createModalModals(deps: ModalsDeps) {
         return <LazyStatusModal
           rows={rows()}
           cursor={statusModal.statusCursor()}
+          reading={reading()}
           onRowClick={statusModal.selectStatusRow}
           onClose={() => statusModal.closeStatusModal()}
         />
       },
       rows: statusModalRows,
+      followModules: deps.followModuleStatus,
       copy: (text) => clipboard.copy(text),
       activate: deps.activateModuleRow,
       showToast: services.showToast,
@@ -406,9 +404,11 @@ export function createModalModals(deps: ModalsDeps) {
         serverDialog={authModal.serverDialog()}
         onConfirmServerRemove={authModal.confirmServerRemove}
         onLeaveServerDialog={authModal.leaveServerDialog}
-        profileAttemptPending={authModal.profileAttemptPending()}
+        busy={authModal.authBusy()}
+        working={authModal.authWorking()}
         rows={authModal.authRows()}
         cursor={authModal.authModalCursor()}
+        navigationRevision={authModal.authNavigationRevision()}
         inputPresentation={authModal.authInputPresentation()}
         consent={authModal.subscriptionSpendConsent.state}
         onClose={() => authModal.closeAuthModal()}
@@ -417,6 +417,7 @@ export function createModalModals(deps: ModalsDeps) {
         onSelectModel={authModal.selectProviderModel}
         onToggleAutoEnable={authModal.toggleAutoEnable}
         onRecheckModels={authModal.recheckProviderModels}
+        onRetryModels={authModal.retryProviderModels}
         onOpenModels={authModal.openAccountModels}
         onToggleFreeRoutes={authModal.toggleFreeRoutes}
         onToggleConsent={authModal.subscriptionSpendConsent.toggle}
@@ -443,6 +444,7 @@ export function createModalModals(deps: ModalsDeps) {
         <LazySettingsModal
           cursor={settingsModal.settingsModalCursor()}
           view={settingsModal.settingsView()}
+          busy={settingsModal.settingsBusy()}
           auth={signals.auth()}
           onClose={() => settingsModal.closeSettingsModal()}
           onEditBlur={settingsModal.finishSettingsEdit}

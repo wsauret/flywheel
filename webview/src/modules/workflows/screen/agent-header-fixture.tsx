@@ -1,3 +1,4 @@
+import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import { createComponent, createMemo, createRoot, createSignal } from "solid-js"
 import type { FrontendMutation, FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../../src/protocol/session/workflow-view-protocol-types.js"
@@ -8,7 +9,7 @@ import { ClientContext } from "../../../app/client-context.js"
 import { fakeClient, fakeClientActions, fakeViewState, fakeWebModuleHost } from "../../../app/client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import { AgentHeader, agentInput } from "./agent-header.js"
-import { createWorkflowAgentDescription } from "../agent-description.js"
+import { createWorkflowAgentDescription } from "./agent-description.js"
 import { Composer } from "../../../app/composer/composer.js"
 import { PersistentPane } from "../../../app/screens/persistent-pane.js"
 import { UserMessage } from "../../../app/transcript/blocks/message/message.js"
@@ -48,9 +49,9 @@ export function mountAgentView(view: LoadedWorkflowView, initialLeaf: string, bl
       launchedFrom: { parentSessionId: "chat", conversationId: "conversation", toolUseId: "toolu_run" }, admittedActions: [],
     })
     const place = () => ({ kind: "agent" as const, workflowId: "workflow", chatSessionId: "chat", target: target(), origin: options.origin ?? "card" })
-    const reading = () => ({ detail, view: currentView(), live: live() })
+    const reading = () => ({ detail, plan: currentHeld(currentView()), live: live() })
     const agent = createWorkflowAgentDescription({ host, place, reading, model })
-    const input = () => agentInput(reading(), place(), model(), row())
+    const input = () => agentInput(reading(), place(), model(), row(), () => {})
     const root = createElement("root")
     const shims = { document: { addEventListener() {}, removeEventListener() {} }, matchMedia: () => ({ matches: false }), MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} } }
     const originals = Object.keys(shims).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
@@ -69,7 +70,7 @@ export function mountAgentView(view: LoadedWorkflowView, initialLeaf: string, bl
       input, sent, setLive, setView, setRow, setInterruptible, setBusyKey, histories,
       elements: () => nodes(root),
       /** Whether the composer takes the agent of `sessionId` as finished. */
-      finished: (sessionId: string) => input()?.finished(sessionId),
+      finished: (sessionId: string) => input()?.finished?.(sessionId),
       setLeaf: (agentNodeId: string) => setTarget({ agentNodeId, follow: true }),
       moves,
       navigation: (key: "[" | "]") => classed("workflow-agent-next").find(node => node.properties["aria-keyshortcuts"] === key),

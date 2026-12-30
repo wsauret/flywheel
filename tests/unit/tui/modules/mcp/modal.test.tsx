@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { READING } from "../../../../../src/protocol/client/reading.js"
+import { arriving } from "../../../../../src/protocol/runtime/reading.js"
 import { describe, expect, test } from "bun:test"
 const { testRender } = await import("../../../../helpers/tui-render.js")
 const { createSignal, createRoot } = await import("solid-js")
@@ -239,7 +239,8 @@ describe("MCP modal", () => {
       result = Promise.withResolvers<{ ok: true }>()
       list.select(0)
       await press("Authenticate")
-      expect(compactFrame()).toContain(`Authenticating${longName}...`)
+      expect(rendered.captureCharFrame()).toMatch(/╭─* Authenticating long-server-name-.*\.\.\. ─*╮/)
+      expect(compactFrame()).toContain(longName)
       expect(commands.at(-1)).toEqual({ type: "mcp.authenticate", server: longName })
       result.resolve({ ok: true })
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
@@ -484,6 +485,53 @@ describe("MCP modal", () => {
       expect(commands.at(-1)).toEqual({ type: "mcp.setClaudeAiConnectors", enabled: false })
     } finally { rendered.renderer.destroy() }
   })
+  test("every line keeps its place and its renderable while an action runs, and a second press does nothing", async () => {
+    let answer = Promise.withResolvers<{ ok: true }>()
+    const commands: FrontendMutation[] = []
+    const answered = (command: FrontendMutation) => { commands.push(command); return answer.promise }
+    const servers = [{ ...global, name: "work" }, { ...global, name: "x".repeat(70) }]
+    let list!: ReturnType<typeof createMcpList>
+    let colors!: ReturnType<typeof useTheme>["theme"]
+    function Harness() {
+      colors = useTheme().theme
+      list = createMcpList({ read: moduleDomainReader(() => ({ servers, claudeAiConnectors: false })), client: { dispatch: runtimeDispatch({ "mcp.authenticate": answered, "mcp.setEnabled": answered, "mcp.setClaudeAiConnectors": answered }) }, projectRoot: () => "/work/flow", showToast: () => {}, close: () => {} })
+      return <McpModal list={list} />
+    }
+    const rendered = await testRender(() => <ThemeProvider mode="dark"><Harness /></ThemeProvider>, { width: 80, height: 50 })
+    try {
+      for (const name of ["down", "up"]) { list.key({ name }); await rendered.renderOnce() }
+      await rendered.renderOnce()
+      const lines = () => rendered.captureCharFrame().split("\n")
+      const box = () => rendered.renderer.root.findDescendantById("mcp:work")!
+      const body = (frame: readonly string[]) => frame.filter((line) => !line.includes("╭") && !line.includes("esc close"))
+      const before = lines()
+      const nodes = box().getChildren()
+      const label = () => rendered.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("Turn off in all projects"))
+      expect(label()?.fg.equals(colors.text)).toBe(true)
+      list.key({ name: "e" })
+      await rendered.renderOnce()
+      expect(body(lines())).toEqual(body(before))
+      expect(lines().find((line) => line.includes("╭"))).toContain("Turning off work...")
+      expect(box().getChildren()).toEqual(nodes)
+      expect(label()?.fg.equals(colors.textMuted)).toBe(true)
+      for (const text of ["Turn off in all projects", "Use claude.ai connectors", "Authenticate"]) {
+        const y = before.findIndex((line) => line.includes(text))
+        await rendered.mockMouse.click(before[y]!.indexOf(text), y)
+      }
+      expect(commands).toHaveLength(1)
+      answer.resolve({ ok: true })
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+      await rendered.renderOnce()
+      expect(lines()).toEqual(before)
+      expect(box().getChildren()).toEqual(nodes)
+      answer = Promise.withResolvers()
+      list.key({ name: "down" })
+      list.key({ name: "e" })
+      await rendered.renderOnce()
+      // A name that is wider than the border is cut, so the border still says that the action runs.
+      expect(lines().find((line) => line.includes("╭"))).toContain("Turning off xxx")
+    } finally { rendered.renderer.destroy() }
+  })
   test("cached opener replaces its opening and ignores old completion after close and reopen", async () => {
     const modal = createModalStack()
     const result = Promise.withResolvers<{ ok: true }>()
@@ -496,7 +544,7 @@ describe("MCP modal", () => {
     let dispose: () => void = () => {}
     const open = createRoot((release) => {
       dispose = release
-      const host: TuiControllerHost = { enabled: () => true, modal, read, clipboard: { copy: async () => "clipboard" }, client: { dispatch, query: async () => { throw new Error("unused query") } }, onLane: fakeLanes().onLane, showToast: (toast) => { toasts.push(toast) }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, foregroundId: () => undefined, contextTokens: () => 0, auth: () => READING, projectRoot: () => "/scratch", runtimeOpensBrowser: true, appVersion: "0.0.0-test" }
+      const host: TuiControllerHost = { enabled: () => true, modal, read, clipboard: { copy: async () => "clipboard" }, client: { dispatch, query: async () => { throw new Error("unused query") } }, onLane: fakeLanes().onLane, showToast: (toast) => { toasts.push(toast) }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, foregroundId: () => undefined, contextTokens: () => 0, auth: () => arriving<never>(undefined), projectRoot: () => "/scratch", runtimeOpensBrowser: true, appVersion: "0.0.0-test" }
       return createMcpSurface(host)
     })
     const content = () => {
@@ -516,7 +564,7 @@ describe("MCP modal", () => {
       await rendered.renderOnce()
       expect(rendered.captureCharFrame()).toContain("Authenticating work...")
       expect(rendered.captureCharFrame()).toContain("esc close")
-      expect(rendered.captureCharFrame()).not.toContain("enter  Authenticate")
+      expect(rendered.captureCharFrame()).toContain("enter  Authenticate")
       modal.stack[0]?.onKey?.({ name: "enter" })
       expect(commands).toHaveLength(1)
       modal.stack[0]?.onKey?.({ name: "d" })

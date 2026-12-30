@@ -1,6 +1,7 @@
 import { createComputed, createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor, type Signal } from "solid-js"
 
 import { changeHeaderChoice, type HeaderChange } from "../../../../../src/protocol/client/session/header/header-choice.js"
+import { currentOf } from "../../../../../src/protocol/runtime/reading.js"
 import { composeHeader } from "../../../../../src/protocol/client/session/header/header-composition.js"
 import { headerStatistics } from "../../../../../src/protocol/client/session/header/session-readings.js"
 import { sessionActiveMs, sessionHeaderTime } from "../../../../../src/protocol/client/work/session-time.js"
@@ -18,9 +19,12 @@ export interface HeaderRows {
   /** The chosen readings in order, then the others, with what each says now. */
   readonly rows: Accessor<ReturnType<typeof composeHeader>>
   readonly statistics: Accessor<HeaderStatistics | undefined>
+  /** Whether the shown chat's settings are not there: they are read, their read
+   *  failed, or another chat's stand in. No setting is written then. */
+  readonly waiting: Accessor<boolean>
   /** Moves a chosen reading in front of `before`, or to the end for null. The
    *  new order shows at once and gives way to the saved one, which is the old
-   *  order again when the write fails. */
+   *  order again when the write fails. Does nothing while `waiting`. */
   readonly move: (id: string, before: string | null) => void
   /** The ids of the chosen readings that the header has no room for. The header
    *  writes them as it measures, and the editor names them. */
@@ -55,7 +59,9 @@ export function createHeaderRows({ state, actions }: { readonly state: Accessor<
   let passed: (readonly string[])[] = []
   const passing = (ids: readonly string[]) => passed.some((order) => sameIds(order, ids))
   createComputed(on(saved, (ids) => { if (writes === 0 || sameIds(ids, untrack(moved) ?? ids)) setMoved(undefined) }, { defer: true }))
+  const waiting = createMemo(() => currentOf(state().panelSettings) === undefined)
   const move = (id: string, before: string | null) => {
+    if (waiting()) return
     const change: HeaderChange = { kind: "move", id, before }
     const next = changeHeaderChoice(choice(), change)
     if (next === choice()) return
@@ -100,5 +106,5 @@ export function createHeaderRows({ state, actions }: { readonly state: Accessor<
       views: { surface: "webview", statistics: statistics(), project, directory, branch, read },
     })
   })
-  return { chat, rows, statistics, move, hidden: createSignal<readonly string[]>([]), setEditing, backdrop: createSignal<SheetBackdrop>() }
+  return { chat, rows, statistics, waiting, move, hidden: createSignal<readonly string[]>([]), setEditing, backdrop: createSignal<SheetBackdrop>() }
 }

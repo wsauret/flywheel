@@ -71,8 +71,7 @@ function createWorkflowClient(host: TuiModuleClientHost): TuiModuleClient {
     void host.openWorkflowModels({ workflowId, ...(definitionId === undefined ? {} : { definitionId }), observeCatalog: (published) => observeRunCatalog(host, workflowId, published) })
   }
   const configure = (workflowId: string, agentNodeId: string): void => {
-    const view = host.domains.workflow_view.view(workflowId)
-    openModels(workflowId, view?.attemptsStatus === "loaded" ? workflowAgentRecord(view.tree, agentNodeId) : undefined)
+    openModels(workflowId, workflowAgentRecord(host.domains.workflow_view.view(workflowId)?.tree, agentNodeId))
   }
   const cards = createWorkflowCards({
     views: host.domains.workflow_view, live: host.domains.workflow_live, details: host.domains.workflow_detail, roles: host,

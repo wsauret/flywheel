@@ -2,6 +2,7 @@ import type { accountStateReading } from "../../../protocol/client/auth/auth-sta
 import type { Accessor } from "solid-js"
 import type { FilteredResult } from "../../components/modal/select/modal-select-types.js"
 import type { PersistedSettingDefinition } from "../../../orchestration/config/schema/setting-definitions.js"
+import type { ProfileDeletionQuestion } from "../auth/profile-deletion-question.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
 
 /** One item of a multiselect row. The id is the durable identity the row's
@@ -140,22 +141,14 @@ export function cycleRowActions(step: (direction: -1 | 1) => void): CycleRowActi
   return { onActivate: () => step(1), onStep: step }
 }
 
-export type SettingsSelectionConfirmation = {
-  kind: "confirmation"; label: string; message: string; actionLabel: string; choice: "confirm" | "cancel"
-} & (
-  | { phase: "loading"; candidates?: never; selectedId?: never; error?: never; pending?: never }
-  | { phase: "preview-error"; error: string; candidates?: never; selectedId?: never; pending?: never }
-  | { phase: "ready"; pending: boolean; candidates?: readonly { id: string; displayName: string }[]; selectedId?: string; error?: string }
-)
-
 /** What a view with a list shows: `navigationRevision` changes when the person moves its highlight or edits its query. */
 export type SettingsView =
   | { kind: "list"; navigationRevision?: number; label?: string; back?: () => void; presentation: TextEditorPresentation; rows: readonly SettingsVisibleRow[] }
-  | { kind: "edit"; label: string; hint: string; presentation: TextEditorPresentation; current: string; action?: boolean; saving?: boolean; error?: string }
+  | { kind: "edit"; label: string; hint: string; presentation: TextEditorPresentation; current: string; action?: boolean; error?: string }
   | { kind: "multiselect"; navigationRevision?: number; label: string; presentation: TextEditorPresentation; result: FilteredResult<string>; cursor: number; selectedIds: readonly string[] }
   | { kind: "single-select"; navigationRevision?: number; label: string; presentation: TextEditorPresentation; filterable: boolean; result: FilteredResult<string>; cursor: number; currentId?: string; hotkeyHint?: string }
   | { kind: "confirmation"; label: string; message: string; actionLabel: string; choice: "confirm" | "cancel" }
-  | SettingsSelectionConfirmation
+  | { kind: "profile-deletion"; label: string; question: ProfileDeletionQuestion }
 
 type SimpleDefinition = PersistedSettingDefinition & {
   readonly presentation: Extract<PersistedSettingDefinition["presentation"], { kind: "simple-boolean" | "simple-enum" }>

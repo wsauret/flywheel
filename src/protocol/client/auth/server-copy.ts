@@ -1,12 +1,13 @@
 import type { AuthServerEntry } from "../../auth/auth-status-protocol-types.js"
 import { API_KEY_VARIABLE_NOTE } from "./provider-account-copy.js"
+import { firstReadWords } from "../../runtime/reading.js"
 
 /** The words for adding and removing a server, shared by every client that offers it. */
 export const SERVER_COPY = {
   action: "Add server",
   lead: "Address of a server that speaks the OpenAI API: your own, such as Ollama, LM Studio, llama.cpp, or vLLM, or a hosted endpoint. When the server asks for an API key, Flywheel asks you for it.",
   placeholder: "http://localhost:11434",
-  searching: "Looking for a server on the usual ports...",
+  searching: firstReadWords("Looking for a server on the usual ports", "..."),
   found: "Found a server on a usual port.",
   checking: "Checking the server...",
   keyLead: (address: string, profile: string) => `Paste the API key for ${address}. Flywheel keeps it in the ${profile} profile, not in flywheel.toml. ${API_KEY_VARIABLE_NOTE}`,

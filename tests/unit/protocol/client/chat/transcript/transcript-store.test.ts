@@ -159,6 +159,26 @@ describe("transcript store", () => {
     } finally { store.dispose() }
   })
 
+  test("a first read that failed keeps its failure while the transcript is read again", async () => {
+    const answer = Promise.withResolvers<WindowSpec>()
+    const fake = fakeConnection({ windowFailures: [new Error("runtime busy")], windows: [answer.promise] })
+    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, recoveryMaxAttempts: 1 })
+    const seen: string[] = []
+    store.onChange(() => seen.push(store.status))
+    try {
+      await settle()
+      assert.equal(store.status, "recovery-failed")
+      const reread = store.refresh()
+      await settle()
+      assert.equal(store.status, "recovery-failed")
+      assert.ok(store.unavailable)
+      answer.resolve({ blocks: [], startBlockIndex: 0, totalBlocks: 0 })
+      await reread
+      assert.equal(store.status, "ready")
+      assert.ok(!seen.includes("loading"), "the reason stays until an answer replaces it")
+    } finally { store.dispose() }
+  })
+
   test("refreshes a missing image row without caching a missing body", async () => {
     const old = { kind: "userMessage" as const, id: "temporary", content: "[Image #1]", timestamp: 0, pending: false, injected: false, imageCount: 1 }
     const current = { ...old, id: "committed" }
@@ -595,7 +615,7 @@ describe("transcript store", () => {
     // The retries wait on zero-length timers, which settle behind the immediate queue.
     for (let turn = 0; turn < 10 && store.status !== "recovery-failed"; turn += 1) await new Promise((resolve) => { setTimeout(resolve, 5) })
     assert.equal(store.status, "recovery-failed")
-    assert.equal(store.unavailable?.message, "Could not read this session's transcript.")
+    assert.equal(store.unavailable?.message, 'Expected "text"\n  at ["kind"]')
     assert.equal(store.unavailable?.diagnostic, 'Expected "text"\n  at ["kind"]')
     assert.equal(reads, 3)
     store.dispose()

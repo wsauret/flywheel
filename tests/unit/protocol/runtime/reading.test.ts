@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { createEffect, createMemo, createRoot, createSignal } from "solid-js"
 import type { ReadTimers } from "../../../../src/protocol/client/runtime/background-reads.js"
 import { RuntimeLaneLost, RuntimeSilent } from "../../../../src/protocol/client/runtime/connection-failures.js"
-import { currentOf, DELAYED, hold, IDLE, READING, readingOf, shownOf, type Held, type Reading } from "../../../../src/protocol/client/reading.js"
+import { currentOf, DELAYED, hold, IDLE, READING, readingOf, shownOf, type Held, type Reading } from "../../../../src/protocol/runtime/reading.js"
 import { createReading as terminalReader } from "../../../../src/tui/hooks/state/domains/create-reading.js"
 import { createReading as webReader } from "../../../../webview/src/client/reading/create-reading.js"
 import { RuntimeCallTimeout } from "../../../../src/protocol/rpc/runtime-client-deadlines.js"
@@ -11,17 +11,17 @@ import { runtimeQuery } from "../../../helpers/runtime-dispatch.js"
 
 type Value = string | null
 const ready = (value: Value): Reading<Value> => ({ kind: "ready", value })
-const failed: Reading<Value> = { kind: "failed", cause: "offline" }
+const failed = { kind: "failed", cause: "offline" } as const
 const A = { kind: "ready", value: "A", scope: "a" } as const
 
 describe("the one rule for a value whose scope changes", () => {
   const table: readonly [string, readonly [string | undefined, Reading<Value>][], Held<Value>][] = [
-    ["a first read", [["a", READING]], READING],
-    ["a first read that waits for the connection", [["a", DELAYED]], DELAYED],
-    ["a first read that failed", [["a", failed]], failed],
+    ["a first read", [["a", READING]], { kind: "reading", scope: "a" }],
+    ["a first read that waits for the connection", [["a", DELAYED]], { kind: "delayed", scope: "a" }],
+    ["a first read that failed", [["a", failed]], { ...failed, scope: "a" }],
     ["another scope that is being read", [["a", ready("A")], ["b", READING]], { ...A, current: false, newer: READING }],
     ["another scope that waits for the connection", [["a", ready("A")], ["b", DELAYED]], { ...A, current: false, newer: DELAYED }],
-    ["another scope that failed", [["a", ready("A")], ["b", READING], ["b", failed]], failed],
+    ["another scope that failed", [["a", ready("A")], ["b", READING], ["b", failed]], { ...failed, scope: "b" }],
     ["another scope that answered", [["a", ready("A")], ["b", READING], ["b", ready("B")]], { kind: "ready", value: "B", scope: "b", current: true }],
     ["another scope that has none", [["a", ready("A")], ["b", ready(null)]], { kind: "ready", value: null, scope: "b", current: true }],
     ["a second change before the first answer", [["a", ready("A")], ["b", READING], ["c", READING]], { ...A, current: false, newer: READING }],
@@ -29,9 +29,9 @@ describe("the one rule for a value whose scope changes", () => {
     ["a reread that failed", [["a", ready("A")], ["a", failed]], { ...A, current: true, newer: failed }],
     ["a reread that waits for the connection", [["a", ready("A")], ["a", DELAYED]], { ...A, current: true, newer: DELAYED }],
     ["a return to a scope whose last reread failed", [["a", ready("A")], ["b", ready("B")], ["a", { kind: "ready", value: "A", newer: failed }]], { ...A, current: true, newer: failed }],
-    ["a return to a scope that never answered", [["a", ready("A")], ["b", ready("B")], ["c", failed]], failed],
+    ["a return to a scope that never answered", [["a", ready("A")], ["b", ready("B")], ["c", failed]], { ...failed, scope: "c" }],
     ["a cleared choice", [["a", ready("A")], [undefined, READING]], IDLE],
-    ["a choice after a cleared one", [["a", ready("A")], [undefined, READING], ["b", READING]], READING],
+    ["a choice after a cleared one", [["a", ready("A")], [undefined, READING], ["b", READING]], { kind: "reading", scope: "b" }],
   ]
   test.each(table)("%s", (_name, steps, expected) => {
     const held = steps.reduce<Held<Value>>((previous, [scope, reading]) => hold<Value>(previous, scope, reading), IDLE)
@@ -48,6 +48,9 @@ describe("the one rule for a value whose scope changes", () => {
     expect(hold(first, "a", { kind: "ready", value })).toBe(first)
     const waiting = hold(first, "b", READING)
     expect(hold(waiting, "b", READING)).toBe(waiting)
+    const unread = hold<typeof value>(IDLE, "a", failed)
+    expect(hold(unread, "a", { ...failed })).toBe(unread)
+    expect(hold(unread, "b", failed)).not.toBe(unread)
   })
 })
 
@@ -103,7 +106,7 @@ describe.each([["the terminal", terminalReader], ["the web client", webReader]] 
     expect(held()).toMatchObject({ kind: "failed" })
     void refresh()
     await settle()
-    expect(held()).toEqual(READING)
+    expect(held()).toEqual({ kind: "reading", scope: "d" })
     await answer(5, "D")
     setScope(undefined)
     expect(held()).toEqual(IDLE)
@@ -128,7 +131,7 @@ describe.each([["the terminal", terminalReader], ["the web client", webReader]] 
 
   test("is delayed while the connection explains the failure, and the next lane reads again", () => mount(async ({ held, answer, fail, refresh, lanes, calls }) => {
     await fail(0, new RuntimeLaneLost(new Error("closed")))
-    expect(held()).toEqual(DELAYED)
+    expect(held()).toEqual({ kind: "delayed", scope: "a" })
     lanes.open()
     await answer(1, "A")
     void refresh()
@@ -143,7 +146,7 @@ describe.each([["the terminal", terminalReader], ["the web client", webReader]] 
   test("reads again on the same lane after the runtime was silent, and drops that wait for any newer read", () => mount(async ({ held, answer, fail, refresh, setScope, lanes, calls, waits, elapse }) => {
     const silent = () => new RuntimeSilent(RuntimeCallTimeout.forDeadline(12_000))
     await fail(0, silent())
-    expect(held()).toEqual(DELAYED)
+    expect(held()).toEqual({ kind: "delayed", scope: "a" })
     await elapse()
     await fail(1, silent())
     await elapse()

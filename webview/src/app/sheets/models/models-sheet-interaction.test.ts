@@ -51,7 +51,7 @@ test("changing the scope keeps every row in place and holds actions until its va
       assert.ok(unchanged(), `${label} must not replace a row while its values load`)
       assert.ok(shown && mounted.text().includes(shown))
       assert.doesNotMatch(mounted.text(), /Reading/)
-      assert.equal(mounted.row(label)?.properties["aria-busy"], true)
+      assert.match(mounted.text(), /Updating…/)
       const queries = mounted.queryCount()
       mounted.click("Main agent")
       mounted.click("Reset every role")
@@ -60,7 +60,7 @@ test("changing the scope keeps every row in place and holds actions until its va
       await mounted.ready()
       assert.ok(unchanged(), `${label} must update the rows in place`)
       assert.ok(mounted.text().includes(model))
-      assert.equal(mounted.row(label)?.properties["aria-busy"], undefined)
+      assert.doesNotMatch(mounted.text(), /Updating…/)
     }
   } finally { mounted.dispose() }
 })
@@ -243,6 +243,9 @@ test("model navigation discards stale responses and returns to the same role lis
     mounted.resolveEfforts(2)
     await mounted.ready()
     assert.equal(mounted.mutations().length, 0)
+    assert.match(mounted.text(), /Model for Main agent/, "the page stays, and the late efforts open no other")
+    mounted.dropOptions()
+    mounted.click("Back")
     assert.equal(mounted.row("This session")?.properties["aria-checked"], true)
 
     const body = mounted.body()
@@ -328,11 +331,12 @@ test("model options follow scoped eligibility without losing row identity or pen
     const body = mounted.body()
     assert.ok(body)
     body.scrollTop = 123
-    const queries = mounted.queryCount()
+    const reads = () => mounted.queries.filter(({ type }) => type === "modelOptions").length
+    const queries = reads()
     await mounted.publishAuth(2, "defaults")
-    assert.equal(mounted.queryCount(), queries)
+    assert.equal(reads(), queries)
     await mounted.publishAuth(2)
-    assert.equal(mounted.queryCount(), queries + 1)
+    assert.equal(reads(), queries + 1)
     assert.equal(mounted.row("kept-model"), row)
     assert.doesNotMatch(mounted.text(), /Reading/)
     mounted.resolveOptions("kept-model")
@@ -342,7 +346,7 @@ test("model options follow scoped eligibility without losing row identity or pen
     assert.equal(mounted.body(), body)
     assert.equal(body.scrollTop, 123)
     await mounted.publishAuth(2, "session", 3)
-    assert.equal(mounted.queryCount(), queries + 1)
+    assert.equal(reads(), queries + 1)
     await mounted.publishAuth(3, "session", 4)
     mounted.click("kept-model")
     mounted.resolveEfforts(2)

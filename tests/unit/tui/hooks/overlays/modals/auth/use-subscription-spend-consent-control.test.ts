@@ -109,6 +109,21 @@ describe("subscription spend consent account control", () => {
     fixture.dispose()
   })
 
+  it("a paid mode that takes the highlight of one that left is only confirmed by the next key", async () => {
+    const left = { ...consent, authorityRevision: 5, accounts: consent.accounts.map((account) => ({ ...account, modes: account.modes.filter(({ mode }) => mode !== "prepaid") })) }
+    const fixture = harness({ dispatch: async (_mutation) => ({ kind: "stale" }), refresh: async () => ({ consent: left, snapshotPosition: 22 }) })
+    fixture.control.openProviderSettings(consent, 9, "account-a", fixture.owner)
+    fixture.control.handleKey({ name: "down" })
+    await fixture.control.toggle("a-prepaid")
+    expect(fixture.dispatch).toHaveBeenCalledTimes(1)
+    expect(fixture.control.state()).toMatchObject({ cursor: 0, consent: { accounts: [left.accounts[0]] } })
+    fixture.control.handleKey({ name: "space", sequence: " " })
+    expect(fixture.dispatch).toHaveBeenCalledTimes(1)
+    fixture.control.handleKey({ name: "space", sequence: " " })
+    expect(fixture.dispatch.mock.calls[1]?.[0]).toMatchObject({ reviewedEnvelopeIds: ["a-automatic"] })
+    fixture.dispose()
+  })
+
   it("holds row keys during a save and ignores a completion after close", async () => {
     let settle!: (value: SubscriptionSpendConsentMutationResult) => void
     const fixture = harness({ dispatch: (_mutation) => new Promise((resolve) => { settle = resolve }) })

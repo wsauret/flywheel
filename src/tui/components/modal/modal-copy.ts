@@ -58,6 +58,7 @@ export const MODAL_CONTROL_COPY = {
   },
   instructions: [`space on/off · ↑↓ select · pageup/pagedown text · ${MODAL_BACK_HINT} · esc close`],
   help: ["↑↓ scroll · pageup/pagedown page · esc close"],
+  profileDeletion: "←→ choose · enter select · esc back",
   profile: ["enter select · ↑↓ navigate", `${MODAL_BACK_HINT} · esc close`],
   projects: {
     question: "←→ choose · enter select · esc back",
@@ -92,7 +93,6 @@ export const AUTH_CONTROL_COPY = {
   addKey: `enter add · ${MODAL_BACK_HINT} · esc cancel`,
   done: "enter/esc done · tab back",
   continue: "enter continue · esc cancel",
-  confirmation: "←→ choose · enter select · esc back",
   deviceCode: `c copy code · ${MODAL_BACK_HINT} · esc cancel`,
   browser: `${MODAL_BACK_HINT} · esc cancel`,
   browserCode: `enter finish login · ${MODAL_BACK_HINT} · esc cancel`,

@@ -163,6 +163,77 @@ describe("Shell state derived memos", () => {
     })
   })
 
+  it("keeps the last known branch of a directory that a restarted service does not hold yet, marked as updating, and clears a directory without one", async () => {
+    const lanes = fakeLanes()
+    const answers = [{ "/workspace": { branch: "root" }, "/side": { branch: "side" } }, { "/workspace": { branch: "root" } }, { "/workspace": {}, "/side": { branch: "moved" } }]
+    await createRoot(async (dispose) => {
+      try {
+        const { signals } = createShellState({
+          appService: {
+            query: runtimeQuery({
+              snapshot: async () => snapshotResult([{ ...catalogRow("side", "Side"), executionCwd: "/side" }, { ...catalogRow("root", "Root"), executionCwd: "/workspace" }], 0),
+              gitSnapshot: async () => ({ git: { directories: answers.shift() ?? {} }, snapshotPosition: 0 }),
+            }, async () => { throw new Error("not served") }),
+            dispatch: runtimeDispatch({}), subscribe: () => () => {}, ...lanes.client,
+          },
+          runtimeConfig: { view: () => undefined, settlePublication: async () => false },
+          now: () => 0, projectRoot: "/workspace", place: onePlace().place, showToast: () => {},
+        })
+        const branches = () => [signals.branch("root"), signals.branch("side")]
+        const updating = () => [signals.branchUpdating("root"), signals.branchUpdating("side")]
+        await waitForAssertion(() => expect(branches()).toEqual(["root", "side"]))
+        expect(updating()).toEqual([false, false])
+        lanes.open()
+        await waitForAssertion(() => expect(answers).toHaveLength(1))
+        await Bun.sleep(1)
+        expect(branches()).toEqual(["root", "side"])
+        expect(updating()).toEqual([false, true])
+        lanes.open()
+        await waitForAssertion(() => expect(branches()).toEqual([undefined, "moved"]))
+        expect(updating()).toEqual([false, false])
+      } finally { dispose() }
+    })
+  })
+
+  it("names no model for a chat whose roles are not read, and the default only for a chat without an assignment", async () => {
+    const rows = [catalogRow("first", "First"), { ...catalogRow("second", "Second"), lifecycleState: "inactive" as const }, { ...catalogRow("bare", "Bare"), lifecycleState: "inactive" as const }]
+    const answers = new Map<string, () => void>()
+    const roles = (model: string) => ({ assignments: {}, serving: { slot: { kind: "role" as const, roleId: "chat" as const }, selection: { model, effort: "low" } } })
+    await createRoot(async (dispose) => {
+      try {
+        const { signals, services } = createShellState({
+          appService: {
+            query: runtimeQuery({
+              snapshot: async () => ({ ...snapshotResult(rows, 0), chatDefault: { kind: "model", model: "default-m", effort: "medium" } }),
+              roleSnapshot: async ({ sessionIds }) => {
+                await Promise.all(sessionIds.map((id) => new Promise<void>((resolve) => { answers.set(id, resolve) })))
+                return { snapshotPosition: 0, views: sessionIds.map((sessionId) => ({ sessionId, view: sessionId === "bare" ? null : roles(`${sessionId}-m`) })) }
+              },
+            }, async () => { throw new Error("not served") }),
+            dispatch: runtimeDispatch({}), subscribe: () => () => {}, ...fakeLanes().client,
+          },
+          runtimeConfig: { view: () => undefined, settlePublication: async () => false },
+          now: () => 0, projectRoot: "/workspace", place: onePlace().place, showToast: () => {},
+        })
+        await waitForAssertion(() => expect(signals.activeModelLabel()).toBe("default-m medium"))
+        for (const [id, label] of [["first", "first-m low"], ["second", "second-m low"], ["bare", "default-m medium"]] as const) {
+          signals.setForegroundId(id)
+          expect(signals.activeModelLabel()).toBe("…")
+          await waitForAssertion(() => expect(answers.has(id)).toBe(true))
+          expect(signals.activeModelLabel()).toBe("…")
+          answers.get(id)?.()
+          await waitForAssertion(() => expect(signals.activeModelLabel()).toBe(label))
+        }
+        signals.setForegroundId("second")
+        expect(signals.activeModelLabel()).toBe("second-m low")
+        // A chat that this terminal opened starts on the default, so its label never leaves it.
+        services.startKnownEmptyTranscript("opened")
+        signals.setForegroundId("opened")
+        expect(signals.activeModelLabel()).toBe("default-m medium")
+      } finally { dispose() }
+    })
+  })
+
   it("updates active foreground roles from the ordered cache", async () => {
     await createRoot(async (dispose) => {
       try {

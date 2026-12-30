@@ -1,5 +1,6 @@
 import { batch, createEffect, createMemo, createSignal, type Accessor, type JSX } from "solid-js"
 import { createKeyedListSelection } from "../../../components/modal/select/create-keyed-list-selection.js"
+import { firstReadWords, keepEqual } from "../../../../protocol/runtime/reading.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { RuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
 import type { BackgroundWorkRow, BackgroundWorkTarget } from "../../../../protocol/session/background-index-protocol-types.js"
@@ -22,6 +23,7 @@ import { childCancelKeyAnswer } from "../../../modals/child-cancel-confirmation.
 
 /** Lines of live output shown for each expanded process. */
 const TAIL_LINES = 12
+const NO_LINES: readonly string[] = []
 
 interface BackgroundModalDeps {
   modal: ModalContext
@@ -50,9 +52,10 @@ export interface BackgroundModalHook {
   backgroundModalFilter: Accessor<BackgroundIndexFilter>
   /** What the list says when it shows no row. */
   backgroundModalEmpty: Accessor<string>
-  /** Undefined while collapsed; an empty tail means no output is available yet. */
+  /** Undefined while collapsed; an empty tail means that no output came yet. An ended command keeps its last lines. */
   backgroundModalTail: (rowId: string) => readonly string[] | undefined
-  backgroundModalHasOutput: Accessor<boolean>
+  /** Whether Space shows or hides the output of `row`. */
+  backgroundModalTogglesOutput: (row: BackgroundWorkRow) => boolean
   /** Opens the target session's work, or the foreground chat when omitted. */
   openBackgroundModal: (target?: BackgroundModalTarget) => void
   /** A click: closes the list and lands on the row's card. */
@@ -108,7 +111,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
   const empty = createMemo(() => {
     const state = indexState()
     if (state?.status === "error") return `Could not read background work: ${state.error}`
-    if (allRows().length === 0) return state?.status === "loading" ? "Reading background work…" : "No background work in this session"
+    if (allRows().length === 0) return state?.status === "loading" ? firstReadWords("Reading background work") : "No background work in this session"
     return filter() === "agents" ? "No active agents · a shows all" : "No active background work · a shows all"
   })
 
@@ -119,11 +122,20 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     return row?.kind === "option" ? row.option.value.row : undefined
   }
 
-  function tail(rowId: string): readonly string[] | undefined {
-    if (!expanded().has(rowId)) return undefined
-    const content = target()?.streamingToolText()[rowId]?.content
-    if (!content) return []
-    return content.replace(/\r?\n$/, "").split(/\r?\n/).slice(-TAIL_LINES)
+  /** The lines that each expanded row shows. The runtime takes the live text away when the command ends, so the row
+   *  keeps its last lines until the person collapses it. */
+  const tails = createMemo<ReadonlyMap<string, readonly string[]>>((shown) => {
+    const live = target()?.streamingToolText()
+    return new Map([...expanded()].map((rowId) => {
+      const content = live?.[rowId]?.content
+      const last = shown.get(rowId)
+      return [rowId, content ? keepEqual(last, content.replace(/\r?\n$/, "").split(/\r?\n/).slice(-TAIL_LINES)) : last ?? NO_LINES]
+    }))
+  }, new Map())
+
+  /** Only a running command has live output to show; a finished one's card holds its settled output. */
+  function togglesOutput(row: BackgroundWorkRow): boolean {
+    return expanded().has(row.id) || isRunningCommand(row)
   }
 
   /** Asks inside the list, which stays mounted, whether to cancel the child
@@ -208,8 +220,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
       if (event.name !== "space") return false
       event.preventDefault?.()
       const row = rowAt(selection.cursor())
-      // Only a running command has live output; a finished one's card holds its settled output.
-      if (selection.claim() && row && isRunningCommand(row)) {
+      if (selection.claim() && row && togglesOutput(row)) {
         setExpanded((current) => {
           const next = new Set(current)
           if (next.has(row.id)) next.delete(row.id)
@@ -243,11 +254,6 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     selection.reset()
   }
 
-  const hasOutput = createMemo(() => {
-    const row = rowAt(selection.cursor())
-    return !!row && isRunningCommand(row) && !!target()?.streamingToolText()[row.id]?.content
-  })
-
   return {
     backgroundModalResult: result,
     backgroundModalCursor: selection.cursor,
@@ -255,8 +261,8 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     backgroundModalHasWork: () => allRows().length > 0,
     backgroundModalFilter: filter,
     backgroundModalEmpty: empty,
-    backgroundModalTail: tail,
-    backgroundModalHasOutput: hasOutput,
+    backgroundModalTail: (rowId) => tails().get(rowId),
+    backgroundModalTogglesOutput: togglesOutput,
     openBackgroundModal,
     landBackgroundRow,
     stopBackgroundRow,

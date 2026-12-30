@@ -7,15 +7,14 @@ import type { BuiltInCommandDescriptor, OffCommandDescriptor } from "../../../..
 import { projectNameOf } from "../../../../src/protocol/client/format.js"
 import type { FrontendActivity, FrontendOutputBlock, FrontendToolEntry, FrontendToolStreamingText, RuntimeHealth, SessionCatalogError, SessionRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { TranscriptStore } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
-import type { TranscriptStatus } from "../../../../src/protocol/client/chat/transcript/transcript-view.js"
+import type { TranscriptStatus, TranscriptView } from "../../../../src/protocol/client/chat/transcript/transcript-view.js"
 import type { ProcessStatus } from "../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { undeliveredNotice, type LocalChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
-import type { HydratedOutputBlockBody } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
 import type { RuntimeAuthStatusSnapshotResult } from "../../../../src/protocol/auth/auth-status-protocol-types.js"
-import { isInterruptible, offeredSessionControls, replyWaitLabel, type OfferedSessionControls } from "../../../../src/protocol/client/work/session-controls.js"
+import { isInterruptible, replyWaitLabel } from "../../../../src/protocol/client/work/session-controls.js"
 import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { GitAiAttributionStatus } from "../../../../src/protocol/git/git-ai-attribution-protocol-types.js"
-import type { GitView } from "../../../../src/protocol/git/git-protocol-types.js"
+import type { HeldGitView } from "../../../../src/protocol/git/held-git-directories.js"
 import type { UpdateStatusView } from "../../../../src/protocol/runtime/update-protocol-types.js"
 import { isWorkingStatus, type StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
 import type { BackgroundIndexState } from "../../../../src/protocol/client/work/background-index.js"
@@ -24,6 +23,7 @@ import type { DesktopPermission } from "../notifications/desktop-notifier.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import type { ProviderSummary } from "../../../../src/protocol/client/providers/provider-summary.js"
 import type { ModuleDomainViews } from "../domains/module-domain-views.js"
+import type { Reading } from "../../../../src/protocol/runtime/reading.js"
 import type { ShownReadings } from "./residents/shown-readings.js"
 import type { SessionNoticeSummary, SessionState } from "./session-state.js"
 
@@ -42,7 +42,7 @@ export interface ClientViewState extends ShownReadings {
   readonly stage: "starting" | "needs_provider" | "ready"
   readonly providers: readonly ProviderSummary[]
   /** The effective default for new chats. Never use it as a pending chat's profile. */
-  readonly defaultAuthStatus?: RuntimeAuthStatusSnapshotResult
+  readonly defaultAuthStatus: Reading<RuntimeAuthStatusSnapshotResult>
   /** The built-in commands the runtime publishes, in publication order. */
   readonly builtInCommands: readonly BuiltInCommandDescriptor[]
   readonly offCommands: readonly OffCommandDescriptor[]
@@ -123,7 +123,9 @@ export interface ClientViewState extends ShownReadings {
   /** Full bodies fetched on demand, keyed by block id. A block whose wire form
    *  was truncated renders its preview plus what was omitted until one of these
    *  arrives. */
-  readonly bodies: { readonly [blockId: string]: HydratedOutputBlockBody }
+  readonly bodies: TranscriptView["bodies"]
+  /** Reads of an agent group's children that run or failed. */
+  readonly groupRequests: TranscriptView["groupRequests"]
   /** Absolute count of transcript-visible messages in the selected session. */
   readonly visibleMessageCount: number
   readonly hasBefore: boolean
@@ -167,7 +169,7 @@ export interface ClientViewState extends ShownReadings {
   readonly projectShell?: SessionState["projectShell"]
   readonly runtimeVersion?: string
   readonly runtimeBuildId?: string | null
-  readonly git: GitView
+  readonly git: HeldGitView
   /** The open session's branch, when its execution directory is on one. */
   readonly branch?: string
 }
@@ -279,13 +281,6 @@ export function isWindowCurrent(transcript: Pick<TranscriptStore, "windowCurrent
   return transcript === undefined || transcript.windowCurrent
 }
 
-/** The run controls the pane offers for `row`: the shared rule, with Resume
- *  held back while the window is not current (`windowCurrent`). */
-export function offeredControls(state: Pick<ClientViewState, "interruptible" | "windowCurrent">, row: Parameters<typeof offeredSessionControls>[0]): OfferedSessionControls {
-  const offered = offeredSessionControls(row, state.interruptible)
-  return offered.primary === "resume" && !state.windowCurrent ? { ...offered, primary: null } : offered
-}
-
 /** Index the waiting set once per publication, including older entries without text. */
 interface HeldWaiting {
   readonly view: WaitingSessionsView | undefined
@@ -393,7 +388,7 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     seat: session.seat,
     seatEfforts: session.seatEfforts,
     panelSettings: session.panelSettings,
-    ...(session.defaultAuthStatus === undefined ? {} : { defaultAuthStatus: session.defaultAuthStatus }),
+    defaultAuthStatus: session.defaultAuthStatus,
     builtInCommands: session.commands.builtInCommands,
     offCommands: session.commands.offCommands,
     notices: session.notices,
@@ -431,6 +426,7 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     windowGeneration: transcript?.windowGeneration ?? 0,
     streamingToolText: transcript?.view.streamingToolText ?? {},
     bodies: transcript?.view.bodies ?? {},
+    groupRequests: transcript?.view.groupRequests ?? {},
     visibleMessageCount: transcript?.view.visibleMessageCount ?? 0,
     hasBefore: transcript?.view.hasBefore ?? false,
     atTail: transcript?.view.atTail ?? true,

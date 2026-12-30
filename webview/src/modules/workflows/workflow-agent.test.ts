@@ -3,6 +3,8 @@ import { test } from "node:test"
 import { createRoot, createSignal } from "solid-js"
 import { createWorkflowNavigation, type HistoryPort } from "./navigation.js"
 import type { WorkflowReading } from "./inspection.js"
+import { currentHeld } from "../../../../tests/helpers/current-held.js"
+import { arriving } from "../../../../src/protocol/runtime/reading.js"
 import type { LoadedWorkflowView } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 
 function memoryHistory() {
@@ -39,7 +41,7 @@ function mount() {
   const history = memoryHistory()
   return createRoot(dispose => {
     const [selected, select] = createSignal<string | undefined>("chat")
-    const [reading, setReading] = createSignal<WorkflowReading>({ detail: undefined, view: view(), live: [] })
+    const [reading, setReading] = createSignal<WorkflowReading>({ detail: undefined, plan: currentHeld(view()), live: [] })
     const navigation = createWorkflowNavigation({ reading, selected, select }, history.port)
     return { dispose, history, navigation, selected, select, setReading }
   })
@@ -92,11 +94,11 @@ test("follow advances the actual session once a successor starts, stays forward 
   try {
     mounted.navigation.openAgent("run", "chat", { agentNodeId: "draft-node", follow: true }, "chat")
     assert.equal(mounted.selected(), "member-draft")
-    mounted.setReading({ detail: undefined, view: view(true), live: [] })
+    mounted.setReading({ detail: undefined, plan: currentHeld(view(true)), live: [] })
     assert.equal(mounted.selected(), "member-review")
-    mounted.setReading({ detail: undefined, view: view(), live: [] })
+    mounted.setReading({ detail: undefined, plan: currentHeld(view()), live: [] })
     assert.equal(mounted.selected(), "member-review")
-    mounted.setReading({ detail: undefined, view: view(true), live: [] })
+    mounted.setReading({ detail: undefined, plan: currentHeld(view(true)), live: [] })
     mounted.navigation.openAgent("run", "chat", { agentNodeId: "review-node", follow: false }, "chat")
     mounted.navigation.history("member-draft")
     assert.equal(mounted.selected(), "member-draft")
@@ -126,7 +128,7 @@ test("a following agent that the person left keeps the selection and the entry w
     mounted.navigation.openAgent("run", "chat", { agentNodeId: "draft-node", follow: true }, "chat")
     mounted.history.port.pushState({ flywheelScreen: "chat", flywheelSession: "elsewhere" })
     mounted.select("elsewhere")
-    mounted.setReading({ detail: undefined, view: view(true), live: [] })
+    mounted.setReading({ detail: undefined, plan: currentHeld(view(true)), live: [] })
     assert.equal(mounted.selected(), "elsewhere")
     assert.equal(mounted.navigation.place(), undefined)
     assert.deepEqual(mounted.history.port.state, { flywheelScreen: "chat", flywheelSession: "elsewhere" })
@@ -140,12 +142,12 @@ test("a following agent that the person left keeps the selection and the entry w
 test("an agent view that waits for its workflow's view ends when the person starts a new chat", () => {
   const mounted = mount()
   try {
-    mounted.setReading({ detail: undefined, view: undefined, live: [] })
+    mounted.setReading({ detail: undefined, plan: arriving<never>(undefined), live: [] })
     mounted.navigation.openAgent("run", "chat", { agentNodeId: "draft-node", follow: true }, "chat")
     assert.equal(mounted.navigation.place()?.kind, "agent")
     mounted.select(undefined)
     assert.equal(mounted.navigation.place(), undefined)
-    mounted.setReading({ detail: undefined, view: view(true), live: [] })
+    mounted.setReading({ detail: undefined, plan: currentHeld(view(true)), live: [] })
     assert.equal(mounted.selected(), undefined, "the view that arrives later does not move the new chat")
   } finally { mounted.dispose() }
 })

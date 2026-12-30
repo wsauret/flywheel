@@ -1,3 +1,4 @@
+import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
 import { fileURLToPath } from "node:url"
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
@@ -22,6 +23,35 @@ const javascript = build.outputs.find((output) => output.kind === "entry-point")
 if (javascript === undefined) throw new Error("SSR build produced no JavaScript entry point")
 const { renderComposerStatus }: typeof import("./composer-status-fixture.js") = await importBuiltModule(javascript)
 
+test("the same status line announces a background failure and clears on recovery", async () => {
+  const fixture: typeof import("../app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
+  const agent = { kind: "agent", workflowId: "run", chatSessionId: "chat", origin: "chat", target: { agentNodeId: "a", follow: true } }
+  const historyState = { flywheelScreen: "chat", flywheelSession: "chat", flywheelDepth: 2, flywheelPlace: agent }
+  const mounted = fixture.mountAppReadiness({ chat: true, moduleIds: ["workflows"], historyState, notices: [{ scope: "session", severity: "warning", title: "Session notice", message: "Check settings" }] })
+  const read = mounted.backgroundRead()
+  try {
+    const line = () => mounted.elements().find(node => node.tag === "p" && node.properties.role === "status")
+    const initial = line()
+    assert.ok(initial)
+    assert.equal(mounted.textOf(initial), "")
+    const dismiss = mounted.elements().find(node => node.properties["aria-label"] === "Dismiss Session notice")
+    assert.ok(dismiss)
+    const elements = mounted.elements()
+    const header = elements.find(node => node.properties.class === "workflow-agent-chrome")
+    const surface = elements.find(node => node.properties.class === "workflow-agent-sessionless")
+    assert.ok(header && surface)
+    assert.ok(elements.indexOf(dismiss) < elements.indexOf(initial))
+    assert.ok(elements.indexOf(header) < elements.indexOf(initial))
+    assert.ok(elements.indexOf(initial) < elements.indexOf(surface))
+    read.failed(new Error("offline"))
+    assert.equal(line(), initial)
+    assert.match(mounted.textOf(initial), /Some views could not load/)
+    read.succeeded()
+    assert.equal(line(), initial)
+    assert.equal(mounted.textOf(initial), "")
+  } finally { read.dispose(); mounted.dispose() }
+})
+
 describe("composer status", () => {
   test("web headers omit active Persistent and remote module readings", () => {
     const html = renderComposerStatus(["persistent-mode", "remote"], { kind: "healthy" }, {
@@ -34,7 +64,7 @@ describe("composer status", () => {
     const html = renderComposerStatus([], { kind: "healthy" }, undefined, 3)
     assert.equal(html.match(/Some views could not load\. Flywheel keeps trying\./g)?.length, 1)
     assert.equal(html.match(/role="status"/g)?.length, 1)
-    assert.doesNotMatch(renderComposerStatus([], { kind: "healthy" }), /Some views could not load/)
+    assert.match(renderComposerStatus([], { kind: "healthy" }), /role="status"[^>]*><\/p>/)
   })
   test("a process Flywheel is restarting shows one warning with its cause and no reset", () => {
     const html = renderComposerStatus([], { kind: "restarting", since: 1, cause: "stopped by signal SIGKILL" })

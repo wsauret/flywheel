@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { beforeEach, describe, expect, it, mock } from "bun:test"
+import type { ScrollBoxRenderable } from "@opentui/core"
 
 const copy = mock(async (_text: string) => "clipboard" as const)
 // The modals holds no clipboard of its own: the shell injects one, so the test
@@ -26,16 +27,12 @@ let pushHarnessModal = (): void => {}
 let popHarnessModal = (): void => {}
 let mountedBodies = 0
 let disposedBodies = 0
-let mountedDialogs = 0
-let disposedDialogs = 0
 function ViewerBody() {
   mountedBodies++
   onCleanup(() => disposedBodies++)
   return <box height={7}><text>Viewer body</text></box>
 }
 function DialogBody() {
-  mountedDialogs++
-  onCleanup(() => disposedDialogs++)
   return <text>Modal body</text>
 }
 let reactiveMounts = 0
@@ -236,26 +233,55 @@ describe("ModalProvider", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it("renders only the current dialog while preserving Back history", async () => {
-    mountedDialogs = 0
-    disposedDialogs = 0
-    const result = await renderModal({ autoOpen: false })
+  it("keeps a covered dialog mounted and hidden, and gives back its scroll place and its keys", async () => {
+    let mountedDialogs = 0
+    let disposedDialogs = 0
+    let dialogs: ReturnType<typeof useModal> | undefined
+    let list: ScrollBoxRenderable | undefined
+    let imagesShow = (): boolean => false
+    let presses = 0
+    // The press opens the child at once, and only then does the renderer focus the list under the press.
+    const openChild = () => { presses++; dialogs?.push(() => <ModalFrame title="Models" width={24} onClose={() => dialogs?.pop()}><text>Model picker</text></ModalFrame>) }
+    function List() {
+      imagesShow = useAttachmentImages().visible
+      mountedDialogs++
+      onCleanup(() => disposedDialogs++)
+      return <scrollbox ref={(box: ScrollBoxRenderable) => { list = box }} height={4}>
+        {Array.from({ length: 20 }, (_, index) => <box height={1} flexShrink={0} onMouseDown={openChild}><text>{`Row ${index} end`}</text></box>)}
+      </scrollbox>
+    }
+    function Opener() { dialogs = useModal(); return null }
+    const result = await testRender(() => <ToastProvider><ThemeProvider mode="dark"><ModalProvider><Opener /><OverlayHost clipboard={clipboard} /></ModalProvider></ThemeProvider></ToastProvider>, { width: 40, height: 12 })
     try {
-      openHarnessModal()
+      dialogs?.replace(() => <ModalFrame title="Settings" width={30} onClose={() => dialogs?.clear()}><List /></ModalFrame>)
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("Modal body")
+      for (let turn = 0; turn < 6; turn++) { await result.mockMouse.scroll(15, 5, "down"); await result.renderOnce() }
+      const before = result.captureCharFrame()
+      expect(before).toContain("Row 6 end")
+      expect(before).not.toContain("Row 0 end")
 
-      pushHarnessModal()
+      await result.mockMouse.click(12, 5)
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("Model picker")
-      expect(result.captureCharFrame()).not.toContain("Modal body")
-      expect(disposedDialogs).toBe(1)
+      expect(result.captureCharFrame()).not.toContain("Row ")
+      expect([mountedDialogs, disposedDialogs]).toEqual([1, 0])
+      expect(imagesShow()).toBe(false)
 
-      popHarnessModal()
+      // Neither the wheel, a press, nor a key that the child leaves alone reaches the list under it.
+      await result.mockMouse.scroll(12, 5, "down")
+      await result.mockMouse.click(12, 5)
+      result.mockInput.pressKey("END")
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("Modal body")
-      expect(result.captureCharFrame()).not.toContain("Model picker")
-      expect(mountedDialogs).toBe(2)
+      expect(presses).toBe(1)
+
+      dialogs?.pop()
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toBe(before)
+      expect(imagesShow()).toBe(true)
+      expect([mountedDialogs, disposedDialogs]).toEqual([1, 0])
+      expect(list?.focused).toBe(true)
+      dialogs?.clear()
+      expect(disposedDialogs).toBe(1)
     } finally { result.renderer.destroy() }
   })
 

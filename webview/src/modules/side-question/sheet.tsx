@@ -1,11 +1,21 @@
 import { createComputed, createMemo, createSignal, onCleanup, Show } from "solid-js"
-import { readSideQuestionView, type SideQuestionResult, SIDE_QUESTION_COMMAND_NAME } from "../../../../src/protocol/modules/side-question.js"
+import { readSideQuestionView, type SideQuestionRequest, type SideQuestionResult, SIDE_QUESTION_COMMAND_NAME } from "../../../../src/protocol/modules/side-question.js"
 import { pageDomainReader } from "../../client/domains/module-domain-views.js"
 import type { FrontendMutation } from "../../../../src/protocol/runtime/app-service-types.js"
 import { Sheet, SheetEmpty } from "../../app/sheets/sheet.js"
 import { useClient } from "../../app/client-context.js"
 import { Markdown } from "../../app/transcript/blocks/text/markdown-view.js"
 import "./sheet.css"
+
+/** What a question does or how it ended. */
+function progress(request: SideQuestionRequest): string {
+  switch (request.state) {
+    case "running": return request.answer ? "Answering…" : "Waiting for answer…"
+    case "stopped": return "Stopped"
+    case "error": return request.error ?? "The side question failed."
+    default: return "Answered"
+  }
+}
 
 /** Temporary answers read the session domain. Only selection and the unsent follow-up are local. */
 export function SideQuestionSheet() {
@@ -18,7 +28,9 @@ export function SideQuestionSheet() {
   let disposed = false
   let cancelPending = false
   let input: HTMLTextAreaElement | undefined
-  let pendingId: string | undefined
+  let runningId: string | undefined
+  /** The questions that this sheet showed or asked. Closing it stops no other client's unseen question. */
+  const known = new Set<string>()
   const stopped = new Set<string>()
   const active = () => !disposed && client.state().sessionId === sessionId && client.state().settings?.moduleIds.includes("side-question") !== false
   const read = pageDomainReader(client.state)
@@ -28,10 +40,25 @@ export function SideQuestionSheet() {
     if (!source) return []
     return [...source.exchanges.filter((exchange) => exchange.id !== source.current?.id), ...(source.current ? [source.current] : [])]
   })
-  const selected = createMemo(() => exchanges().find((exchange) => exchange.id === selectedId()) ?? exchanges().at(-1))
+  // The exchange on screen stays when another client asks. Only the person's choice, or the end of the exchange, moves it.
+  const shownId = createMemo<string | undefined>((last) => {
+    const has = (id: string | undefined) => id !== undefined && exchanges().some((exchange) => exchange.id === id)
+    return [selectedId(), last].find(has) ?? exchanges().at(-1)?.id
+  })
+  const selected = createMemo(() => exchanges().find((exchange) => exchange.id === shownId()))
   const index = () => exchanges().findIndex((exchange) => exchange.id === selected()?.id)
   const current = () => view()?.current
   const running = () => current()?.state === "running"
+  /** The newest question, while it is the one on screen. Its progress and Stop never stand under another answer. */
+  const shownRequest = () => {
+    const request = current()
+    return request?.id === shownId() ? request : undefined
+  }
+  const status = () => {
+    const request = shownRequest()
+    if (request) return progress(request)
+    return running() ? "A newer question is running." : ""
+  }
   const retained = () => view()?.exchanges.some((exchange) => exchange.id === selected()?.id) === true
   const stop = (requestId: string | undefined) => {
     if (!sessionId || !requestId || stopped.has(requestId)) return
@@ -41,7 +68,10 @@ export function SideQuestionSheet() {
     }).catch(() => { if (!disposed) client.report("warning", "Could not stop the side question.") })
   }
   const release = (cancel = false) => {
-    if (cancel) { cancelPending = true; stop(pendingId) }
+    if (cancel) {
+      cancelPending = true
+      if (runningId && known.has(runningId)) stop(runningId)
+    }
     disposed = true
   }
   createComputed(() => {
@@ -50,7 +80,9 @@ export function SideQuestionSheet() {
       client.closeSheet()
       return
     }
-    pendingId = running() ? current()?.id : undefined
+    runningId = running() ? current()?.id : undefined
+    const shown = shownRequest()
+    if (shown) known.add(shown.id)
   })
   const retire = () => release()
   client.signal.addEventListener("abort", retire, { once: true })
@@ -77,6 +109,7 @@ export function SideQuestionSheet() {
     if (active()) input?.focus()
     if (!result) return
     if (!active()) { if (cancelPending) stop(result.requestId); return }
+    if (result.requestId) known.add(result.requestId)
     setDraft("")
     setSelectedId(result.requestId)
   }
@@ -93,25 +126,28 @@ export function SideQuestionSheet() {
     try { await writeClipboard(answer); if (active()) client.report("info", "Answer copied.") }
     catch { if (active()) setProblem("Could not copy the answer. Check clipboard access.") }
   }
-  return <Sheet title={SIDE_QUESTION_COMMAND_NAME} onClose={close} place={selected()?.id} footer={
+  return <Sheet fill title={SIDE_QUESTION_COMMAND_NAME} onClose={close} place={selected()?.id} footer={
     <div class="side-question-footer">
-      <Show when={current()}>
-        <p role="status" class="side-question-note">{current()?.state === "running" ? current()?.answer ? "Answering…" : "Waiting for answer…" : current()?.state === "stopped" ? "Stopped" : current()?.state === "error" ? current()?.error ?? "The side question failed." : "Answered"}</p>
+      <Show when={exchanges().length > 0}>
+        {/* Stop has this line for itself, and the line keeps its height, so nothing takes its place as an answer lands. */}
+        <div class="side-question-status">
+          <p role="status" class="side-question-note">{status()}</p>
+          <Show when={shownRequest()?.state === "running"}><button class="secondary" onClick={() => stop(shownRequest()?.id)}>Stop</button></Show>
+        </div>
       </Show>
       <Show when={problem()}><p role="alert" class="side-question-error">{problem()}</p></Show>
       <Show when={exchanges().length > 0}>
         <div class="side-question-actions">
+          <button class="ghost-text" aria-disabled={working() || undefined} onClick={() => {
+            const source = view()
+            if (sessionId && source) void mutate({ type: "side-question.clear", sessionId, revision: source.revision })
+          }}>Clear</button>
           <Show when={selected()?.answer && writeClipboard}>
             <button class="secondary" onClick={() => { void copy() }}>Copy</button>
           </Show>
           <Show when={retained()}>
             <button class="secondary" aria-disabled={working() || undefined} onClick={() => { void keep() }}>Keep as new session</button>
           </Show>
-          <button class="ghost-text" aria-disabled={working() || undefined} onClick={() => {
-            const source = view()
-            if (sessionId && source) void mutate({ type: "side-question.clear", sessionId, revision: source.revision })
-          }}>Clear</button>
-          <Show when={running()}><button class="secondary" onClick={() => stop(pendingId)}>Stop</button></Show>
         </div>
       </Show>
       <form class="side-question-form" aria-busy={working() || undefined} onSubmit={(event) => { event.preventDefault(); void ask() }}>

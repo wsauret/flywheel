@@ -130,6 +130,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   // notifies nobody, so a publish reaches only the rows whose input changed.
   const [bodies, setBodies] = createSignal<ClientViewState["bodies"]>({})
   const [groups, setGroups] = createSignal<ClientViewState["groups"]>({})
+  const [groupRequests, setGroupRequests] = createSignal<ClientViewState["groupRequests"]>({})
   const [streamingToolText, setStreamingToolText] = createSignal<ClientViewState["streamingToolText"]>({})
   const [visibleMessageCount, setVisibleMessageCount] = createSignal(0)
   createComputed(on(state, (frame) => batch(() => {
@@ -146,6 +147,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     setSessionId(session)
     setBodies(frame.bodies)
     setGroups(frame.groups)
+    setGroupRequests(frame.groupRequests)
     setStreamingToolText(frame.streamingToolText)
     setProcessStatus(frame.processStatus)
     setVisibleMessageCount(frame.visibleMessageCount)
@@ -587,6 +589,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   const blockProps = (block: Accessor<FrontendOutputBlock>, inlineTime = false): Omit<BlockProps, "block"> => {
     const body = createMemo(() => bodies()[blockBodyId(block())])
     const group = createMemo(() => groups()[blockBodyId(block())])
+    const groupRequest = createMemo(() => groupRequests()[blockBodyId(block())])
     const streaming = createMemo(() => streamingToolText()[blockBodyId(block())])
     const initialMessageLabel = () => {
       const current = block()
@@ -618,6 +621,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
         roleAssignments,
         statuses,
         get group() { return group() },
+        get groupRequest() { return groupRequest() },
         get streaming() { return streaming() },
         get writeSyntaxTheme() { return state().settings?.writeSyntaxTheme ?? DEFAULT_WRITE_SYNTAX_THEME_ID },
     }
@@ -654,7 +658,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
       <div class="transcript" ref={(el) => (scroller = el)} onScroll={onScroll} inert={state().opening !== undefined}>
         <div class="transcript-content" ref={(el) => (content = el)}>
           <Show when={hasBefore() && blocks().length > 0 && (paging() === "manual" || lead()?.stalled("older"))}>
-            <button class="load-older" aria-busy={loadingOlder() || undefined} onClick={olderPageScroll.load}>{loadingOlder() ? "Loading earlier messages…" : "Load earlier messages"}</button>
+            <button class="load-older" aria-busy={loadingOlder() || undefined} onClick={olderPageScroll.load}>Load earlier messages</button>
           </Show>
 
           <Show when={state().status === "unavailable"}>
@@ -718,7 +722,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
           </Key>
 
           <Show when={lead()?.stalled("newer")}>
-            <button class="load-newer" aria-busy={loadingNewer() || undefined} onClick={() => lead()?.retryNewer()}>{loadingNewer() ? "Loading later messages…" : "Load later messages"}</button>
+            <button class="load-newer" aria-busy={loadingNewer() || undefined} onClick={() => lead()?.retryNewer()}>Load later messages</button>
           </Show>
 
           <Show when={state().atTail}>

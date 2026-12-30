@@ -3,7 +3,7 @@ import { blockIdentity } from "../../../../src/protocol/transcript/block-identit
 import type { CommandOutcome } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { isActiveActivity, type FrontendActivity, type FrontendEvent, type FrontendMutation, type RuntimeTransportHealth, type SessionCatalogRow, type SessionRow, type SessionTitlePatch } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createWorkspaceStatusViews, WORKSPACE_STATUS_DOMAINS } from "./workspace/workspace-status-views.js"
-import type { GitView } from "../../../../src/protocol/git/git-protocol-types.js"
+import { holdGitDirectories, type HeldGitView } from "../../../../src/protocol/git/held-git-directories.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import { isLaneBreak } from "../../../../src/protocol/client/runtime/cursor-intake.js"
 import { runtimeHealth } from "../../../../src/protocol/client/runtime/runtime-health.js"
@@ -37,6 +37,8 @@ import type { SessionNoticeSummary, SessionState } from "./session-state.js"
 import { openChat } from "../../../../src/protocol/client/chat/chat-open.js"
 import { adoptedBlocks, adoptionOf, type ChatSubmissions, type UnsentChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import { createSessionNavigation, type SessionLink, type SessionMove } from "./navigation/session-navigation.js"
+import { READING, type Reading, type Unanswered } from "../../../../src/protocol/runtime/reading.js"
+import { failedReading } from "../../../../src/protocol/client/runtime/connection-failures.js"
 import { backgroundReads } from "../../../../src/protocol/client/runtime/background-reads.js"
 
 /** The scope of the pane's own notice, which says why the pane moved. The
@@ -120,6 +122,8 @@ export interface RuntimeSession extends SessionState, SessionInput {
   projectFiles(request: ProjectFilesRequest): Promise<ProjectFilesResult>
   /** Refresh the affected auth cursors. Omit scope for the currently shown one. */
   refreshAuth(scope?: RuntimeAuthProfileWriteScope): Promise<void>
+  /** Reads the background index of the shown session again now, as for Retry. */
+  rereadBackground(): void
   /** Updates the supplied session titles and preserves omitted fields. */
   rename(sessionId: string, patch: SessionTitlePatch): Promise<void>
   /** Removes a chat permanently. The runtime tombstones it; there is no undo,
@@ -191,11 +195,13 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     connection,
   })
   const commands = createCommandRoster()
-  let workspaceSettings: WorkspaceReading | undefined
+  let workspace: Reading<WorkspaceReading> = READING
+  const workspaceSettings = (): WorkspaceReading | undefined => workspace.kind === "ready" ? workspace.value : undefined
+  const workspaceUnanswered = (newer: Unanswered): void => { workspace = workspace.kind === "ready" ? { ...workspace, newer } : newer }
   let sessionId: string | undefined
   let transportHealth: RuntimeTransportHealth = connection.health
   let initialSessionId = options.initialSessionId
-  let git: GitView = { directories: {} }
+  let git: HeldGitView = { directories: {} }
   let disposed = false
 
   // Every resident's readers listen through the residency, which makes a
@@ -491,7 +497,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
 
   const readWorkspace = createWorkspaceReader({ connection, isDisposed: () => disposed, changed: emit })
 
-  const refreshGit = () => readWorkspace("git", () => connection.query({ type: "gitSnapshot" }), (snapshot) => { git = { directories: snapshot.git.directories } })
+  const refreshGit = () => readWorkspace("git", () => connection.query({ type: "gitSnapshot" }), (snapshot) => { git = holdGitDirectories(git, snapshot.git) })
 
   // The seat in use depends on which providers are usable, so a landed auth
   // patch reads it again; a read answers with the seat's own read beside it.
@@ -505,7 +511,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   /** The workspace's settings rows, refreshed on each lane, on module and
    *  config patches, and after a mutation, never per keystroke or per
    *  switch. The compaction cap the budget gauge divides by rides them. */
-  const refreshWorkspaceSettings = () => readWorkspace("settings", () => readWorkspaceSettings(connection), (next) => { workspaceSettings = next })
+  const refreshWorkspaceSettings = () => readWorkspace("settings", () => readWorkspaceSettings(connection), (value) => { workspace = { kind: "ready", value } }, (cause) => { workspaceUnanswered(failedReading(cause)) })
   // A write can finish in a different tab. Never substitute the new tab for a released target.
   async function refreshScope(scope: RuntimeAuthProfileWriteScope | undefined, field: "auth" | "seat"): Promise<void> {
     const defaults = field === "auth" ? defaultsAuth : defaultsSeat
@@ -515,7 +521,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
       scope.kind === "defaults" ? undefined : residents.get(scope.sessionId)?.[field].refresh(),
     ])
   }
-  const readingsShown = createShownReadings({ sessionId: () => shown?.id, auth: currentAuth, seat: currentSeat, workspace: () => workspaceSettings })
+  const readingsShown = createShownReadings({ sessionId: () => shown?.id, auth: currentAuth, seat: currentSeat, workspace: () => workspace })
 
   const refreshCommands = () => readWorkspace("command catalog", () => connection.query({ type: "commandCatalog" }), (published) => commands.accept(published))
 
@@ -606,12 +612,18 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     async recordCommandUse(name) {
       await connection.dispatch({ type: "command_usage.record", name })
     },
-    get budget() { return readings.budgetSummary(workspaceSettings?.compactionThreshold, rowOf) },
-    get settings() { return workspaceSettings },
+    get budget() { return readings.budgetSummary(workspaceSettings()?.compactionThreshold, rowOf) },
+    get settings() { return workspaceSettings() },
     get panelSettings() { return readingsShown.panelSettings },
     get update() { return statusViews.update },
     get gitAiAttribution() { return statusViews.gitAiAttribution },
-    async refreshSettings(scope) { await Promise.all([refreshWorkspaceSettings(), refreshScope(scope, "seat")]) },
+    async refreshSettings(scope) {
+      if ((workspace.kind === "ready" ? workspace.newer : workspace)?.kind === "failed") {
+        workspaceUnanswered(READING)
+        emit()
+      }
+      await Promise.all([refreshWorkspaceSettings(), refreshScope(scope, "seat")])
+    },
     get pendingQuestions() { return readings.pendingQuestions },
     get waitingSessions() { return statusViews.waitingSessions },
     get unreadChats() { return statusViews.unreadChats },
@@ -636,7 +648,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     },
     get providers() { return currentAuth().providers },
     get authStatus() { return readingsShown.authStatus },
-    get defaultAuthStatus() { return defaultsAuth.status },
+    get defaultAuthStatus() { return defaultsAuth.reading },
     get providerSetup() { return currentAuth().providerSetup },
     get sessionId() { return sessionId },
     get navigationVersion() { return navigation.version },
@@ -677,6 +689,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     openNew: navigation.openNew,
     newChat: navigation.newChat,
     refreshAuth: (scope) => refreshScope(scope, "auth"),
+    rereadBackground: () => { visible()?.rereadBackground() },
     async invokeCommand(target, name, args) {
       const argument = args === undefined || args.length === 0 ? undefined : args
       const builtIn = commands.builtIn(name)

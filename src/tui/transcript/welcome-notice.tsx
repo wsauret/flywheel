@@ -43,6 +43,8 @@ export interface SessionIntroProps {
   onDismissFontTip?: () => void
   /** Live branch of this session's execution directory. */
   branchName: Accessor<string | undefined>
+  /** Whether that branch is the last known one, which the runtime has not read again. The card mutes it, as the header does. */
+  branchUpdating: Accessor<boolean>
   sessionKind: Accessor<"chat" | "subagent" | "workflow-agent">
   modelLabel: Accessor<string | undefined>
   onOpenProfile: () => void
@@ -73,7 +75,7 @@ export function SessionIntroBlock(props: SessionIntroProps) {
   const directory = createMemo(() =>
     rowContent("project:", formatDirectory(props.projectRoot(), props.accountHome, valueWidth(innerWidth())), themeCtx.theme)
   )
-  const branch = createMemo(() => rowContent("branch:", fitEnd(props.branchName() ?? "", valueWidth(innerWidth())), themeCtx.theme))
+  const branch = createMemo(() => rowContent("branch:", fitEnd(props.branchName() ?? "", valueWidth(innerWidth())), themeCtx.theme, props.branchUpdating() ? themeCtx.theme.textMuted : undefined))
   // Once per process: after the phase fires, the effect reads no signal and never reruns.
   if (!introVisibilityTraced) createEffect(() => {
     if (introVisibilityTraced || props.runtimeIdentity() === undefined) return
@@ -192,10 +194,10 @@ function moduleRowContent(row: ModuleRow, width: number, theme: TuiTheme): Style
   ])
 }
 
-function rowContent(label: string, value: string, theme: TuiTheme): StyledText {
+function rowContent(label: string, value: string, theme: TuiTheme, valueColor: TuiTheme["text"] = theme.text): StyledText {
   return new StyledText([
     stFg(theme.textMuted)(labelPrefix(label)),
-    stFg(theme.text)(value),
+    stFg(valueColor)(value),
   ])
 }
 

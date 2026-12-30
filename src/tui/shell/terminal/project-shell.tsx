@@ -19,7 +19,7 @@ import { cardProfileName } from "../../../protocol/client/chat/new-chat-card.js"
 import { questionImageReads } from "../../../protocol/client/chat/questions/question-images.js"
 import { providerSetupAction } from "../../../protocol/client/providers/provider-summary.js"
 import { providerSetup } from "../../../protocol/client/providers/provider-setup.js"
-import { currentOf, shownOf } from "../../../protocol/client/reading.js"
+import { currentOf, shownOf } from "../../../protocol/runtime/reading.js"
 import type { AccountProjects } from "../../../protocol/client/projects/account-projects-reader.js"
 import type { BackgroundWorkTarget } from "../../../protocol/session/background-index-protocol-types.js"
 import { ErrorComponent } from "../../components/error-boundary.js"
@@ -161,7 +161,6 @@ function ProjectLayout(props: ProjectShellProps) {
     sessionId: signals.foregroundId,
     includeThinking: () => signals.display.showThinking,
     transcript: signals.outputTranscript,
-    report: (message) => services.showToast({ message, variant: "error" }),
   })
   let scrollbox: ScrollBoxRenderable | undefined
   const [outputCommand, setOutputCommand] = createSignal<OutputWindowCommand | undefined>()
@@ -363,6 +362,7 @@ function ProjectLayout(props: ProjectShellProps) {
               sessionIntro={{
                 ...sessionIntro,
                 branchName: () => signals.branch(id),
+                branchUpdating: () => signals.branchUpdating(id),
                 sessionKind: () => "chat",
                 modelLabel: signals.activeModelLabel,
                 availableWidth: () => Math.max(1, dimensions().width - 4),

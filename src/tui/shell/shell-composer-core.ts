@@ -1,5 +1,5 @@
 import { useRenderer } from "@opentui/solid"
-import { createMemo, createSignal, onCleanup } from "solid-js"
+import { createMemo, createSignal, onCleanup, type Accessor } from "solid-js"
 import { useKeymap } from "@tui/context/keymap"
 import { usesPerCommand } from "../../protocol/client/commands/command-menu.js"
 import { launchOutbox, type LaunchProjectPlace } from "../../infra/update/distribution/launch-state.js"
@@ -14,6 +14,7 @@ import { createTerminalChatSubmissions } from "../hooks/create-chat-submissions.
 import { createTerminalComposerReturns } from "../hooks/composer/create-composer-returns.js"
 import { createDraftCache, mergeInputIntoDraft } from "../components/composer/create-draft-cache.js"
 import { useShellState } from "../hooks/state/shell-state.js"
+import { createProjectFiles } from "../hooks/composer/create-project-files.js"
 import { useChatMode } from "../hooks/use-chat-mode.js"
 import { usePromptHistoryPersistence } from "../hooks/composer/use-composer-history-persistence.js"
 import { useSessionControls } from "../hooks/sessions/use-session-controls.js"
@@ -78,7 +79,7 @@ export function createShellComposer(deps: { readonly appService: AttachedRuntime
     agentCatalog,
     slashCatalog,
     agentSlashCatalog: () => commandsToOptions(agentCatalog()),
-    projectFiles: (query: string) => services.appService.query({ type: "projectFiles", request: { query, limit: 10 } }).then((result) => result.entries),
+    projectFiles: (query: Accessor<string | undefined>) => createProjectFiles(deps.appService, query),
     commandUses,
   }
 }

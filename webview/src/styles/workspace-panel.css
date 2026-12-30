@@ -1,12 +1,26 @@
+/* A workspace destination beside the transcript. It is the sheet's own frame, which fills the column here.
+   The frame and the sheet in it keep the names of their opening animations with no duration, because a name that
+   is new when the panel becomes a sheet would fade the kept content in again. */
 .workspace-panel {
-  flex: 0 0 var(--fw-workspace-width);
+  grid-area: 2 / 2;
+  width: var(--fw-workspace-width);
   display: flex;
-  flex-direction: column;
   min-width: 0;
   min-height: 0;
   border-left: 1px solid var(--fw-hairline);
-  background: var(--fw-bg);
+  animation: dialog-scrim 0s;
 }
+.workspace-panel > .sheet {
+  width: 100%;
+  height: auto;
+  max-height: none;
+  background: var(--fw-bg);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  animation-duration: 0s;
+}
+.workspace-panel .sheet-updating { background: var(--fw-bg); }
 
 /* The panel's header is a column of the toolbar's chrome, so its hairline
    falls on the toolbar's line. */

@@ -7,17 +7,19 @@ import { displayWidth, shareWidth, truncateToWidth } from "@tui/terminal/text"
 import { BOLD } from "@tui/terminal/text-attributes"
 import { createEffect, createMemo, For, Index, type JSX, on, onCleanup, Show, untrack } from "solid-js"
 import type { SubscriptionUsageMetric } from "../../../infra/providers/llm/usage/subscription-usage.js"
-import { INCOMPLETE_USAGE, capFor, capNote, activityLines, consentStatus, shortDate, spendDetail, spendRows, windowActivity, type SpendRow, USAGE_HISTORY_RANGES, accountLogins, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageSpendResult, type UsageSubscriptionObservation, formatUsageValue, formatUsagePercent, historySeries, PAY_PER_USE, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, spendAmounts, usageCountTotal, usageFraction, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageStatusLine, usageResetText, usageWindowTone } from "../../../protocol/modules/subscription-usage.js"
+import { INCOMPLETE_USAGE, capFor, capNote, activityLines, consentStatus, shortDate, spendDetail, spendRows, windowActivity, type SpendRow, USAGE_HISTORY_RANGES, accountLogins, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageSpendResult, type UsageSubscriptionObservation, formatUsageValue, formatUsagePercent, historySeries, PAY_PER_USE, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, spendAmounts, usageCountTotal, usageFraction, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageHeldFrom, usageResetWaits, usageStatusLine, usageResetText, usageWindowTone } from "../../../protocol/modules/subscription-usage.js"
 
 import { progressBar } from "../../components/charts/progress-bar.js"
 import { sparkline } from "../../components/charts/sparkline.js"
 
+import { firstReadWords, type Held } from "../../../protocol/runtime/reading.js"
+import { ReadingView } from "../../components/modal/reading-view.js"
 import { ModalFrame } from "../../components/modal/modal-frame.js"
 import { computeModalWidth } from "../../components/modal/modal-layout.js"
 import { usageFooterRows, type UsageFooterVariant } from "./footer.js"
 import { Section } from "../../components/modal/modal-section.js"
 import { Button } from "../../components/controls/button.js"
-import type { UsageModalView, UsageResetAttempt, UsageResetOutcome } from "./use-usage-modal.js"
+import type { UsageItem, UsageModalView, UsageResetAttempt, UsageResetOutcome } from "./use-usage-modal.js"
 import type { ModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 import { Key } from "@solid-primitives/keyed"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
@@ -26,21 +28,26 @@ import { MONEY_SPENT, SUBSCRIPTION_VALUE } from "../../../protocol/session/budge
 import { HINT_SEPARATOR, wrapHints } from "../../terminal/hint-lines.js"
 
 interface UsageModalProps {
+  /** The tab that the person chose. */
   view: UsageModalView
+  /** The tab whose content shows, which stays until the chosen one has content. */
+  shownView: UsageModalView
+  /** The reading of the shown tab. The status beside the tabs says what runs or failed behind its content. */
+  body: Held<unknown>
   accounts?: UsageAccountsResult
   spend?: UsageSpendResult
   history?: UsageHistoryResult
   loading: boolean
+  /** Whether an action on the highlighted row waits for the content that the person chose. */
+  waits?: boolean
   failure?: UsageReadFailure
   auth?: RuntimeAuthView
-  selectedModel?: string
+  selected: (view: UsageModalView) => UsageItem
   onSpendSelect?: (row: SpendRow) => void
-  selectedSourceId?: string
   historyRange: UsageHistoryRange
   spendRange: UsageHistoryRange
   showDetailMetrics: boolean
-  currentScroll: ModalScrollController
-  spendScroll: ModalScrollController
+  scrolls: { readonly [View in UsageModalView]: ModalScrollController }
   onClose: () => void
   onBack?: (() => void) | undefined
   onRefresh: () => void
@@ -129,10 +136,9 @@ function Metric(props: { metric: SubscriptionUsageMetric; width: number; now: nu
   </box>
 }
 function accountObservation(source: UsageAccountSource) { return source.kind === "subscription" && "metrics" in source.observation ? source.observation : undefined }
-function accountStateMessage(observation: UsageSubscriptionObservation): string { return observation.state === "pending" ? "Loading usage..." : "message" in observation ? observation.message ?? "Usage unavailable" : "Usage unavailable" }
+function accountStateMessage(observation: UsageSubscriptionObservation): string { return observation.state === "pending" ? firstReadWords("Loading usage", "...") : "message" in observation ? observation.message ?? "Usage unavailable" : "Usage unavailable" }
 function expiryPhrase(value: number | null | undefined): string { return value === null ? "does not expire" : value === undefined ? "expiration unavailable" : `expires ${new Date(value).toLocaleDateString("en-US", { dateStyle: "long" })}` }
 const USAGE_TABS = ["accounts", "spend", "history"] as const
-const USAGE_WAITING = { accounts: "Fetching usage...", spend: "Loading spend...", history: "Fetching provider observations..." } as const satisfies { readonly [View in UsageModalView]: string }
 function tabLabel(view: UsageModalView): string { return `${view[0]?.toUpperCase()}${view.slice(1)}` }
 /** Columns the tab choices take: every label, the active one's brackets, and the gaps between them. */
 const USAGE_TABS_WIDTH = USAGE_TABS.reduce((width, view) => width + displayWidth(tabLabel(view)), 2) + 2 * (USAGE_TABS.length - 1)
@@ -170,31 +176,31 @@ function PrepaidBalance(props: { observation: UsageSubscriptionObservation }) {
     <For each={prepaidBalances(props.observation)} fallback={<Show when={"metrics" in props.observation}><text fg={theme.textMuted}>{PAY_PER_USE}</text></Show>}>{(line) => <text fg={color()}>{line}</text>}</For>
   </box>
 }
-function BankedReset(props: { source: Extract<UsageAccountSource, { kind: "subscription" }>; now: number; onApply: () => void; busy: boolean; outcome?: UsageResetOutcome }) {
+function BankedReset(props: { source: Extract<UsageAccountSource, { kind: "subscription" }>; now: number; onApply: () => void; busy: boolean; waits: boolean; outcome?: UsageResetOutcome }) {
   const { theme } = useTheme(); const resets = () => props.source.bankedResets
   const outcome = () => props.outcome?.sourceId === props.source.sourceId ? props.outcome : undefined
   return <Show when={resets()}>{(value) => <Section title="Banked reset">
     <Show when={outcome()}>{(result) => <text fg={result().applied ? theme.success : theme.warning}>{result().message}</text>}</Show>
     <Show when={value().credits.length > 0} fallback={<text fg={theme.textMuted}>{value().availableCount > 0 ? `${value().availableCount} available · details unavailable` : "None available"}</text>}>
-      <For each={value().credits}>{(item) => {
-        const remaining = () => typeof item.expiresAtMs === "number" ? item.expiresAtMs - props.now : Number.POSITIVE_INFINITY
-        return <text fg={remaining() <= 7 * 86_400_000 ? theme.warning : theme.text} attributes={remaining() <= 86_400_000 ? BOLD : undefined}>{`${value().credits.length > 1 ? "• " : ""}${item.title ?? "Full reset"} ${expiryPhrase(item.expiresAtMs)}`}</text>
-      }}</For>
-      <Show when={!props.busy} fallback={<text fg={theme.textMuted}>Applying reset...</text>}><Button label="Apply reset" hotkey="enter" onPress={props.onApply} /></Show>
+      <Index each={value().credits}>{(item) => {
+        const remaining = () => (item().expiresAtMs ?? Number.POSITIVE_INFINITY) - props.now
+        return <text fg={remaining() <= 7 * 86_400_000 ? theme.warning : theme.text} attributes={remaining() <= 86_400_000 ? BOLD : undefined}>{`${value().credits.length > 1 ? "• " : ""}${item().title ?? "Full reset"} ${expiryPhrase(item().expiresAtMs)}`}</text>
+      }}</Index>
+      <Show when={!props.busy} fallback={<text fg={theme.textMuted}>Applying reset...</text>}><Button label="Apply reset" hotkey="enter" waiting={props.waits} onPress={props.onApply} /></Show>
     </Show>
   </Section>}</Show>
 }
-function AccountDetail(props: { auth?: RuntimeAuthView; source: () => UsageAccountSource; width: number; maxHeight: number; now: number; showDetailMetrics: boolean; currentScroll: ModalScrollController; onApply: () => void; busy: boolean; outcome?: UsageResetOutcome }) {
+function AccountDetail(props: { auth?: RuntimeAuthView; source: () => UsageAccountSource; width: number; maxHeight: number; now: number; showDetailMetrics: boolean; scroll: ModalScrollController; onApply: () => void; busy: boolean; resetWaits: boolean; outcome?: UsageResetOutcome }) {
   const { theme } = useTheme()
   const observed = () => accountObservation(props.source())
   const subscription = () => { const source = props.source(); return source.kind === "subscription" ? source : undefined }
-  onCleanup(() => props.currentScroll.detach())
+  onCleanup(() => props.scroll.detach())
   const meteredObservation = () => { const source = props.source(); return source.kind === "metered" ? source.observation : undefined }
   const metrics = createMemo(() => visibleAccountMetrics(observed()?.metrics ?? [], props.showDetailMetrics))
   const columns = createMemo(() => metricColumns(props.source(), metrics()))
   const paid = () => consentStatus(props.auth, props.source().providerId, props.source().sourceId)
   const plan = () => [observed()?.plan, observed()?.tier].filter(Boolean).join(" ")
-  return <scrollbox ref={props.currentScroll.attach} maxHeight={props.maxHeight} contentOptions={{ minHeight: 0 }} viewportCulling={true}>
+  return <scrollbox ref={props.scroll.attach} maxHeight={props.maxHeight} contentOptions={{ minHeight: 0 }} viewportCulling={true}>
     <box flexDirection="column">
       <box flexDirection="row" gap={2} flexWrap="wrap">
         <text fg={theme.primary} attributes={BOLD}>{props.source().label}</text>
@@ -217,7 +223,7 @@ function AccountDetail(props: { auth?: RuntimeAuthView; source: () => UsageAccou
             }</Key>
           </box>
         </Show>
-        <BankedReset source={source()} now={props.now} onApply={props.onApply} busy={props.busy} outcome={props.outcome} />
+        <BankedReset source={source()} now={props.now} onApply={props.onApply} busy={props.busy} waits={props.resetWaits} outcome={props.outcome} />
       </>}</Show>
       <box flexDirection="column" marginTop={1}>
         <Key each={activityLines(props.source())} by="label">{line =>
@@ -235,7 +241,7 @@ function AccountDetail(props: { auth?: RuntimeAuthView; source: () => UsageAccou
     </box>
   </scrollbox>
 }
-function AccountsView(props: Pick<UsageModalProps, "accounts" | "auth" | "selectedSourceId" | "showDetailMetrics" | "currentScroll" | "onSourceChange" | "onBeginReset" | "resetAttempt"> & { width: number; maxHeight: number; split: boolean }) {
+function AccountsView(props: Pick<UsageModalProps, "accounts" | "auth" | "showDetailMetrics" | "onSourceChange" | "onBeginReset" | "resetAttempt" | "waits"> & { selectedSourceId: string | undefined; scroll: ModalScrollController; width: number; maxHeight: number; split: boolean }) {
   const { theme } = useTheme()
   const sources = () => props.accounts?.sources ?? []
   const selectedIndex = () => Math.max(0, sources().findIndex((source) => source.sourceId === props.selectedSourceId))
@@ -253,7 +259,7 @@ function AccountsView(props: Pick<UsageModalProps, "accounts" | "auth" | "select
   }))
   const selectPrevious = (): void => { const source = previous(); if (source) props.onSourceChange(source.sourceId) }
   const selectNext = (): void => { const source = nextSource(); if (source) props.onSourceChange(source.sourceId) }
-  const Detail = () => <Show when={selected()}>{(source) => <AccountDetail auth={props.auth} source={source} width={props.split ? Math.max(1, props.width - MIN_ACCOUNT_RAIL_WIDTH - ACCOUNT_PANE_GAP) : props.width} maxHeight={props.split ? props.maxHeight : Math.max(1, props.maxHeight - 1)} now={now()} showDetailMetrics={props.showDetailMetrics} currentScroll={props.currentScroll} onApply={() => props.onBeginReset?.()} busy={props.resetAttempt?.kind === "busy"} outcome={props.resetAttempt?.kind === "idle" ? props.resetAttempt.outcome : undefined} />}</Show>
+  const Detail = () => <Show when={selected()}>{(source) => <AccountDetail auth={props.auth} source={source} width={props.split ? Math.max(1, props.width - MIN_ACCOUNT_RAIL_WIDTH - ACCOUNT_PANE_GAP) : props.width} maxHeight={props.split ? props.maxHeight : Math.max(1, props.maxHeight - 1)} now={now()} showDetailMetrics={props.showDetailMetrics} scroll={props.scroll} onApply={() => props.onBeginReset?.()} resetWaits={props.waits === true || (props.accounts !== undefined && usageResetWaits(props.accounts, source()))} busy={props.resetAttempt?.kind === "busy"} outcome={props.resetAttempt?.kind === "idle" ? props.resetAttempt.outcome : undefined} />}</Show>
   const logins = createMemo(() => accountLogins(sources()))
   const attachRail = (element: ScrollBoxRenderable) => {
     rail = element
@@ -308,10 +314,10 @@ function AccountsView(props: Pick<UsageModalProps, "accounts" | "auth" | "select
   </box>
 }
 
-function SpendView(props: Pick<UsageModalProps, "spend" | "spendRange" | "selectedSourceId" | "selectedModel" | "spendScroll" | "onSpendRangeChange" | "onSpendSelect"> & { maxHeight: number; width: number }) {
+function SpendView(props: Pick<UsageModalProps, "spend" | "spendRange" | "onSpendRangeChange" | "onSpendSelect"> & { selected: UsageItem; scroll: ModalScrollController; maxHeight: number; width: number }) {
   const { theme } = useTheme()
   const rows = createMemo(() => props.spend ? spendRows(props.spend) : [])
-  const selected = createMemo(() => rows().find(row => row.sourceId === props.selectedSourceId && row.model === props.selectedModel) ?? rows()[0])
+  const selected = createMemo(() => rows().find(row => row.sourceId === props.selected.sourceId && row.model === props.selected.model) ?? rows()[0])
   const selectedKey = createMemo(() => selected()?.key)
   // Reserve the tallest detail once per reading, not per selection. Narrow terminals wrap whole readings.
   const detail = (row: SpendRow) => wrapHints(spendDetail(row.summary).split(", "), props.width, ", ")
@@ -328,18 +334,18 @@ function SpendView(props: Pick<UsageModalProps, "spend" | "spendRange" | "select
   const columns = (spent: string, value: string, tokens: string) => `${spent.padStart(14)}  ${value.padStart(18)}  ${tokens.padStart(14)}`
   const heading = columns(MONEY_SPENT.label, SUBSCRIPTION_VALUE.label, "Tokens")
   const elements = new Map<string, Renderable>()
-  onCleanup(() => props.spendScroll.detach())
+  onCleanup(() => props.scroll.detach())
   createEffect(on(selectedKey, key => {
     const element = key && elements.get(key)
-    if (element) props.spendScroll.scrollIntoView(element)
+    if (element) props.scroll.scrollIntoView(element)
   }))
   return <box flexDirection="column" height={props.maxHeight + 1}>
     <Choices items={USAGE_HISTORY_RANGES} active={props.spendRange} onSelect={props.onSpendRangeChange} />
-    <Show when={props.spend}>{result => <Show when={result().authorityIncarnation !== "unavailable"} fallback={<text fg={theme.warning}>Usage ledger unavailable</text>}>
+    <Show when={props.spend}>{result => <>
       <Show when={result().incomplete}><text fg={theme.warning}>{notice().join("\n")}</text></Show>
       <box height={spaced() ? 1 : 0} />
       <Show when={!narrow()}><text fg={theme.textMuted}>{heading.padStart(props.width - 1)}</text></Show>
-      <scrollbox ref={props.spendScroll.attach} height={Math.max(1, tableRoom() - Number(spaced()))} contentOptions={{ minHeight: 0 }} viewportCulling={true}>
+      <scrollbox ref={props.scroll.attach} height={Math.max(1, tableRoom() - Number(spaced()))} contentOptions={{ minHeight: 0 }} viewportCulling={true}>
         <Key each={rows()} by="key">{(row, index) => {
           const key = row().key
           const current = () => key === selectedKey()
@@ -366,7 +372,7 @@ function SpendView(props: Pick<UsageModalProps, "spend" | "spendRange" | "select
         <Show when={!result().sources.length}><text fg={theme.textMuted}>No spend recorded</text></Show>
       </scrollbox>
       <Show when={selected()}>{row => <text height={detailHeight()} flexShrink={0} fg={row().summary.priceUnavailable ? theme.warning : theme.text}>{detail(row()).join("\n")}</text>}</Show>
-    </Show>}</Show>
+    </>}</Show>
   </box>
 }
 
@@ -388,27 +394,25 @@ function HistoryLine(props: { series: HistorySeries; startMs: number; endMs: num
     <text fg={theme.textMuted} overflow="hidden" wrapMode="none" truncate>{axis()}</text>
   </box>
 }
-function HistoryView(props: Pick<UsageModalProps, "history" | "currentScroll" | "historyRange" | "selectedSourceId" | "showDetailMetrics" | "onHistoryRangeChange" | "onSourceChange"> & { width: number; maxHeight: number }) {
+function HistoryView(props: Pick<UsageModalProps, "history" | "historyRange" | "showDetailMetrics" | "onHistoryRangeChange" | "onSourceChange"> & { selectedSourceId: string | undefined; scroll: ModalScrollController; width: number; maxHeight: number }) {
   const { theme } = useTheme()
   const sources = () => props.history?.sources ?? []
   const selected = () => sources().find((source) => source.sourceId === props.selectedSourceId) ?? sources()[0]
   const labelOf = (sourceId: string) => sources().find((source) => source.sourceId === sourceId)?.label ?? sourceId
   const startMs = () => props.history?.startMs ?? 0
   const endMs = () => props.history?.endMs ?? Date.now()
-  onCleanup(() => props.currentScroll.detach())
+  onCleanup(() => props.scroll.detach())
   const series = (source: UsageHistoryResult["sources"][number]) => [...historySeries(source, props.showDetailMetrics), ...spendSeries(source, startMs())]
   return <box flexDirection="column">
     <Choices items={USAGE_HISTORY_RANGES} active={props.historyRange} onSelect={props.onHistoryRangeChange} />
-    <Show when={props.history?.authorityIncarnation !== "unavailable"} fallback={<text fg={theme.warning}>Usage ledger unavailable</text>}>
     <Show when={sources().length > 0} fallback={<Show when={props.history !== undefined}><text fg={theme.textMuted}>No provider observations</text></Show>}>
       <Section title="Source"><Choices items={sources().map((source) => source.sourceId)} active={selected()?.sourceId} label={labelOf} onSelect={props.onSourceChange} /></Section>
       <Show when={selected()}>{(source) => <Section title={source().kind === "metered" ? "Spend over time" : `Use over time · ${source().count} in range`}>
         <Show when={source().identity}>{login => <text fg={theme.textMuted}>{login()}</text>}</Show>
-        <scrollbox ref={props.currentScroll.attach} maxHeight={Math.max(1, props.maxHeight - 6 - Number(Boolean(source().identity)))} contentOptions={{ minHeight: 0 }} viewportCulling={true}><box flexDirection="column" gap={1}>
+        <scrollbox ref={props.scroll.attach} maxHeight={Math.max(1, props.maxHeight - 6 - Number(Boolean(source().identity)))} contentOptions={{ minHeight: 0 }} viewportCulling={true}><box flexDirection="column" gap={1}>
           <Key each={series(source())} by="metricKey" fallback={<text fg={theme.textMuted}>{source().kind === "metered" ? "No spend in this range" : "No readings in this range"}</text>}>{(line) => <HistoryLine series={line()} startMs={startMs()} endMs={endMs()} width={props.width} />}</Key>
         </box></scrollbox>
       </Section>}</Show>
-    </Show>
     </Show>
   </box>
 }
@@ -421,14 +425,16 @@ function footerLines(variant: UsageFooterVariant, width: number) {
 function UsageFooter(props: UsageModalProps & { width: number; height: number }) {
   const { theme } = useTheme()
   const variant = createMemo((): UsageFooterVariant => {
-    const view = props.view
+    const view = props.shownView
+    // The keys of the content take nothing while another tab's content stands in.
+    if (props.view !== view) return { view, multiple: false, scroll: false, range: false, details: false, open: false }
     const sources = (view === "accounts" ? props.accounts : view === "spend" ? props.spend : props.history)?.sources ?? []
     // Spend also has a selectable Total row.
     const multiple = view === "spend" ? sources.length > 0 : sources.length > 1
-    if (view === "spend") return { view, multiple, open: !!props.spend?.sources.find(source => source.sourceId === props.selectedSourceId)?.active }
+    if (view === "spend") return { view, multiple, open: !props.waits && !!props.spend?.sources.find(source => source.sourceId === props.selected("spend").sourceId)?.active }
     if (view === "history") return { view, multiple }
-    const selected = props.accounts?.sources.find(source => source.sourceId === props.selectedSourceId) ?? props.accounts?.sources[0]
-    return { view, multiple, scroll: props.currentScroll.hasOverflow(), details: !!selected && !!accountObservation(selected)?.metrics.some(isDetailWindow) }
+    const selected = props.accounts?.sources.find(source => source.sourceId === props.selected("accounts").sourceId) ?? props.accounts?.sources[0]
+    return { view, multiple, scroll: props.scrolls.accounts.hasOverflow(), details: !!selected && !!accountObservation(selected)?.metrics.some(isDetailWindow) }
   })
   // Overflow changes during layout. Patch mounted cells before paint, including
   // the refresh target when wrapping moves it to another line.
@@ -454,17 +460,35 @@ function ResetConfirmation(props: Pick<UsageModalProps, "resetAttempt" | "onConf
 }
 
 export function UsageModal(props: UsageModalProps) {
-  const { theme } = useTheme()
   const { termWidth, termHeight } = useModalDimensions(MAX_USAGE_MODAL_WIDTH, { reservedRows: MODAL_CHROME_ROWS, maxHeight: Number.MAX_SAFE_INTEGER })
   const layout = createMemo(() => computeUsageModalLayout(termWidth()))
   const footerHeight = createMemo(() => Math.max(...USAGE_TABS.map(view => footerLines({ view }, layout().contentWidth).length)))
   const bodyHeight = createMemo(() => usageBodyHeight(termHeight() + 2 - footerHeight()))
-  const contentMaxHeight = createMemo(() => Math.max(1, bodyHeight() - usageReservedRows(props.view, props.accounts?.sources.length ?? 0)))
+  const contentHeight = (view: UsageModalView) => Math.max(1, bodyHeight() - usageReservedRows(view, props.accounts?.sources.length ?? 0))
   const confirming = () => props.resetAttempt?.kind === "reviewing" || props.resetAttempt?.kind === "busy"
-  const reading = () => props.view === "accounts" ? props.accounts : props.view === "spend" ? props.spend : props.history
-  const status = () => usageStatusLine({ loading: props.loading, asOf: reading()?.asOf, failure: props.failure, waiting: USAGE_WAITING[props.view], ellipsis: "..." })
+  // A first read has no content to give a time for, and the body says what became of it.
+  const status = (): UsageStatusLine => {
+    const asOf = (props.shownView === "accounts" ? props.accounts : props.shownView === "spend" ? props.spend : props.history)?.asOf
+    const heldFrom = props.shownView === "accounts" && props.accounts ? usageHeldFrom(props.accounts) : undefined
+    return usageStatusLine({ loading: props.loading, asOf, heldFrom, failure: asOf === undefined ? undefined : props.failure, waiting: "", ellipsis: "..." })
+  }
+  // A tab that the person left stays mounted, so its rows, scroll and highlight are there on the return.
+  const visited = createMemo<readonly UsageModalView[]>((before) => before.includes(props.shownView) ? before : [...before, props.shownView], [])
+  const Tab = (tab: { view: UsageModalView; children: JSX.Element }) => <Show when={visited().includes(tab.view)}>
+    <box flexDirection="column" visible={props.shownView === tab.view && props.body.kind === "ready"}>{tab.children}</box>
+  </Show>
   return <ModalFrame title={USAGE_COMMAND_NAME} width={layout().modalWidth} onClose={props.onClose} closeDisabled={props.resetAttempt?.kind === "busy"} gap={1}
     back={!confirming() && props.onBack ? { label: "Back", onPress: props.onBack } : undefined}>
-    <Show when={confirming()} fallback={<><TabsRow status={status()} width={layout().contentWidth}><Choices items={USAGE_TABS} active={props.view} label={tabLabel} disabled={props.resetAttempt?.kind === "busy"} onSelect={props.onViewChange} /></TabsRow><box flexDirection="column" height={bodyHeight()}><Show when={status().detail}>{(detail) => <text fg={theme.warning}>{detail()}</text>}</Show><Show when={props.view === "accounts"}><AccountsView {...props} width={layout().contentWidth} maxHeight={contentMaxHeight()} split={layout().splitAccounts} /></Show><Show when={props.view === "spend"}><SpendView {...props} width={layout().contentWidth} maxHeight={contentMaxHeight()} /></Show><Show when={props.view === "history"}><HistoryView {...props} width={layout().contentWidth} maxHeight={contentMaxHeight()} /></Show></box><UsageFooter {...props} width={layout().contentWidth} height={footerHeight()} /></>}><ResetConfirmation {...props} /></Show>
+    <box flexDirection="column" gap={1} visible={!confirming()}>
+      <TabsRow status={status()} width={layout().contentWidth}><Choices items={USAGE_TABS} active={props.view} label={tabLabel} disabled={props.resetAttempt?.kind === "busy"} onSelect={props.onViewChange} /></TabsRow>
+      <box flexDirection="column" height={bodyHeight()}>
+        <ReadingView of={props.body} what="usage" retry={{ hotkey: "r", run: props.onRefresh }}>{() => null}</ReadingView>
+        <Tab view="accounts"><AccountsView {...props} selectedSourceId={props.selected("accounts").sourceId} scroll={props.scrolls.accounts} width={layout().contentWidth} maxHeight={contentHeight("accounts")} split={layout().splitAccounts} /></Tab>
+        <Tab view="spend"><SpendView {...props} selected={props.selected("spend")} scroll={props.scrolls.spend} width={layout().contentWidth} maxHeight={contentHeight("spend")} /></Tab>
+        <Tab view="history"><HistoryView {...props} selectedSourceId={props.selected("history").sourceId} scroll={props.scrolls.history} width={layout().contentWidth} maxHeight={contentHeight("history")} /></Tab>
+      </box>
+      <UsageFooter {...props} width={layout().contentWidth} height={footerHeight()} />
+    </box>
+    <Show when={confirming()}><ResetConfirmation {...props} /></Show>
   </ModalFrame>
 }

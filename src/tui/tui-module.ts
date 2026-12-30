@@ -11,7 +11,7 @@ import type { ModalScrollController } from "./components/modal/scroll/modal-scro
 import type { ToastInput } from "./context/toast.js"
 import type { OpenSettingsDestination } from "./modals/settings/settings-destination.js"
 import type { Clipboard } from "./terminal/clipboard.js"
-import type { Held } from "../protocol/client/reading.js"
+import type { Held } from "../protocol/runtime/reading.js"
 import type { SettingsStore } from "./hooks/state/create-settings-store.js"
 
 /** The terminal client's module contract. A module contributes its presence

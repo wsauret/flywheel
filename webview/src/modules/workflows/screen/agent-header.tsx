@@ -1,14 +1,16 @@
 import { createEffect, createMemo, createSignal, Index, onCleanup, Show, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
-import { workflowAgentHeaderDrops, type WorkflowAgentFailure, type WorkflowAgentHeaderDrop, type WorkflowAgentLine, type WorkflowAgentModel } from "../../../../../src/protocol/client/work/workflow/workflow-agent.js"
+import { runnerHoldsAgent, workflowAgentHeaderDrops, type WorkflowAgentFailure, type WorkflowAgentHeaderDrop, type WorkflowAgentLine, type WorkflowAgentModel } from "../../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import { sessionControls, type ControlRow } from "../../../../../src/protocol/client/work/session-controls.js"
 import { CHIT_SLOTS } from "../../../../../src/protocol/client/work/workflow/workflow-chits.js"
 import { workflowAgentAddress } from "../../../../../src/protocol/client/work/workflow/workflow-addresses.js"
+import type { ConversationInput } from "../../../web-module-client.js"
+import { keptWithPlace, type HeaderPlace } from "../../../app/toolbar/header-place.js"
 import { WORKFLOW_TEXT_GLYPH } from "../../../app/controls/icons.js"
-import type { WorkflowAgentDescription } from "../agent-description.js"
+import { showsEarlierRun, type WorkflowAgentDescription } from "./agent-description.js"
 import { WorkflowChits } from "../card.js"
 import { workflowCut, type WorkflowPlace } from "../navigation.js"
-import type { WorkflowReading } from "../inspection.js"
+import { planOf, type WorkflowReading } from "../inspection.js"
 import "../../../styles/workflow-agent-header.css"
 
 function HeaderPart(props: { readonly sep: "" | "·" | "›"; readonly class: string; readonly title?: string; readonly children: JSX.Element }) {
@@ -53,13 +55,16 @@ export function AgentFailure(props: { readonly failure: WorkflowAgentFailure }) 
  *  belong to the selected session. */
 export function AgentHeader(props: {
   readonly agent: WorkflowAgentDescription
+  readonly place?: HeaderPlace | undefined
   readonly back: () => void
   readonly move: (direction: 1 | -1) => void
   readonly history: (sessionId: string | undefined) => void
 }) {
   const band = () => props.agent.band()
-  const line = () => props.agent.line()
-  const model = () => props.agent.model()
+  const place = () => props.place
+  const line = keptWithPlace(place, () => props.agent.line())
+  const model = keptWithPlace(place, () => props.agent.model())
+  const historical = keptWithPlace(place, () => props.agent.historical())
   const [element, setElement] = createSignal<HTMLElement>()
   const [resized, setResized] = createSignal(0)
   createEffect(() => {
@@ -83,7 +88,7 @@ export function AgentHeader(props: {
       </span>}</Show>
     </div>
     <div class="workflow-agent-header">
-      <p class="workflow-agent-line" ref={setElement}>
+      <p class={place()?.updating ? "workflow-agent-line reading-muted" : "workflow-agent-line"} ref={setElement}>
         <span class="workflow-agent-parts workflow-agent-who">
           <Show when={line().phase}>{phase => <HeaderPart sep="" class="workflow-agent-phase">{phase()}</HeaderPart>}</Show>
           <Show when={line().name}>{name => <HeaderPart sep={line().phase === undefined ? "" : "›"} class="workflow-agent-name" title={model()?.name}>{name()}</HeaderPart>}</Show>
@@ -98,21 +103,28 @@ export function AgentHeader(props: {
           <button class="workflow-agent-next" title="Open the previous agent of the workflow ([)" aria-label="Previous agent" aria-keyshortcuts="[" onClick={() => props.move(-1)}>Previous agent</button>
           <button class="workflow-agent-next" title="Open the next agent of the workflow (])" aria-label={shown().next} aria-keyshortcuts="]" onClick={() => props.move(1)}>{shown().next}</button>
         </>}</Show>
-        <Key each={model()?.history} by="sessionId">{(past, index) => <button class="workflow-agent-next" onClick={() => props.history(past().sessionId)}>{`Earlier run ${index() + 1}`}</button>}</Key>
-        <Show when={props.agent.historical()}><button class="workflow-agent-next" onClick={() => props.history(undefined)}>Latest run</button></Show>
+        <Key each={model()?.history} by="sessionId">{(past, index) => <button class="workflow-agent-next" disabled={place()?.updating} onClick={() => props.history(past().sessionId)}>{`Earlier run ${index() + 1}`}</button>}</Key>
+        <Show when={historical()}><button class="workflow-agent-next" disabled={place()?.updating} onClick={() => props.history(undefined)}>Latest run</button></Show>
       </span>
     </div>
   </div>
 }
 
-/** Hide the prompt as soon as either the session or the workflow stops taking messages. */
-export function agentInput(reading: WorkflowReading, place: WorkflowPlace | undefined, model: WorkflowAgentModel | undefined, row: ControlRow | undefined) {
+/** The input of an agent's view. It stays while the agent's row is read, or while a new attempt of the agent waits to
+ *  start, and it sends nothing then. It hides as soon as the row or the workflow says that the agent takes no message.
+ *  `retry` reads the plan again. */
+export function agentInput(reading: WorkflowReading, place: WorkflowPlace | undefined, model: WorkflowAgentModel | undefined, row: ControlRow | undefined, retry: () => void): ConversationInput | undefined {
   if (place?.kind !== "agent") return undefined
-  const historical = place.target.historySessionId !== undefined && place.target.historySessionId !== model?.sessionId
-  const address = model && reading.view?.attemptsStatus === "loaded" ? workflowAgentAddress(reading.view, model, workflowCut(reading)) : undefined
+  const plan = planOf(reading)
+  const address = model && plan ? workflowAgentAddress(plan, model, workflowCut(reading)) : undefined
+  const waiting = row === undefined || model?.sessionId === undefined
+  const statusDue = runnerHoldsAgent(reading.live, model?.shownSessionId)
+  const agentOf = (sessionId: string) => plan?.attempts.findLast(attempt => attempt.sessionId === sessionId)?.agentNodeId
   return {
-    placeholder: address?.placeholder ?? "This agent is read-only", wordsOnly: true, hidden: historical || address === undefined || !sessionControls(row).message,
+    placeholder: address?.placeholder ?? "This agent is read-only", wordsOnly: true, waiting, statusDue, source: { reading: reading.plan, retry },
+    hidden: showsEarlierRun(place, model) || model?.shownSessionId === undefined || address === undefined || (!waiting && !sessionControls(row).message),
     // A failed agent that runs again continues in its session, so the newest attempt decides.
-    finished: (sessionId: string) => reading.view?.attempts.findLast(attempt => attempt.sessionId === sessionId)?.status === "completed",
+    finished: sessionId => plan?.attempts.findLast(attempt => attempt.sessionId === sessionId)?.status === "completed",
+    continues: (left, next) => !showsEarlierRun(place, model) && agentOf(left) !== undefined && agentOf(left) === agentOf(next),
   }
 }

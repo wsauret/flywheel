@@ -523,9 +523,9 @@ describe("the search over several projects", () => {
       t.hook.openSessionsModal()
       t.hook.handleSessionFilter("kafka")
       await settle()
-      // The second project answered, and waits below the first. No row can be
-      // selected while the search runs, so no key does anything.
-      expect(t.labels()).toEqual(["Searching messages…"])
+      // The second project answered, and waits below the first. The highlight
+      // waits for a chat, so no key does anything.
+      expect([t.labels(), t.status(), t.selected()]).toEqual([["Search messages in c too"], "Searching messages…", "none"])
       expect(t.keys()).toEqual([])
       t.enter()
       expect(t.clients).not.toContain("c")
@@ -557,15 +557,15 @@ describe("the search over several projects", () => {
       expect(t.calls).toEqual([])
       expect(t.clients).not.toContain("b")
       t.enter()
-      expect(t.labels()).toEqual(["Searching messages…"])
+      expect([t.labels(), t.status()]).toEqual([[], "Searching messages…"])
       await settle()
-      expect(t.labels()).toEqual(["In messages · b", "b/b1"])
-      expect(t.toasts).toEqual(["warning: c: Message search failed: its folder is gone"])
+      expect(t.labels()).toEqual(["In messages · b", "b/b1", "Try again"])
+      expect(t.hook.sessionModalResult().rows.at(-1)).toMatchObject({ what: "messages in c" })
       // A longer query searches the added projects too.
       t.hook.handleSessionFilter("kafka lag")
       await settle()
       expect(refused).toBe(2)
-      expect(t.toasts).toHaveLength(1)
+      expect(t.toasts).toHaveLength(0)
       t.hook.closeSessionsModal()
       t.hook.openSessionsModal()
       t.hook.handleSessionFilter("kafka")
@@ -606,12 +606,12 @@ describe("the search over several projects", () => {
       t.select("Search messages in b too")
       t.enter()
       await settle()
-      expect(t.labels()).toEqual([...shown, "Searching messages…"])
+      expect([t.labels(), t.status()]).toEqual([shown, "Searching messages…"])
       await answer("b", "kafka", "b1")
       expect(t.labels()).toEqual([...shown, "", "In messages · b", "b/b1"])
 
       t.hook.handleSessionFilter("launch")
-      expect(t.labels().at(-1)).toBe("Searching messages…")
+      expect(t.status()).toBe('Matches for "kafka" · Searching messages…')
       expect(t.labels().slice(1, 4).sort()).toEqual(["a/a-launch", "b/b-launch", "c/c-launch"])
     })
   })
@@ -630,7 +630,7 @@ describe("the search over several projects", () => {
       const newer = { a: ["a1", "a2"], b: ["b2"] } as const
       await answer("c", "kafka lag", "c1")
       await answer(first, "kafka lag", ...newer[first])
-      expect(t.labels()).toEqual([...older, "Searching messages…"])
+      expect([t.labels(), t.status()]).toEqual([older, 'Matches for "kafka" · Searching messages…'])
       await answer(second, "kafka lag", ...newer[second])
       expect(t.labels()).toEqual(["In messages · a", "a/a1", "a/a2", "", "In messages · b", "b/b2", "", "In messages · c", "c/c1"])
     })

@@ -347,6 +347,15 @@ function parseProvisionalDiffRows(file: ProvisionalDiffFile) {
   return { rows, omittedLines }
 }
 
+/** The patch text that an expanded file shows. The page preview is the patch from its first hunk header, cut to the
+ * collapsed bounds, so its last line can be a cut prefix. It stays until the loaded bytes cover it, also when their read
+ * fails: expanding a file never takes a row away. */
+function expandedPatchText(patch: string | undefined, preview: string | undefined): string | undefined {
+  if (patch === undefined || preview === undefined) return patch ?? preview
+  const start = patch.search(/^@@/m)
+  return start >= 0 && patch.length - start >= preview.length ? patch : preview
+}
+
 /** Derives independent sections from a proposal or one reader-owned page.
  * Missing bytes stay inside an actual section. This function never requests content. */
 export function fileDiffFiles(
@@ -365,7 +374,7 @@ export function fileDiffFiles(
         ? evidenceView.patch : undefined
       const isExpanded = typeof expanded === "function" ? expanded({ id: file.path, path: file.displayPath }) : expanded
       // A collapsed file shows its page preview, so it has its final rows before any patch read.
-      const text = isExpanded ? patch?.text : entry.preview
+      const text = isExpanded ? expandedPatchText(patch?.text, entry.preview) : entry.preview
       const allRows = text === undefined ? [] : parseUnifiedDiffRows(text)
       const selected = isExpanded ? allRows : allRows.slice(0, TOOL_PREVIEW_LINE_LIMIT)
       const readStatus = isExpanded ? patch?.status ?? "idle" as const : entry.preview === undefined ? "idle" as const : "ready" as const
@@ -376,7 +385,7 @@ export function fileDiffFiles(
         presentation: writes !== "none" && file.change === "added" ? "write" as const : "edit" as const,
         rows: selected.map((row, index) => ({
           ...row, id: `${file.path}:${index}`,
-          partial: isExpanded && patch !== undefined && !patch.complete && !patch.text.endsWith("\n") && index === allRows.length - 1,
+          partial: isExpanded && patch !== undefined && text === patch.text && !patch.complete && !patch.text.endsWith("\n") && index === allRows.length - 1,
         })),
         renderedLines: file.retainedLines, sourceOmittedLines: file.omittedLines,
         omittedLines: file.omittedLines + file.retainedLines - selected.length,

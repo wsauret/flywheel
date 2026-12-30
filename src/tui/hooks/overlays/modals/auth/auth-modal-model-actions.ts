@@ -1,14 +1,20 @@
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { createEffect, createSignal, onCleanup, untrack } from "solid-js"
+import { currentOf, hold, IDLE, keepEqual, READING, shownOf, type Reading } from "../../../../../protocol/runtime/reading.js"
+import { createReadRetry } from "../../../../../protocol/client/runtime/background-reads.js"
+import { failedReading } from "../../../../../protocol/client/runtime/connection-failures.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
-import { isStaleProviderModelMutation, providerCatalogNeedsRetry, sameProviderModelTarget, type ProviderModelRow, type ProviderModelTarget, type ProviderModelView } from "../../../../../protocol/auth/provider-model-preference-protocol-types.js"
+import { isStaleProviderModelMutation, providerModelTargetId, sameProviderModelTarget, type ProviderModelRow, type ProviderModelTarget, type ProviderModelView } from "../../../../../protocol/auth/provider-model-preference-protocol-types.js"
 import { providerModelChoices } from "../../../../../protocol/client/auth/provider-account-copy.js"
 import type { RuntimeAuthStatusScope, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
 import { observeModelCatalog } from "../model/observe-model-catalog.js"
+import { asksRetry } from "../../../../components/modal/reading-retry.js"
+import { createKeyedListSelection } from "../../../../components/modal/select/create-keyed-list-selection.js"
 import { createListModalKeys } from "../../../../components/modal/select/modal-list-keys.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY } from "../../../../terminal/keymap/text-entry.js"
 import { filterProviderModelRows, providerModelsCanDeselect, type AuthView } from "../../../../modals/auth/auth-modal-options.js"
-import { providerCatalogStatusText } from "../../../../modals/auth/provider-catalog-text.js"
+
+type ProviderModelsView = Extract<AuthView, { kind: "provider-models" }>
 
 interface AuthModalModelActionDeps {
   appService: Pick<AttachedRuntimeClient, "dispatch" | "query" | "subscribe" | "onLane">
@@ -17,10 +23,12 @@ interface AuthModalModelActionDeps {
   pop: () => void
   view: () => AuthView
   setView: (view: Extract<AuthView, { kind: "provider-models" | "model-accounts" }>) => void
-  restoreList: (cursor?: number) => void
+  /** Returns to the provider list, on the row that opened the models. */
+  returnToList: () => void
+  /** Shows the provider list on its first row, because the account of the models left it. */
+  restoreList: () => void
   nextRequest: () => number
   currentRequest: () => number
-  profilePending: () => boolean
   closeAuthModal: () => void
 }
 
@@ -45,20 +53,23 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
   const pendingToggles = new Set<ProviderModelToggleIntent>()
   let lifetime = 0
   let stopCatalog: (() => void) | undefined
+  let retry: ReturnType<typeof createReadRetry> | undefined
   let backgroundRead = 0
   const [catalogRevision, setCatalogRevision] = createSignal(0)
   let loadedRevision = 0
+  const [writes, setWrites] = createSignal(0)
   function stopObserving(): void {
     lifetime++
     stopCatalog?.()
     stopCatalog = undefined
+    retry = undefined
     deps.nextRequest()
   }
   onCleanup(stopObserving)
   createEffect(() => {
     const revision = catalogRevision()
     const view = deps.view()
-    const loading = view.kind === "provider-models" && view.loading
+    const loading = view.kind === "provider-models" && view.models.kind === "reading"
     untrack(() => {
       if (view.kind !== "provider-models") { stopObserving(); return }
       if (loading || revision === loadedRevision) return
@@ -74,21 +85,36 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
     setValue: (query) => {
       const view = deps.view()
       if (view.kind !== "provider-models") return
-      const highlighted = filterProviderModelRows(view.rows, view.query)[view.cursor]
-      const rows = filterProviderModelRows(view.rows, query)
-      const kept = highlighted === undefined ? -1 : rows.findIndex((row) => row.modelId === highlighted.modelId)
-      deps.setView({ ...view, query, cursor: kept >= 0 ? kept : Math.max(0, rows.findIndex((row) => row.optInAvailable)) })
+      const highlighted = modelSelection.key()
+      deps.setView({ ...view, query })
+      const rows = visibleRows()
+      modelSelection.choose(rows.some((row) => row.modelId === highlighted) ? highlighted : rows.find((row) => row.optInAvailable)?.modelId)
     },
     policy: SINGLE_LINE_TEXT_ENTRY_POLICY,
   })
   const visibleRows = (): readonly ProviderModelRow[] => {
     const view = deps.view()
-    return view.kind === "provider-models" ? filterProviderModelRows(view.rows, view.query) : []
+    return view.kind === "provider-models" ? filterProviderModelRows(shownOf(view.models)?.rows ?? [], view.query) : []
+  }
+  const modelSelection = createKeyedListSelection(() => visibleRows().map((row) => row.modelId))
+  const accountSelection = createKeyedListSelection(() => {
+    const view = deps.view()
+    return view.kind === "model-accounts" ? view.choices.map(({ target }) => providerModelTargetId(target)) : []
+  })
+  /** Applies what a read or a write answered for the models on screen. */
+  function answered(view: ProviderModelsView, reading: Reading<ProviderModelView>, rest: Partial<ProviderModelsView> = {}): void {
+    const next = reading.kind === "ready" ? { ...reading, value: keepEqual(shownOf(view.models), reading.value) } : reading
+    deps.setView({ ...view, ...rest, models: hold(view.models, modelsScope(view), next) })
+  }
+  function unanswered(view: ProviderModelsView, cause: unknown, rest?: Partial<ProviderModelsView>): void {
+    const reading = failedReading(cause)
+    if (reading.kind === "delayed") retry?.failed(cause)
+    answered(view, reading, rest)
   }
   function showAccounts(auth: RuntimeAuthView | undefined, selected?: ProviderModelTarget, skipSingle = false): void {
     const choices = providerModelChoices(auth?.providers ?? [])
-    const cursor = selected === undefined ? 0 : Math.max(0, choices.findIndex((choice) => sameProviderModelTarget(choice.target, selected)))
-    deps.setView({ kind: "model-accounts", profileId: auth?.profile.id, profileName: auth?.profile.displayName, choices, cursor })
+    deps.setView({ kind: "model-accounts", profileId: auth?.profile.id, profileName: auth?.profile.displayName, choices })
+    if (selected !== undefined) accountSelection.choose(providerModelTargetId(selected))
     if (skipSingle && choices.length === 1) selectAccount(0)
   }
 
@@ -97,7 +123,7 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
     if (view.kind !== "model-accounts" || view.profileId === undefined || view.profileId !== deps.auth()?.profile.id) return
     if (view.choices.length === 0) { deps.restoreList(); return }
     const choice = view.choices[index]
-    if (choice) void loadProviderModels(choice.target, choice.label, index)
+    if (choice && accountSelection.claim(index)) void loadProviderModels(choice.target, choice.label)
   }
 
   function restoreAccounts(): void {
@@ -111,14 +137,14 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
     if (view.kind !== "provider-models") return
     if (view.returnTo === "pop") deps.pop()
     else if (view.returnTo === "chooser") showAccounts(deps.auth(), view.target)
-    else deps.restoreList(view.originCursor)
+    else deps.returnToList()
   }
 
   /** A publication may rename, remove or reorder accounts. Never silently switch the editor to a surviving sibling. */
   function refreshAccounts(auth: RuntimeAuthView | undefined): boolean {
     const view = deps.view()
     if (view.kind === "model-accounts") {
-      if (auth) showAccounts(auth, view.choices[view.cursor]?.target, view.profileId === undefined)
+      if (auth) showAccounts(auth, undefined, view.profileId === undefined)
       return true
     }
     if (view.kind !== "provider-models") return false
@@ -138,8 +164,8 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
 
   const handleAccountKey = createListModalKeys({
     rows: () => { const view = deps.view(); return view.kind === "model-accounts" ? view.choices : [] },
-    cursor: () => { const view = deps.view(); return view.kind === "model-accounts" ? view.cursor : 0 },
-    setCursor: (cursor) => { const view = deps.view(); if (view.kind === "model-accounts") deps.setView({ ...view, cursor }) },
+    cursor: accountSelection.cursor,
+    setCursor: accountSelection.select,
     onSelect: selectAccount,
     selectable: () => true,
     onClose: deps.closeAuthModal,
@@ -151,54 +177,36 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
     },
   })
 
-  async function loadProviderModels(target: ProviderModelTarget, providerTitle: string, originCursor: number, focus?: { readonly modelId: string; readonly fallbackCursor: number; readonly query: string; readonly notice?: string }): Promise<void> {
-    if (focus === undefined) lifetime++
+  async function loadProviderModels(target: ProviderModelTarget, providerTitle: string): Promise<void> {
+    lifetime++
     const request = deps.nextRequest()
     const auth = deps.auth()
     if (!auth) return
     const profileId = auth.profile.id
-    const query = focus?.query ?? ""
     const previous = deps.view()
-    if (focus === undefined || previous.kind !== "provider-models") {
-      searchEditor.resetEphemeralState({ cursor: query.length })
-      const choice = providerModelChoices(auth.providers).find((candidate) => sameProviderModelTarget(candidate.target, target))
-      const returnTo = previous.kind === "model-accounts" ? (previous.choices.length === 1 ? "pop" : "chooser") : undefined
-      deps.setView({ kind: "provider-models", profileId, profileName: auth.profile.displayName, accountDetail: choice?.detail, returnTo, target, providerTitle, rows: [], query, loading: true, cursor: focus?.fallbackCursor ?? 0, originCursor })
-    }
+    searchEditor.resetEphemeralState({ cursor: 0 })
+    const choice = providerModelChoices(auth.providers).find((candidate) => sameProviderModelTarget(candidate.target, target))
+    const returnTo = previous.kind === "model-accounts" ? (previous.choices.length === 1 ? "pop" : "chooser") : undefined
+    const opened: ProviderModelsView = { kind: "provider-models", profileId, profileName: auth.profile.displayName, accountDetail: choice?.detail, returnTo, target, providerTitle, models: IDLE, query: "" }
+    answered(opened, READING)
+    modelSelection.reset()
     try {
-      if (focus === undefined) {
-        stopCatalog?.()
-        const observer = observeModelCatalog(deps.appService, deps.scope(), (published) => {
-          if (published.profile.id === profileId) setCatalogRevision((revision) => revision + 1)
-        })
-        stopCatalog = observer.dispose
-        void deps.appService.dispatch({ type: "auth.catalog.refresh", scope: { kind: "profile", profileId } }).catch(() => {})
-        await observer.ready
-        if (request !== deps.currentRequest()) return
-      }
-      loadedRevision = catalogRevision()
-      const result = await deps.appService.query({ type: "provider_models.query", profileId, target })
+      stopCatalog?.()
+      const readAgain = (): void => { setCatalogRevision((revision) => revision + 1) }
+      const observer = observeModelCatalog(deps.appService, deps.scope(), (published) => { if (published.profile.id === profileId) readAgain() })
+      // A read that the connection lost is read again on the next lane, or with backoff while the lane lives on.
+      const offLane = deps.appService.onLane(readAgain)
+      const reads = createReadRetry(deps.appService, "account models", readAgain)
+      retry = reads
+      stopCatalog = () => { observer.dispose(); offLane(); reads.dispose() }
+      void deps.appService.dispatch({ type: "auth.catalog.refresh", scope: { kind: "profile", profileId } }).catch(() => {})
+      await observer.ready
+    } catch (cause) {
       const current = deps.view()
-      if (request !== deps.currentRequest() || current.kind !== "provider-models" || !sameProviderModelTarget(current.target, target)) return
-      if (deps.auth()?.profile.id !== profileId) {
-        restoreAccounts()
-        return
-      }
-      const activeQuery = current.query
-      const rows = filterProviderModelRows(result.rows, activeQuery)
-      const focusedCursor = focus === undefined ? 0 : rows.findIndex((row) => row.modelId === focus.modelId)
-      const cursor = focusedCursor >= 0 ? focusedCursor : Math.min(focus?.fallbackCursor ?? 0, Math.max(0, rows.length - 1))
-      const accessRefused = result.catalog.kind === "unavailable" && result.catalog.reason === "unusable" && (result.audit?.refused ?? 0) > 0
-      deps.setView({ ...current, rechecking: false, profileId: result.profileId, eligibilityRevision: result.eligibilityRevision, autoEnableNewModels: result.autoEnableNewModels, target: result.target, catalog: result.catalog, rows: result.rows, preferenceAvailable: result.preferenceAvailable, recheckAvailable: result.recheckAvailable, audit: result.audit, notice: focus?.notice, query: activeQuery, loading: false, cursor, originCursor, error: result.rows.length === 0 && !accessRefused && providerCatalogNeedsRetry(result.catalog) ? providerCatalogStatusText(result.catalog) : undefined })
-    } catch (err) {
-      const current = deps.view()
-      if (request !== deps.currentRequest() || current.kind !== "provider-models" || !sameProviderModelTarget(current.target, target)) return
-      if (deps.auth()?.profile.id !== profileId) {
-        restoreAccounts()
-        return
-      }
-      deps.setView({ ...current, loading: false, error: errorMessage(err) })
+      if (request === deps.currentRequest() && current.kind === "provider-models") unanswered(current, cause)
+      return
     }
+    if (request === deps.currentRequest()) await readProviderModels()
   }
 
   async function refreshProviderModels(): Promise<void> {
@@ -210,55 +218,79 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
     if (activeRead === operation) activeRead = undefined
   }
 
-  async function readProviderModels(): Promise<void> {
+  /** Reads the models on screen again behind what they show. `says` is what the view states once the read was answered,
+   *  or could not be. */
+  async function readProviderModels(says?: { readonly read: Partial<ProviderModelsView>; readonly unread: Partial<ProviderModelsView> }): Promise<void> {
     const view = deps.view()
-    if (view.kind !== "provider-models" || view.profileId === undefined) return
+    if (view.kind !== "provider-models") return
     const request = deps.currentRequest()
     const read = ++backgroundRead
-    try {
-      const result = await deps.appService.query({ type: "provider_models.query", profileId: view.profileId, target: view.target })
+    loadedRevision = catalogRevision()
+    answered(view, READING)
+    /** The view that the answer is for, or undefined when a newer read or another view took its place. */
+    const awaiting = (): ProviderModelsView | undefined => {
       const current = deps.view()
-      if (request !== deps.currentRequest() || read !== backgroundRead || current.kind !== "provider-models" || current.profileId !== view.profileId || !sameProviderModelTarget(current.target, view.target)) return
-      deps.setView(adoptServerView(current, result))
-    } catch {
-      // Saved rows and the editor remain usable when a background read fails.
+      if (request !== deps.currentRequest() || read !== backgroundRead || current.kind !== "provider-models" || modelsScope(current) !== modelsScope(view)) return undefined
+      if (deps.auth()?.profile.id === view.profileId) return current
+      restoreAccounts()
+      return undefined
+    }
+    try {
+      const value = await deps.appService.query({ type: "provider_models.query", profileId: view.profileId, target: view.target })
+      const current = awaiting()
+      if (!current) return
+      retry?.succeeded()
+      answered(current, { kind: "ready", value }, says?.read)
+    } catch (cause) {
+      const current = awaiting()
+      if (current) unanswered(current, cause, says?.unread)
     }
   }
 
-  async function applyProviderModelToggle(intent: ProviderModelToggleIntent): Promise<void> {
-    if (deps.profilePending() || deps.auth()?.profile.id !== intent.profileId || intent.lifetime !== lifetime) return
+  /** The models that a queued write acts on, or undefined when the person went to other models before its turn. */
+  function owned(intent: ProviderModelAccountIntent) {
+    if (deps.auth()?.profile.id !== intent.profileId || intent.lifetime !== lifetime) return undefined
     const view = deps.view()
-    if (view.kind !== "provider-models" || view.loading || view.profileId !== intent.profileId || view.eligibilityRevision === undefined || !sameProviderModelTarget(view.target, intent.target)) return
-    const row = view.rows.find((candidate) => candidate.modelId === intent.modelId)
-    if (!row?.optInAvailable) return
+    if (view.kind !== "provider-models" || view.profileId !== intent.profileId || !sameProviderModelTarget(view.target, intent.target)) return undefined
+    const models = currentOf(view.models)?.value
+    return models && { view, models }
+  }
+
+  async function applyProviderModelToggle(intent: ProviderModelToggleIntent): Promise<void> {
+    const asked = owned(intent)
+    const row = asked?.models.rows.find((candidate) => candidate.modelId === intent.modelId)
+    if (!asked || !row?.optInAvailable) return
+    const { models } = asked
     deps.nextRequest()
-    const visibleIndex = filterProviderModelRows(view.rows, view.query).findIndex((candidate) => candidate.modelId === intent.modelId)
-    deps.setView({ ...view, notice: undefined, cursor: visibleIndex >= 0 ? visibleIndex : view.cursor })
+    deps.setView({ ...asked.view, notice: undefined, error: undefined })
     try {
       // A successful earlier keypress changes toggle parity; a catalog publication does not.
       const checked = intent.previous?.appliedChecked === undefined ? intent.checked : !intent.previous.appliedChecked
-      const result = await deps.appService.dispatch({ type: "provider_model.set", queriedProfileId: view.profileId, queriedEligibilityRevision: view.eligibilityRevision, target: view.target, modelId: row.modelId, checked })
-      const current = deps.view()
-      if (current.kind !== "provider-models" || !sameProviderModelTarget(current.target, view.target) || current.profileId !== view.profileId || current.eligibilityRevision !== view.eligibilityRevision) return
+      const result = await deps.appService.dispatch({ type: "provider_model.set", queriedProfileId: intent.profileId, queriedEligibilityRevision: models.eligibilityRevision, target: intent.target, modelId: row.modelId, checked })
+      const current = owned(intent)
+      if (current?.models.eligibilityRevision !== models.eligibilityRevision) return
       if ("hidden" in result) { restoreAccounts(); return }
       intent.appliedChecked = result.row.checked
-      const rowIndex = current.rows.findIndex((candidate) => candidate.modelId === result.row.modelId)
-      if (rowIndex < 0) return
-      deps.setView({ ...current, profileId: result.profileId, eligibilityRevision: result.eligibilityRevision, target: result.target, rows: current.rows.map((candidate, candidateIndex) => candidateIndex === rowIndex ? result.row : candidate) })
-    } catch (err) {
-      const current = deps.view()
-      if (current.kind !== "provider-models" || !sameProviderModelTarget(current.target, view.target) || current.profileId !== view.profileId || current.eligibilityRevision !== view.eligibilityRevision) return
-      const message = errorMessage(err)
-      if (isStaleProviderModelMutation(message)) await loadProviderModels(view.target, view.providerTitle, view.originCursor, { modelId: row.modelId, fallbackCursor: view.cursor, query: view.query, notice: STALE_PREFERENCE_NOTICE })
-      else deps.setView({ ...current, error: message })
+      if (!current.models.rows.some((candidate) => candidate.modelId === result.row.modelId)) return
+      answered(current.view, { kind: "ready", value: { ...current.models, eligibilityRevision: result.eligibilityRevision, rows: current.models.rows.map((candidate) => candidate.modelId === result.row.modelId ? result.row : candidate) } })
+    } catch (cause) {
+      const current = owned(intent)
+      if (current?.models.eligibilityRevision !== models.eligibilityRevision) return
+      await refused(current.view, errorMessage(cause))
     }
+  }
+
+  /** Says why a write was refused. A write on a stale list reads the list again and asks for a review. */
+  async function refused(view: ProviderModelsView, message: string): Promise<void> {
+    if (isStaleProviderModelMutation(message)) await readProviderModels({ read: { notice: STALE_PREFERENCE_NOTICE }, unread: { error: STALE_PREFERENCE_UNREAD } })
+    else deps.setView({ ...view, error: message })
   }
 
   function toggleProviderModel(index: number): Promise<void> {
     const view = deps.view()
-    if (view.kind !== "provider-models" || view.profileId === undefined) return Promise.resolve()
-    const row = filterProviderModelRows(view.rows, view.query)[index]
-    if (!row?.optInAvailable) return Promise.resolve()
+    if (view.kind !== "provider-models" || currentOf(view.models) === undefined) return Promise.resolve()
+    const row = visibleRows()[index]
+    if (!row || !modelSelection.claim(index) || !row.optInAvailable) return Promise.resolve()
     const previous = [...pendingToggles].findLast((intent) => intent.lifetime === lifetime && intent.profileId === view.profileId && sameProviderModelTarget(intent.target, view.target) && intent.modelId === row.modelId)
     const intent: ProviderModelToggleIntent = { profileId: view.profileId, target: view.target, modelId: row.modelId, checked: !row.checked, lifetime, previous }
     pendingToggles.add(intent)
@@ -271,7 +303,8 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
       for (let read = activeRead; read !== undefined; read = activeRead) await read
       await run()
     }
-    const operation = pendingMutation === undefined ? apply() : pendingMutation.then(apply)
+    setWrites((count) => count + 1)
+    const operation = (pendingMutation === undefined ? apply() : pendingMutation.then(apply)).finally(() => { setWrites((count) => count - 1) })
     const settled = operation.then(() => {}, () => {})
     pendingMutation = settled
     void settled.then(() => { if (pendingMutation === settled) pendingMutation = undefined })
@@ -279,37 +312,34 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
   }
 
   async function applyAccountAction(intent: ProviderModelAccountIntent, action: AccountAction): Promise<void> {
-    if (deps.profilePending() || deps.auth()?.profile.id !== intent.profileId || intent.lifetime !== lifetime) return
-    const view = deps.view()
-    if (view.kind !== "provider-models" || view.loading || view.profileId !== intent.profileId || view.eligibilityRevision === undefined || !sameProviderModelTarget(view.target, intent.target)) return
+    const asked = owned(intent)
+    if (!asked) return
+    const { view, models } = asked
     if (action.type === "provider_models.deselect_all" && !providerModelsCanDeselect(view)) return
-    if (action.type === "provider_models.recheck" && !view.recheckAvailable) return
+    if (action.type === "provider_models.recheck" && !models.recheckAvailable) return
     const request = deps.nextRequest()
     deps.setView({ ...view, rechecking: action.type === "provider_models.recheck", notice: undefined, error: undefined })
     try {
-      const result = await deps.appService.dispatch({ ...action, queriedProfileId: view.profileId, queriedEligibilityRevision: view.eligibilityRevision, target: view.target })
+      const result = await deps.appService.dispatch({ ...action, queriedProfileId: view.profileId, queriedEligibilityRevision: models.eligibilityRevision, target: view.target })
       const current = deps.view()
       if (request !== deps.currentRequest() || current.kind !== "provider-models") return
       if ("hidden" in result) { restoreAccounts(); return }
-      if ("rows" in result) deps.setView({ ...adoptServerView(current, result), rechecking: false })
-      else deps.setView({ ...current, autoEnableNewModels: result.autoEnableNewModels, eligibilityRevision: result.eligibilityRevision, savingAutoEnable: false })
+      if ("rows" in result) answered(current, { kind: "ready", value: result }, { rechecking: false })
+      else answered(current, { kind: "ready", value: { ...shownOf(current.models) ?? models, autoEnableNewModels: result.autoEnableNewModels, eligibilityRevision: result.eligibilityRevision } }, { savingAutoEnable: false })
     } catch (err) {
       const current = deps.view()
       if (request !== deps.currentRequest() || current.kind !== "provider-models") return
-      const message = errorMessage(err)
       const settled = { ...current, rechecking: false, savingAutoEnable: action.type === "provider_models.set_auto_enable" ? false : current.savingAutoEnable }
-      if (isStaleProviderModelMutation(message)) {
-        deps.setView(settled)
-        const focused = visibleRows()[current.cursor]
-        await loadProviderModels(view.target, view.providerTitle, view.originCursor, { modelId: focused?.modelId ?? "", fallbackCursor: current.cursor, query: current.query, notice: STALE_PREFERENCE_NOTICE })
-      } else deps.setView({ ...settled, error: message })
+      deps.setView(settled)
+      await refused(settled, errorMessage(err))
     }
   }
 
   function requestAccountAction(action: AccountAction): void {
     const view = deps.view()
-    if (view.kind !== "provider-models" || view.profileId === undefined || view.loading) return
-    if (action.type === "provider_models.recheck" && (!view.recheckAvailable || view.rechecking)) return
+    const models = view.kind === "provider-models" ? currentOf(view.models)?.value : undefined
+    if (view.kind !== "provider-models" || models === undefined) return
+    if (action.type === "provider_models.recheck" && (!models.recheckAvailable || view.rechecking)) return
     if (action.type === "provider_models.set_auto_enable" && view.savingAutoEnable) return
     const intent: ProviderModelAccountIntent = { profileId: view.profileId, target: view.target, lifetime }
     if (action.type === "provider_models.set_auto_enable") deps.setView({ ...view, savingAutoEnable: true })
@@ -319,7 +349,8 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
 
   function toggleAutoEnable(): void {
     const view = deps.view()
-    if (view.kind === "provider-models" && view.autoEnableNewModels !== undefined) requestAccountAction({ type: "provider_models.set_auto_enable", enabled: !view.autoEnableNewModels })
+    const models = view.kind === "provider-models" ? currentOf(view.models)?.value : undefined
+    if (models) requestAccountAction({ type: "provider_models.set_auto_enable", enabled: !models.autoEnableNewModels })
   }
 
   function requestRecheck(): void {
@@ -328,15 +359,18 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
 
   const handleKey = createListModalKeys<ProviderModelRow>({
     rows: visibleRows,
-    cursor: () => {
-      const view = deps.view()
-      return view.kind === "provider-models" ? view.cursor : 0
-    },
-    setCursor: (index) => { const view = deps.view(); if (view.kind === "provider-models") deps.setView({ ...view, cursor: index }) },
+    cursor: modelSelection.cursor,
+    setCursor: modelSelection.select,
     onSelect: (index) => { void toggleProviderModel(index) },
     onClose: deps.closeAuthModal,
     selectable: () => true,
     extra: (event) => {
+      const shown = deps.view()
+      if (shown.kind === "provider-models" && asksRetry(event, shown.models)) {
+        event.preventDefault?.()
+        void refreshProviderModels()
+        return true
+      }
       if (event.ctrl && event.name.toLowerCase() === "d" && providerModelsCanDeselect(deps.view())) {
         event.preventDefault?.()
         requestAccountAction({ type: "provider_models.deselect_all" })
@@ -354,8 +388,7 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
       }
       if (event.name !== "space" && event.sequence !== " ") return false
       event.preventDefault?.()
-      const view = deps.view()
-      if (view.kind === "provider-models") void toggleProviderModel(view.cursor)
+      void toggleProviderModel(modelSelection.cursor())
       return true
     },
     textInput: (event) => { searchEditor.handleKey(event) },
@@ -363,10 +396,17 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
 
   return {
     stopObserving,
-    openAvailableModels: () => showAccounts(deps.auth(), undefined, true),
+    openAvailableModels: () => { accountSelection.reset(); showAccounts(deps.auth(), undefined, true) },
+    cursor: () => (deps.view().kind === "model-accounts" ? accountSelection : modelSelection).cursor(),
+    navigationRevision: () => (deps.view().kind === "model-accounts" ? accountSelection : modelSelection).revision(),
+    /** What the border says while a write runs. */
+    busy: (): string | undefined => {
+      const view = deps.view()
+      return writes() === 0 || view.kind !== "provider-models" ? undefined : view.rechecking ? "Rechecking access..." : "Saving..."
+    },
+    retry: () => { void refreshProviderModels() },
     refreshAccounts, back, handleAccountKey,
     loadProviderModels,
-    toggleProviderModel,
     selectProviderModel: (index: number) => {
       if (deps.view().kind === "model-accounts") selectAccount(index)
       else void toggleProviderModel(index)
@@ -380,11 +420,9 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
 }
 
 const STALE_PREFERENCE_NOTICE = "Model access changed. The list was refreshed; review it and try again."
+const STALE_PREFERENCE_UNREAD = "Model access changed, so nothing was saved."
 
-/** Adopts a server view while keeping the selected model under the cursor. When that row is gone the cursor stays at the same position, which is the next surviving row. */
-function adoptServerView(current: Extract<AuthView, { kind: "provider-models" }>, result: ProviderModelView): Extract<AuthView, { kind: "provider-models" }> {
-  const selected = filterProviderModelRows(current.rows, current.query)[current.cursor]?.modelId
-  const rows = filterProviderModelRows(result.rows, current.query)
-  const kept = rows.findIndex((row) => row.modelId === selected)
-  return { ...current, profileId: result.profileId, target: result.target, rows: result.rows, eligibilityRevision: result.eligibilityRevision, autoEnableNewModels: result.autoEnableNewModels, catalog: result.catalog, preferenceAvailable: result.preferenceAvailable, recheckAvailable: result.recheckAvailable, audit: result.audit, error: undefined, cursor: kept < 0 ? Math.min(current.cursor, Math.max(0, rows.length - 1)) : kept }
+/** The profile and the account that the models on screen belong to. */
+function modelsScope(view: ProviderModelsView): string {
+  return JSON.stringify([view.profileId, providerModelTargetId(view.target)])
 }

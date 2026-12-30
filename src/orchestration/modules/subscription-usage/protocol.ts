@@ -1,4 +1,4 @@
-import { subscriptionUsageProtocol } from "../../../protocol/modules/subscription-usage.js"
+import { subscriptionUsageProtocol, USAGE_LEDGER_UNAVAILABLE } from "../../../protocol/modules/subscription-usage.js"
 import { subscriptionSpendAccountCorrelationId } from "../../../protocol/auth/subscription-spend-consent-protocol-types.js"
 import type { ModuleProtocolRuntime, ModuleProtocolServices } from "../../app-service/module-protocol-host.js"
 import { subscriptionUsageService } from "./service.js"
@@ -34,6 +34,11 @@ export function createSubscriptionUsageProtocol(services: Pick<ModuleProtocolSer
         return q.withUsage(request.scope, async (service, profile) => {
           const account = service.generation()?.accounts.find((candidate) => subscriptionSpendAccountCorrelationId(profile.id, candidate.providerId, candidate.instanceId) === request.sourceId)
           if (!account) { await service.refresh(); await service.check({ forceRefresh: true }); return { kind: "stale" } }
+          // The person saw a reading that no check of the present accounts confirmed, or one that the ledger did not give.
+          if (service.snapshot()?.generation !== service.generation()?.generation || request.authorityIncarnation === USAGE_LEDGER_UNAVAILABLE) {
+            await service.check({ forceRefresh: true })
+            return { kind: "stale" }
+          }
           return service.applyReset({ providerId: account.providerId, instanceId: account.instanceId, authorityIncarnation: request.authorityIncarnation, revision: request.revision, actionId: request.redeemRequestId })
         })
       },

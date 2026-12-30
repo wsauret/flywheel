@@ -69,6 +69,8 @@ export function ReadingsBar(props: {
     if (event.button !== 0) return
     const all = slots()
     const from = all.findIndex((slot) => slot.id === id)
+    // The screen shows a reading that left until the next frame, and its block can no longer end a gesture.
+    if (from === -1) return
     setGesture({
       id, startX: event.x, from, to: from, dragging: false,
       left: all.slice(0, from).reduce((sum, { width }) => sum + width, 0),

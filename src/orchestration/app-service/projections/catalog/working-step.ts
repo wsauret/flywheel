@@ -1,4 +1,4 @@
-import { WAITING_FOR_REPLY } from "../work/session-controls.js"
+import { WAITING_FOR_REPLY } from "../../../../protocol/client/work/session-controls.js"
 
 /** The background work that a chat waits on, as its runtime counts it. */
 export interface AwaitedWorkReading {

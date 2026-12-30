@@ -66,9 +66,8 @@ test("Stats keeps every row in place through a refresh but clears the readings w
     fail = true
     jest.advanceTimersByTime(5_000)
     await mounted.settle()
-    assert.match(mounted.text(), /Could not read stats: Stats read failed/)
+    assert.match(mounted.text(), /Not updated: Stats read failed/)
     assert.match(mounted.text(), /Retry/)
-    assert.ok(mounted.text().includes(new Date(1).toLocaleTimeString()))
     assert.equal(mounted.rowText("comparison-model · medium"), "comparison-model · medium18.2 avg tok/s")
     fail = false
     speedValue = 30
@@ -76,7 +75,7 @@ test("Stats keeps every row in place through a refresh but clears the readings w
     mounted.refresh()
     await mounted.settle()
     assert.equal(requested.length, 3)
-    assert.doesNotMatch(mounted.text(), /Could not read stats/)
+    assert.doesNotMatch(mounted.text(), /Not updated/)
     assert.ok(mounted.elements().includes(details))
     assert.equal(mounted.row("comparison-model · medium"), speed)
     assert.equal(mounted.rowText("comparison-model · medium"), "comparison-model · medium30.0 avg tok/s")
@@ -160,4 +159,132 @@ test("usage refresh keeps the open account and its focused control while reading
     assert.doesNotMatch(mounted.text(), /Usage ledger unavailable/)
     assert.match(mounted.text(), /3\.00/)
   } finally { mounted.dispose() }
+})
+
+test("Stats keeps its rows and open sections while another session is read, with every value busy", async () => {
+  const fixture = await loadStatsRenderFixture()
+  const reads = new Map<string, PromiseWithResolvers<UsageSessionStats>>()
+  const mounted = fixture.mountStatsBudget((sessionId) => {
+    const read = Promise.withResolvers<UsageSessionStats>()
+    reads.set(sessionId, read)
+    return read.promise
+  })
+  // The first session also misses usage, prices and tools, which says nothing about the next one.
+  const counted = (sessionId: string, input: number): UsageSessionStats => { const value = stats(sessionId); return { ...value, totals: { ...value.totals, tokens: { ...value.totals.tokens, input } } } }
+  const lacking = (value: UsageSessionStats): UsageSessionStats => ({ ...value, partial: true, tools: [], totals: { ...value.totals, priceUnavailable: true }, models: value.models.map(model => ({ ...model, priceUnavailable: true })) })
+  const statements = [/Some usage is missing/, /Some prices are unavailable/, /Price unavailable/, /Some output could not be timed/, /No tools recorded/]
+  try {
+    reads.get("session-a")!.resolve(lacking(counted("session-a", 777_123)))
+    await mounted.settle()
+    for (const statement of statements) assert.match(mounted.text(), statement)
+    const input = mounted.row("Input")
+    const sections = mounted.elements().filter(node => node.tag === "details")
+    assert.ok(input && sections.length === 2)
+    sections[0]!.properties.open = true
+    // A busy reading is a mark over the room of its text, which the stylesheet hides from everyone.
+    const busy = () => mounted.elements().filter(node => node.properties.class === "usage-held")
+    const lines = () => mounted.elements().filter(node => node.tag !== undefined && !busy().some(mark => mark.contains(node))).length
+    const before = lines()
+    const value = mounted.rowText("Input")!.slice("Input".length)
+    const coverage = mounted.elements().find(node => node.properties.class === "usage-summary" && /2 measured requests/.test(node.textContent))
+    assert.ok(coverage)
+    const sentence = coverage.textContent
+    mounted.setSession("session-b")
+    await mounted.settle()
+    assert.equal(mounted.row("Input"), input)
+    assert.equal(mounted.rowText("Input"), "Input…")
+    assert.ok(mounted.elements().some(node => node.properties.class === "sheet-row-value" && node.properties["aria-busy"] === true && input.contains(node)))
+    assert.doesNotMatch(mounted.text(), /777|\d+ (measured|unmeasured)|\$0|reported-model|comparison-model|18\.2|read\b/, "no reading of the session that was left shows")
+    for (const statement of statements) assert.doesNotMatch(mounted.text(), statement)
+    assert.equal(lines(), before, "every row keeps its place")
+    assert.equal(busy().find(mark => input.contains(mark))?.properties["data-held"], value, "the room of a value is the room of its text")
+    assert.equal(coverage.textContent, "…")
+    assert.equal(busy().find(mark => coverage.contains(mark))?.properties["data-held"], sentence)
+    mounted.setSession("session-c")
+    reads.get("session-b")!.resolve(counted("session-b", 888_123))
+    await mounted.settle()
+    assert.equal(mounted.rowText("Input"), "Input…", "the answer of a session that was passed over is dropped")
+    reads.get("session-c")!.resolve(counted("session-c", 999_123))
+    await mounted.settle()
+    assert.equal(mounted.row("Input"), input)
+    assert.match(mounted.rowText("Input")!, /999/)
+    assert.deepEqual(busy(), [], "an answer leaves no text of the session before it")
+    assert.ok(sections[0]!.isConnected && sections[0]!.properties.open === true)
+    mounted.setSession("session-d")
+    reads.get("session-d")!.reject(new Error("Stats read failed"))
+    await mounted.settle()
+    assert.equal(mounted.row("Input"), undefined)
+    assert.match(mounted.text(), /Could not read the stats: Stats read failed/)
+    mounted.elements().find(node => node.tag === "button" && node.textContent === "Retry")!.click()
+    await mounted.settle()
+    assert.match(mounted.text(), /Stats read failed/, "the reason stays while its Retry reads")
+    mounted.setSession("session-e")
+    await mounted.settle()
+    assert.doesNotMatch(mounted.text(), /Stats read failed/, "the reason belongs to the session whose read failed")
+    assert.match(mounted.text(), /Reading…/)
+  } finally { mounted.dispose() }
+})
+
+test("Stats keeps another session's values busy on a return to a session whose poll was still running", async () => {
+  const fixture = await loadStatsRenderFixture()
+  jest.useFakeTimers()
+  const reads: PromiseWithResolvers<UsageSessionStats>[] = []
+  const mounted = fixture.mountStatsBudget(() => {
+    const read = Promise.withResolvers<UsageSessionStats>()
+    reads.push(read)
+    return read.promise
+  })
+  const answer = async (sessionId: string, input: number) => {
+    const value = stats(sessionId)
+    reads.at(-1)!.resolve({ ...value, totals: { ...value.totals, tokens: { ...value.totals.tokens, input } } })
+    await mounted.settle()
+  }
+  try {
+    await answer("session-a", 111)
+    jest.advanceTimersByTime(5_000); await mounted.settle()
+    assert.equal(reads.length, 2)
+    assert.match(mounted.rowText("Input")!, /111/, "a poll runs in silence")
+    mounted.setSession("session-b"); await mounted.settle()
+    await answer("session-b", 222)
+    assert.match(mounted.rowText("Input")!, /222/)
+    mounted.setSession("session-a"); await mounted.settle()
+    assert.equal(mounted.rowText("Input"), "Input…")
+    assert.doesNotMatch(mounted.text(), /222/)
+    await answer("session-a", 333)
+    assert.match(mounted.rowText("Input")!, /333/)
+  } finally { mounted.dispose(); jest.useRealTimers() }
+})
+
+test("a poll of Stats that fails or repeats a failure moves no row and swaps no words", async () => {
+  const fixture = await loadStatsRenderFixture()
+  jest.useFakeTimers()
+  let answer: () => Promise<UsageSessionStats> = async () => { throw new Error("Stats read failed") }
+  const mounted = fixture.mountStatsBudget(() => answer())
+  const poll = async (next: typeof answer) => { answer = next; jest.advanceTimersByTime(5_000); await mounted.settle() }
+  const never = Promise.withResolvers<UsageSessionStats>()
+  try {
+    await mounted.settle()
+    const words = mounted.elements().findLast(node => node.tag !== undefined && /Stats read failed/.test(node.textContent) && node.tag !== "button")
+    assert.ok(words)
+    await poll(() => never.promise)
+    assert.ok(words.isConnected, "a silent read says nothing before it answers")
+    assert.doesNotMatch(mounted.text(), /Reading…/)
+    never.reject(new Error("Stats read failed")); await mounted.settle()
+    assert.match(mounted.text(), /Stats read failed/)
+    await poll(async () => stats("session-a"))
+    const input = mounted.row("Input")
+    assert.ok(input)
+    const above = () => { const rows = input.parentNode!.children; return rows.slice(0, rows.indexOf(input)) }
+    const before = above()
+    await poll(async () => { throw new Error("Stats read failed") })
+    assert.match(mounted.text(), /Not updated: Stats read failed/)
+    assert.ok(above().length === before.length && above().every((node, index) => node === before[index]), "a failure takes no room above the rows")
+    const held = Promise.withResolvers<UsageSessionStats>()
+    await poll(() => held.promise)
+    assert.match(mounted.text(), /Not updated: Stats read failed/)
+    assert.doesNotMatch(mounted.text(), /Updating…/)
+    held.resolve(stats("session-a")); await mounted.settle()
+    assert.doesNotMatch(mounted.text(), /Not updated/)
+    assert.equal(mounted.row("Input"), input)
+  } finally { mounted.dispose(); jest.useRealTimers() }
 })

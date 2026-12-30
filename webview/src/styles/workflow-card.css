@@ -125,6 +125,10 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
    time, cost, and controls, then the card, which scrolls in the
    workflow's column under the header. */
 .workflow-card-screen { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+/* Under an agent's view, the card keeps its boxes, because an element without
+   one loses its scroll position. Its width stays the pane's and its height is
+   less than when it shows, so the browser never has to move its scroll. */
+.workflow-card-screen[inert] { position: absolute; inset: 50% 0 0; visibility: hidden; pointer-events: none; }
 .workflow-card-screen-head { display: flex; align-items: center; gap: var(--fw-s2); padding: var(--fw-s2) var(--fw-workflow-inset); min-width: 0; }
 .workflow-card-screen-title { display: flex; flex: 0 1 auto; align-items: center; gap: var(--fw-s2); min-width: 0; }
 .workflow-card-screen-title > strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -140,6 +144,8 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
 .workflow-card-screen-state > .workflow-card-screen-word { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .workflow-card-screen-word:empty { display: none; }
 .workflow-card-screen-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-inline: var(--fw-workflow-inset); }
+/* The reason and Retry stand in the card's column. */
+.workflow-card-screen > .sheet-notice { padding-inline: var(--fw-workflow-inset); }
 .workflow-card-screen-run > .workflow-action { min-height: 24px; }
 @media (hover: hover) {
   /* The controls stand against the right edge, so their tooltips grow

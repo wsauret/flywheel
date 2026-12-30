@@ -190,6 +190,41 @@ test("Cancel asks first, then ends the row's launching call", async () => {
   }
 })
 
+test("no control of a row acts after a change of chat, its output stays, and an equal row of the next chat keeps its nodes", async () => {
+  const mounted = await mountBackgroundSheet(ROWS)
+  try {
+    await mounted.ready()
+    mounted.stream("toolu_server", "first line")
+    mounted.click("Output", "bun run dev")
+    const row = mounted.row("bun run dev")
+    const body = mounted.elements().find(node => String(node.properties.class).includes("sheet-body"))
+    assert.ok(body)
+    mounted.show("next")
+    assert.equal(mounted.row("bun run dev"), row)
+    assert.match(mounted.text(), /first line/)
+    assert.match(mounted.text(), /Updating…/)
+    // A press on a row of the chat that was left reaches neither chat.
+    mounted.tap("bun run dev")
+    mounted.click("Open", "Reviewer")
+    mounted.enter("Reviewer")
+    mounted.click("Cancel", "Reviewer")
+    mounted.click("Stop", "bun run dev")
+    await mounted.ready()
+    assert.deepEqual([mounted.landings(), mounted.selected(), mounted.mutations(), mounted.closed()], [[], [], [], 0])
+    assert.throws(() => mounted.settleConfirmation(true), /No pending confirmation/)
+    mounted.answer("next", [ROWS[0]!, { ...ROWS[0]!, id: "tail", title: "next server" }])
+    assert.equal(mounted.row("bun run dev"), row, "an equal row keeps its nodes")
+    assert.ok(mounted.row("next server"))
+    assert.throws(() => mounted.row("Reviewer"), /Missing row/)
+    assert.doesNotMatch(mounted.text(), /Updating…/)
+    mounted.tap("next server")
+    assert.deepEqual(mounted.landings(), [["next", "toolu_server"]])
+    mounted.show(undefined)
+    assert.match(mounted.text(), /Select a session to see its background work/)
+  } finally {
+    mounted.dispose()
+  }
+})
 test("the sheet remembers All with finished outcomes, then Agents with only active agents", async () => {
   const stored: { [key: string]: string } = {}
   const first = await mountBackgroundSheet(ROWS, stored)

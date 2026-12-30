@@ -25,7 +25,7 @@ const SESSION_INTRO = {
   projectRoot: () => "/scratch/project",
   accountHome: "/scratch/home",
   userDataRoot: "/scratch/home/.flywheel",
-  branchName: () => undefined,
+  branchName: () => undefined, branchUpdating: () => false,
   sessionKind: () => "chat" as const,
   modelLabel: () => undefined,
   profileName: () => "default",

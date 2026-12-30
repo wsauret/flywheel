@@ -425,3 +425,53 @@ test("a command only a turned-off module provides answers its refusal, opens no 
     assert.deepEqual(mounted.commands, [])
   } finally { mounted.dispose() }
 })
+
+for (const place of ["chat", "subagent"] as const) test(`Resume of a ${place} keeps its button and does nothing until the window is current`, async () => {
+  const mounted = mountComposerSubmission()
+  const resume = () => mounted.elements().find(node => node.properties["aria-label"] === "Resume")
+  const press = () => { const click = resume()?.properties.onClick; if (typeof click === "function") click({}) }
+  try {
+    if (place === "chat") mounted.stopChat()
+    else mounted.openStoppedSubagent()
+    const button = resume()
+    assert.ok(button)
+    assert.equal(button.properties["aria-disabled"], undefined)
+    mounted.unmerged()
+    assert.ok(resume() === button, "a reconnect must not replace the button")
+    assert.equal(button.properties["aria-disabled"], true)
+    assert.equal(button.properties.title, "Waiting for the latest messages")
+    press()
+    await mounted.settle()
+    assert.deepEqual(mounted.resumes, [], "the run may have resumed elsewhere while the lane was down")
+    mounted.merged()
+    assert.ok(resume() === button)
+    press()
+    await mounted.settle()
+    assert.equal(mounted.resumes.length, 1)
+  } finally { mounted.dispose() }
+})
+
+test("a passing reconnect holds Run and adds no line to the shell prompt", async () => {
+  const mounted = mountComposerSubmission()
+  const target = () => mounted.elements().find(node => node.properties.class === "composer-target")
+  const run = () => mounted.elements().find(node => node.properties["aria-label"] === "Run")
+  try {
+    mounted.type("! pwd")
+    const [line, button] = [target(), run()]
+    assert.ok(line && button)
+    const shown = line.textContent
+    mounted.unmerged()
+    assert.ok(target() === line && run() === button)
+    assert.equal(line.textContent, shown)
+    assert.equal(button.properties["aria-disabled"], true)
+    assert.equal(button.properties.title, "Waiting for the project to connect.")
+    mounted.enter()
+    await mounted.settle()
+    assert.deepEqual(mounted.shells, [])
+    mounted.merged()
+    assert.equal(button.properties["aria-disabled"], undefined)
+    mounted.enter()
+    await mounted.settle()
+    assert.equal(mounted.shells.length, 1)
+  } finally { mounted.dispose() }
+})

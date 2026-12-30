@@ -1,3 +1,4 @@
+import type { RuntimeAuthView } from "../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { UsageAccountsResult, UsageHistoryResult, UsageModelSummary, UsageSpendResult, UsageTokens } from "../../../src/protocol/modules/subscription-usage.js"
 import type { SubscriptionUsageMetric } from "../../../src/infra/providers/llm/usage/subscription-usage.js"
 
@@ -38,3 +39,9 @@ export const usageHistory: UsageHistoryResult = {
 
 export const usageOpenResult = { ok: true, usage: metadata } as const
 export const usageRefreshResult = { ok: true, usage: metadata } as const
+
+export const usageAuth = (id: string): RuntimeAuthView => ({
+  providers: [], warnings: [],
+  subscriptionSpendConsent: { kind: "unavailable", profileId: id, message: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can." },
+  profile: { id, displayName: id, source: "sticky", availableProfiles: [] },
+})

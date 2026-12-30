@@ -6,7 +6,7 @@ import { projectColor } from "../../context/theme/project-color.js"
 import { useKeymap } from "@tui/context/keymap"
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { BOLD } from "@tui/terminal/text-attributes.js"
-import { displayWidth, truncateToWidth, wrapToWidth } from "@tui/terminal/text.js"
+import { displayWidth, truncateToWidth, useWrappedLineCount, wrapToWidth } from "@tui/terminal/text.js"
 import { wrapHintRows, wrapHints } from "@tui/terminal/hint-lines.js"
 import { createMemo, createSignal, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { useListSelectionReveal } from "../../components/modal/scroll/use-list-selection-reveal.js"
@@ -16,6 +16,8 @@ import type { DrawnSessionList, HeadingMark, PickerRow, SelectablePickerRow, Ses
 import { mayHaveEnded } from "./waiting-chats.js"
 import { projectNameToWidth } from "./picker-helpers.js"
 import { isSelectablePickerRow } from "./picker-rows.js"
+import { firstReadFailure } from "../../../protocol/runtime/reading.js"
+import { ReadingView } from "../../components/modal/reading-view.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { ADD_PROJECT_COPY } from "../../../protocol/client/projects/add-project.js"
 import { SESSION_CONTROL_COPY } from "../../components/modal/modal-copy.js"
@@ -79,7 +81,8 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
   const [scrollboxRef, setScrollboxRef] = createSignal<ScrollBoxRenderable>()
 
   const emptyMessage = () => {
-    if (props.result.searchingMessages) return "Searching messages..."
+    // The line under the search field says that it searches.
+    if (props.result.searchingMessages) return ""
     const query = props.filterQuery.trim()
     if (!query) return "No sessions yet"
     const prefix = 'No sessions match "'
@@ -123,6 +126,14 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
   const datedLayout = createMemo(() => ({ ...rowLayout(), dated: true }))
   // Only the oldest relative time can be first to need a date. Until then
   // a minute tick updates visible times without measuring the catalog.
+  const wrappedLineCount = useWrappedLineCount()
+  /** `ReadingView` wraps its own words, so only the renderer's measure agrees with it. Its Retry takes one more line. */
+  function measure(row: PickerRow, layout: PickerRowLayout, before: MeasuredPickerRow | undefined): MeasuredPickerRow {
+    // A project that retries above other results keeps the space of its reason and button.
+    if (row.kind === "reading" && row.id !== "read" && before) return { row, layout, lines: before.lines }
+    if (row.kind !== "retry") return measurePickerRow(row, layout, before)
+    return { row, layout, lines: wrappedLineCount(firstReadFailure(row.what, row.of.cause), footerWidth(layout.rowWidth)) + 1 }
+  }
   const measurements = createMemo<{
     rows: readonly PickerRow[]
     layout: PickerRowLayout
@@ -140,10 +151,10 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
     const measured = rows.map((row) => {
       if (row.kind === "session" || row.kind === "found") {
         const time = row.lastActiveAt
-        if (usesDate(time)) return measurePickerRow(row, dated, held.get(row.id))
+        if (usesDate(time)) return measure(row, dated, held.get(row.id))
         if (time < oldest) oldest = time
       }
-      return measurePickerRow(row, layout, held.get(row.id))
+      return measure(row, layout, held.get(row.id))
     })
     return { rows, layout, oldest, measured }
   })
@@ -281,6 +292,9 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
             placeholderColor={props.theme.textMuted}
           />
         </Show>
+        <Show when={props.renaming ? undefined : props.result.status}>{(status) => (
+          <text position="absolute" bottom={0} left={LIST_MARGIN} height={1} fg={status().failed ? props.theme.error : props.theme.textMuted} wrapMode="none">{truncateToWidth(status().text.replace(/\s+/g, " "), footerWidth(props.rowWidth), "…")}</text>
+        )}</Show>
       </box>
       <Show when={listed().length === 0 || onlySearch()}>
         <box height={onlySearch() ? 1 : listHeight()} paddingLeft={2}>
@@ -354,11 +368,12 @@ function PickerListRow(props: {
   onRowClick: (rowIndex: number, mark?: HeadingMark) => void
 }): JSX.Element {
   const selectable = () => isSelectable(props.measured) ? props.measured : undefined
+  const read = () => props.measured.row.kind === "reading" || props.measured.row.kind === "retry" ? props.measured.row : undefined
   // Only the two mounted rows that the cursor moves between draw again.
   const selected = createMemo(() => props.cursor === props.rowIndex)
 
   return (
-    <Show when={selectable()} fallback={<TextRow row={props.measured.row} lines={props.measured.below} width={props.measured.layout.rowWidth} theme={props.theme} />}>
+    <Show when={read()} fallback={<Show when={selectable()} fallback={<TextRow row={props.measured.row} lines={props.measured.below} width={props.measured.layout.rowWidth} theme={props.theme} />}>
       {(measured) => {
         const row = () => measured().row
         const spinner = useSpinnerFrame(() => {
@@ -381,7 +396,12 @@ function PickerListRow(props: {
           />
         )
       }}
-    </Show>
+    </Show>}>{(row) => (
+      <box width={props.measured.layout.rowWidth} height={props.measured.lines} paddingLeft={LIST_MARGIN} paddingRight={LIST_MARGIN}>
+        <text position="absolute" top={0} left={0} fg={props.theme.primary}>{selected() ? ">" : " "}</text>
+        <ReadingView of={row().of} what={row().what} retry={{ hotkey: selected() ? "enter" : "", run: () => props.onRowClick(props.rowIndex) }}>{() => null}</ReadingView>
+      </box>
+    )}</Show>
   )
 }
 
@@ -410,8 +430,9 @@ function headingToWidth(row: Extract<PickerRow, { readonly kind: "header" }>, wi
   return { label: label.slice(0, split), project: label.slice(split), slot: row.messageProject?.colorSlot, detail: path }
 }
 
-/** What Enter does on a row, or nothing for one that cannot open. */
+/** What Enter does on a row, or nothing for one that cannot open or that waits. */
 function enterKey(row: PickerRow): SessionListKey | undefined {
+  if ("waits" in row && row.waits) return undefined
   switch (row.kind) {
     case "session":
     case "found": return SESSION_LIST_KEYS.open

@@ -52,6 +52,8 @@
   border-bottom: none;
   border-radius: var(--fw-radius-lg) var(--fw-radius-lg) 0 0;
   box-shadow: var(--fw-shadow-sheet);
+  /* One animation for every width. Another name past the breakpoint would start again in a sheet that is open. */
+  --sheet-rise: 12px;
   animation: sheet-rise var(--fw-motion-slow) var(--fw-ease);
 }
 /* The home indicator sits over the sheet's last section, the body or the
@@ -67,7 +69,7 @@
     width: min(100%, 34rem);
     border-bottom: 1px solid var(--fw-menu-border);
     border-radius: var(--fw-radius-lg);
-    animation-name: dialog-rise;
+    --sheet-rise: 6px;
   }
   .sheet > :last-child { padding-bottom: var(--fw-s3); }
   .sheet-wide { width: min(100%, 56rem); }
@@ -77,6 +79,10 @@
    answer, and the scrim's placement then moves the field and every row above
    the change: a centred sheet re-centres, a bottom sheet rises. */
 .sheet-fill { height: var(--sheet-height); }
+/* Four settings rows and room for a failed check and its Retry. */
+.sheet[data-size="compact"] { height: 18rem; }
+@container client (min-width: 40rem) { .sheet[data-size="compact"] { height: 17rem; } }
+@media (pointer: coarse) { .sheet[data-size="compact"] { height: 21rem; } }
 
 .sheet-header {
   position: relative;
@@ -215,6 +221,7 @@
 }
 .sheet-row-detail[data-tone="healthy"] { color: var(--fw-success); }
 .sheet-row-detail[data-tone="warning"] { color: var(--fw-warning); }
+.status-module.sheet-row { height: var(--status-rows-height, auto); overflow-y: auto; align-items: safe center; }
 .status-reading { display: flex; align-items: center; min-width: 0; min-height: 44px; }
 .status-reading > .ghost { width: 44px; height: 44px; }
 /* Keep the update and restart lines in place while their readings change.
@@ -245,6 +252,12 @@
   overflow-wrap: anywhere;
 }
 
+/* The access checks of an account keep one line and one mark for each model, whether or not a check runs. */
+.access-recheck { display: flex; align-items: center; gap: var(--fw-s2); }
+.access-recheck > button { flex: none; }
+.access-checks { min-width: 0; overflow: hidden; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.access-mark { display: inline-block; width: 1.5em; }
+
 .sheet-empty {
   padding: var(--fw-s5) var(--fw-s3);
   color: var(--fw-fg-muted);
@@ -273,7 +286,7 @@
 .sheet-search-row > .sheet-search::placeholder { color: var(--fw-fg-muted); opacity: 1; }
 .sheet-search:focus, .sheet-input:focus { outline: none; border-color: var(--fw-focus); }
 
-@keyframes sheet-rise { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes sheet-rise { from { transform: translateY(var(--sheet-rise)); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .sheet, .scrim-backdrop::before { animation: none; } }
 
 /* In-place setting controls. The row keeps the panel's grammar; the control
@@ -400,7 +413,8 @@
 .sheet-field-full > :is(.sheet-field-value, .sheet-field-input) { width: 100%; text-align: left; }
 .sheet-field-input[aria-invalid="true"] { border-color: var(--fw-error); }
 .sheet-field-problem { color: var(--fw-error); font-size: var(--fw-text-2xs); }
-.sheet-field-status { color: var(--fw-fg-muted); font-size: var(--fw-text-2xs); }
+.sheet-field-input[aria-busy="true"] { cursor: progress; animation: working 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .sheet-field-input[aria-busy="true"] { animation: none; box-shadow: inset 0 0 0 100vmax var(--fw-press); } }
 
 /* The header editor's one list. While a reading is dragged, `order` places the
    shown ones between the two group names. */

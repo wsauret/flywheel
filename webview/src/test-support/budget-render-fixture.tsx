@@ -1,4 +1,4 @@
-import { READING } from "../../../src/protocol/client/reading.js"
+import { arriving, READING } from "../../../src/protocol/runtime/reading.js"
 import { createComponent, createRoot, createSignal, type JSX } from "solid-js"
 
 import type { MutationResult, RuntimeHealth, RuntimeRestartReadiness } from "../../../src/protocol/runtime/app-service-types.js"
@@ -50,7 +50,7 @@ const READY_BUDGET = {
 
 function state(budget: BudgetSummary = LOADING_BUDGET, health: RuntimeHealth = { kind: "healthy" }): ClientViewState {
   return {
-    stage: "ready", authStatus: READING, panelSettings: READING, seat: READING, seatEfforts: READING,
+    stage: "ready", defaultAuthStatus: READING, authStatus: arriving<never>(undefined), panelSettings: arriving<never>(undefined), seat: arriving<never>(undefined), seatEfforts: arriving<never>(undefined),
     desktopPermission: "unsupported",
     providers: [],
     builtInCommands: [],
@@ -58,6 +58,7 @@ function state(budget: BudgetSummary = LOADING_BUDGET, health: RuntimeHealth = {
     budget,
     notices: [],
     groups: {},
+    groupRequests: {},
     health,
     status: "idle",
     sessionId: "session-a",
@@ -138,12 +139,12 @@ function rowLabelled(root: ReturnType<typeof createElement>, label: string) {
 
 /** Mounts a sheet in the shared client context with controllable queries and session selection. `lanes` replaces the
  *  connection's open first lane, for a sheet that reads again when a lane opens. */
-export function mountClientSheet(sheet: () => JSX.Element, script: FakeConnectionScript, lanes: Parameters<typeof fakeRuntimeConnection>[1] = {}) {
+export function mountClientSheet(sheet: () => JSX.Element, script: FakeConnectionScript, lanes: Parameters<typeof fakeRuntimeConnection>[1] = {}, context: Partial<ClientContextValue> = {}) {
   return createRoot((dispose) => {
     const [current, setCurrent] = createSignal(state())
     const root = createElement("root")
     insert(root, createComponent(ClientContext.Provider, {
-      value: client(current, script, undefined, lanes),
+      value: { ...client(current, script, undefined, lanes), ...context },
       get children() { return sheet() },
     }))
     return {
@@ -151,6 +152,7 @@ export function mountClientSheet(sheet: () => JSX.Element, script: FakeConnectio
       elements: () => nodes(root),
       row: (label: string) => rowLabelled(root, label),
       setSession(sessionId: string) { setCurrent({ ...state(), sessionId }) },
+      publish(next: Partial<ClientViewState>) { setCurrent((held) => ({ ...held, ...next })) },
       settle: async () => { for (let index = 0; index < 20; index += 1) await Promise.resolve() },
       text: () => textContent(root),
       rowText: (label: string) => {
@@ -251,6 +253,7 @@ export function mountSessionListSearch(found: (query: string, signal: AbortSigna
   return createRoot((dispose) => {
     const [filter, setFilter] = createSignal("")
     const opened: string[] = []
+    const selected: string[] = []
     let prepared = 0
     const root = createElement("root")
     insert(root, createComponent(SessionList, {
@@ -261,7 +264,7 @@ export function mountSessionListSearch(found: (query: string, signal: AbortSigna
       selected: undefined,
       get filter() { return filter() },
       contentSearchDelayMs: 0,
-      actions: { onSelect() {}, working: () => false, searchChats: ({ query }, signal) => {
+      actions: { onSelect(id) { selected.push(id) }, working: () => false, searchChats: ({ query }, signal) => {
         if (query !== "") return found(query, signal)
         prepared++
         return Promise.resolve({ chats: [] })
@@ -271,6 +274,19 @@ export function mountSessionListSearch(found: (query: string, signal: AbortSigna
       dispose,
       setFilter,
       opened,
+      selected,
+      /** The words over the top of the list, which take no room from its rows. */
+      updating: () => {
+        const mark = nodes(root).find((node) => node.properties.class === "session-list")?.children.find((node) => String(node.properties.class).startsWith("session-opening"))
+        return mark && textContent(mark)
+      },
+      /** Whether the list says that its rows answer the search before this one. */
+      busy: () => nodes(root).some((node) => node.properties.class === "session-list" && node.properties["aria-busy"] === true),
+      press(label: string) {
+        const button = nodes(root).find((node) => node.tag === "button" && textContent(node) === label)
+        if (!button) throw new Error(`No ${label} button`)
+        button.click()
+      },
       prepared: () => prepared,
       text: () => textContent(root),
       click(id: string) {
