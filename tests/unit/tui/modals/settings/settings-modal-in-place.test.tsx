@@ -117,6 +117,24 @@ describe("Settings updates in place", () => {
     expect(failed.flatMap((line, index) => line === before[index] ? [] : [line.replace(/[│ ]+/g, " ").trim()])).toEqual(["cleanup failed"])
   })
 
+  test("a second question while a deletion still runs behind a closed Settings keeps the list of profiles, which takes keys", async () => {
+    const view = await mountSettings()
+    const preview = async () => ({ kind: "automatic", source: { id: "work", displayName: "Work" }, successor: { id: "default", displayName: "Default" } }) as const
+    await askDeletion(view, preview)
+    view.dispatch.mockImplementationOnce(() => new Promise<never>(() => {}))
+    await view.key("left"); await view.key("enter")
+    // Another surface takes the place of Settings.
+    view.modals.replace(() => null)
+    view.modal.openSettingsModal()
+    activate(view.modal, "auth-profiles")
+    await view.key("down")
+    const before = view.body()
+    await view.key("d")
+    expect(view.body()).toEqual(before)
+    await view.key("up")
+    expect(view.body()).not.toEqual(before)
+  })
+
   test("Retry of the deletion preview returns to Cancel at once, moves nothing, and a second Enter deletes nothing", async () => {
     const view = await mountSettings()
     let answer = Promise.withResolvers<RuntimeAuthProfileDeletionPreview>()

@@ -24,12 +24,14 @@ export interface ChatInvocation {
 
 /** What the recipient reads about a message besides its text: the sender as
  *  it was named when it sent, whether the sender waits for a reply, and the
- *  words of the person that the parent selected for this message. The runtime sets every field at delivery; no field is markup,
- *  so the provider view of a stored message never changes. */
+ *  words of the person that the parent selected for this message. `sameWorkflowRun` is set when the sender and the
+ *  recipient were agents of one workflow run, which the relation `sibling` alone does not say. The runtime sets every
+ *  field at delivery; no field is markup, so the provider view of a stored message never changes. */
 export interface SessionMessageEnvelope {
   readonly name: string
   readonly relation: SessionRelation
   readonly waits: boolean
+  readonly sameWorkflowRun?: true
   readonly personWords?: string
 }
 

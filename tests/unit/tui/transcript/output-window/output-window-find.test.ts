@@ -39,7 +39,7 @@ async function renderFind(blocks: readonly FrontendOutputBlock[], height: number
             sessionIntro: {
               moduleRows: () => [], runtimeIdentity: () => ({ version: "0.0.0-test", buildId: null }), showBuild: () => false,
               projectRoot: () => "/scratch/project", accountHome: "/scratch/home", userDataRoot: "/scratch/home/.flywheel",
-              branchName: () => undefined, sessionKind: () => "workflow-agent", modelLabel: () => undefined, profileName: () => "default",
+              branchName: () => undefined, branchUpdating: () => false, sessionKind: () => "workflow-agent", modelLabel: () => undefined, profileName: () => "default",
               fontTipDismissed: () => false, onOpenProfile: () => {}, availableWidth: () => 60, noProviderReady: () => false,
             },
           })

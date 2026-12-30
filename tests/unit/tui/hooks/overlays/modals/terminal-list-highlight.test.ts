@@ -263,7 +263,7 @@ const LISTS: readonly (readonly [name: string, list: Mount, traits?: Traits])[] 
       }),
     }
     const auth = authView([])
-    const hook = useUsageModal({ initialView: view, modal, renderModal: () => null, foregroundId: () => undefined, client, auth: () => currentHeld({ ...auth, profile: { ...auth.profile, id: "profile" } }) })
+    const hook = useUsageModal({ initialView: view, modal, renderModal: () => null, foregroundId: () => undefined, client, showToast: () => {}, auth: () => currentHeld({ ...auth, profile: { ...auth.profile, id: "profile" } }) })
     const selected = () => hook.selectedIn(hook.usageView()).sourceId
     const settle = async () => { await tick(); await tick() }
     hook.openUsageModal()

@@ -6,6 +6,7 @@ import { RuntimeLaneLost } from "../../../../../src/protocol/client/runtime/conn
 import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"
 import { useUsageModal, type UsageModalView } from "../../../../../src/tui/modules/subscription-usage/use-usage-modal.js"
 import { usageAccounts, usageAuth, usageHistory, usageOpenResult, usageRefreshResult, usageSpend } from "../../usage-fixtures.js"
+import type { ToastInput } from "../../../../../src/tui/context/toast.js"
 import { currentHeld } from "../../../../helpers/current-held.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import { fakeFrameHookHost, fakeScrollPart } from "../../../../helpers/scroll-frame-hook.js"
@@ -40,6 +41,7 @@ function harness(initialView?: UsageModalView) {
   const [foregroundId, setForegroundId] = createSignal<string>()
   const [profileId, setProfileId] = createSignal("profile")
   const auth = createMemo(() => currentHeld(usageAuth(profileId())))
+  const showToast = mock((_toast: ToastInput) => {})
   const dispatch = mock(async (mutation: Mutation): Promise<typeof usageOpenResult | typeof usageRefreshResult | { kind: "reset" }> => mutation.type === "usage.open" ? usageOpenResult : mutation.type === "usage.apply_reset" ? { kind: "reset" } : usageRefreshResult)
   const query = mock(async (request: Query): Promise<Result> => request.type === "usage.metadata" ? usageMetadata : request.type === "usage.accounts" ? usageAccounts : request.type === "usage.spend" ? { ...usageSpend, range: request.range ?? "Month" } : { ...usageHistory, range: request.range })
   const hook = createRoot((rootDispose) => {
@@ -59,10 +61,10 @@ function harness(initialView?: UsageModalView) {
         "usage.apply_reset": async (request) => { const answer = await dispatch(request); if (!("kind" in answer)) throw new Error("Expected a reset"); return answer },
       }),
     }
-    const usage = useUsageModal({ initialView, modal, renderModal: () => "usage", client, foregroundId, auth })
+    const usage = useUsageModal({ initialView, modal, renderModal: () => "usage", client, foregroundId, auth, showToast })
     return { ...usage, selectedSourceId: () => usage.selectedIn(usage.usageView()).sourceId, selectedModel: () => usage.selectedIn(usage.usageView()).model }
   })
-  return { hook, modal, dispatch, query, setForegroundId, setProfileId }
+  return { hook, modal, dispatch, query, showToast, setForegroundId, setProfileId }
 }
 
 describe("useUsageModal unified usage protocol", () => {
@@ -528,6 +530,21 @@ describe("useUsageModal unified usage protocol", () => {
     expect(settings.isTop()).toBe(true)
     fixture.hook.openUsageModal()
     expect(settings.isOpen()).toBe(false)
+  })
+
+  it.each(["closes the modal", "opens another chat"])("reports the outcome of a running banked reset when the person %s", async (change) => {
+    const fixture = harness()
+    const pending = Promise.withResolvers<{ kind: "reset" }>()
+    fixture.hook.openUsageModal(); await tick()
+    fixture.modal.input({ name: "enter" })
+    fixture.dispatch.mockReturnValueOnce(pending.promise)
+    fixture.modal.input({ name: "enter" })
+    if (change === "closes the modal") fixture.modal.clear()
+    else fixture.setForegroundId("session-b")
+    await tick()
+    expect(fixture.showToast).not.toHaveBeenCalled()
+    pending.resolve({ kind: "reset" }); await tick()
+    expect(fixture.showToast.mock.calls).toEqual([[{ message: "Banked reset applied", variant: "success" }]])
   })
 
   it("reloads an open modal for a foreground scope change", async () => {

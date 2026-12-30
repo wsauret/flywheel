@@ -3,12 +3,12 @@ import { test } from "node:test"
 import { jest } from "bun:test"
 
 import type { UsageAccountsResult, UsageMutationResult, UsageSpendResult } from "../../../../src/protocol/modules/subscription-usage.js"
-import { usageAccounts, usageMetric, usageSpend } from "../../../../tests/unit/tui/usage-fixtures.js"
+import { usageAccounts, usageHistory, usageMetric, usageSpend } from "../../../../tests/unit/tui/usage-fixtures.js"
 import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
 
 const fixture: Promise<typeof import("./usage-render-fixture.js")> = buildMemoryHostFixture(new URL("usage-render-fixture.tsx", import.meta.url))
 type SpendSources = Extract<NonNullable<UsageAccountsResult["sources"][number]["observation"]>, { state: "supported" }>["spendSources"]
-const time = new Date(usageAccounts.asOf).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+const time = new Date(usageAccounts.asOf).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 
 test("Usage updates the rendered allowance and its color in place", async () => {
   const { mountUsageSheet } = await fixture
@@ -353,4 +353,83 @@ test("a chat of another profile changes nothing in Usage, which reads the defaul
     mounted.elements().find(node => node.tag === "button" && node.textContent === "Apply reset")?.click(); await mounted.settle()
     assert.equal(mounted.asked(), 1)
   } finally { mounted.dispose() }
+})
+
+test("the paid-use words are those of the default profile, and stay with its accounts until the next ones arrive", async () => {
+  const { mountUsageSheet } = await fixture
+  let answer = async () => accountsOf("home")
+  let profile = "home"
+  const mounted = mountUsageSheet({ accounts: () => answer(), check: async () => checkOf(accountsOf(profile)) })
+  try {
+    mounted.profile("chat")
+    mounted.defaultProfile("home", "chatgpt:work"); await mounted.settle()
+    assert.match(mounted.row("home login")?.textContent ?? "", /Paid use allowed/)
+    const work = Promise.withResolvers<UsageAccountsResult>()
+    profile = "work"
+    answer = () => work.promise
+    mounted.defaultProfile("work", "another"); mounted.refresh(); await mounted.settle()
+    assert.match(mounted.row("home login")?.textContent ?? "", /Paid use allowed/)
+    work.resolve(accountsOf("work")); await mounted.settle()
+    assert.doesNotMatch(mounted.row("work login")?.textContent ?? "", /Paid use/)
+  } finally { mounted.dispose() }
+})
+
+for (const reason of ["ledger", "checking"] as const) test(`accounts that the runtime holds (${reason}) stay, say so, and take no reset until they are confirmed`, async () => {
+  const { mountUsageSheet } = await fixture
+  const ready = accountsOf("home")
+  const [account] = ready.sources
+  assert.ok(account?.kind === "subscription" && account.observation.state === "supported")
+  const down = { authorityIncarnation: "unavailable", revision: 0 }
+  const held: UsageAccountsResult = reason === "ledger" ? { ...ready, ...down, ledgerHeldFrom: ready.asOf } : { ...ready, checking: true, sources: [{ ...account, observation: { ...account.observation, checking: true } }] }
+  let current = ready
+  jest.useFakeTimers()
+  const { profileId, generation, asOf } = ready
+  const metadata = async () => ({ kind: "usage.metadata" as const, profileId, generation, asOf, authorityIncarnation: current.authorityIncarnation, revision: current.revision, ...(current.checking ? { checking: current.checking } : {}) })
+  const mounted = mountUsageSheet({ accounts: async () => current, metadata, check: async () => checkOf(ready) })
+  const poll = async () => { jest.advanceTimersByTime(5_000); await mounted.settle() }
+  const apply = () => mounted.elements().find(node => node.tag === "button" && node.textContent === "Apply reset")
+  try {
+    await mounted.settle()
+    mounted.row("home login")?.click()
+    const button = apply()
+    assert.ok(button)
+    current = held
+    await poll()
+    assert.deepEqual(mounted.status(), { text: `As of ${time} · update delayed`, warn: false })
+    assert.equal(apply(), button)
+    assert.equal(button.properties["aria-disabled"], true)
+    button.click(); await mounted.settle()
+    assert.equal(mounted.asked(), 0)
+    current = ready
+    await poll()
+    assert.deepEqual(mounted.status(), { text: `As of ${time}`, warn: false })
+    button.click(); await mounted.settle()
+    assert.equal(mounted.asked(), 1)
+  } finally { mounted.dispose(); jest.useRealTimers() }
+})
+
+test("History that cannot be read on its first open says why, and is read when the ledger is back", async () => {
+  const { mountUsageSheet } = await fixture
+  jest.useFakeTimers()
+  let down = true
+  let reads = 0
+  const { profileId, authorityIncarnation, revision, generation, asOf } = usageAccounts
+  const mounted = mountUsageSheet({
+    accounts: async () => usageAccounts,
+    metadata: async () => ({ kind: "usage.metadata", profileId, generation, asOf, ...(down ? { authorityIncarnation: "unavailable", revision: 0 } : { authorityIncarnation, revision }) }),
+    history: async () => { reads += 1; if (down) throw new Error("Usage ledger unavailable: file is not a database"); return usageHistory },
+  })
+  const poll = async () => { jest.advanceTimersByTime(5_000); await mounted.settle() }
+  try {
+    await mounted.settle()
+    mounted.choose("Usage view", "History"); await mounted.settle()
+    assert.match(mounted.text(), /Could not read usage: Usage ledger unavailable: file is not a database/)
+    await poll(); await poll()
+    assert.equal(reads, 1)
+    down = false
+    await poll()
+    assert.equal(reads, 2)
+    assert.match(mounted.text(), /Use over time/)
+    assert.deepEqual(mounted.status(), { text: `As of ${time}`, warn: false })
+  } finally { mounted.dispose(); jest.useRealTimers() }
 })

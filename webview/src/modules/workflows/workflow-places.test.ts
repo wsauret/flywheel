@@ -32,8 +32,8 @@ function run(attempts: readonly Attempt[]): LoadedWorkflowView {
  *  agent's row by its session, and its status, transcript window or roles by `status:`, `window:` or `roles:` before
  *  that. An interrupt holds the agents of the `paused` sessions. No runner holds the `unheld` sessions, so the runtime
  *  answers null for their status, admits Resume of the chat, and names no activity of them in the workflow's live value. Each session serves the model named after it, except
- *  those that `unserved` names. */
-async function mountPage(initial: FrontendWorkflowView, late: readonly string[] = [], options: { readonly paused?: readonly string[]; readonly unheld?: readonly string[]; readonly unserved?: readonly string[] } = {}) {
+ *  those that `unserved` names. `chat` states what the chat's row admits, and whether the chat works. */
+async function mountPage(initial: FrontendWorkflowView, late: readonly string[] = [], options: { readonly paused?: readonly string[]; readonly unheld?: readonly string[]; readonly unserved?: readonly string[]; readonly chat?: { readonly admits: readonly ("chat.interrupt" | "chat.resume")[]; readonly works?: true } } = {}) {
   const { mountWorkflowPlaces } = await loadActivityFixture()
   const runtime = navigationConnection({ rows: ["chat"] })
   const listeners = new Set<(event: FrontendEvent) => void>()
@@ -42,7 +42,8 @@ async function mountPage(initial: FrontendWorkflowView, late: readonly string[] 
   let position = 0
   const paused = (id: string) => options.paused?.includes(id) === true
   const unheld = (id: string) => options.unheld?.includes(id) === true
-  const activity = (id: string) => id === "chat" || paused(id) ? "idle" : "generating"
+  const chatAdmits = options.chat?.admits ?? (unheld("chat") ? ["chat.resume" as const] : undefined)
+  const activity = (id: string) => id === "chat" ? options.chat?.works ? "generating" : "idle" : paused(id) ? "idle" : "generating"
   const live = (): WorkflowAgentLive[] => (current.attemptsStatus === "loaded" ? current.attempts : []).flatMap(({ id, sessionId }) => sessionId === undefined ? [] : [{
     attemptId: id, sessionId, duration: 0, revision: 0, ...(paused(sessionId) ? { interruptedAt: 1 } : {}), ...(unheld(sessionId) ? {} : { runtimeActivity: activity(sessionId) }),
   }])
@@ -73,8 +74,8 @@ async function mountPage(initial: FrontendWorkflowView, late: readonly string[] 
       sessionDetailSnapshot: async request => {
         if (!request.sessionIds.some(id => id.startsWith("member-"))) {
           const answer = await runtime.connection.query(request)
-          if (!unheld("chat")) return answer
-          return { ...answer, views: answer.views.map(entry => entry.view?.kind === "chat" ? { ...entry, view: { ...entry.view, row: { ...entry.view.row, admittedActions: ["chat.resume" as const] } } } : entry) }
+          if (chatAdmits === undefined) return answer
+          return { ...answer, views: answer.views.map(entry => entry.view?.kind === "chat" ? { ...entry, view: { ...entry.view, row: { ...entry.view.row, admittedActions: chatAdmits } } } : entry) }
         }
         await Promise.all(request.sessionIds.map(id => waits.get(id)?.promise))
         return { snapshotPosition: 0, views: request.sessionIds.map(sessionId => ({ sessionId, view: detailView(row(sessionId)) })) }
@@ -199,6 +200,44 @@ test("an interrupted chat that no runner holds shows its own Resume, not the con
     await settle()
     expect(page.place().sessionId).toBe("chat")
     expect([page.offered("Interrupt"), page.offered("Resume")]).toEqual(["absent", "live"])
+  } finally { page.end() }
+})
+
+test("a chat whose row admits both Interrupt and Resume takes no control of the agent that the person left, before its status answers and after", async () => {
+  const page = await mountPage(run([attempt("a")]), [], { unheld: ["chat"], chat: { admits: ["chat.interrupt", "chat.resume"] } })
+  try {
+    await page.open("a")
+    expect(page.offered("Interrupt")).toBe("live")
+    page.client.back()
+    await settle()
+    expect(page.place().sessionId).toBe("chat")
+    expect([page.offered("Interrupt"), page.offered("Resume")]).toEqual(["absent", "live"])
+  } finally { page.end() }
+})
+
+test.each(["the chat", "the run's card"])("an agent opened from %s over a working chat keeps Interrupt in place, reaching neither, until its row and then its status answer", async (from) => {
+  const page = await mountPage(run([attempt("a")]), ["member-a", "status:member-a"], { chat: { admits: ["chat.interrupt"], works: true } })
+  // The card under the agent's view has an Interrupt of its own, so the composer's is found by its class.
+  const interrupt = () => page.classed("composer-stop").find(node => node.properties["aria-label"] === "Interrupt")
+  try {
+    expect(page.offered("Interrupt")).toBe("live")
+    if (from === "the run's card") await page.open()
+    await page.open("a")
+    expect(page.place().sessionId).toBe("member-a")
+    const button = interrupt()
+    expect(button).toBeDefined()
+    for (const reading of ["nothing", "member-a"]) {
+      await page.answer(reading)
+      expect([reading, interrupt() === button, button?.properties["aria-disabled"]]).toEqual([reading, true, true])
+      button?.click()
+      await settle()
+      expect(page.acted()).toEqual([])
+    }
+    await page.answer("status:member-a")
+    expect([interrupt() === button, button?.properties["aria-disabled"]]).toEqual([true, undefined])
+    button?.click()
+    await settle()
+    expect(page.acted()).toEqual(["chat.interrupt member-a"])
   } finally { page.end() }
 })
 

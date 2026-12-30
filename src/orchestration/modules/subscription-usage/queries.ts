@@ -72,9 +72,16 @@ export function createUnifiedUsage(deps: UnifiedUsageDeps) {
     }
   }
 
-  function protocolMetadata(service: SubscriptionUsageService, stated: UsageAuthorityMetadata | undefined, asOf: number, fallbackProfileId: string, generation = usageGeneration(service)): UsageProtocolMetadata {
+  /** What the last check of the present accounts published, or undefined until one ends. */
+  function currentCheck(service: SubscriptionUsageService) {
+    const published = service.snapshot()
+    return published?.generation === usageGeneration(service)?.generation ? published : undefined
+  }
+
+  function protocolMetadata(service: SubscriptionUsageService, stated: UsageAuthorityMetadata | undefined, asOf: number, fallbackProfileId: string): UsageProtocolMetadata {
+    const generation = usageGeneration(service)
     const profileId = service.snapshot()?.profileId ?? generation?.profileId ?? fallbackProfileId
-    return { profileId, authorityIncarnation: stated?.incarnation ?? USAGE_LEDGER_UNAVAILABLE, revision: stated?.revision ?? 0, generation: generation?.generation ?? 0, asOf }
+    return { profileId, authorityIncarnation: stated?.incarnation ?? USAGE_LEDGER_UNAVAILABLE, revision: stated?.revision ?? 0, generation: generation?.generation ?? 0, asOf, ...(currentCheck(service) === undefined ? { checking: true as const } : {}) }
   }
 
   async function usageMetadata(service: SubscriptionUsageService, asOf: number, fallbackProfileId: string): Promise<UsageProtocolMetadata> {
@@ -84,8 +91,9 @@ export function createUnifiedUsage(deps: UnifiedUsageDeps) {
   const USAGE_CURRENT_FRESHNESS_MS = 15 * 60_000
   async function currentUsageResult(service: SubscriptionUsageService, stated: UsageAuthorityMetadata | undefined, freshnessMs: number, asOf: number, profileId: string): Promise<CurrentUsageObservationSet> {
     const generation = usageGeneration(service)
-    const published = service.snapshot()
-    const currentPublished = published?.generation === generation?.generation ? published : undefined
+    const currentPublished = currentCheck(service)
+    // Stated before the reads below, so a check that ends during them leaves the answer marked and the client reads again.
+    const metadata = protocolMetadata(service, stated, currentPublished?.checkedAtMs ?? asOf, profileId)
     const accounts = currentPublished !== undefined
       ? currentPublished.accounts
       : await Promise.all(generation?.accounts.map(async (account) => {
@@ -96,7 +104,7 @@ export function createUnifiedUsage(deps: UnifiedUsageDeps) {
     // No check has answered for these accounts yet, so the last reading of each stands in for its answer.
     const checking = currentPublished === undefined ? { checking: true as const } : {}
     return {
-      ...protocolMetadata(service, stated, currentPublished?.checkedAtMs ?? asOf, profileId, generation),
+      ...metadata,
       accounts: accounts.map((entry): CurrentUsageAccount => {
         const account = entry.account
         switch (entry.kind) {

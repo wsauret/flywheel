@@ -363,6 +363,7 @@ function ProjectLayout(props: ProjectShellProps) {
               sessionIntro={{
                 ...sessionIntro,
                 branchName: () => signals.branch(id),
+                branchUpdating: () => signals.branchUpdating(id),
                 sessionKind: () => "chat",
                 modelLabel: signals.activeModelLabel,
                 availableWidth: () => Math.max(1, dimensions().width - 4),

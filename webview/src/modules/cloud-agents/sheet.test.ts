@@ -483,3 +483,30 @@ test("Check again keeps the problem of the files and its button, and a second pr
     assert.equal(kept[1]?.properties["aria-busy"], undefined)
   } finally { sheet.dispose() }
 })
+
+test("the reason of a refused act stands in a place below the page that is always there, under the ways on of a failed reread", async () => {
+  let refuses = true
+  const sheet = mountCloudAgents(runningView, { get refusal() { return refuses ? "The file left." : undefined } })
+  try {
+    await sheet.click("Rebuild image")
+    const place = sheet.element("cloud-agents-refusal")
+    assert.ok(place)
+    assert.equal(sheet.part("sheet-footer"), "")
+    await sheet.click("Upload .env")
+    assert.equal(sheet.part("cloud-agents-refusal"), "The file left.")
+    const reason = sheet.paragraph("The file left.")
+    sheet.late.held.add(FILES)
+    sheet.publish(failedAgainView(2))
+    await sheet.settle()
+    sheet.late.take(FILES).answer({ kind: "problem", problem: { message: "The sign-in expired.", command: "git status" } })
+    await sheet.settle()
+    assert.equal(sheet.part("sheet-footer"), "git statusCopy the commandThe file left.")
+    assert.ok(sheet.paragraph("The file left.") === reason)
+    refuses = false
+    sheet.late.held.delete(FILES)
+    await sheet.click("Retry")
+    await sheet.click("Upload .env")
+    assert.equal(sheet.part("sheet-footer"), "")
+    assert.ok(sheet.element("cloud-agents-refusal") === place)
+  } finally { sheet.dispose() }
+})

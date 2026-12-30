@@ -29,7 +29,9 @@ function attribute(value: string): string {
  *  that it will reply. Otherwise only a question gets a reply: a parent's
  *  message steers the current work, and a message from a session outside
  *  the recipient's own parent and children carries no authority, because
- *  the person did not give it. */
+ *  the person did not give it. An agent of the recipient's own workflow run
+ *  sends a fact about the shared work, so the recipient checks it and uses it
+ *  at once (PI-AGENT-211). */
 function sessionMessageClosing(envelope: SessionMessageEnvelope, sessionId: string): string {
   const reply = `Reply with message_session using target "session" and to "${sessionId}"`;
   if (envelope.waits) {
@@ -38,6 +40,7 @@ function sessionMessageClosing(envelope: SessionMessageEnvelope, sessionId: stri
       ? `${waits} Put the whole answer in one message. If you must ask your person or your parent first, ask, and say in this turn that you will reply.`
       : `${waits} Answer in this one message, and do not promise a later answer.`;
   }
+  if (envelope.sameWorkflowRun) return "This comes from an agent of your own workflow run, not from your parent or your person. Check it against your own part. If it is right and changes your work, use it now. If not, ignore it. Do not reply, unless it asks you a question or it is wrong in a way that will harm the sender's work. Do not acknowledge, thank, confirm, or report what you did with it.";
   const onQuestion = `${reply} only if it asks you a question.`;
   switch (envelope.relation) {
     case "parent": return `Apply it to your current work now. ${onQuestion}`;

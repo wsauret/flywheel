@@ -18,7 +18,7 @@ const theme = resolveTheme(flywheelTheme, "dark")
  *  rendered card never depends on the developer's own account state. */
 const ACCOUNT_HOME = "/Users/test"
 
-interface RenderOptions { onDismissFontTip?: () => void; onOpenProfile?: () => void; runtimeIdentity?: Accessor<RuntimeIdentity | undefined>; showBuild?: Accessor<boolean>; availableWidth?: number; frameHeight?: number; projectRoot?: string; accountHome?: string; fontTipDismissed?: Accessor<boolean>; moduleRows?: readonly ModuleRow[]; branchName?: Accessor<string | undefined>; modelLabel?: Accessor<string | undefined>; profileName?: Accessor<string | undefined>; noProviderReady?: boolean; earlierChats?: string; setupAction?: Accessor<string>; afterFirstRender?: (result: Awaited<ReturnType<typeof testRender>>) => void | Promise<void>; releaseNotice?: Accessor<UpdateStatusView["releaseNotice"]>; onDismissReleaseNotice?: () => void }
+interface RenderOptions { onDismissFontTip?: () => void; onOpenProfile?: () => void; runtimeIdentity?: Accessor<RuntimeIdentity | undefined>; showBuild?: Accessor<boolean>; availableWidth?: number; frameHeight?: number; projectRoot?: string; accountHome?: string; fontTipDismissed?: Accessor<boolean>; moduleRows?: readonly ModuleRow[]; branchName?: Accessor<string | undefined>; branchUpdating?: Accessor<boolean>; modelLabel?: Accessor<string | undefined>; profileName?: Accessor<string | undefined>; noProviderReady?: boolean; earlierChats?: string; setupAction?: Accessor<string>; afterFirstRender?: (result: Awaited<ReturnType<typeof testRender>>) => void | Promise<void>; releaseNotice?: Accessor<UpdateStatusView["releaseNotice"]>; onDismissReleaseNotice?: () => void }
 
 interface RenderedSpan { readonly text: string; readonly fg: { equals(other: RGBA): boolean }; readonly attributes: number }
 
@@ -49,6 +49,7 @@ async function renderSessionIntroSpans(options: RenderOptions = {}): Promise<{ f
           ...(options.setupAction === undefined ? {} : { setupAction: options.setupAction }),
           earlierChats: () => options.earlierChats,
           branchName: options.branchName ?? (() => "main"),
+          branchUpdating: options.branchUpdating ?? (() => false),
           onDismissFontTip: options.onDismissFontTip ?? (() => {}),
           fontTipDismissed: options.fontTipDismissed ?? (() => false),
           releaseNotice: options.releaseNotice === undefined ? undefined : { notice: options.releaseNotice, dismiss: options.onDismissReleaseNotice ?? (() => {}) },
@@ -129,7 +130,7 @@ describe("SessionIntroBlock", () => {
     const [rows, setRows] = createSignal<readonly ModuleRow[]>([{ id: "cuts", label: "papercuts", value: "5 logged", action: { kind: "command", id: "drain" } }])
     const result = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() { return createComponent(SessionIntroBlock, {
       projectRoot: () => "/scratch", accountHome: "/scratch", userDataRoot: "/scratch/.flywheel", runtimeIdentity: () => undefined, showBuild: () => false,
-      sessionKind: () => "chat", modelLabel: () => undefined, profileName: () => undefined, moduleRows: rows, availableWidth: () => 90, branchName: () => undefined,
+      sessionKind: () => "chat", modelLabel: () => undefined, profileName: () => undefined, moduleRows: rows, availableWidth: () => 90, branchName: () => undefined, branchUpdating: () => false,
       onOpenProfile() {}, fontTipDismissed: () => true,
     }) } }), { width: 100, height: 16 })
     const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
@@ -174,6 +175,20 @@ describe("SessionIntroBlock", () => {
 
     expect(frame).toContain("branch:    feature/reactive-branch")
     expect(frame).not.toContain("branch:    main")
+  })
+
+  it("mutes the branch while it is the last known one, in place", async () => {
+    const [branchUpdating, setBranchUpdating] = createSignal(true)
+    const colorOf = async (afterFirstRender?: () => void) => {
+      const { frame, spans } = await renderSessionIntroSpans({ branchUpdating, ...(afterFirstRender === undefined ? {} : { afterFirstRender }) })
+      const span = spans.find(({ text }) => text.trim() === "main" || text.endsWith(" main"))
+      if (span === undefined) throw new Error("Missing the branch")
+      return { frame, muted: span.fg.equals(theme.textMuted) }
+    }
+    const held = await colorOf()
+    const read = await colorOf(() => { setBranchUpdating(false) })
+    expect([held.muted, read.muted]).toEqual([true, false])
+    expect(read.frame).toBe(held.frame)
   })
 
   it("shows the live backend identity, the build only when enabled, and no version before identity arrives", async () => {

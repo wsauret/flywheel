@@ -240,6 +240,8 @@ describe("tool entry mutation rendering", () => {
       }
       for (let frame = 0; frame < 4; frame++) { await result.renderOnce(); await fixture.settle() }
       const actual = result.captureCharFrame()
+      const row = (rows: readonly string[], text: string) => rows.findIndex((line) => line.includes(text))
+      expect(row(body(), "const first = 1"), "the label leaves no gap and moves no row").toBe(row(proposed, "const proposed = 2"))
       expect(actual).not.toContain("Proposed changes")
       expect(actual).not.toContain("const proposed = 2")
       expect(actual.match(/const first = 1/g)).toHaveLength(1)

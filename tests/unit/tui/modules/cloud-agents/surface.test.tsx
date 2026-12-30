@@ -340,6 +340,59 @@ test("a refused act says why, and the control works again", async () => {
   expect(surface.sent()).toHaveLength(2)
 })
 
+test.each([{ width: 80, height: 22 }, { width: 44, height: 22 }])("the reason of a refused act stays in sight below a page that scrolls, at $width by $height, and moves no line", async (size) => {
+  using surface = await open(runningView, { refusal: "The account changed." }, size)
+  const top = () => surface.lines().findIndex((line) => line.includes("Run this proj"))
+  const line = top()
+  expect(line).toBeGreaterThan(-1)
+  await surface.press("return")
+  expect(surface.text()).toContain("The account changed.")
+  expect(top()).toBe(line)
+  await surface.press("pagedown", "pagedown")
+  expect(surface.text()).toContain("The account changed.")
+})
+
+/** An account that refuses each act for `refusal`, until the test deletes it. */
+interface RefusingAccount { refusal?: string }
+
+const ONE_LINE = "The account changed."
+const TWO_LINES = "Work in the AWS account runs for this project. Wait until it ends, then look at the page again."
+const LONG = `${Array.from({ length: 12 }, (_, index) => `config/environments/service-${index}.env`).join(", ")} can no longer go to AWS. Look at the files again, then build.`
+
+test.each([80, 44].flatMap((width) => [30, 22].flatMap((height) => [ONE_LINE, TWO_LINES, LONG].map((refusal) => ({ width, height, refusal })))))("a refusal and its end move no row from under a control at the end of a page, at $width by $height: $refusal", async ({ refusal, ...size }) => {
+  const answers: RefusingAccount = { refusal }
+  using surface = await open(newProjectView, answers, size)
+  await surface.press("return")
+  // The highlight wraps, so one step back from the first control is the last one.
+  await surface.press("left")
+  const button = () => surface.control("set-up")?.screenY
+  const page = () => surface.lines().slice(0, (button() ?? 0) + 1)
+  const before = page()
+  await surface.press("return")
+  expect(surface.sent()).toHaveLength(1)
+  expect(surface.text()).toContain(refusal.slice(0, 20))
+  expect(page()).toEqual(before)
+  delete answers.refusal
+  await surface.press("return")
+  expect(surface.sent()).toHaveLength(2)
+  expect(surface.text()).not.toContain(refusal.slice(0, 20))
+  expect(page()).toEqual(before)
+})
+
+test("a reason longer than its place is read to its end with the page keys, before they move the page", async () => {
+  using surface = await open(runningView, { refusal: LONG }, { width: 44, height: 22 })
+  await surface.press("return")
+  const page = () => surface.lines().findIndex((line) => line.includes("Run this proj"))
+  const place = page()
+  expect(place).toBeGreaterThan(-1)
+  expect(surface.text()).not.toContain("then build.")
+  for (let step = 0; step < 20 && !surface.text().includes("then build."); step++) await surface.press("pagedown")
+  expect(surface.text()).toContain("then build.")
+  expect(page()).toBe(place)
+  await surface.press("pagedown")
+  expect(page()).not.toBe(place)
+})
+
 test("a rebuild asks first, with the files, the model, and the charges", async () => {
   using surface = await open(runningView)
   await surface.goTo("Rebuild image")

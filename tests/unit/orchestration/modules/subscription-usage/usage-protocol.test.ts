@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, spyOn } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Schema } from "effect"
@@ -7,7 +7,10 @@ import { createUsageAppService as createFlywheelAppService, type UsageAppService
 import { RuntimeProtocolRpc, runtimeQueryResultSchema } from "../../../../../src/protocol/rpc/runtime-protocol-schemas.js"
 import { createFrontendProjection } from "../../../../../src/orchestration/app-service/projections/frontend-projection.js"
 import { createRuntimeUiBus } from "../../../../../src/orchestration/app-service/projections/runtime-ui-bus.js"
-import type { SubscriptionUsageService } from "../../../../../src/orchestration/auth/provider-observations/subscription-usage-service.js"
+import { createSubscriptionUsageService, type SubscriptionUsageService } from "../../../../../src/orchestration/auth/provider-observations/subscription-usage-service.js"
+import { hostedHere } from "../../../../../src/infra/process/workers/worker-methods.js"
+import { servedUsageAuthority } from "../../../../../src/infra/providers/llm/usage/usage-authority-host.js"
+import { definition, registry } from "../../auth/provider-observations/_service-fixtures.js"
 import { createUsageAuthority, type UsageAuthority } from "../../../../../src/infra/providers/llm/usage/usage-authority.js"
 import type { UsageEntry } from "../../../../../src/infra/providers/llm/usage/usage-entry.js"
 import { createInertSubscriptionUsageService } from "../../../../helpers/subscription-usage-service-fixture.js"
@@ -76,6 +79,30 @@ describe("unified Usage protocol", () => {
       expect(quotas).not.toHaveBeenCalled()
       expect(checks).toBe(0)
     } finally { aggregate.mockRestore(); quotas.mockRestore(); authority.dispose() }
+  })
+
+  test("says that a check of the present accounts ended, also when it failed and recorded nothing", async () => {
+    const root = mkdtempSync(join(tmpdir(), "usage-protocol-")); roots.push(root)
+    writeFileSync(join(root, "auth.json"), JSON.stringify({ chatgpt: [{ id: "account-a", identity: "subject-a", lineageId: "11111111-1111-4111-8111-111111111111", credential: { type: "oauth", access: "access", refresh: "refresh", expires: 9_999_999_999 } }] }))
+    const authority = createUsageAuthority({ profileDir: root, profileId: "default" })
+    const providers = registry([definition("chatgpt")], new Map([["chatgpt", async () => { throw new Error("provider down") }]]))
+    const usage = createSubscriptionUsageService({ profile: () => ({ id: "default", directory: root }), registry: () => providers, thresholds: () => [], authorityHost: () => hostedHere(servedUsageAuthority(authority)) })
+    const service = serviceFor(authority, undefined, false, usage)
+    const scope = { kind: "defaults" } as const
+    try {
+      for (let generation = 0; generation < 2; generation++) {
+        await usage.refresh()
+        const during = await service.query({ type: "usage.metadata", scope })
+        expect(during.checking).toBe(true)
+        expect((await service.query({ type: "usage.accounts", scope })).checking).toBe(true)
+        expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("usage.metadata"))(during)).toEqual(during)
+        await usage.check({ forceRefresh: true })
+        const after = await service.query({ type: "usage.metadata", scope })
+        expect(after).toMatchObject({ revision: during.revision, generation: during.generation })
+        expect(after).not.toHaveProperty("checking")
+        expect(await service.query({ type: "usage.accounts", scope })).not.toHaveProperty("checking")
+      }
+    } finally { await usage.settled(); authority.dispose() }
   })
 
   test("account activity starts empty and counts only the local calendar month before the exclusive end", async () => {

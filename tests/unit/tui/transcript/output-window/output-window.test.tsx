@@ -52,7 +52,7 @@ async function mountOutputWindow(
             projectRoot: () => "/Users/test/project",
             accountHome: "/Users/test",
             userDataRoot: "/Users/test/.flywheel",
-            branchName: () => undefined,
+            branchName: () => undefined, branchUpdating: () => false,
             sessionKind: () => sessionKind,
             modelLabel: () => "gpt-5.5 xhigh",
             profileName: () => "default",

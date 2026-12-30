@@ -248,10 +248,12 @@ function AgentToolEntry(props: ToolEntryProps) {
   // Mutation artifacts have no collapsed preview. Their existing body toggle
   // parses the complete diff when the user discloses it.
   const diffExpanded = () => contentExpanded() || (isMutationArtifact() && bodyExpanded())
+  const hidesSingleHeading = () => previewsMutation() && !props.block.watchCommand
   const parsedDiff = createMemo(() => parseDiffs(
     bodyExpanded() ? proposedFiles() : [],
     hasFileDiffDisclosure() ? fileDiffExpanded : diffExpanded(),
     rowWritePolicy(props.block),
+    hidesSingleHeading(),
   ))
 
   const [contentOverflow, setContentOverflow] = createSignal(false)
@@ -506,11 +508,21 @@ function AgentToolEntry(props: ToolEntryProps) {
           border={["left"]}
           borderColor={theme.primary}
           customBorderChars={toggle.hovered() || bodyToggle.hovered() ? VerticalBarBorder : BlankVerticalBarBorder}
-          paddingTop={1}
+          paddingTop={proposal() === undefined ? 1 : 0}
           paddingBottom={1}
           paddingLeft={1}
           paddingRight={1}
         >
+          {/* The label stands on the row that is blank otherwise, so no row moves when the evidence takes the place of the proposal. */}
+          <Show when={proposal() !== undefined}>
+            <box flexDirection="row" flexShrink={0}>
+              <text fg={theme.textMuted} selectable={false}>Proposed changes</text>
+              <Show when={handover()?.failed}>
+                <text fg={theme.textMuted}> · Could not load change evidence.</text>
+                <Button label="Retry" onPress={() => readEvidence(true)} />
+              </Show>
+            </box>
+          </Show>
           <Show when={commandChunks() !== undefined}>
             <text ref={bindSelectableStyledTextContent(commandContent)} wrapMode="word" />
           </Show>
@@ -520,15 +532,6 @@ function AgentToolEntry(props: ToolEntryProps) {
           </Show>
           <Show when={messageOutcome() && props.block.status === "blocked" ? props.block.statusMessage : undefined}>
             {(message) => <text fg={theme.warning} wrapMode="word">{message()}</text>}
-          </Show>
-          <Show when={proposal() !== undefined}>
-            <box flexDirection="row" flexShrink={0}>
-              <text fg={theme.textMuted} selectable={false}>Proposed changes</text>
-              <Show when={handover()?.failed}>
-                <text fg={theme.textMuted}> · Could not load change evidence.</text>
-                <Button label="Retry" onPress={() => readEvidence(true)} />
-              </Show>
-            </box>
           </Show>
           <Show when={proposedFiles().length > 0}>
             <DiffPreview
@@ -547,7 +550,7 @@ function AgentToolEntry(props: ToolEntryProps) {
               evidence={manifest()}
               expanded={hasFileDiffDisclosure() ? fileDiffExpanded : diffExpanded()}
               writes={rowWritePolicy(props.block)}
-              hideSingleHeading={previewsMutation() && !props.block.watchCommand}
+              hideSingleHeading={hidesSingleHeading()}
               showActions={presentsEdit()}
               onToggleFile={hasFileDiffDisclosure() ? (index) => setFileDiffExpanded(index, !fileDiffExpanded(index)) : undefined}
               diffColors={props.diffColors}

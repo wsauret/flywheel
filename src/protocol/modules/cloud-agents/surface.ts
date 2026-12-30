@@ -302,6 +302,9 @@ export interface CloudAgentsScreen {
    *  A client draws it apart from the items, where nothing scrolls, because a repair such as Sign in must be in sight.
    *  Its frame also says the reason, so a client whose frame can cut it shows `reason` too. */
   readonly notUpdated?: { readonly reason: CloudAgentsItem; readonly ways: readonly CloudAgentsItem[] }
+  /** Why the runtime refused the last act. A client draws it below the scrolling page, in a place that it also keeps while
+   *  there is no refusal. So the reason is in sight wherever the control of the act stands, and it moves no row. */
+  readonly refusal?: CloudAgentsItem
   /** The page that Back goes to. Absent on the first one, and while a page shows only work that runs, which a person
    *  leaves by closing the surface. */
   readonly back?: CloudAgentsAct
@@ -342,10 +345,7 @@ export function cloudAgentsScreen(view: CloudAgentsView | undefined, state: Clou
   const page = shownPage(view, state)
   const withPending = (items: readonly CloudAgentsItem[]): readonly CloudAgentsItem[] =>
     items.map((item) => (item.kind === "switch" || item.kind === "action") && item.id === state.pending ? { ...item, working: true } : item)
-  const items = withPending([
-    ...PAGES[page](view, state, reader),
-    ...(state.refusal === undefined ? [] : [text("refusal", state.refusal, "error")]),
-  ])
+  const items = withPending(PAGES[page](view, state, reader))
   const attempts = readingsOf(page, view, state).flatMap((key) => {
     const newer = newerOf(state[key])
     return newer === undefined ? [] : [{ key, newer, problem: state.failures?.[key] }]
@@ -361,7 +361,7 @@ export function cloudAgentsScreen(view: CloudAgentsView | undefined, state: Clou
   const onlyWork = view.work !== null && page !== "image" && page !== "access"
   return {
     kind: "ready", scope: PROJECT, current: true,
-    value: { page, ...(first ? {} : { title: TITLES[page](view) }), items, ...(notUpdated === undefined ? {} : { notUpdated }), ...(first || onlyWork ? {} : { back: { type: "page", page: "overview" } }) },
+    value: { page, ...(first ? {} : { title: TITLES[page](view) }), items, ...(notUpdated === undefined ? {} : { notUpdated }), ...(state.refusal === undefined ? {} : { refusal: text("refusal", state.refusal, "error") }), ...(first || onlyWork ? {} : { back: { type: "page", page: "overview" } }) },
     newer: (failed ?? attempts.find(({ newer }) => newer.kind === "reading") ?? attempts[0])?.newer,
   }
 }

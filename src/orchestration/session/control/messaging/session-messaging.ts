@@ -143,6 +143,13 @@ function sessionRelation(subject: IdentifiedSession, viewer: IdentifiedSession):
   return "other"
 }
 
+/** Whether both sessions are agents of one workflow run. Siblings can also be
+ *  subagents, or agents of two workflows of one parent. */
+function inSameWorkflowRun(left: Session | null, right: Session | null): boolean {
+  return left?.kind === "workflow-agent" && right?.kind === "workflow-agent"
+    && left.workflowMembership.workflowId === right.workflowMembership.workflowId
+}
+
 /** Whether a message with this outcome can carry a wait. An interrupt is the
  *  one resumable cut: the addressee reads a message that it holds when it
  *  resumes, so a wait opens on it. Nothing reads a message held for any
@@ -417,6 +424,7 @@ export function createSessionMessaging(deps: SessionInputDeliveryDeps, children:
             name: from ? sessionDisplayName({ id: sender.sessionId, session: from }) : sender.sessionId,
             relation,
             waits: wait !== undefined,
+            ...(inSameWorkflowRun(from, recipient) ? { sameWorkflowRun: true } : {}),
             ...(personWords ? { personWords } : {}),
           },
         }

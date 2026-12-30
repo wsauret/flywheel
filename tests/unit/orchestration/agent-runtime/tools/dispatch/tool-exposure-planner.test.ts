@@ -386,7 +386,7 @@ describe("planToolExposure", () => {
   it("offers subagent and message_session in full form only to the root of an attended tree", async () => {
     const lines = {
       subagent: "Launch a subagent for a focused subtask in an isolated context. Required inputs: persona, rationale, prompt, user_messages. Call with {} to read its full contract first.",
-      message_session: "Send one message to another session, such as your parent or a child that you started. Required inputs: target, to. Call with {} to read its full contract first.",
+      message_session: "Send one message to another session, such as your parent, a child that you started, or an agent of your own workflow run. Required inputs: target, to. Call with {} to read its full contract first.",
     };
     const child = { kind: "subagent", renderAs: "subagent", parentToolUseId: "tool-1" } as const;
     const forms = async (kernel: Partial<KernelToolDeps>) => {

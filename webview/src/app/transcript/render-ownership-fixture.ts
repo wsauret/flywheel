@@ -21,6 +21,7 @@ import { presentedBlock } from "../../client/session/residents/presented-block-f
 import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
 import { createUnreadWatches, type UnreadWatch } from "../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
 import type { MutationEvidenceReader } from "../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
+import { actionKey } from "../../client/action-key.js"
 import { ClientContext } from "../client-context.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
@@ -101,6 +102,7 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
     const pageRequests: ((loaded: boolean) => void)[] = []
     const newerRequests: ((loaded: boolean) => void)[] = []
     const [readAhead, setReadAhead] = createSignal<boolean>()
+    const [working, setWorking] = createSignal<string>()
     const openedFiles: string[] = []
     const detached: string[] = []
     const terminated: string[] = []
@@ -110,7 +112,7 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
     const connection = fakeRuntimeConnection(find)
     const actions = fakeClientActions({
       searchTranscripts: request => connection.query({ type: "transcriptSearch", request }),
-      canOpenFiles, openFile: (path) => { openedFiles.push(path) }, working: () => false, hydrateBody: id => { hydrationRequests.push(id) }, hydrateGroup: noop, mutationEvidence: evidenceReader,
+      canOpenFiles, openFile: (path) => { openedFiles.push(path) }, working: (key) => working() === key, hydrateBody: id => { hydrationRequests.push(id) }, hydrateGroup: noop, mutationEvidence: evidenceReader,
       openAround: async (_session, id, mode) => { watchRequests.push(id); return mode === "block" ? id : `tool:${id}` },
       detachBash: id => { detached.push(id) }, terminateBackground: (_session, id) => { terminated.push(id) },
       loadOlder: () => new Promise<boolean>(resolve => { pageRequests.push(resolve); requestedPages += 1 }), jumpToLatest: () => { jumps++ },
@@ -186,6 +188,8 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
       /** How many newer pages the transcript asked for, and settling the oldest open one. */
       newerRequests: () => requestedNewer,
       settleNewer: (loaded: boolean) => newerRequests.shift()?.(loaded),
+      /** Runs the action that loads a page in one direction, or none. */
+      loading: (direction: "older" | "newer" | undefined) => setWorking(direction && actionKey(`load-${direction}`, state().sessionId)),
       /** The control that asks for earlier messages, when it shows. */
       loadControl: () => withClass("load-older")[0],
       laterControl: () => withClass("load-newer")[0],

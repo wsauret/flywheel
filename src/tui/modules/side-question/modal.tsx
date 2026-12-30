@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import type { SideQuestionModel } from "./model.js"
+import type { SideQuestionAction, SideQuestionModel } from "./model.js"
 import { For, Show } from "solid-js"
 import { Button } from "../../components/controls/button.js"
 import { ComposerBody } from "../../components/composer/frame/composer-frame.js"
@@ -19,14 +19,28 @@ export function SideQuestionModal(props: { model: SideQuestionModel }) {
   const compact = () => modalWidth() < 60 || termHeight() < 28
   const row = () => props.model.selected()
   const state = () => props.model.request()?.state ?? "done"
+  /** What the question on screen does or how it ended. Another question's progress never reads as this one's. */
+  const status = () => {
+    switch (state()) {
+      case "running": return { text: "Answering...", color: theme.textMuted }
+      case "stopped": return { text: "Stopped", color: theme.warning }
+      case "error": return { text: props.model.request()?.error ?? "The side question failed.", color: theme.error }
+      default: return { text: props.model.running() ? "A newer question is running." : "", color: theme.textMuted }
+    }
+  }
   const disabled = () => !!props.model.pending()
+  const ActionButton = (action: { of: SideQuestionAction }) =>
+    <Button label={action.of.label} focused={props.model.focus() === action.of.id} waiting={action.of.mutation && disabled()} onPress={() => action.of.press()} />
   const asks = () => props.model.view()?.current?.state !== "running" && props.model.draft().trim().length > 0 && props.model.draft().trim().length <= props.model.questionLimit
   return <ModalFrame title={SIDE_QUESTION_COMMAND_NAME} width={modalWidth()} height={Math.max(1, termHeight() - 2)} busy={props.model.pending()} onClose={props.model.close} gap={compact() ? 0 : 1}>
-    <Show when={props.model.history()}>
-      <box flexDirection="row" flexShrink={0} gap={1} flexWrap="wrap">
-        <Button label="Previous" focused={props.model.focus() === 1} disabled={!props.model.canBrowse(-1)} onPress={() => props.model.browse(-1)} />
-        <text fg={theme.textMuted}>{`${props.model.index() + 1} of ${props.model.rows().length}`}</text>
-        <Button label="Next" focused={props.model.focus() === 2} disabled={!props.model.canBrowse(1)} onPress={() => props.model.browse(1)} />
+    {/* This line and the status line keep their height, so another client's question moves no line of the answer. */}
+    <Show when={row()}>
+      <box flexDirection="row" flexShrink={0} minHeight={1} gap={1} flexWrap="wrap">
+        <Show when={props.model.history()}>
+          <Button label="Previous" focused={props.model.focus() === 1} disabled={!props.model.canBrowse(-1)} onPress={() => props.model.browse(-1)} />
+          <text fg={theme.textMuted}>{`${props.model.index() + 1} of ${props.model.rows().length}`}</text>
+          <Button label="Next" focused={props.model.focus() === 2} disabled={!props.model.canBrowse(1)} onPress={() => props.model.browse(1)} />
+        </Show>
       </box>
     </Show>
     <scrollbox ref={props.model.scroll.attach} minHeight={1} flexGrow={1} flexShrink={1} scrollY scrollX={false}>
@@ -40,18 +54,22 @@ export function SideQuestionModal(props: { model: SideQuestionModel }) {
       </box>
     </scrollbox>
     <Show when={props.model.error()}>{(error) => <text flexShrink={0} fg={theme.error}>{error()}</text>}</Show>
-    <Show when={props.model.running()}><text flexShrink={0} fg={theme.textMuted}>Answering...</text></Show>
-    <Show when={state() === "stopped"}><text flexShrink={0} fg={theme.warning}>Stopped</text></Show>
-    <Show when={state() === "error"}><text flexShrink={0} fg={theme.error}>{props.model.request()?.error ?? "The side question failed."}</text></Show>
+    <Show when={row()}>
+      <box flexDirection="row" flexShrink={0} minHeight={1} gap={1}>
+        <text flexShrink={1} fg={status().color}>{status().text}</text>
+        <Show when={props.model.stopAction.show()}><ActionButton of={props.model.stopAction} /></Show>
+      </box>
+    </Show>
     <ModalFooter rows={[SIDE_QUESTION_CONTROLS]} align="left" />
     <box flexShrink={0}>
       <ComposerBody theme={theme} width={modalWidth() - MODAL_FRAME_HORIZONTAL_INSET} lines={3} text={props.model.draft()} placeholder="Ask a question or follow up" attach={props.model.attach} onSubmit={() => { if (asks()) void props.model.ask() }} />
     </box>
     <Show when={props.model.draft().trim().length > props.model.questionLimit}><text flexShrink={0} fg={theme.error}>{`Use at most ${props.model.questionLimit} characters.`}</text></Show>
     <box flexDirection="row" flexShrink={0} gap={compact() ? 0 : 1} flexWrap="wrap">
-      <Show when={asks()}><Button label="Ask" disabled={disabled()} onPress={() => { void props.model.ask() }} /></Show>
-      <For each={props.model.visibleActions()}>{(action) =>
-        <Button label={action.label} focused={props.model.focus() === action.id} disabled={action.mutation && disabled()} onPress={() => { void action.press() }} />
+      {/* Each action keeps its place while it is not available, so a press never meets another action, also on a wrapped row. */}
+      <Button label="Ask" disabled={disabled() || !asks()} onPress={() => { void props.model.ask() }} />
+      <For each={props.model.actions}>{(action) =>
+        <Show when={action.show()} fallback={<box width={action.label.length + 2} height={1} />}><ActionButton of={action} /></Show>
       }</For>
     </box>
   </ModalFrame>

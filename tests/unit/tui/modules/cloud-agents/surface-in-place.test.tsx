@@ -212,9 +212,11 @@ test("a failed reread keeps the page beside the reason, offers its way on, and s
   surface.modal.stack[0]?.onKey?.({ name: "r", ctrl: true })
   await surface.settle()
   expect(surface.text()).not.toContain("Not updated")
-  await surface.goTo("Set up cloud agents")
-  // Sign in left with the failure, so the first key only confirms where the highlight went.
-  await surface.press("return", "return")
+  // Sign in left with the failure, so the first key only confirms where the highlight went, and brings it in sight.
+  await surface.press("return")
+  expect(surface.sent()).toHaveLength(1)
+  expect(surface.text()).toContain("> Set up cloud agents")
+  await surface.press("return")
   expect(surface.sent()).toHaveLength(2)
 })
 

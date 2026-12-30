@@ -7,7 +7,7 @@ import { displayWidth, shareWidth, truncateToWidth } from "@tui/terminal/text"
 import { BOLD } from "@tui/terminal/text-attributes"
 import { createEffect, createMemo, For, Index, type JSX, on, onCleanup, Show, untrack } from "solid-js"
 import type { SubscriptionUsageMetric } from "../../../infra/providers/llm/usage/subscription-usage.js"
-import { INCOMPLETE_USAGE, capFor, capNote, activityLines, consentStatus, shortDate, spendDetail, spendRows, windowActivity, type SpendRow, USAGE_HISTORY_RANGES, accountLogins, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageSpendResult, type UsageSubscriptionObservation, formatUsageValue, formatUsagePercent, historySeries, PAY_PER_USE, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, spendAmounts, usageCountTotal, usageFraction, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageStatusLine, usageResetText, usageWindowTone } from "../../../protocol/modules/subscription-usage.js"
+import { INCOMPLETE_USAGE, capFor, capNote, activityLines, consentStatus, shortDate, spendDetail, spendRows, windowActivity, type SpendRow, USAGE_HISTORY_RANGES, accountLogins, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageSpendResult, type UsageSubscriptionObservation, formatUsageValue, formatUsagePercent, historySeries, PAY_PER_USE, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, spendAmounts, usageCountTotal, usageFraction, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageHeldFrom, usageResetWaits, usageStatusLine, usageResetText, usageWindowTone } from "../../../protocol/modules/subscription-usage.js"
 
 import { progressBar } from "../../components/charts/progress-bar.js"
 import { sparkline } from "../../components/charts/sparkline.js"
@@ -176,7 +176,7 @@ function PrepaidBalance(props: { observation: UsageSubscriptionObservation }) {
     <For each={prepaidBalances(props.observation)} fallback={<Show when={"metrics" in props.observation}><text fg={theme.textMuted}>{PAY_PER_USE}</text></Show>}>{(line) => <text fg={color()}>{line}</text>}</For>
   </box>
 }
-function BankedReset(props: { source: Extract<UsageAccountSource, { kind: "subscription" }>; now: number; onApply: () => void; busy: boolean; outcome?: UsageResetOutcome }) {
+function BankedReset(props: { source: Extract<UsageAccountSource, { kind: "subscription" }>; now: number; onApply: () => void; busy: boolean; waits: boolean; outcome?: UsageResetOutcome }) {
   const { theme } = useTheme(); const resets = () => props.source.bankedResets
   const outcome = () => props.outcome?.sourceId === props.source.sourceId ? props.outcome : undefined
   return <Show when={resets()}>{(value) => <Section title="Banked reset">
@@ -186,11 +186,11 @@ function BankedReset(props: { source: Extract<UsageAccountSource, { kind: "subsc
         const remaining = () => (item().expiresAtMs ?? Number.POSITIVE_INFINITY) - props.now
         return <text fg={remaining() <= 7 * 86_400_000 ? theme.warning : theme.text} attributes={remaining() <= 86_400_000 ? BOLD : undefined}>{`${value().credits.length > 1 ? "• " : ""}${item().title ?? "Full reset"} ${expiryPhrase(item().expiresAtMs)}`}</text>
       }}</Index>
-      <Show when={!props.busy} fallback={<text fg={theme.textMuted}>Applying reset...</text>}><Button label="Apply reset" hotkey="enter" onPress={props.onApply} /></Show>
+      <Show when={!props.busy} fallback={<text fg={theme.textMuted}>Applying reset...</text>}><Button label="Apply reset" hotkey="enter" waiting={props.waits} onPress={props.onApply} /></Show>
     </Show>
   </Section>}</Show>
 }
-function AccountDetail(props: { auth?: RuntimeAuthView; source: () => UsageAccountSource; width: number; maxHeight: number; now: number; showDetailMetrics: boolean; scroll: ModalScrollController; onApply: () => void; busy: boolean; outcome?: UsageResetOutcome }) {
+function AccountDetail(props: { auth?: RuntimeAuthView; source: () => UsageAccountSource; width: number; maxHeight: number; now: number; showDetailMetrics: boolean; scroll: ModalScrollController; onApply: () => void; busy: boolean; resetWaits: boolean; outcome?: UsageResetOutcome }) {
   const { theme } = useTheme()
   const observed = () => accountObservation(props.source())
   const subscription = () => { const source = props.source(); return source.kind === "subscription" ? source : undefined }
@@ -223,7 +223,7 @@ function AccountDetail(props: { auth?: RuntimeAuthView; source: () => UsageAccou
             }</Key>
           </box>
         </Show>
-        <BankedReset source={source()} now={props.now} onApply={props.onApply} busy={props.busy} outcome={props.outcome} />
+        <BankedReset source={source()} now={props.now} onApply={props.onApply} busy={props.busy} waits={props.resetWaits} outcome={props.outcome} />
       </>}</Show>
       <box flexDirection="column" marginTop={1}>
         <Key each={activityLines(props.source())} by="label">{line =>
@@ -241,7 +241,7 @@ function AccountDetail(props: { auth?: RuntimeAuthView; source: () => UsageAccou
     </box>
   </scrollbox>
 }
-function AccountsView(props: Pick<UsageModalProps, "accounts" | "auth" | "showDetailMetrics" | "onSourceChange" | "onBeginReset" | "resetAttempt"> & { selectedSourceId: string | undefined; scroll: ModalScrollController; width: number; maxHeight: number; split: boolean }) {
+function AccountsView(props: Pick<UsageModalProps, "accounts" | "auth" | "showDetailMetrics" | "onSourceChange" | "onBeginReset" | "resetAttempt" | "waits"> & { selectedSourceId: string | undefined; scroll: ModalScrollController; width: number; maxHeight: number; split: boolean }) {
   const { theme } = useTheme()
   const sources = () => props.accounts?.sources ?? []
   const selectedIndex = () => Math.max(0, sources().findIndex((source) => source.sourceId === props.selectedSourceId))
@@ -259,7 +259,7 @@ function AccountsView(props: Pick<UsageModalProps, "accounts" | "auth" | "showDe
   }))
   const selectPrevious = (): void => { const source = previous(); if (source) props.onSourceChange(source.sourceId) }
   const selectNext = (): void => { const source = nextSource(); if (source) props.onSourceChange(source.sourceId) }
-  const Detail = () => <Show when={selected()}>{(source) => <AccountDetail auth={props.auth} source={source} width={props.split ? Math.max(1, props.width - MIN_ACCOUNT_RAIL_WIDTH - ACCOUNT_PANE_GAP) : props.width} maxHeight={props.split ? props.maxHeight : Math.max(1, props.maxHeight - 1)} now={now()} showDetailMetrics={props.showDetailMetrics} scroll={props.scroll} onApply={() => props.onBeginReset?.()} busy={props.resetAttempt?.kind === "busy"} outcome={props.resetAttempt?.kind === "idle" ? props.resetAttempt.outcome : undefined} />}</Show>
+  const Detail = () => <Show when={selected()}>{(source) => <AccountDetail auth={props.auth} source={source} width={props.split ? Math.max(1, props.width - MIN_ACCOUNT_RAIL_WIDTH - ACCOUNT_PANE_GAP) : props.width} maxHeight={props.split ? props.maxHeight : Math.max(1, props.maxHeight - 1)} now={now()} showDetailMetrics={props.showDetailMetrics} scroll={props.scroll} onApply={() => props.onBeginReset?.()} resetWaits={props.waits === true || (props.accounts !== undefined && usageResetWaits(props.accounts, source()))} busy={props.resetAttempt?.kind === "busy"} outcome={props.resetAttempt?.kind === "idle" ? props.resetAttempt.outcome : undefined} />}</Show>
   const logins = createMemo(() => accountLogins(sources()))
   const attachRail = (element: ScrollBoxRenderable) => {
     rail = element
@@ -341,7 +341,7 @@ function SpendView(props: Pick<UsageModalProps, "spend" | "spendRange" | "onSpen
   }))
   return <box flexDirection="column" height={props.maxHeight + 1}>
     <Choices items={USAGE_HISTORY_RANGES} active={props.spendRange} onSelect={props.onSpendRangeChange} />
-    <Show when={props.spend}>{result => <Show when={result().authorityIncarnation !== "unavailable"} fallback={<text fg={theme.warning}>Usage ledger unavailable</text>}>
+    <Show when={props.spend}>{result => <>
       <Show when={result().incomplete}><text fg={theme.warning}>{notice().join("\n")}</text></Show>
       <box height={spaced() ? 1 : 0} />
       <Show when={!narrow()}><text fg={theme.textMuted}>{heading.padStart(props.width - 1)}</text></Show>
@@ -372,7 +372,7 @@ function SpendView(props: Pick<UsageModalProps, "spend" | "spendRange" | "onSpen
         <Show when={!result().sources.length}><text fg={theme.textMuted}>No spend recorded</text></Show>
       </scrollbox>
       <Show when={selected()}>{row => <text height={detailHeight()} flexShrink={0} fg={row().summary.priceUnavailable ? theme.warning : theme.text}>{detail(row()).join("\n")}</text>}</Show>
-    </Show>}</Show>
+    </>}</Show>
   </box>
 }
 
@@ -405,7 +405,6 @@ function HistoryView(props: Pick<UsageModalProps, "history" | "historyRange" | "
   const series = (source: UsageHistoryResult["sources"][number]) => [...historySeries(source, props.showDetailMetrics), ...spendSeries(source, startMs())]
   return <box flexDirection="column">
     <Choices items={USAGE_HISTORY_RANGES} active={props.historyRange} onSelect={props.onHistoryRangeChange} />
-    <Show when={props.history?.authorityIncarnation !== "unavailable"} fallback={<text fg={theme.warning}>Usage ledger unavailable</text>}>
     <Show when={sources().length > 0} fallback={<Show when={props.history !== undefined}><text fg={theme.textMuted}>No provider observations</text></Show>}>
       <Section title="Source"><Choices items={sources().map((source) => source.sourceId)} active={selected()?.sourceId} label={labelOf} onSelect={props.onSourceChange} /></Section>
       <Show when={selected()}>{(source) => <Section title={source().kind === "metered" ? "Spend over time" : `Use over time · ${source().count} in range`}>
@@ -414,7 +413,6 @@ function HistoryView(props: Pick<UsageModalProps, "history" | "historyRange" | "
           <Key each={series(source())} by="metricKey" fallback={<text fg={theme.textMuted}>{source().kind === "metered" ? "No spend in this range" : "No readings in this range"}</text>}>{(line) => <HistoryLine series={line()} startMs={startMs()} endMs={endMs()} width={props.width} />}</Key>
         </box></scrollbox>
       </Section>}</Show>
-    </Show>
     </Show>
   </box>
 }
@@ -471,7 +469,8 @@ export function UsageModal(props: UsageModalProps) {
   // A first read has no content to give a time for, and the body says what became of it.
   const status = (): UsageStatusLine => {
     const asOf = (props.shownView === "accounts" ? props.accounts : props.shownView === "spend" ? props.spend : props.history)?.asOf
-    return usageStatusLine({ loading: props.loading, asOf, failure: asOf === undefined ? undefined : props.failure, waiting: "", ellipsis: "..." })
+    const heldFrom = props.shownView === "accounts" && props.accounts ? usageHeldFrom(props.accounts) : undefined
+    return usageStatusLine({ loading: props.loading, asOf, heldFrom, failure: asOf === undefined ? undefined : props.failure, waiting: "", ellipsis: "..." })
   }
   // A tab that the person left stays mounted, so its rows, scroll and highlight are there on the return.
   const visited = createMemo<readonly UsageModalView[]>((before) => before.includes(props.shownView) ? before : [...before, props.shownView], [])

@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, Index, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
-import { workflowAgentBand, workflowAgentHeaderDrops, workflowAgentLine, type WorkflowAgentFailure, type WorkflowAgentHeaderDrop, type WorkflowAgentLine, type WorkflowAgentModel } from "../../../../../src/protocol/client/work/workflow/workflow-agent.js"
+import { runnerHoldsAgent, workflowAgentBand, workflowAgentHeaderDrops, workflowAgentLine, type WorkflowAgentFailure, type WorkflowAgentHeaderDrop, type WorkflowAgentLine, type WorkflowAgentModel } from "../../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import { workflowOutline } from "../../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowRunName } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { sessionControls, type ControlRow } from "../../../../../src/protocol/client/work/session-controls.js"
@@ -163,8 +163,7 @@ export function agentInput(reading: WorkflowReading, place: WorkflowPlace | unde
   const plan = planOf(reading)
   const address = model && plan ? workflowAgentAddress(plan, model, workflowCut(reading)) : undefined
   const waiting = row === undefined || model?.sessionId === undefined
-  // The live value names an activity of each agent that a runner holds, and of no other.
-  const statusDue = reading.live.some(agent => agent.sessionId === model?.shownSessionId && (agent.runtimeActivity ?? agent.activity) !== undefined)
+  const statusDue = runnerHoldsAgent(reading.live, model?.shownSessionId)
   const agentOf = (sessionId: string) => plan?.attempts.findLast(attempt => attempt.sessionId === sessionId)?.agentNodeId
   return {
     placeholder: address?.placeholder ?? "This agent is read-only", wordsOnly: true, waiting, statusDue, source: { reading: reading.plan, retry },

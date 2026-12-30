@@ -8,6 +8,7 @@ import { CLOUD_AGENTS_COMMAND_NAME, cloudAgentsDomain, type CloudAgentsView } fr
 import { type CloudAgentsAction, cloudAgentsCountsTime, type CloudAgentsItem, cloudAgentsRows, cloudAgentsScreen, cloudAgentsStart, keepCloudAgentsView } from "../../../../src/protocol/modules/cloud-agents/surface.js"
 import { type CloudAgentsSurfaceDriver, driveCloudAgentsSurface } from "../../../../src/protocol/modules/cloud-agents/surface-driver.js"
 import { useClient } from "../../app/client-context.js"
+import { scrollEdges } from "../../app/controls/scroll-edges.js"
 import { SettingRow, SheetSegment, SheetSwitch } from "../../app/sheets/controls.js"
 import { ReadingView, Sheet, SheetRow } from "../../app/sheets/sheet.js"
 import { copyText } from "../../client/input/copy.js"
@@ -49,16 +50,20 @@ export function CloudAgentsSheet(props: { readonly argument?: string }) {
   const reading = createMemo(() => cloudAgentsScreen(view(), state(), { now: now(), formatClock, formatDateTime, opensBrowser }))
   const screen = () => shownOf(reading())
   const page = createMemo(() => screen()?.page)
-  const ways = createMemo(() => screen()?.notUpdated?.ways ?? [])
+  const refusal = createMemo(() => { const item = screen()?.refusal; return item === undefined ? [] : [item] })
   const back = createMemo(() => screen()?.back !== undefined)
   const goBack = () => { const to = screen()?.back; if (to !== undefined) driver.act("back", to) }
 
-  // Built once, so the footer keeps its nodes while its state changes. The strip above it states the reason.
-  const waysOn = <div class="cloud-agents-ways"><Rows items={ways()} driver={driver} /></div>
+  // Below the page, where nothing scrolls. The ways on of a failed reread stand under the strip that says why it failed.
+  // The place of a refusal is always there, so the page and the pressed control stay when a reason comes or goes.
+  const footer = <div class="cloud-agents-pinned">
+    <Rows items={screen()?.notUpdated?.ways ?? []} driver={driver} />
+    <div class="cloud-agents-refusal scroll-edges" ref={scrollEdges}><div><Rows items={refusal()} driver={driver} /></div></div>
+  </div>
 
   return (
     // The full height holds the sheet still while what a page reads arrives. The short first page reads nothing.
-    <Sheet title={screen()?.title ?? CLOUD_AGENTS_COMMAND_NAME} onClose={client.closeSheet} onBack={back() ? goBack : undefined} place={page()} fill={page() !== undefined && page() !== "intro"} footer={ways().length > 0 ? waysOn : undefined}>
+    <Sheet title={screen()?.title ?? CLOUD_AGENTS_COMMAND_NAME} onClose={client.closeSheet} onBack={back() ? goBack : undefined} place={page()} fill={page() !== undefined && page() !== "intro"} footer={footer}>
       <ReadingView of={reading()} what="cloud agents" onRetry={() => { driver.act("retry", { type: "again" }) }}>{() =>
         <div class="cloud-agents"><Rows items={screen()?.items ?? []} driver={driver} /></div>
       }</ReadingView>

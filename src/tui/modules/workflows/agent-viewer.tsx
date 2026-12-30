@@ -10,7 +10,7 @@ import { sessionServingLabel } from "../../../protocol/auth/role-protocol-types.
 import type { RuntimeClient, SessionRow } from "../../../protocol/runtime/app-service-types.js"
 import { dispatchInterrupt, offeredSessionControls, resumeMutation, resumeNotice, sessionControls, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
 import { workflowAgentPlace, workflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
-import { workflowAgentBand, workflowAgentHeaderDrops, workflowAgentModel, workflowAgentMove, workflowAgentOpenTarget, workflowBriefLine, NEXT_AGENT_LABEL, type WorkflowAgentFailure, type WorkflowAgentHeaderDrop, type WorkflowAgentTarget } from "../../../protocol/client/work/workflow/workflow-agent.js"
+import { runnerHoldsAgent, workflowAgentBand, workflowAgentHeaderDrops, workflowAgentModel, workflowAgentMove, workflowAgentOpenTarget, workflowBriefLine, NEXT_AGENT_LABEL, type WorkflowAgentFailure, type WorkflowAgentHeaderDrop, type WorkflowAgentTarget } from "../../../protocol/client/work/workflow/workflow-agent.js"
 import { workflowAgentAddress } from "../../../protocol/client/work/workflow/workflow-addresses.js"
 import { workflowRunName, workflowRunState } from "../../../protocol/client/work/workflow/workflow-card.js"
 import { CHIT_SLOTS } from "../../../protocol/client/work/workflow/workflow-chits.js"
@@ -244,11 +244,8 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
   const reportRefusal = (refusal: ControlRefusal | undefined): void => {
     if (refusal) props.showToast({ message: `Interrupt failed: ${refusal.reason}`, variant: refusal.variant })
   }
-  /** Whether the shown agent's status is still to come. The runtime has none
-   *  for an agent that no runner holds, such as one that was interrupted
-   *  before a restart, and the live value then names no activity. */
-  const statusUnread = createMemo(() => surface.status() === undefined
-    && live().some((agent) => agent.sessionId === shownSessionId() && (agent.runtimeActivity ?? agent.activity) !== undefined))
+  /** Whether the shown agent's status is still to come. */
+  const statusUnread = createMemo(() => surface.status() === undefined && runnerHoldsAgent(live(), shownSessionId()))
   /** The agent's own control with the row that it acts on, from its row and
    *  its status. A new attempt that waits has neither yet. */
   function controlReading(): Reading<AgentControl | null> {
@@ -342,8 +339,17 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
     const roles = id === undefined ? undefined : props.body(id).roleView(id)
     return roles === undefined ? READING : { kind: "ready", value: sessionServingLabel(roles) }
   })
+  /** Whether the body already gives the reason why the agent's row cannot be read. One lost read of the runtime fails the
+   *  row and the transcript alike, and Retry reads both. */
+  const bodySaysWhy = () => {
+    const own = row()
+    const newest = own.kind === "ready" ? own.newer : own
+    const body = transcript()
+    return newest?.kind === "failed" && body.kind === "failed" && errorMessage(newest.cause) === errorMessage(body.cause)
+  }
   /** The frame speaks for the plan once that shows, and for the agent's row. */
-  const frameReading = () => newerOf(plan())?.kind === "failed" ? { of: plan(), what: "this workflow's plan", retryHotkey: READING_RETRY_HOTKEY } : { of: row(), what: "this agent", retryHotkey: READING_RETRY_HOTKEY }
+  const frameReading = () => newerOf(plan())?.kind === "failed" ? { of: plan(), what: "this workflow's plan", retryHotkey: READING_RETRY_HOTKEY }
+    : bodySaysWhy() ? undefined : { of: row(), what: "this agent", retryHotkey: READING_RETRY_HOTKEY }
   return <ModalFrame title="" width={width()} onClose={props.onClose} back={{ label: band().back, onPress: props.onBack }} reading={frameReading()}
     titleContent={<text ref={bindStyledTextContent(() => band().content)} wrapMode="none" overflow="hidden" />}>
     <Show when={band().second}>{(second) => <text ref={bindStyledTextContent(second)} wrapMode="none" overflow="hidden" flexShrink={0} />}</Show>

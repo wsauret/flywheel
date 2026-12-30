@@ -378,6 +378,7 @@ test("the header editor says why the shown chat's settings cannot be read, and n
   assert.deepEqual([labels(), page.writes(), page.reports], [order, [], []])
   assert.ok(handles().every((node) => node.properties["aria-disabled"] === true))
   assert.match(page.text(), /Not updated: offline/)
+  assert.deepEqual(page.classed("sheet").map((sheet) => sheet.properties.classList), [{ "sheet-wide": false, "sheet-fill": true }], "the frame has its full height, so the strip moves no row")
   page.hold("authStatusSnapshot")
   await page.press("Retry")
   assert.match(page.text(), /Not updated: offline/)

@@ -4,9 +4,10 @@ import { failedReading } from "../../../protocol/client/runtime/connection-failu
 import { currentOf, DELAYED, READING, shownOf, type Held, type Unanswered } from "../../../protocol/runtime/reading.js"
 import type { RuntimeAuthStatusScope, RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import type { AttachedRuntimeClient } from "../../../protocol/runtime/app-service-types.js"
-import { spendRows, type SpendRow, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageApplyResetResult, type UsageReadFailure, type UsageSpendResult, USAGE_HISTORY_RANGES } from "../../../protocol/modules/subscription-usage.js"
+import { createUsageLedgerWatch, spendRows, usageResetWaits, type SpendRow, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageApplyResetResult, type UsageReadFailure, type UsageSpendResult, USAGE_HISTORY_RANGES } from "../../../protocol/modules/subscription-usage.js"
 
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
+import type { ToastInput } from "../../context/toast.js"
 import type { ModalContext, ModalHandle } from "../../components/modal-stack.js"
 import { createKeyedListSelection } from "../../components/modal/select/create-keyed-list-selection.js"
 import { createModalScrollController, type ModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
@@ -32,6 +33,7 @@ interface UsageModalDeps {
   client: Pick<AttachedRuntimeClient, "query" | "dispatch" | "onLane">
   foregroundId: Accessor<string | undefined>
   auth: Accessor<Held<RuntimeAuthView>>
+  showToast: (toast: ToastInput) => void
 }
 
 export interface UsageModalHook {
@@ -231,21 +233,27 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
       if (run === checkRun) setCheck(failedReading(cause))
     }
   }
+  const ledgerWatch = createUsageLedgerWatch()
   /** Reads the chosen tab again when the ledger moved. It never reports a failure of its own: a failed check only says
-   *  that the reading can be behind, and a failure that the person caused stays until they act again. */
+   *  that the reading can be behind. */
   async function checkRecorded(): Promise<void> {
     const of = view()
-    const shown = currentOf(heldIn(of))
-    if (!open() || polling || loading() || shown === undefined || resetAttempt().kind === "busy") return
-    if (shown.newer?.kind === "reading" || (shown.newer?.kind === "failed" && !matches())) return
-    const { scope, result } = shown.value
-    const stale = () => view() !== of || currentOf(heldIn(of))?.value !== shown.value || loading()
+    const held = heldIn(of)
+    const shown = currentOf(held)?.value.result
+    const newest = unansweredOf(held)?.kind
+    if (!open() || polling || loading() || resetAttempt().kind === "busy") return
+    if (newest === "reading" || (newest !== "failed" && shown === undefined)) return
+    const scope = usageScope(deps.foregroundId())
+    const stale = () => view() !== of || heldIn(of) !== held || loading()
     polling = true
     try {
       const ledger = await deps.client.query({ type: "usage.metadata", scope })
-      if (stale() || ledger.profileId !== result.profileId) return
+      if (stale() || ledger.profileId !== profileId()) return
       if (check()?.kind === "delayed") setCheck(undefined)
-      if (ledger.revision !== result.revision || ledger.authorityIncarnation !== result.authorityIncarnation || ledger.generation !== result.generation) await readings[of].refresh()
+      if (!ledgerWatch.asksRead(ledger, newest === "failed" ? undefined : shown)) return
+      // How the read before this one ended says nothing about this one.
+      if (newest === "failed") setCheck(undefined)
+      await readings[of].refresh()
     } catch {
       if (!stale() && check() === undefined) setCheck(DELAYED)
     } finally { polling = false }
@@ -283,7 +291,7 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
     const reviewed = currentOf(readings.accounts.held())?.value
     const source = reviewed?.result.sources.find(({ sourceId }) => sourceId === selectedIn("accounts").sourceId)
     const selected = source?.kind === "subscription" ? source.bankedResets?.credits[0] : undefined
-    if (view() !== "accounts" || !matches() || resetAttempt().kind !== "idle" || !reviewed || !source || !selected || !claim("accounts")) return
+    if (view() !== "accounts" || !matches() || resetAttempt().kind !== "idle" || !reviewed || !source || !selected || usageResetWaits(reviewed.result, source) || !claim("accounts")) return
     setResetAttempt({ kind: "reviewing", sourceId: source.sourceId, authorityIncarnation: reviewed.result.authorityIncarnation, revision: reviewed.result.revision, scope: reviewed.scope, selected, logicalKey: crypto.randomUUID(), modalGeneration })
   }
   function cancelApplyReset(): void { if (resetAttempt().kind === "reviewing") setResetAttempt({ kind: "idle" }) }
@@ -302,18 +310,24 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
       try {
         const refreshed = await deps.client.dispatch({ type: "usage.refresh", scope: attempt.scope })
         if (!refreshed.ok) throw new Error(refreshed.error)
-        if (!live()) return
-        await readings.accounts.refresh()
-        const unanswered = unansweredOf(readings.accounts.held())
-        if (unanswered !== undefined) throw unanswered.kind === "failed" ? unanswered.cause : new Error("the connection was lost")
-        setCheck(undefined)
+        if (live()) {
+          await readings.accounts.refresh()
+          const unanswered = unansweredOf(readings.accounts.held())
+          if (unanswered !== undefined) throw unanswered.kind === "failed" ? unanswered.cause : new Error("the connection was lost")
+          setCheck(undefined)
+        }
       } catch (cause) { problem ??= `Usage refresh failed: ${errorMessage(cause)}` }
-      if (!live()) return
+      const applied = result?.kind === "reset" || result?.kind === "alreadyRedeemed"
+      const kept = result?.kind === "nothingToReset" ? "Nothing to reset · banked reset kept" : result?.kind === "noCredit" ? "That reset is no longer available" : "Usage changed underneath · review again"
+      if (!live()) {
+        // The view that asked is gone, so the outcome has no other place.
+        const unknown = result === undefined || result.kind === "uncertain"
+        deps.showToast({ message: applied ? "Banked reset applied" : unknown ? "The banked reset could not be confirmed. Open Usage to see it." : kept, variant: applied ? "success" : "warning" })
+        return
+      }
       if (problem !== undefined) { setResetAttempt({ ...attempt, kind: "reviewing", message: problem }); return }
       if (result?.kind === "uncertain") { setResetAttempt({ ...attempt, kind: "reviewing", message: "The reset result could not be confirmed. Retry uses the same request." }); return }
-      const applied = result?.kind === "reset" || result?.kind === "alreadyRedeemed"
-      const message = applied ? "Banked reset applied · usage refreshed" : result?.kind === "nothingToReset" ? "Nothing to reset · banked reset kept" : result?.kind === "noCredit" ? "That reset is no longer available" : "Usage changed underneath · review again"
-      setResetAttempt({ kind: "idle", outcome: { sourceId: attempt.sourceId, message, applied } })
+      setResetAttempt({ kind: "idle", outcome: { sourceId: attempt.sourceId, message: applied ? "Banked reset applied · usage refreshed" : kept, applied } })
     })()
   }
   function moveRange(range: UsageHistoryRange, delta: -1 | 1): UsageHistoryRange {

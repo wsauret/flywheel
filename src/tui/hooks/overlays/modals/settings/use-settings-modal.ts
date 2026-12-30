@@ -118,7 +118,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     : updatingRuntimePolicy() || controller.saving() ? "Saving..." : installingFont() ? "Installing..." : undefined
 
   function askProfileDeletion(profile: ListedProfile, profiles: readonly ListedProfile[]): void {
-    profileDeletion.ask(profile, profiles, () => leave())
+    if (!profileDeletion.ask(profile, profiles, () => leave())) return
     const leave = controller.openNested({
       view: () => { const question = profileDeletion.question(); return question && { kind: "profile-deletion", label: "Delete Profile", question } },
       handleKey: profileDeletion.handleKey, locked: profileDeletion.deleting, onClose: profileDeletion.dismiss,

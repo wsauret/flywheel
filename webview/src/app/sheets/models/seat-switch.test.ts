@@ -199,6 +199,29 @@ test("with no chat, Retry of a seat or of its efforts keeps its button and the r
   }
 })
 
+test("the page of a picked model's efforts does not give the reason of the last seat's failed read for the next seat after Retry", async () => {
+  const page = mountSeatSwitch()
+  try {
+    await page.settle()
+    await page.select("a")
+    await page.press("model-two")
+    assert.equal(page.title(), "Effort for model-two: Chat a")
+    page.hold("efforts")
+    await page.select("b")
+    await page.fail("efforts")
+    assert.match(page.sheet(), /Could not read the efforts: offline/)
+    page.hold("efforts")
+    await page.press("Retry")
+    assert.match(page.sheet(), /Could not read the efforts: offline/)
+    await page.leaveChats()
+    assert.doesNotMatch(page.sheet(), /Could not read/)
+    assert.match(page.sheet(), /Reading…/)
+    await page.answer("efforts")
+    assert.match(page.title(), /^Effort for model-two/)
+    assert.match(page.sheet(), /Medium/)
+  } finally { page.dispose() }
+})
+
 test("Both writes nothing until the profile of new sessions is known, and says why when it cannot be read", async () => {
   for (const defaultAuth of [{ kind: "reading" }, { kind: "failed", cause: new Error("offline") }] as const) {
     const mounted = mountModelsSheet("models", { defaultAuth })

@@ -369,7 +369,9 @@ function toolForm(kernel: KernelToolDeps, registration: RegisteredTool): ToolFor
   const short = shortForm !== undefined && (shortForm.trees === "always" || kernel.unattendedTree === true
     || (shortForm.trees === "except-attended-root" && kernel.treeHosted === true));
   if (!short) return FULL_FORM;
-  return (tool) => shortFormTool(tool, shortForm.summary);
+  const { summary } = shortForm;
+  const line = typeof summary === "string" ? summary : summary(kernel.treeCapabilities);
+  return (tool) => shortFormTool(tool, line);
 }
 
 function formed(built: ToolFactoryResult, form: ToolForm): ToolFactoryResult {

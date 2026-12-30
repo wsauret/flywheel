@@ -327,6 +327,13 @@ export function workflowAgentTitle(view: View, agentNodeId: string): string | un
   return name === undefined ? phase : `${phase} › ${name}`
 }
 
+/** Whether a runner holds the agent of `sessionId`. The live value names an activity of each agent that one holds, and of
+ *  no other, such as an agent that was interrupted before a restart. The runtime answers no status for those, so a client
+ *  waits for a status only while this holds. */
+export function runnerHoldsAgent(live: readonly WorkflowAgentLive[], sessionId: string | undefined): boolean {
+  return sessionId !== undefined && live.some((agent) => agent.sessionId === sessionId && (agent.runtimeActivity ?? agent.activity) !== undefined)
+}
+
 /** What the control that opens the next agent reads while no agent is open. */
 export const NEXT_AGENT_LABEL = "Next agent"
 
