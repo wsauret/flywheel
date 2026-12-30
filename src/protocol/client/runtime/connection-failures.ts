@@ -2,7 +2,7 @@ import { DELAYED, type Unanswered } from "../../runtime/reading.js"
 import { PROJECT_RELEASED_CLOSE_CODE } from "../../runtime/serve-handshake.js"
 import { Socket } from "effect/socket"
 
-import { AccountAttachFailedError, type RuntimeProtocolRefusal } from "../../runtime/app-service-types.js"
+import { AccountAttachFailedError, type AttachedRuntimeClient, type RuntimeProtocolRefusal } from "../../runtime/app-service-types.js"
 import type { RuntimeCallTimeout } from "../../rpc/runtime-client-deadlines.js"
 import type { LaneEndCause } from "../../runtime/runtime-client-diagnostics.js"
 import { RuntimeProtocolError } from "../../rpc/runtime-protocol-schemas.js"
@@ -69,6 +69,72 @@ export function lostWithLane(error: unknown): boolean {
     || cause instanceof Socket.SocketOpenError
     || cause instanceof Socket.SocketCloseError
     || (cause instanceof RuntimeProtocolError && (cause.kind === "client-mismatch" || cause.kind === "protocol-mismatch"))) !== undefined
+}
+
+/** Makes `call`, and makes it again on the next lane each time its lane takes
+ *  it down, until it ends in any other way. Settles as that last call does,
+ *  or rejects with the reason of `signal` when the caller stops waiting.
+ *
+ *  A mutation lost with its lane has an unknown outcome, so `call` repeats
+ *  one only when the runtime answers the copy as a receipt of the first
+ *  (ARCH-PROTOCOL-016). Otherwise its next pass reads what became of the
+ *  first: `answerOrRecord`. */
+export async function acrossLanes<A>(client: Pick<AttachedRuntimeClient, "onLane">, call: () => Promise<A>, signal?: AbortSignal): Promise<A> {
+  let lane = 0
+  let opened: (() => void) | undefined
+  const stopLanes = client.onLane((next) => {
+    lane = next
+    opened?.()
+  })
+  const nextLane = (): Promise<void> => new Promise((resolve, reject) => {
+    const abort = () => { reject(signal?.reason) }
+    opened = () => {
+      signal?.removeEventListener("abort", abort)
+      resolve()
+    }
+    signal?.addEventListener("abort", abort, { once: true })
+  })
+  try {
+    for (;;) {
+      signal?.throwIfAborted()
+      const madeOn = lane
+      try {
+        return await call()
+      } catch (cause) {
+        if (!lostWithLane(cause)) throw cause
+        signal?.throwIfAborted()
+        // The lane the call went out on is gone. A newer lane that opened
+        // meanwhile takes the next pass at once; otherwise it waits for one.
+        if (lane === madeOn) await nextLane()
+      }
+    }
+  } finally {
+    stopLanes()
+  }
+}
+
+/** Sends a command that can end the lane it goes out on, such as one that
+ *  closes its own project, and sends it once. When the lane ends before the
+ *  answer, `record` reads on the next lane what became of the command, from
+ *  an owner that outlives the lane. `found` is undefined when the record
+ *  could not be read, so the outcome stays unknown. `onLost` runs when the
+ *  wait for the next lane starts. */
+export function answerOrRecord<Answer, Found>(
+  client: Pick<AttachedRuntimeClient, "onLane">,
+  command: { readonly send: () => Promise<Answer>; readonly record: () => Promise<Found>; readonly onLost?: () => void },
+  signal?: AbortSignal,
+): Promise<{ readonly answer: Answer } | { readonly found: Found | undefined }> {
+  let sent = false
+  return acrossLanes(client, async () => {
+    if (sent) return { found: await command.record().catch((cause: unknown) => { if (lostWithLane(cause)) throw cause; return undefined }) }
+    sent = true
+    try {
+      return { answer: await command.send() }
+    } catch (cause) {
+      if (lostWithLane(cause)) command.onLost?.()
+      throw cause
+    }
+  }, signal)
 }
 
 /** A best-effort call whose deadline passed while the connection heard

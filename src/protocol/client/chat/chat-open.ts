@@ -1,6 +1,6 @@
 import { generateSessionId } from "../../../infra/substrate/session-id.js"
-import type { AttachedRuntimeClient, FrontendMutation, MutationResult } from "../../runtime/app-service-types.js"
-import { lostWithLane } from "../runtime/connection-failures.js"
+import type { AttachedRuntimeClient } from "../../runtime/app-service-types.js"
+import { acrossLanes } from "../runtime/connection-failures.js"
 
 /** Opens a new chat under an id this client chooses, and answers the chat's
  *  id once the runtime has opened it. Rejects with the runtime's own words
@@ -14,31 +14,8 @@ import { lostWithLane } from "../runtime/connection-failures.js"
  *  waits for the connection, as a waiting message does. */
 export async function openChat(client: Pick<AttachedRuntimeClient, "dispatch" | "onLane">): Promise<string> {
   const sessionId = generateSessionId()
-  let lane = 0
-  let opened: (() => void) | undefined
-  const stopLanes = client.onLane((next) => {
-    lane = next
-    opened?.()
-  })
-  const nextLane = (): Promise<void> => new Promise((resolve) => { opened = resolve })
-  try {
-    for (;;) {
-      const sentOn = lane
-      let result: MutationResult<Extract<FrontendMutation, { type: "chat.open" }>>
-      try {
-        result = await client.dispatch({ type: "chat.open", sessionId })
-      } catch (cause) {
-        if (!lostWithLane(cause)) throw cause
-        // The lane the open went out on is gone. A newer lane that opened
-        // meanwhile takes the copy at once; otherwise the copy waits for one.
-        if (lane === sentOn) await nextLane()
-        continue
-      }
-      if (!result.ok) throw new Error(result.error)
-      if (!result.sessionId) throw new Error("Flywheel did not return the new session ID")
-      return result.sessionId
-    }
-  } finally {
-    stopLanes()
-  }
+  const result = await acrossLanes(client, () => client.dispatch({ type: "chat.open", sessionId }))
+  if (!result.ok) throw new Error(result.error)
+  if (!result.sessionId) throw new Error("Flywheel did not return the new session ID")
+  return result.sessionId
 }

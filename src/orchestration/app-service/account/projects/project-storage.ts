@@ -125,7 +125,8 @@ export function createStorageReclaims(options: {
           // The close ends the connection the starting call came on. Its
           // answer travels from this call to the socket in the promise jobs of
           // this task, with no I/O between, so a close begun on a later task
-          // never cuts it. No call waits on an automatic run, which closes at
+          // follows it on the wire. A connection that ends by itself can still
+          // lose it, and its client then reads `last`. No call waits on an automatic run, which closes at
           // once, in the task that found the project idle.
           if (trigger === "automatic") run(id, directories, trigger)
           else setImmediate(() => { run(id, directories, trigger) })

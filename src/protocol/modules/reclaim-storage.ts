@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { defineProtocolDomain, defineProtocolModule, defineProtocolMutation, defineProtocolQuery, type ModuleRow } from "../protocol-module.js"
+import type { AttachedRuntimeClient } from "../runtime/app-service-types.js"
 import type { RuntimeCursorIdentity, RuntimePosition } from "../runtime/runtime-ui-protocol-types.js"
 import { formatStorageBytes, type StorageReclaimOutcome, type StorageReclaimPreview } from "../store-reclaim.js"
 
@@ -105,6 +106,54 @@ export const RECLAIM_LABELS = { store: "Flywheel data", reclaimable: "Can be fre
  *  run, and this says why. */
 export function describeReclaimRun(preview: { readonly reclaimableBytes: number }): string {
   return preview.reclaimableBytes === 0 ? `${NOTHING_COUNTED} ${RUN_CLOSES_PROJECT}` : RUN_CLOSES_PROJECT
+}
+
+/** One press of the command, as a surface shows it.
+ *  - `sending`: no answer yet.
+ *  - `checking`: the connection ended before the answer, so the next one reads
+ *    what became of the run.
+ *  - `started`: the service runs it, until the view states a newer run.
+ *  - `unknown`: the next connection has no newer outcome yet.
+ *  - `failed`: the request failed, in `error`'s words. */
+export type ReclaimRun =
+  | { readonly kind: "sending" | "checking" }
+  | { readonly kind: "started" | "unknown"; readonly before: number | null }
+  | { readonly kind: "failed"; readonly error: string }
+
+export function describeReclaimPress(run: ReclaimRun): string {
+  switch (run.kind) {
+    case "sending": return "Starting..."
+    case "checking": return "The connection dropped. Flywheel checks the run when it is back."
+    case "started": return "Reclaiming storage. The project opens again when it is done."
+    case "unknown": return "The connection dropped before Flywheel answered. Whether the run started is unknown."
+    case "failed": return run.error
+  }
+}
+
+/** How the client core sends a command once, and reads what became of it when its connection ended first
+ *  (`answerOrRecord`). The core uses the modules, so a module cannot import it. */
+type SendOrRead = <Answer, Found>(command: { readonly send: () => Promise<Answer>; readonly record: () => Promise<Found>; readonly onLost: () => void }) => Promise<{ readonly answer: Answer } | { readonly found: Found | undefined }>
+
+/** A run's publication can precede the dispatch reply or follow a reconnect.
+ *  Compare it with the run shown at confirmation, not the one at reply time. */
+export function reclaimSettled(run: ReclaimRun | undefined, at: number | null): boolean {
+  return at !== null && run !== undefined && "before" in run && (run.before === null || at > run.before)
+}
+
+/** Send once. Only a lost reply needs a snapshot. The project may still be
+ *  closing when the next connection reads it, so an unchanged record cannot
+ *  distinguish a request that never arrived from a run still in progress.
+ *  Other dispatch errors reject for the caller to describe. */
+export async function runReclaim(client: Pick<AttachedRuntimeClient, "query" | "dispatch">, before: number | null, sendOrRead: SendOrRead, show: (run: ReclaimRun) => void): Promise<ReclaimRun | undefined> {
+  show({ kind: "sending" })
+  const ended = await sendOrRead({
+    send: () => client.dispatch({ type: "storage.reclaim" }),
+    record: async () => (await client.query({ type: "storageSnapshot" })).storage.lastReclaim,
+    onLost: () => { show({ kind: "checking" }) },
+  })
+  if ("answer" in ended) return ended.answer.ok ? { kind: "started", before } : { kind: "failed", error: ended.answer.error }
+  const unknown = { kind: "unknown", before } as const
+  return reclaimSettled(unknown, ended.found?.at ?? null) ? undefined : unknown
 }
 
 /** The web sheet's one-line summary of the last run. The full result is

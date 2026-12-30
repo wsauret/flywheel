@@ -138,3 +138,50 @@ test("a reread keeps the sizes, holds the run until it answers, and says why it 
     assert.equal(mounted.mutations.length, 1)
   } finally { mounted.dispose() }
 })
+
+const earlier = { usage: null, lastReclaim: { outcome: refused, at: 1 } }
+test("an outcome published before the reply ends the run", async () => {
+  const mounted = mountReclaimStorage({ preview, view: earlier })
+  try {
+    await mounted.settle()
+    mounted.click("Reclaim storage")
+    mounted.publish({ usage: null, lastReclaim: { outcome: refused, at: 2 } })
+    await mounted.settle()
+    assert.equal(mounted.mutations.length, 1)
+    assert.doesNotMatch(mounted.text(), /Reclaiming storage/)
+    assert.equal(mounted.button("Reclaim storage")?.properties["aria-disabled"], undefined)
+    assert.equal(mounted.snapshotReads(), 0)
+  } finally { mounted.dispose() }
+})
+
+const lostRuns = [
+  { name: "ran and freed space", view: { usage: null, lastReclaim: { outcome: { kind: "reclaimed" as const, beforeBytes: 5 * GiB, afterBytes: 3 * GiB, rowsDeleted: 4 }, at: 2 } }, says: /Last runReclaimed 2\.0 GiB/, alert: undefined },
+  { name: "ran and failed", view: { usage: null, lastReclaim: { outcome: { kind: "failed" as const, message: "The disk filled up." }, at: 2 } }, says: /Last runThe disk filled up\./, alert: undefined },
+  { name: "has no newer record", view: earlier, says: /Last runA reclaim already runs/, alert: "The connection dropped before Flywheel answered. Whether the run started is unknown." },
+  { name: "has no record", view: { usage: null, lastReclaim: null }, says: /Flywheel data/, alert: "The connection dropped before Flywheel answered. Whether the run started is unknown." },
+]
+for (const lost of lostRuns) test(`a run whose answer was lost with its connection and that ${lost.name} says so on the next one`, async () => {
+  const mounted = mountReclaimStorage({ preview, view: earlier, result: "lost" })
+  try {
+    await mounted.settle()
+    mounted.click("Reclaim storage")
+    await mounted.settle()
+    assert.equal(mounted.alert(), undefined, "a lost answer is no failure")
+    assert.match(mounted.text(), /The connection dropped\. Flywheel checks the run when it is back\./)
+    assert.equal(mounted.snapshotReads(), 0)
+    mounted.publish(lost.view)
+    mounted.reconnect()
+    await mounted.settle()
+    assert.equal(mounted.snapshotReads(), 1)
+    assert.equal(mounted.alert(), lost.alert)
+    assert.match(mounted.text(), lost.says)
+    assert.doesNotMatch(mounted.text(), /again in a moment|checks the run/)
+    if (lost.alert) {
+      mounted.publish({ usage: null, lastReclaim: { outcome: refused, at: 2 } })
+      await mounted.settle()
+      assert.equal(mounted.alert(), undefined, "a later outcome resolves the uncertainty")
+    }
+    assert.equal(mounted.mutations.length, 1, "the run is never sent twice")
+    assert.equal(mounted.button("Reclaim storage")?.properties["aria-disabled"], undefined)
+  } finally { mounted.dispose() }
+})

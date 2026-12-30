@@ -5,6 +5,7 @@ import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import { moduleDomainReader } from "../../../../../src/protocol/client/modules/module-domain.js"
 import { storageDomain, type RuntimeStorageView, type StorageReclaimResult } from "../../../../../src/protocol/modules/reclaim-storage.js"
+import { RuntimeLaneLost } from "../../../../../src/protocol/client/runtime/connection-failures.js"
 import type { StorageReclaimPreview } from "../../../../../src/protocol/store-reclaim.js"
 import type { FrontendMutation } from "../../../../../src/protocol/runtime/app-service-types.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
@@ -17,7 +18,8 @@ const [{ TextRenderable }, { testRender }, { createSignal }, { createComponent }
 const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
 const GiB = 1024 * 1024 * 1024
 
-async function openSurface(preview: StorageReclaimPreview, reclaim: StorageReclaimResult = { ok: true }) {
+async function openSurface(preview: StorageReclaimPreview, reclaim: StorageReclaimResult | "lost" = { ok: true }) {
+  const lanes = fakeLanes()
   const commands: FrontendMutation[] = []
   const modal = createModalStack()
   let answer: () => StorageReclaimPreview | Promise<StorageReclaimPreview> = () => preview
@@ -26,15 +28,19 @@ async function openSurface(preview: StorageReclaimPreview, reclaim: StorageRecla
   const read = moduleDomainReader((domain) => domain.domain === storageDomain.domain ? view() : undefined)
   function Surface() {
     createReclaimStorageSurface({
-      modal, read, onLane: fakeLanes().onLane,
-      client: { query: runtimeQuery({ "storage.reclaimPreview": async () => { previewReads++; return answer() } }), dispatch: recordedDispatch((command) => commands.push(command), runtimeDispatch({ "storage.reclaim": async () => reclaim })) },
+      modal, read, onLane: lanes.onLane,
+      client: { query: runtimeQuery({ storageSnapshot: () => ({ snapshotPosition: 0, storage: view() }), "storage.reclaimPreview": async () => { previewReads++; return answer() } }), dispatch: recordedDispatch((command) => commands.push(command), runtimeDispatch({ "storage.reclaim": async () => {
+        if (reclaim !== "lost") return reclaim
+        lanes.end()
+        throw new RuntimeLaneLost(new Error("SocketCloseError: 1006"))
+      } })) },
     })()
     const entry = modal.stack[0]
     if (!entry) throw new Error("Reclaim storage did not open")
     return typeof entry.element === "function" ? entry.element() : entry.element
   }
   const rendered = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() { return createComponent(Surface, {}) } }), { width: 90, height: 30 })
-  const settle = async () => { for (let turn = 0; turn < 8; turn++) await Promise.resolve(); await rendered.renderOnce(); await rendered.renderOnce() }
+  const settle = async () => { for (let turn = 0; turn < 24; turn++) await Promise.resolve(); await rendered.renderOnce(); await rendered.renderOnce() }
   const press = async (name: string) => { modal.stack[0]?.onKey?.({ name }); await settle() }
   await settle()
   // Joined without frame borders, so a check reads wrapped sentences whole.
@@ -46,6 +52,7 @@ async function openSurface(preview: StorageReclaimPreview, reclaim: StorageRecla
     publish(next: StorageReclaimPreview, published: RuntimeStorageView) { answer = () => next; setView(published) },
     /** The live view moves, and `next` answers each preview read from now on. */
     publishLate(next: typeof answer, published: RuntimeStorageView) { answer = next; setView(published) },
+    reconnect: lanes.open,
     texts: () => descendants(rendered.renderer.root).filter((node) => node instanceof TextRenderable && /Flywheel data|Can be freed|The project closes/.test(node.plainText)),
     height: () => rendered.captureCharFrame().split("\n").filter((line) => line.trim()).length,
   }
@@ -173,5 +180,24 @@ test("keeps the sizes in place when a reread fails, and reclaims nothing until t
     expect([surface.texts(), surface.height()]).toEqual([texts, height])
     await surface.press("return")
     expect(surface.commands).toEqual([{ type: "storage.reclaim" }])
+  } finally { surface.rendered.renderer.destroy() }
+})
+
+test.each([
+  { name: "ran", lastReclaim: { outcome: { kind: "failed" as const, message: "The disk filled up." }, at: 2 }, says: "Last run: The disk filled up." },
+  { name: "has no newer record", lastReclaim: undefined, says: "The connection dropped before Flywheel answered. Whether the run started is unknown." },
+  { name: "has no record", lastReclaim: null, says: "Whether the run started is unknown." },
+])("a run whose answer was lost with its connection and that $name says so on the next one", async ({ lastReclaim, says }) => {
+  const surface = await openSurface(preview, "lost")
+  try {
+    await surface.press("return")
+    expect(surface.frame()).toContain("Flywheel checks the run when it is back.")
+    expect(surface.frame()).not.toContain("SocketCloseError")
+    if (lastReclaim !== undefined) surface.publish(preview, { usage: null, lastReclaim })
+    surface.reconnect()
+    await surface.settle()
+    expect(surface.frame()).toContain(says)
+    expect(surface.frame()).not.toContain("checks the run")
+    expect(surface.commands, "the run is never sent twice").toEqual([{ type: "storage.reclaim" }])
   } finally { surface.rendered.renderer.destroy() }
 })
