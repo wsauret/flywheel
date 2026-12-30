@@ -1,0 +1,118 @@
+src/tui/components/modal/modal-copy.ts
+  h_4b47e9e4a8b456 61
+src/tui/components/modal/modal-frame.tsx
+  h_4b47e9e4a8b456 8,98-99,101
+src/tui/hooks/overlays/create-modals.tsx
+  h_4b47e9e4a8b456 409-410,413,422,449
+src/tui/hooks/overlays/modals/auth/auth-modal-account-actions.ts
+  h_4b47e9e4a8b456 1,25,27,29,36-37,60
+src/tui/hooks/overlays/modals/auth/auth-modal-input.ts
+  h_4b47e9e4a8b456 98,116,124-125
+src/tui/hooks/overlays/modals/auth/auth-modal-login-input.ts
+  h_4b47e9e4a8b456 20,53-54,69-72
+src/tui/hooks/overlays/modals/auth/auth-modal-model-actions.ts
+  h_4b47e9e4a8b456 3-5,7,11-12,16-17,26-29,56,60,65,72,88-91,97-112,116-117,126,140,147,167-168,180-181,187-191,193-203,205-206,208,220-222,224,227-230,232-245,249-251,253-262,264,268-270,273-278,282-287,290-292,305-306,314-316,318,322,326-327,332-333,339-341,351-352,361-362,367-372,390,398-406,422,424-426
+src/tui/hooks/overlays/modals/auth/auth-modal-profile-controls.ts
+  h_4b47e9e4a8b456 6,8,13,16-17,20,22,24,26,28-35,39
+src/tui/hooks/overlays/modals/auth/auth-modal-provider-model-controls.ts
+  h_4b47e9e4a8b456 2,4,7-9,13,15-16,19-21,23,30-31,35,37-48,50-51,53,55-56,58,60
+src/tui/hooks/overlays/modals/auth/auth-modal-provider-settings.ts
+  h_4b47e9e4a8b456 8,20,27-28,33-35,46,52,56,59,63,103-106,111,114,117,123,129,131,135,153-155,158-160
+src/tui/hooks/overlays/modals/auth/auth-modal-setting-edits.ts
+  h_4b47e9e4a8b456 3,30,32
+src/tui/hooks/overlays/modals/auth/auth-modal-types.ts
+  h_4b47e9e4a8b456 65,78-81,83,85-86,110-111
+src/tui/hooks/overlays/modals/auth/dialogs/auth-modal-disconnect.ts
+  h_4b47e9e4a8b456 21-22,37,42-45,47-49
+src/tui/hooks/overlays/modals/auth/dialogs/auth-modal-server.ts
+  h_4b47e9e4a8b456 117
+src/tui/hooks/overlays/modals/auth/use-auth-modal.ts
+  h_4b47e9e4a8b456 2,14-15,20,39-44,74,89,95,100,112,123-124,146-151,190-204,210,219-220,251-253,260-261,264-267,275,280,282-287,290,308,428-431,434-437,440-441,455-456,463-471,490-491,494,497,499,502-504,506,537-540,542,547,564,566,578,588-590,619-631,637,641-642,654,658
+src/tui/hooks/overlays/modals/auth/use-subscription-spend-consent-control.ts
+  h_4b47e9e4a8b456 1,5,9,17-19,22-24,34,64-68,79-80,90,107,114-115,226,229
+src/tui/hooks/overlays/modals/profile/auth-profile-deletion.ts
+  h_4b47e9e4a8b456 1,3-4,6-9,11-13,16-25,30,33-74,76-95,97-127,131
+src/tui/hooks/overlays/modals/settings/settings-modal-controller.ts
+  h_4b47e9e4a8b456 9,21,42-45,51-60,67-68,219-222,295-296,301,430,450,455,489-493,499,509,530,546-547,554
+src/tui/hooks/overlays/modals/settings/terminal-setting-edit.ts
+  h_4b47e9e4a8b456 18-19,31,86
+src/tui/hooks/overlays/modals/settings/use-settings-modal.ts
+  h_4b47e9e4a8b456 22,89-90,115-126,223-224,235,364-366,606,628
+src/tui/modals/auth/auth-list-footer.ts
+  h_4b47e9e4a8b456 19
+src/tui/modals/auth/auth-modal-options.ts
+  h_4b47e9e4a8b456 8-9,57,61-62,88-91,93,95-100,132-135,162,200-207,209-210,213,216
+src/tui/modals/auth/auth-modal.tsx
+  h_4b47e9e4a8b456 11,25,33,53-56,58,60-61,68,93,105,111,114,117,126,128-129,132,135,137-138,156,158,160,162-167,169-175,177-180,187-188,211,259,304,306,323,357-358,361,364,366,368-372,396-401,403,417,419,423,445,450,454,459-460,468-472,481-485,507,513,554-556,570-584,605
+src/tui/modals/auth/available-models.tsx
+  h_4b47e9e4a8b456 4,7,12-13,18-19,23,33,41,46-48,51,53,58,60,64-81,83-84,86,90,92-94,99-112,125-126
+src/tui/modals/auth/profile-deletion-question.tsx
+  h_4b47e9e4a8b456 1-105
+src/tui/modals/auth/server-dialog.tsx
+  h_4b47e9e4a8b456 17-18,27,29,34,44,46-47,56-57,69-70
+src/tui/modals/settings/instructions-modal.tsx
+  h_4b47e9e4a8b456 73,81,127
+src/tui/modals/settings/settings-modal-types.ts
+  h_4b47e9e4a8b456 5,147,151
+src/tui/modals/settings/settings-modal.tsx
+  h_4b47e9e4a8b456 10,19,29-30,49,131-132,144,219-222,317,322,324-325,332-336,339
+src/tui/modules/mcp/modal.tsx
+  h_4b47e9e4a8b456 35,46-49,65,77,83,138-139,144,146-147,154,159,161-163
+tests/unit/tui/hooks/overlays/modals/auth/use-subscription-spend-consent-control.test.ts
+  h_4b47e9e4a8b456 112-126
+tests/unit/tui/hooks/overlays/modals/settings/settings-modal-controller.test.ts
+  h_4b47e9e4a8b456 255,260-261,264-266
+tests/unit/tui/modals/auth/_auth-modal-model-fixtures.ts
+  h_4b47e9e4a8b456 2-25
+tests/unit/tui/modals/auth/_auth-modal-model-harness.ts
+  h_4b47e9e4a8b456 102,119,126
+tests/unit/tui/modals/auth/auth-modal-capability-render.test.tsx
+  h_4b47e9e4a8b456 46,86-87,121,139-140,184
+tests/unit/tui/modals/auth/auth-modal-in-place.test.tsx
+  h_4b47e9e4a8b456 1-564
+tests/unit/tui/modals/auth/auth-modal-keybindings.test.ts
+  h_4b47e9e4a8b456 82-83,220,237,239,243
+tests/unit/tui/modals/auth/auth-modal-login-question.test.ts
+  h_4b47e9e4a8b456 342-345
+tests/unit/tui/modals/auth/auth-modal-login-render.test.tsx
+  h_4b47e9e4a8b456 89-90,132,137
+tests/unit/tui/modals/auth/auth-modal-model-ordering.test.ts
+  h_4b47e9e4a8b456 4,30,68,106,110,121-122,145,227,251
+tests/unit/tui/modals/auth/auth-modal-model-selection.test.ts
+  h_4b47e9e4a8b456 6,14,18,47,79,82,85,90,95,118,122,137-138,144,151,167,171-172,192,196,214,219,225-226,241,276,282,297,299,301,317,322,326,332-333,362,369,387,392,410,416-437,456
+tests/unit/tui/modals/auth/auth-modal-models-render.test.tsx
+  h_4b47e9e4a8b456 9-10,27,55,76-77,81,95-96,112,135,157-158,190,211-244,250,276-277
+tests/unit/tui/modals/auth/auth-modal-options.test.ts
+  h_4b47e9e4a8b456 49,59,89
+tests/unit/tui/modals/auth/auth-modal-renames.test.ts
+  h_4b47e9e4a8b456 93-94,96-97,100
+tests/unit/tui/modals/auth/auth-modal-render.test.tsx
+  h_4b47e9e4a8b456 3-4,128-130,132,142,148-150,152-155,245,312,345,383,404,471,508
+tests/unit/tui/modals/auth/auth-modal-server-render.test.tsx
+  h_4b47e9e4a8b456 71-72,129
+tests/unit/tui/modals/auth/auth-modal-test-harness.ts
+  h_4b47e9e4a8b456 119-120,129-130
+tests/unit/tui/modals/settings/settings-instructions.test.tsx
+  h_4b47e9e4a8b456 175-176,179
+tests/unit/tui/modals/settings/settings-modal-auth.test.ts
+  h_4b47e9e4a8b456 8-13,92-93,96,128,151,203-206,214,217-222,247,267,270,272-276
+tests/unit/tui/modals/settings/settings-modal-controls.test.ts
+  h_4b47e9e4a8b456 195-196,204-205,208
+tests/unit/tui/modals/settings/settings-modal-in-place.test.tsx
+  h_4b47e9e4a8b456 1-204
+tests/unit/tui/modals/settings/settings-modal.test.ts
+  h_4b47e9e4a8b456 79-80
+tests/unit/tui/modules/mcp/modal.test.tsx
+  h_4b47e9e4a8b456 242-243,488-534,567
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9d4e5b8c03185613f5f60c10826de24544d510e8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
