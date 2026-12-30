@@ -12,7 +12,7 @@
  * the same keystroke as the question form, with neither aware of the other).
  */
 
-import { createContext, type ParentProps, useContext } from "solid-js"
+import { createContext, type ParentProps, untrack, useContext } from "solid-js"
 
 type KeyHandler = (evt: { name: string; ctrl?: boolean; meta?: boolean; shift?: boolean; sequence?: string; raw?: string; preventDefault?: () => void }) => boolean
 type PasteHandler = (text: string) => void
@@ -56,6 +56,7 @@ export function useQuestionInput(): QuestionInputContext {
   return ctx
 }
 
-export function QuestionInputProvider(props: ParentProps) {
-  return <QuestionInputCtx.Provider value={createQuestionInputRegistry()}>{props.children}</QuestionInputCtx.Provider>
+export function QuestionInputProvider(props: ParentProps<{ readonly registry?: QuestionInputContext }>) {
+  const registry = untrack(() => props.registry) ?? createQuestionInputRegistry()
+  return <QuestionInputCtx.Provider value={registry}>{props.children}</QuestionInputCtx.Provider>
 }

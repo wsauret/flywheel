@@ -51,6 +51,7 @@ function createList(options: Parameters<typeof withList>[0]) {
   const connected = new Map((options.connected ?? []).map((id) => [id, signals(id)]))
   const front = () => ({ project: options.front?.project ?? "a", sessionId: options.front?.sessionId })
   const hook = useSessionModal({
+    openDecisionInbox: () => {},
     userDataRoot: options.userDataRoot ?? "/scratch/account", offers: options.offers,
     modal: modals, keys: { resolve: createKeymap().keymap.resolve, closingArrow: () => "left", lastChat: () => {}, nextNeedsYou: () => {} }, now: () => 1_000_000,
     chats: { projects, forget: options.forget }, connected: () => connected,

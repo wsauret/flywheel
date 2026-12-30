@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js"
 
 import type { FrontendQuestionEntry } from "../../../../client/questions/question-answer.js"
-import { questionImageReads, type QuestionImageAddress } from "../../../../../../src/protocol/client/chat/questions/question-images.js"
+import { questionImageReads, type QuestionImageAddress, type QuestionImageReads } from "../../../../../../src/protocol/client/chat/questions/question-images.js"
 import type { QuestionImageResult } from "../../../../../../src/protocol/session/question-protocol-types.js"
 import { useClient } from "../../../client-context.js"
 import { ImageViewer } from "./image-viewer.js"
@@ -24,6 +24,7 @@ const sameAddress = (a: QuestionImageAddress, b: QuestionImageAddress) =>
  *  is still picked only by its own row. A `missing` read stays an empty box
  *  that says so. */
 export function QuestionImage(props: {
+  readonly reads?: QuestionImageReads | undefined
   readonly sessionId: string
   readonly toolUseId: string
   /** The question's index in its block. */
@@ -34,7 +35,7 @@ export function QuestionImage(props: {
   /** What the image shows, such as the choice's label. */
   readonly label: string
 }) {
-  const reads = questionImageReads(useClient().connection)
+  const reads = props.reads ?? questionImageReads(useClient().connection)
   const address = createMemo((): QuestionImageAddress => ({
     sessionId: props.sessionId,
     toolUseId: props.toolUseId,

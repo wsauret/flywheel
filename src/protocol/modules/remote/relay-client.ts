@@ -72,6 +72,9 @@ export interface RelayClient extends MachinePicker {
   openInOtherLane(selection: RemoteSelection): Promise<RemoteSelection>
   /** Attaches to the selected placement on every acquisition. */
   readonly socket: Layer.Layer<Socket.Socket>
+  /** Attaches only to this project until the caller leaves or the pairing ends.
+   *  Does not change the foreground selection. */
+  socketFor(selection: RemoteSelection, signal: AbortSignal): Layer.Layer<Socket.Socket>
   /** Called when the person chooses again, so the host can bring its client
    *  to the choice. `placementChanged` is false when they chose the placement
    *  they already had, which asks the client to make sure it is connected to
@@ -387,19 +390,23 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
    *  machine just created and opened, is waited for before the attach, since
    *  presence may not list it yet. Any other placement is waited for until
    *  presence lists it. */
-  async function attach(state: RuntimeState, current: RemoteSelection) {
-    const signal = selectionLifetime.signal
-    if (closed || selected !== current) throw new Error("the selected project changed")
+  async function attach(state: RuntimeState, current: RemoteSelection, scope?: AbortSignal) {
+    const signal = scope ?? selectionLifetime.signal
+    if (closed || (!scope && selected !== current)) throw new Error("the selected project changed")
+    const starting = () => {
+      if (scope) return
+      start = { selection: current, status: "starting" }
+      publish()
+    }
     if (start?.status === "starting" && start.selection === current) await whenLive(current, signal)
     else await whenListed(current, signal)
     if (start?.selection === current && start.message) throw new Error(start.message)
     try {
       const channel = await attachDeviceChannel(state.paired.relay, current.runtimeId, current.placementId, identity, (wakeSignal) => {
         signal.throwIfAborted()
-        start = { selection: current, status: "starting" }
-        publish()
+        starting()
         return whenLive(current, AbortSignal.any([signal, wakeSignal]))
-      })
+      }, scope)
       if (start?.selection === current) {
         start = undefined
         publish()
@@ -412,7 +419,8 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
           if (waiter.selection === current) waiter.reject(cause)
         }
       }
-      if (cause.reason === "runtime_unavailable") {
+      if (scope && cause.reason === "device_not_paired") state.lifetime.abort(cause)
+      if (!scope && cause.reason === "runtime_unavailable") {
         // The machine enforces release on wake. Only a refusal needs a
         // second channel to distinguish a release from an ordinary failure.
         const released = supportsControl(state) && await controlProject(machineAddress(state), current.placementId, "status").catch(() => undefined) === "released"
@@ -424,24 +432,23 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       }
       if (cause.reason !== "runtime_starting") throw cause
       if (placementOf(current)?.state !== "live") {
-        start = { selection: current, status: "starting" }
-        publish()
+        starting()
         await whenLive(current, signal)
       }
-      return await attachDeviceChannel(state.paired.relay, current.runtimeId, current.placementId, identity)
+      return await attachDeviceChannel(state.paired.relay, current.runtimeId, current.placementId, identity, undefined, scope)
     }
   }
 
-  /** Every acquisition attaches to the current selection and seals the channel
+  /** Every acquisition attaches to the requested placement and seals the channel
    *  to that machine's recorded key. Attaching happens inside the socket's own
    *  run, so a refusal is a socket failure the client's connection retries. */
-  const socket = Layer.effect(Socket.Socket)(Effect.gen(function*() {
-    const current = yield* Effect.promise(selectionSettled)
+  const socket = (fixed?: { selection: RemoteSelection; signal: AbortSignal }) => Layer.effect(Socket.Socket)(Effect.gen(function*() {
+    const current = fixed?.selection ?? (yield* Effect.promise(selectionSettled))
     const state = runtimes.get(current.runtimeId)
     const openFailure = (cause: unknown) => new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) })
     if (!state) return yield* Socket.fromTransformStream(Effect.fail(openFailure(new Error("the selected machine is no longer paired"))))
     const inner = yield* Socket.fromTransformStream(Effect.tryPromise({
-      try: () => attach(state, current),
+      try: () => attach(state, current, fixed?.signal),
       catch: openFailure,
     }).pipe(Effect.map((channel) => channel.streams)))
     return sealedSocket(inner, { role: "device", publicKey: store.device.publicKey, sign: identity.sign }, { kind: "paired", publicKey: fromBase64Url(state.paired.publicKey) }).socket
@@ -583,7 +590,11 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       if (selected === undefined || options?.choose === true) choose(project, "starting")
       return project
     },
-    socket,
+    socket: socket(),
+    socketFor(selection, signal) {
+      const lifetime = requirePairedRuntime(selection.runtimeId).lifetime.signal
+      return socket({ selection: { ...selection }, signal: AbortSignal.any([signal, lifetime]) })
+    },
     close() {
       closed = true
       stopAsking()

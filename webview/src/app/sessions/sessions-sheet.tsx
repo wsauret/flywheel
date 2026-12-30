@@ -30,7 +30,7 @@ export function SessionsSheet() {
       footer={browser.offers && !browser.adding() && !browser.scope() ? <browser.AddBar /> : undefined}
       fill
       onClose={client.closeSheet}
-      tools={<browser.NewButton />}
+      tools={<><browser.InboxButton /><browser.NewButton /></>}
       search={
         <div class="sheet-search-row">
           <browser.Search sheet autofocus={searchFirst} />

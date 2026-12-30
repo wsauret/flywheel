@@ -100,6 +100,13 @@ describe("phone relay host", () => {
       expect(colored).toEqual([{ ...second, slot: 4 }])
       expect(wakes).toEqual([])
       expect(forgotten).toEqual([second])
+      const form = new AbortController()
+      const side = await account.attachDecision!("second", form.signal)
+      expect(wakes).toEqual([second])
+      expect(fresh.capability.snapshot().selected).toEqual(first)
+      expect(mounts).toHaveLength(2)
+      form.abort()
+      expect(side.state).toBe("closed")
       const target = { kind: "session", sessionId: "shared" } as const
       const superseded = account.open("second", target)
       page.openAddress({ selection: first, sessionId: "other", attention: false })
@@ -115,7 +122,7 @@ describe("phone relay host", () => {
       })
       watches.at(-1)![3]([live, { ...live, id: "second" }])
       expect(handedOver).toBe(true)
-      expect(wakes).toEqual([second, second])
+      expect(wakes).toEqual([second, second, second])
       expect(disposed.at(-1)).toBe(JSON.stringify(first))
       expect(mounts.at(-1)?.account?.projectId).toBe("second")
       expect(mounts.at(-1)?.account?.reader).toBe(account.reader)
@@ -132,9 +139,11 @@ describe("phone relay host", () => {
       }
       let revoked = 0
       const last = mounts.at(-1)!.account!
+      const untilRevoked = await last.attachDecision!("second", new AbortController().signal)
       const off = last.onRevoked!(() => { revoked++ })
       watches.at(-1)![4]("device_not_paired")
       expect(revoked).toBe(1)
+      expect(untilRevoked.state).toBe("closed")
       expect(feeds[0]![1].aborted).toBe(true)
       await expect(last.forget("second")).rejects.toThrow()
       await expect(last.setProjectColor!("second", 7)).rejects.toThrow()

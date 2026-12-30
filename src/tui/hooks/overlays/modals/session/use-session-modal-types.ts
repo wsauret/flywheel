@@ -1,7 +1,8 @@
+import type { AccountSessionList } from "../../../../../protocol/client/session/session-list-groups.js"
 import type { Accessor } from "solid-js"
 import type { RuntimeConfigValues } from "../../../../../protocol/settings/runtime-config-protocol-types.js"
 import type { FeedProjectChats } from "../../../../../protocol/client/session/account-feed-reader.js"
-import type { DrawnSessionList, PreviewedSessionList } from "../../../../modals/session-picker/picker-types.js"
+import type { DrawnSessionList, PickerChatRow, PreviewedSessionList } from "../../../../modals/session-picker/picker-types.js"
 import type { ProjectOffers } from "../../../../../protocol/client/projects/add-project.js"
 import type { ModalContext } from "../../../../components/modal-stack.js"
 import type { ShellServices, ShellSignals } from "../../../state/shell-state.js"
@@ -15,12 +16,22 @@ import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-
 /** What the list reads of a project that this terminal is connected to. */
 type ListedProjectSignals = Pick<ShellSignals, "listedSessions" | "hiddenSessions" | "sessionCatalogErrors" | "statusView">
 
+/** The drawer lends its list and connections to the inbox until it closes. */
+export interface DecisionInboxDeps {
+  readonly modal: ModalContext
+  readonly client: (project: string) => AttachedRuntimeClient
+  readonly list: Accessor<AccountSessionList>
+  readonly openChat: (entry: Pick<PickerChatRow, "project" | "chat">) => void
+  readonly closed: () => void
+}
+
 export interface SessionModalDeps {
   readonly userDataRoot: string
   readonly offers?: ProjectOffers | undefined
   readonly previewSize?: Accessor<RuntimeConfigValues["sessionListPreview"] | undefined>
   /** The terminal's own dialog stack, whichever project is in front. */
   modal: ModalContext
+  readonly openDecisionInbox: (deps: DecisionInboxDeps) => void
   /** The terminal's keys that also work while the list has the keys. */
   keys: {
     readonly resolve: Keymap["resolve"]
@@ -78,6 +89,7 @@ export interface SessionModalAction extends SessionListKey {
 /** The one Sessions list: its state and what its keys do. The column and the
  *  preview read the parts that they draw. */
 export interface SessionModalHook extends DrawnSessionList, PreviewedSessionList {
+  readonly inboxOpen: Accessor<boolean>
   sessionModalActions: Accessor<readonly SessionModalAction[]>
   isOpen(): boolean
   openSessionsModal(): void

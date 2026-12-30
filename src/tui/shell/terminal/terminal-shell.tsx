@@ -225,6 +225,8 @@ export function TerminalShell(props: Pick<ProjectShellHost, "directories" | "app
   /* eslint-enable solid/reactivity */
   // The readings belong to the chat in front, so a preview shows without them.
   const readings = () => drawer.previews() ? undefined : frontView()
+  // The inbox covers the drawer too. Its backdrop must take presses on both sides.
+  const overlayArea = () => drawer.inboxOpen() ? { ...dimensions(), left: 0 } : drawer.chat()
   const tabsColumns = () => readings()?.tabsColumns() ?? Math.max(0, drawer.chat().width - 2 * HEADER_MARGIN)
 
   return (
@@ -246,8 +248,8 @@ export function TerminalShell(props: Pick<ProjectShellHost, "directories" | "app
       </TerminalSizeScope>
       <drawer.Drawer />
     </box>
-    <box position="absolute" top={0} left={drawer.chat().left} zIndex={3000}>
-      <TerminalSizeScope value={drawer.chat}>
+    <box position="absolute" top={0} left={overlayArea().left} zIndex={3000}>
+      <TerminalSizeScope value={overlayArea}>
       <Show when={frontView()} keyed fallback={<OverlayHost clipboard={host.clipboard} />}>{(view) => <view.Overlays />}</Show>
       </TerminalSizeScope>
     </box>

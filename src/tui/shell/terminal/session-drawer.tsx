@@ -17,6 +17,7 @@ import type { DrawnSessionList, PickerRow } from "../../modals/session-picker/pi
 import type { AccountProjects } from "../../../protocol/client/projects/account-projects-reader.js"
 import type { Clipboard } from "../../terminal/clipboard.js"
 import type { Keymap, KeymapCommandId } from "../../terminal/keymap/keymap.js"
+import { openDecisionInbox } from "../question/decision-inbox.js"
 import { createDrawerDismissal } from "./drawer-dismissal.js"
 import { createDrawerSlide } from "./drawer-slide.js"
 import type { InputHold } from "./input-hold.js"
@@ -108,6 +109,7 @@ export function createSessionDrawer(deps: {
     return list
   })
   const isOpen = createMemo(() => loaded()?.list.isOpen() ?? false)
+  const inboxOpen = () => loaded()?.list.inboxOpen() ?? false
   const close = (): void => { controller.current()?.closeSessionsModal() }
 
   function createList({ useSessionModal }: ListCode): SessionModalHook {
@@ -115,6 +117,7 @@ export function createSessionDrawer(deps: {
       userDataRoot: deps.userDataRoot,
       previewSize: () => settings()?.sessionListPreview,
       modal: deps.modal,
+      openDecisionInbox,
       keys: { resolve: deps.resolveKey, closingArrow: () => side() === "right" ? "left" : "right", ...deps.hops },
       now: deps.now,
       chats: deps.chats,
@@ -200,7 +203,7 @@ export function createSessionDrawer(deps: {
   // The cursor brings the tab of its chat to the front (PI-INTERACTION-297).
   // The row that the list opens on brings none: the person did not go there.
   createEffect(on([() => loaded()?.row()?.id, beside], ([id, wide], before) => {
-    if (!wide || id === undefined || before?.[0] === undefined || untrack(handoff) !== undefined) return
+    if (!wide || id === undefined || before?.[0] === undefined || untrack(handoff) !== undefined || inboxOpen()) return
     const row = untrack(() => loaded()?.row())
     if (row?.kind === "session" || row?.kind === "found") navigation.showTab(tabKey({ project: row.project.id, target: { kind: "session", sessionId: row.chat.id } }))
   }))
@@ -351,13 +354,13 @@ export function createSessionDrawer(deps: {
       const { project, sessionId } = deps.front()
       if (sessionId !== undefined) (await controller.load())?.togglePin(project, sessionId)
     },
-    load, isOpen, chat, openChat, Drawer, coversFront, setChatArea,
+    load, isOpen, chat, openChat, Drawer, coversFront, setChatArea, inboxOpen,
     /** The arrow that opens the list, which points to its side. */
     openingArrow: side,
     /** Whether the person is not at the chat in front: something else covers it,
      *  or the cursor of the list only passes its tab. The list stays open until
      *  the chat that opens is in front, and its preview is that chat. */
-    hidesFront: () => isOpen() && (coversFront() || looksElsewhere() || browses()),
+    hidesFront: () => isOpen() && (inboxOpen() || coversFront() || looksElsewhere() || browses()),
     /** Whether the preview of another chat shows, whose readings the header does not have. */
     previews: () => beside() && preview() !== undefined,
   }

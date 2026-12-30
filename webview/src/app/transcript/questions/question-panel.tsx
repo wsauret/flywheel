@@ -4,11 +4,12 @@ import { scrollEdges } from "../../controls/scroll-edges.js"
 
 import { applyNamedText, resolveQuestionAnswer, type FrontendQuestionBlock, type FrontendQuestionEntry, type NamedSelectionState, type QuestionAnswer } from "../../../client/questions/question-answer.js"
 import { actionKey } from "../../../client/action-key.js"
-import { questionSkip } from "../../../../../src/protocol/client/chat/questions/question-settlement.js"
+import type { QuestionImageReads } from "../../../../../src/protocol/client/chat/questions/question-images.js"
+import { questionSkip, type QuestionSkip } from "../../../../../src/protocol/client/chat/questions/question-settlement.js"
 import { useClient, type ClientContextValue } from "../../client-context.js"
 import type { ClientActions } from "../../../client/actions.js"
 import { Icon, ICONS } from "../../controls/icons.js"
-import { QuestionImage } from "../../transcript/blocks/message/question-image.js"
+import { QuestionImage } from "../blocks/message/question-image.js"
 
 interface QuestionInteraction {
   readonly chosen: { readonly [question: string]: NamedSelectionState }
@@ -120,17 +121,30 @@ export function QuestionPanel(props: {
   readonly current?: Accessor<boolean>
   readonly hidden?: Accessor<boolean>
   readonly expand?: Accessor<number | undefined>
+  /** An inbox form leaves the question pending on Escape and owns no composer focus. */
+  readonly decision?: {
+    readonly settle: (input: QuestionSkip) => Promise<boolean>
+    readonly images: QuestionImageReads
+    readonly back: () => void
+  }
 }) {
   const client = useClient()
+  const [pending, setPending] = createSignal<"answer" | "skip">()
+  async function settle(action: "answer" | "skip", input: QuestionSkip) {
+    setPending(action)
+    try { await props.decision!.settle(input) }
+    finally { setPending(undefined) }
+  }
   const state = () => props.interactions.state(props.sessionId(), props.block())
   const interaction = () => state()[0]()
   const update = (change: (current: QuestionInteraction) => QuestionInteraction) => {
+    if (props.decision && held()) return
     state()[1](change)
   }
   const chosen = () => interaction().chosen
   /** An answer or a skip waits on the runtime; the control that sent it says so. */
-  const answering = () => client.actions.working(actionKey("answer", props.block().toolUseId))
-  const skipping = () => client.actions.working(actionKey("skip", props.block().toolUseId))
+  const answering = () => props.decision ? pending() === "answer" : client.actions.working(actionKey("answer", props.block().toolUseId))
+  const skipping = () => props.decision ? pending() === "skip" : client.actions.working(actionKey("skip", props.block().toolUseId))
   const freeform = () => interaction().freeform
   /** Which questions have their freeform row open; typing there keeps it open. */
   const otherOpen = () => interaction().otherOpen
@@ -164,19 +178,25 @@ export function QuestionPanel(props: {
       const answer = answerFor(entry)
       if (answer) answers[entry.question] = answer
     }
-    client.actions.answer(props.block().toolUseId, answers)
+    if (props.decision) void settle("answer", { kind: "answer", answers })
+    else client.actions.answer(props.block().toolUseId, answers)
   }
 
   const skip = () => {
-    if (!held()) props.interactions.skip(client.actions, props.sessionId(), props.block())
+    if (held()) return
+    props.interactions.skip(props.decision ? {
+      answer: (_, answers) => { void settle("skip", { kind: "answer", answers }) },
+      cancelQuestion: () => { void settle("skip", { kind: "cancel" }) },
+    } : client.actions, props.sessionId(), props.block())
   }
-  /** Escape anywhere in the panel skips the question, as it does at the
-   *  composer and in the terminal (PI-INTERACTION-009). */
+  const focusKey = (...parts: (string | undefined)[]) =>
+    props.decision ? undefined : JSON.stringify([props.sessionId(), props.block().toolUseId, ...parts])
   const onEscape = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return
     event.preventDefault()
     event.stopPropagation()
-    skip()
+    if (props.decision) props.decision.back()
+    else skip()
   }
 
   /** A field's height follows its text, so an answer wraps and stays in view
@@ -247,7 +267,7 @@ export function QuestionPanel(props: {
   return (
     <div class="command-panel question-panel" style={{ display: props.hidden?.() ? "none" : undefined }} role="group" aria-label="A question from the agent" data-collapsed={collapsed() ? "true" : "false"} onKeyDown={onEscape}>
       <Show when={collapsed()}>
-        <button data-input-focus={JSON.stringify([props.sessionId(), props.block().toolUseId, "expand"])} class="question-collapsed" aria-expanded="false" title="Show the question" onClick={() => setCollapsed(false)}>
+        <button data-input-focus={focusKey("expand")} class="question-collapsed" aria-expanded="false" title="Show the question" onClick={() => setCollapsed(false)}>
           <span class="question-collapsed-label">
             <span class="question-collapsed-header">{collapsedHeader()}</span>
             <span class="question-collapsed-text">{collapsedText()}</span>
@@ -266,13 +286,13 @@ export function QuestionPanel(props: {
                   <Show when={question().multiSelect}><span class="question-multiple">Pick any that apply</span></Show>
                 </div>
                 <Show when={index() === 0}>
-                  <button data-input-focus={JSON.stringify([props.sessionId(), props.block().toolUseId, "minimize"])} class="ghost" aria-expanded="true" title="Minimize the question and keep your answer" aria-label="Minimize question" onClick={() => setCollapsed(true)}>
+                  <button data-input-focus={focusKey("minimize")} class="ghost" aria-expanded="true" title="Minimize the question and keep your answer" aria-label="Minimize question" onClick={() => setCollapsed(true)}>
                     <Icon path={ICONS.chevronDown} />
                   </button>
                 </Show>
               </div>
               <Show when={question().image}>
-                {(image) => <QuestionImage sessionId={props.sessionId()} toolUseId={props.block().toolUseId} question={index()} image={image()} label={question().header ?? question().question} />}
+                {(image) => <QuestionImage sessionId={props.sessionId()} toolUseId={props.block().toolUseId} question={index()} reads={props.decision?.images} image={image()} label={question().header ?? question().question} />}
               </Show>
               <div class="question-choices" role={question().multiSelect ? "group" : "radiogroup"} aria-label={question().question}>
                 <Key each={question().choices} by={(choice) => choice.kind === "option" ? choice.choiceId ?? choice.label : "freeform"}>
@@ -287,7 +307,7 @@ export function QuestionPanel(props: {
                           return (
                             <div class="question-choice" data-active={picked() ? "true" : "false"}>
                               <button
-                                data-input-focus={JSON.stringify([props.sessionId(), props.block().toolUseId, question().question, option().choiceId, "pick"])}
+                                data-input-focus={focusKey(question().question, option().choiceId, "pick")}
                                 class="question-choice-row"
                                 role={question().multiSelect ? "checkbox" : "radio"}
                                 aria-checked={picked()}
@@ -303,11 +323,11 @@ export function QuestionPanel(props: {
                                 </span>
                               </button>
                               <Show when={option().image}>
-                                {(image) => <QuestionImage sessionId={props.sessionId()} toolUseId={props.block().toolUseId} question={index()} choiceId={option().choiceId} image={image()} label={option().label} />}
+                                {(image) => <QuestionImage sessionId={props.sessionId()} toolUseId={props.block().toolUseId} question={index()} reads={props.decision?.images} choiceId={option().choiceId} image={image()} label={option().label} />}
                               </Show>
                               <Show when={option().requiresText && option().choiceId && picked()}>
                                 <textarea
-                                  data-input-focus={JSON.stringify([props.sessionId(), props.block().toolUseId, question().question, option().choiceId, "text"])}
+                                  data-input-focus={focusKey(question().question, option().choiceId, "text")}
                                   ref={openField}
                                   class="question-input"
                                   rows="1"
@@ -326,7 +346,7 @@ export function QuestionPanel(props: {
                         {(entry) => (
                           <div class="question-choice" data-active={isOtherOpen(question().question) ? "true" : "false"}>
                             <button
-                              data-input-focus={JSON.stringify([props.sessionId(), props.block().toolUseId, question().question, "other"])}
+                              data-input-focus={focusKey(question().question, "other")}
                               aria-label={`Open ${entry().label}: ${question().question}`}
                               class="question-choice-row"
                               role={question().multiSelect ? "checkbox" : "radio"}
@@ -341,7 +361,7 @@ export function QuestionPanel(props: {
                             </button>
                             <Show when={isOtherOpen(question().question)}>
                               <textarea
-                                data-input-focus={JSON.stringify([props.sessionId(), props.block().toolUseId, question().question, "freeform"])}
+                                data-input-focus={focusKey(question().question, "freeform")}
                                 ref={openField}
                                 class="question-input"
                                 rows="1"
@@ -367,8 +387,8 @@ export function QuestionPanel(props: {
       </div>
       <div class="panel-actions" style={{ display: collapsed() ? "none" : undefined }}>
         <Show when={questions().length > 1}><span class="question-progress" aria-live="polite">{progress()}</span></Show>
-        <button data-input-focus={JSON.stringify([props.sessionId(), props.block().toolUseId, "skip"])} class="ghost-text" title={heldTitle() ?? "Continue without answering"} aria-disabled={held() ? "true" : undefined} aria-busy={skipping() || undefined} onClick={skip}>Skip</button>
-        <button data-input-focus={JSON.stringify([props.sessionId(), props.block().toolUseId, "answer"])} class="primary" disabled={!complete()} aria-disabled={held() ? "true" : undefined} title={heldTitle()} aria-busy={answering() || undefined} onClick={submit}>{answering() ? "Answering…" : "Answer"}</button>
+        <button data-input-focus={focusKey("skip")} class="ghost-text" title={heldTitle() ?? "Continue without answering"} aria-disabled={held() ? "true" : undefined} aria-busy={skipping() || undefined} onClick={skip}>Skip</button>
+        <button data-input-focus={focusKey("answer")} class="primary" disabled={!complete()} aria-disabled={held() ? "true" : undefined} title={heldTitle()} aria-busy={answering() || undefined} onClick={submit}>{answering() ? "Answering…" : "Answer"}</button>
       </div>
     </div>
   )

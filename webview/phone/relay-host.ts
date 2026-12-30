@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js"
+import { createRuntimeConnection } from "../../src/protocol/client/runtime/connection.js"
 import { createAccountFeedReader, type ConnectAccountFeed } from "../../src/protocol/client/session/account-feed-reader.js"
 import { createRelayClient, type RelayClient, type RelayClientOptions } from "../../src/protocol/modules/remote/relay-client.js"
 import type { DeviceStore, RemoteSelection } from "../../src/protocol/modules/remote/relay-device.js"
@@ -173,6 +174,11 @@ export async function createRelayHost(store: DeviceStore, options: RelayClientOp
         if (access.aborted || active !== scope || !runtime || snapshot.selected !== selection()) throw new Error("The selected project changed.")
         return runtime
       }
+      function available(placementId: string) {
+        const project = projectPlacements(current()).find(candidate => candidate.id === placementId)
+        if (!project) throw new Error("Choose another available project.")
+        return project
+      }
       return {
         inputScope,
         account: {
@@ -198,9 +204,23 @@ export async function createRelayHost(store: DeviceStore, options: RelayClientOp
             current()
             return client.setProjectColor(runtimeId, id, slot)
           },
+          async attachDecision(placementId, signal, clientIdentity) {
+            const lifetime = AbortSignal.any([access, signal])
+            lifetime.throwIfAborted()
+            const destination = { runtimeId, placementId }
+            if (available(placementId).state === "dormant") await client.openProject(destination)
+            lifetime.throwIfAborted()
+            current()
+            const connection = createRuntimeConnection({
+              socket: client.socketFor(destination, lifetime),
+              ...(clientIdentity === undefined ? {} : { clientIdentity }),
+              onClientMismatch: () => connection.fault("Open this chat to load the current version of Flywheel."),
+            })
+            lifetime.addEventListener("abort", () => { void connection.close() }, { once: true })
+            return connection
+          },
           async open(placementId, target, leave = async commit => { commit() }) {
-            const project = projectPlacements(current()).find(candidate => candidate.id === placementId)
-            if (!project) throw new Error("Choose another available project.")
+            const project = available(placementId)
             if (leaving) throw new Error("A project switch is already in progress.")
             const destination = { runtimeId, placementId }
             const request = ++choice

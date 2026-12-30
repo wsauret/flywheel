@@ -207,6 +207,8 @@ export interface RuntimeClient {
  *  one seed trigger: each receiver reads its whole view once per lane, and
  *  never at construction or on a break. */
 export interface AttachedRuntimeClient extends RuntimeClient {
+  /** With currentHealth, also deliver the transport's present health synchronously. */
+  subscribe(listener: (event: FrontendEvent) => void, options?: { currentHealth: boolean }): Unsubscribe
   /** Calls `listener` with the lane's id at once when a lane is open, and
    *  again each time a new lane opens. Ids grow; one lane calls a listener
    *  once. */

@@ -45,6 +45,7 @@ const LIST_ENTRY = (): undefined => undefined
 export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: number): SessionModalHook {
   const { showToast, connections } = deps
   const pins = createSessionPins(deps)
+  const [inboxOpen, setInboxOpen] = createSignal(false)
   const [modalConfirmDelete, setModalConfirmDelete] = createSignal<string | undefined>()
   /** The deletes that were sent, by row. One that the runtime did keeps its
    *  row marked until its change takes the row from the list. */
@@ -82,6 +83,15 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     return groupAccountSessions({ pinned: pins.pinned, projects: included })
   })
   const paths = createMemo(() => new Map(list().projects.map(({ project, path }) => [project.id, path])))
+  function openInbox(): void {
+    if (!entry?.isTop()) return
+    setInboxOpen(true)
+    deps.openDecisionInbox({
+      modal: deps.modal, client: connections.client, openChat,
+      list: () => scope() ? groupAccountSessions({ projects: projects() }) : list(),
+      closed: () => setInboxOpen(false),
+    })
+  }
   const several = () => list().projects.length > 1
   const catalogs = createMemo<ReadonlyMap<string, ConnectedCatalog>>(() => new Map(isOpen() ? [...deps.connected()].map(([id, signals]) =>
     [id, { rows: new Map(signals.listedSessions().map((row) => [row.id, row])), errors: signals.sessionCatalogErrors() }]) : []))
@@ -130,7 +140,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     if (canAdd()) rows.push({ kind: "add", id: "add" })
     const focused = scope()
     return {
-      rows, totalMatches, capped, effectiveHighlightQuery, searchingMessages: searching(), status: search.status() ?? adding?.status(),
+      rows, totalMatches, capped, effectiveHighlightQuery, searchingMessages: searching(), status: search.status() ?? adding?.status(), openInbox,
       ...(canAdd() && !several() ? { meaning: ADD_PROJECT_COPY.meaning } : {}),
       ...(focused ? { projectView: { name: focused.name, count: projectAt(focused.id)?.listedCount ?? 0, colorSlot: projectAt(focused.id)?.colorSlot, backArrow: deps.keys.closingArrow(), backToProjects } } : {}),
     }
@@ -236,11 +246,11 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   /** Opens the chat of a row. `then` opens a view over the chat, and only
    *  while the chat is in front: the person can go elsewhere while its project
    *  connects, and an open can be refused. */
-  function openChat(row: PickerChatRow, then?: () => void): void {
+  function openChat(row: PickerChatRow | Pick<PickerChatRow, "chat" | "project">, then?: () => void): void {
     const { project, chat } = row
     if (!mayHaveEnded(project) && heldElsewhere(project)) return
     const toast = deps.toastAbout(project)
-    void deps.openChat(project.id, chat.id, effectiveSessionShortTitle(chat.title, chat.shortTitle), row.kind === "found" ? row.found.entryId : undefined).then(() => {
+    void deps.openChat(project.id, chat.id, effectiveSessionShortTitle(chat.title, chat.shortTitle), "kind" in row && row.kind === "found" ? row.found.entryId : undefined).then(() => {
       if (frontRow() !== chatRowId(project.id, chat.id)) return
       // Metadata-scope errors never reach this: those sessions are corrupt rows, which cannot be opened.
       const degraded = deps.connected().get(project.id)?.sessionCatalogErrors().some((error) => error.sessionId === chat.id)
@@ -581,6 +591,11 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     onClose: close,
     extra: (evt) => {
       const name = evt.name.toLowerCase()
+      if (!renameState() && !addPage() && isCtrlChord(evt) && `ctrl+${name}` === SESSION_LIST_KEYS.inbox.key) {
+        evt.preventDefault?.()
+        openInbox()
+        return true
+      }
       if (retryPreview && isCtrlChord(evt) && `ctrl+${name}` === SESSION_LIST_KEYS.retryPreview.key) {
         evt.preventDefault?.()
         retryPreview()
@@ -635,6 +650,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   }
 
   return {
+    inboxOpen,
     modalCursor,
     modalNavigationRevision: selection.revision,
     modalConfirmDelete,

@@ -14,6 +14,7 @@ import { Icon, ICONS } from "../controls/icons.js"
 import { ReadingView, Sheet, SheetRow } from "../sheets/sheet.js"
 import { machineTitle } from "./placement/machine-title.js"
 import { PlacementButton } from "./placement/placement-button.js"
+import { DecisionInbox } from "./inbox/decision-inbox.js"
 import { ProjectChip } from "./project-chip.js"
 
 export type SessionBrowser = ReturnType<typeof useSessionBrowser>
@@ -51,7 +52,7 @@ export function useSessionBrowser(newLocal: () => void) {
     const project = selected()
     return project === current ? account?.host.projectId : project
   }
-  const [picker, setPicker] = createSignal<"new" | "search" | { project: string }>()
+  const [picker, setPicker] = createSignal<"new" | "search" | "decisions" | { project: string }>()
   const groups = createAccountGroups(account, local, client.state)
   const projects = createMemo(() => groups()?.projects.map(group => group.project) ?? [])
   const scoped = createMemo(() => projects().find(project => project.id === scope()))
@@ -132,9 +133,15 @@ export function useSessionBrowser(newLocal: () => void) {
       if (!client.signal.aborted) client.report("warning", "Could not remove this project from the list. Try again.")
     }
   }
+  function InboxButton() {
+    return <Show when={account?.host.attachDecision && !adding()}>
+      <button class="ghost-text decision-inbox-button" aria-haspopup="dialog" onClick={() => setPicker("decisions")}>Needs you</button>
+    </Show>
+  }
   function Picker() {
     const dismiss = () => setPicker(undefined)
     return <Show when={picker()} keyed>{kind => {
+      if (kind === "decisions") return <DecisionInbox account={account!} entries={groups()?.needsYou ?? []} dismiss={dismiss} />
       if (typeof kind === "object") {
         const id = kind.project
         const target = createMemo(() => projects().find(project => project.id === id))
@@ -179,7 +186,7 @@ export function useSessionBrowser(newLocal: () => void) {
       <button ref={node => { backButton = node }} class="ghost toolbar-back" title="All projects" aria-label="All projects" onClick={back}><Icon path={ICONS.chevronLeft} /></button>
       <span class="toolbar-heading">
         <span class="toolbar-title"><Title class="toolbar-title-text" /></span>
-        <span class="toolbar-subtitle">{subtitle()}</span>
+        <span class="toolbar-subtitle" title={subtitle()}>{subtitle()}</span>
       </span>
     </Show>
   }
@@ -232,7 +239,7 @@ export function useSessionBrowser(newLocal: () => void) {
     focusSearch: () => search.focus({ preventScroll: true }),
     actionsFor: (actions: SessionListActions, id: string) => projectActions(client, actions, id),
     previewSize: createMemo(() => client.state().settings?.sessionListPreview),
-    Title, Heading, Search, Picker, NewButton,
+    Title, Heading, Search, Picker, NewButton, InboxButton,
   }
 }
 

@@ -801,6 +801,10 @@ In the web session list, a working session's row shows the latest activity of it
 
 On a paired phone or in a local browser with machine access, one list covers the projects listed in that copy of Flywheel. Needs you and Working name the project below each title. Recent groups sessions by project. Each project's heading offers + to start a session, × for removal when available and View all when more sessions exist. The browser remembers pins by machine, project and session. Opening the list starts no project. Choosing or starting a session opens only its project. The editor and a browser with access to one project keep that project's list.
 
+## PI-INTERACTION-307: Decisions can be answered in place
+
+In the terminal and on a paired phone, Needs you separates Decisions from Unread stops. A person can answer or skip a listed question without switching sessions. The form names the project and session. Listing starts no project. Choosing a question opens only its project if needed. Closing the form leaves the question pending and returns to the same draft and reading place.
+
 ## PI-INTERACTION-184: The terminal session picker leads with sessions that need an answer
 
 The terminal session picker shows Needs you, then Working, with bold headings in the text color. Needs you lists unanswered questions before unread stops, including closed sessions. Working lists the remaining sessions whose agents are working. Both groups name the project below each title only when the list covers several projects. In either view, Needs you shows the question or stop message when available. Each project follows with a preview of Recent. Search keeps the Needs you, Working and Recent headings. While a session other than the one in front needs the person, the terminal shows how many do.
@@ -995,7 +999,7 @@ A launch never finds or falls back to the account home as its project. From ther
 
 ## PI-INTERACTION-242: One terminal holds the sessions of every project
 
-One terminal lists the sessions of the projects listed in this copy of Flywheel, and its tabs can hold sessions of several projects. Its start folder sets only the project of the first session. Everything on the screen follows the session in front: project, branch, shell directory, file mentions, settings, models and profile. A notice from another project names it, and its login or cost questions wait until one of its sessions is in front. A terminal on another machine shows one project.
+One terminal lists the sessions of the projects listed in this copy of Flywheel, and its tabs can hold sessions of several projects. Its start folder sets only the project of the first session. The project, branch, shell directory, file mentions, settings, models and profile follow the session in front. A question in Needs you belongs to the project and session it names. A notice from another project names it, and its login or cost questions wait until one of its sessions is in front. A terminal on another machine shows one project.
 
 ## PI-INTERACTION-243: A project that is asleep keeps its sessions in the list
 

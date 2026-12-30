@@ -21,7 +21,7 @@ export function SessionRail() {
   return (
     <><aside class="rail" aria-label="Sessions">
       <Show when={client.account || client.stack?.placement()}>
-        <div class="rail-place"><browser.Heading /></div>
+        <div class="rail-place"><browser.Heading /><browser.InboxButton /></div>
       </Show>
       <div class="rail-head">
         <label class="rail-search">

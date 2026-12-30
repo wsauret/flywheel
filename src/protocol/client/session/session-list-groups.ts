@@ -87,6 +87,12 @@ export interface AccountListedChat extends GroupedChat<AccountFeedChat> {
   readonly project: FeedProjectChats
 }
 
+/** Keep the session list's order, project labels and chat identity, including
+ *  closed sessions and chats of the same id in different projects. */
+export function inboxRows(needsYou: readonly AccountListedChat[]) {
+  return needsYou.map(({ project, row: chat }) => ({ project, chat, place: needingPlace(project.id, chat) }))
+}
+
 /** One project's group. `path` is the part of its path that tells it apart
  *  from another listed project of the same name. */
 interface AccountProjectGroup {

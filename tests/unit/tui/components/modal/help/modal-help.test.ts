@@ -54,6 +54,7 @@ describe("ModalHelp shortcuts", () => {
         "ctrl+x - Close session",
         "ctrl+k - Choose project color",
         "ctrl+n - Start a session in the selected project",
+        "ctrl+q - Needs you",
         "enter - Open, start a session on a project heading, view all, search more projects, or join the waiting sessions",
         "ctrl+a - Add project",
         "ctrl+f - Read the preview again after a failure",

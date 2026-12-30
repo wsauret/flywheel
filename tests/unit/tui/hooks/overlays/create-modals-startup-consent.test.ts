@@ -128,6 +128,7 @@ function startModals(published: Accessor<RuntimeAuthView | undefined>, inFront: 
   const modal = createProjectLayers(createOverlayLayers(), inFront).dialog
   // The terminal owns the one Sessions list, and each project opens it.
   const sessionList = createLazyController(kernelModalControllers.sessions, ({ useSessionModal }) => useSessionModal({
+    openDecisionInbox: () => {},
     userDataRoot: "/scratch/account",
     modal, keys: { resolve: () => null, closingArrow: () => "left", lastChat: () => {}, nextNeedsYou: () => {} }, now: () => 0, connected: () => new Map(), front: () => ({ project: "/scratch/flywheel-test", sessionId: undefined }), tabs: () => [],
     chats: createTerminalChats({ feed: undefined, connected: () => [], ready: () => false }),

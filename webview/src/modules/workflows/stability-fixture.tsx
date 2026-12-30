@@ -12,7 +12,7 @@ import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fix
 import type { ModuleDomainViews } from "../../client/domains/module-domain-views.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import { PersistentPane } from "../../app/screens/persistent-pane.js"
-import { createQuestionInteractions, QuestionPanel } from "../../app/composer/questions/question-panel.js"
+import { createQuestionInteractions, QuestionPanel } from "../../app/transcript/questions/question-panel.js"
 import { SessionNotices } from "../../app/sessions/session-notices.js"
 import { keepRowFocus } from "../../app/controls/row-focus.js"
 import { ProviderModelsSheet } from "../../app/sheets/providers/provider-models-sheet.js"
